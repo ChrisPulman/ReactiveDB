@@ -75,6 +75,11 @@ internal sealed class SqlInformation(string source, ImmutableDictionary<string, 
     /// <inheritdoc/>
     SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
+        if (!source.StartsWith("information_schema.", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new KeyNotFoundException($"No active recursive relation named '{source}'.");
+        }
+
         var name = source[(source.IndexOf('.') + 1)..].ToUpperInvariant();
         return name switch
         {

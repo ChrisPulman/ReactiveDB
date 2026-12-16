@@ -331,6 +331,30 @@ internal sealed class SqlAggregate<T>
         return exists ? key : new object?[_keys.Count];
     }
 
+    /// <summary>Retains a running reduction across recursive generations.</summary>
+    internal record struct Payload
+    {
+        /// <summary>Bound column and reduction policy.</summary>
+        private readonly Projection _item;
+
+        /// <summary>Accumulator private to one key.</summary>
+        private State _state;
+
+        /// <summary>Initializes a new instance of the <see cref="Payload"/> struct.</summary>
+        /// <param name="expression">Single-column reduction.</param>
+        /// <param name="columns">Recursive output schema.</param>
+        internal Payload(string expression, Dictionary<string, Func<T, object?>> columns) => _item = default(Binder).Bind(expression, columns, null);
+
+        /// <summary>Consumes a candidate, including repeated keys within one generation.</summary>
+        /// <param name="row">Input candidate.</param>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal void Add(T row) => _state.Add(_item, row, SqlComparison.Values);
+
+        /// <summary>Captures an immutable value for the next generation.</summary>
+        /// <returns>Reduced payload.</returns>
+        internal readonly object? Result() => _state.Selected is List<object?> list ? Array.AsReadOnly(list.ToArray()) : Finish(_item, _state);
+    }
+
     /// <summary>Tracks the active range of one window aggregate per enumeration.</summary>
     internal record struct Window
     {

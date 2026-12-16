@@ -19,6 +19,9 @@ internal ref struct SqlConstants
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Starts a literal projection at a complete keyword.</summary>
+    private static readonly Regex Selection = new(@"\ASELECT\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+
     /// <summary>Reads one unquoted word.</summary>
     private static readonly Regex Word = new(
         @"\A\w+",
@@ -108,6 +111,47 @@ internal ref struct SqlConstants
         }
 
         return new(names, result.ToAsyncEnumerable());
+    }
+
+    /// <summary>Constructs a positional literal seed without first requiring unique expression labels.</summary>
+    /// <param name="text">Anchor query.</param>
+    /// <param name="names">Column list declared by the recursive relation.</param>
+    /// <returns>A single row or null for a general query.</returns>
+    /// <exception cref="FormatException">Duplicate output names.</exception>
+    internal static SqlResult? Seed(string text, string names)
+    {
+        const string select = "SELECT";
+        var input = text.AsSpan().Trim();
+        if (names.Length == 0 || !Selection.IsMatch(input))
+        {
+            return null;
+        }
+
+        var parser = new SqlConstants { _rest = input[select.Length..].TrimStart() };
+        var labels = names.Split(',', StringSplitOptions.TrimEntries);
+        var values = new object?[labels.Length];
+        var positions = new Dictionary<string, int>(labels.Length, StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < labels.Length; index++)
+        {
+            if (!positions.TryAdd(labels[index], index))
+            {
+                throw new FormatException("Column names must be unique.");
+            }
+
+            if (index != 0 && !parser.Take(','))
+            {
+                return null;
+            }
+
+            if (!Literal.IsMatch(parser._rest))
+            {
+                return null;
+            }
+
+            values[index] = ConvertLiteral(parser.Read(Literal));
+        }
+
+        return parser._rest.IsEmpty ? new(labels, new[] { new SqlOutputRow(positions, values) }.ToAsyncEnumerable()) : null;
     }
 
     /// <summary>Converts a recognized literal using invariant SQL syntax.</summary>

@@ -14,6 +14,18 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
     /// <summary>Represents an indexable SQL null for null-safe equality.</summary>
     private static readonly object NullKey = new();
 
+    /// <summary>Compares numeric values across compatible CLR types.</summary>
+    /// <param name="left">First key.</param>
+    /// <param name="right">Second key.</param>
+    /// <returns>Whether both keys compare equal.</returns>
+    internal static bool Equal(object? left, object? right) =>
+        SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right) ? SqlComparison.Compare(left, right) == 0 : object.Equals(left, right);
+
+    /// <summary>Hashes numbers using a shared decimal domain.</summary>
+    /// <param name="value">Key value.</param>
+    /// <returns>Hash code.</returns>
+    internal static int Hash(object? value) => SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value?.GetHashCode() ?? 0;
+
     /// <summary>Reads a scalar key or reuses a source row as a composite key.</summary>
     /// <param name="row">Source row.</param>
     /// <param name="column">Scalar key name.</param>
@@ -76,16 +88,4 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
 
         return hash.ToHashCode();
     }
-
-    /// <summary>Compares numeric values across compatible CLR types.</summary>
-    /// <param name="left">First key.</param>
-    /// <param name="right">Second key.</param>
-    /// <returns>Whether both keys compare equal.</returns>
-    private static bool Equal(object left, object right) =>
-        SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right) ? SqlComparison.Compare(left, right) == 0 : left.Equals(right);
-
-    /// <summary>Hashes numbers using a shared decimal domain.</summary>
-    /// <param name="value">Non-null key.</param>
-    /// <returns>Hash code.</returns>
-    private static int Hash(object value) => SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value.GetHashCode();
 }

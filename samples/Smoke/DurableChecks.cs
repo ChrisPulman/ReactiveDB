@@ -15,6 +15,15 @@ internal static class DurableChecks
     /// <returns>Whether all checks passed.</returns>
     internal static async Task<bool> VerifyWritesAsync(DatabaseFile recovered, int expected)
     {
+        const string walk = "WITH RECURSIVE t(id, n) USING KEY (id, max(n)) AS (SELECT 1, 1 UNION "
+            + "SELECT d.id, h.n + 1 FROM t d JOIN recurring.t h ON d.id = h.id WHERE d.n < 3) TABLE t";
+        var resultRow = await recovered.Current.QuerySql(walk, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        const int finalStep = 3;
+        if (resultRow["n"] is not finalStep)
+        {
+            return false;
+        }
+
         var eventRows = await recovered.ExecuteReturningAsync("INSERT INTO events VALUES (DEFAULT) RETURNING id", CancellationToken.None).ConfigureAwait(false);
         const long secondKey = 2;
         if (eventRows[0]["id"] is not secondKey)

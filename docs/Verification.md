@@ -43,6 +43,16 @@ The [three-way join benchmark](../benchmarks/ReactiveDB.Benchmarks/JoinChainBenc
 
 The [recursion benchmark](../benchmarks/ReactiveDB.Benchmarks/RecursionBenchmarks.cs) counts 1,000 successive integers on Windows x64 with .NET 10. An in-process ShortRun measured 476.44 KB and 251.7 µs for `UNION ALL`, and 547.88 KB and 289.8 µs for `UNION`. The timing intervals overlap. The latter query retains a set of visited rows to remove duplicates. Use `UNION ALL` when duplicate paths are intentional or the sequence is known to be unique and finite.
 
+The [keyed recursion benchmark](../benchmarks/ReactiveDB.Benchmarks/KeyedRecursionBenchmarks.cs) advances 256 counters through 16 generations and materializes 256 final rows. Run `dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter "*KeyedRecursionBenchmarks*" --job short --inProcess`.
+
+| Strategy | Mean per query | Allocated |
+| --- | ---: | ---: |
+| Group all generated rows by key and take the maximum | 713.7 µs | 549.09 KiB |
+| Keep the last value per key | 655.1 µs | 503.20 KiB |
+| Maintain a running maximum per key | 787.4 µs | 551.61 KiB |
+
+These Windows x64 .NET 10 short runs have overlapping timing intervals. Taking the last value works here because every counter increases. For `UNION ALL` without a `recurring` reference, building the reduced rows only at completion lowered allocations for the maximum from 821.65 to 551.61 KiB per query. Queries reading accumulated results still publish each generation.
+
 The [subquery benchmark](../benchmarks/ReactiveDB.Benchmarks/SubqueryBenchmarks.cs) compares 500 outer integers with 250 inner integers. In two Windows x64 .NET 10 in-process ShortRuns, replacing per-row scans with a hash index reduced the mean for `= ANY` from 1,192 µs to 66.87 µs and raised allocations from 161.16 KB to 168.52 KB. Tracking the extrema reduced `> ALL` from 1,217 µs to 74.75 µs and allocations from 161.16 KB to 152.81 KB. The optimized `IN` and `= ANY` timing intervals overlapped. These measurements cover a single input size and distribution.
 
 The [correlation benchmark](../benchmarks/ReactiveDB.Benchmarks/CorrelationBenchmarks.cs) probes a 250-value series from 500 outer rows. Windows x64 .NET 10 in-process ShortRuns measured the following per query. The scalar query emits 500 rows, while each predicate emits 250.

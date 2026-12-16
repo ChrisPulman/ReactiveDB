@@ -92,8 +92,8 @@ internal static class SqlGrammar
     /// <summary>Bounded, linear-time grammar shared by all row types.</summary>
     internal static readonly Regex Statement = new(
         @"\A\s*SELECT\s+(?<unique>DISTINCT\s+)?(?<select>(?:[^';]|'(?:[^']|'')*')+?)"
-        + @"\s+FROM\s+(?<table>(?:information_schema\.)?\w+)(?:\s*\((?<args>[-+,\s\d]*)\))?(?:\s+(?:AS\s+)?(?<alias>\w+)(?:\s*\(\s*(?<column>\w+)\s*\))?)??"
-        + @"(?:\s+(?<natural>NATURAL\s+)?(?:(?:(?<kind>INNER|SEMI|ANTI|CROSS)|(?<kind>LEFT|RIGHT|FULL)(?:\s+OUTER)?)\s+)?JOIN\s+(?<right>(?:information_schema\.)?\w+)"
+        + @"\s+FROM\s+(?<table>(?:(?:information_schema|recurring)\.)?\w+)(?:\s*\((?<args>[-+,\s\d]*)\))?(?:\s+(?:AS\s+)?(?<alias>\w+)(?:\s*\(\s*(?<column>\w+)\s*\))?)??"
+        + @"(?:\s+(?<natural>NATURAL\s+)?(?:(?:(?<kind>INNER|SEMI|ANTI|CROSS)|(?<kind>LEFT|RIGHT|FULL)(?:\s+OUTER)?)\s+)?JOIN\s+(?<right>(?:(?:information_schema|recurring)\.)?\w+)"
         + @"(?:\s*\((?<rightArgs>[-+,\s\d]*)\))?(?:\s+(?:AS\s+)?(?<rightAlias>\w+)(?:\s*\(\s*(?<rightColumn>\w+)\s*\))?)??"
         + @"(?:\s+USING\s*\(\s*(?<key>\w+(?:\s*,\s*\w+)*)\s*\)|\s+ON\s+(?<condition>(?:[^';]|'(?:[^']|'')*')+?))?)?"
         + @"(?:\s+WHERE\s+(?<filter>(?:[^';]|'(?:[^']|'')*')+?))?"

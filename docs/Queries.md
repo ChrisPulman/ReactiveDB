@@ -592,7 +592,7 @@ Use qualified references to the immediately enclosing row in `SELECT` or `WHERE`
 
 ## Recursive queries
 
-Use `WITH RECURSIVE` to traverse a hierarchy or graph. The seed produces the first generation. Each evaluation of the step reads only the preceding generation. Execution stops when a generation contributes no rows.
+Use `WITH RECURSIVE` to traverse a hierarchy or graph. The seed produces the first generation. The recursive table name gives each step the preceding generation. Execution stops when there are no more rows to forward.
 
 ```sql
 WITH RECURSIVE reachable(n) AS (
@@ -608,9 +608,48 @@ SELECT n FROM reachable ORDER BY n
 
 The result is 1, 2, 3 and 4. The edge from 3 back to 1 cannot restart the cycle because `UNION` remembers every distinct output row. Adding a changing depth column makes revisits distinct. Use a depth bound in that case.
 
-`UNION ALL` preserves duplicates and skips the visited set. Include a stopping condition or use a streaming outer `LIMIT`. Sorting and aggregation can require all rows before the limit takes effect. Recursive definitions stream by default. Use `AS MATERIALIZED` to buffer a finite result for reuse.
+`UNION ALL` preserves duplicates and skips the visited set. Include a stopping condition or use a streaming outer `LIMIT`. Sorting and aggregation can require all rows before the limit takes effect. Ordinary recursive definitions stream by default. Use `AS MATERIALIZED` to buffer a finite result for reuse.
 
-The two operands must have the same width. Columns match by position. Put the self-reference in the final operand and place ordering and paging in the outer query. Mutual recursion and keyed recursion are unsupported.
+The two operands must have the same width. Columns match by position. Put the self-reference in the final operand and place ordering and paging in the outer query. Mutual recursion is unsupported.
+
+### Keyed recursion
+
+Add `USING KEY` after the recursive table's column list to keep one result per key. List the column names that identify a row, for example `USING KEY (warehouse, product)`. A new candidate with the same key replaces the previous values. When several candidates share a key, the last candidate wins for each column without an aggregate.
+
+To combine values across generations, include an aggregate for each column you want to reduce. For example, this query starts two counters, reduces each counter toward zero, and returns the average of all values it produced.
+
+```sql
+WITH RECURSIVE counters(id, value) USING KEY (id, AVG(value)) AS (
+    VALUES (1, 4), (2, 6)
+    UNION ALL
+    SELECT id, value - 1 FROM counters WHERE value > 0
+)
+TABLE counters ORDER BY id;
+```
+
+The averages are 2 and 3. `TABLE counters` is shorthand for `SELECT * FROM counters`. Each aggregate includes the seed and every candidate for that key.
+
+| Recursive operator | Rows passed to the next step |
+| --- | --- |
+| `UNION` | One finalized row per new or changed key. Processing stops when no result changes. |
+| `UNION ALL` | Every candidate in its original form, even if the accumulated value stays the same. |
+
+**Include a stopping condition with keyed `UNION ALL`.** A keyed query produces its final rows after recursion finishes. An outer `LIMIT` cannot stop an infinite keyed recursion. Use `UNION` with a converging reduction such as `MIN(distance)` for a graph with cycles and nonnegative edge costs.
+
+Inside the step, `recurring.t` reads the accumulated results through the previous generation. In the example below, `d` supplies the next raw value and `h` supplies the total before that value is added.
+
+```sql
+WITH RECURSIVE t(id, v, previous) USING KEY (id, SUM(v)) AS (
+    SELECT 1, 1, 0
+    UNION ALL
+    SELECT d.id, d.v + 1, h.v
+    FROM t d JOIN recurring.t h ON h.id = d.id
+    WHERE d.v < 4
+)
+TABLE t;
+```
+
+The final row has `id = 1`, `v = 10` and `previous = 6`. A keyed definition shares its completed result by default. Specify `AS NOT MATERIALIZED` to evaluate independent scans. You can feed the final rows into [a write](#named-queries-in-writes) by replacing `TABLE t` with `INSERT INTO totals SELECT * FROM t` for a compatible destination.
 
 ## Ordering and filtering
 

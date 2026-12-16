@@ -24,13 +24,14 @@ internal static class SqlNesting
 
     /// <summary>CTE name, optional column names, materialization mode and opening parenthesis.</summary>
     internal static readonly Regex Header = new(
-        @"\A\s*(?<name>\w+)(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\))?\s+AS\s*(?:(?<mode>(?:NOT\s+)?MATERIALIZED)\s*)?\(",
+        @"\A\s*(?<name>\w+)(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\))?"
+        + @"(?:\s+USING\s+KEY\s*\((?<keys>(?:[^()]|\([^()]*\))+)\))?\s+AS\s*(?:(?<mode>(?:NOT\s+)?MATERIALIZED)\s*)?\(",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Finds relation references outside string literals.</summary>
     private static readonly Regex References = new(
-        @"'(?:[^']|'')*'|\b(?:FROM|JOIN)\s+(?<source>\w+)",
+        @"'(?:[^']|'')*'|\b(?:FROM|JOIN|TABLE)\s+(?:recurring\.)?(?<source>\w+)",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

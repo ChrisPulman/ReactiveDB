@@ -25,7 +25,7 @@ internal static class SqlRecursion
         (List<Row> Working, IAsyncEnumerable<Row> Step) Create()
         {
             var working = new List<Row>();
-            var step = bind(new(seed.Names, working.ToAsyncEnumerable()));
+            var step = bind(new(seed.Names, new SqlRecursiveRows(working)));
             if (step.Names.Length != seed.Names.Length)
             {
                 throw new FormatException("Recursive operands must project the same number of columns.");

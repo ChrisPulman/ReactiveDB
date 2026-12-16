@@ -39,7 +39,7 @@ internal sealed class SqlCorrelation(CancellationToken token)
         foreach (var match in References.EnumerateMatches(statement.ValueSpan))
         {
             var token = statement.ValueSpan.Slice(match.Index, match.Length);
-            if (token[0] == '\'')
+            if (token[0] == '\'' || match.Index == statement.Groups["table"].Index || match.Index == statement.Groups[nameof(right)].Index)
             {
                 continue;
             }
@@ -67,7 +67,7 @@ internal sealed class SqlCorrelation(CancellationToken token)
     /// <returns>Candidate rows for the original predicate.</returns>
     internal IAsyncEnumerable<T> Optimize<T>(IAsyncEnumerable<T> source, string filter, Dictionary<string, Func<T, object?>> columns)
     {
-        if (_parameters.Count != 1 || Equality.Match(filter) is not { Success: true } equality)
+        if (source is SqlRecursiveRows || _parameters.Count != 1 || Equality.Match(filter) is not { Success: true } equality)
         {
             return source;
         }

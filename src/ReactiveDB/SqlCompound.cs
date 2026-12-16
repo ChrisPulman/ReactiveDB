@@ -137,6 +137,18 @@ internal static class SqlCompound
         return SqlExtensions.Bind(result.Rows, SqlGrammar.Parse($"SELECT * FROM combined {text[tail..]}"), columns, cancellationToken);
     }
 
+    /// <summary>Expands a TABLE operand to a wildcard selection.</summary>
+    /// <param name="sql">Query operand.</param>
+    /// <returns>Selection or unchanged operand.</returns>
+    private static string ExpandTable(string sql)
+    {
+        const string keyword = "TABLE";
+        var text = sql.AsSpan().TrimStart();
+        return text.StartsWith(keyword, StringComparison.OrdinalIgnoreCase) && text.Length > keyword.Length && char.IsWhiteSpace(text[keyword.Length])
+            ? $"SELECT * FROM {text[keyword.Length..]}"
+            : sql;
+    }
+
     /// <summary>Resolves physical sources, generated relations and literal operands.</summary>
     /// <param name="sql">Operand text.</param>
     /// <param name="bind">Physical source binder.</param>
@@ -145,6 +157,8 @@ internal static class SqlCompound
     /// <returns>Bound query operand.</returns>
     private static SqlResult Leaf(string sql, Func<Match, SqlResult> bind, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
+        sql = ExpandTable(sql);
+
         if (SqlJoinChain.Locate(sql) is { } joins)
         {
             return SqlJoinChain.Bind(sql, joins, bind, queries, cancellationToken);

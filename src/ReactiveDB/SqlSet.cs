@@ -100,7 +100,7 @@ internal static class SqlSet
         {
             foreach (var name in names)
             {
-                if (!object.Equals(x![name], y![name]))
+                if (!SqlJoinKeys.Equal(x![name], y![name]))
                 {
                     return false;
                 }
@@ -115,7 +115,7 @@ internal static class SqlSet
             HashCode hash = default;
             foreach (var name in names)
             {
-                hash.Add(obj[name]);
+                hash.Add(SqlJoinKeys.Hash(obj[name]));
             }
 
             return hash.ToHashCode();

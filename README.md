@@ -448,6 +448,22 @@ To [change an existing SQL table](docs/Queries.md#changing-a-table), run `await 
 
 Use [named indexes](docs/Queries.md#indexes) for repeated equality lookups. For example, `CREATE INDEX stock_product ON stock(product)` indexes an existing SQL table. See [SQL writes](docs/Queries.md#sql-writes) for inserting query results, handling duplicate keys, updating rows and deleting data.
 
+Use [keyed recursion](docs/Queries.md#keyed-recursion) when a query should keep one result per key. For example, keep the shortest known distance to each node, even when a route follows a cycle.
+
+```sql
+WITH RECURSIVE paths(node, distance) USING KEY (node, MIN(distance)) AS (
+    SELECT 1, 0
+    UNION
+    SELECT e.destination, p.distance + e.cost
+    FROM paths p
+    JOIN (VALUES (1, 2, 10), (1, 3, 1), (3, 2, 1), (2, 1, 1))
+        e(source, destination, cost) ON p.node = e.source
+)
+SELECT node, distance FROM paths ORDER BY node;
+```
+
+Node 2 ends up at distance 2 because the route through node 3 costs less than the direct route.
+
 ## Branding and license
 
 The [branding pack](branding/README.md) contains package, application and database file icons, wordmarks and the README infographic. ReactiveDB is distributed under the [MIT license](LICENSE).

@@ -63,7 +63,7 @@ internal static class SqlComparison
     /// <summary>Identifies supported numeric values.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The query operation result.</returns>
-    internal static bool IsNumber(object value) => value is byte or sbyte or short or ushort or int or uint || IsWideNumber(value);
+    internal static bool IsNumber(object? value) => value is byte or sbyte or short or ushort or int or uint || IsWideNumber(value);
 
     /// <summary>Compares text in binary UTF-8 order without allocating encoded buffers.</summary>
     /// <param name="text">Left value.</param>
@@ -85,5 +85,5 @@ internal static class SqlComparison
     /// <summary>Identifies wide integral and floating-point values.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The query operation result.</returns>
-    private static bool IsWideNumber(object value) => value is long or ulong or float or double or decimal;
+    private static bool IsWideNumber(object? value) => value is long or ulong or float or double or decimal;
 }
