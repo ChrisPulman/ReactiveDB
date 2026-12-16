@@ -180,7 +180,17 @@ internal static class SqlList
     /// <exception cref="FormatException">An inner value is not a list.</exception>
     private static ReadOnlyCollection<object?> Flatten(IList list)
     {
-        var result = new List<object?>();
+        var count = 0;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] is { } value)
+            {
+                count = checked(count + List(value).Count);
+            }
+        }
+
+        var result = new object?[count];
+        var offset = 0;
         for (var i = 0; i < list.Count; i++)
         {
             if (list[i] is not { } value)
@@ -189,13 +199,11 @@ internal static class SqlList
             }
 
             var inner = List(value);
-            for (var j = 0; j < inner.Count; j++)
-            {
-                result.Add(inner[j]);
-            }
+            inner.CopyTo(result, offset);
+            offset += inner.Count;
         }
 
-        return result.AsReadOnly();
+        return Array.AsReadOnly(result);
     }
 
     /// <summary>Adds an element without mutating the source.</summary>
