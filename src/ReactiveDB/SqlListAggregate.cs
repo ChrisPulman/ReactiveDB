@@ -25,6 +25,9 @@ internal static class SqlListAggregate
         ["MEAN"] = "AVG",
         ["MIN"] = "MIN",
         ["MEDIAN"] = "MEDIAN",
+        ["QUANTILE"] = "QUANTILE_DISC",
+        ["QUANTILE_DISC"] = "QUANTILE_DISC",
+        ["QUANTILE_CONT"] = "QUANTILE_CONT",
         ["MODE"] = "MODE",
         ["MAX"] = "MAX",
         ["FIRST"] = "FIRST",
@@ -75,6 +78,11 @@ internal static class SqlListAggregate
             return null;
         }
 
+        if (SqlQuantile.Supports(operation))
+        {
+            return row => Quantile(args, row, operation, Pair);
+        }
+
         if (args.Count != 1)
         {
             throw new FormatException($"{name} expects one list.");
@@ -96,6 +104,11 @@ internal static class SqlListAggregate
             throw new FormatException("Unknown list aggregate.");
         }
 
+        if (SqlQuantile.Supports(operation))
+        {
+            return Quantile(args, row, operation, Pair + 1);
+        }
+
         var separator = ",";
         if (args.Count > Pair)
         {
@@ -108,6 +121,25 @@ internal static class SqlListAggregate
         }
 
         return args[0](row) is { } value ? Evaluate(SqlList.List(value), operation, separator) : null;
+    }
+
+    /// <summary>Computes a quantile over non-null list elements.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Operand readers.</param>
+    /// <param name="row">Input row.</param>
+    /// <param name="operation">Canonical reduction.</param>
+    /// <param name="arity">Required number of operands.</param>
+    /// <returns>Quantile or list of quantiles.</returns>
+    /// <exception cref="FormatException">Missing or excess operand.</exception>
+    private static object? Quantile<T>(List<Func<T, object?>> args, T row, string operation, int arity)
+    {
+        if (args.Count != arity)
+        {
+            throw new FormatException("Expected a quantile fraction or list of fractions.");
+        }
+
+        var quantile = new SqlQuantile(operation, args[^1](row));
+        return args[0](row) is { } value ? quantile.Reduce(SqlList.List(value)) : null;
     }
 
     /// <summary>Reuses the SQL aggregate state for grouped operations.</summary>

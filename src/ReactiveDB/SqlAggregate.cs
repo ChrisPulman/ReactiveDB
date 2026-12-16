@@ -178,7 +178,7 @@ internal sealed class SqlAggregate<T>
                     operation = (operation == LastOperation) != item.Terms[0].Order.Descending ? "MAX" : "MIN";
                 }
 
-                values[index] = series.Reduce(operation);
+                values[index] = series.Reduce(operation, item.Quantile);
             }
 
             return new([Project(values)]);
@@ -236,6 +236,7 @@ internal sealed class SqlAggregate<T>
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
         ModeOperation => ((SqlMode)state.Selected!).Value,
         MedianOperation => ((SqlMedian)state.Selected!).Result(),
+        _ when item.Quantile is { } quantile => quantile.Result((SqlQuantile.Sample)state.Selected!),
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
         TextOperation => state.Selected!.ToString(),
         _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
@@ -708,8 +709,9 @@ internal sealed class SqlAggregate<T>
                 return BindPair(operation, argument, columns, distinct, predicate, order);
             }
 
+            var quantile = SqlQuantile.Bind(operation, ref argument);
             var separator = Delimiter(operation, ref argument);
-            var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator };
+            var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator, Quantile = quantile };
             return BindOrdering(item, argument, order, columns);
         }
 
@@ -860,6 +862,7 @@ internal sealed class SqlAggregate<T>
     /// <param name="Separator">String concatenation delimiter.</param>
     /// <param name="Terms">Ordering for an order-sensitive reduction.</param>
     /// <param name="Second">Independent expression for paired statistics.</param>
+    /// <param name="Quantile">Bound fractions for exact quantile reductions.</param>
     private readonly record struct Projection(
         string Operation,
         Func<T, object?> Read,
@@ -867,7 +870,8 @@ internal sealed class SqlAggregate<T>
         Func<T, bool?>? Filter,
         string? Separator = null,
         SqlOrderedValues<T>.Term[]? Terms = null,
-        Func<T, object?>? Second = null)
+        Func<T, object?>? Second = null,
+        SqlQuantile? Quantile = null)
     {
         /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
         internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
@@ -1006,17 +1010,22 @@ internal sealed class SqlAggregate<T>
             }
             else
             {
-                AddStatistic(operation, value, compare);
+                AddStatistic(item, value, compare);
             }
         }
 
-        /// <summary>Updates median, mode or a selected endpoint.</summary>
-        /// <param name="operation">Normalized function name.</param>
+        /// <summary>Updates order statistics or a selected endpoint.</summary>
+        /// <param name="item">Bound projection.</param>
         /// <param name="value">Accepted input.</param>
         /// <param name="compare">SQL comparator.</param>
-        private void AddStatistic(string operation, object? value, Comparison<object?> compare)
+        private void AddStatistic(in Projection item, object? value, Comparison<object?> compare)
         {
-            if (operation == MedianOperation)
+            var operation = item.Operation;
+            if (item.Quantile is not null)
+            {
+                ((SqlQuantile.Sample)(Selected ??= new SqlQuantile.Sample())).Add(value!);
+            }
+            else if (operation == MedianOperation)
             {
                 ((SqlMedian)(Selected ??= new SqlMedian())).Add(value!);
             }
