@@ -10,14 +10,15 @@ internal static class GroupingAssertions
     /// <summary>Checks every output cell in projection order, including a second enumeration.</summary>
     /// <param name="sql">Statement to execute.</param>
     /// <param name="expected">Expected values.</param>
+    /// <param name="token">Reader cancellation.</param>
     /// <returns>Test completion.</returns>
-    internal static async Task CheckAsync(string sql, object?[][] expected)
+    internal static async Task CheckAsync(string sql, object?[][] expected, CancellationToken token = default)
     {
-        var query = new Database().Current.QuerySql(sql, CancellationToken.None);
+        var query = new Database().Current.QuerySql(sql, token);
         const int passes = 2;
         for (var pass = 0; pass < passes; pass++)
         {
-            var rows = await query.ToArrayAsync();
+            var rows = await query.ToArrayAsync(token);
             await Assert.That(rows.Length).IsEqualTo(expected.Length);
             for (var index = 0; index < rows.Length; index++)
             {

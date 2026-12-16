@@ -777,7 +777,9 @@ The result is 1, 2, 3 and 4. The edge from 3 back to 1 cannot restart the cycle 
 
 `UNION ALL` preserves duplicates and skips the visited set. Include a stopping condition or use a streaming outer `LIMIT`. Sorting and aggregation can require all rows before the limit takes effect. Ordinary recursive definitions stream by default. Use `AS MATERIALIZED` to buffer a finite result for reuse.
 
-The two operands must have the same width. Columns match by position. Put the self-reference in the final operand and place ordering and paging in the outer query. Mutual recursion is unsupported.
+The two operands must have the same width. Columns match by position. Put the recursive reference in the final operand and place ordering and paging in the outer query.
+
+For [mutually recursive definitions](MutualRecursion.md), each step reads the previous generation of every relation it references. The cycle stops when all members produce no new rows. A `WITH RECURSIVE` definition can also depend on a helper declared later in the same clause.
 
 ### Keyed recursion
 

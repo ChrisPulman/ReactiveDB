@@ -325,7 +325,9 @@ The parser streams records, but `InsertFromAsync` buffers the batch until parsin
 
 `TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history.
 
-Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, mutually recursive CTEs, multi-level correlation, full type and function libraries, Parquet and extensions.
+ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNION` and `UNION ALL`. Keyed recursion supports a single recursive relation.
+
+Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multi-level correlation, full type and function libraries, Parquet and extensions.
 
 ## API guide
 
