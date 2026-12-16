@@ -15,7 +15,7 @@ internal ref struct SqlConstants
 
     /// <summary>Recognizes one literal without consuming delimiters inside a quoted string.</summary>
     private static readonly Regex Literal = new(
-        @"\A(?:'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|(?:NULL|TRUE|FALSE)\b)",
+        @"\A(?:'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|(?:NULL|TRUE|FALSE)\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -184,6 +184,11 @@ internal ref struct SqlConstants
         if (bool.TryParse(token, out var boolean))
         {
             return boolean;
+        }
+
+        if (token.ContainsAny('e', 'E'))
+        {
+            return double.Parse(token, NumberStyles.Float, CultureInfo.InvariantCulture);
         }
 
         if (int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer))

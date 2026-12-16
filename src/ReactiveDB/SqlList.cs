@@ -18,6 +18,18 @@ internal static class SqlList
     /// <summary>Two-argument operations indexed by SQL function name.</summary>
     private static readonly FrozenDictionary<string, Func<object?, object?, object?>> Binary = new Dictionary<string, Func<object?, object?, object?>>(StringComparer.Ordinal)
     {
+        ["LIST_DISTANCE"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Distance),
+        ["LIST_COSINE_SIMILARITY"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Similarity),
+        ["LIST_COSINE_DISTANCE"] = static (left, right) => SqlVector.Evaluate(left, right, static (a, b) => 1 - SqlVector.Similarity(a, b)),
+        ["LIST_INNER_PRODUCT"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Dot),
+        ["LIST_DOT_PRODUCT"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Dot),
+        ["LIST_NEGATIVE_INNER_PRODUCT"] = static (left, right) => SqlVector.Evaluate(left, right, static (a, b) => -SqlVector.Dot(a, b)),
+        ["ARRAY_DISTANCE"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Distance),
+        ["ARRAY_COSINE_SIMILARITY"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Similarity),
+        ["ARRAY_COSINE_DISTANCE"] = static (left, right) => SqlVector.Evaluate(left, right, static (a, b) => 1 - SqlVector.Similarity(a, b)),
+        ["ARRAY_INNER_PRODUCT"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Dot),
+        ["ARRAY_DOT_PRODUCT"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Dot),
+        ["ARRAY_NEGATIVE_INNER_PRODUCT"] = static (left, right) => SqlVector.Evaluate(left, right, static (a, b) => -SqlVector.Dot(a, b)),
         ["LIST_APPEND"] = static (list, item) => Extend(list, item, false),
         ["LIST_PREPEND"] = static (item, list) => Extend(list, item, true),
         ["ARRAY_LENGTH"] = static (list, dimension) => list is not null && Convert.ToInt32(dimension, CultureInfo.InvariantCulture) == 1 ? List(list).Count : null,
