@@ -61,6 +61,11 @@ internal static class SqlComparison
             return CompareText(text, other);
         }
 
+        if (left is Blob binary && right is Blob payload)
+        {
+            return binary.Bytes.SequenceCompareTo(payload.Bytes);
+        }
+
         return IsNumber(left) && IsNumber(right)
             ? Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture))
             : CompareStructured(left, right, depth);

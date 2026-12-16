@@ -93,6 +93,7 @@ internal static class SqlCast
         Register(SqlTemporal.Time, new("TIME", TimePrecision: fractionalSeconds));
         Register(SqlTemporal.Timestamp, new("TIMESTAMP", TimePrecision: fractionalSeconds), "DATETIME");
         Register(Identifier, new("UUID"));
+        Register(Blob.ConvertValue, new("BLOB"), "BINARY", "VARBINARY", "BYTEA");
         return types.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
         void Register(Func<object, object?> convert, in SqlTypeInfo type, params ReadOnlySpan<string> aliases)

@@ -82,13 +82,16 @@ public sealed class ListTableTests
         await Assert.That(async () => await db.ExecuteSqlAsync(inferred, CancellationToken.None)).Throws<FormatException>();
     }
 
-    /// <summary>Rejects binary blobs as list input and unsupported dynamic storage values.</summary>
+    /// <summary>Copies mapped binary values by value and rejects unsupported dynamic storage types.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task MappedBlob()
     {
         var db = new Database();
-        var definition = new TableDefinition<int, int>("rawdata", static id => id).WithColumn("payload", static _ => new byte[1]);
+        var bytes = new byte[1];
+        var definition = new TableDefinition<int, int>("rawdata", static id => id)
+            .WithColumn("payload", _ => bytes)
+            .WithColumn("unsupported", static _ => TimeSpan.Zero);
         _ = await db.WriteAsync(
             async (tx, token) =>
             {
@@ -98,6 +101,12 @@ public sealed class ListTableTests
         var row = await db.Current.QuerySql("SELECT TRY_CAST(payload AS INTEGER[]) AS vals FROM rawdata", CancellationToken.None).SingleAsync();
         await Assert.That(row["vals"]).IsNull();
         const string copy = "CREATE TABLE copy AS SELECT payload FROM rawdata";
-        await Assert.That(async () => await db.ExecuteSqlAsync(copy, CancellationToken.None)).Throws<FormatException>();
+        _ = await db.ExecuteSqlAsync(copy, CancellationToken.None);
+        bytes[0] = 1;
+        var saved = await db.Current.QuerySql("SELECT payload FROM copy", CancellationToken.None).SingleAsync();
+        var blob = (Blob)saved["payload"]!;
+        await Assert.That(blob.Bytes[0]).IsEqualTo((byte)0);
+        const string invalid = "CREATE TABLE unknowns AS SELECT unsupported FROM rawdata";
+        await Assert.That(async () => await db.ExecuteSqlAsync(invalid, CancellationToken.None)).Throws<FormatException>();
     }
 }

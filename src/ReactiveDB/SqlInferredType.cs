@@ -26,6 +26,8 @@ internal record struct SqlInferredType
         [typeof(bool)] = "BOOLEAN",
         [typeof(string)] = "VARCHAR",
         [typeof(Guid)] = "UUID",
+        [typeof(Blob)] = "BLOB",
+        [typeof(byte[])] = "BLOB",
         [typeof(DateOnly)] = "DATE",
         [typeof(TimeOnly)] = "TIME",
         [typeof(DateTime)] = "TIMESTAMP",
