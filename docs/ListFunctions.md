@@ -4,6 +4,7 @@ List functions return new read-only lists and leave their input unchanged.
 
 - `list_sort(list [, 'ASC' | 'DESC' [, 'NULLS FIRST' | 'NULLS LAST']])` sorts ascending with nulls last by default.
 - `list_reverse_sort(list [, 'NULLS FIRST' | 'NULLS LAST'])` sorts descending with nulls last by default.
+- `list_grade_up(list [, direction [, null_order]])` returns the one-based positions that would sort the list. It accepts the same options as `list_sort`. Equal elements keep their original order. The aliases are `array_grade_up` and `grade_up`.
 - `list_distinct(list)` removes duplicates and nulls, retaining first occurrence order.
 - `list_unique(list)` counts distinct non-null values.
 
@@ -16,6 +17,8 @@ SELECT list_sort([2, NULL, 1, 2], 'DESC', 'NULLS FIRST') AS ordered,
 ```
 
 The result is `[NULL, 2, 2, 1]`, `[2, 1]` and `2`.
+
+For example, `SELECT list_grade_up([30,10,20,10])` returns `[2,4,3,1]`. Both tens come before twenty, and the earlier ten appears first.
 
 ## Measurement
 
