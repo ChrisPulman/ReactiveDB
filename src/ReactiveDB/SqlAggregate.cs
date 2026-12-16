@@ -122,7 +122,7 @@ internal sealed class SqlAggregate<T>
             }
 
             var item = _binder.Bind(expression, columns, filter);
-            var read = item.Second is null ? BindScalar(item) : BindStatistic(item, expression, filter, pairs ??= []);
+            var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
             return reductions[(expression, filter)] = read;
         }
     }
@@ -230,7 +230,8 @@ internal sealed class SqlAggregate<T>
     private static object? Finish(in Projection item, State state) => item.Operation switch
     {
         CountOperation => state.Count,
-        _ when item.Second is not null => SqlPairedStats.Read((SqlPairedStats?)state.Selected, item.Operation),
+        _ when SqlPairedStats.Supports(item.Operation) => SqlPairedStats.Read((SqlPairedStats?)state.Selected, item.Operation),
+        _ when SqlArgExtrema.Supports(item.Operation) => ((SqlArgExtremaState<T>?)state.Selected)?.Result(),
         _ when state.Count == 0 => null,
         TextOperation when item.Separator is null => null,
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
@@ -417,7 +418,7 @@ internal sealed class SqlAggregate<T>
         for (var index = 0; index < _items.Count; index++)
         {
             var item = _items[index];
-            values[_keys.Count + index] = item.Second is null ? Finish(item, states[index]) : states[index].Selected;
+            values[_keys.Count + index] = SqlPairedStats.Supports(item.Operation) ? states[index].Selected : Finish(item, states[index]);
         }
 
         if (_having is null || _having(values) == true)
@@ -709,6 +710,12 @@ internal sealed class SqlAggregate<T>
             var argument = match.Groups["argument"].Value;
             var order = SqlGrammar.SplitOrdering(ref argument);
             var distinct = match.Groups["distinct"].Success;
+            if (SqlArgExtrema.Supports(operation))
+            {
+                RequiresScan = true;
+                return BindArgExtrema(operation, argument, columns, distinct, predicate, order);
+            }
+
             if (SqlPairedStats.Supports(operation))
             {
                 RequiresScan = true;
@@ -719,6 +726,35 @@ internal sealed class SqlAggregate<T>
             var separator = Delimiter(operation, ref argument);
             var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator, Quantile = quantile };
             return BindOrdering(item, argument, order, columns);
+        }
+
+        /// <summary>Binds value-associated extrema and optional tie ordering.</summary>
+        /// <param name="operation">Function name.</param>
+        /// <param name="argument">Argument expressions.</param>
+        /// <param name="columns">Input bindings.</param>
+        /// <param name="distinct">Whether to skip duplicate pairs.</param>
+        /// <param name="filter">Optional filter.</param>
+        /// <param name="order">Optional tie ordering.</param>
+        /// <returns>Bound projection.</returns>
+        /// <exception cref="FormatException">Invalid argument count or limit.</exception>
+        private static Projection BindArgExtrema(string operation, string argument, Dictionary<string, Func<T, object?>> columns, bool distinct, Func<T, bool?>? filter, string? order)
+        {
+            var parts = SqlGrammar.Split(argument);
+            const int pair = 2;
+            const int triple = 3;
+            if (parts.Length is < pair or > triple || (parts.Length == triple && operation.EndsWith("_NULL", StringComparison.Ordinal)))
+            {
+                throw new FormatException("Expected an argument, ordering value and optional limit.");
+            }
+
+            var limit = 0;
+            if (parts.Length == triple && (!int.TryParse(parts[pair], out limit) || limit < 1))
+            {
+                throw new FormatException("The extrema limit must be a positive integer.");
+            }
+
+            var terms = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
+            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Terms: terms, Second: new SqlExpression<T>(parts[1], columns).Bind(), ArgLimit: limit);
         }
 
         /// <summary>Binds paired statistics without creating a tuple per input row.</summary>
@@ -905,6 +941,7 @@ internal sealed class SqlAggregate<T>
     /// <param name="Terms">Ordering for an order-sensitive reduction.</param>
     /// <param name="Second">Independent expression for paired statistics.</param>
     /// <param name="Quantile">Bound fractions for exact quantile reductions.</param>
+    /// <param name="ArgLimit">Maximum associated values, or zero for scalar result.</param>
     private readonly record struct Projection(
         string Operation,
         Func<T, object?> Read,
@@ -913,7 +950,8 @@ internal sealed class SqlAggregate<T>
         string? Separator = null,
         SqlOrderedValues<T>.Term[]? Terms = null,
         Func<T, object?>? Second = null,
-        SqlQuantile? Quantile = null)
+        SqlQuantile? Quantile = null,
+        int ArgLimit = 0)
     {
         /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
         internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
@@ -966,7 +1004,7 @@ internal sealed class SqlAggregate<T>
             var value = item.Read(row);
             if (item.Second is { } second)
             {
-                AddPair(item, value, second(row));
+                AddPair(item, value, second(row), row);
                 return;
             }
 
@@ -1014,8 +1052,15 @@ internal sealed class SqlAggregate<T>
         /// <param name="item">Bound reduction.</param>
         /// <param name="y">Dependent value.</param>
         /// <param name="x">Independent value.</param>
-        private void AddPair(in Projection item, object? y, object? x)
+        /// <param name="row">Current input row.</param>
+        private void AddPair(in Projection item, object? y, object? x, T row)
         {
+            if (SqlArgExtrema.Supports(item.Operation))
+            {
+                ((SqlArgExtremaState<T>)(Selected ??= new SqlArgExtremaState<T>(item.Operation, item.ArgLimit, item.Distinct, item.Terms))).Add(y, x, row);
+                return;
+            }
+
             if (y is null || x is null)
             {
                 return;
