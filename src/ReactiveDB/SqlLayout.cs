@@ -19,7 +19,7 @@ internal sealed class SqlLayout
 
     /// <summary>Table-level key declaration.</summary>
     private static readonly Regex KeyClause = new(
-        @"\A(?:PRIMARY\s+KEY|(?<unique>UNIQUE))\s*\(\s*(?<names>\w+(?:\s*,\s*\w+)*)\s*\)\z",
+        @"\A(?:CONSTRAINT\s+(?<identifier>\w+)\s+)?(?:PRIMARY\s+KEY|(?<unique>UNIQUE))\s*\(\s*(?<names>\w+(?:\s*,\s*\w+)*)\s*\)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -74,8 +74,15 @@ internal sealed class SqlLayout
 
         _keys = Bind(keys);
         EmptyIndexes = unique.ConvertAll(names => new SqlUniqueIndex(names, Selectors)).ToArray();
+        CheckExpressions = checks.ToArray();
         _checks = BindChecks(checks);
     }
+
+    /// <summary>Gets explicit key labels by unique index position, using minus one for the primary key.</summary>
+    internal Dictionary<int, string> KeyNames { get; } = [];
+
+    /// <summary>Gets the original check expressions for schema changes.</summary>
+    internal string[] CheckExpressions { get; }
 
     /// <summary>Gets the foreign keys to bind against a complete catalog.</summary>
     internal SqlReference[] References { get; }
@@ -118,6 +125,11 @@ internal sealed class SqlLayout
         text = text[(close + 1)..];
         return true;
     }
+
+    /// <summary>Preserves the identity sequence when sharing unchanged rows.</summary>
+    /// <param name="source">Original layout.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void ContinueSequence(SqlLayout source) => Volatile.Write(ref _identity, Volatile.Read(ref source._identity));
 
     /// <summary>Converts an insert or replacement into an owned row.</summary>
     /// <param name="input">Named scalar values.</param>
@@ -169,6 +181,20 @@ internal sealed class SqlLayout
         return record;
     }
 
+    /// <summary>Validates a primary key declaration.</summary>
+    /// <param name="keys">Columns already declared.</param>
+    /// <param name="names">Proposed key.</param>
+    /// <exception cref="FormatException">Multiple primary key declarations.</exception>
+    private static void DeclareKey(List<string> keys, ReadOnlySpan<string> names)
+    {
+        if (keys.Count != 0)
+        {
+            throw new FormatException("A table can have only one primary key.");
+        }
+
+        keys.AddRange(names);
+    }
+
     /// <summary>Registers constraints that do not declare a column.</summary>
     /// <param name="field">One declaration.</param>
     /// <param name="checks">Predicates to resolve.</param>
@@ -176,7 +202,7 @@ internal sealed class SqlLayout
     /// <param name="unique">Independent unique keys.</param>
     /// <returns>Whether a table constraint was found.</returns>
     /// <exception cref="FormatException">Extraneous text follows a check.</exception>
-    private static bool TableConstraint(string field, List<string> checks, List<string> keys, List<string[]> unique)
+    private bool TableConstraint(string field, List<string> checks, List<string> keys, List<string[]> unique)
     {
         if (TakeCheck(ref field, checks))
         {
@@ -187,6 +213,21 @@ internal sealed class SqlLayout
         if (!match.Success)
         {
             return false;
+        }
+
+        var label = match.Groups["identifier"];
+        if (label.Success)
+        {
+            foreach (var existing in KeyNames.Values)
+            {
+                if (existing.Equals(label.Value, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new FormatException("Repeated constraint name.");
+                }
+            }
+
+            var position = match.Groups[nameof(unique)].Success ? unique.Count : -1;
+            KeyNames[position] = label.Value;
         }
 
         var names = match.Groups["names"].Value.Split(',', StringSplitOptions.TrimEntries);
@@ -200,20 +241,6 @@ internal sealed class SqlLayout
         }
 
         return true;
-    }
-
-    /// <summary>Validates a primary key declaration.</summary>
-    /// <param name="keys">Columns already declared.</param>
-    /// <param name="names">Proposed key.</param>
-    /// <exception cref="FormatException">Multiple primary key declarations.</exception>
-    private static void DeclareKey(List<string> keys, ReadOnlySpan<string> names)
-    {
-        if (keys.Count != 0)
-        {
-            throw new FormatException("A table can have only one primary key.");
-        }
-
-        keys.AddRange(names);
     }
 
     /// <summary>Resolves predicates after all columns have been declared.</summary>

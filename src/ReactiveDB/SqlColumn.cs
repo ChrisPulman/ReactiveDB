@@ -65,7 +65,8 @@ internal sealed class SqlColumn
             }
             else if (First(part.Groups["literal"], hasDefault))
             {
-                DefaultValue = ConvertValue(SqlConstants.ConvertLiteral(part.Groups["literal"].ValueSpan));
+                DefaultLiteral = part.Groups["literal"].Value;
+                DefaultValue = ConvertValue(SqlConstants.ConvertLiteral(DefaultLiteral));
                 hasDefault = true;
             }
             else
@@ -91,6 +92,9 @@ internal sealed class SqlColumn
 
     /// <summary>Gets a value indicating whether a separate unique index is required.</summary>
     internal bool Unique { get; }
+
+    /// <summary>Gets the original literal, including escaping, for schema changes.</summary>
+    internal string? DefaultLiteral { get; }
 
     /// <summary>Gets the value for an omitted insert column.</summary>
     internal object? DefaultValue { get; }

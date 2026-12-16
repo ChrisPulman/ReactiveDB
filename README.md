@@ -335,6 +335,8 @@ ORDER BY o.id
 
 See [joins and set operations](docs/Queries.md#joins-and-set-operations) for composite keys, null-safe comparisons and join performance.
 
+To [change an existing SQL table](docs/Queries.md#changing-a-table), run `await file.ExecuteSqlAsync("ALTER TABLE inventory ADD COLUMN IF NOT EXISTS reserved INTEGER DEFAULT 0", token);`. Existing inventory rows receive zero. After adding a column, specify the original columns in inserts, for example `INSERT INTO inventory (id, product, quantity) VALUES (1, 'Notebook', 3)`.
+
 Use [named indexes](docs/Queries.md#indexes) for repeated equality lookups. For example, `CREATE INDEX stock_product ON stock(product)` indexes an existing SQL table. See [SQL writes](docs/Queries.md#sql-writes) for inserting query results, handling duplicate keys, updating rows and deleting data.
 
 ## Branding and license

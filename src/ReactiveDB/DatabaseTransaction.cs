@@ -11,6 +11,9 @@ namespace ReactiveDB;
 [System.Diagnostics.DebuggerDisplay("Base version = {Basis.Version}")]
 public sealed class DatabaseTransaction : ISqlReturningExecutor
 {
+    /// <summary>Conditional statement capture.</summary>
+    private const string Optional = "optional";
+
     /// <summary>Locally writable copies indexed by name.</summary>
     private readonly ImmutableDictionary<string, ITableState>.Builder _writes;
 
@@ -92,7 +95,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     }
 
     /// <summary>Stages one SQL mutation without committing the enclosing transaction.</summary>
-    /// <param name="sql">CREATE TABLE, INSERT, UPDATE, DELETE, TRUNCATE or DROP TABLE.</param>
+    /// <param name="sql">One table, index or row mutation, including ALTER TABLE.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Affected row count, or zero for a dropped table.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -126,6 +129,16 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         cancellationToken.ThrowIfCancellationRequested();
         var command = SqlCommand.Parse(sql, output is not null);
         var name = command.Groups[SqlCommand.TableGroup].Value;
+        if (command.Groups["alter"].Success)
+        {
+            if (!command.Groups[Optional].Success || Contains(name))
+            {
+                Alter(name, command.Groups["alter"].Value, cancellationToken);
+            }
+
+            return new(0L);
+        }
+
         if (command.Groups["index"].Success)
         {
             ChangeIndex(command.Groups, name, cancellationToken);
@@ -139,7 +152,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
 
         if (command.Groups["drop"].Success)
         {
-            if (!command.Groups["optional"].Success || Contains(name))
+            if (!command.Groups[Optional].Success || Contains(name))
             {
                 Drop(name);
             }
@@ -204,7 +217,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <summary>Checks both staged and unchanged catalog names.</summary>
     /// <param name="name">Table identifier.</param>
     /// <returns>Whether the table exists.</returns>
-    private bool Contains(string name) => _writes.ContainsKey(name) || _originals.ContainsKey(name);
+    internal bool Contains(string name) => _writes.ContainsKey(name) || _originals.ContainsKey(name);
 
     /// <summary>Builds the replacement before making it visible, including for self-referencing queries.</summary>
     /// <param name="name">Target table.</param>
@@ -236,6 +249,43 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         _owners = null;
         _writes[name] = table;
         return table.Data.Current.Rows.Count;
+    }
+
+    /// <summary>Validates a complete schema change before publishing any altered table.</summary>
+    /// <param name="name">Current table name.</param>
+    /// <param name="action">Alteration clause.</param>
+    /// <param name="token">Statement cancellation.</param>
+    private void Alter(string name, string action, CancellationToken token)
+    {
+        var edit = new SqlAlter(name, action);
+        var changes = edit.Prepare(this, token);
+        if (changes.Count == 0)
+        {
+            return;
+        }
+
+        var relations = Relations;
+        if (Related(name) || changes[edit.Destination].Layout.References.Length != 0)
+        {
+            var catalog = _originals.SetItems(_writes).Remove(name);
+            foreach (var pair in changes)
+            {
+                catalog = catalog.SetItem(pair.Key, pair.Value);
+            }
+
+            relations = SqlRelations.Restore(new(Basis.Version, catalog), token).Relations;
+        }
+
+        token.ThrowIfCancellationRequested();
+        _originals = _originals.Remove(name);
+        _ = _writes.Remove(name);
+        foreach (var pair in changes)
+        {
+            _writes[pair.Key] = pair.Value;
+        }
+
+        Relations = relations;
+        _owners = null;
     }
 
     /// <summary>Resolves standalone index names across staged and unchanged tables.</summary>
@@ -280,7 +330,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
                 ((SqlTable)Writable(owner)).DropIndex(index);
                 _ = owners.Remove(index);
             }
-            else if (!groups["optional"].Success)
+            else if (!groups[Optional].Success)
             {
                 throw new KeyNotFoundException(index);
             }

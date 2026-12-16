@@ -117,3 +117,16 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Category, 100 matches | 6,099.98 µs | 28.79 µs | 21.96 KB | 21.94 KB |
 
 A second run with the same data also favored both lookups. These short runs measure selective reads. They exclude index construction, ongoing write costs and the memory retained by the index.
+
+## Schema changes
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlAlterBenchmarks*' --job short --inProcess`. Setup checks the population of a two-column table with a primary key. The metadata case repeatedly sets a default. The rewrite case evaluates `USING id` for each row and rebuilds its primary index.
+
+| Windows x64, .NET 10.0.14 | Rows | Mean | Allocated |
+| --- | ---: | ---: | ---: |
+| Set default | 100 | 9.54 µs | 12.69 KB |
+| Set default | 10,000 | 9.36 µs | 12.69 KB |
+| Rewrite values | 100 | 22.10 µs | 25.48 KB |
+| Rewrite values | 10,000 | 1,721.60 µs | 1,340.33 KB |
+
+Sharing immutable rows kept the measured allocations for setting a default constant at both sizes. These are separate operations with different semantics. Results exclude journal writes, secondary indexes and foreign key validation.

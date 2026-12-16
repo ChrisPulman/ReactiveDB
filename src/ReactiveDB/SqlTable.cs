@@ -62,6 +62,19 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
             : ExecuteIndexedAsync(command, transaction, projection, token);
     }
 
+    /// <summary>Shares row and index snapshots across metadata-only changes.</summary>
+    /// <param name="schema">Replacement layout with identical storage offsets.</param>
+    /// <returns>Detached table requiring a full journal record.</returns>
+    internal SqlTable Rebind(SqlLayout schema)
+    {
+        schema.ContinueSequence(Layout);
+        return new(schema, (Table<object, SqlRecord>)((ITableState)Data).Fork(false))
+        {
+            Indexes = Array.ConvertAll(Indexes, index => index.Rebind(schema)),
+            Lookups = Array.ConvertAll(Lookups, lookup => lookup with { Projection = lookup.Projection.Rebind(schema) }),
+        };
+    }
+
     /// <summary>Registers standalone index names for catalog operations.</summary>
     /// <param name="owners">Name map.</param>
     /// <param name="name">Owning table.</param>

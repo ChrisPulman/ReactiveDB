@@ -54,6 +54,15 @@ internal sealed class SqlUniqueIndex
     /// <summary>Gets the immutable owner of each populated key.</summary>
     internal ImmutableDictionary<object, object> Entries { get; }
 
+    /// <summary>Maps the same immutable entries to renamed columns.</summary>
+    /// <param name="layout">New names in original storage order.</param>
+    /// <returns>Rebound index.</returns>
+    internal SqlUniqueIndex Rebind(SqlLayout layout)
+    {
+        var names = Array.ConvertAll(_positions, position => layout.Columns[position].Name);
+        return new(new(names, layout.Selectors, Name), Entries);
+    }
+
     /// <summary>Checks a conflict target regardless of declaration order.</summary>
     /// <param name="names">Requested columns.</param>
     /// <returns>Whether the target matches exactly.</returns>

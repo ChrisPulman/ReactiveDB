@@ -53,6 +53,35 @@ Deleting product 1 now fails. Delete the order or move it to another existing pr
 - Changes are checked against the resulting statement, including self-references, conflict updates and writes with `RETURNING`. A failed statement leaves prior transaction changes intact. Constraints are immediate. Cascading actions and deferred checks are unsupported.
 - Opening a `.dbrx` file rebuilds reference counts after replaying its journal. Later writes update counts for affected rows only.
 
+## Changing a table
+
+Use `ALTER TABLE` on SQL-created tables. Each successful statement returns zero. The following migration adds a reorder threshold to the [stock table](#creating-tables), changes the default for future inserts and widens the quantity type. Run all three statements in one transaction so they commit together.
+
+```csharp
+await db.WriteAsync(static async (tx, token) =>
+{
+    await tx.ExecuteSqlAsync("ALTER TABLE stock ADD COLUMN IF NOT EXISTS reorder_at INTEGER DEFAULT 5", token);
+    await tx.ExecuteSqlAsync("ALTER TABLE stock ALTER COLUMN reorder_at SET DEFAULT 10", token);
+    await tx.ExecuteSqlAsync("ALTER TABLE stock ALTER COLUMN quantity SET DATA TYPE BIGINT USING quantity", token);
+}, CancellationToken.None);
+```
+
+On the first run, existing rows receive 5. Later inserts that omit `reorder_at` receive 10. Prefer explicit column lists for inserts so new columns can use their defaults.
+
+| Operation | Example |
+| --- | --- |
+| Rename a column | `ALTER TABLE stock RENAME COLUMN reorder_at TO threshold` |
+| Require populated values | `ALTER TABLE stock ALTER COLUMN threshold SET NOT NULL` |
+| Allow nulls again | `ALTER TABLE stock ALTER COLUMN threshold DROP NOT NULL` |
+| Remove a default | `ALTER TABLE stock ALTER COLUMN threshold DROP DEFAULT` |
+| Convert existing values | `ALTER TABLE stock ALTER COLUMN cost TYPE DECIMAL(12,2) USING cost * 1.05` |
+| Remove a column | `ALTER TABLE stock DROP COLUMN IF EXISTS threshold` |
+| Rename a table | `ALTER TABLE stock RENAME TO inventory` |
+
+Add a key to an unkeyed table with `ALTER TABLE customers ADD CONSTRAINT customer_pk PRIMARY KEY (id)`. Use `ADD UNIQUE (email)` for an unnamed unique key or `ADD CONSTRAINT email_key UNIQUE (email)` to give it a name. Remove a named key with `DROP CONSTRAINT email_key`. Existing rows must satisfy the new constraints. A referenced key must remain valid for all dependent tables.
+
+Renames update affected foreign keys, checks and indexes. Default changes and renames share existing in-memory rows. Setting `NOT NULL` checks the column first. Adding, dropping and converting columns rebuilds the rows and indexes. An invalid conversion or duplicate key prevents publication of the entire statement. A captured snapshot keeps the old schema. File transactions journal the full changed tables, so allow space for a replacement copy.
+
 ## Indexes
 
 Use a named index for repeated equality lookups on SQL-created tables. Pass each definition to `ExecuteSqlAsync`. The following example uses the [stock table](#creating-tables).
