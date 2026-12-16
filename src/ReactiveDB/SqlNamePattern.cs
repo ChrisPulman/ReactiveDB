@@ -37,6 +37,9 @@ internal sealed class SqlNamePattern
     /// <summary>Parsed expression tree.</summary>
     private readonly Node? _root;
 
+    /// <summary>Literal comparison mode.</summary>
+    private readonly StringComparison _comparison;
+
     /// <summary>Current parser position.</summary>
     private int _offset;
 
@@ -47,13 +50,15 @@ internal sealed class SqlNamePattern
     /// <param name="pattern">The pattern.</param>
     /// <param name="whole">Require a whole-name match.</param>
     /// <param name="glob">Use wildcard syntax.</param>
-    internal SqlNamePattern(string pattern, bool whole, bool glob)
+    /// <param name="ignoreCase">Match invariant case equivalents.</param>
+    internal SqlNamePattern(string pattern, bool whole, bool glob, bool ignoreCase = false)
     {
         if (pattern.Length > MaximumPatternLength)
         {
             throw InvalidPattern();
         }
 
+        _comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         _pattern = pattern;
         _whole = whole;
         _glob = glob;
@@ -63,6 +68,7 @@ internal sealed class SqlNamePattern
         }
 
         _root = glob ? ParseGlob() : ParseAlternatives(0);
+        Configure(_root, ignoreCase);
         if (_offset != pattern.Length)
         {
             throw InvalidPattern();
@@ -107,6 +113,13 @@ internal sealed class SqlNamePattern
 
         return MatchExpression(_root, name);
     }
+
+    /// <summary>Checks the pattern and case option for a repeated match.</summary>
+    /// <param name="pattern">Pattern text.</param>
+    /// <param name="ignoreCase">Ignore character case.</param>
+    /// <returns>Whether this parsed expression can be reused.</returns>
+    internal bool MatchesPattern(string pattern, bool ignoreCase) =>
+        _pattern == pattern && _comparison == (ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>Creates a deterministic pattern validation error.</summary>
     /// <returns>A validation exception.</returns>
@@ -289,7 +302,7 @@ internal sealed class SqlNamePattern
         var found = false;
         foreach (var range in node.Ranges)
         {
-            found |= value >= range.First && value <= range.Last;
+            found |= Range(value, range, node.IgnoreCase);
         }
 
         foreach (var category in node.Categories)
@@ -304,6 +317,35 @@ internal sealed class SqlNamePattern
         }
 
         return found != node.Negate;
+    }
+
+    /// <summary>Checks a character range with optional invariant folding.</summary>
+    /// <param name="value">Input character.</param>
+    /// <param name="range">Inclusive range.</param>
+    /// <param name="ignoreCase">Apply folding.</param>
+    /// <returns>Whether accepted.</returns>
+    private static bool Range(char value, (char First, char Last) range, bool ignoreCase)
+    {
+        if (value >= range.First && value <= range.Last)
+        {
+            return true;
+        }
+
+        var upper = char.ToUpperInvariant(value);
+        var lower = char.ToLowerInvariant(value);
+        return ignoreCase && ((upper >= range.First && upper <= range.Last) || (lower >= range.First && lower <= range.Last));
+    }
+
+    /// <summary>Configures matching flags across the parsed tree.</summary>
+    /// <param name="node">Node.</param>
+    /// <param name="ignoreCase">Case mode.</param>
+    private static void Configure(Node node, bool ignoreCase)
+    {
+        node.IgnoreCase = ignoreCase;
+        foreach (var child in node.Children)
+        {
+            Configure(child, ignoreCase);
+        }
     }
 
     /// <summary>Creates a literal character node.</summary>
@@ -350,10 +392,10 @@ internal sealed class SqlNamePattern
         var literal = LiteralText();
         if (_pattern.StartsWith('^'))
         {
-            return _pattern.EndsWith('$') ? name.SequenceEqual(literal) : name.StartsWith(literal);
+            return _pattern.EndsWith('$') ? name.Equals(literal, _comparison) : name.StartsWith(literal, _comparison);
         }
 
-        return _pattern.EndsWith('$') ? name.EndsWith(literal) : name.Contains(literal, StringComparison.Ordinal);
+        return _pattern.EndsWith('$') ? name.EndsWith(literal, _comparison) : name.Contains(literal, _comparison);
     }
 
     /// <summary>Searches possible starting positions in order.</summary>
@@ -698,6 +740,9 @@ internal sealed class SqlNamePattern
     {
         /// <summary>Gets the operation to evaluate.</summary>
         internal Kind Kind { get; } = kind;
+
+        /// <summary>Gets or sets case folding.</summary>
+        internal bool IgnoreCase { get; set; }
 
         /// <summary>Gets the ordered operands.</summary>
         internal List<Node> Children { get; } = new();
