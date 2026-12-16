@@ -12,6 +12,12 @@ namespace ReactiveDB;
 /// <param name="terms">Optional local ordering used for equal comparison values.</param>
 internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool distinct, SqlOrderedValues<T>.Term[]? terms)
 {
+    /// <summary>Whether larger comparison values rank first.</summary>
+    private readonly bool _descending = operation.Contains("MAX", StringComparison.Ordinal);
+
+    /// <summary>Whether null arguments may win.</summary>
+    private readonly bool _includeNull = operation.EndsWith("_NULL", StringComparison.Ordinal);
+
     /// <summary>Best candidates in ascending selection order.</summary>
     private readonly List<Entry> _best = [];
 
@@ -29,25 +35,19 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
             return;
         }
 
-        var keys = terms is null ? null : Array.ConvertAll(terms, term => term.Read is null ? argument : term.Read(row));
-        var candidate = new Entry(argument, value!, keys);
-        var position = 0;
-        while (position < _best.Count && Compare(_best[position], candidate) <= 0)
-        {
-            position++;
-        }
-
+        var candidate = new Entry(argument, value!, ReadKeys(row, argument));
         var capacity = Math.Max(limit, 1);
-        if (position >= capacity)
+        if (_best.Count == capacity)
         {
-            return;
+            if (Compare(_best[^1], candidate) <= 0)
+            {
+                return;
+            }
+
+            _best.RemoveAt(capacity - 1);
         }
 
-        _best.Insert(position, candidate);
-        if (_best.Count > capacity)
-        {
-            _best.RemoveAt(capacity);
-        }
+        _best.Insert(Position(candidate), candidate);
     }
 
     /// <summary>Returns a scalar or a detached list in extreme-first order.</summary>
@@ -62,12 +62,56 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
         return limit == 0 ? _best[0].Argument : _best.ConvertAll(static entry => entry.Argument).AsReadOnly();
     }
 
+    /// <summary>Finds the first strictly worse candidate so ties retain input order.</summary>
+    /// <param name="candidate">New input.</param>
+    /// <returns>Stable insertion position.</returns>
+    private int Position(Entry candidate)
+    {
+        const int halves = 2;
+        var lower = 0;
+        var upper = _best.Count;
+        while (lower < upper)
+        {
+            var middle = lower + ((upper - lower) / halves);
+            if (Compare(_best[middle], candidate) <= 0)
+            {
+                lower = middle + 1;
+            }
+            else
+            {
+                upper = middle;
+            }
+        }
+
+        return lower;
+    }
+
+    /// <summary>Evaluates local sort keys only when an ordering was requested.</summary>
+    /// <param name="row">Current row.</param>
+    /// <param name="argument">Already evaluated argument.</param>
+    /// <returns>Keys for tie breaking.</returns>
+    private object?[]? ReadKeys(T row, object? argument)
+    {
+        if (terms is null)
+        {
+            return null;
+        }
+
+        var keys = new object?[terms.Length];
+        for (var index = 0; index < terms.Length; index++)
+        {
+            keys[index] = terms[index].Read is { } read ? read(row) : argument;
+        }
+
+        return keys;
+    }
+
     /// <summary>Applies null and distinct rules.</summary>
     /// <param name="argument">Associated value.</param>
     /// <param name="value">Ordering value.</param>
     /// <returns>Whether the pair is accepted.</returns>
     private bool Accept(object? argument, object? value) =>
-        value is not null && (argument is not null || operation.EndsWith("_NULL", StringComparison.Ordinal))
+        value is not null && (argument is not null || _includeNull)
             && (!distinct || (_seen ??= new HashSet<object?[]>(SqlKeyComparer.Instance)).Add([argument, value]));
 
     /// <summary>Compares extrema first and then local ordering keys.</summary>
@@ -76,8 +120,7 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     /// <returns>Relative selection order.</returns>
     private int Compare(Entry left, Entry right)
     {
-        var descending = operation.Contains("MAX", StringComparison.Ordinal);
-        var result = descending ? SqlComparison.Compare(right.Value, left.Value) : SqlComparison.Compare(left.Value, right.Value);
+        var result = _descending ? SqlComparison.Compare(right.Value, left.Value) : SqlComparison.Compare(left.Value, right.Value);
         if (result != 0 || terms is null)
         {
             return result;

@@ -32,6 +32,9 @@ public sealed class ArgExtremaTests
         await GroupingAssertions.CheckAsync(sql + source, [["b", "c", "a", "b", "c", "a"]]);
         const string equal = "SELECT arg_min(label,n ORDER BY n,label) FROM (VALUES ('a',1),('a',1),('b',1)) t(label,n)";
         await GroupingAssertions.CheckAsync(equal, [["a"]]);
+        const string ranked = "SELECT arg_max(label,n,3 ORDER BY label)[1], arg_max(label,n,3 ORDER BY label)[2], "
+            + "arg_max(label,n,3 ORDER BY label)[3] FROM (VALUES ('b',2),('a',2),('c',1),('d',4),('e',0)) t(label,n)";
+        await GroupingAssertions.CheckAsync(ranked, [["d", "a", "b"]]);
     }
 
     /// <summary>Checks a sliding frame and an excluded current row.</summary>
