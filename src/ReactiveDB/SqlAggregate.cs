@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
 using System.Text;
 
 namespace ReactiveDB;
@@ -241,8 +240,8 @@ internal sealed class SqlAggregate<T>
         TextOperation => state.Selected!.ToString(),
         _ when state.Selected is SqlBitAggregate bits => bits.Result,
         _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
-        "SUM" => state.Sum,
-        "AVG" => state.Sum / state.Count,
+        "SUM" => state.Sum.Value,
+        "AVG" => state.Sum.Average(state.Count),
         ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
         _ => state.Selected,
     };
@@ -928,11 +927,14 @@ internal sealed class SqlAggregate<T>
         /// <summary>Seen inputs for distinct reductions.</summary>
         private HashSet<object?>? _seen;
 
+        /// <summary>Numeric accumulator.</summary>
+        private SqlSum _sum;
+
         /// <summary>Gets the number of accepted rows.</summary>
         public long Count { get; private set; }
 
         /// <summary>Gets the accumulated numeric value.</summary>
-        public decimal Sum { get; private set; }
+        public readonly SqlSum Sum => _sum;
 
         /// <summary>Gets the selected scalar or collected list.</summary>
         public object? Selected { get; private set; }
@@ -940,10 +942,10 @@ internal sealed class SqlAggregate<T>
         /// <summary>Combines numeric totals for disjoint segments.</summary>
         /// <param name="count">Following segment count.</param>
         /// <param name="sum">Following segment sum.</param>
-        public void Merge(long count, decimal sum)
+        public void Merge(long count, SqlSum sum)
         {
             Count += count;
-            Sum += sum;
+            _sum.Merge(sum);
         }
 
         /// <summary>Applies the local filter before adding a row.</summary>
@@ -1006,7 +1008,7 @@ internal sealed class SqlAggregate<T>
             Count--;
             if (item.Operation != CountOperation)
             {
-                Sum -= Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+                _sum.Add(value, true);
             }
         }
 
@@ -1044,7 +1046,7 @@ internal sealed class SqlAggregate<T>
             }
             else if (operation is "SUM" or "AVG")
             {
-                Sum += Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+                _sum.Add(value!, false);
             }
             else if (operation == ListOperation)
             {
