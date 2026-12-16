@@ -53,6 +53,11 @@ internal static class SqlDateParts
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (SqlTemporalConstructor.Supports(name))
+        {
+            return SqlTemporalConstructor.Bind(name, args);
+        }
+
         if (SqlDateDifference.Supports(name))
         {
             return SqlDateDifference.Bind(name, args);

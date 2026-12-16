@@ -1,0 +1,167 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+
+namespace ReactiveDB;
+
+/// <summary>Builds calendar and clock values from scalar parts.</summary>
+internal static class SqlTemporalConstructor
+{
+    /// <summary>Number of components in a timestamp.</summary>
+    private const int TimestampParts = 6;
+
+    /// <summary>Number of components in a date or time.</summary>
+    private const int Three = 3;
+
+    /// <summary>Recognizes constructor names.</summary>
+    /// <param name="name">Uppercase SQL name.</param>
+    /// <returns>Whether supported.</returns>
+    internal static bool Supports(string name) => name is "MAKE_DATE" or "MAKE_TIME" or "MAKE_TIMESTAMP" or "MAKE_TIMESTAMP_MS" or "MAKE_TIMESTAMP_NS";
+
+    /// <summary>Validates constructor arity.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Arguments.</param>
+    /// <returns>Bound constructor.</returns>
+    /// <exception cref="FormatException">Unsupported arity.</exception>
+    internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
+    {
+        var valid = name switch
+        {
+            "MAKE_DATE" => args.Count is 1 or Three,
+            "MAKE_TIME" => args.Count == Three,
+            "MAKE_TIMESTAMP" => args.Count is 1 or TimestampParts,
+            _ => args.Count == 1,
+        };
+        if (!valid)
+        {
+            throw new FormatException("Invalid temporal constructor arity.");
+        }
+
+        return row => Construct(name, args, row);
+    }
+
+    /// <summary>Reads all arguments once and handles SQL null propagation.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Argument readers.</param>
+    /// <param name="row">Current row.</param>
+    /// <returns>Constructed value or null.</returns>
+    private static object? Construct<T>(string name, List<Func<T, object?>> args, T row)
+    {
+        Components buffer = default;
+        var values = buffer[..args.Count];
+        for (var index = 0; index < values.Length; index++)
+        {
+            if (args[index](row) is not { } value)
+            {
+                return null;
+            }
+
+            values[index] = value;
+        }
+
+        return Evaluate(name, values);
+    }
+
+    /// <summary>Builds a date, time or timestamp.</summary>
+    /// <param name="name">Function name.</param>
+    /// <param name="values">Non-null operands.</param>
+    /// <returns>Temporal value.</returns>
+    /// <exception cref="FormatException">Invalid or out-of-range components.</exception>
+    private static object? Evaluate(string name, ReadOnlySpan<object> values)
+    {
+        try
+        {
+            if (name == "MAKE_DATE")
+            {
+                return Date(values);
+            }
+
+            if (name == "MAKE_TIME")
+            {
+                return new TimeOnly(ClockTicks(values, 0));
+            }
+
+            if (values.Length == TimestampParts)
+            {
+                var date = new DateOnly(Integer(values[0]), Integer(values[1]), Integer(values[2]));
+                return date.ToDateTime(TimeOnly.MinValue).AddTicks(ClockTicks(values, Three));
+            }
+
+            var n = Convert.ToInt64(values[0], CultureInfo.InvariantCulture);
+            const long nanosecondsPerTick = 100;
+            var ticks = name switch
+            {
+                "MAKE_TIMESTAMP_MS" => checked(n * TimeSpan.TicksPerMillisecond),
+                "MAKE_TIMESTAMP_NS" => n / nanosecondsPerTick,
+                _ => checked(n * TimeSpan.TicksPerMicrosecond),
+            };
+            return DateTime.SpecifyKind(DateTime.UnixEpoch.AddTicks(ticks), DateTimeKind.Unspecified);
+        }
+        catch (Exception error) when (error is ArgumentOutOfRangeException or OverflowException or InvalidCastException)
+        {
+            throw new FormatException("Invalid temporal constructor value.", error);
+        }
+    }
+
+    /// <summary>Builds dates from parts, a named structure or days since the epoch.</summary>
+    /// <param name="values">Arguments.</param>
+    /// <returns>Date or null when a struct field is null.</returns>
+    /// <exception cref="FormatException">Missing structure fields.</exception>
+    private static DateOnly? Date(ReadOnlySpan<object> values)
+    {
+        if (values.Length == Three)
+        {
+            return new DateOnly(Integer(values[0]), Integer(values[1]), Integer(values[2]));
+        }
+
+        if (values[0] is IReadOnlyDictionary<string, object?> fields)
+        {
+            if (!fields.TryGetValue("year", out var year) || !fields.TryGetValue("month", out var month) || !fields.TryGetValue("day", out var day))
+            {
+                throw new FormatException("Date struct requires year, month and day.");
+            }
+
+            return year is null || month is null || day is null ? null : new DateOnly(Integer(year), Integer(month), Integer(day));
+        }
+
+        return DateOnly.FromDateTime(DateTime.UnixEpoch).AddDays(Integer(values[0]));
+    }
+
+    /// <summary>Builds a time using microsecond seconds precision.</summary>
+    /// <param name="values">Component values.</param>
+    /// <param name="offset">Hour offset.</param>
+    /// <returns>Clock ticks including any rounding carry.</returns>
+    /// <exception cref="FormatException">Seconds are outside their valid range.</exception>
+    private static long ClockTicks(ReadOnlySpan<object> values, int offset)
+    {
+        const int two = 2;
+        const decimal minute = 60M;
+        const decimal microsecondsPerSecond = 1_000_000M;
+        var seconds = Convert.ToDecimal(values[offset + two], CultureInfo.InvariantCulture);
+        if (seconds < 0 || seconds >= minute)
+        {
+            throw new FormatException("Seconds must be between zero and sixty.");
+        }
+
+        var micros = decimal.ToInt64(decimal.Round(seconds * microsecondsPerSecond, 0, MidpointRounding.AwayFromZero));
+        return new TimeOnly(Integer(values[offset]), Integer(values[offset + 1])).Ticks + (micros * TimeSpan.TicksPerMicrosecond);
+    }
+
+    /// <summary>Converts an integer component.</summary>
+    /// <param name="value">Numeric input.</param>
+    /// <returns>Integer value.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static int Integer(object value) => Convert.ToInt32(value, CultureInfo.InvariantCulture);
+
+    /// <summary>Inline storage for the largest constructor signature.</summary>
+    [System.Runtime.CompilerServices.InlineArray(TimestampParts)]
+    private struct Components
+    {
+        /// <summary>First component in the inline buffer.</summary>
+        private object _first;
+    }
+}
