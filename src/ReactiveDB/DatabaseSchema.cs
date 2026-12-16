@@ -54,6 +54,7 @@ public sealed class DatabaseSchema
         writer.WriteStringValue("ReactiveDB/Checkpoint2");
         writer.WriteNumberValue(snapshot.Version);
         writer.WriteStringValue(snapshot.CommitId);
+        SqlSequenceStorage.Write(writer, SqlSequence.Empty, snapshot.Sequences);
         foreach (var pair in snapshot.Tables)
         {
             writer.WriteStartArray();
@@ -103,11 +104,18 @@ public sealed class DatabaseSchema
             throw new InvalidDataException("Unsupported ReactiveDB checkpoint format.");
         }
 
+        var sequences = SqlSequence.Empty;
         var tables = ImmutableDictionary.CreateBuilder<string, ITableState>(StringComparer.OrdinalIgnoreCase);
         for (var index = firstTable; index < root.GetArrayLength(); index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var entry = root[index];
+            if (entry[0].ValueKind == JsonValueKind.Null)
+            {
+                sequences = SqlSequenceStorage.Read(entry, sequences);
+                continue;
+            }
+
             var name = entry[0].GetString()!;
             tables.Add(name, entry[1].ValueKind switch
             {
@@ -117,7 +125,7 @@ public sealed class DatabaseSchema
             });
         }
 
-        return new(root[1].GetInt64(), tables.ToImmutable(), identity);
+        return new(root[1].GetInt64(), tables.ToImmutable(), identity) { Sequences = sequences };
     }
 
     /// <summary>Records changed rows, new tables and dropped names at a commit boundary.</summary>
@@ -133,6 +141,7 @@ public sealed class DatabaseSchema
         writer.WriteNumberValue(after.Version);
         writer.WriteStringValue(transaction.Basis.CommitId);
         writer.WriteStringValue(after.CommitId);
+        SqlSequenceStorage.Write(writer, transaction.Basis.Sequences, after.Sequences);
         foreach (var original in before)
         {
             if (after.Tables.ContainsKey(original.Key))
@@ -186,12 +195,19 @@ public sealed class DatabaseSchema
             throw new InvalidDataException("Unexpected journal format, version or parent commit.");
         }
 
+        var sequences = before.Sequences;
         var tables = before.Tables.ToBuilder();
         const int firstEntry = commitIndex + 1;
         for (var index = firstEntry; index < root.GetArrayLength(); index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var entry = root[index];
+            if (entry[0].ValueKind == JsonValueKind.Null)
+            {
+                sequences = SqlSequenceStorage.Read(entry, sequences);
+                continue;
+            }
+
             var name = entry[0].GetString()!;
             if (entry.GetArrayLength() == 1)
             {
@@ -208,7 +224,7 @@ public sealed class DatabaseSchema
             };
         }
 
-        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid());
+        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid()) { Sequences = sequences };
     }
 
     /// <summary>Writes the version and row array from a single table.</summary>

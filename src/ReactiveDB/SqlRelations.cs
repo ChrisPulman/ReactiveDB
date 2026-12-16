@@ -29,7 +29,7 @@ internal static class SqlRelations
             }
         }
 
-        return relations.IsEmpty ? snapshot : new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = relations };
+        return relations.IsEmpty ? snapshot : new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = relations, Sequences = snapshot.Sequences };
     }
 
     /// <summary>Removes outgoing dependencies and restricts incoming ones.</summary>

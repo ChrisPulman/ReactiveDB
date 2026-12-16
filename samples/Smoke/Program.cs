@@ -152,6 +152,9 @@ try
             {
                 _ = await transaction.Create(numbers).InsertFromAsync(current, token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE TABLE copied AS SELECT id FROM numbers", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("CREATE SEQUENCE ids", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("CREATE TABLE events (id BIGINT PRIMARY KEY DEFAULT nextval('ids'))", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("INSERT INTO events DEFAULT VALUES", token).ConfigureAwait(false);
                 const string create = "CREATE TABLE amounts (id INTEGER PRIMARY KEY, code INTEGER UNIQUE, amount DECIMAL(8,2) DEFAULT 1 CHECK (amount > 0))";
                 _ = await transaction.ExecuteSqlAsync(create, token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("INSERT INTO amounts (id, code) SELECT id, id AS code FROM copied", token).ConfigureAwait(false);
@@ -181,6 +184,13 @@ try
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
     var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
+    var eventRows = await recovered.ExecuteReturningAsync("INSERT INTO events DEFAULT VALUES RETURNING id", CancellationToken.None).ConfigureAwait(false);
+    const long secondKey = 2;
+    if (eventRows[0]["id"] is not secondKey)
+    {
+        return 1;
+    }
+
     const int expectedDetails = 2;
     if (matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
     {

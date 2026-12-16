@@ -133,13 +133,14 @@ internal sealed class SqlLayout
 
     /// <summary>Converts an insert or replacement into an owned row.</summary>
     /// <param name="input">Named scalar values.</param>
+    /// <param name="transaction">Source for generated defaults.</param>
     /// <returns>A validated record.</returns>
-    internal SqlRecord Create(Row input)
+    internal SqlRecord Create(Row input, DatabaseTransaction transaction)
     {
         var values = new object?[Columns.Length];
         for (var index = 0; index < values.Length; index++)
         {
-            values[index] = input[Columns[index].Name];
+            values[index] = SqlNext.Resolve(input[Columns[index].Name], transaction);
         }
 
         return Build(values, null);

@@ -139,15 +139,16 @@ internal sealed class SqlWriter<TKey, TRow>(
         return targets;
     }
 
-    /// <summary>Maps input positions to columns and supplies null for omitted values.</summary>
+    /// <summary>Maps input positions to columns, reusing storage for internal SQL constructors.</summary>
     /// <param name="row">Projected input.</param>
     /// <param name="source">Source labels.</param>
     /// <param name="targets">Target names.</param>
+    /// <param name="buffer">Reusable storage when the constructor cannot retain its input.</param>
     /// <returns>Column values for row construction.</returns>
-    private Dictionary<string, object?> Align(Row row, string[] source, string[] targets)
+    private Dictionary<string, object?> Align(Row row, string[] source, string[] targets, Dictionary<string, object?>? buffer)
     {
-        var values = new Dictionary<string, object?>(columns.Count, StringComparer.OrdinalIgnoreCase);
-        if (targets.Length < columns.Count)
+        var values = buffer ?? new Dictionary<string, object?>(columns.Count, StringComparer.OrdinalIgnoreCase);
+        if (values.Count == 0 && targets.Length < columns.Count)
         {
             foreach (var name in columns.Keys)
             {
@@ -210,12 +211,25 @@ internal sealed class SqlWriter<TKey, TRow>(
         var targets = Targets(groups, source.Names);
         var direct = targets.Length == columns.Count && source.Names.AsSpan().SequenceEqual(targets);
         var seen = options.Secondary is null && (ignore || groups[Change].Success) ? new HashSet<TKey>() : null;
+        Dictionary<string, object?>? buffer = null;
         var batch = new List<TRow>();
         await using var cursor = source.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
-            var row = create(direct ? cursor.Current : Align(cursor.Current, source.Names, targets));
+            var input = cursor.Current;
+            if (!direct)
+            {
+                var aligned = Align(input, source.Names, targets, buffer);
+                if (options.Defaults is not null)
+                {
+                    buffer = aligned;
+                }
+
+                input = aligned;
+            }
+
+            var row = create(input);
             if (Accepted(row, seen, ignore))
             {
                 batch.Add(row);

@@ -9,7 +9,7 @@ namespace ReactiveDB;
 
 /// <summary>Stages catalog and table changes for one transaction. Use from one logical writer.</summary>
 [System.Diagnostics.DebuggerDisplay("Base version = {Basis.Version}")]
-public sealed class DatabaseTransaction : ISqlReturningExecutor
+public sealed partial class DatabaseTransaction : ISqlReturningExecutor
 {
     /// <summary>Conditional creation capture.</summary>
     private const string Preserve = "preserve";
@@ -37,6 +37,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         _writes = ImmutableDictionary.CreateBuilder<string, ITableState>(basis.Tables.KeyComparer);
         _trackChanges = trackChanges;
         Basis = basis;
+        _sequences = basis.Sequences;
         Relations = basis.Relations;
         _originals = basis.Tables;
     }
@@ -127,11 +128,34 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <param name="cancellationToken">Cancellation before publication.</param>
     /// <returns>Affected row count.</returns>
     /// <exception cref="FormatException">Statement and result type disagree.</exception>
-    internal ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (output is not null && SqlSequenceQuery.Evaluate(sql, Sequences, this, cancellationToken) is { } row)
+        {
+            output.Add(row);
+            return new(1L);
+        }
+
         var command = SqlCommand.Parse(sql, output is not null);
         var name = command.Groups[SqlCommand.TableGroup].Value;
+        if (command.Groups["sequence"].Success)
+        {
+            ChangeSequence(name, command.Groups);
+            return new(0L);
+        }
+
+        return Dispatch(command, name, output, cancellationToken);
+    }
+
+    /// <summary>Dispatches a table, view or index operation.</summary>
+    /// <param name="command">Parsed statement.</param>
+    /// <param name="name">Target name.</param>
+    /// <param name="output">Projected rows.</param>
+    /// <param name="cancellationToken">Statement cancellation.</param>
+    /// <returns>Affected rows.</returns>
+    internal ValueTask<long> Dispatch(Match command, string name, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    {
         if (command.Groups["view"].Success)
         {
             ChangeView(name, command.Groups, cancellationToken);
@@ -209,7 +233,9 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <returns>Bound source.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal SqlResult BindSql(string sql, CancellationToken token) =>
-        CatalogQuery.Execute(sql, Resolve, token);
+        SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
+            ? SqlSequenceQuery.Result(row)
+            : CatalogQuery.Execute(sql, Resolve, token);
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>
@@ -221,7 +247,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
             catalog[pair.Key] = pair.Value.Fork(false);
         }
 
-        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty) { Relations = Relations };
+        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty) { Relations = Relations, Sequences = Sequences };
     }
 
     /// <summary>Checks both staged and unchanged catalog names.</summary>
@@ -352,6 +378,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
             ? await SqlTableSource.CopyAsync(BindSql(query.Value, token), token).ConfigureAwait(false)
             : new SqlTable(groups["definition"].Value);
         token.ThrowIfCancellationRequested();
+        ValidateDefaults(table);
         Relations = SqlRelations.Create(this, name, table);
         _owners = null;
         _writes[name] = table;
@@ -364,13 +391,14 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <param name="token">Statement cancellation.</param>
     private void Alter(string name, string action, CancellationToken token)
     {
-        var edit = new SqlAlter(name, action);
+        var edit = new SqlAlter(name, action, this);
         var changes = edit.Prepare(this, token);
         if (changes.Count == 0)
         {
             return;
         }
 
+        ValidateDefaults(changes[edit.Destination]);
         var relations = Relations;
         if (Related(name) || changes[edit.Destination].Layout.References.Length != 0)
         {

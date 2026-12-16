@@ -1,0 +1,161 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Immutable;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Stages generated identifiers with their consuming statements.</summary>
+public sealed partial class DatabaseTransaction
+{
+    /// <summary>Catalog at the previous flush.</summary>
+    private ImmutableDictionary<string, SqlSequence> _sequences;
+
+    /// <summary>Last counter used by a batch, flushed on a counter or statement change.</summary>
+    private SqlSequenceCursor? _cursor;
+
+    /// <summary>Gets the latest statement boundary.</summary>
+    private ImmutableDictionary<string, SqlSequence> Sequences
+    {
+        get
+        {
+            if (_cursor is { } cursor)
+            {
+                _sequences = _sequences.SetItem(cursor.Name, cursor.Sequence);
+                _cursor = null;
+            }
+
+            return _sequences;
+        }
+    }
+
+    /// <summary>Advances a sequence in this transaction.</summary>
+    /// <param name="name">SQL sequence identifier.</param>
+    /// <returns>Generated integer.</returns>
+    public long NextValue(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (_cursor is null || !name.Equals(_cursor.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            _cursor = new(name, Sequences[name]);
+        }
+
+        var next = _cursor.Sequence.Next();
+        _cursor.Sequence = _cursor.Sequence with { Current = next };
+        return next;
+    }
+
+    /// <summary>Restores counters when the caller catches a statement error.</summary>
+    /// <param name="sql">Write statement.</param>
+    /// <param name="output">Projected rows.</param>
+    /// <param name="cancellationToken">Statement cancellation.</param>
+    /// <returns>Affected rows.</returns>
+    internal ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    {
+        var before = Sequences;
+        return before.IsEmpty
+            ? ExecuteStatementAsync(sql, output, cancellationToken)
+            : GuardAsync(before, sql, output, cancellationToken);
+    }
+
+    /// <summary>Runs a statement with sequence rollback.</summary>
+    /// <param name="before">Previous values.</param>
+    /// <param name="sql">Write statement.</param>
+    /// <param name="output">Projected rows.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Affected rows.</returns>
+    private async ValueTask<long> GuardAsync(ImmutableDictionary<string, SqlSequence> before, string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
+    {
+        try
+        {
+            return await ExecuteStatementAsync(sql, output, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            _cursor = null;
+            _sequences = before;
+            throw;
+        }
+    }
+
+    /// <summary>Validates sequence references before publishing a table definition.</summary>
+    /// <param name="table">Created or altered table.</param>
+    private void ValidateDefaults(SqlTable table)
+    {
+        foreach (var column in table.Layout.Columns)
+        {
+            if (column.DefaultValue is SqlNext next)
+            {
+                _ = Sequences[next.Name];
+            }
+        }
+    }
+
+    /// <summary>Applies sequence DDL while protecting dependent defaults.</summary>
+    /// <param name="name">Sequence name.</param>
+    /// <param name="groups">Parsed statement.</param>
+    /// <exception cref="InvalidOperationException">Name or dependency conflict.</exception>
+    /// <exception cref="KeyNotFoundException">Unknown sequence.</exception>
+    /// <exception cref="FormatException">Contradictory creation options.</exception>
+    private void ChangeSequence(string name, GroupCollection groups)
+    {
+        if (groups["drop"].Success)
+        {
+            RequireUnused(name);
+            var remaining = _sequences.Remove(name);
+            if (ReferenceEquals(remaining, _sequences) && !groups[Optional].Success)
+            {
+                throw new KeyNotFoundException(name);
+            }
+
+            _sequences = remaining;
+            return;
+        }
+
+        var sequence = SqlSequence.Parse(groups["options"].Value);
+        var replace = groups["replace"].Success;
+        if (replace && groups[Preserve].Success)
+        {
+            throw new FormatException("Cannot combine OR REPLACE and IF NOT EXISTS.");
+        }
+
+        if (_sequences.ContainsKey(name))
+        {
+            if (groups[Preserve].Success)
+            {
+                return;
+            }
+
+            if (!replace)
+            {
+                throw new InvalidOperationException($"Sequence '{name}' already exists.");
+            }
+
+            RequireUnused(name);
+        }
+
+        _sequences = _sequences.SetItem(name, sequence);
+    }
+
+    /// <summary>Checks the current catalog for live references.</summary>
+    /// <param name="name">Counter to drop or replace.</param>
+    /// <exception cref="InvalidOperationException">A column depends on the counter.</exception>
+    private void RequireUnused(string name)
+    {
+        foreach (var entry in _originals.SetItems(_writes).Values)
+        {
+            if (entry is SqlTable table)
+            {
+                foreach (var column in table.Layout.Columns)
+                {
+                    if (column.DefaultValue is SqlNext next && name.Equals(next.Name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException($"Column '{column.Name}' depends on sequence '{name}'.");
+                    }
+                }
+            }
+        }
+    }
+}

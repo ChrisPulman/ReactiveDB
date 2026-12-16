@@ -18,7 +18,7 @@ internal sealed class SqlColumn
 
     /// <summary>Consumes a single constraint without splitting inside a quoted literal.</summary>
     private static readonly Regex Constraint = new(
-        @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|(?<unique>UNIQUE)|DEFAULT\s+(?<literal>'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
+        @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|(?<unique>UNIQUE)|DEFAULT\s+(?<literal>NEXTVAL\s*\(\s*'(?<sequence>\w+)'\s*\)|'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -66,7 +66,9 @@ internal sealed class SqlColumn
             else if (First(part.Groups["literal"], hasDefault))
             {
                 DefaultLiteral = part.Groups["literal"].Value;
-                DefaultValue = ConvertValue(SqlConstants.ConvertLiteral(DefaultLiteral));
+                DefaultValue = part.Groups["sequence"].Success
+                    ? new SqlNext(part.Groups["sequence"].Value)
+                    : ConvertValue(SqlConstants.ConvertLiteral(DefaultLiteral));
                 hasDefault = true;
             }
             else

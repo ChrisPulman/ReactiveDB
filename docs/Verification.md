@@ -142,3 +142,16 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Direct query in the second run | 9.69 µs | 15.62 KB |
 
 The original view evaluated the source projection for every row before checking the key. The optimized version sends the outer query to the underlying SQL table when the view selects all columns unchanged. Direct and delegated timing intervals overlap in this short run. The measurements do not represent filtered, grouped or joined definitions.
+
+## Generated primary keys
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlSequenceBenchmarks*' --job short --inProcess`. Each operation creates the same schema and inserts 1,000 rows into a fresh database in a single transaction. The explicit query supplies both columns. The generated query supplies only the payload and obtains the same IDs from a sequence.
+
+| Windows x64, .NET 10 | Mean | Allocated per batch |
+| --- | ---: | ---: |
+| Generated keys with a new column map per row | 380.5 µs | 663.43 KB |
+| Generated keys with one reusable column map | 265.5 µs | 398.07 KB |
+| Reusable map and a transaction-local counter | 220.2 µs | 288.84 KB |
+| Explicit keys in the final run | 200.2 µs | 300.54 KB |
+
+The internal SQL constructor copies values into owned row storage, allowing the writer to reuse its column map. User-supplied row constructors still receive independent maps. The counter writes back to the catalog when the sequence changes or the statement ends. Timing intervals for the two final methods overlap. These in-memory measurements exclude file I/O.

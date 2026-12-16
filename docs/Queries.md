@@ -53,6 +53,24 @@ Deleting product 1 now fails. Delete the order or move it to another existing pr
 - Changes are checked against the resulting statement, including self-references, conflict updates and writes with `RETURNING`. A failed statement leaves prior transaction changes intact. Constraints are immediate. Cascading actions and deferred checks are unsupported.
 - Opening a `.dbrx` file rebuilds reference counts after replaying its journal. Later writes update counts for affected rows only.
 
+## Sequences
+
+A sequence is a named signed 64-bit counter. Execute each statement separately. Use `ExecuteReturningAsync` or `ExecuteReturningSignal` for the insert and the scalar `nextval` query. Both advance the counter.
+
+```sql
+CREATE SEQUENCE ticket_ids START WITH 10 INCREMENT BY 2;
+CREATE TABLE tickets (id BIGINT PRIMARY KEY DEFAULT nextval('ticket_ids'), title TEXT);
+INSERT INTO tickets (title) VALUES ('Printer'), ('Network') RETURNING id;
+SELECT nextval('ticket_ids') AS reserved;
+```
+
+The insert returns 10 and 12. The final query reserves 14. Read `SELECT currval('ticket_ids') AS id` through `db.Current.QuerySql` to see 14 without advancing. A snapshot keeps its value across later writes. Reading before the first allocation fails. Scalar sequence queries support a single function call with an optional alias. A read-only snapshot cannot advance a sequence.
+
+- Ascending sequences default to 1 and descending sequences to −1. Set `MINVALUE`, `MAXVALUE` and `CYCLE` to wrap at a bound. The default is `NO CYCLE`, which raises an error on exhaustion.
+- An omitted column uses its default. Explicit values leave the counter unchanged. Adding a generated column to an existing table assigns one value per stored row. Setting a default on an existing column affects future inserts.
+- Generated values commit with their transaction. Failed statements restore their previous counters. Deleting rows does not rewind a sequence. The journal and checkpoints preserve its state.
+- Use `CREATE SEQUENCE IF NOT EXISTS` for repeated setup. Remove dependent defaults with `ALTER TABLE tickets ALTER COLUMN id DROP DEFAULT` before `DROP SEQUENCE IF EXISTS ticket_ids` or `CREATE OR REPLACE SEQUENCE ticket_ids`.
+
 ## Views
 
 A view is a named, read-only query. The catalog stores its SQL and output names. Its rows come from the snapshot used for each query. Use `CREATE TABLE ... AS SELECT` to keep a separate copy of the results.

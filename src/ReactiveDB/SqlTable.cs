@@ -58,7 +58,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     {
         var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output);
         return Indexes.Length == 0 && Lookups.Length == 0 && !transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
-            ? Writer(Data, projection).ExecuteAsync(command, transaction, token)
+            ? Writer(transaction, Data, projection).ExecuteAsync(command, transaction, token)
             : ExecuteIndexedAsync(command, transaction, projection, token);
     }
 
@@ -166,13 +166,14 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     }
 
     /// <summary>Creates a writer for the supplied index version.</summary>
+    /// <param name="transaction">Source for generated defaults.</param>
     /// <param name="destination">Statement destination.</param>
     /// <param name="projection">Optional result projection.</param>
     /// <param name="conflict">Optional secondary conflict lookup.</param>
     /// <returns>Bound SQL writer.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private SqlWriter<object, SqlRecord> Writer(Table<object, SqlRecord> destination, SqlReturning<SqlRecord>? projection, SqlIndexConflict? conflict = null) =>
-        new(destination, Layout.Selectors, static row => row.Key, Layout.Create, Layout.KeyColumns, projection, (Layout.Defaults, conflict));
+    private SqlWriter<object, SqlRecord> Writer(DatabaseTransaction transaction, Table<object, SqlRecord> destination, SqlReturning<SqlRecord>? projection, SqlIndexConflict? conflict = null) =>
+        new(destination, Layout.Selectors, static row => row.Key, input => Layout.Create(input, transaction), Layout.KeyColumns, projection, (Layout.Defaults, conflict));
 
     /// <summary>Publishes a statement to the transaction only after all constraints pass.</summary>
     /// <param name="command">Parsed SQL.</param>
@@ -185,7 +186,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
         var keys = new HashSet<object>();
         var candidate = Data.Stage(keys);
         var conflict = Indexes.Length == 0 ? null : SqlIndexConflict.Bind(command.Groups, Layout, Data.Current.Rows, Indexes);
-        var count = await Writer(candidate, projection, conflict).ExecuteAsync(command, transaction, token).ConfigureAwait(false);
+        var count = await Writer(transaction, candidate, projection, conflict).ExecuteAsync(command, transaction, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var lookups = SqlLookupIndex.Update(Lookups, Data.Current.Rows, candidate.Current.Rows, keys, token);
         if (!transaction.Relations.IsEmpty)

@@ -56,6 +56,21 @@ Console.WriteLine($"{changes[0]["product"]} = {changes[0]["quantity"]}");
 
 The first run prints `Notebook = 3`. Run it again in the same directory to see `Notebook = 6`. ReactiveDB recovers the SQL schema and data from the file and its journal. Each subscription adds another three notebooks. The `UNIQUE` constraint prevents two IDs sharing a product name. `CHECK` rejects negative quantities. See [creating tables](docs/Queries.md#creating-tables) for composite keys, defaults and copying query results. Use [foreign keys](docs/Queries.md#foreign-keys) to prevent orders from referring to missing products.
 
+### Generate keys on insert
+
+Use a [sequence](docs/Queries.md#sequences) to assign a new key to each delivery. This example continues with the open inventory file. Each subscription inserts one row and returns its assigned key.
+
+```csharp
+await file.ExecuteSqlAsync("CREATE SEQUENCE IF NOT EXISTS delivery_ids", CancellationToken.None);
+await file.ExecuteSqlAsync(
+    "CREATE TABLE IF NOT EXISTS deliveries " +
+    "(id BIGINT PRIMARY KEY DEFAULT nextval('delivery_ids'), product TEXT)",
+    CancellationToken.None);
+var deliveries = await file.ExecuteReturningSignal(
+    "INSERT INTO deliveries (product) VALUES ('Notebook') RETURNING id").CollectArrayAsync();
+Console.WriteLine(deliveries[0]["id"]);
+```
+
 ### Save a query as a view
 
 Append this code to the inventory example. The [view](docs/Queries.md#views) stores the query in `stock.dbrx`. Subscribing to the creation signal runs the statement. Each call to `file.Current.QuerySql` reads a fresh snapshot.
@@ -260,6 +275,8 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `ExecuteReturningSignal(sql)` | Observe one result per affected row on each subscription. |
 | `ExecuteSqlSignal(sql)` | Run a write on each subscription and observe the count or error. |
 | `DatabaseSnapshot.Names` | Enumerate table and view names in the captured catalog. |
+| `DatabaseSnapshot.SequenceNames` | List the sequences visible in this snapshot. |
+| `DatabaseTransaction.NextValue(name)` | Reserve the next integer within a `WriteAsync` callback. |
 | `DatabaseSnapshot.QuerySql(sql, token)` | Query tables and views as asynchronous rows with named column values. |
 | `DatabaseSchema.Register` | Register a typed table and source-generated recovery metadata. SQL-created tables need no registration. |
 | `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |

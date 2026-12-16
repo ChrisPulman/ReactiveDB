@@ -21,7 +21,7 @@ internal sealed class SqlAlter
     /// <summary>Supported changes to the attributes of an existing column.</summary>
     private const string Attribute =
         @"ALTER\s+(?:COLUMN\s+)?(?<column>\w+)\s+(?:(?:SET\s+(?:DATA\s+)?)?TYPE\s+(?<type>\w+(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?)(?:\s+USING\s+(?<using>[\s\S]+))?"
-        + @"|SET\s+DEFAULT\s+(?<literal>'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE)|(?<clear>DROP\s+DEFAULT)|(?<required>SET|DROP)\s+NOT\s+NULL)";
+        + @"|SET\s+DEFAULT\s+(?<literal>NEXTVAL\s*\(\s*'\w+'\s*\)|'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE)|(?<clear>DROP\s+DEFAULT)|(?<required>SET|DROP)\s+NOT\s+NULL)";
 
     /// <summary>Column, key and table operations.</summary>
     private static readonly Regex Action = new(
@@ -35,8 +35,9 @@ internal sealed class SqlAlter
     /// <summary>Initializes a new instance of the <see cref="SqlAlter"/> class.</summary>
     /// <param name="name">Table to change.</param>
     /// <param name="action">Single schema edit.</param>
+    /// <param name="transaction">Sequence state for backfills.</param>
     /// <exception cref="FormatException">Unrecognized action.</exception>
-    internal SqlAlter(string name, string action)
+    internal SqlAlter(string name, string action, DatabaseTransaction transaction)
     {
         var match = Action.Match(action);
         if (!match.Success)
@@ -44,10 +45,14 @@ internal sealed class SqlAlter
             throw new FormatException("Invalid ALTER TABLE action.");
         }
 
+        Transaction = transaction;
         Parts = match.Groups;
         Source = name;
         Destination = Parts[RenameGroup].Success && !Parts["column"].Success ? Parts[RenameGroup].Value : name;
     }
+
+    /// <summary>Gets the transaction providing defaults.</summary>
+    internal DatabaseTransaction Transaction { get; }
 
     /// <summary>Gets the original table name.</summary>
     internal string Source { get; }

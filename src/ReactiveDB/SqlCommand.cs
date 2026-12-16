@@ -38,6 +38,11 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         + @"|(?<drop>DROP)\s+(?<view>VIEW)\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)"
         + @"|ALTER\s+(?<view>VIEW)\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)\s+RENAME\s+TO\s+(?<destination>\w+)";
 
+    /// <summary>Named integer counters.</summary>
+    private const string SequenceStatement =
+        @"CREATE\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?<sequence>SEQUENCE)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<table>\w+)(?<options>(?:\s+[^;]*)?)"
+        + @"|(?<drop>DROP)\s+(?<sequence>SEQUENCE)\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)";
+
     /// <summary>Standalone indexes over one or more named columns.</summary>
     private const string IndexStatement =
         @"CREATE\s+(?:(?<unique>UNIQUE)\s+)?INDEX\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<index>\w+)\s+ON\s+(?<table>\w+)"
@@ -48,7 +53,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
 
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:" + Mutation + "|" + Creation + "|" + IndexStatement + "|" + Alteration + "|" + ViewStatement
+        @"\A\s*(?:" + Mutation + "|" + Creation + "|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
         + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
@@ -71,7 +76,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     {
         ArgumentNullException.ThrowIfNull(text);
         var match = (returning ? Projected : Statement).Match(text);
-        return match.Success ? match : throw new FormatException("Expected one table, view, index or row mutation statement.");
+        return match.Success ? match : throw new FormatException("Expected one table, sequence, view, index or row mutation statement.");
     }
 
     /// <summary>Runs the command in a database-owned transaction.</summary>

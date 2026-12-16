@@ -27,6 +27,12 @@ public sealed class DatabaseSnapshot
     /// <summary>Gets table and view names in unspecified order.</summary>
     public IEnumerable<string> Names => Tables.Keys;
 
+    /// <summary>Gets the names of committed sequences.</summary>
+    public IEnumerable<string> SequenceNames => Sequences.Keys;
+
+    /// <summary>Gets the committed sequence state.</summary>
+    internal ImmutableDictionary<string, SqlSequence> Sequences { get; init; } = SqlSequence.Empty;
+
     /// <summary>Gets the immutable reference counts shared across transaction versions.</summary>
     internal ImmutableArray<SqlRelation> Relations { get; init; } = [];
 
@@ -45,7 +51,9 @@ public sealed class DatabaseSnapshot
     /// <returns>Projected rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        CatalogQuery.Execute(sql, name => Tables[name], cancellationToken).Rows;
+        SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
+            ? SqlSequenceQuery.Result(row).Rows
+            : CatalogQuery.Execute(sql, name => Tables[name], cancellationToken).Rows;
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
