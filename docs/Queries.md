@@ -994,3 +994,9 @@ The result is Sam followed by Jo. Keys can include expressions and multiple colu
 - `[NOT] LIKE` matches a whole string. `%` matches any sequence and `_` matches one Unicode code point. `[NOT] ILIKE` uses invariant case folding. Use `name LIKE 'sale!_%' ESCAPE '!'` for a literal underscore after `sale`. An empty escape disables escaping. A null input, pattern or escape yields unknown.
 - `HAVING` runs after grouping and before ordering and paging. It can reference grouping columns, selected aggregate aliases and additional aggregate calls. For example, `SELECT region, SUM(amount) AS revenue FROM sales WHERE amount > 0 GROUP BY region HAVING COUNT(*) >= 2 AND revenue > 100 ORDER BY revenue DESC` returns two columns. The count is used only for filtering.
 - Use `ScanBy`, `RowNumberBy`, `Lag` and `Lead` on explicitly ordered streams. Lag retains at most the offset for each partition. Lead buffers the finite input. Use a nullable selector or an explicit fallback for missing offsets.
+
+### Sorted element positions
+
+Use list_grade_up(list [, direction [, null_order]]) to obtain one-based positions in sorted order. array_grade_up and grade_up are aliases. Directions and null placement follow list_sort. Equal elements retain their original order. Null lists or null options return null.
+
+SELECT list_grade_up([30,10,20]); -- [2,3,1]
