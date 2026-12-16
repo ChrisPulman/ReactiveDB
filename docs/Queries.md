@@ -408,7 +408,7 @@ Boolean expressions in projections and function arguments preserve null as unkno
 
 - Scalar projections, aggregate arguments and operands in `WHERE` and `HAVING` support parentheses, unary signs, `+`, `-`, `*`, `/`, `//`, `%` and `||`. Division with `/` returns a double. With integer operands `//` truncates toward zero. Expressions can use `ABS`, `LOWER`, `UPPER`, `TRIM`, `LENGTH`, `CONCAT`, `NULLIF` and `COALESCE`. Length counts Unicode code points. Concatenation with `||` propagates nulls while `CONCAT` skips them.
 - For example, `SELECT i % 2 AS parity, SUM(i * i) AS squares FROM range(5) t(i) GROUP BY ALL ORDER BY parity` returns 20 for even values and 10 for odd values. Use a projected alias in `ORDER BY`. Use `HAVING ABS(SUM(i * i)) > 10` to filter groups by a computed aggregate. The `SELECT` list can combine completed aggregates with scalar functions, arithmetic and grouping keys. For example, `SELECT SUM(i) / COUNT(*) AS mean FROM range(5) t(i)` returns 2. Identical reduction calls share one accumulator across projections and `HAVING`. Each scalar expression has a 256-term parsing limit shared with embedded predicates. Numeric promotion follows the supported CLR types, and `NULLIF` uses the same comparison as `WHERE` for non-null values.
-- SQL supports column lists, wildcards, compound WHERE predicates, grouped and global aggregation, HAVING, multiple sort keys, LIMIT and independent OFFSET. Use `COUNT(*)`, `COUNT(column)`, `SUM`, `AVG`, `MIN`, `MAX`, optional DISTINCT arguments and AS aliases for aggregates. Numeric sums and averages use decimal arithmetic. Plain `SELECT DISTINCT`, multiple grouping columns and `GROUP BY ALL` use structural grouping. Grouping buffers one state per group, with additional sets for distinct reductions.
+- SQL supports column lists, wildcards, compound WHERE predicates, grouped and global aggregation, HAVING, multiple sort keys, LIMIT and independent OFFSET. Use `COUNT(*)`, `COUNT(column)`, `SUM`, `AVG`, `MIN`, `MAX`, optional DISTINCT arguments and AS aliases for aggregates. Numeric sums and averages use decimal arithmetic. Multiple grouping columns and `GROUP BY ALL` use structural grouping. Grouping buffers one state per group, with additional sets for distinct reductions.
 - Use `COUNT()` or `COUNT(*)` to count rows. A FILTER clause applies to one aggregate. For example, `SELECT COUNT() FILTER (WHERE i % 2 = 0) AS evens, SUM(i) FILTER (i % 2 = 1) AS odd_total FROM range(5) t(i)` returns 3 and 4. A false or unknown predicate skips the input for that aggregate. The group remains visible even when none of its rows qualify.
 - `FIRST` (also `ARBITRARY`), `LAST` and `LIST` (also `ARRAY_AGG`) retain nulls in input order. `ANY_VALUE` selects the first non-null value. Lists buffer accepted inputs and expose an `IReadOnlyList<object?>`. Use an `ORDER BY` inside a call to control its input order.
 - `BOOL_AND` and `BOOL_OR` accept Boolean columns and predicates. Both ignore unknown results. These aggregate functions return null when there are no accepted values, except for counts, which return zero.
@@ -817,6 +817,27 @@ TABLE t;
 ```
 
 The final row has `id = 1`, `v = 10` and `previous = 6`. A keyed definition shares its completed result by default. Specify `AS NOT MATERIALIZED` to evaluate independent scans. You can feed the final rows into [a write](#named-queries-in-writes) by replacing `TABLE t` with `INSERT INTO totals SELECT * FROM t` for a compatible destination.
+
+## Distinct results
+
+`SELECT DISTINCT` removes duplicate output rows after grouping, `HAVING` and window filtering. For example, this query returns the different sizes of the groups, once each.
+
+```sql
+SELECT DISTINCT COUNT(*) AS size
+FROM (VALUES ('a'), ('a'), ('b'), ('b'), ('c')) t(category)
+GROUP BY category
+ORDER BY size;
+```
+
+The result is 1 and 2. To keep the rest of a row while comparing only some fields, use `DISTINCT ON`. The following query selects the highest score per team, breaking ties by player name.
+
+```sql
+SELECT DISTINCT ON (team) team, player
+FROM (VALUES ('red', 'Ada', 8), ('red', 'Sam', 9), ('blue', 'Jo', 7)) t(team, player, score)
+ORDER BY score DESC, player;
+```
+
+The result is Sam followed by Jo. Keys can include expressions and multiple columns. Nulls in the same key position compare equal. Numeric keys use decimal comparison and SQL lists compare by content up to 64 nested levels. With grouped or window results, use projected names or aliases as keys. Without ordering, the first occurrence streams immediately. With ordering, the engine keeps one candidate per key and sorts the winners. Exact ties keep the first input row. Add a unique final sort column if input order can vary. `OFFSET` and `LIMIT` apply to the resulting unique rows.
 
 ## Ordering and filtering
 

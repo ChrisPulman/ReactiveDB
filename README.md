@@ -464,6 +464,18 @@ SELECT node, distance FROM paths ORDER BY node;
 
 Node 2 ends up at distance 2 because the route through node 3 costs less than the direct route.
 
+### Pick one row per key
+
+Use `DISTINCT ON` to get the latest price for each symbol. The example uses the higher price to break ties at the same tick.
+
+```sql
+SELECT DISTINCT ON (symbol) symbol, tick, price
+FROM (VALUES ('ABC', 1, 10), ('ABC', 2, 12), ('XYZ', 1, 7)) p(symbol, tick, price)
+ORDER BY symbol, tick DESC, price DESC;
+```
+
+The result contains ABC at tick 2 with price 12 and XYZ at tick 1 with price 7. See [distinct results](docs/Queries.md#distinct-results) for paging and grouping.
+
 ### Calculate subtotals and a grand total
 
 `ROLLUP` produces regional totals and a grand total in one scan. Use `GROUPING(region)` to identify the grand total even if a sale has no region.

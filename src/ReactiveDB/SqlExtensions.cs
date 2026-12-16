@@ -6,6 +6,8 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
 namespace ReactiveDB;
 
 /// <summary>Reflection-free SQL SELECT over mapped asynchronous rows.</summary>
@@ -91,6 +93,9 @@ public static class SqlExtensions
         /// <summary>Shared scalar result layout.</summary>
         private readonly SqlRowProjector<T> _projector;
 
+        /// <summary>Duplicate elimination bound to the appropriate stage.</summary>
+        private readonly Func<CancellationToken, IAsyncEnumerable<Row>>? _unique;
+
         /// <summary>Optional grouped projection.</summary>
         private readonly SqlAggregate<T>? _aggregate;
 
@@ -144,13 +149,13 @@ public static class SqlExtensions
                 ArgumentNullException.ThrowIfNull(column.Value);
             }
 
-            var selected = match.Groups["select"].Value.Trim();
+            var selected = SqlGrammar.Projection(match, out var distinct);
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
             (_source, _filter) = BindScan(source, match, queries, operands);
 
             var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlGrammar.WindowCall.IsMatch(name));
             var order = match.Groups["order"].Value;
-            var group = ResolveGroup(match, aggregate);
+            var group = match.Groups["group"].Value;
             var having = match.Groups["having"].Value;
             var grouped = IsGrouped(aggregate, group, having);
             var definitions = SqlWindowNames.Parse(match.Groups["windows"].Value);
@@ -178,6 +183,10 @@ public static class SqlExtensions
 
             _limit = match.Groups["limit"].Success ? int.Parse(match.Groups["limit"].Value, CultureInfo.InvariantCulture) : int.MaxValue;
             _offset = match.Groups["offset"].Success ? int.Parse(match.Groups["offset"].Value, CultureInfo.InvariantCulture) : 0;
+            if (distinct is not null)
+            {
+                _unique = BindDistinct(distinct.Length == 0 ? _names : distinct, queries);
+            }
         }
 
         /// <summary>Gets projected column names, including aggregate aliases.</summary>
@@ -189,7 +198,54 @@ public static class SqlExtensions
         /// <summary>Enumerates projected rows.</summary>
         /// <param name="cancellationToken">The cancellationToken value.</param>
         /// <returns>The query operation result.</returns>
-        public async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Core([EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken) => _unique is null ? Scan(cancellationToken) : _unique(cancellationToken);
+
+        /// <summary>Determines whether the query needs a reduction.</summary>
+        /// <param name="aggregate">Aggregate projection.</param>
+        /// <param name="group">Grouping clause.</param>
+        /// <param name="having">Group predicate.</param>
+        /// <returns>Whether to group.</returns>
+        private static bool IsGrouped(bool aggregate, string group, string having) => aggregate || group.Length > 0 || having.Length > 0;
+
+        /// <summary>Binds keys against the source or the completed aggregate and window output.</summary>
+        /// <param name="keys">Distinct keys.</param>
+        /// <param name="queries">Subquery context.</param>
+        /// <returns>Executable result stream.</returns>
+        private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] keys, SqlSubqueries? queries)
+        {
+            if (!RequiresMaterialization)
+            {
+                var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true);
+                return token => scalar.Run(_source, _filter, (_offset, _limit), token);
+            }
+
+            var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in _names)
+            {
+                columns.Add(name, row => row[name]);
+            }
+
+            var output = new SqlDistinct<Row>(keys, columns, _order, static row => row, false);
+            return token => output.Run(Completed(token), null, (_offset, _limit), token);
+        }
+
+        /// <summary>Yields materialized rows before pagination.</summary>
+        /// <param name="token">Cancellation.</param>
+        /// <returns>Completed results.</returns>
+        private async IAsyncEnumerable<Row> Completed([EnumeratorCancellation] CancellationToken token)
+        {
+            var results = await MaterializeAsync(token).ConfigureAwait(false);
+            foreach (var row in results)
+            {
+                yield return row;
+            }
+        }
+
+        /// <summary>Streams ordinary SELECT queries.</summary>
+        /// <param name="cancellationToken">Cancellation.</param>
+        /// <returns>Projected results.</returns>
+        private async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Scan([EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             if (_limit == 0)
             {
@@ -250,34 +306,6 @@ public static class SqlExtensions
             }
         }
 
-        /// <summary>Determines whether the query needs a reduction.</summary>
-        /// <param name="aggregate">Aggregate projection.</param>
-        /// <param name="group">Grouping clause.</param>
-        /// <param name="having">Group predicate.</param>
-        /// <returns>Whether to group.</returns>
-        private static bool IsGrouped(bool aggregate, string group, string having) => aggregate || group.Length > 0 || having.Length > 0;
-
-        /// <summary>Applies implicit grouping to distinct column lists.</summary>
-        /// <param name="match">Parsed statement.</param>
-        /// <param name="aggregate">Whether an aggregate is projected.</param>
-        /// <returns>Grouping specification.</returns>
-        /// <exception cref="FormatException">DISTINCT over grouped results is unsupported.</exception>
-        private static string ResolveGroup(Match match, bool aggregate)
-        {
-            var group = match.Groups["group"].Value;
-            if (!match.Groups["unique"].Success)
-            {
-                return group;
-            }
-
-            if (group.Length > 0 || aggregate)
-            {
-                throw new FormatException("DISTINCT over aggregate results is unsupported.");
-            }
-
-            return "ALL";
-        }
-
         /// <summary>Appends a row of sort values or reuses a discarded row's space.</summary>
         /// <param name="keys">Flat sort buffer.</param>
         /// <param name="slot">Start of the key block.</param>
@@ -318,6 +346,14 @@ public static class SqlExtensions
             var expressions = queries?.HasSequences == true && order.Length != 0 ? (string[])_names.Clone() : null;
             var aliases = SqlProjection.BindAliases(_names, _mapping, queries?.Outer);
             var keys = SqlOrder.Bind(order, _names);
+            foreach (var key in keys)
+            {
+                if (key.Name.Contains('(') && !aliases.ContainsKey(key.Name))
+                {
+                    aliases.Add(key.Name, new SqlExpression<T>(key.Name, aliases).Bind());
+                }
+            }
+
             return (aliases, keys, expressions is not null && SqlSequenceBindings.Ordered(expressions, _names, keys));
         }
 

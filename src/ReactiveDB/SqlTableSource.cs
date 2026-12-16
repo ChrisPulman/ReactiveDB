@@ -93,7 +93,7 @@ internal static class SqlTableSource
 
         var (layout, statement) = origin;
         var mapping = new Dictionary<string, Func<SqlRecord, object?>>(layout.Selectors, StringComparer.OrdinalIgnoreCase);
-        var expressions = SqlProjection.Bind(statement, statement.Groups["select"].Value.Trim(), layout.Selectors, mapping, null);
+        var expressions = SqlProjection.Bind(statement, SqlGrammar.Projection(statement, out _), layout.Selectors, mapping, null);
         for (var index = 0; index < Math.Min(expressions.Length, width); index++)
         {
             var alias = SqlGrammar.ColumnAlias.Match(expressions[index]);

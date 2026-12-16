@@ -275,7 +275,7 @@ internal sealed class SqlAggregate<T>
         Comparison<object?> compare,
         CancellationToken cancellationToken)
     {
-        var groups = new Dictionary<object?[], State[]>(KeyComparer.Instance);
+        var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.Instance);
         var key = new object?[_keys.Count];
         if (_keys.Count == 0)
         {
@@ -899,7 +899,7 @@ internal sealed class SqlAggregate<T>
         internal Bucket(int[] positions, int count)
         {
             Positions = positions;
-            var groups = new Dictionary<object?[], State[]>(KeyComparer.Instance);
+            var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.Instance);
             Groups = groups;
             Key = new object?[positions.Length];
             if (positions.Length == 0)
@@ -916,28 +916,5 @@ internal sealed class SqlAggregate<T>
 
         /// <summary>Gets the distinct active keys and their accumulators.</summary>
         internal Dictionary<object?[], State[]> Groups { get; }
-    }
-
-    /// <summary>Compares group keys component by component, treating nulls as peers.</summary>
-    private sealed class KeyComparer : IEqualityComparer<object?[]>
-    {
-        /// <summary>Gets the shared stateless comparer.</summary>
-        internal static KeyComparer Instance { get; } = new();
-
-        /// <inheritdoc/>
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        public bool Equals(object?[]? x, object?[]? y) => x.AsSpan().SequenceEqual(y);
-
-        /// <inheritdoc/>
-        public int GetHashCode(object?[] obj)
-        {
-            HashCode hash = default;
-            foreach (var value in obj)
-            {
-                hash.Add(value);
-            }
-
-            return hash.ToHashCode();
-        }
     }
 }

@@ -67,7 +67,9 @@ internal static class DurableChecks
         var groups = Enumerable.Range(0, selectors.Length).ToAsyncEnumerable().AggregateBySets(selectors, static () => 0, static (n, _) => n + 1, null, CancellationToken.None);
         var total = await groups.LastAsync().ConfigureAwait(false);
         const long grand = 3;
-        return row["gid"] is grand && row["n"] is long count && count == total.Value;
+        const string distinct = "SELECT DISTINCT ON (k) v FROM (VALUES (1, 2), (1, 3)) t(k,v) ORDER BY v DESC";
+        var best = await snapshot.QuerySql(distinct, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        return best["v"] is (int)grand && row["gid"] is grand && row["n"] is long count && count == total.Value;
     }
 
     /// <summary>Checks nested lookups and ordered joins on a reopened snapshot.</summary>

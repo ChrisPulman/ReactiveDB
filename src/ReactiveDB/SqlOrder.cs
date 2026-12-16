@@ -15,7 +15,7 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
 {
     /// <summary>Grammar for a single sort specification.</summary>
     private static readonly Regex Term = new(
-        @"\A(?<name>\w+(?:\.\w+)?)(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z",
+        @"\A(?<name>\w+(?:\.\w+|\s*\(.*\))?)(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
@@ -31,7 +31,7 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
             return [];
         }
 
-        var parts = clause.Split(',', StringSplitOptions.TrimEntries);
+        var parts = SqlGrammar.Split(clause);
         var keys = new SqlOrder[parts.Length];
         for (var index = 0; index < parts.Length; index++)
         {

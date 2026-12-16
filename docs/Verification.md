@@ -9,7 +9,7 @@ dotnet publish samples/Smoke -c Release -f net10.0 --use-current-runtime -o nati
 dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*" --job short
 ```
 
-Run the published Smoke executable. Exit code zero means reactive insertion, SQL table creation, query-derived tables, mixed-schema recovery, transactional SQL inserts, updates and deletes with RETURNING, mapped SELECT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
+Run the published Smoke executable. Exit code zero means reactive insertion, SQL table creation, query-derived tables, mixed-schema recovery, transactional SQL inserts, updates and deletes with RETURNING, mapped SELECT, ordered DISTINCT ON, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
 
 The BenchmarkDotNet comparison builds 1,000 integer entries. A preliminary .NET 10 Windows x64 ShortRun allocated 54.73 KB with the builder and 584.68 KB with repeated immutable additions. The timing intervals overlapped. Rerun on target hardware for throughput decisions.
 
@@ -298,3 +298,14 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Explicit GROUPING SETS | 877.2 µs | 964.27 KiB |
 
 The last two queries read each input once and keep one accumulator per group per set. Both used about 36–37% of the allocations of the three-branch query. The short run used three iterations on Windows x64 with .NET 10.0.14. Costs depend on the number of groups and requested aggregates.
+
+## Selecting one row per group
+
+`DistinctOnBenchmarks` selects the greatest value for each of 32 keys from 4,096 records and orders the winners by value. Run it with the benchmark command above using `--filter "*DistinctOnBenchmarks*" --job short --inProcess`.
+
+| Query | Mean | Allocated per operation |
+| --- | ---: | ---: |
+| ROW_NUMBER with QUALIFY | 2,459.4 µs | 1,809.29 KiB |
+| DISTINCT ON | 534.3 µs | 616.54 KiB |
+
+The three measured iterations on Windows x64 with .NET 10.0.14 used about 66% less managed memory per operation for `DISTINCT ON`. This plan sorts the 32 retained rows. The advantage depends on how many distinct keys survive the scan.

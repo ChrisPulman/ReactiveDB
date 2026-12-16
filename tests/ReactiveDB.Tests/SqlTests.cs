@@ -168,6 +168,10 @@ public sealed class SqlTests
         await Assert.That(inferred[0]["n"]).IsEqualTo((long)Two);
         var distinct = await Rows().QuerySql("SELECT DISTINCT Flag, Missing FROM numbers", Columns).CountAsync();
         await Assert.That(distinct).IsEqualTo(Two);
+        var grouped = await Rows().QuerySql("SELECT DISTINCT Flag FROM numbers GROUP BY Flag", Columns).CountAsync();
+        await Assert.That(grouped).IsEqualTo(Two);
+        var global = await Rows().QuerySql("SELECT DISTINCT COUNT(*) FROM numbers", Columns).SingleAsync();
+        await Assert.That(global["COUNT(*)"]).IsEqualTo((long)Three);
     }
 
     /// <summary>Checks NULL and empty aggregate behavior.</summary>
@@ -193,8 +197,6 @@ public sealed class SqlTests
     [Arguments("SELECT COUNT(*) FROM numbers HAVING Value = 2")]
     [Arguments("SELECT Value FROM numbers HAVING Value > 1")]
     [Arguments("SELECT COUNT(DISTINCT *) FROM numbers")]
-    [Arguments("SELECT DISTINCT COUNT(*) FROM numbers")]
-    [Arguments("SELECT DISTINCT Flag FROM numbers GROUP BY Flag")]
     [Arguments("SELECT SUM(Value) FILTER () FROM numbers")]
     [Arguments("SELECT SUM(Value) FILTER (WHERE) FROM numbers")]
     [Arguments("SELECT COUNT(*) FILTER Value = 1 FROM numbers")]
@@ -210,6 +212,22 @@ public sealed class SqlTests
     [Arguments("SELECT COUNT(*) FROM numbers ORDER BY Value")]
     public async Task InvalidAggregates(string sql) =>
         await Assert.That(() => Rows().QuerySql(sql, Columns)).Throws<FormatException>();
+
+    /// <summary>Combines query and consumer cancellation during grouped and scalar deduplication.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DistinctSubscriptions()
+    {
+        using var query = new CancellationTokenSource();
+        using var consumer = new CancellationTokenSource();
+        const string sql = "SELECT DISTINCT ON (Value % 2) Value FROM numbers ORDER BY Value DESC";
+        var results = await Rows().QuerySql(sql, Columns, query.Token).ToArrayAsync(consumer.Token);
+        await Assert.That(results.Length).IsEqualTo(Two);
+        await Assert.That(results[0][ValueColumn]).IsEqualTo(Three);
+        const string grouped = "SELECT DISTINCT Flag FROM numbers GROUP BY Flag LIMIT 1";
+        var count = await Rows().QuerySql(grouped, Columns, query.Token).CountAsync(consumer.Token);
+        await Assert.That(count).IsEqualTo(1);
+    }
 
     /// <summary>Supplies unsorted input.</summary>
     /// <returns>Three distinct values.</returns>

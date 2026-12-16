@@ -102,8 +102,14 @@ internal static class SqlGrammar
         + @"(?:\s+HAVING\s+(?<having>(?:[^';]|'(?:[^']|'')*')+?))?"
         + @"(?:\s+WINDOW\s+(?<windows>(?:[^';]|'(?:[^']|'')*')+?\)))?"
         + @"(?:\s+QUALIFY\s+(?<qualify>(?:[^';]|'(?:[^']|'')*')+?))?"
-        + @"(?:\s+ORDER\s+BY\s+(?<order>[\w\s,.]+?))?"
+        + @"(?:\s+ORDER\s+BY\s+(?<order>(?:[\w\s,.]|\((?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*\))+?))?"
         + @"(?:\s+LIMIT\s+(?<limit>\d+))?(?:\s+OFFSET\s+(?<offset>\d+))?\s*;?\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Opening of a DISTINCT ON list.</summary>
+    private static readonly Regex DistinctOn = new(
+        @"\AON\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -138,6 +144,38 @@ internal static class SqlGrammar
     {
         prefix = prefix.TrimEnd();
         return prefix.EndsWith("DISTINCT", StringComparison.OrdinalIgnoreCase) && DistinctPrefix.IsMatch(prefix);
+    }
+
+    /// <summary>Separates duplicate elimination keys from projected columns.</summary>
+    /// <param name="statement">Parsed SELECT.</param>
+    /// <param name="distinct">Null for ALL, empty for DISTINCT or explicit ON expressions.</param>
+    /// <returns>Projection list.</returns>
+    /// <exception cref="FormatException">Missing key or projection.</exception>
+    internal static string Projection(Match statement, out string[]? distinct)
+    {
+        var selected = statement.Groups["select"].Value.Trim();
+        distinct = null;
+        if (!statement.Groups["unique"].Success)
+        {
+            return selected;
+        }
+
+        distinct = [];
+        var header = DistinctOn.Match(selected);
+        if (!header.Success)
+        {
+            return selected;
+        }
+
+        var close = SqlNesting.Close(selected, header.Length);
+        distinct = Split(selected[header.Length..close]);
+        var projection = selected[(close + 1)..].TrimStart();
+        if (projection.Length == 0 || Array.Exists(distinct, static key => key.Length == 0))
+        {
+            throw new FormatException("DISTINCT ON requires keys and a projection.");
+        }
+
+        return projection;
     }
 
     /// <summary>Checks for a reduction anywhere in the expression outside string constants.</summary>
