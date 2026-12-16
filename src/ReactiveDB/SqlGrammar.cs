@@ -47,6 +47,9 @@ internal static class SqlGrammar
         ["||"] = 1,
         ["<->"] = 1,
         ["<=>"] = 1,
+        ["&&"] = 1,
+        ["@>"] = 1,
+        ["<@"] = 1,
         ["+"] = Additive,
         ["-"] = Additive,
         ["*"] = Multiplicative,
@@ -81,7 +84,7 @@ internal static class SqlGrammar
 
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
-        @"\A(?:'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[$@]\d+\$|\w+(?:\.\w+)?|::|<->|<=>|//|\|\||<>|!=|>=|<=|\S)",
+        @"\A(?:'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[$@]\d+\$|\w+(?:\.\w+)?|::|<->|<=>|&&|@>|<@|//|\|\||<>|!=|>=|<=|\S)",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

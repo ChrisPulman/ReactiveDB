@@ -32,7 +32,7 @@ public sealed class SqlListTests
         await Assert.That(rows[0]["count"]).IsEqualTo(Two);
         await Assert.That(rows[0]["size"]).IsEqualTo(Three);
         await Assert.That(rows[0]["found"] is true).IsTrue();
-        await Assert.That(rows[0]["missing"]).IsEqualTo(0);
+        await Assert.That(rows[0]["missing"]).IsNull();
     }
 
     /// <summary>Checks list transformations return independent read-only collections.</summary>
