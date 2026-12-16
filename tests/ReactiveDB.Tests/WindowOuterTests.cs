@@ -16,6 +16,19 @@ public sealed class WindowOuterTests
         await GroupingAssertions.CheckAsync(sql, [[0M], [1M]]);
     }
 
+    /// <summary>Changes ordering and partition membership between successive outer rows.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task MultipleRows()
+    {
+        const long last = 3;
+        const long all = 4;
+        const long half = 2;
+        const string sql = "SELECT (SELECT first_value(j) OVER (ORDER BY j * (1 - 2 * i)) FROM range(4) b(j) LIMIT 1) AS endpoint, "
+            + "(SELECT count(*) OVER (PARTITION BY j % (i + 1)) FROM range(4) b(j) LIMIT 1) AS size FROM range(2) a(i)";
+        await GroupingAssertions.CheckAsync(sql, [[0L, all], [last, half]]);
+    }
+
     /// <summary>Captures projection, value function and offset fallback expressions.</summary>
     /// <returns>Test completion.</returns>
     [Test]
