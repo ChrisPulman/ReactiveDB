@@ -52,16 +52,23 @@ internal static class SqlList
             return SqlListSlices.Bind(name, args);
         }
 
-        if (name == "LIST_CONCAT")
-        {
-            return row => Concat(args, row);
-        }
+        return name == "LIST_CONCAT" ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
+    }
 
-        if (SqlListAggregate.Bind(name, args) is { } aggregate)
-        {
-            return aggregate;
-        }
+    /// <summary>Validates a list operand, treating blobs as scalars.</summary>
+    /// <param name="value">Operand.</param>
+    /// <returns>List view.</returns>
+    /// <exception cref="FormatException">Unsupported scalar.</exception>
+    internal static IList List(object value) => value is IList list and not byte[] ? list : throw new FormatException("Expected a list value.");
 
+    /// <summary>Binds single-list operations and binary element accessors.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="name">Uppercase function name.</param>
+    /// <param name="args">Operand readers.</param>
+    /// <returns>Bound function.</returns>
+    /// <exception cref="FormatException">Unknown operation or invalid arity.</exception>
+    private static Func<T, object?> Basic<T>(string name, List<Func<T, object?>> args)
+    {
         if (args.Count == Pair && Binary.TryGetValue(name, out var binary))
         {
             return row => binary(args[0](row), args[1](row));
@@ -81,12 +88,6 @@ internal static class SqlList
             _ => throw new FormatException($"Unknown unary function {name}."),
         };
     }
-
-    /// <summary>Validates a list operand, treating blobs as scalars.</summary>
-    /// <param name="value">Operand.</param>
-    /// <returns>List view.</returns>
-    /// <exception cref="FormatException">Unsupported scalar.</exception>
-    internal static IList List(object value) => value is IList list and not byte[] ? list : throw new FormatException("Expected a list value.");
 
     /// <summary>Evaluates the elements into a single backing array.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
