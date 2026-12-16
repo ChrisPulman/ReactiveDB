@@ -26,6 +26,7 @@ internal sealed class SqlExpression<T>(
     private static readonly FrozenDictionary<string, Func<object, object>> Unary = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
         ["ABS"] = Absolute,
+        ["BIT_COUNT"] = SqlBitCount.Count,
         ["UPPER"] = static value => SqlMath.Text(value)!.ToUpperInvariant(),
         ["LOWER"] = static value => SqlMath.Text(value)!.ToLowerInvariant(),
         ["TRIM"] = static value => SqlMath.Text(value)!.Trim(),
