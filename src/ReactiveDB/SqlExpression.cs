@@ -434,7 +434,7 @@ internal sealed class SqlExpression<T>(
         while (true);
 
         Require(")");
-        return row => SqlStruct.Pack(names, readers, row);
+        return new SqlStructReader<T>(names, readers, row => SqlStruct.Pack(names, readers, row)).Read;
     }
 
     /// <summary>Binds a lambda in the same token stream and operand budget as its caller.</summary>
