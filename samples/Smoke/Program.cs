@@ -44,6 +44,15 @@ _ = await database.WriteAsync(
 
 var catalog = await database.Current.QuerySql("SELECT COUNT(DISTINCT id) AS n FROM numbers WHERE id IS NOT NULL", CancellationToken.None).SingleAsync().ConfigureAwait(false);
 
+const string listQuery = "SELECT list_sort([3,1,NULL])[1] AS low, list_unique([1,1,NULL]) AS n, list_distinct([1,1])[1] AS v";
+
+var listRow = await database.Current.QuerySql(listQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+if (listRow["low"] is not 1 || listRow["n"] is not 1 || listRow["v"] is not 1)
+{
+    return 1;
+}
+
 const string combined = "WITH t AS (SELECT id FROM numbers) SELECT id FROM t SEMI JOIN numbers USING (id) UNION BY NAME SELECT id FROM (SELECT id FROM t) AS nested";
 
 var matchCount = await database.Current.QuerySql(combined, CancellationToken.None).CountAsync().ConfigureAwait(false);

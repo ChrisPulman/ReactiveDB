@@ -43,7 +43,12 @@ public sealed class ListFunctionTests
                 var direction = function.EndsWith("reverse_sort", StringComparison.Ordinal) ? string.Empty : ", 'DESC'";
                 var sql = $"SELECT {function}([NULL,2,NULL,1,3,NULL]{direction}{option}) AS value";
                 var rows = await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync();
-                await Assert.That(((IList)rows[0]["value"]!).Count).IsEqualTo(Six);
+                var sorted = (IList)rows[0]["value"]!;
+                await Assert.That(sorted.Count).IsEqualTo(Six);
+                const int largest = 3;
+                var first = option.Contains("FIRST", StringComparison.Ordinal);
+                await Assert.That(sorted[first ? largest : 0]).IsEqualTo(largest);
+                await Assert.That(sorted[first ? 0 : largest]).IsNull();
             }
         }
 
@@ -64,5 +69,24 @@ public sealed class ListFunctionTests
         {
             await Assert.That(async () => await snapshot.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
         }
+    }
+
+    /// <summary>Checks numeric coercion, structural equality, null options and first occurrence order.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ContentEquality()
+    {
+        var snapshot = new Database().Current;
+        const string sql = "SELECT list_unique([[1],[1],[2]]) AS n, list_distinct([2,1,NULL,2.0,1]) AS d, list_unique(NULL) AS missing, "
+            + "list_sort([1],NULL) AS direction, list_sort([2],'ASC',NULL) AS placement";
+        var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync();
+        await Assert.That(row["n"]).IsEqualTo(Two);
+        var items = (IList)row["d"]!;
+        await Assert.That(items.Count).IsEqualTo(Two);
+        await Assert.That(items[0]).IsEqualTo(Two);
+        await Assert.That(items[1]).IsEqualTo(1);
+        await Assert.That(row["missing"]).IsNull();
+        await Assert.That(row["direction"]).IsNull();
+        await Assert.That(row["placement"]).IsNull();
     }
 }
