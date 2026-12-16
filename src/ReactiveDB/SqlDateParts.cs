@@ -1,0 +1,118 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Calendar extraction and truncation using Gregorian calendar fields.</summary>
+internal static class SqlDateParts
+{
+    /// <summary>Supported calendar fields.</summary>
+    private static readonly Dictionary<string, DateField> Units = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["YEAR"] = DateField.Year,
+        ["YEARS"] = DateField.Year,
+        ["QUARTER"] = DateField.Quarter,
+        ["QUARTERS"] = DateField.Quarter,
+        ["MONTH"] = DateField.Month,
+        ["MONTHS"] = DateField.Month,
+        ["DAY"] = DateField.Day,
+        ["DAYS"] = DateField.Day,
+        ["HOUR"] = DateField.Hour,
+        ["HOURS"] = DateField.Hour,
+        ["MINUTE"] = DateField.Minute,
+        ["MINUTES"] = DateField.Minute,
+        ["SECOND"] = DateField.Second,
+        ["SECONDS"] = DateField.Second,
+    };
+
+    /// <summary>Supported calendar field identifiers.</summary>
+    private enum DateField
+    {
+        /// <summary>The Year field.</summary>
+        Year = 0,
+        /// <summary>The Quarter field.</summary>
+        Quarter = 1,
+        /// <summary>The Month field.</summary>
+        Month = 2,
+        /// <summary>The Day field.</summary>
+        Day = 3,
+        /// <summary>The Hour field.</summary>
+        Hour = 4,
+        /// <summary>The Minute field.</summary>
+        Minute = 5,
+        /// <summary>The Second field.</summary>
+        Second = 6,
+    }
+
+    /// <summary>Binds a date function.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Operands.</param>
+    /// <returns>Selector or null.</returns>
+    /// <exception cref="FormatException">Invalid arity.</exception>
+    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
+    {
+        if (name is not ("DATE_PART" or "DATEPART" or "DATE_TRUNC" or "DATETRUNC"))
+        {
+            return null;
+        }
+
+        if (args.Count != 2)
+        {
+            throw new FormatException($"{name} requires two arguments.");
+        }
+
+        return row => args[0](row) is { } unit && args[1](row) is { } value
+            ? Evaluate(SqlMath.Text(unit)!, value, name is "DATE_TRUNC" or "DATETRUNC")
+            : null;
+    }
+
+    /// <summary>Evaluates one calendar operation.</summary>
+    /// <param name="unit">Singular or plural unit.</param>
+    /// <param name="value">Date operand.</param>
+    /// <param name="truncate">Whether to truncate.</param>
+    /// <returns>Calendar result.</returns>
+    /// <exception cref="FormatException">Invalid unit or operand.</exception>
+    private static object Evaluate(string unit, object value, bool truncate)
+    {
+        const int monthsPerQuarter = 3;
+        var date = value switch
+        {
+            DateOnly day => day.ToDateTime(TimeOnly.MinValue),
+            DateTime timestamp => timestamp,
+            _ => throw new FormatException("Date functions require DATE or TIMESTAMP operands."),
+        };
+        if (!Units.TryGetValue(unit, out var field))
+        {
+            throw new FormatException($"Unsupported date unit '{unit}'.");
+        }
+
+        if (truncate)
+        {
+            var ticks = field switch
+            {
+                DateField.Year => new DateOnly(date.Year, 1, 1).ToDateTime(TimeOnly.MinValue).Ticks,
+                DateField.Quarter => new DateOnly(date.Year, ((date.Month - 1) / monthsPerQuarter * monthsPerQuarter) + 1, 1).ToDateTime(TimeOnly.MinValue).Ticks,
+                DateField.Month => new DateOnly(date.Year, date.Month, 1).ToDateTime(TimeOnly.MinValue).Ticks,
+                DateField.Day => date.Ticks / TimeSpan.TicksPerDay * TimeSpan.TicksPerDay,
+                DateField.Hour => date.Ticks / TimeSpan.TicksPerHour * TimeSpan.TicksPerHour,
+                DateField.Minute => date.Ticks / TimeSpan.TicksPerMinute * TimeSpan.TicksPerMinute,
+                _ => date.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond,
+            };
+            var result = new DateTime(ticks, date.Kind);
+            return value is DateOnly ? (object)DateOnly.FromDateTime(result) : result;
+        }
+
+        return field switch
+        {
+            DateField.Year => date.Year,
+            DateField.Quarter => ((date.Month - 1) / monthsPerQuarter) + 1,
+            DateField.Month => date.Month,
+            DateField.Day => date.Day,
+            DateField.Hour => date.Hour,
+            DateField.Minute => date.Minute,
+            _ => date.Second,
+        };
+    }
+}
