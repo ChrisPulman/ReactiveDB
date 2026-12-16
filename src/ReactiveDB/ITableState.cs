@@ -14,6 +14,13 @@ internal interface ITableState
     /// <returns>An independently writable table.</returns>
     ITableState Fork(bool trackChanges);
 
+    /// <summary>Applies a statement to this transaction-local table.</summary>
+    /// <param name="command">Parsed SQL write.</param>
+    /// <param name="transaction">Source catalog for inserts.</param>
+    /// <param name="token">Cancellation before publication.</param>
+    /// <returns>Number of affected rows.</returns>
+    ValueTask<long> ExecuteAsync(Match command, DatabaseTransaction transaction, CancellationToken token);
+
     /// <summary>Executes a parsed query on a stable row view.</summary>
     /// <param name="statement">Validated SQL syntax.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>

@@ -25,23 +25,24 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
     /// <param name="binder">Physical table binder.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Reusable result stream.</returns>
-    internal static IAsyncEnumerable<Row> Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token)
+    internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(sql);
         if (!SqlNesting.Nested.IsMatch(sql))
         {
-            return SqlCompound.Execute(sql, binder, token).Rows;
+            return SqlCompound.Execute(sql, binder, token);
         }
 
         var scope = new SqlScope(sql, binder, token);
-        scope._first = scope.CreateStream();
-        return scope;
+        var first = scope.CreateStream();
+        scope._first = first.Rows;
+        return new(first.Names, scope);
     }
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IAsyncEnumerator<Row> IAsyncEnumerable<Row>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
-        (Interlocked.Exchange(ref _first, null) ?? CreateStream()).GetAsyncEnumerator(cancellationToken);
+        (Interlocked.Exchange(ref _first, null) ?? CreateStream().Rows).GetAsyncEnumerator(cancellationToken);
 
     /// <summary>Checks a generated name against both visible sources and statement text.</summary>
     /// <param name="name">Candidate alias.</param>
@@ -61,10 +62,10 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
 
     /// <summary>Creates independent materialization buffers for one consumer.</summary>
     /// <returns>Bound query stream.</returns>
-    private IAsyncEnumerable<Row> CreateStream()
+    private SqlResult CreateStream()
     {
         var tables = new Dictionary<string, SqlResult>(StringComparer.OrdinalIgnoreCase);
-        return Build(sql, tables, 0).Rows;
+        return Build(sql, tables, 0);
     }
 
     /// <summary>Materializes only when first used, sharing one result among references within this execution.</summary>

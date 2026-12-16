@@ -42,7 +42,7 @@ public sealed class DatabaseSnapshot
     /// <returns>Projected rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        CatalogQuery.Execute(sql, name => Tables[name], cancellationToken);
+        CatalogQuery.Execute(sql, name => Tables[name], cancellationToken).Rows;
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>

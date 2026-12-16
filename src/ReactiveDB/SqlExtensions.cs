@@ -34,7 +34,7 @@ public static class SqlExtensions
         public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, IReadOnlyDictionary<string, Func<T, object?>> columns, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(source);
-            return SqlScope.Execute(sql, BindStream, cancellationToken);
+            return SqlScope.Execute(sql, BindStream, cancellationToken).Rows;
 
             SqlResult BindStream(Match statement)
             {

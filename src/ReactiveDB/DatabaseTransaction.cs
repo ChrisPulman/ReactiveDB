@@ -8,7 +8,7 @@ namespace ReactiveDB;
 
 /// <summary>Stages catalog and table changes for one transaction. Use from one logical writer.</summary>
 [System.Diagnostics.DebuggerDisplay("Base version = {Basis.Version}")]
-public sealed class DatabaseTransaction
+public sealed class DatabaseTransaction : ISqlExecutor
 {
     /// <summary>Locally writable copies indexed by name.</summary>
     private readonly ImmutableDictionary<string, ITableState>.Builder _writes;
@@ -65,15 +65,7 @@ public sealed class DatabaseTransaction
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(definition);
-        var name = definition.Name;
-        if (_writes.TryGetValue(name, out var existing))
-        {
-            return (Table<TKey, TRow>)existing;
-        }
-
-        var table = (Table<TKey, TRow>)_originals[name].Fork(_trackChanges);
-        _writes.Add(name, table);
-        return table;
+        return (Table<TKey, TRow>)Writable(definition.Name);
     }
 
     /// <summary>Removes an existing table from this transaction.</summary>
@@ -89,13 +81,39 @@ public sealed class DatabaseTransaction
         _originals = _originals.Remove(name);
     }
 
+    /// <summary>Stages one SQL mutation without committing the enclosing transaction.</summary>
+    /// <param name="sql">INSERT, UPDATE, DELETE, TRUNCATE or DROP TABLE.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>Affected row count, or zero for a dropped table.</returns>
+    public ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var command = SqlCommand.Parse(sql);
+        var name = command.Groups["table"].Value;
+        if (command.Groups["drop"].Success)
+        {
+            Drop(name);
+            return new(0L);
+        }
+
+        return Writable(name).ExecuteAsync(command, this, cancellationToken);
+    }
+
     /// <summary>Resolves SELECT against the transaction's current staged tables.</summary>
     /// <param name="sql">Query text.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Rows at the time this query was created.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        CatalogQuery.Execute(sql, name => _writes.TryGetValue(name, out var staged) ? staged : _originals[name], cancellationToken);
+        BindSql(sql, cancellationToken).Rows;
+
+    /// <summary>Captures a query schema even when the input is empty.</summary>
+    /// <param name="sql">Source query.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Bound source.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal SqlResult BindSql(string sql, CancellationToken token) =>
+        CatalogQuery.Execute(sql, name => _writes.TryGetValue(name, out var staged) ? staged : _originals[name], token);
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>
@@ -108,5 +126,20 @@ public sealed class DatabaseTransaction
         }
 
         return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty);
+    }
+
+    /// <summary>Opens a private copy on the first typed or SQL write.</summary>
+    /// <param name="name">Catalog name.</param>
+    /// <returns>The shared staging handle.</returns>
+    private ITableState Writable(string name)
+    {
+        if (_writes.TryGetValue(name, out var existing))
+        {
+            return existing;
+        }
+
+        var table = _originals[name].Fork(_trackChanges);
+        _writes.Add(name, table);
+        return table;
     }
 }

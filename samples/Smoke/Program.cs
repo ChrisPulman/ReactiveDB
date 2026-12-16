@@ -22,12 +22,17 @@ var rows = await query.ToSignal().CollectArrayAsync().ConfigureAwait(false);
 
 var database = new Database();
 
-var numbers = new TableDefinition<int, int>("numbers", static id => id).WithColumn("id", static id => id);
+var numbers = new TableDefinition<int, int>("numbers", static id => id)
+    .WithColumn("id", static id => id)
+    .WithRowFactory(static values => (int)values["id"]!);
 
 _ = await database.WriteAsync(
     async (transaction, token) =>
     {
         _ = await transaction.Create(numbers).InsertFromAsync(table.ReadAsync(token), token).ConfigureAwait(false);
+        _ = await transaction.ExecuteSqlAsync("INSERT INTO numbers VALUES (2)", token).ConfigureAwait(false);
+        _ = await transaction.ExecuteSqlAsync("UPDATE numbers SET id = id + 1 WHERE id = 2", token).ConfigureAwait(false);
+        _ = await transaction.ExecuteSqlAsync("DELETE FROM numbers WHERE id = 3", token).ConfigureAwait(false);
     },
     CancellationToken.None).ConfigureAwait(false);
 

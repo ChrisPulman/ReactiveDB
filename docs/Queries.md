@@ -5,6 +5,26 @@
 - Generate signed 64-bit integers with `range(stop)`, `range(start, stop)` or `range(start, stop, step)`. The default start is zero and the default step is one. `range` excludes the stop value. `generate_series` includes it when reached. Both accept negative steps and reject zero. For example, `SELECT i FROM generate_series(5, 1, -2) AS t(i)` returns 5, 3 and 1.
 - Global aggregates over an unfiltered integer series use the endpoints and step when the input is the series column or `COUNT(*)`. Arithmetic over completed reductions retains this optimization. Ordered `FIRST`, `LAST` and `ANY_VALUE` also use the bounds when the series column is the sole sort key. Computed arguments and order keys, `FILTER`, list, text and Boolean aggregates, grouping, `WHERE` and `HAVING` use the ordinary scan path. The count must fit in a signed 64-bit integer and sums must fit in a decimal.
 
+## SQL writes
+
+Use `ExecuteSqlAsync` on a `Database`, `DatabaseFile` or active `DatabaseTransaction`. Pass one statement per call. A database or file commits on success. A transaction stages the change until its callback completes successfully. Let a failure propagate out of the callback to roll back the entire group.
+
+```sql
+INSERT INTO sales VALUES (4, 'West', 15.50);
+INSERT OR IGNORE INTO sales (id, region, amount) VALUES (4, 'West', 15.50);
+INSERT OR REPLACE INTO sales BY NAME SELECT 'North' AS region, 5 AS id, 9.25 AS amount;
+UPDATE sales SET amount = amount + 1 WHERE region = 'West';
+DELETE FROM sales WHERE amount < 10;
+TRUNCATE TABLE sales;
+DROP TABLE sales;
+```
+
+- Create the table with `tx.Create`. Use `WithColumn` for each readable column and `WithRowFactory` to construct rows for inserts and updates. Include the key and all fields you want to preserve. Register the same mapping when reopening a file.
+- An insert takes a finite query such as `VALUES`, `SELECT` or `WITH`. By default or with `BY POSITION`, supply values in column registration order. An explicit list maps positions to the listed names. `BY NAME` matches query labels to columns. Names are case-insensitive. Missing columns are passed as null. Check the CLR types in your factory, particularly for 64-bit series values and decimal arithmetic.
+- A plain insert rejects the batch on a duplicate key. `OR IGNORE` skips existing keys and later duplicates. `OR REPLACE` replaces complete rows. The result counts accepted input rows, including replacements. The engine buffers the input before writing.
+- Assignments in one update read the original row. Updates and deletes return the number of matching rows. Omitting `WHERE` affects every row. Truncation removes all rows and retains the table. Dropping removes the table and returns zero.
+- `ExecuteSqlSignal` is cold. Complete any subscription on a transaction before leaving its callback. A successful transaction-local signal reports staged changes.
+
 ## Type conversions
 
 Use `CAST(value AS type)` or `value::type` for strict conversion. Invalid values and out-of-range integers raise `FormatException` during evaluation. `TRY_CAST(value AS type)` returns null for conversion failures. All forms preserve null. An unknown type or invalid precision fails during query binding, even in `TRY_CAST`.

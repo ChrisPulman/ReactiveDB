@@ -18,7 +18,7 @@ internal static class CatalogQuery
     /// <returns>Projected rows.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static IAsyncEnumerable<Row> Execute(string sql, Func<string, ITableState> resolve, CancellationToken cancellationToken) =>
+    internal static SqlResult Execute(string sql, Func<string, ITableState> resolve, CancellationToken cancellationToken) =>
         SqlScope.Execute(sql, statement => Bind(statement, resolve, cancellationToken), cancellationToken);
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>

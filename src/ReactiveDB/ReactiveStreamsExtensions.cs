@@ -63,4 +63,19 @@ public static class ReactiveStreamsExtensions
             });
         }
     }
+
+    /// <summary>Reactive writes for databases and transactions.</summary>
+    /// <param name="executor">Destination for each subscription.</param>
+    extension(ISqlExecutor executor)
+    {
+        /// <summary>Executes the statement once per subscription and emits its affected row count.</summary>
+        /// <param name="sql">A single SQL write statement.</param>
+        /// <returns>A cold signal that reports errors to the subscriber.</returns>
+        public IObservable<long> ExecuteSqlSignal(string sql)
+        {
+            ArgumentNullException.ThrowIfNull(executor);
+            ArgumentNullException.ThrowIfNull(sql);
+            return Signal.FromAsync(token => executor.ExecuteSqlAsync(sql, token).AsTask());
+        }
+    }
 }

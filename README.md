@@ -66,8 +66,11 @@ Define column selectors once when creating a named table. These selectors keep q
 var db = new Database();
 var sales = new TableDefinition<int, (int Id, string Region, decimal Total)>(
     "sales", static row => row.Id)
+    .WithColumn("id", static row => row.Id)
     .WithColumn("region", static row => row.Region)
-    .WithColumn("amount", static row => row.Total);
+    .WithColumn("amount", static row => row.Total)
+    .WithRowFactory(static values =>
+        ((int)values["id"]!, (string)values["region"]!, (decimal)values["amount"]!));
 
 await db.WriteAsync(async (tx, token) =>
 {
@@ -88,6 +91,22 @@ foreach (var row in revenue)
 The result contains East with 22 and West with 8. Use `tx.Open(sales)` for further writes and `tx.Drop("sales")` to remove a table. A transaction sees its own staged writes. Await all of its operations before returning. The callback runs once and commits on successful return. An exception, cancellation before publication, or a competing catalog commit aborts the transaction. The conflict check spans the entire database, including transactions modifying different tables. A callback's external side effects cannot be rolled back.
 
 `db.Current` pins one committed version across multiple reads. `snapshot.Open(sales)` returns a detached table sharing an immutable index. Mutations to a detached or previously staged table do not change the catalog. Use `db.WatchAsync(token)` for committed snapshots. A watcher can skip intermediate commits.
+
+### SQL writes and reactive subscriptions
+
+Continue with the same `db`. The row factory above converts named SQL values into a typed row. Each call to `ExecuteSqlAsync` commits one statement and returns the affected row count.
+
+```csharp
+var inserted = await db.ExecuteSqlAsync(
+    "INSERT INTO sales (id, region, amount) VALUES (4, 'West', 15.50)",
+    CancellationToken.None);
+var raise = db.ExecuteSqlSignal("UPDATE sales SET amount = amount + 1 WHERE id = 4");
+var counts = await raise.CollectArrayAsync();
+Console.WriteLine($"Inserted {inserted}, updated {counts[0]}");
+Console.WriteLine(db.Current.Open(sales).Current.Rows[4].Total); // 16.50
+```
+
+Creating the signal leaves the database unchanged. Each subscription runs the statement again, so subscribing twice adds two to the amount. The earlier `snapshot` still shows the original three orders. For an atomic group of statements, call `tx.ExecuteSqlAsync` inside `db.WriteAsync` and await each call in order.
 
 ## File-backed databases
 
@@ -165,6 +184,9 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `Database.WriteAsync(callback, token)` | Stage changes across named tables and commit once. |
 | `DatabaseTransaction.Create`, `Open`, `Drop` | Manage tables within a transaction. |
 | `Database.Current` | Capture a consistent database snapshot. |
+| `TableDefinition.WithRowFactory` | Construct typed rows for SQL inserts and updates. |
+| `ISqlExecutor.ExecuteSqlAsync(sql, token)` | Write through a database, file or transaction and get a row count. |
+| `ExecuteSqlSignal(sql)` | Run a write on each subscription and observe the count or error. |
 | `DatabaseSnapshot.QuerySql(sql, token)` | Query asynchronous rows with named column values. |
 | `DatabaseSchema.Register` | Register a table and source-generated recovery metadata. |
 | `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |
@@ -257,7 +279,7 @@ ORDER BY o.id
 
 See [joins and set operations](docs/Queries.md#joins-and-set-operations) for composite keys, null-safe comparisons and join performance.
 
-Use the typed write API for data modifications. The SQL API currently provides query operations.
+See [SQL writes](docs/Queries.md#sql-writes) for inserting query results, handling duplicate keys, updating rows and deleting data.
 
 ## Branding and license
 

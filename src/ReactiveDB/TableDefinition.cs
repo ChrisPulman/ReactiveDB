@@ -31,9 +31,21 @@ public sealed class TableDefinition<TKey, TRow>
     {
         Name = original.Name;
         KeySelector = original.KeySelector;
+        RowFactory = original.RowFactory;
         var columns = new OrderedDictionary<string, Func<TRow, object?>>(original.Columns, StringComparer.OrdinalIgnoreCase);
         columns.Add(name, read);
         Columns = columns;
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="TableDefinition{TKey, TRow}"/> class with SQL row construction.</summary>
+    /// <param name="original">Base table definition.</param>
+    /// <param name="factory">Constructor for immutable rows.</param>
+    private TableDefinition(TableDefinition<TKey, TRow> original, Func<IReadOnlyDictionary<string, object?>, TRow> factory)
+    {
+        Name = original.Name;
+        KeySelector = original.KeySelector;
+        Columns = original.Columns;
+        RowFactory = factory;
     }
 
     /// <summary>Gets the catalog name.</summary>
@@ -44,6 +56,18 @@ public sealed class TableDefinition<TKey, TRow>
 
     /// <summary>Gets the reflection-free SQL column accessors.</summary>
     internal IReadOnlyDictionary<string, Func<TRow, object?>> Columns { get; }
+
+    /// <summary>Gets the optional constructor for SQL writes.</summary>
+    internal Func<IReadOnlyDictionary<string, object?>, TRow>? RowFactory { get; }
+
+    /// <summary>Creates a definition that supports SQL inserts and updates without reflection.</summary>
+    /// <param name="factory">Builds an immutable row from case-insensitive column values. Missing insert columns contain null.</param>
+    /// <returns>A new table definition with the same key and columns.</returns>
+    public TableDefinition<TKey, TRow> WithRowFactory(Func<IReadOnlyDictionary<string, object?>, TRow> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        return new(this, factory);
+    }
 
     /// <summary>Creates a new definition with an additional SQL column.</summary>
     /// <param name="name">Case-insensitive column name.</param>

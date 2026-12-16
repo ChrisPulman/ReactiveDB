@@ -13,7 +13,7 @@ namespace ReactiveDB;
 
 /// <summary>Owns a file-backed catalog with checksummed checkpoints and incremental transaction segments.</summary>
 [System.Diagnostics.DebuggerDisplay("Version = {Current.Version}, Path = {_path}")]
-public sealed class DatabaseFile : IAsyncDisposable
+public sealed class DatabaseFile : IAsyncDisposable, ISqlExecutor
 {
     /// <summary>Size of the managed output buffer.</summary>
     private const int BufferSize = 4096;
@@ -88,6 +88,17 @@ public sealed class DatabaseFile : IAsyncDisposable
             lease.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Executes one SQL mutation in its own transaction.</summary>
+    /// <param name="sql">SQL write statement.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>The number of affected rows.</returns>
+    public async ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
+    {
+        var command = new SqlCommand(sql);
+        _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
+        return command.Affected;
     }
 
     /// <summary>Runs the transaction once and publishes only after the commit file is durable.</summary>

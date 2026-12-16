@@ -9,7 +9,7 @@ dotnet publish samples/Smoke -c Release -f net10.0 --use-current-runtime -o nati
 dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*" --job short
 ```
 
-Run the published Smoke executable. Exit code zero means reactive insertion, mapped SELECT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
+Run the published Smoke executable. Exit code zero means reactive insertion, transactional SQL inserts, updates and deletes, mapped SELECT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
 
 The BenchmarkDotNet comparison builds 1,000 integer entries. A preliminary .NET 10 Windows x64 ShortRun allocated 54.73 KB with the builder and 584.68 KB with repeated immutable additions. The timing intervals overlapped. Rerun on target hardware for throughput decisions.
 
@@ -53,3 +53,15 @@ The [correlation benchmark](../benchmarks/ReactiveDB.Benchmarks/CorrelationBench
 | Correlated scalar | 4,209 µs | 262.3 µs | 3,212.44 KB | 211.35 KB |
 
 The independent `IN` baseline varied from 71.29 µs to 115.4 µs across these runs. Timing ratios are workload-specific. Keeping a single result inline reduced allocations by another 15.62 KB per 500 probes compared with the intermediate direct lookup implementation. These figures cover integer series, not the cost of building a hash index for stored rows.
+
+## SQL write benchmarks
+
+Run the [SQL write benchmarks](../benchmarks/ReactiveDB.Benchmarks/SqlWriteBenchmarks.cs) with `--filter "*SqlWriteBenchmarks*" --job short --inProcess`. Each operation creates a catalog and inserts 1,000 rows from a query. The third case also updates every row in the transaction.
+
+| Operation | Mean on Windows x64, .NET 10 | Managed allocation |
+|---|---:|---:|
+| Insert with matching column names | 194.2 µs | 398.45 KB |
+| Insert with positional remapping | 251.6 µs | 608.02 KB |
+| Matching insert and arithmetic update | 391.9 µs | 789.03 KB |
+
+Matching column names let the factory read the projected row directly. Binding update selectors once per statement reduced allocations for the combined operation from 843.61 KB to 789.03 KB. Timings varied across short runs, especially for positional mapping. Rerun on the target host before drawing throughput conclusions.

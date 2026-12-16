@@ -22,6 +22,9 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <summary>Column accessors for catalog queries.</summary>
     private readonly IReadOnlyDictionary<string, Func<TRow, object?>> _columns = ImmutableDictionary<string, Func<TRow, object?>>.Empty;
 
+    /// <summary>Optional constructor for SQL writes.</summary>
+    private readonly Func<IReadOnlyDictionary<string, object?>, TRow>? _factory;
+
     /// <summary>Latest atomic state.</summary>
     private Snapshot _current;
 
@@ -37,7 +40,11 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <summary>Initializes a new instance of the <see cref="Table{TKey, TRow}"/> class for the catalog.</summary>
     /// <param name="definition">Table schema.</param>
     internal Table(TableDefinition<TKey, TRow> definition)
-        : this(definition.KeySelector) => _columns = definition.Columns;
+        : this(definition.KeySelector)
+    {
+        _columns = definition.Columns;
+        _factory = definition.RowFactory;
+    }
 
     /// <summary>Initializes a new instance of the <see cref="Table{TKey, TRow}"/> class from a recovered index.</summary>
     /// <param name="definition">Application-provided table schema.</param>
@@ -53,6 +60,7 @@ public sealed class Table<TKey, TRow> : ITableState
         ChangedKeys = trackChanges ? new() : null;
         _keySelector = source._keySelector;
         _columns = source._columns;
+        _factory = source._factory;
         var state = source.Current;
         _current = new(state.Version, state.Rows);
     }
@@ -190,6 +198,11 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) => new Table<TKey, TRow>(this, trackChanges);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, CancellationToken token) =>
+        new SqlWriter<TKey, TRow>(this, _columns, _keySelector, _factory).ExecuteAsync(command, transaction, token);
 
     /// <inheritdoc/>
     SqlResult ITableState.Query(Match statement, CancellationToken cancellationToken)
