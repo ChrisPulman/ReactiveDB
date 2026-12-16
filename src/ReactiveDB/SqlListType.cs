@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections;
+using System.Globalization;
 
 namespace ReactiveDB;
 
@@ -14,29 +15,61 @@ internal static class SqlListType
 
     /// <summary>Creates a converter for a scalar or list declaration.</summary>
     /// <param name="scalar">Conversion for non-null leaf values.</param>
-    /// <param name="depth">Number of list dimensions.</param>
+    /// <param name="suffix">Bracketed dimensions in declaration order.</param>
     /// <param name="tolerant">Whether failed conversions produce null elements.</param>
     /// <returns>Converter that owns a read-only copy of each list level.</returns>
     /// <exception cref="FormatException">Too many nested lists.</exception>
-    internal static Func<object, object?> Bind(Func<object, object?> scalar, int depth, bool tolerant)
+    internal static Func<object, object?> Bind(Func<object, object?> scalar, ReadOnlySpan<char> suffix, bool tolerant)
     {
-        if (depth > MaximumDepth)
+        if (suffix.IsWhiteSpace())
         {
-            throw new FormatException("List type exceeds the supported nesting depth.");
+            return scalar;
         }
 
-        return depth == 0 ? scalar : value => ConvertList(value, scalar, depth, tolerant);
+        var shape = Parse(suffix);
+        return value => ConvertList(value, scalar, shape, tolerant);
+    }
+
+    /// <summary>Parses validated bracket pairs once, using zero for a variable length.</summary>
+    /// <param name="suffix">Dimensions from the column or cast grammar.</param>
+    /// <returns>Lengths in declaration order.</returns>
+    /// <exception cref="FormatException">A dimension or the nesting depth exceeds supported bounds.</exception>
+    private static int[] Parse(ReadOnlySpan<char> suffix)
+    {
+        Span<int> lengths = stackalloc int[MaximumDepth];
+        var count = 0;
+        while (!suffix.IsEmpty)
+        {
+            if (count == MaximumDepth)
+            {
+                throw new FormatException("List type exceeds the supported nesting depth.");
+            }
+
+            var end = suffix.IndexOf(']');
+            var width = suffix[1..end].Trim();
+            var size = 0;
+            if (!width.IsEmpty && (!int.TryParse(width, NumberStyles.None, CultureInfo.InvariantCulture, out size) || size <= 0 || size > Array.MaxLength))
+            {
+                throw new FormatException("Expected a positive array length.");
+            }
+
+            lengths[count] = size;
+            count++;
+            suffix = suffix[(end + 1)..].TrimStart();
+        }
+
+        return lengths[..count].ToArray();
     }
 
     /// <summary>Copies elements in order without retaining caller-owned buffers.</summary>
     /// <param name="value">Input at this depth.</param>
     /// <param name="scalar">Bound leaf conversion.</param>
-    /// <param name="depth">Remaining list levels.</param>
+    /// <param name="shape">Remaining list levels.</param>
     /// <param name="tolerant">Whether individual conversions may fail.</param>
     /// <returns>A list, or null if strict conversion fails.</returns>
-    private static System.Collections.ObjectModel.ReadOnlyCollection<object?>? ConvertList(object value, Func<object, object?> scalar, int depth, bool tolerant)
+    private static System.Collections.ObjectModel.ReadOnlyCollection<object?>? ConvertList(object value, Func<object, object?> scalar, ReadOnlySpan<int> shape, bool tolerant)
     {
-        if (value is not IList list || value is byte[])
+        if (value is not IList list || value is byte[] || (shape[^1] != 0 && list.Count != shape[^1]))
         {
             return null;
         }
@@ -49,7 +82,7 @@ internal static class SqlListType
                 continue;
             }
 
-            result[i] = depth == 1 ? ConvertLeaf(item, scalar) : ConvertList(item, scalar, depth - 1, tolerant);
+            result[i] = shape.Length == 1 ? ConvertLeaf(item, scalar) : ConvertList(item, scalar, shape[..^1], tolerant);
             if (result[i] is null && !tolerant)
             {
                 return null;

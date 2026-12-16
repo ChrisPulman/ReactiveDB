@@ -838,6 +838,17 @@ Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows.
 
 ### Store typed lists
 
+Use a positive number inside the brackets for a fixed-length array. For example, `INTEGER[3]` requires exactly three elements. The last pair of brackets describes the outer collection. `INTEGER[2][]` holds a variable number of pairs, while `INTEGER[][2]` holds two variable-length lists.
+
+```sql
+CREATE TABLE paths (id INTEGER PRIMARY KEY, points INTEGER[2][]);
+INSERT INTO paths VALUES (1, [[1,2], [3,4]]);
+SELECT points[2][1] AS x FROM paths WHERE id = 1;
+SELECT CAST(['1','2'] AS INTEGER[2]), [1,2]::INTEGER[2];
+```
+
+The first query returns `3`. A null element occupies one position. A null array is allowed unless the column is declared `NOT NULL`. A length mismatch rejects the entire write. `TRY_CAST([1] AS INTEGER[2])` returns null. Parenthesize a cast before indexing its result, as in `([1,2]::INTEGER[2])[1]`.
+
 Append `[]` to a scalar type for each level. You can store up to 32 levels. List columns support defaults, nullability and check constraints. Use scalar columns for primary keys, unique constraints and indexes.
 
 ```sql
