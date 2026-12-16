@@ -1,7 +1,20 @@
 # Computed struct projections
 
-CASE, IF and COALESCE preserve known struct field metadata. Expand a computed derived column with s.* or unnest(s), including recursive nested fields.
+Use `CASE`, `IF` or `COALESCE` to choose a struct in a derived table. The outer query can then project `s.*` or `unnest(s)` from the computed column.
 
-Fields are resolved case-insensitively by name. Known branch schemas contribute their fields in first-seen order. A missing field or a null selected struct produces null.
+```sql
+SELECT s.*
+FROM (
+    SELECT IF(i = 0, struct_pack(city := 'York'), struct_pack(code := 7)) AS s
+    FROM range(2) t(i)
+) q;
+```
 
-Branch evaluation remains lazy. Derived columns materialize their selected struct once in the inner projection; outer fields read that stored result. This feature targets derived columns; direct conditional UNNEST operands require separate binding support. No mutable per-row cache is shared between concurrent queries. A selected scalar cannot be expanded as a struct and raises FormatException.
+| city | code |
+| --- | --- |
+| York | NULL |
+| NULL | 7 |
+
+The planner matches field names without regard to case and keeps them in the order they first appear across branches. Missing fields and null structs produce nulls. Use `unnest(s, recursive := true)` for nested structs.
+
+The inner projection evaluates the selected struct once per row. The outer query reads that result. Use this two-step form for conditional expressions. A selected scalar value cannot expand into struct fields and raises `FormatException`.
