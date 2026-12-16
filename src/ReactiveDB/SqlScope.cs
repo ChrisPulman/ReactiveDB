@@ -94,18 +94,17 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <summary>Shares a FROM frame and creates a fresh frame for a dependent operand.</summary>
     /// <param name="expression">Scalar or predicate operand marker.</param>
     /// <param name="join">Whether a preceding input can supply lateral values.</param>
-    /// <param name="body">Nested SQL text.</param>
     /// <param name="parent">Parent frame inherited by a derived FROM source.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Optional correlation state.</returns>
-    private static SqlCorrelation? Capture(Match? expression, bool join, string body, SqlCorrelation? parent, CancellationToken token)
+    private static SqlCorrelation? Capture(Match? expression, bool join, SqlCorrelation? parent, CancellationToken token)
     {
         if (expression is null)
         {
             return join ? new SqlCorrelation(token, true) : parent;
         }
 
-        return body.Contains('.') ? new SqlCorrelation(token) : null;
+        return new(token, true);
     }
 
     /// <summary>Creates independent materialization buffers for one consumer.</summary>
@@ -254,12 +253,12 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
 
             var close = SqlNesting.Close(text, open + 1);
             var body = text[(open + 1)..close];
-            var correlation = Capture(expression, join, body, parameters, cancellationToken);
+            var correlation = Capture(expression, join, parameters, cancellationToken);
             var result = Build(body, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, correlation);
             if (expression is not null)
             {
                 queries ??= new();
-                text = queries.Add(text, expression, close, result, correlation);
+                text = queries.Add(text, expression, close, result, correlation!);
                 continue;
             }
 

@@ -70,7 +70,7 @@ internal sealed class SqlAggregate<T>
         Comparison<object?> compare,
         SqlSubqueries? queries)
     {
-        order = SqlProjection.OutputOrder(order, names);
+        order = InitializeBinder(order, names, queries, out _binder);
         var keys = ResolveKeys(group, names, columns, out _sets);
         var bindings = BindKeys(keys, columns);
         queries?.Map(bindings);
@@ -187,6 +187,18 @@ internal sealed class SqlAggregate<T>
         }
 
         return ScanAsync(source, filter, compare, cancellationToken);
+    }
+
+    /// <summary>Initializes scope bindings and resolves output ordering.</summary>
+    /// <param name="order">Unresolved ordering.</param>
+    /// <param name="names">Projection names.</param>
+    /// <param name="queries">Available subquery bindings.</param>
+    /// <param name="binder">Initialized aggregate binder.</param>
+    /// <returns>Resolved ordering.</returns>
+    private static string InitializeBinder(string order, string[] names, SqlSubqueries? queries, out Binder binder)
+    {
+        binder = new Binder { Outer = queries?.Outer };
+        return SqlProjection.OutputOrder(order, names);
     }
 
     /// <summary>Infers grouping columns from plain projections for GROUP BY ALL.</summary>
@@ -313,7 +325,7 @@ internal sealed class SqlAggregate<T>
             }
             else
             {
-                _keys.Add(new SqlExpression<T>(key, columns).Bind());
+                _keys.Add(new SqlExpression<T>(key, columns) { Outer = _binder.Outer }.Bind());
             }
         }
 
@@ -701,6 +713,9 @@ internal sealed class SqlAggregate<T>
         /// <summary>Shared non-null sentinel for COUNT(*).</summary>
         private static readonly object Wildcard = new();
 
+        /// <summary>Gets an optional enclosing lexical scope.</summary>
+        internal SqlCorrelation? Outer { get; init; }
+
         /// <summary>Gets a value indicating whether series shortcuts are unavailable.</summary>
         internal bool RequiresScan { get; private set; }
 
@@ -716,7 +731,7 @@ internal sealed class SqlAggregate<T>
             if (filter is not null)
             {
                 RequiresScan = true;
-                predicate = new SqlPredicate<T>(filter, columns, SqlComparison.Values).Bind();
+                predicate = new SqlPredicate<T>(new SqlExpression<T>(filter, columns, true) { Outer = Outer }, SqlComparison.Values, false).Bind();
             }
 
             if (expression.Contains(") WITHIN GROUP (ORDER BY ", StringComparison.Ordinal) && SqlGrammar.OrderedCall.Match(expression) is { Success: true } ordered)
@@ -737,13 +752,13 @@ internal sealed class SqlAggregate<T>
             if (SqlArgExtrema.Supports(operation))
             {
                 RequiresScan = true;
-                return BindArgExtrema(operation, argument, columns, distinct, predicate, order);
+                return BindArgExtrema(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
             if (SqlPairedStats.Supports(operation))
             {
                 RequiresScan = true;
-                return BindPair(operation, argument, columns, distinct, predicate, order);
+                return BindPair(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
             var quantile = SqlQuantile.Bind(operation, ref argument);
@@ -759,9 +774,17 @@ internal sealed class SqlAggregate<T>
         /// <param name="distinct">Whether to skip duplicate pairs.</param>
         /// <param name="filter">Optional filter.</param>
         /// <param name="order">Optional tie ordering.</param>
+        /// <param name="outer">Enclosing lexical scope.</param>
         /// <returns>Bound projection.</returns>
         /// <exception cref="FormatException">Invalid argument count or limit.</exception>
-        private static Projection BindArgExtrema(string operation, string argument, Dictionary<string, Func<T, object?>> columns, bool distinct, Func<T, bool?>? filter, string? order)
+        private static Projection BindArgExtrema(
+            string operation,
+            string argument,
+            Dictionary<string, Func<T, object?>> columns,
+            bool distinct,
+            Func<T, bool?>? filter,
+            string? order,
+            SqlCorrelation? outer)
         {
             var parts = SqlGrammar.Split(argument);
             const int pair = 2;
@@ -778,7 +801,14 @@ internal sealed class SqlAggregate<T>
             }
 
             var terms = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
-            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Terms: terms, Second: new SqlExpression<T>(parts[1], columns).Bind(), ArgLimit: limit);
+            return new(
+                operation,
+                new SqlExpression<T>(parts[0], columns) { Outer = outer }.Bind(),
+                distinct,
+                filter,
+                Terms: terms,
+                Second: new SqlExpression<T>(parts[1], columns) { Outer = outer }.Bind(),
+                ArgLimit: limit);
         }
 
         /// <summary>Binds paired statistics without creating a tuple per input row.</summary>
@@ -788,6 +818,7 @@ internal sealed class SqlAggregate<T>
         /// <param name="distinct">Whether to deduplicate pairs.</param>
         /// <param name="filter">Local filter.</param>
         /// <param name="order">Optional local ordering.</param>
+        /// <param name="outer">Enclosing lexical scope.</param>
         /// <returns>Bound pair.</returns>
         /// <exception cref="FormatException">Invalid argument count.</exception>
         private static Projection BindPair(
@@ -796,7 +827,8 @@ internal sealed class SqlAggregate<T>
             Dictionary<string, Func<T, object?>> columns,
             bool distinct,
             Func<T, bool?>? filter,
-            string? order)
+            string? order,
+            SqlCorrelation? outer)
         {
             var parts = SqlGrammar.Split(argument);
             if (parts.Length != 2)
@@ -806,7 +838,13 @@ internal sealed class SqlAggregate<T>
 
             var ordered = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
             var terms = SqlPairedStats.IsWeighted(operation) ? ordered : null;
-            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Terms: terms, Second: new SqlExpression<T>(parts[1], columns).Bind());
+            return new(
+                operation,
+                new SqlExpression<T>(parts[0], columns) { Outer = outer }.Bind(),
+                distinct,
+                filter,
+                Terms: terms,
+                Second: new SqlExpression<T>(parts[1], columns) { Outer = outer }.Bind());
         }
 
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
@@ -931,7 +969,7 @@ internal sealed class SqlAggregate<T>
             if (operation is "BOOL_AND" or "BOOL_OR")
             {
                 RequiresScan = true;
-                var evaluate = new SqlPredicate<T>(argument, columns, SqlComparison.Values).Bind();
+                var evaluate = new SqlPredicate<T>(new SqlExpression<T>(argument, columns, true) { Outer = Outer }, SqlComparison.Values, false).Bind();
                 return new(operation == "BOOL_AND" ? "MIN" : "MAX", row => SqlComparison.Box(evaluate(row)), distinct, filter);
             }
 
@@ -960,7 +998,7 @@ internal sealed class SqlAggregate<T>
             }
 
             RequiresScan = true;
-            return new SqlExpression<T>(expression, columns).Bind();
+            return new SqlExpression<T>(expression, columns) { Outer = Outer }.Bind();
         }
     }
 
