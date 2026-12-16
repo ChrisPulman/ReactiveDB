@@ -9,7 +9,8 @@ namespace ReactiveDB;
 
 /// <summary>Expands grouping alternatives at bind time, preserving repeated sets and key order.</summary>
 /// <param name="positions">Ordinal lookup shared across grouping alternatives.</param>
-internal sealed class SqlGrouping(Dictionary<string, int> positions)
+/// <param name="resolve">Resolves projection aliases and ordinals.</param>
+internal sealed class SqlGrouping(Dictionary<string, int> positions, Func<string, string> resolve)
 {
     /// <summary>Maximum expanded grouping sets per query.</summary>
     private const int MaximumSets = 65_535;
@@ -195,6 +196,7 @@ internal sealed class SqlGrouping(Dictionary<string, int> positions)
     /// <returns>Expression mask.</returns>
     private BigInteger Key(string term)
     {
+        term = resolve(term);
         if (positions.TryAdd(term, Keys.Count))
         {
             Keys.Add(term);
