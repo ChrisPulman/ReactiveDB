@@ -70,6 +70,50 @@ Deleting product 1 now fails. Delete the order or move it to another existing pr
 - Changes are checked against the resulting statement, including self-references, conflict updates and writes with `RETURNING`. A failed statement leaves prior transaction changes intact. Constraints are immediate. Cascading actions and deferred checks are unsupported.
 - Opening a `.dbrx` file rebuilds reference counts after replaying its journal. Later writes update counts for affected rows only.
 
+## Catalog metadata
+
+Run these statements through `QuerySql` on a snapshot or transaction. Snapshots keep the schema they captured. Inside a write callback, the catalog includes changes staged by earlier statements. Use one statement per call.
+
+```sql
+SHOW TABLES;
+DESCRIBE stock;
+DESCRIBE SELECT product AS item, quantity FROM stock;
+```
+
+`SHOW TABLES` returns one `name` per user table or view in name order. `DESCRIBE` (also `DESC`) returns `column_name`, `column_type`, `null`, `key`, `default` and `extra`. For a table, `PRI` marks a primary key component and `UNI` marks a single-column unique constraint. Describing a query reports its output labels without executing the query. Direct projections of SQL table columns preserve their declared types. Computed fields, typed C# mappings and more complex views can have a null type when no declaration is available.
+
+Use the read-only `information_schema` relations for filters, joins and aggregation. For example, list the fields of the stock table in their declared order.
+
+```sql
+SELECT column_name, data_type, is_nullable, column_default
+FROM information_schema.columns
+WHERE table_name = 'stock'
+ORDER BY ordinal_position;
+```
+
+To find the columns of the composite key, join on both table and constraint names.
+
+```sql
+SELECT k.column_name, k.ordinal_position
+FROM information_schema.table_constraints t
+JOIN information_schema.key_column_usage k
+  ON t.table_name = k.table_name AND t.constraint_name = k.constraint_name
+WHERE t.table_name = 'stock' AND t.constraint_type = 'PRIMARY KEY'
+ORDER BY k.ordinal_position;
+```
+
+| Relation in `information_schema` | Contents |
+| --- | --- |
+| `tables`, `views` | User tables and views, SQL insert support and stored view queries |
+| `columns` | Field names, one-based ordinals, default SQL, nullability, declared types and numeric dimensions |
+| `table_constraints`, `check_constraints` | Constraint identifiers, enforcement flags and check expressions |
+| `key_column_usage`, `constraint_column_usage` | Local key positions and columns used by constraints, including referenced parent columns |
+| `referential_constraints` | Foreign key names, parent key names and referential actions |
+| `sequences` | Counter bounds, increment, cycle option and nullable last value |
+| `schemata`, `character_sets` | Namespaces and character encoding |
+
+The embedded catalog uses the name `reactivedb` and the user schema `main`. String comparisons on names are case-sensitive. Unquoted SQL identifiers are case-insensitive. ReactiveDB generates labels for unnamed constraints. Use explicit primary or unique constraint names when an application needs a stable identifier across renames.
+
 ## Sequences
 
 A sequence is a named signed 64-bit counter. Execute each statement separately. Use `ExecuteReturningAsync` or `ExecuteReturningSignal` for the insert and the scalar `nextval` query. Both advance the counter.

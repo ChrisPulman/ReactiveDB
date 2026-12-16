@@ -1,0 +1,63 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+
+namespace ReactiveDB;
+
+/// <summary>Type dimensions exposed through the SQL catalog.</summary>
+/// <param name="Name">Canonical type name.</param>
+/// <param name="Precision">Numeric digits.</param>
+/// <param name="Radix">Numeric base.</param>
+/// <param name="Scale">Fractional digits.</param>
+/// <param name="TimePrecision">Fractional seconds.</param>
+internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null, int? Radix = null, int? Scale = null, int? TimePrecision = null)
+{
+    /// <summary>Reads a declared type or a directly projected view type.</summary>
+    /// <param name="column">Declared table column.</param>
+    /// <param name="types">View column types.</param>
+    /// <param name="index">Ordinal offset.</param>
+    /// <returns>Canonical type name when available.</returns>
+    internal static SqlTypeInfo Field(SqlColumn? column, string?[]? types, int index) =>
+        (column?.TypeName ?? types?[index]) is { } declaration ? Describe(declaration) : default;
+
+    /// <summary>Normalizes type aliases without evaluating stored rows.</summary>
+    /// <param name="declaration">Validated SQL type.</param>
+    /// <returns>Catalog description.</returns>
+    internal static SqlTypeInfo Describe(string declaration) =>
+        declaration.StartsWith("DECIMAL", StringComparison.OrdinalIgnoreCase) || declaration.StartsWith("NUMERIC", StringComparison.OrdinalIgnoreCase)
+            ? DecimalInfo(declaration)
+            : SqlCast.Canonical(declaration);
+
+    /// <summary>Describes an integral field.</summary>
+    /// <param name="name">Canonical type.</param>
+    /// <param name="bytes">Storage width.</param>
+    /// <returns>Binary dimensions.</returns>
+    internal static SqlTypeInfo Integer(string name, int bytes)
+    {
+        const int bits = 8;
+        const int binary = 2;
+        return new(name, bytes * bits, binary, 0);
+    }
+
+    /// <summary>Reads validated fixed-point dimensions.</summary>
+    /// <param name="declaration">Decimal type with optional parameters.</param>
+    /// <returns>Decimal precision and scale.</returns>
+    private static SqlTypeInfo DecimalInfo(string declaration)
+    {
+        const int radix = 10;
+        var width = SqlCast.DefaultWidth;
+        var scale = SqlCast.DefaultScale;
+        var open = declaration.IndexOf('(');
+        if (open >= 0)
+        {
+            var args = declaration.AsSpan()[(open + 1)..^1];
+            var comma = args.IndexOf(',');
+            width = int.Parse(comma < 0 ? args : args[..comma], CultureInfo.InvariantCulture);
+            scale = comma < 0 ? 0 : int.Parse(args[(comma + 1)..], CultureInfo.InvariantCulture);
+        }
+
+        return new(string.Create(CultureInfo.InvariantCulture, $"DECIMAL({width},{scale})"), width, radix, scale);
+    }
+}

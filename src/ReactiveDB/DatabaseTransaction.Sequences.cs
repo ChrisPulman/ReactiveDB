@@ -88,7 +88,7 @@ public sealed partial class DatabaseTransaction
         }
 
         var bindings = SqlSequenceBindings.Bind(sql, Sequences, this) ?? throw new FormatException("Use QuerySql for ordinary queries.");
-        var result = CatalogQuery.Execute(sql, Resolve, token, sequences: bindings);
+        var result = CatalogQuery.Execute(sql, ResolveSource, token, sequences: bindings);
         await using var cursor = result.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {

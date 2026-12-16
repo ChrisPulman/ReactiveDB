@@ -179,3 +179,16 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Individual defaults through the direct insert parser | 61.01 µs | 47.07 KB |
 
 The direct parser shares column positions across rows and reuses a field buffer. A separate keyword check for defaults measured 65.78 µs and 47.07 KB. Its timing interval overlapped the combined parser's interval, so the implementation keeps one pattern for deferred fields. These short runs measure the complete operation, including the additional SQL text for each default.
+
+## Catalog discovery
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlMetadataBenchmarks*' --job short --inProcess`. Setup creates 100 tables with four columns each. The filtered query requests one table by name. The listing orders all 100 names.
+
+| Windows x64, .NET 10 | Mean | Allocated per query |
+| --- | ---: | ---: |
+| Four columns, full catalog scan | 64.95 µs | 121.98 KB |
+| Four columns, direct name lookup | 20.97 µs | 28.39 KB |
+| Table names, intermediate arrays | 25.20 µs | 42.95 KB |
+| Table names, direct accessors | 27.82 µs | 33.23 KB |
+
+Exact name lookups still evaluate the SQL predicate against the original spelling. Direct table accessors reduced allocations for the listing. The listing time intervals overlap in this short run.

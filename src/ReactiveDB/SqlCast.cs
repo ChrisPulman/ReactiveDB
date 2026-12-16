@@ -21,14 +21,20 @@ internal static class SqlCast
     private const int MaximumWidth = 28;
 
     /// <summary>Static conversion delegates and SQL aliases.</summary>
-    private static readonly FrozenDictionary<string, Func<object, object?>> Conversions = CreateConversions();
+    private static readonly FrozenDictionary<string, (SqlTypeInfo Type, Func<object, object?> Convert)> Conversions = CreateConversions();
 
     /// <summary>Binds a type name to an invariant conversion.</summary>
     /// <param name="name">Target type name.</param>
     /// <returns>Conversion returning null on failure.</returns>
     /// <exception cref="FormatException">Unsupported SQL type.</exception>
     internal static Func<object, object?> Resolve(string name) =>
-        Conversions.TryGetValue(name, out var convert) ? convert : throw new FormatException($"Unsupported cast target '{name}'.");
+        Conversions.TryGetValue(name, out var convert) ? convert.Convert : throw new FormatException($"Unsupported cast target '{name}'.");
+
+    /// <summary>Gets the canonical type name shared by aliases.</summary>
+    /// <param name="alias">Non-decimal type identifier.</param>
+    /// <returns>Canonical SQL name.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static SqlTypeInfo Canonical(string alias) => Conversions[alias].Type;
 
     /// <summary>Rounds before checking the available integer digits.</summary>
     /// <param name="width">Total decimal digits.</param>
@@ -64,32 +70,37 @@ internal static class SqlCast
 
     /// <summary>Registers all aliases against statically referenced conversion routines.</summary>
     /// <returns>Case-insensitive lookup.</returns>
-    private static FrozenDictionary<string, Func<object, object?>> CreateConversions()
+    private static FrozenDictionary<string, (SqlTypeInfo Type, Func<object, object?> Convert)> CreateConversions()
     {
-        var types = new Dictionary<string, Func<object, object?>>(StringComparer.OrdinalIgnoreCase);
-        Register(Integer<sbyte>, "TINYINT", "INT1");
-        Register(Integer<short>, "SMALLINT", "INT2", "INT16", "SHORT");
-        Register(Integer<int>, "INTEGER", "INT", "INT4", "INT32", "SIGNED");
-        Register(Integer<long>, "BIGINT", "INT8", "INT64", "LONG");
-        Register(Integer<byte>, "UTINYINT", "UINT8");
-        Register(Integer<ushort>, "USMALLINT", "UINT16");
-        Register(Integer<uint>, "UINTEGER", "UINT32");
-        Register(Integer<ulong>, "UBIGINT", "UINT64");
-        Register(Floating<float>, "REAL", "FLOAT", "FLOAT4");
-        Register(Floating<double>, "DOUBLE", "FLOAT8");
-        Register(Truth, "BOOLEAN", "BOOL", "LOGICAL");
-        Register(Format, "VARCHAR", "TEXT", "STRING", "CHAR", "BPCHAR");
-        Register(SqlTemporal.Date, "DATE");
-        Register(SqlTemporal.Time, "TIME");
-        Register(SqlTemporal.Timestamp, "TIMESTAMP", "DATETIME");
-        Register(Identifier, "UUID");
+        const int binary = 2;
+        const int singlePrecision = 24;
+        const int doublePrecision = 53;
+        const int fractionalSeconds = 7;
+        var types = new Dictionary<string, (SqlTypeInfo Type, Func<object, object?> Convert)>(StringComparer.OrdinalIgnoreCase);
+        Register(Integer<sbyte>, SqlTypeInfo.Integer("TINYINT", sizeof(byte)), "INT1");
+        Register(Integer<short>, SqlTypeInfo.Integer("SMALLINT", sizeof(short)), "INT2", "INT16", "SHORT");
+        Register(Integer<int>, SqlTypeInfo.Integer("INTEGER", sizeof(int)), "INT", "INT4", "INT32", "SIGNED");
+        Register(Integer<long>, SqlTypeInfo.Integer("BIGINT", sizeof(long)), "INT8", "INT64", "LONG");
+        Register(Integer<byte>, SqlTypeInfo.Integer("UTINYINT", sizeof(byte)), "UINT8");
+        Register(Integer<ushort>, SqlTypeInfo.Integer("USMALLINT", sizeof(short)), "UINT16");
+        Register(Integer<uint>, SqlTypeInfo.Integer("UINTEGER", sizeof(int)), "UINT32");
+        Register(Integer<ulong>, SqlTypeInfo.Integer("UBIGINT", sizeof(long)), "UINT64");
+        Register(Floating<float>, new("REAL", singlePrecision, binary), "FLOAT", "FLOAT4");
+        Register(Floating<double>, new("DOUBLE", doublePrecision, binary), "FLOAT8");
+        Register(Truth, new("BOOLEAN"), "BOOL", "LOGICAL");
+        Register(Format, new("VARCHAR"), "TEXT", "STRING", "CHAR", "BPCHAR");
+        Register(SqlTemporal.Date, new("DATE", TimePrecision: 0));
+        Register(SqlTemporal.Time, new("TIME", TimePrecision: fractionalSeconds));
+        Register(SqlTemporal.Timestamp, new("TIMESTAMP", TimePrecision: fractionalSeconds), "DATETIME");
+        Register(Identifier, new("UUID"));
         return types.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-        void Register(Func<object, object?> convert, params ReadOnlySpan<string> aliases)
+        void Register(Func<object, object?> convert, in SqlTypeInfo type, params ReadOnlySpan<string> aliases)
         {
+            types.Add(type.Name!, (type, convert));
             foreach (var alias in aliases)
             {
-                types.Add(alias, convert);
+                types.Add(alias, (type, convert));
             }
         }
     }

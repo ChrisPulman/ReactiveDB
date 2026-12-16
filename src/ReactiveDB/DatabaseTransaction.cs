@@ -234,7 +234,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal SqlResult BindSql(string sql, CancellationToken token) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
-            : CatalogQuery.Execute(sql, Resolve, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this));
+            : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this));
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>
@@ -253,6 +253,11 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <param name="name">Table identifier.</param>
     /// <returns>Whether the table exists.</returns>
     internal bool Contains(string name) => _writes.ContainsKey(name) || _originals.ContainsKey(name);
+
+    /// <summary>Captures virtual relation contents before returning a query stream.</summary>
+    /// <param name="name">SQL input identifier.</param>
+    /// <returns>Staged source.</returns>
+    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, _originals.SetItems(_writes), Sequences) : Resolve(name);
 
     /// <summary>Resolves the latest staged entry or the original snapshot.</summary>
     /// <param name="name">Catalog name.</param>
@@ -342,9 +347,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
 
         _writes[name] = SqlView.Create(groups["query"].Value, groups["labels"].Value, Lookup, token);
 
-        ITableState Lookup(string source) => name.Equals(source, StringComparison.OrdinalIgnoreCase)
+        ISqlSource Lookup(string source) => name.Equals(source, StringComparison.OrdinalIgnoreCase)
             ? throw new FormatException("A view cannot reference itself.")
-            : Resolve(source);
+            : ResolveSource(source);
     }
 
     /// <summary>Builds the replacement before making it visible, including for self-referencing queries.</summary>

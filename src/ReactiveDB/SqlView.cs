@@ -23,6 +23,15 @@ internal sealed class SqlView(string definition, string[] names) : ITableState
     /// <summary>Unfiltered wildcard source, resolved afresh in the caller's snapshot.</summary>
     private readonly string _source = All.Match(definition).Groups["source"].Value;
 
+    /// <summary>Gets the original query text without expanding dependencies.</summary>
+    internal string Definition => definition;
+
+    /// <inheritdoc/>
+    IEnumerable<string> ITableState.ColumnNames => names;
+
+    /// <inheritdoc/>
+    bool ITableState.CanInsert => false;
+
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) => this;
@@ -34,7 +43,7 @@ internal sealed class SqlView(string definition, string[] names) : ITableState
 
     /// <inheritdoc/>
     /// <exception cref="FormatException">Recursive expansion or incompatible projection.</exception>
-    SqlResult ITableState.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
+    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
         const int maximumDepth = 64;
         if (catalog.Depth >= maximumDepth)
@@ -75,7 +84,7 @@ internal sealed class SqlView(string definition, string[] names) : ITableState
     /// <param name="token">Binding cancellation.</param>
     /// <returns>Validated definition.</returns>
     /// <exception cref="FormatException">Duplicate labels or incompatible widths.</exception>
-    internal static SqlView Create(string query, string labels, Func<string, ITableState> resolve, CancellationToken token)
+    internal static SqlView Create(string query, string labels, Func<string, ISqlSource> resolve, CancellationToken token)
     {
         var result = CatalogQuery.Execute(query, resolve, token, 1);
         var columns = labels.Length == 0 ? result.Names : labels.Split(',', StringSplitOptions.TrimEntries);
@@ -99,6 +108,17 @@ internal sealed class SqlView(string definition, string[] names) : ITableState
         }
 
         return new(entry[0].GetString()!, columns);
+    }
+
+    /// <summary>Reports types for direct references to declared SQL columns.</summary>
+    /// <param name="resolve">Underlying relation lookup.</param>
+    /// <returns>Declared types in view order or null for a computed source.</returns>
+    internal string?[]? DeclaredTypes(Func<string, ISqlSource?> resolve)
+    {
+        var statement = SqlGrammar.Statement.Match(definition);
+        return statement.Success && !statement.Groups["args"].Success && !statement.Groups["right"].Success && resolve(statement.Groups["table"].Value) is SqlTable table
+            ? SqlTableSource.DeclaredTypes(names.Length, new(table.Layout, statement))
+            : null;
     }
 
     /// <summary>Writes a self-contained declaration in a checkpoint or journal entry.</summary>

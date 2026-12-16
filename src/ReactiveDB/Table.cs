@@ -206,6 +206,12 @@ public sealed class Table<TKey, TRow> : ITableState
     }
 
     /// <inheritdoc/>
+    IEnumerable<string> ITableState.ColumnNames => _columns.Keys;
+
+    /// <inheritdoc/>
+    bool ITableState.CanInsert => _factory is not null;
+
+    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) => new Table<TKey, TRow>(this, trackChanges);
 
@@ -218,7 +224,7 @@ public sealed class Table<TKey, TRow> : ITableState
     }
 
     /// <inheritdoc/>
-    SqlResult ITableState.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
+    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
         if (_columns.Count == 0)
         {

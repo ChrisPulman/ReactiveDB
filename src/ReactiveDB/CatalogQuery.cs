@@ -20,8 +20,8 @@ internal static class CatalogQuery
     /// <returns>Projected rows.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlResult Execute(string sql, Func<string, ITableState> resolve, CancellationToken cancellationToken, int depth = 0, SqlSequenceBindings? sequences = null) =>
-        SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth), cancellationToken), cancellationToken, sequences);
+    internal static SqlResult Execute(string sql, Func<string, ISqlSource> resolve, CancellationToken cancellationToken, int depth = 0, SqlSequenceBindings? sequences = null) =>
+        SqlDescribe.Bind(sql, resolve, cancellationToken) ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth), cancellationToken), cancellationToken, sequences);
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>
     /// <param name="statement">Parsed selection.</param>

@@ -1,0 +1,171 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Immutable;
+using System.Text.RegularExpressions;
+using Entry = System.Collections.Generic.KeyValuePair<string, ReactiveDB.ITableState>;
+
+namespace ReactiveDB;
+
+/// <summary>Exposes a read-only snapshot of catalog definitions without scanning data rows.</summary>
+/// <param name="source">Qualified relation name.</param>
+/// <param name="tables">Visible tables and views.</param>
+/// <param name="sequences">Visible counters.</param>
+internal sealed class SqlInformation(string source, ImmutableDictionary<string, ITableState> tables, ImmutableDictionary<string, SqlSequence> sequences) : ISqlSource
+{
+    /// <summary>Single embedded catalog name.</summary>
+    internal const string Catalog = "reactivedb";
+
+    /// <summary>Schema used for user-defined relations.</summary>
+    internal const string Schema = "main";
+
+    /// <summary>Affirmative SQL metadata flag.</summary>
+    internal const string Yes = "YES";
+
+    /// <summary>Negative SQL metadata flag.</summary>
+    internal const string No = "NO";
+
+    /// <summary>Prefix shared by relation descriptions.</summary>
+    internal const string Relation = "table_catalog table_schema table_name";
+
+    /// <summary>Table and view attributes.</summary>
+    private static readonly Dictionary<string, Func<Entry, object?>> Tables = new()
+    {
+        ["table_catalog"] = static _ => Catalog,
+        ["table_schema"] = static _ => Schema,
+        ["table_name"] = static pair => pair.Key,
+        ["table_type"] = static pair => pair.Value is SqlView ? "VIEW" : "BASE TABLE",
+        ["self_referencing_column_name"] = static _ => null,
+        ["reference_generation"] = static _ => null,
+        ["user_defined_type_catalog"] = static _ => null,
+        ["user_defined_type_schema"] = static _ => null,
+        ["user_defined_type_name"] = static _ => null,
+        ["is_insertable_into"] = static pair => pair.Value.CanInsert ? Yes : No,
+        ["is_typed"] = static _ => No,
+        ["commit_action"] = static _ => null,
+    };
+
+    /// <summary>Exact table-name filters can probe the captured catalog directly.</summary>
+    private static readonly Regex TableFilter = new(
+        @"\A\s*(?:\w+\.)?table_name\s*=\s*'(?<name>\w+)'\s*\z",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Declared fields in ordinal order.</summary>
+    private static readonly SqlMetadata Columns = new(
+        Relation + " column_name ordinal_position column_default is_nullable data_type character_maximum_length character_octet_length"
+        + " numeric_precision numeric_precision_radix numeric_scale datetime_precision is_generated generation_expression");
+
+    /// <summary>Persisted view definitions.</summary>
+    private static readonly SqlMetadata Views = new($"{Relation} view_definition check_option is_updatable is_insertable_into");
+
+    /// <summary>Visible SQL namespaces.</summary>
+    private static readonly SqlMetadata Schemata = new(
+        "catalog_name schema_name schema_owner default_character_set_catalog default_character_set_schema default_character_set_name sql_path");
+
+    /// <summary>SQL character encoding and comparison rules.</summary>
+    private static readonly SqlMetadata Characters = new(
+        "character_set_catalog character_set_schema character_set_name character_repertoire form_of_use default_collate_catalog default_collate_schema default_collate_name");
+
+    /// <summary>Counter definitions and current values.</summary>
+    private static readonly SqlMetadata Sequences = new(
+        "sequence_catalog sequence_schema sequence_name data_type numeric_precision numeric_precision_radix numeric_scale start_value minimum_value maximum_value increment cycle_option last_value");
+
+    /// <inheritdoc/>
+    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
+    {
+        var name = source[(source.IndexOf('.') + 1)..].ToUpperInvariant();
+        return name switch
+        {
+            "TABLES" => SqlExtensions.Bind(Entries(statement).ToAsyncEnumerable(), statement, Tables, cancellationToken),
+            "COLUMNS" => Columns.Bind(ColumnRows(statement), statement, cancellationToken),
+            "VIEWS" => Views.Bind(ViewRows(statement), statement, cancellationToken),
+            "SCHEMATA" => Schemata.Bind(SchemaRows(), statement, cancellationToken),
+            "CHARACTER_SETS" => Characters.Bind([[null, null, "UTF8", "UCS", "UTF8", Catalog, Schema, "ucs_basic"]], statement, cancellationToken),
+            "SEQUENCES" => Sequences.Bind(SequenceRows(), statement, cancellationToken),
+            _ => SqlConstraintMetadata.Query(name, tables, statement, cancellationToken),
+        };
+    }
+
+    /// <summary>Lists the active namespaces.</summary>
+    /// <returns>Schema descriptions.</returns>
+    private static IEnumerable<object?[]> SchemaRows()
+    {
+        yield return [Catalog, Schema, null, null, null, null, null];
+        yield return [Catalog, "information_schema", null, null, null, null, null];
+    }
+
+    /// <summary>Restricts work to the requested table when the predicate is a single name equality.</summary>
+    /// <param name="statement">Catalog selection.</param>
+    /// <returns>Candidate definitions for ordinary SQL filtering.</returns>
+    private IEnumerable<Entry> Entries(Match statement)
+    {
+        var filter = statement.Groups["filter"];
+        if (filter.Success && TableFilter.Match(filter.Value).Groups["name"] is { Success: true } name)
+        {
+            if (tables.TryGetKey(name.Value, out var stored))
+            {
+                yield return new(stored, tables[stored]);
+            }
+
+            yield break;
+        }
+
+        foreach (var entry in tables)
+        {
+            yield return entry;
+        }
+    }
+
+    /// <summary>Reads stored types and exposed mappings in declaration order.</summary>
+    /// <param name="statement">Catalog selection.</param>
+    /// <returns>One record per exposed column.</returns>
+    private IEnumerable<object?[]> ColumnRows(Match statement)
+    {
+        foreach (var (name, entry) in Entries(statement))
+        {
+            var layout = (entry as SqlTable)?.Layout;
+            var types = (entry as SqlView)?.DeclaredTypes(name => tables.GetValueOrDefault(name));
+            var ordinal = 0;
+            foreach (var field in entry.ColumnNames)
+            {
+                var column = layout?.Columns[ordinal];
+                var type = SqlTypeInfo.Field(column, types, ordinal);
+                var required = column is not null && (column.Required || layout!.KeyColumns.Contains(field));
+                ordinal++;
+                yield return
+                [
+                    Catalog, Schema, name, field, ordinal, column?.DefaultLiteral, required ? No : Yes, type.Name, null, null,
+                    type.Precision, type.Radix, type.Scale, type.TimePrecision, "NEVER", null,
+                ];
+            }
+        }
+    }
+
+    /// <summary>Returns the stored SQL without expanding or evaluating a view.</summary>
+    /// <param name="statement">Catalog selection.</param>
+    /// <returns>View definitions.</returns>
+    private IEnumerable<object?[]> ViewRows(Match statement)
+    {
+        foreach (var (name, entry) in Entries(statement))
+        {
+            if (entry is SqlView view)
+            {
+                yield return [Catalog, Schema, name, view.Definition, "NONE", No, No];
+            }
+        }
+    }
+
+    /// <summary>Describes counters without allocating any values.</summary>
+    /// <returns>Visible sequence definitions.</returns>
+    private IEnumerable<object?[]> SequenceRows()
+    {
+        const int bits = sizeof(long) * 8;
+        const int radix = 2;
+        foreach (var (name, value) in sequences)
+        {
+            yield return [Catalog, Schema, name, "BIGINT", bits, radix, 0, value.Start, value.Minimum, value.Maximum, value.Step, value.Cycle ? Yes : No, value.Current];
+        }
+    }
+}

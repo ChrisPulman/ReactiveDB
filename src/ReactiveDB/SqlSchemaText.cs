@@ -13,7 +13,7 @@ namespace ReactiveDB;
 internal sealed class SqlSchemaText(SqlLayout layout, SqlAlter edit, bool local)
 {
     /// <summary>Matches quoted strings as a unit so their contents are never renamed.</summary>
-    private static readonly Regex Tokens = new(
+    internal static readonly Regex Tokens = new(
         @"'(?:[^']|'')*'|\w+\s*\(|\w+",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));

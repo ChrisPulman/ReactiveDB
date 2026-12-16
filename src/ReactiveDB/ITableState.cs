@@ -7,8 +7,14 @@ using System.Text.RegularExpressions;
 namespace ReactiveDB;
 
 /// <summary>Provides copy-on-write isolation for heterogeneous catalog entries.</summary>
-internal interface ITableState
+internal interface ITableState : ISqlSource
 {
+    /// <summary>Gets SQL-visible column names in declaration order.</summary>
+    IEnumerable<string> ColumnNames { get; }
+
+    /// <summary>Gets a value indicating whether SQL can construct new rows.</summary>
+    bool CanInsert { get; }
+
     /// <summary>Creates a private view over the current immutable index.</summary>
     /// <param name="trackChanges">Track affected primary keys for journal writes.</param>
     /// <returns>An independently writable table.</returns>
@@ -21,11 +27,4 @@ internal interface ITableState
     /// <param name="token">Cancellation before publication.</param>
     /// <returns>Number of affected rows.</returns>
     ValueTask<long> ExecuteAsync(Match command, DatabaseTransaction transaction, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token);
-
-    /// <summary>Executes a parsed query on a stable row view.</summary>
-    /// <param name="statement">Validated SQL syntax.</param>
-    /// <param name="catalog">Snapshot resolver and current view nesting depth.</param>
-    /// <param name="cancellationToken">Enumeration cancellation.</param>
-    /// <returns>Projected rows.</returns>
-    SqlResult Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken);
 }

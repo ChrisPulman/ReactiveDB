@@ -16,7 +16,8 @@ internal static class SqlProjection
     internal static string Source(Match statement, bool right)
     {
         var alias = statement.Groups[right ? "rightAlias" : "alias"];
-        return alias.Success ? alias.Value : statement.Groups[right ? "right" : "table"].Value;
+        var source = alias.Success ? alias.Value : statement.Groups[right ? "right" : "table"].Value;
+        return source[(source.LastIndexOf('.') + 1)..];
     }
 
     /// <summary>Registers qualified names and expands wildcard projections.</summary>

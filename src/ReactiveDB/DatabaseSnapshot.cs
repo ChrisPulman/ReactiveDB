@@ -53,7 +53,7 @@ public sealed class DatabaseSnapshot
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
-            : CatalogQuery.Execute(sql, name => Tables[name], cancellationToken, sequences: SqlSequenceBindings.Bind(sql, Sequences, null)).Rows;
+            : CatalogQuery.Execute(sql, ResolveSource, cancellationToken, sequences: SqlSequenceBindings.Bind(sql, Sequences, null)).Rows;
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
@@ -66,4 +66,9 @@ public sealed class DatabaseSnapshot
         ArgumentNullException.ThrowIfNull(definition);
         return (Table<TKey, TRow>)Tables[definition.Name].Fork(false);
     }
+
+    /// <summary>Resolves virtual relations without adding them to the persisted catalog.</summary>
+    /// <param name="name">SQL input identifier.</param>
+    /// <returns>Queryable source.</returns>
+    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences) : Tables[name];
 }

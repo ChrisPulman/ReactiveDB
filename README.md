@@ -97,6 +97,26 @@ Console.WriteLine($"Low stock items = {low.Length}");
 
 Starting with a new file, the first run reports one low-stock item. The second run reports zero because the notebook quantity has reached six.
 
+### Inspect a database
+
+Use the same snapshot to list tables and views, then inspect the inventory columns. These queries read the catalog without scanning the stored inventory rows.
+
+```csharp
+var catalog = file.Current;
+var names = await catalog.QuerySql("SHOW TABLES", token).ToSignal().CollectArrayAsync();
+foreach (var entry in names)
+{
+    Console.WriteLine(entry["name"]);
+}
+
+await foreach (var column in catalog.QuerySql("DESCRIBE inventory", token))
+{
+    Console.WriteLine($"{column["column_name"]}  {column["column_type"]}");
+}
+```
+
+Query [`information_schema`](docs/Queries.md#catalog-metadata) to filter by table, inspect keys and relationships, or read sequence state without advancing the counter.
+
 ### Read and write typed rows
 
 The next two C# blocks form a separate program. Paste them into `Program.cs` in order. The later file and CSV examples are independent.

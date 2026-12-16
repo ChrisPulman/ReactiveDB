@@ -44,13 +44,19 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     internal bool IndexesChanged { get; private set; }
 
     /// <inheritdoc/>
+    IEnumerable<string> ITableState.ColumnNames => Layout.Selectors.Keys;
+
+    /// <inheritdoc/>
+    bool ITableState.CanInsert => true;
+
+    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) =>
         new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges)) { Indexes = Indexes, Lookups = Lookups };
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    SqlResult ITableState.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken) =>
+    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken) =>
         SqlExtensions.Bind(SqlIndexScan.Read(this, statement, cancellationToken), statement, Layout.Selectors, cancellationToken) with { Origin = new(Layout, statement) };
 
     /// <inheritdoc/>
