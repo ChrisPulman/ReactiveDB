@@ -8,3 +8,5 @@ SELECT list_distance([0,0],[3,4]) AS distance,
 ```
 
 The distance is 5 and the score is 11. A null vector returns null. Different dimensions and null elements raise a format error. Cosine similarity and distance are undefined for zero-length or zero-magnitude vectors and return NaN.
+
+Use the infix operators [0,0] <-> [3,4] for Euclidean distance and [1,0] <=> [0,1] for cosine distance. They accept the same operands and propagate nulls as their corresponding functions. Both bind below numeric arithmetic and above comparisons. Parenthesize a distance before adding it to a scalar.

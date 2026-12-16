@@ -15,18 +15,28 @@ internal static class SqlMath
     /// <param name="right">Right value.</param>
     /// <param name="operation">Bound operator.</param>
     /// <returns>The computed value.</returns>
-    internal static object? Binary(object? left, object? right, string operation)
+    internal static object? Binary(object? left, object? right, string operation) =>
+        left is null || right is null ? null : operation switch
+        {
+            "||" => string.Concat(Text(left), Text(right)),
+            "<->" => SqlVector.Evaluate(left, right, SqlVector.Distance),
+            "<=>" => SqlVector.Evaluate(left, right, static (a, b) => 1 - SqlVector.Similarity(a, b)),
+            _ => Numeric(left, right, operation),
+        };
+
+    /// <summary>Formats a scalar with invariant numeric conventions.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Text representation.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string? Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture);
+
+    /// <summary>Applies promoted numeric arithmetic.</summary>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="operation">Operator.</param>
+    /// <returns>Numeric result.</returns>
+    private static object Numeric(object left, object right, string operation)
     {
-        if (left is null || right is null)
-        {
-            return null;
-        }
-
-        if (operation == "||")
-        {
-            return string.Concat(Text(left), Text(right));
-        }
-
         var culture = CultureInfo.InvariantCulture;
         if (operation == "/" || Floating(left) || Floating(right))
         {
@@ -42,12 +52,6 @@ internal static class SqlMath
 
         return Integral(left, right, operation);
     }
-
-    /// <summary>Formats a scalar with invariant numeric conventions.</summary>
-    /// <param name="value">Input scalar.</param>
-    /// <returns>Text representation.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static string? Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture);
 
     /// <summary>Chooses the signed integer width.</summary>
     /// <param name="left">First operand.</param>
