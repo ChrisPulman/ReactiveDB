@@ -1,0 +1,10 @@
+# Vector metrics
+
+Compare equally sized numeric lists with `list_distance`, `list_cosine_similarity`, `list_cosine_distance`, `list_inner_product`, `list_dot_product` or `list_negative_inner_product`. Each also accepts the `array_` prefix.
+
+```sql
+SELECT list_distance([0,0],[3,4]) AS distance,
+       array_inner_product([1,2],[3,4]) AS score;
+```
+
+The distance is 5 and the score is 11. A null vector returns null. Different dimensions and null elements raise a format error. Cosine similarity and distance are undefined for zero-length or zero-magnitude vectors and return NaN.
