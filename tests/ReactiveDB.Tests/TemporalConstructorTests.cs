@@ -15,6 +15,9 @@ public sealed class TemporalConstructorTests
         var date = DateOnly.ParseExact("2024-02-29", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         var time = TimeOnly.ParseExact("13:34:27.123456", "HH:mm:ss.ffffff", System.Globalization.CultureInfo.InvariantCulture);
         var instant = date.ToDateTime(time);
+        await GroupingAssertions.CheckAsync(
+            "SELECT make_timestamp(2024,2,29,23,59,59.9999999)",
+            [[date.AddDays(1).ToDateTime(TimeOnly.MinValue)]]);
         var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
         const string sql = "SELECT make_date(2024,2,29), make_date(struct_pack(year := 2024, month := 2, day := 29)), "
             + "make_date(0), make_date(-1), make_time(13,34,27.123456), make_timestamp(2024,2,29,13,34,27.123456), "
@@ -36,6 +39,7 @@ public sealed class TemporalConstructorTests
             "SELECT make_date(2023,2,29)",
             "SELECT make_date(struct_pack(year := 2024, month := 2))",
             "SELECT make_time(24,0,0)",
+            "SELECT make_time(23,59,59.9999999)",
             "SELECT make_time(1,2,60)",
             "SELECT make_time(1,2,-1)",
             "SELECT make_timestamp_ms(9223372036854775807)",

@@ -51,7 +51,8 @@ internal static class SqlTemporalConstructor
     /// <returns>Constructed value or null.</returns>
     private static object? Construct<T>(string name, List<Func<T, object?>> args, T row)
     {
-        var values = new object[args.Count];
+        Components buffer = default;
+        var values = buffer[..args.Count];
         for (var index = 0; index < values.Length; index++)
         {
             if (args[index](row) is not { } value)
@@ -70,7 +71,7 @@ internal static class SqlTemporalConstructor
     /// <param name="values">Non-null operands.</param>
     /// <returns>Temporal value.</returns>
     /// <exception cref="FormatException">Invalid or out-of-range components.</exception>
-    private static object? Evaluate(string name, object[] values)
+    private static object? Evaluate(string name, ReadOnlySpan<object> values)
     {
         try
         {
@@ -81,13 +82,13 @@ internal static class SqlTemporalConstructor
 
             if (name == "MAKE_TIME")
             {
-                return Time(values, 0);
+                return new TimeOnly(ClockTicks(values, 0));
             }
 
             if (values.Length == TimestampParts)
             {
                 var date = new DateOnly(Integer(values[0]), Integer(values[1]), Integer(values[2]));
-                return date.ToDateTime(Time(values, Three));
+                return date.ToDateTime(TimeOnly.MinValue).AddTicks(ClockTicks(values, Three));
             }
 
             var n = Convert.ToInt64(values[0], CultureInfo.InvariantCulture);
@@ -110,7 +111,7 @@ internal static class SqlTemporalConstructor
     /// <param name="values">Arguments.</param>
     /// <returns>Date or null when a struct field is null.</returns>
     /// <exception cref="FormatException">Missing structure fields.</exception>
-    private static DateOnly? Date(object[] values)
+    private static DateOnly? Date(ReadOnlySpan<object> values)
     {
         if (values.Length == Three)
         {
@@ -133,9 +134,9 @@ internal static class SqlTemporalConstructor
     /// <summary>Builds a time using microsecond seconds precision.</summary>
     /// <param name="values">Component values.</param>
     /// <param name="offset">Hour offset.</param>
-    /// <returns>Clock value.</returns>
+    /// <returns>Clock ticks including any rounding carry.</returns>
     /// <exception cref="FormatException">Seconds are outside their valid range.</exception>
-    private static TimeOnly Time(object[] values, int offset)
+    private static long ClockTicks(ReadOnlySpan<object> values, int offset)
     {
         const int two = 2;
         const decimal minute = 60M;
@@ -147,7 +148,7 @@ internal static class SqlTemporalConstructor
         }
 
         var micros = decimal.ToInt64(decimal.Round(seconds * microsecondsPerSecond, 0, MidpointRounding.AwayFromZero));
-        return new TimeOnly(Integer(values[offset]), Integer(values[offset + 1])).Add(TimeSpan.FromTicks(checked(micros * TimeSpan.TicksPerMicrosecond)));
+        return new TimeOnly(Integer(values[offset]), Integer(values[offset + 1])).Ticks + (micros * TimeSpan.TicksPerMicrosecond);
     }
 
     /// <summary>Converts an integer component.</summary>
@@ -155,4 +156,12 @@ internal static class SqlTemporalConstructor
     /// <returns>Integer value.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static int Integer(object value) => Convert.ToInt32(value, CultureInfo.InvariantCulture);
+
+    /// <summary>Inline storage for the largest constructor signature.</summary>
+    [System.Runtime.CompilerServices.InlineArray(TimestampParts)]
+    private struct Components
+    {
+        /// <summary>First component in the inline buffer.</summary>
+        private object _first;
+    }
 }
