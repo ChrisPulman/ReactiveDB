@@ -90,6 +90,12 @@ internal static class SqlNesting
         return false;
     }
 
+    /// <summary>Scans references for recursive dependency analysis.</summary>
+    /// <param name="text">Local query body.</param>
+    /// <returns>Source and literal matches.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static MatchCollection Sources(string text) => References.Matches(text);
+
     /// <summary>Rejects incomplete clauses parsed as correlation names.</summary>
     /// <param name="statement">Parsed statement.</param>
     /// <exception cref="FormatException">Reserved clause in the alias position.</exception>
