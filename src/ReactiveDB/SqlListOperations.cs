@@ -89,7 +89,6 @@ internal static class SqlListOperations
     private static int Collect(IList source, List<object?>? output)
     {
         var seen = new HashSet<object>(ScalarKeys);
-        HashSet<object?[]>? nested = null;
         for (var i = 0; i < source.Count; i++)
         {
             if (source[i] is not { } element)
@@ -97,27 +96,14 @@ internal static class SqlListOperations
                 continue;
             }
 
-            var added = element is ReadOnlyCollection<object?>
-                ? (nested ??= CreateNested()).Add([element])
-                : seen.Add(element);
-            if (added)
+            if (seen.Add(element))
             {
                 output?.Add(element);
             }
         }
 
-        return seen.Count + (nested?.Count ?? 0);
+        return seen.Count;
     }
-
-    /// <summary>Allocates a structural set only for lists containing lists.</summary>
-    /// <returns>Content-based SQL keys.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static HashSet<object?[]> CreateNested() =>
-#if NET11_0_OR_GREATER
-        [with(SqlKeyComparer.Instance)];
-#else
-        new(SqlKeyComparer.Instance);
-#endif
 
     /// <summary>Sorts a detached copy, propagating null options.</summary>
     /// <typeparam name="T">Input type.</typeparam>

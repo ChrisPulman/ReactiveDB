@@ -2,7 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Collections.ObjectModel;
+using System.Collections;
 using System.Globalization;
 
 namespace ReactiveDB;
@@ -74,7 +74,7 @@ internal static class SqlComparison
     /// <exception cref="InvalidOperationException">Incompatible values.</exception>
     private static int CompareStructured(object left, object right, int depth)
     {
-        if (left is ReadOnlyCollection<object?> first && right is ReadOnlyCollection<object?> second)
+        if (left is IList first && left is not byte[] && right is IList second && right is not byte[])
         {
             SqlKeyComparer.CheckDepth(depth);
             var common = Math.Min(first.Count, second.Count);
