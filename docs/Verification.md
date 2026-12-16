@@ -359,8 +359,9 @@ These are three-iteration samples on Windows x64 with .NET 10. The list cases al
 
 The CI coverage gate reads exact class line hits and branch counts, including every condition. Rounded summary rates cannot satisfy it. Run it locally after TUnit produces the report.
 
-```powershell
-./scripts/VerifyCoverage.ps1 -ReportPath tests/ReactiveDB.Tests/bin/Release/net10.0/TestResults/coverage.xml
+```sh
+dotnet run --file scripts/TestCoverageGate.cs
+dotnet run --file scripts/VerifyCoverage.cs -- tests/ReactiveDB.Tests/bin/Release/net10.0/TestResults/coverage.xml
 ```
 
 Missing reports, missing library instrumentation and incomplete branch details fail verification.
