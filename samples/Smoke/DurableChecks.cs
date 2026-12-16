@@ -61,6 +61,13 @@ internal static class DurableChecks
     /// <returns>Whether all list operations produced the expected values.</returns>
     private static async Task<bool> CheckListsAsync(DatabaseSnapshot snapshot)
     {
+        const string binary = "SELECT decode(BLOB 'a' || encode('b')) AS message, base64(BLOB '\\xFF') AS encoded";
+        var payload = await snapshot.QuerySql(binary, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        if (payload["message"] is not "ab" || payload["encoded"] is not "/w==")
+        {
+            return false;
+        }
+
         const string arrays = "SELECT CAST(['1','2'] AS INTEGER[2])[1] AS x, TRY_CAST([1] AS INTEGER[2]) AS invalid";
         var point = await snapshot.QuerySql(arrays, CancellationToken.None).SingleAsync().ConfigureAwait(false);
         if (point["x"] is not 1 || point["invalid"] is not null)
