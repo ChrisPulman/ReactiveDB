@@ -21,6 +21,9 @@ public sealed class TextPaddingTests
             "SELECT repeat([1,2],2)[3], length(repeat([],2147483647)), decode(repeat(encode('a'),2)), octet_length(repeat(encode(''),2147483647))",
             [[1, 0L, "aa", 0L]]);
         await GroupingAssertions.CheckAsync(
+            "SELECT lpad('x',4,'😀b'), rpad('z',2,'😀ba'), rpad('a',5,'xy'), repeat('',4294967296), repeat('a',-4294967296)",
+            [["😀b😀x", "z😀", "axyxy", string.Empty, string.Empty]]);
+        await GroupingAssertions.CheckAsync(
             "SELECT lpad(NULL,1,'x'), rpad('a',NULL,'x'), translate('a','a',NULL), repeat('a',NULL)",
             [[null, null, null, null]]);
     }

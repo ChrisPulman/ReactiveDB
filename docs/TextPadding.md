@@ -1,9 +1,25 @@
-# Text padding and translation
+# Text padding, repetition and translation
 
-lpad(text,count,padding) and rpad(text,count,padding) pad to a Unicode scalar count by cycling the padding. Longer inputs are truncated on the right. Nonpositive lengths return empty text. Empty padding raises FormatException when expansion is required.
+`lpad(text, count, padding)` and `rpad(text, count, padding)` cycle the padding
+until the result contains the requested number of Unicode scalar values.
+Both truncate longer inputs on the right. Nonpositive lengths return empty
+text. An empty padding string raises `FormatException` when expansion is required.
 
-repeat(value,count) repeats a string, blob or list. Binary results are immutable blobs and list results are read-only detached lists. Nonpositive counts produce empty text.
+`repeat(value, count)` accepts text, a blob or a list. Nonpositive counts
+produce an empty result of the input kind. Binary results are immutable blobs
+and list results are read-only. Output lengths must fit the corresponding
+managed string or array.
 
-translate(text,from,to) replaces each source character with its corresponding destination character. Excess source characters are removed. The first occurrence of a repeated source character determines its replacement.
+`translate(text, source, target)` replaces each source character with the
+corresponding target character. It removes source characters without a target.
+When a source character appears twice, its first position determines the result.
 
-All functions propagate null operands and preserve complete Unicode scalar values.
+All four functions return null if any argument is null.
+
+```sql
+SELECT lpad('x', 4, '😀b'), rpad('z', 2, '😀ba');
+-- '😀b😀x', 'z😀'
+
+SELECT repeat([1,2], 2), translate('abc', 'ac', 'x');
+-- [1, 2, 1, 2], 'xb'
+```

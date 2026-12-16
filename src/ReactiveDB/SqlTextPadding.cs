@@ -53,7 +53,7 @@ internal static class SqlTextPadding
     {
         if (name == RepeatName)
         {
-            return RepeatValue(input, Convert.ToInt32(second, CultureInfo.InvariantCulture));
+            return RepeatValue(input, Convert.ToInt64(second, CultureInfo.InvariantCulture));
         }
 
         var text = SqlMath.Text(input)!;
@@ -70,7 +70,7 @@ internal static class SqlTextPadding
     /// <param name="input">Input.</param>
     /// <param name="count">Copy count.</param>
     /// <returns>Detached repeated value.</returns>
-    private static object RepeatValue(object input, int count)
+    private static object RepeatValue(object input, long count)
     {
         count = Math.Max(0, count);
         if (input is Blob or byte[])
@@ -81,7 +81,7 @@ internal static class SqlTextPadding
 
         if (input is IList list)
         {
-            var result = new object?[checked(list.Count * count)];
+            var result = new object?[checked((int)(list.Count * count))];
             for (var offset = 0; offset < result.Length; offset += list.Count)
             {
                 list.CopyTo(result, offset);
@@ -97,9 +97,9 @@ internal static class SqlTextPadding
     /// <param name="bytes">Input.</param>
     /// <param name="count">Copies.</param>
     /// <returns>Immutable binary result.</returns>
-    private static Blob RepeatBytes(ReadOnlySpan<byte> bytes, int count)
+    private static Blob RepeatBytes(ReadOnlySpan<byte> bytes, long count)
     {
-        var result = new byte[checked(bytes.Length * count)];
+        var result = new byte[checked((int)(bytes.Length * count))];
         for (var offset = 0; offset < result.Length; offset += bytes.Length)
         {
             bytes.CopyTo(result.AsSpan(offset));
@@ -113,7 +113,7 @@ internal static class SqlTextPadding
     /// <param name="count">Copies.</param>
     /// <returns>Repeated text.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static string Repeat(string text, int count) => string.Create(checked(text.Length * count), text, static (output, input) =>
+    private static string Repeat(string text, long count) => string.Create(checked((int)(text.Length * count)), text, static (output, input) =>
     {
         for (var index = 0; index < output.Length; index += input.Length)
         {
@@ -130,44 +130,55 @@ internal static class SqlTextPadding
     /// <exception cref="FormatException">Empty padding when expansion is required.</exception>
     private static string Pad(string text, int count, string padding, bool left)
     {
-        var runes = Runes(text);
-        var keep = Math.Min(count, runes.Count);
-        var missing = count - keep;
-        var pad = Runes(padding);
-        if (missing > 0 && pad.Count == 0)
+        var length = Prefix(text, count, out var kept);
+        if (kept == count)
+        {
+            return text[..length];
+        }
+
+        if (padding.Length == 0)
         {
             throw new FormatException("Padding must not be empty.");
         }
 
-        var output = new StringBuilder();
-        if (left)
+        var missing = count - kept;
+        var cycleUnits = Prefix(padding, missing, out var cycle);
+        var remainder = Prefix(padding, missing % cycle, out _);
+        var units = checked(((missing / cycle) * cycleUnits) + remainder);
+        return string.Create(checked(text.Length + units), (text, padding, left, units), static (output, state) =>
         {
-            AppendPadding(output, pad, missing);
-        }
-
-        for (var i = 0; i < keep; i++)
-        {
-            Append(output, runes[i]);
-        }
-
-        if (!left)
-        {
-            AppendPadding(output, pad, missing);
-        }
-
-        return output.ToString();
+            state.text.CopyTo(state.left ? output[state.units..] : output);
+            var fill = state.left ? output[..state.units] : output[state.text.Length..];
+            while (!fill.IsEmpty)
+            {
+                var size = Math.Min(fill.Length, state.padding.Length);
+                state.padding.AsSpan(0, size).CopyTo(fill);
+                fill = fill[size..];
+            }
+        });
     }
 
-    /// <summary>Appends cyclic padding.</summary>
-    /// <param name="output">Destination.</param>
-    /// <param name="pad">Padding scalars.</param>
-    /// <param name="count">Scalar count.</param>
-    private static void AppendPadding(StringBuilder output, List<Rune> pad, int count)
+    /// <summary>Measures a prefix in UTF-16 code units without splitting surrogate pairs.</summary>
+    /// <param name="value">Input text.</param>
+    /// <param name="limit">Maximum scalar count.</param>
+    /// <param name="count">Scalars consumed.</param>
+    /// <returns>Code units consumed.</returns>
+    private static int Prefix(string value, int limit, out int count)
     {
-        for (var i = 0; i < count; i++)
+        count = 0;
+        var length = 0;
+        foreach (var rune in value.EnumerateRunes())
         {
-            Append(output, pad[i % pad.Count]);
+            if (count == limit)
+            {
+                break;
+            }
+
+            count++;
+            length += rune.Utf16SequenceLength;
         }
+
+        return length;
     }
 
     /// <summary>Maps first occurrences of source characters and removes excess source characters.</summary>
