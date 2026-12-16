@@ -65,12 +65,12 @@ internal static class SqlWideMath
     /// <summary>Converts wide or ordinary floating operands.</summary>
     /// <param name="value">Operand.</param>
     /// <returns>Double.</returns>
-    private static double ToDouble(object value) => value is Int128 wide ? (double)wide : Convert.ToDouble(value, CultureInfo.InvariantCulture);
+    internal static double ToDouble(object? value) => value is Int128 wide ? (double)wide : Convert.ToDouble(value, CultureInfo.InvariantCulture);
 
     /// <summary>Converts wide or ordinary decimal operands.</summary>
     /// <param name="value">Operand.</param>
     /// <returns>Decimal.</returns>
-    private static decimal ToDecimal(object value) => value is Int128 wide ? checked((decimal)wide) : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+    internal static decimal ToDecimal(object? value) => value is Int128 wide ? checked((decimal)wide) : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
 
     /// <summary>Compares a wide integer against a numeric value.</summary>
     /// <param name="wide">Wide operand.</param>

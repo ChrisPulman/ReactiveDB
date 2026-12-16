@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections;
-using System.Globalization;
 
 namespace ReactiveDB;
 
@@ -121,12 +120,12 @@ internal sealed class SqlQuantile
     /// <exception cref="FormatException">Non-numeric or out-of-range probability.</exception>
     private static decimal Fraction(object? value)
     {
-        if (!SqlComparison.IsNumber(value) || Math.Abs(Convert.ToDouble(value, CultureInfo.InvariantCulture)) is not <= 1)
+        if (!SqlComparison.IsNumber(value) || Math.Abs(SqlWideMath.ToDouble(value)) is not <= 1)
         {
             throw new FormatException("Expected a quantile fraction between -1 and 1.");
         }
 
-        var fraction = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+        var fraction = SqlWideMath.ToDecimal(value);
         return Math.Abs(fraction) > 1 ? throw new FormatException("Quantile exceeds one.") : fraction;
     }
 
@@ -140,12 +139,12 @@ internal sealed class SqlQuantile
     {
         return left switch
         {
-            decimal number => (number * (1 - weight)) + (Convert.ToDecimal(right, CultureInfo.InvariantCulture) * weight),
+            decimal number => (number * (1 - weight)) + (SqlWideMath.ToDecimal(right) * weight),
             DateOnly day => Timestamp(day.ToDateTime(TimeOnly.MinValue), ((DateOnly)right).ToDateTime(TimeOnly.MinValue), weight),
             DateTime stamp => Timestamp(stamp, (DateTime)right, weight),
             TimeOnly time => time.Add(TimeSpan.FromTicks((long)((((TimeOnly)right).Ticks - time.Ticks) * weight))),
-            _ when SqlComparison.IsNumber(left) => (Convert.ToDouble(left, CultureInfo.InvariantCulture) * (double)(1 - weight))
-                + (Convert.ToDouble(right, CultureInfo.InvariantCulture) * (double)weight),
+            _ when SqlComparison.IsNumber(left) => (SqlWideMath.ToDouble(left) * (double)(1 - weight))
+                + (SqlWideMath.ToDouble(right) * (double)weight),
             _ => throw new FormatException("Continuous quantiles require numeric or temporal values."),
         };
 

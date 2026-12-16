@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-
 namespace ReactiveDB;
 
 /// <summary>Maintains a lower max heap and an upper min heap for running medians.</summary>
@@ -42,11 +40,12 @@ internal sealed class SqlMedian
         var right = _lower.Count == _upper.Count ? _upper.Peek() : left;
         return left switch
         {
-            decimal number => DecimalMiddle(number, Convert.ToDecimal(right, CultureInfo.InvariantCulture)),
+            _ when left is Int128 || right is Int128 => (SqlWideMath.ToDouble(left) + SqlWideMath.ToDouble(right)) / Pair,
+            decimal number => DecimalMiddle(number, SqlWideMath.ToDecimal(right)),
             DateOnly day => Middle(day.ToDateTime(TimeOnly.MinValue), ((DateOnly)right).ToDateTime(TimeOnly.MinValue)),
             DateTime stamp => Middle(stamp, (DateTime)right),
             TimeOnly time => new TimeOnly(time.Ticks + ((((TimeOnly)right).Ticks - time.Ticks) / Pair)),
-            _ when SqlComparison.IsNumber(left) => (double)DecimalMiddle(Convert.ToDecimal(left, CultureInfo.InvariantCulture), Convert.ToDecimal(right, CultureInfo.InvariantCulture)),
+            _ when SqlComparison.IsNumber(left) => (double)DecimalMiddle(SqlWideMath.ToDecimal(left), SqlWideMath.ToDecimal(right)),
             _ => left,
         };
 

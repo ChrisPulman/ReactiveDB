@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
@@ -110,7 +109,7 @@ internal sealed class SqlFrameCursor(SqlWindowBounds bounds, int[] indices, obje
             throw new FormatException("RANGE offsets require a numeric order key.");
         }
 
-        var target = Convert.ToDecimal(value, CultureInfo.InvariantCulture) + (order.Descending ? -offset : offset);
+        var target = SqlWideMath.ToDecimal(value) + (order.Descending ? -offset : offset);
         while (cursor < end && Before(Key(cursor), target, upper))
         {
             cursor++;
@@ -158,7 +157,7 @@ internal sealed class SqlFrameCursor(SqlWindowBounds bounds, int[] indices, obje
             return order.NullsFirst;
         }
 
-        var comparison = Convert.ToDecimal(key, CultureInfo.InvariantCulture).CompareTo(target);
+        var comparison = SqlWideMath.ToDecimal(key).CompareTo(target);
         return comparison == 0 ? upper : (comparison < 0) != order.Descending;
     }
 }

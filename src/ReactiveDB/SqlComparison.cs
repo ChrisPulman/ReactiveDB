@@ -71,14 +71,14 @@ internal static class SqlComparison
     /// <returns>Relative order.</returns>
     private static int CompareNumeric(object left, object right, int depth)
     {
-        if (left is Int128 || right is Int128)
+        if (!IsNumber(left) || !IsNumber(right))
         {
-            return SqlWideMath.Compare(left, right);
+            return CompareStructured(left, right, depth);
         }
 
-        return IsNumber(left) && IsNumber(right)
-            ? Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture))
-            : CompareStructured(left, right, depth);
+        return left is Int128 || right is Int128
+            ? SqlWideMath.Compare(left, right)
+            : Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
     }
 
     /// <summary>Compares list elements lexicographically, with shorter prefixes first.</summary>

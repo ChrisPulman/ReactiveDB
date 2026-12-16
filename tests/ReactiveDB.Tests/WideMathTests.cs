@@ -46,6 +46,19 @@ public sealed class WideMathTests
         await GroupingAssertions.CheckAsync("SELECT list_unique([1::HUGEINT,1]), list_unique([CAST('100000000000000000000000000000000000000' AS HUGEINT)])", [[1, 1]]);
     }
 
+    /// <summary>Wide values can participate in interpolated reductions.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task WideInterpolation()
+    {
+        const double middle = 2D;
+        const double high = 3D;
+        await GroupingAssertions.CheckAsync(
+            "SELECT median(i::HUGEINT), quantile_cont(i::HUGEINT, 1::HUGEINT) FROM (VALUES (1),(3)) t(i)",
+            [[middle, high]]);
+        await GroupingAssertions.CheckAsync("SELECT median(CASE WHEN i = 1 THEN i ELSE i::HUGEINT END) FROM (VALUES (1),(3)) t(i)", [[middle]]);
+    }
+
     /// <summary>Rejects overflowing wide operations.</summary>
     /// <returns>Completion.</returns>
     [Test]
