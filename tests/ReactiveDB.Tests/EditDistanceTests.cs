@@ -18,6 +18,9 @@ public sealed class EditDistanceTests
             + "levenshtein('abc',''), levenshtein('😀a','😀b'), damerau_levenshtein('CA','ABC'), "
             + "damerau_levenshtein('😀a','a😀'), damerau_levenshtein('','abc'), damerau_levenshtein('abc',''), "
             + "hamming('ab😀','ab😃'), mismatches('abc','abc'), levenshtein(NULL,'a'), hamming('a',NULL)";
+        await GroupingAssertions.CheckAsync(
+            "SELECT regexp_full_match('kitten','[a-z]+'), levenshtein('kitten','sitting'), regexp_matches('a1','[0-9]')",
+            [[true, three, true]]);
         await GroupingAssertions.CheckAsync("SELECT damerau_levenshtein('😃😀😃','😀😃😀')", [[two]]);
         await GroupingAssertions.CheckAsync(sql, [[three, 1L, three, three, 1L, two, 1L, three, three, 1L, 0L, null, null]]);
     }

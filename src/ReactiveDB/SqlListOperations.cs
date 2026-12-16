@@ -20,7 +20,7 @@ internal static class SqlListOperations
     private static readonly string[] Names =
     [
         "LIST_GRADE_UP", "ARRAY_GRADE_UP", "GRADE_UP", "LIST_SORT", "ARRAY_SORT", "LIST_REVERSE_SORT", "ARRAY_REVERSE_SORT",
-        "LIST_DISTINCT", "ARRAY_DISTINCT", "LIST_UNIQUE", "ARRAY_UNIQUE",
+        "LIST_DISTINCT", "ARRAY_DISTINCT", "LIST_UNIQUE", "ARRAY_UNIQUE", "LIST_ZIP", "ARRAY_ZIP",
     ];
 
     /// <summary>Shares numeric equality and hashing with scalar SQL joins.</summary>
@@ -39,6 +39,11 @@ internal static class SqlListOperations
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name is "LIST_ZIP" or "ARRAY_ZIP")
+        {
+            return SqlListZip.Bind(args);
+        }
+
         var reverse = name.EndsWith("REVERSE_SORT", StringComparison.Ordinal);
         var grade = name.EndsWith("GRADE_UP", StringComparison.Ordinal);
         var sort = grade || name.EndsWith("SORT", StringComparison.Ordinal);

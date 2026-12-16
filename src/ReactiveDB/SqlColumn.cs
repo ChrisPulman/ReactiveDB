@@ -31,16 +31,31 @@ internal sealed class SqlColumn
     /// <param name="references">Foreign keys bound after schema creation.</param>
     /// <exception cref="FormatException">Invalid column type or constraints.</exception>
     internal SqlColumn(string text, List<string> checks, List<SqlReference> references)
+        : this(text, checks, references, 0)
     {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="SqlColumn"/> class. Binds a nested field.</summary>
+    /// <param name="text">Declaration.</param>
+    /// <param name="checks">Checks.</param>
+    /// <param name="references">References.</param>
+    /// <param name="depth">Nesting depth.</param>
+    /// <exception cref="FormatException">Invalid declaration or excessive composite depth.</exception>
+    internal SqlColumn(string text, List<string> checks, List<SqlReference> references, int depth)
+    {
+        var original = text;
+        var composite = SqlStructType.Take(ref text, depth);
         var match = Declaration.Match(text);
         if (!match.Success)
         {
             throw new FormatException($"Invalid column declaration '{text}'.");
         }
 
+        CheckDepth(depth, match.Groups["lists"].ValueSpan);
+
         Name = match.Groups["name"].Value;
-        TypeName = text[match.Groups["type"].Index..match.Groups["rest"].Index];
-        _convert = SqlListType.Bind(Converter(match.Groups), match.Groups["lists"].ValueSpan, false);
+        TypeName = original[match.Groups["type"].Index..(original.Length - match.Groups["rest"].Length)];
+        _convert = SqlListType.Bind(composite ?? Converter(match.Groups), match.Groups["lists"].ValueSpan, false);
         var rest = match.Groups["rest"].Value;
         var hasDefault = false;
         while (rest.Length != 0)
@@ -76,6 +91,14 @@ internal sealed class SqlColumn
 
             rest = rest[length..];
         }
+
+        static void CheckDepth(int level, ReadOnlySpan<char> dimensions)
+        {
+            if (level > 0 && level + dimensions.Count('[') > SqlListType.MaximumDepth)
+            {
+                throw new FormatException("Composite type nesting exceeds the supported depth.");
+            }
+        }
     }
 
     /// <summary>Gets the visible name.</summary>
@@ -105,6 +128,12 @@ internal sealed class SqlColumn
     /// <exception cref="FormatException">The value cannot be represented.</exception>
     internal object? ConvertValue(object? value) =>
         value is null ? null : _convert(value) ?? throw new FormatException($"Invalid value for column '{Name}'.");
+
+    /// <summary>Preserves known struct fields in a table selector.</summary>
+    /// <param name="read">Cell reader.</param>
+    /// <returns>Selector carrying field metadata when the cell is a struct.</returns>
+    internal Func<SqlRecord, object?> BindField(Func<SqlRecord, object?> read) =>
+        _convert.Target is SqlStructType type ? type.Bind(read) : read;
 
     /// <summary>Converts an equality literal only when storage equality preserves matching candidates.</summary>
     /// <param name="literal">SQL literal.</param>

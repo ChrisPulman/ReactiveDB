@@ -144,17 +144,18 @@ internal static class DurableChecks
     /// <returns>Whether query results matched.</returns>
     private static async Task<bool> CheckQueriesAsync(DatabaseFile recovered)
     {
+        var place = await recovered.Current.QuerySql("SELECT unnest(location) FROM places", CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        if (place["city"] is not "York")
+        {
+            return false;
+        }
+
         if (!await CheckGroupsAsync(recovered.Current).ConfigureAwait(false))
         {
             return false;
         }
 
-        if (!await CheckPivotAsync(recovered.Current).ConfigureAwait(false))
-        {
-            return false;
-        }
-
-        if (!await CheckUnpivotAsync(recovered.Current).ConfigureAwait(false))
+        if (!await CheckReshapingAsync(recovered.Current).ConfigureAwait(false))
         {
             return false;
         }
@@ -188,4 +189,10 @@ internal static class DurableChecks
         const long nextValue = 2;
         return joined[1]["z"] is nextValue && joined[1]["y"] is null;
     }
+
+    /// <summary>Checks both directions of row and column reshaping.</summary>
+    /// <param name="snapshot">Recovered catalog.</param>
+    /// <returns>Whether both queries produced the expected output.</returns>
+    private static async Task<bool> CheckReshapingAsync(DatabaseSnapshot snapshot) =>
+        await CheckPivotAsync(snapshot).ConfigureAwait(false) && await CheckUnpivotAsync(snapshot).ConfigureAwait(false);
 }

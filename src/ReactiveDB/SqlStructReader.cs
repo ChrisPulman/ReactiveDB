@@ -21,11 +21,20 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
         for (var i = 0; i < names.Count; i++)
         {
             var key = names[i];
-            object? Field(Row row) => ((Row)readColumn(row)!)[key];
+            object? Field(Row row) => ((Row?)readColumn(row))?[key];
             bound.Add(readers[i].Target is ISqlStruct nested ? nested.Rebind(Field) : Field);
         }
 
         return new SqlStructReader<Row>(names, bound, readColumn).Read;
+    }
+
+    /// <summary>Appends bound fields in declaration order.</summary>
+    /// <param name="fields">Destination labels.</param>
+    /// <param name="selectors">Destination readers.</param>
+    internal void Append(List<string> fields, List<Func<T, object?>> selectors)
+    {
+        fields.AddRange(names);
+        selectors.AddRange(readers);
     }
 
     /// <summary>Evaluates the original expression when requested as one column.</summary>

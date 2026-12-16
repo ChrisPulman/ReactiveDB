@@ -108,9 +108,15 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             return null;
         }
 
+        // Every element has frequency one, so the first value wins ties.
+        if (operation == "MODE")
+        {
+            return start;
+        }
+
         var last = (long)(start + ((count - 1) * step));
         var endpoints = (Int128)start + last;
-        return operation switch
+        return operation == "MEDIAN" ? (double)endpoints / divisor : operation switch
         {
             "FIRST" or "ANY_VALUE" => (object)start,
             "LAST" => (object)last,
