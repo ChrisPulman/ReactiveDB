@@ -334,6 +334,12 @@ internal sealed class SqlExpression<T>(
     /// <returns>Function selector.</returns>
     private Func<T, object?> Call(string name)
     {
+        var upper = name.ToUpperInvariant();
+        if (SqlLambda.Supports(upper))
+        {
+            return Lambda(upper);
+        }
+
         if (SqlSequenceBindings.IsFunction(name))
         {
             return Counter(name);
@@ -368,7 +374,60 @@ internal sealed class SqlExpression<T>(
         }
 
         Advance();
-        return Function(name.ToUpperInvariant(), Arguments(")"));
+        return Function(upper, Arguments(")"));
+    }
+
+    /// <summary>Binds a lambda in the same token stream and operand budget as its caller.</summary>
+    /// <param name="name">Uppercase function identifier.</param>
+    /// <returns>Bound list function.</returns>
+    /// <exception cref="FormatException">Invalid lambda declaration.</exception>
+    private Func<T, object?> Lambda(string name)
+    {
+        Advance();
+        var input = Value();
+        Require(",");
+        var start = _offset - _current.Length;
+        var header = SqlLambda.Header.Match(text, start, text.Length - start);
+        if (!header.Success)
+        {
+            throw new FormatException("Expected a list lambda.");
+        }
+
+        var reduce = name.EndsWith("_REDUCE", StringComparison.Ordinal);
+        var names = header.Groups["args"].Value.Split(',', StringSplitOptions.TrimEntries);
+        var parser = new SqlExpression<SqlLambda>(text, SqlLambda.Scope(columns, names, reduce))
+        {
+            _offset = start + header.Length,
+            _remaining = _remaining,
+            Outer = Outer,
+            Reference = Reference is null ? null : symbol =>
+            {
+                if (!names.Contains(symbol, StringComparer.OrdinalIgnoreCase))
+                {
+                    Reference(symbol);
+                }
+            },
+        };
+        parser.Advance();
+        var body = parser.Value();
+        _offset = parser._offset;
+        _remaining = parser._remaining;
+        _current = parser.Current;
+        Func<T, object?>? seed = null;
+        if (reduce && _current == ",")
+        {
+            Advance();
+            seed = Value();
+        }
+
+        Require(")");
+        var filter = name.EndsWith("_FILTER", StringComparison.Ordinal);
+        if (reduce)
+        {
+            return row => input(row) is { } list ? SqlLambda.Reduce(row, SqlList.List(list), body, seed is not null, seed?.Invoke(row)) : null;
+        }
+
+        return row => input(row) is { } list ? SqlLambda.Apply(row, SqlList.List(list), body, filter) : null;
     }
 
     /// <summary>Reads list elements or scalar function operands.</summary>
