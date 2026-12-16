@@ -36,6 +36,17 @@ public sealed class NumericBoundaryTests
         await CheckAsync([Int128.MaxValue, boundary, Int128.MinValue, -boundary, double.NegativeInfinity, double.PositiveInfinity], [1, Pair, 1, 1, 1]);
     }
 
+    /// <summary>Deduplicates large floating keys in scalar and paired reductions.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DistinctReductions()
+    {
+        const double large = 1e300;
+        const double average = 5e299;
+        const string sql = "SELECT weighted_avg(DISTINCT v,w), fsum(DISTINCT v) FROM (VALUES (1e300,1),(1e300,1),(0e0,1)) t(v,w)";
+        await GroupingAssertions.CheckAsync(sql, [[average, large]]);
+    }
+
     /// <summary>Checks the ordered population of each group.</summary>
     /// <param name="values">Mixed numeric input.</param>
     /// <param name="counts">Expected counts in ascending key order.</param>

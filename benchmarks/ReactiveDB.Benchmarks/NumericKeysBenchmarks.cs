@@ -15,7 +15,7 @@ public class NumericKeysBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<int> Ordinary() => new Database().Current.QuerySql(
-        "SELECT i%16 AS k, COUNT(*) AS n FROM range(1024) r(i) GROUP BY k",
+        "SELECT i%16 AS k, COUNT(*) AS n FROM range(1024) r(i) GROUP BY ALL",
         CancellationToken.None).CountAsync();
 
     /// <summary>Groups values beyond decimal range.</summary>
@@ -23,6 +23,6 @@ public class NumericKeysBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<int> Large() => new Database().Current.QuerySql(
-        "SELECT (i%16)*1e100 AS k, COUNT(*) AS n FROM range(1024) r(i) GROUP BY k",
+        "SELECT (i%16)*1e100 AS k, COUNT(*) AS n FROM range(1024) r(i) GROUP BY ALL",
         CancellationToken.None).CountAsync();
 }
