@@ -41,6 +41,16 @@ public sealed class PreciseTotalsTests
             [[null, null, null]]);
     }
 
+    /// <summary>Floating overflow must not poison the correction for subsequent finite inputs.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task Overflow()
+    {
+        const string sql = "SELECT list_fsum([1e308,1e308,1e0]), list_favg([-1e308,-1e308,1e0])";
+        await GroupingAssertions.CheckAsync(sql, [[double.PositiveInfinity, double.NegativeInfinity]]);
+        await GroupingAssertions.CheckAsync("SELECT geometric_mean(v) FROM (VALUES (1),(NULL),(4)) t(v)", [[Two]]);
+    }
+
     /// <summary>Checks bounded and excluded window frames.</summary>
     /// <returns>Completion.</returns>
     [Test]

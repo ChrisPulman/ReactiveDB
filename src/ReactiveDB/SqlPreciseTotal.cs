@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-
 namespace ReactiveDB;
 
 /// <summary>Compensated sums and log-domain geometric means.</summary>
@@ -26,7 +24,7 @@ internal sealed class SqlPreciseTotal
     /// <exception cref="ArgumentOutOfRangeException">Nonpositive geometric input.</exception>
     internal void Add(object value, string operation)
     {
-        var number = value is Int128 wide ? (double)wide : Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        var number = SqlWideMath.ToDouble(value);
         if (operation is "GEOMEAN" or "GEOMETRIC_MEAN")
         {
             if (number <= 0)
@@ -39,7 +37,7 @@ internal sealed class SqlPreciseTotal
 
         var adjusted = number - _correction;
         var next = _sum + adjusted;
-        _correction = (next - _sum) - adjusted;
+        _correction = double.IsFinite(next) ? (next - _sum) - adjusted : 0;
         _sum = next;
     }
 
