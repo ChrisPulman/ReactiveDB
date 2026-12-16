@@ -300,6 +300,11 @@ internal ref struct SqlConstants
     private object? ReadValue(int depth)
     {
         const int maximumDepth = 128;
+        if (_rest.StartsWith("struct_pack", StringComparison.OrdinalIgnoreCase))
+        {
+            return ReadStruct(depth);
+        }
+
         if (!Take('['))
         {
             return ConvertLiteral(Read(Literal));
@@ -326,6 +331,32 @@ internal ref struct SqlConstants
         }
 
         return values.AsReadOnly();
+    }
+
+    /// <summary>Parses a named struct literal within VALUES, including nested lists.</summary>
+    /// <param name="depth">Combined container nesting.</param>
+    /// <returns>Immutable fields.</returns>
+    /// <exception cref="FormatException">Malformed or duplicate fields.</exception>
+    private SqlStructValue ReadStruct(int depth)
+    {
+        SqlKeyComparer.CheckDepth(depth);
+        if (!Read(Word).Equals("struct_pack", StringComparison.OrdinalIgnoreCase) || !Take('('))
+        {
+            throw new FormatException("Expected STRUCT_PACK followed by an opening parenthesis.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        do
+        {
+            var name = SqlStruct.Name(Read(Word).ToString());
+            if (!Take(':') || !Take('=') || !values.TryAdd(name, ReadValue(depth + 1)))
+            {
+                throw new FormatException("Expected a unique named struct field.");
+            }
+        }
+        while (Take(','));
+
+        return Take(')') ? new(values) : throw new FormatException("Expected a closing struct parenthesis.");
     }
 
     /// <summary>Consumes one required lexical element.</summary>

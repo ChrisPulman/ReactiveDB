@@ -312,7 +312,7 @@ internal sealed class SqlLayout
         {
             var offset = index;
             var name = Columns[index].Name;
-            if (!Selectors.TryAdd(name, row => row.Values[offset]))
+            if (!Selectors.TryAdd(name, Columns[index].BindField(row => row.Values[offset])))
             {
                 throw new FormatException($"Repeated column '{name}'.");
             }

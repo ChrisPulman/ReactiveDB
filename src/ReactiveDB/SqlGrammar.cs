@@ -18,7 +18,7 @@ internal static class SqlGrammar
     internal const int Multiplicative = 3;
 
     /// <summary>Supported functions shared by the projection detector and aggregate binder.</summary>
-    internal const string ReductionNames = "count|sum|avg|min|max|first|arbitrary|last|any_value|list|array_agg|bool_and|bool_or|string_agg|group_concat|listagg";
+    internal const string ReductionNames = "count|sum|avg|min|max|median|mode|first|arbitrary|last|any_value|list|array_agg|bool_and|bool_or|string_agg|group_concat|listagg";
 
     /// <summary>Aggregate identifiers recognized in group filters.</summary>
     internal static readonly FrozenSet<string> Reductions = ReductionNames.Split('|').ToFrozenSet(StringComparer.OrdinalIgnoreCase);

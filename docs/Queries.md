@@ -851,6 +851,14 @@ By default a nested struct remains a single value. Use `max_depth := 2` to expos
 
 `list_resize(list, size[, value])` and its alias `array_resize` retain the original prefix, truncating excess elements or padding with `value` (null by default). For example, `list_resize([1,2], 4, 9)` returns `[1,2,9,9]`. A null list returns null. A null size produces an empty list. Sizes must be non-negative and within the runtime array length limit. Decimal sizes round to the nearest integer, with midpoint values rounded away from zero. Floating-point midpoint values round to even. Large results require proportional memory.
 
+`list_zip(list, ...[, truncate])` combines corresponding positions into tuples. Its alias is `array_zip`. By default, the result has the length of the longest input, with null padding for shorter lists. Pass a final `true` to truncate to the shortest input instead. A null list is treated as empty. An untyped final null is treated as a null list; explicitly cast a null flag to `BOOLEAN` to use the default padding behavior. Tuple positions are one-based and can be accessed using brackets, `struct_extract` or `struct_extract_at`.
+
+```sql
+SELECT list_zip([1,2], ['a']);       -- [(1,'a'), (2,NULL)]
+SELECT array_zip([1,2], ['a'], true); -- [(1,'a')]
+SELECT (list_zip([1,2], ['a']))[1][2]; -- 'a'
+```
+
 ### Store typed lists
 
 Use a positive number inside the brackets for a fixed-length array. For example, `INTEGER[3]` requires exactly three elements. The last pair of brackets describes the outer collection. `INTEGER[2][]` holds a variable number of pairs, while `INTEGER[][2]` holds two variable-length lists.

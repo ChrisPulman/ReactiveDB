@@ -1,0 +1,256 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections;
+using System.Collections.Frozen;
+using System.Collections.ObjectModel;
+
+namespace ReactiveDB;
+
+/// <summary>Immutable ordered map with SQL key equality.</summary>
+/// <param name="keys">Ordered keys.</param>
+/// <param name="values">Ordered values.</param>
+/// <param name="positions">Owned key index.</param>
+internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollection<object?> values, Dictionary<object, int> positions) : IReadOnlyList<KeyValuePair<object, object?>>
+{
+    /// <summary>SQL scalar key comparer.</summary>
+    private static readonly SqlJoinKeys Comparer = new([], false);
+
+    /// <summary>Binary map functions.</summary>
+    private static readonly FrozenDictionary<string, Func<object?, object?, object?>> Binary = new Dictionary<string, Func<object?, object?, object?>>(StringComparer.Ordinal)
+    {
+        ["MAP"] = Create,
+        ["MAP_EXTRACT_VALUE"] = Lookup,
+        ["MAP_EXTRACT"] = Extract,
+        ["ELEMENT_AT"] = Extract,
+        ["MAP_CONTAINS"] = static (map, key) => map is null || key is null ? null : SqlComparison.Box(Position(Require(map), key) >= 0),
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>Shared empty map.</summary>
+    private static readonly SqlMap Empty = new(Array.AsReadOnly(Array.Empty<object?>()), Array.AsReadOnly(Array.Empty<object?>()), []);
+
+    /// <summary>Gets the entry count.</summary>
+    public int Count => OrderedKeys.Count;
+
+    /// <summary>Gets detached ordered keys.</summary>
+    private ReadOnlyCollection<object?> OrderedKeys { get; } = keys;
+
+    /// <summary>Gets detached ordered values.</summary>
+    private ReadOnlyCollection<object?> OrderedValues { get; } = values;
+
+    /// <summary>Gets key positions.</summary>
+    private Dictionary<object, int> Positions { get; } = positions;
+
+    /// <summary>Gets an entry in insertion order.</summary>
+    /// <param name="index">Zero-based position.</param>
+    /// <returns>Key and value.</returns>
+    public KeyValuePair<object, object?> this[int index] => new(OrderedKeys[index]!, OrderedValues[index]);
+
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) =>
+        obj is SqlMap other && SqlJoinKeys.Equal(OrderedKeys, other.OrderedKeys) && SqlJoinKeys.Equal(OrderedValues, other.OrderedValues);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(SqlJoinKeys.Hash(OrderedKeys), SqlJoinKeys.Hash(OrderedValues));
+
+    /// <summary>Enumerates entries in insertion order.</summary>
+    /// <returns>Enumerator.</returns>
+    public IEnumerator<KeyValuePair<object, object?>> GetEnumerator()
+    {
+        for (var i = 0; i < Count; i++)
+        {
+            yield return this[i];
+        }
+    }
+
+    /// <summary>Enumerates entries.</summary>
+    /// <returns>Enumerator.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>Binds map operations.</summary>
+    /// <typeparam name="T">Row.</typeparam>
+    /// <param name="name">Function.</param>
+    /// <param name="args">Readers.</param>
+    /// <returns>Reader or null.</returns>
+    /// <exception cref="FormatException">Invalid operands.</exception>
+    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
+    {
+        if (name == "MAP" && args.Count == 0)
+        {
+            return static _ => Empty;
+        }
+
+        if (Binary.TryGetValue(name, out var binary))
+        {
+            if (args.Count != 2)
+            {
+                throw new FormatException("Map operation requires two arguments.");
+            }
+
+            return row => binary(args[0](row), args[1](row));
+        }
+
+        if (name is not ("MAP_KEYS" or "MAP_VALUES" or "CARDINALITY"))
+        {
+            return null;
+        }
+
+        if (args.Count != 1)
+        {
+            throw new FormatException("Map operation requires one argument.");
+        }
+
+        return row => args[0](row) is { } value ? Unary(Require(value), name) : null;
+    }
+
+    /// <summary>Routes bracket access according to the evaluated container type.</summary>
+    /// <param name="source">Container value.</param>
+    /// <param name="key">Key, position or field.</param>
+    /// <returns>Element value.</returns>
+    internal static object? Index(object? source, object? key) =>
+        source is SqlMap ? Lookup(source, key) : SqlStruct.Index(source, key);
+
+    /// <summary>Reads a scalar map value.</summary>
+    /// <param name="source">Map.</param>
+    /// <param name="key">Key.</param>
+    /// <returns>Value or null.</returns>
+    internal static object? Lookup(object? source, object? key)
+    {
+        if (source is null || key is null)
+        {
+            return null;
+        }
+
+        var map = Require(source);
+        var index = Position(map, key);
+        return index < 0 ? null : map.OrderedValues[index];
+    }
+
+    /// <summary>Compares ordered key and value pairs lexicographically.</summary>
+    /// <param name="other">Right operand.</param>
+    /// <returns>Relative order.</returns>
+    internal int Compare(SqlMap other)
+    {
+        var length = Math.Min(Count, other.Count);
+        for (var i = 0; i < length; i++)
+        {
+            var order = SqlComparison.Compare(OrderedKeys[i], other.OrderedKeys[i]);
+            if (order != 0)
+            {
+                return order;
+            }
+
+            order = SqlComparison.Compare(OrderedValues[i], other.OrderedValues[i]);
+            if (order != 0)
+            {
+                return order;
+            }
+        }
+
+        return Count.CompareTo(other.Count);
+    }
+
+    /// <summary>Creates a map with detached ordered lists.</summary>
+    /// <param name="keys">Keys list.</param>
+    /// <param name="values">Values list.</param>
+    /// <returns>Map or null.</returns>
+    /// <exception cref="FormatException">Invalid keys or dimensions.</exception>
+    private static SqlMap? Create(object? keys, object? values)
+    {
+        if (keys is null || values is null)
+        {
+            return null;
+        }
+
+        var a = SqlList.List(keys);
+        var b = SqlList.List(values);
+        if (a.Count != b.Count)
+        {
+            throw new FormatException("Map key and value counts differ.");
+        }
+
+        var seen = new Dictionary<object, int>(a.Count, Comparer);
+        var k = new object?[a.Count];
+        var v = new object?[a.Count];
+        for (var i = 0; i < k.Length; i++)
+        {
+            if (Snapshot(a[i], 0) is not { } key || !seen.TryAdd(key, i))
+            {
+                throw new FormatException("Map keys must be non-null and unique.");
+            }
+
+            k[i] = key;
+            v[i] = Snapshot(b[i], 0);
+        }
+
+        return new(Array.AsReadOnly(k), Array.AsReadOnly(v), seen);
+    }
+
+    /// <summary>Returns an empty or singleton value list.</summary>
+    /// <param name="source">Map.</param>
+    /// <param name="key">Key.</param>
+    /// <returns>Extracted list.</returns>
+    private static ReadOnlyCollection<object?>? Extract(object? source, object? key)
+    {
+        if (source is null)
+        {
+            return null;
+        }
+
+        var map = Require(source);
+        var index = key is null ? -1 : Position(map, key);
+        return index < 0 ? Array.AsReadOnly(Array.Empty<object?>()) : Array.AsReadOnly(new object?[] { map.OrderedValues[index] });
+    }
+
+    /// <summary>Finds a key by SQL equality.</summary>
+    /// <param name="map">Map.</param>
+    /// <param name="key">Key.</param>
+    /// <returns>Index or minus one.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static int Position(SqlMap map, object key) => map.Positions.GetValueOrDefault(key, -1);
+
+    /// <summary>Detaches mutable nested lists and byte buffers from mapped inputs.</summary>
+    /// <param name="value">Key or value.</param>
+    /// <param name="depth">List depth.</param>
+    /// <returns>Owned SQL value.</returns>
+    private static object? Snapshot(object? value, int depth)
+    {
+        if (value is byte[] bytes)
+        {
+            return new Blob([.. bytes]);
+        }
+
+        if (value is not IList list)
+        {
+            return value;
+        }
+
+        SqlKeyComparer.CheckDepth(depth);
+        var items = new object?[list.Count];
+        for (var i = 0; i < items.Length; i++)
+        {
+            items[i] = Snapshot(list[i], depth + 1);
+        }
+
+        return Array.AsReadOnly(items);
+    }
+
+    /// <summary>Reads map metadata.</summary>
+    /// <param name="map">Map.</param>
+    /// <param name="name">Function.</param>
+    /// <returns>Keys, values or count.</returns>
+    private static object Unary(SqlMap map, string name) => name switch
+    {
+        "MAP_KEYS" => map.OrderedKeys,
+        "MAP_VALUES" => map.OrderedValues,
+        _ => (long)map.OrderedKeys.Count,
+    };
+
+    /// <summary>Validates a map value.</summary>
+    /// <param name="value">Value.</param>
+    /// <returns>Map.</returns>
+    /// <exception cref="FormatException">Wrong kind.</exception>
+    private static SqlMap Require(object value) => value as SqlMap ?? throw new FormatException("Expected a map.");
+}
