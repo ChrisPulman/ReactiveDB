@@ -74,7 +74,7 @@ internal sealed class SqlAggregate<T>
         var keys = ResolveKeys(group, names, out _sets);
         var bindings = BindKeys(keys, columns);
         queries?.Map(bindings);
-        Dictionary<(string Arguments, string? Filter), int>? pairs = null;
+        Dictionary<(string Arguments, string? Filter, bool Weighted), int>? pairs = null;
         var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
         _outputs = new (string, Func<object?[], object?>)[names.Length];
         var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -232,7 +232,7 @@ internal sealed class SqlAggregate<T>
     private static object? Finish(in Projection item, State state) => item.Operation switch
     {
         CountOperation => state.Count,
-        _ when SqlPairedStats.Supports(item.Operation) => SqlPairedStats.Read((SqlPairedStats?)state.Selected, item.Operation),
+        _ when SqlPairedStats.Supports(item.Operation) => SqlPairedStats.Read(state.Selected, item.Operation),
         _ when SqlArgExtrema.Supports(item.Operation) => ((SqlArgExtremaState<T>?)state.Selected)?.Result(),
         _ when state.Count == 0 => null,
         TextOperation when item.Separator is null => null,
@@ -457,9 +457,9 @@ internal sealed class SqlAggregate<T>
         in Projection item,
         string expression,
         string? filter,
-        Dictionary<(string Arguments, string? Filter), int> pairs)
+        Dictionary<(string Arguments, string? Filter, bool Weighted), int> pairs)
     {
-        var key = (expression[expression.IndexOf('(')..], filter);
+        var key = (expression[expression.IndexOf('(')..], filter, SqlPairedStats.IsWeighted(item.Operation));
         if (!pairs.TryGetValue(key, out var slot))
         {
             slot = _keys.Count + _items.Count;
@@ -468,7 +468,7 @@ internal sealed class SqlAggregate<T>
         }
 
         var operation = item.Operation;
-        return values => SqlPairedStats.Read((SqlPairedStats?)values[slot], operation);
+        return values => SqlPairedStats.Read(values[slot], operation);
     }
 
     /// <summary>Evaluates the select list over the finished key and reduction slots.</summary>
@@ -790,12 +790,9 @@ internal sealed class SqlAggregate<T>
                 throw new FormatException("Expected two expressions for a paired statistic.");
             }
 
-            if (order is not null)
-            {
-                _ = SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
-            }
-
-            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Second: new SqlExpression<T>(parts[1], columns).Bind());
+            var ordered = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
+            var terms = SqlPairedStats.IsWeighted(operation) ? ordered : null;
+            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Terms: terms, Second: new SqlExpression<T>(parts[1], columns).Bind());
         }
 
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
@@ -1087,6 +1084,20 @@ internal sealed class SqlAggregate<T>
 
             if (y is null || x is null)
             {
+                return;
+            }
+
+            if (SqlPairedStats.IsWeighted(item.Operation))
+            {
+                if (item.Terms is { } terms)
+                {
+                    ((SqlWeightedOrdered<T>)(Selected ??= new SqlWeightedOrdered<T>(terms, item.Distinct))).Add(row, y, x);
+                }
+                else
+                {
+                    ((SqlWeightedAverage)(Selected ??= new SqlWeightedAverage())).Add(y, x, item.Distinct);
+                }
+
                 return;
             }
 
