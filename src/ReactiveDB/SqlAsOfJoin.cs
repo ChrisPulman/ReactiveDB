@@ -18,6 +18,7 @@ internal static class SqlAsOfJoin
     /// <param name="right">Indexed rows.</param>
     /// <param name="schema">Bound columns.</param>
     /// <param name="options">Shared names, ON condition and join modifier.</param>
+    /// <param name="outer">Enclosing row bindings.</param>
     /// <param name="token">Scan cancellation.</param>
     /// <returns>Matched and preserved rows.</returns>
     internal static IAsyncEnumerable<Pair> Bind(
@@ -25,10 +26,11 @@ internal static class SqlAsOfJoin
         IAsyncEnumerable<Row> right,
         SqlJoinSchema schema,
         (string[] Shared, string Condition, string Kind) options,
+        SqlCorrelation? outer,
         CancellationToken token)
     {
         var condition = new SqlAsOfCondition(schema);
-        condition.Bind(options.Shared, options.Condition);
+        condition.Bind(options.Shared, options.Condition, outer);
         Func<object, Pair>? leftOnly = options.Kind is "LEFT" or "FULL" or "ANTI" ? static row => new(row, null) : null;
         Func<Row, Pair>? rightOnly = options.Kind is "RIGHT" or "FULL" ? static row => new(null, row) : null;
         var rows = left.AsOfJoin(

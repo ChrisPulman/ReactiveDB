@@ -51,8 +51,9 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     /// <summary>Validates named keys or an explicit conjunction.</summary>
     /// <param name="shared">USING columns, with the final one ordered.</param>
     /// <param name="condition">ON condition.</param>
+    /// <param name="outer">Enclosing row bindings.</param>
     /// <exception cref="FormatException">Missing comparison or unsupported condition.</exception>
-    internal void Bind(string[] shared, string condition)
+    internal void Bind(string[] shared, string condition, SqlCorrelation? outer)
     {
         if (shared.Length != 0)
         {
@@ -71,7 +72,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
             return;
         }
 
-        var cursor = new SqlExpression<Pair>(condition, schema.Scope, true) { Reference = Track };
+        var cursor = new SqlExpression<Pair>(condition, schema.Scope, true) { Reference = Track, Outer = outer };
         cursor.Advance();
         Conjunction(cursor);
         if (_order is null || cursor.Current.Length != 0)
