@@ -16,9 +16,11 @@ internal sealed class SqlUniqueIndex
     /// <summary>Initializes a new instance of the <see cref="SqlUniqueIndex"/> class.</summary>
     /// <param name="names">Unique key columns.</param>
     /// <param name="columns">Storage schema.</param>
+    /// <param name="name">Standalone index identifier, absent for constraints.</param>
     /// <exception cref="FormatException">An unknown or repeated column was declared.</exception>
-    internal SqlUniqueIndex(string[] names, OrderedDictionary<string, Func<SqlRecord, object?>> columns)
+    internal SqlUniqueIndex(string[] names, OrderedDictionary<string, Func<SqlRecord, object?>> columns, string? name = null)
     {
+        Name = name;
         Names = ImmutableHashSet.CreateRange(StringComparer.OrdinalIgnoreCase, names);
         _positions = Array.ConvertAll(names, columns.IndexOf);
         if (Names.Count != names.Length || Array.IndexOf(_positions, -1) >= 0)
@@ -34,10 +36,14 @@ internal sealed class SqlUniqueIndex
     /// <param name="entries">Validated index.</param>
     private SqlUniqueIndex(SqlUniqueIndex source, ImmutableDictionary<object, object> entries)
     {
+        Name = source.Name;
         Names = source.Names;
         _positions = source._positions;
         Entries = entries;
     }
+
+    /// <summary>Gets the optional standalone index name.</summary>
+    internal string? Name { get; }
 
     /// <summary>Gets key components in index order.</summary>
     internal int[] Positions => _positions;

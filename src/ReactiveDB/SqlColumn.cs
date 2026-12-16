@@ -102,6 +102,20 @@ internal sealed class SqlColumn
     internal object? ConvertValue(object? value) =>
         value is null ? null : _convert(value) ?? throw new FormatException($"Invalid value for column '{Name}'.");
 
+    /// <summary>Converts an equality literal only when storage equality preserves matching candidates.</summary>
+    /// <param name="literal">SQL literal.</param>
+    /// <returns>Storage key or null for a scan, including approximate numeric types.</returns>
+    internal object? Probe(object literal)
+    {
+        var converted = _convert(literal);
+        if (converted is null or float or double)
+        {
+            return null;
+        }
+
+        return literal.GetType() == converted.GetType() || (SqlComparison.IsNumber(literal) && SqlComparison.IsNumber(converted)) ? converted : null;
+    }
+
     /// <summary>Checks shared conversion semantics, including SQL aliases.</summary>
     /// <param name="other">Referenced column.</param>
     /// <returns>Whether the two columns have compatible key types.</returns>

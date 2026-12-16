@@ -335,7 +335,7 @@ ORDER BY o.id
 
 See [joins and set operations](docs/Queries.md#joins-and-set-operations) for composite keys, null-safe comparisons and join performance.
 
-See [SQL writes](docs/Queries.md#sql-writes) for inserting query results, handling duplicate keys, updating rows and deleting data.
+Use [named indexes](docs/Queries.md#indexes) for repeated equality lookups. For example, `CREATE INDEX stock_product ON stock(product)` indexes an existing SQL table. See [SQL writes](docs/Queries.md#sql-writes) for inserting query results, handling duplicate keys, updating rows and deleting data.
 
 ## Branding and license
 

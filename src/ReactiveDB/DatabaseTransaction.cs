@@ -17,6 +17,9 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <summary>Whether existing tables need a journal change set.</summary>
     private readonly bool _trackChanges;
 
+    /// <summary>Transaction-local index ownership, populated on the first index statement.</summary>
+    private Dictionary<string, string>? _owners;
+
     /// <summary>Entries that have not been replaced or dropped.</summary>
     private ImmutableDictionary<string, ITableState> _originals;
 
@@ -84,6 +87,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
             throw new KeyNotFoundException(name);
         }
 
+        _owners = null;
         _originals = _originals.Remove(name);
     }
 
@@ -122,6 +126,12 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         cancellationToken.ThrowIfCancellationRequested();
         var command = SqlCommand.Parse(sql, output is not null);
         var name = command.Groups[SqlCommand.TableGroup].Value;
+        if (command.Groups["index"].Success)
+        {
+            ChangeIndex(command.Groups, name, cancellationToken);
+            return new(0L);
+        }
+
         if (command.Groups["create"].Success)
         {
             return CreateAsync(name, command.Groups, cancellationToken);
@@ -223,8 +233,74 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
             : new SqlTable(groups["definition"].Value);
         token.ThrowIfCancellationRequested();
         Relations = SqlRelations.Create(this, name, table);
+        _owners = null;
         _writes[name] = table;
         return table.Data.Current.Rows.Count;
+    }
+
+    /// <summary>Resolves standalone index names across staged and unchanged tables.</summary>
+    /// <returns>Case-insensitive index ownership map.</returns>
+    private Dictionary<string, string> Owners()
+    {
+        var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in _originals)
+        {
+            if (!_writes.ContainsKey(pair.Key) && pair.Value is SqlTable original)
+            {
+                original.Register(owners, pair.Key);
+            }
+        }
+
+        foreach (var pair in _writes)
+        {
+            if (pair.Value is SqlTable staged)
+            {
+                staged.Register(owners, pair.Key);
+            }
+        }
+
+        return owners;
+    }
+
+    /// <summary>Creates or drops an index on a private table version.</summary>
+    /// <param name="groups">Parsed statement.</param>
+    /// <param name="name">Destination table for creation.</param>
+    /// <param name="token">Build cancellation.</param>
+    /// <exception cref="KeyNotFoundException">Missing index.</exception>
+    /// <exception cref="InvalidOperationException">Duplicate name.</exception>
+    /// <exception cref="FormatException">Unsupported table.</exception>
+    private void ChangeIndex(GroupCollection groups, string name, CancellationToken token)
+    {
+        var index = groups["index"].Value;
+        var owners = _owners ??= Owners();
+        if (name.Length == 0)
+        {
+            if (owners.TryGetValue(index, out var owner))
+            {
+                ((SqlTable)Writable(owner)).DropIndex(index);
+                _ = owners.Remove(index);
+            }
+            else if (!groups["optional"].Success)
+            {
+                throw new KeyNotFoundException(index);
+            }
+
+            return;
+        }
+
+        if (owners.ContainsKey(index))
+        {
+            if (groups["preserve"].Success)
+            {
+                return;
+            }
+
+            throw new InvalidOperationException($"Index '{index}' already exists.");
+        }
+
+        var destination = Writable(name) as SqlTable ?? throw new FormatException("Indexes require a SQL-created table.");
+        destination.AddIndex(index, groups["fields"].Value.Split(',', StringSplitOptions.TrimEntries), groups["unique"].Success, token);
+        owners.Add(index, name);
     }
 
     /// <summary>Opens a private copy on the first typed or SQL write.</summary>

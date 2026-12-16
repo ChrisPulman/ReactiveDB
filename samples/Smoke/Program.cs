@@ -162,6 +162,8 @@ try
             {
                 _ = await transaction.Open(numbers).InsertAsync([int.MaxValue], token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE TABLE details (code INT REFERENCES amounts(code))", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("CREATE INDEX detail_code ON details(code)", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("CREATE UNIQUE INDEX copied_id ON copied(id)", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("INSERT INTO details SELECT code FROM amounts", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("UPDATE amounts SET amount = amount + 1", token).ConfigureAwait(false);
             },
@@ -170,11 +172,14 @@ try
 
     await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false);
     _ = await recovered.ExecuteSqlAsync("INSERT INTO details VALUES (1)", CancellationToken.None).ConfigureAwait(false);
+    var matches = await recovered.Current.QuerySql("SELECT code FROM details WHERE code = 1", CancellationToken.None).CountAsync().ConfigureAwait(false);
+    _ = await recovered.ExecuteSqlAsync("DROP INDEX copied_id", CancellationToken.None).ConfigureAwait(false);
     var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
     var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
-    if (restoredCount != lag + 1 || imported != lag || ignored != 0)
+    const int expectedDetails = 2;
+    if (matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
     {
         return 1;
     }

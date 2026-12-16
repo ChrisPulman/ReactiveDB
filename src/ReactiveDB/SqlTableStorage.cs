@@ -35,6 +35,11 @@ internal static class SqlTableStorage
             writer.WriteStringValue(table.Layout.Declaration);
             writer.WriteNumberValue(state.Version);
             WriteRows(writer, state.Rows.Values, hidden, token);
+            if (table.Indexes.Length != table.Layout.EmptyIndexes.Length || table.Lookups.Length != 0)
+            {
+                WriteIndexes(writer, table);
+            }
+
             return;
         }
 
@@ -58,6 +63,10 @@ internal static class SqlTableStorage
 
         writer.WriteEndArray();
         WriteRows(writer, removed, hidden, token);
+        if (staged!.IndexesChanged)
+        {
+            WriteIndexes(writer, table);
+        }
     }
 
     /// <summary>Recreates a SQL table using only its stored schema.</summary>
@@ -81,6 +90,11 @@ internal static class SqlTableStorage
             result.RecoverIndexes(null, ((IDictionary<object, SqlRecord>)result.Data.Current.Rows).Keys, token);
         }
 
+        if (entry.GetArrayLength() > Deletes)
+        {
+            ReadIndexes(entry[Deletes], result, token);
+        }
+
         return result;
     }
 
@@ -92,7 +106,8 @@ internal static class SqlTableStorage
     internal static SqlTable Apply(JsonElement entry, SqlTable previous, CancellationToken token)
     {
         var rows = previous.Data.Current.Rows.ToBuilder();
-        var keys = previous.Layout.EmptyIndexes.Length == 0 ? null : new HashSet<object>();
+        var rebuild = entry.GetArrayLength() > Deletes + 1;
+        var keys = rebuild || (previous.Indexes.Length == 0 && previous.Lookups.Length == 0) ? null : new HashSet<object>();
         foreach (var item in entry[Deletes].EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
@@ -110,12 +125,58 @@ internal static class SqlTableStorage
         }
 
         var result = Restore(entry, previous.Layout, rows);
-        if (keys is not null)
+        if (rebuild)
+        {
+            result.RecoverIndexes(null, ((IDictionary<object, SqlRecord>)result.Data.Current.Rows).Keys, token);
+            ReadIndexes(entry[Deletes + 1], result, token);
+        }
+        else if (keys is not null)
         {
             result.RecoverIndexes(previous, keys, token);
         }
 
         return result;
+    }
+
+    /// <summary>Appends the current standalone definitions without serializing index nodes.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="table">Current table.</param>
+    private static void WriteIndexes(Utf8JsonWriter writer, SqlTable table)
+    {
+        writer.WriteStartArray();
+        for (var index = table.Layout.EmptyIndexes.Length; index < table.Indexes.Length; index++)
+        {
+            Write(table.Indexes[index], true);
+        }
+
+        foreach (var lookup in table.Lookups)
+        {
+            Write(lookup.Projection, false);
+        }
+
+        writer.WriteEndArray();
+
+        void Write(SqlUniqueIndex projection, bool unique)
+        {
+            writer.WriteStartArray();
+            writer.WriteStringValue(projection.Name);
+            writer.WriteBooleanValue(unique);
+            writer.WriteStringValue(string.Join(',', Array.ConvertAll(projection.Positions, position => table.Layout.Columns[position].Name)));
+            writer.WriteEndArray();
+        }
+    }
+
+    /// <summary>Rebuilds named indexes from the final rows of a schema change.</summary>
+    /// <param name="definitions">Stored declarations.</param>
+    /// <param name="table">Recovered version.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    private static void ReadIndexes(JsonElement definitions, SqlTable table, CancellationToken token)
+    {
+        const int fields = 2;
+        foreach (var item in definitions.EnumerateArray())
+        {
+            table.AddIndex(item[0].GetString()!, item[fields].GetString()!.Split(','), item[1].GetBoolean(), token);
+        }
     }
 
     /// <summary>Writes a batch in declaration order.</summary>

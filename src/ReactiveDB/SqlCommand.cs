@@ -31,9 +31,14 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         @"(?<create>CREATE)\s+(?:OR\s+(?<replace>REPLACE)\s+)?TABLE\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<table>\w+)"
         + @"(?:\s*\((?<definition>" + Expression + @"+)\)|\s+AS\s+(?<query>" + Expression + "+))";
 
+    /// <summary>Standalone indexes over one or more named columns.</summary>
+    private const string IndexStatement =
+        @"CREATE\s+(?:(?<unique>UNIQUE)\s+)?INDEX\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<index>\w+)\s+ON\s+(?<table>\w+)"
+        + @"\s*\(\s*(?<fields>\w+(?:\s*,\s*\w+)*)\s*\)|DROP\s+INDEX\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<index>\w+)";
+
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:" + Mutation + "|" + Creation + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+))\s*;?\s*\z",
+        @"\A\s*(?:" + Mutation + "|" + Creation + "|" + IndexStatement + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -55,7 +60,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     {
         ArgumentNullException.ThrowIfNull(text);
         var match = (returning ? Projected : Statement).Match(text);
-        return match.Success ? match : throw new FormatException("Expected one CREATE TABLE, INSERT, UPDATE, DELETE, TRUNCATE or DROP TABLE statement.");
+        return match.Success ? match : throw new FormatException("Expected one table, index or row mutation statement.");
     }
 
     /// <summary>Runs the command in a database-owned transaction.</summary>

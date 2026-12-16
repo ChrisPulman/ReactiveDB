@@ -34,23 +34,88 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     /// <summary>Gets the unique indexes for the current row version.</summary>
     internal SqlUniqueIndex[] Indexes { get; private set; } = layout.EmptyIndexes;
 
+    /// <summary>Gets a value indicating whether a keyed query can avoid scanning.</summary>
+    internal bool HasIndexes => Layout.Positions.Length != 0 || Indexes.Length != 0 || Lookups.Length != 0;
+
+    /// <summary>Gets the non-unique lookup indexes.</summary>
+    internal SqlLookupIndex[] Lookups { get; private set; } = [];
+
+    /// <summary>Gets a value indicating whether this transaction changed index declarations.</summary>
+    internal bool IndexesChanged { get; private set; }
+
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) =>
-        new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges)) { Indexes = Indexes };
+        new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges)) { Indexes = Indexes, Lookups = Lookups };
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     SqlResult ITableState.Query(Match statement, CancellationToken cancellationToken) =>
-        SqlExtensions.Bind(Data.ReadAsync(cancellationToken), statement, Layout.Selectors, cancellationToken) with { Origin = new(Layout, statement) };
+        SqlExtensions.Bind(SqlIndexScan.Read(this, statement, cancellationToken), statement, Layout.Selectors, cancellationToken) with { Origin = new(Layout, statement) };
 
     /// <inheritdoc/>
     ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, List<Row>? output, CancellationToken token)
     {
         var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output);
-        return Indexes.Length == 0 && !transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
+        return Indexes.Length == 0 && Lookups.Length == 0 && !transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
             ? Writer(Data, projection).ExecuteAsync(command, transaction, token)
             : ExecuteIndexedAsync(command, transaction, projection, token);
+    }
+
+    /// <summary>Registers standalone index names for catalog operations.</summary>
+    /// <param name="owners">Name map.</param>
+    /// <param name="name">Owning table.</param>
+    internal void Register(Dictionary<string, string> owners, string name)
+    {
+        for (var index = Layout.EmptyIndexes.Length; index < Indexes.Length; index++)
+        {
+            owners.Add(Indexes[index].Name!, name);
+        }
+
+        foreach (var lookup in Lookups)
+        {
+            owners.Add(lookup.Projection.Name!, name);
+        }
+    }
+
+    /// <summary>Builds a complete index before exposing the declaration.</summary>
+    /// <param name="name">Index identifier.</param>
+    /// <param name="columns">Column order.</param>
+    /// <param name="unique">Whether duplicates must be rejected.</param>
+    /// <param name="token">Build cancellation.</param>
+    internal void AddIndex(string name, string[] columns, bool unique, CancellationToken token)
+    {
+        var projection = new SqlUniqueIndex(columns, Layout.Selectors, name);
+        var rows = Data.Current.Rows;
+        var keys = ((IDictionary<object, SqlRecord>)rows).Keys;
+        if (unique)
+        {
+            Indexes = [.. Indexes, projection.Apply(ImmutableDictionary<object, SqlRecord>.Empty, rows, keys, token)];
+        }
+        else
+        {
+            Lookups = [.. Lookups, new SqlLookupIndex(projection).Apply(ImmutableDictionary<object, SqlRecord>.Empty, rows, keys, token)];
+        }
+
+        IndexesChanged = true;
+    }
+
+    /// <summary>Detaches a standalone index from this version.</summary>
+    /// <param name="name">Known index name.</param>
+    internal void DropIndex(string name)
+    {
+        var position = Array.FindIndex(Indexes, item => name.Equals(item.Name, StringComparison.OrdinalIgnoreCase));
+        if (position >= 0)
+        {
+            Indexes = [.. Indexes.AsSpan(0, position), .. Indexes.AsSpan(position + 1)];
+        }
+        else
+        {
+            position = Array.FindIndex(Lookups, item => name.Equals(item.Projection.Name, StringComparison.OrdinalIgnoreCase));
+            Lookups = [.. Lookups.AsSpan(0, position), .. Lookups.AsSpan(position + 1)];
+        }
+
+        IndexesChanged = true;
     }
 
     /// <summary>Reconstructs index ownership from a checkpoint or a verified journal delta.</summary>
@@ -61,6 +126,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     {
         var before = previous?.Data.Current.Rows ?? ImmutableDictionary<object, SqlRecord>.Empty;
         Indexes = Apply(previous?.Indexes ?? Indexes, before, Data.Current.Rows, keys, token);
+        Lookups = SqlLookupIndex.Update(previous?.Lookups ?? Lookups, before, Data.Current.Rows, keys, token);
     }
 
     /// <summary>Builds a private index set without mutating any committed index.</summary>
@@ -108,6 +174,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
         var conflict = Indexes.Length == 0 ? null : SqlIndexConflict.Bind(command.Groups, Layout, Data.Current.Rows, Indexes);
         var count = await Writer(candidate, projection, conflict).ExecuteAsync(command, transaction, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
+        var lookups = SqlLookupIndex.Update(Lookups, Data.Current.Rows, candidate.Current.Rows, keys, token);
         if (!transaction.Relations.IsEmpty)
         {
             var after = new SqlTable(Layout, candidate) { Indexes = indexes };
@@ -119,6 +186,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
             _ = Changes?.TryAdd(key, 0);
         }
 
+        Lookups = lookups;
         Data = candidate;
         Indexes = indexes;
         return count;

@@ -106,3 +106,14 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Move child | 100,000 | 12.69 µs | 20.22 KB |
 
 The parent write allocated the same amount at both sizes. The child write allocated 0.44 KB more at the larger size. Timing intervals overlap, so these short runs cannot establish a speed difference.
+
+## Indexed equality lookups
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlIndexBenchmarks*' --job short --inProcess`. The benchmark captures two snapshots of the same 100,000 rows, before and after creating a unique index on code and a non-unique index on category. Setup verifies the expected counts for both access paths. Each measurement parses SQL and counts the results.
+
+| Windows x64, .NET 10.0.14 | Scan mean | Lookup mean | Scan allocated | Lookup allocated |
+| --- | ---: | ---: | ---: | ---: |
+| Code, one match | 6,688.87 µs | 9.97 µs | 15.75 KB | 15.63 KB |
+| Category, 100 matches | 6,099.98 µs | 28.79 µs | 21.96 KB | 21.94 KB |
+
+A second run with the same data also favored both lookups. These short runs measure selective reads. They exclude index construction, ongoing write costs and the memory retained by the index.
