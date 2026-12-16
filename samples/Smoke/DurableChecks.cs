@@ -15,7 +15,7 @@ internal static class DurableChecks
     /// <returns>Whether all checks passed.</returns>
     internal static async Task<bool> VerifyWritesAsync(DatabaseFile recovered, int expected)
     {
-        if (!await CheckQueriesAsync(recovered).ConfigureAwait(false))
+        if (!await CheckQueriesAsync(recovered).ConfigureAwait(false) || !await CheckListsAsync(recovered.Current).ConfigureAwait(false))
         {
             return false;
         }
@@ -54,6 +54,16 @@ internal static class DurableChecks
         var amended = await recovered.ExecuteReturningAsync(amend, CancellationToken.None).ConfigureAwait(false);
         const int units = 7;
         return changed == expected && deleted == expected && result[0]["merge_action"] is "INSERT" && result[0]["quantity"] is 1 && amended[0]["quantity"] is units;
+    }
+
+    /// <summary>Checks list ordering, distinct values and unique counts.</summary>
+    /// <param name="snapshot">Recovered catalog.</param>
+    /// <returns>Whether all list operations produced the expected values.</returns>
+    private static async Task<bool> CheckListsAsync(DatabaseSnapshot snapshot)
+    {
+        const string sql = "SELECT list_sort([3,1,NULL])[1] AS low, list_unique([1,1,NULL]) AS n, list_distinct([1,1])[1] AS v";
+        var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        return row["low"] is 1 && row["n"] is 1 && row["v"] is 1;
     }
 
     /// <summary>Exercises grouping sets on SQL and typed inputs.</summary>
