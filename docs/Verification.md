@@ -155,3 +155,15 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Explicit keys in the final run | 200.2 µs | 300.54 KB |
 
 The internal SQL constructor copies values into owned row storage, allowing the writer to reuse its column map. User-supplied row constructors still receive independent maps. The counter writes back to the catalog when the sequence changes or the statement ends. Timing intervals for the two final methods overlap. These in-memory measurements exclude file I/O.
+
+## Individual column defaults
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlDefaultBenchmarks*' --job short --inProcess`. Each operation creates an in-memory table and inserts 100 rows in one transaction. The two statements supply the same quantity using either a literal or the declared default. SQL text construction happens outside the timed region.
+
+| Windows x64, .NET 10 | Mean | Allocated per batch |
+| --- | ---: | ---: |
+| Explicit values through the original query pipeline | 61.49 µs | 66.59 KB |
+| Explicit values through the direct insert parser | 48.68 µs | 48.24 KB |
+| Individual defaults through the direct insert parser | 61.01 µs | 47.07 KB |
+
+The direct parser shares column positions across rows and reuses a field buffer. A separate keyword check for defaults measured 65.78 µs and 47.07 KB. Its timing interval overlapped the combined parser's interval, so the implementation keeps one pattern for deferred fields. These short runs measure the complete operation, including the additional SQL text for each default.

@@ -41,7 +41,7 @@ internal sealed class SqlWriter<TKey, TRow>(
         var groups = command.Groups;
         if (groups["input"].Success)
         {
-            var source = groups["defaultRow"].Success ? DefaultRow(groups) : transaction.BindSql(groups["input"].Value, token);
+            var source = Source(groups, transaction, token);
             return await InsertAsync(groups, source, token).ConfigureAwait(false);
         }
 
@@ -88,6 +88,24 @@ internal sealed class SqlWriter<TKey, TRow>(
 
         var evaluate = new SqlPredicate<T>(text, bindings, SqlComparison.Values).Bind();
         return row => evaluate(row) == true;
+    }
+
+    /// <summary>Chooses a target-aware VALUES parser for SQL-defined tables.</summary>
+    /// <param name="groups">Insertion clauses.</param>
+    /// <param name="transaction">Source catalog.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Bound input rows.</returns>
+    private SqlResult Source(GroupCollection groups, DatabaseTransaction transaction, CancellationToken token)
+    {
+        if (groups["defaultRow"].Success)
+        {
+            return DefaultRow(groups);
+        }
+
+        var input = groups["input"].Value;
+        return options.Defaults is not null && SqlConstants.Insert(input, token) is { } values
+            ? values
+            : transaction.BindSql(input, token);
     }
 
     /// <summary>Supplies a single row of declared defaults.</summary>
@@ -341,7 +359,7 @@ internal sealed class SqlWriter<TKey, TRow>(
             }
 
             var name = item[..equals].Trim();
-            if (!columns.ContainsKey(name) || !assignments.TryAdd(name, new SqlExpression<T>(item[(equals + 1)..], bindings).Bind()))
+            if (!columns.ContainsKey(name) || !assignments.TryAdd(name, Assignment(item[(equals + 1)..], bindings)))
             {
                 throw new FormatException($"Unknown or repeated UPDATE column '{name}'.");
             }
@@ -365,6 +383,23 @@ internal sealed class SqlWriter<TKey, TRow>(
 
             return create(values);
         };
+    }
+
+    /// <summary>Binds a deferred field or a regular update expression.</summary>
+    /// <typeparam name="T">Original row or conflict pair.</typeparam>
+    /// <param name="text">Right-hand expression.</param>
+    /// <param name="bindings">Available columns.</param>
+    /// <returns>Evaluation function.</returns>
+    /// <exception cref="FormatException">Unexpected input after a field.</exception>
+    private Func<T, object?> Assignment<T>(string text, Dictionary<string, Func<T, object?>> bindings)
+    {
+        var remaining = text.AsSpan().Trim();
+        if (options.Defaults is null || SqlWriteValue.Read(ref remaining) is not { } field)
+        {
+            return new SqlExpression<T>(text, bindings).Bind();
+        }
+
+        return remaining.IsEmpty ? _ => field : throw new FormatException("Expected a complete default or sequence assignment.");
     }
 
     /// <summary>Checks construction support before reading any data.</summary>

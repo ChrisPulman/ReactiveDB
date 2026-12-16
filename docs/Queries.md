@@ -30,10 +30,27 @@ DROP TABLE IF EXISTS reorder;
 - Use inline `PRIMARY KEY` for one column or a table-level key for multiple columns. Key columns cannot be null. Without a key, duplicate rows are independent. The private row identity is omitted from projections.
 - Use `sku VARCHAR UNIQUE` for a globally unique SKU or `UNIQUE (warehouse, sku)` for one SKU per warehouse. Rows with a null in any component can repeat. An update can swap unique values between rows. Duplicate values in the final result reject the whole statement.
 - A column or table `CHECK` rejects a row when its expression evaluates to false. A null result passes. Add `NOT NULL` when the value is required. Checks run on converted values including defaults.
-- A literal `DEFAULT` applies to omitted columns. Explicit `NULL` remains null unless rejected by a constraint. `INSERT INTO table_name DEFAULT VALUES` inserts one row using all defaults.
+- An omitted column uses its [declared default](#using-column-defaults). Explicit `NULL` remains null unless rejected by a constraint. `INSERT INTO table_name DEFAULT VALUES` inserts one row using all defaults.
 - `CREATE TABLE ... AS` materializes a finite query and returns its row count. It copies values without copying constraints. Direct references to SQL table columns retain their declared types, including for empty selections. Other expressions infer scalar types from non-null results. Empty or all-null expressions without a declared type use `INTEGER`. Use `AS` to give computed expressions simple names. Nested collection values cannot be stored in these tables.
 
 SQL-created tables persist their declarations and values in `.dbrx` files. Pass an empty `DatabaseSchema` when all tables are SQL-created. For a mixed catalog, register the C# tables. The checkpoint includes each SQL declaration, and subsequent journal records store changed rows.
+
+### Using column defaults
+
+For a SQL-created table, use `DEFAULT` in a direct `VALUES` list or as the entire right side of an assignment. Each field uses the default of its target column, even when you change the column order. A column with no declared default receives null, subject to its constraints.
+
+```sql
+INSERT INTO stock (product, warehouse, quantity)
+    VALUES ('Paper', 1, DEFAULT), ('Pencil', 1, 12)
+    RETURNING product, quantity;
+UPDATE stock SET quantity = DEFAULT WHERE product = 'Pencil' RETURNING quantity;
+INSERT INTO stock (warehouse, product, quantity) VALUES (1, 'Paper', 3)
+    ON CONFLICT (warehouse, product) DO UPDATE SET quantity = DEFAULT;
+```
+
+The first statement returns quantities 0 and 12. The update resets Pencil to 0. The conflict action resets Paper to 0. Use `ExecuteReturningAsync` for the first two statements and `ExecuteSqlAsync` for the last one.
+
+Quoted `'DEFAULT'` is a string. Explicit `NULL` keeps its usual meaning. Standalone `VALUES` queries have no destination from which to obtain a default.
 
 ### Foreign keys
 
@@ -68,6 +85,8 @@ The insert returns 10 and 12. The final query reserves 14. Read `SELECT currval(
 
 - Ascending sequences default to 1 and descending sequences to −1. Set `MINVALUE`, `MAXVALUE` and `CYCLE` to wrap at a bound. The default is `NO CYCLE`, which raises an error on exhaustion.
 - An omitted column uses its default. Explicit values leave the counter unchanged. Adding a generated column to an existing table assigns one value per stored row. Setting a default on an existing column affects future inserts.
+- A single `nextval('ticket_ids')` or `currval('ticket_ids')` can also supply an individual field in a direct insert or an update assignment. For example, `INSERT INTO tickets VALUES (nextval('ticket_ids'), 'Scanner')` allocates a key explicitly. ReactiveDB evaluates these fields in destination column order for each row.
+- In a `WriteAsync` callback, `tx.NextValue("ticket_ids")` advances the sequence. `tx.CurrentValue("ticket_ids")` reads the last allocated value, including earlier changes in the same transaction.
 - Generated values commit with their transaction. Failed statements restore their previous counters. Deleting rows does not rewind a sequence. The journal and checkpoints preserve its state.
 - Use `CREATE SEQUENCE IF NOT EXISTS` for repeated setup. Remove dependent defaults with `ALTER TABLE tickets ALTER COLUMN id DROP DEFAULT` before `DROP SEQUENCE IF EXISTS ticket_ids` or `CREATE OR REPLACE SEQUENCE ticket_ids`.
 

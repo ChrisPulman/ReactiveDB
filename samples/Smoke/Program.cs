@@ -178,13 +178,14 @@ try
 
     await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false);
     _ = await recovered.ExecuteSqlAsync("INSERT INTO details (code) VALUES (1)", CancellationToken.None).ConfigureAwait(false);
+    _ = await recovered.ExecuteSqlAsync("UPDATE details SET quantity = DEFAULT WHERE code = 1", CancellationToken.None).ConfigureAwait(false);
     var matches = await recovered.Current.QuerySql("SELECT code FROM units WHERE code = 1", CancellationToken.None).CountAsync().ConfigureAwait(false);
     _ = await recovered.ExecuteSqlAsync("DROP INDEX copied_id", CancellationToken.None).ConfigureAwait(false);
     var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
     var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
-    var eventRows = await recovered.ExecuteReturningAsync("INSERT INTO events DEFAULT VALUES RETURNING id", CancellationToken.None).ConfigureAwait(false);
+    var eventRows = await recovered.ExecuteReturningAsync("INSERT INTO events VALUES (DEFAULT) RETURNING id", CancellationToken.None).ConfigureAwait(false);
     const long secondKey = 2;
     if (eventRows[0]["id"] is not secondKey)
     {

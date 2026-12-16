@@ -67,9 +67,11 @@ await file.ExecuteSqlAsync(
     "(id BIGINT PRIMARY KEY DEFAULT nextval('delivery_ids'), product TEXT)",
     CancellationToken.None);
 var deliveries = await file.ExecuteReturningSignal(
-    "INSERT INTO deliveries (product) VALUES ('Notebook') RETURNING id").CollectArrayAsync();
+    "INSERT INTO deliveries (id, product) VALUES (DEFAULT, 'Notebook') RETURNING id").CollectArrayAsync();
 Console.WriteLine(deliveries[0]["id"]);
 ```
+
+Use [`DEFAULT` in an individual field](docs/Queries.md#using-column-defaults) to request its declared value. For example, `UPDATE inventory SET quantity = DEFAULT WHERE id = 1` resets the notebook quantity to zero.
 
 ### Save a query as a view
 
@@ -277,6 +279,7 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `DatabaseSnapshot.Names` | Enumerate table and view names in the captured catalog. |
 | `DatabaseSnapshot.SequenceNames` | List the sequences visible in this snapshot. |
 | `DatabaseTransaction.NextValue(name)` | Reserve the next integer within a `WriteAsync` callback. |
+| `DatabaseTransaction.CurrentValue(name)` | Read the most recently generated value, including staged changes. |
 | `DatabaseSnapshot.QuerySql(sql, token)` | Query tables and views as asynchronous rows with named column values. |
 | `DatabaseSchema.Register` | Register a typed table and source-generated recovery metadata. SQL-created tables need no registration. |
 | `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |

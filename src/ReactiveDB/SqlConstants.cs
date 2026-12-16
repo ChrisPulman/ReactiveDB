@@ -61,22 +61,53 @@ internal ref struct SqlConstants
             throw new FormatException("Expected SELECT or VALUES.");
         }
 
-        var rows = new List<object?[]>();
+        var rows = parser.ReadRows(false, cancellationToken);
         var columns = new Dictionary<string, Func<object?[], object?>>(StringComparer.OrdinalIgnoreCase);
-        do
+        for (var index = 0; index < rows[0].Length; index++)
         {
-            var row = parser.ReadRow(columns);
-            if (row.Length != columns.Count)
-            {
-                throw new FormatException("VALUES rows must have equal widths.");
-            }
-
-            rows.Add(row);
+            var ordinal = index;
+            columns.Add($"col{index}", row => row[ordinal]);
         }
-        while (parser.Take(','));
 
         var query = SqlGrammar.Parse($"SELECT * FROM constants {parser._rest}");
         return SqlExtensions.Bind(rows.ToAsyncEnumerable(), query, columns, cancellationToken);
+    }
+
+    /// <summary>Reads a direct VALUES insert without building a SELECT pipeline.</summary>
+    /// <param name="sql">Input after the insertion target.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Bound positional rows or null for a general query.</returns>
+    internal static SqlResult? Insert(string sql, CancellationToken token)
+    {
+        const string verb = "VALUES";
+        var input = sql.AsSpan().TrimStart();
+        if (!input.StartsWith(verb, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var parser = new SqlConstants { _rest = input[verb.Length..].TrimStart() };
+        var rows = parser.ReadRows(true, token);
+        if (!parser._rest.IsEmpty)
+        {
+            return null;
+        }
+
+        var names = new string[rows[0].Length];
+        var ordinals = new Dictionary<string, int>(names.Length, StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < names.Length; index++)
+        {
+            names[index] = $"col{index}";
+            ordinals.Add(names[index], index);
+        }
+
+        var result = new SqlOutputRow[rows.Count];
+        for (var index = 0; index < rows.Count; index++)
+        {
+            result[index] = new(ordinals, rows[index]);
+        }
+
+        return new(names, result.ToAsyncEnumerable());
     }
 
     /// <summary>Converts a recognized literal using invariant SQL syntax.</summary>
@@ -152,39 +183,46 @@ internal ref struct SqlConstants
         return SqlGrammar.Parse($"SELECT {body} FROM constants");
     }
 
-    /// <summary>Reads a single row and declares the first row's columns.</summary>
-    /// <param name="columns">Column selectors.</param>
-    /// <returns>Parsed fields.</returns>
-    /// <exception cref="FormatException">Malformed row or duplicate column name.</exception>
-    private object?[] ReadRow(Dictionary<string, Func<object?[], object?>> columns)
+    /// <summary>Parses equal-width rows with one reusable field buffer.</summary>
+    /// <param name="write">Allow deferred fields for SQL table inserts.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Owned arrays in source order.</returns>
+    /// <exception cref="FormatException">Malformed or mismatched row.</exception>
+    private List<object?[]> ReadRows(bool write, CancellationToken token)
     {
-        if (!Take('('))
-        {
-            throw new FormatException("Expected an opening parenthesis.");
-        }
-
-        var declare = columns.Count == 0;
+        var rows = new List<object?[]>();
         var fields = new List<object?>();
         do
         {
-            var token = Read(Literal);
-            if (declare)
+            token.ThrowIfCancellationRequested();
+            if (!Take('('))
             {
-                var index = fields.Count;
-                var name = $"col{index}";
-                columns.Add(name, row => row[index]);
+                throw new FormatException("Expected an opening parenthesis.");
             }
 
-            fields.Add(ConvertLiteral(token));
+            fields.Clear();
+            do
+            {
+                var deferred = write ? SqlWriteValue.Read(ref _rest) : null;
+                fields.Add(deferred ?? ConvertLiteral(Read(Literal)));
+            }
+            while (Take(','));
+
+            if (!Take(')'))
+            {
+                throw new FormatException("Expected a closing parenthesis.");
+            }
+
+            if (rows.Count != 0 && fields.Count != rows[0].Length)
+            {
+                throw new FormatException("VALUES rows must have equal widths.");
+            }
+
+            rows.Add(fields.ToArray());
         }
         while (Take(','));
 
-        if (!Take(')'))
-        {
-            throw new FormatException("Expected a closing parenthesis.");
-        }
-
-        return fields.ToArray();
+        return rows;
     }
 
     /// <summary>Consumes one required lexical element.</summary>

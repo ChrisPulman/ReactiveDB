@@ -67,7 +67,7 @@ internal sealed class SqlColumn
             {
                 DefaultLiteral = part.Groups["literal"].Value;
                 DefaultValue = part.Groups["sequence"].Success
-                    ? new SqlNext(part.Groups["sequence"].Value)
+                    ? new SqlSequenceCall(part.Groups["sequence"].Value)
                     : ConvertValue(SqlConstants.ConvertLiteral(DefaultLiteral));
                 hasDefault = true;
             }

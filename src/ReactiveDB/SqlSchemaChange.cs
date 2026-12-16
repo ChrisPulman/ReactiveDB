@@ -96,7 +96,7 @@ internal static class SqlSchemaChange
             for (var index = 0; index < offsets.Length; index++)
             {
                 var offset = offsets[index];
-                values[index] = offset < 0 ? SqlNext.Resolve(layout.Columns[index].DefaultValue, edit.Transaction) : pair.Value.Values[offset];
+                values[index] = offset < 0 ? SqlSequenceCall.Resolve(layout.Columns[index].DefaultValue, edit.Transaction) : pair.Value.Values[offset];
             }
 
             if (convert is not null)

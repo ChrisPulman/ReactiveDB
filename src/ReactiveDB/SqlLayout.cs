@@ -140,7 +140,9 @@ internal sealed class SqlLayout
         var values = new object?[Columns.Length];
         for (var index = 0; index < values.Length; index++)
         {
-            values[index] = SqlNext.Resolve(input[Columns[index].Name], transaction);
+            var column = Columns[index];
+            var field = input[column.Name];
+            values[index] = SqlSequenceCall.Resolve(ReferenceEquals(field, SqlWriteValue.Default) ? column.DefaultValue : field, transaction);
         }
 
         return Build(values, null);

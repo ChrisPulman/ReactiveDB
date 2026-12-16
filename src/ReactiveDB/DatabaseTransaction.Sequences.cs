@@ -47,6 +47,19 @@ public sealed partial class DatabaseTransaction
         return next;
     }
 
+    /// <summary>Reads a sequence including earlier allocations in this transaction.</summary>
+    /// <param name="name">SQL sequence identifier.</param>
+    /// <returns>Last generated integer.</returns>
+    /// <exception cref="InvalidOperationException">No value has been generated.</exception>
+    public long CurrentValue(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var sequence = _cursor is not null && name.Equals(_cursor.Name, StringComparison.OrdinalIgnoreCase)
+            ? _cursor.Sequence
+            : _sequences[name];
+        return sequence.Current ?? throw new InvalidOperationException($"Sequence '{name}' has no current value.");
+    }
+
     /// <summary>Restores counters when the caller catches a statement error.</summary>
     /// <param name="sql">Write statement.</param>
     /// <param name="output">Projected rows.</param>
@@ -86,7 +99,7 @@ public sealed partial class DatabaseTransaction
     {
         foreach (var column in table.Layout.Columns)
         {
-            if (column.DefaultValue is SqlNext next)
+            if (column.DefaultValue is SqlSequenceCall next)
             {
                 _ = Sequences[next.Name];
             }
@@ -150,7 +163,7 @@ public sealed partial class DatabaseTransaction
             {
                 foreach (var column in table.Layout.Columns)
                 {
-                    if (column.DefaultValue is SqlNext next && name.Equals(next.Name, StringComparison.OrdinalIgnoreCase))
+                    if (column.DefaultValue is SqlSequenceCall next && name.Equals(next.Name, StringComparison.OrdinalIgnoreCase))
                     {
                         throw new InvalidOperationException($"Column '{column.Name}' depends on sequence '{name}'.");
                     }

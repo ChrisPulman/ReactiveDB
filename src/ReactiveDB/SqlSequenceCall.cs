@@ -4,14 +4,20 @@
 
 namespace ReactiveDB;
 
-/// <summary>Deferred column default evaluated once for every missing value.</summary>
+/// <summary>Deferred sequence operation evaluated when constructing a stored row.</summary>
 /// <param name="Name">Sequence identifier.</param>
-internal sealed record SqlNext(string Name)
+/// <param name="Current">Whether to read the last value without advancing.</param>
+internal sealed record SqlSequenceCall(string Name, bool Current = false)
 {
     /// <summary>Evaluates a generated default or preserves an explicit value.</summary>
     /// <param name="value">Input field.</param>
     /// <param name="transaction">Staged sequence state.</param>
     /// <returns>Scalar field value.</returns>
     internal static object? Resolve(object? value, DatabaseTransaction transaction) =>
-        value is SqlNext next ? transaction.NextValue(next.Name) : value;
+        value switch
+        {
+            SqlSequenceCall { Current: true } read => transaction.CurrentValue(read.Name),
+            SqlSequenceCall next => transaction.NextValue(next.Name),
+            _ => value,
+        };
 }
