@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections;
-using System.Globalization;
 
 namespace ReactiveDB;
 
@@ -69,17 +68,8 @@ internal static class SqlComparison
     /// <param name="right">Right operand.</param>
     /// <param name="depth">Nesting depth.</param>
     /// <returns>Relative order.</returns>
-    private static int CompareNumeric(object left, object right, int depth)
-    {
-        if (!IsNumber(left) || !IsNumber(right))
-        {
-            return CompareStructured(left, right, depth);
-        }
-
-        return left is Int128 || right is Int128
-            ? SqlWideMath.Compare(left, right)
-            : Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
-    }
+    private static int CompareNumeric(object left, object right, int depth) =>
+        IsNumber(left) && IsNumber(right) ? SqlNumericKeys.Compare(left, right) : CompareStructured(left, right, depth);
 
     /// <summary>Compares list elements lexicographically, with shorter prefixes first.</summary>
     /// <param name="left">Left operand.</param>
