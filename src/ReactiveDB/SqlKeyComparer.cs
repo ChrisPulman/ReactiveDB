@@ -2,7 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Collections.ObjectModel;
+using System.Collections;
 using System.Globalization;
 
 namespace ReactiveDB;
@@ -61,7 +61,7 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     /// <returns>Whether both values belong to the same group.</returns>
     internal static bool Equal(object? left, object? right, int depth)
     {
-        if (left is not ReadOnlyCollection<object?> first || right is not ReadOnlyCollection<object?> second)
+        if (left is not IList first || left is byte[] || right is not IList second || right is byte[])
         {
             return SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right) ? SqlComparison.Compare(left, right) == 0 : object.Equals(left, right);
         }
@@ -85,7 +85,7 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     /// <returns>Content hash.</returns>
     internal static int Hash(object? value, int depth)
     {
-        if (value is not ReadOnlyCollection<object?> list)
+        if (value is not IList list || value is byte[])
         {
             return SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value?.GetHashCode() ?? 0;
         }
