@@ -4,6 +4,7 @@
     <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
     <PackageReference Include="ReactiveUI.Primitives" />
     <PackageReference Include="ReactiveUI.Primitives.Async" />
   </ItemGroup>

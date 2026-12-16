@@ -30,6 +30,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Source-generated serialization bindings.</summary>
     private readonly DatabaseSchema _schema;
 
+    /// <summary>Writes one unpublished file before atomic publication.</summary>
+    private readonly Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> _writeFile;
+
     /// <summary>Last fully committed state.</summary>
     private DatabaseSnapshot _current;
 
@@ -44,12 +47,14 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="lease">Exclusive lock handle.</param>
     /// <param name="schema">Serialization mappings.</param>
     /// <param name="snapshot">Recovered data.</param>
-    private DatabaseFile(string path, SafeFileHandle lease, DatabaseSchema schema, DatabaseSnapshot snapshot)
+    /// <param name="writeFile">Writer for unpublished payloads.</param>
+    private DatabaseFile(string path, SafeFileHandle lease, DatabaseSchema schema, DatabaseSnapshot snapshot, Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile)
     {
         _path = path;
         _lease = lease;
         _schema = schema;
         _current = snapshot;
+        _writeFile = writeFile;
     }
 
     /// <summary>Gets the default extension for database checkpoint files.</summary>
@@ -63,32 +68,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="schema">All table registrations needed to recover or write this database.</param>
     /// <param name="cancellationToken">Cancels opening and recovery.</param>
     /// <returns>A database owning an exclusive sidecar lock until disposal.</returns>
-    public static async ValueTask<DatabaseFile> OpenAsync(string path, DatabaseSchema schema, CancellationToken cancellationToken)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(schema);
-        cancellationToken.ThrowIfCancellationRequested();
-        var fullPath = Path.GetFullPath(path);
-        if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
-        {
-            fullPath += FileExtension;
-        }
-
-        var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        try
-        {
-            var snapshot = File.Exists(fullPath)
-                ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
-                : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
-            var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
-            return new(fullPath, lease, schema, SqlRelations.Restore(recovered, cancellationToken));
-        }
-        catch
-        {
-            lease.Dispose();
-            throw;
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask<DatabaseFile> OpenAsync(string path, DatabaseSchema schema, CancellationToken cancellationToken) =>
+        OpenCoreAsync(path, schema, WriteFileAsync, cancellationToken);
 
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
@@ -224,6 +206,58 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>Acquires a lease and binds the staging writer for this database only.</summary>
+    /// <param name="path">Checkpoint path.</param>
+    /// <param name="schema">Registered mappings.</param>
+    /// <param name="writeFile">Writer for temporary files.</param>
+    /// <param name="cancellationToken">Cancels recovery.</param>
+    /// <returns>Open file database.</returns>
+    internal static async ValueTask<DatabaseFile> OpenCoreAsync(
+        string path,
+        DatabaseSchema schema,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(schema);
+        cancellationToken.ThrowIfCancellationRequested();
+        var fullPath = Path.GetFullPath(path);
+        if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
+        {
+            fullPath += FileExtension;
+        }
+
+        var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            var snapshot = File.Exists(fullPath)
+                ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
+                : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
+            var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
+            return new(fullPath, lease, schema, SqlRelations.Restore(recovered, cancellationToken), writeFile);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Writes a checksum and payload to the unpublished destination.</summary>
+    /// <param name="temporary">Unique staging path.</param>
+    /// <param name="payload">Serialized database or journal segment.</param>
+    /// <param name="cancellationToken">Cancels output.</param>
+    /// <returns>Completion of the write-through flush.</returns>
+    private static async ValueTask WriteFileAsync(string temporary, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    {
+        var digest = SHA256.HashData(payload.Span);
+        const FileOptions options = FileOptions.Asynchronous | FileOptions.WriteThrough;
+        await using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, options);
+        await stream.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Verifies the entire payload before invoking user-supplied codecs.</summary>
     /// <param name="path">Checkpoint source.</param>
     /// <param name="schema">Recovery registrations.</param>
@@ -257,11 +291,6 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             }
         }
 
-        var digest = SHA256.HashData(payload.WrittenSpan);
-        const FileOptions options = FileOptions.Asynchronous | FileOptions.WriteThrough;
-        await using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, options);
-        await stream.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
-        await stream.WriteAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
-        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        await _writeFile(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
     }
 }
