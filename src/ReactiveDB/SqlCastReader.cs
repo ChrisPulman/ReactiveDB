@@ -13,7 +13,7 @@ namespace ReactiveDB;
 internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, object?> convert, string declaration, bool tolerant)
 {
     /// <summary>Gets the declared type of the projection.</summary>
-    private string Declaration { get; } = declaration;
+    internal string Declaration { get; } = declaration;
 
     /// <summary>Finds outermost array casts without evaluating any input rows.</summary>
     /// <param name="names">Ordered projection labels.</param>
