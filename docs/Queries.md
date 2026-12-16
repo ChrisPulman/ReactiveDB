@@ -847,7 +847,7 @@ SELECT item.* FROM (SELECT struct_pack(a := 1, b := 'row') AS item) q;
 SELECT unnest(struct_pack(a := 1, details := struct_pack(b := 2)), recursive := true);
 ```
 
-By default a nested struct remains a single value. Use `max_depth := 2` to expose one additional level, or `recursive := true` to expose all nested fields. The planner obtains field names from `struct_pack` and can expand a direct struct column from a derived table without sampling its rows. Arbitrary runtime dictionaries have no declared field list.
+By default a nested struct remains a single value. Use `max_depth := 2` to expose one additional level, or `recursive := true` to expose all nested fields. The planner obtains field names from `struct_pack` and can expand a direct struct column from a derived table without sampling its rows. Use [struct wildcard modifiers](StructExpand.md) to exclude, replace or rename fields in `s.*`. Arbitrary runtime dictionaries have no declared field list.
 
 `flatten(list)` concatenates the inner lists into one list, removing exactly one level while preserving element order. For example, `flatten([[1,2], NULL, [], [NULL,3]])` returns `[1,2,NULL,3]`. A null input returns null. An empty input returns an empty list. Null and empty inner lists contribute no elements, but null elements inside an inner list are preserved. The argument must be a list of lists (or null). Scalar inputs and non-null scalar inner elements are invalid.
 

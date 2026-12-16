@@ -24,7 +24,7 @@ internal static class SqlStructProjection
         for (var i = 0; i < expressions.Length; i++)
         {
             var expression = expressions[i];
-            var reader = Resolve(expression, mapping, out var depth);
+            var reader = Resolve(expression, mapping, out var depth, out var modifiers);
             if (reader is null)
             {
                 result?.Add(expression);
@@ -32,10 +32,37 @@ internal static class SqlStructProjection
             }
 
             result ??= [.. expressions.AsSpan(0, i)];
+            var previous = result.Count;
             reader.Expand(depth, mapping, result);
+            if (modifiers.Length != 0)
+            {
+                ApplyModifiers(modifiers, result, previous);
+            }
         }
 
         return result?.ToArray() ?? expressions;
+    }
+
+    /// <summary>Applies ordinary wildcard modifiers to expanded struct fields.</summary>
+    /// <param name="modifiers">Modifier suffix.</param>
+    /// <param name="expanded">Bound field projections.</param>
+    /// <param name="first">Start of this struct in the select list.</param>
+    private static void ApplyModifiers(string modifiers, List<string> expanded, int first)
+    {
+        var fields = new List<SqlField>(expanded.Count - first);
+        for (var i = first; i < expanded.Count; i++)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(expanded[i]);
+            var name = alias.Groups["output"].Value;
+            fields.Add(new(name, alias.Groups["input"].Value, name));
+        }
+
+        SqlStar.Modify(fields, modifiers);
+        expanded.RemoveRange(first, expanded.Count - first);
+        foreach (var field in fields)
+        {
+            expanded.Add($"{field.Value} AS {field.Name}");
+        }
     }
 
     /// <summary>Identifies a complete struct wildcard or top-level UNNEST.</summary>
@@ -43,14 +70,18 @@ internal static class SqlStructProjection
     /// <param name="expression">Projection term.</param>
     /// <param name="mapping">Available readers.</param>
     /// <param name="depth">Requested field expansion depth.</param>
+    /// <param name="modifiers">Wildcard modifier clauses, if present.</param>
     /// <returns>Struct reader, or null for other terms.</returns>
-    private static SqlStructReader<T>? Resolve<T>(string expression, Dictionary<string, Func<T, object?>> mapping, out int depth)
+    private static SqlStructReader<T>? Resolve<T>(string expression, Dictionary<string, Func<T, object?>> mapping, out int depth, out string modifiers)
     {
         const string wildcard = ".*";
         depth = 1;
-        if (expression.EndsWith(wildcard, StringComparison.Ordinal))
+        modifiers = string.Empty;
+        var star = expression.IndexOf(wildcard, StringComparison.Ordinal);
+        if (star >= 0)
         {
-            return mapping.GetValueOrDefault(expression[..^wildcard.Length])?.Target as SqlStructReader<T>;
+            modifiers = expression[(star + wildcard.Length)..].Trim();
+            return mapping.GetValueOrDefault(expression[..star])?.Target as SqlStructReader<T>;
         }
 
         var start = expression.IndexOf('(');

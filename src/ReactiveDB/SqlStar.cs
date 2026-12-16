@@ -36,6 +36,30 @@ internal readonly record struct SqlStar(IEnumerable<string> Visible, IEnumerable
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Applies modifiers from left to right.</summary>
+    /// <param name="fields">Current fields.</param>
+    /// <param name="text">Remaining clauses.</param>
+    internal static void Modify(List<SqlField> fields, string text)
+    {
+        while (text.Length > 0)
+        {
+            var modifier = Modifier.Match(text);
+            if (!modifier.Success)
+            {
+                SqlColumnPattern.Filter(fields, text);
+                return;
+            }
+
+            var kind = modifier.Groups["kind"].Value.ToUpperInvariant();
+            text = text[modifier.Length..];
+            var items = ReadItems(ref text);
+            foreach (var item in items)
+            {
+                Apply(fields, kind, item);
+            }
+        }
+    }
+
     /// <summary>Expands a star or COLUMNS selector.</summary>
     /// <param name="selector">Selection within the current schema.</param>
     /// <returns>Selected expressions.</returns>
@@ -112,30 +136,6 @@ internal readonly record struct SqlStar(IEnumerable<string> Visible, IEnumerable
     /// <exception cref="FormatException">Missing string literal.</exception>
     private static string Literal(string text) =>
         text.StartsWith('\'') && SqlGrammar.ScalarLiteral.IsMatch(text) ? (string)SqlConstants.ConvertLiteral(text)! : throw new FormatException("Expected a quoted column name.");
-
-    /// <summary>Applies modifiers from left to right.</summary>
-    /// <param name="fields">Current fields.</param>
-    /// <param name="text">Remaining clauses.</param>
-    private static void Modify(List<SqlField> fields, string text)
-    {
-        while (text.Length > 0)
-        {
-            var modifier = Modifier.Match(text);
-            if (!modifier.Success)
-            {
-                SqlColumnPattern.Filter(fields, text);
-                return;
-            }
-
-            var kind = modifier.Groups["kind"].Value.ToUpperInvariant();
-            text = text[modifier.Length..];
-            var items = ReadItems(ref text);
-            foreach (var item in items)
-            {
-                Apply(fields, kind, item);
-            }
-        }
-    }
 
     /// <summary>Reads a balanced field list or a single name.</summary>
     /// <param name="text">Operand and remaining clauses.</param>
