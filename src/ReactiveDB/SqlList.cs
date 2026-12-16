@@ -65,6 +65,11 @@ internal static class SqlList
     /// <exception cref="FormatException">Unknown function or invalid arity.</exception>
     internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "ARRAY_VALUE")
+        {
+            return BindArray(args);
+        }
+
         if (name is "LIST_VALUE" or "LIST_PACK")
         {
             return row => Pack(args, row);
@@ -144,6 +149,49 @@ internal static class SqlList
         }
 
         return Array.AsReadOnly(packed);
+    }
+
+    /// <summary>Binds a nonempty fixed array.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="args">Element readers.</param>
+    /// <returns>Array reader.</returns>
+    /// <exception cref="FormatException">Missing elements.</exception>
+    private static Func<T, object?> BindArray<T>(List<Func<T, object?>> args) =>
+        args.Count == 0 ? throw new FormatException("ARRAY_VALUE requires at least one argument.") : row => ArrayValue(args, row);
+
+    /// <summary>Builds a fixed array using the common SQL element type.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="args">Element readers.</param>
+    /// <param name="row">Current row.</param>
+    /// <returns>Fixed-length array.</returns>
+    private static object ArrayValue<T>(List<Func<T, object?>> args, T row)
+    {
+        var items = new object?[args.Count];
+        Type? first = null;
+        var convert = false;
+        for (var i = 0; i < items.Length; i++)
+        {
+            var value = args[i](row);
+            items[i] = value;
+            if (value is null)
+            {
+                continue;
+            }
+
+            first ??= value.GetType();
+            convert |= value is IList || first != value.GetType();
+        }
+
+        var packed = new SqlFixedArray(items);
+        if (!convert)
+        {
+            return packed;
+        }
+
+        SqlInferredType type = default;
+        type.Observe(packed, 0);
+        var column = new SqlColumn($"value {type.Declaration()}", [], []);
+        return column.ConvertValue(packed)!;
     }
 
     /// <summary>Joins non-null list operands in input order.</summary>

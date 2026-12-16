@@ -59,12 +59,11 @@ internal static class SqlTableSource
     internal static string?[] DeclaredTypes(int width, SqlOrigin? source)
     {
         var result = new string?[width];
-        if (source is not { } origin)
+        if (source is not { Layout: { } layout, Statement: { } statement })
         {
             return result;
         }
 
-        var (layout, statement) = origin;
         var mapping = new Dictionary<string, Func<SqlRecord, object?>>(layout.Selectors, StringComparer.OrdinalIgnoreCase);
         var expressions = SqlProjection.Bind(statement, SqlGrammar.Projection(statement, out _), layout.Selectors, mapping, null);
         for (var index = 0; index < Math.Min(expressions.Length, width); index++)
@@ -101,7 +100,7 @@ internal static class SqlTableSource
                 throw new FormatException("Use AS to give each expression a simple column name.");
             }
 
-            if (declared[index] is { } original)
+            if ((source.Origin?.ArrayTypes?[index] ?? declared[index]) is { } original)
             {
                 fields[index] = $"{name} {original}";
                 continue;

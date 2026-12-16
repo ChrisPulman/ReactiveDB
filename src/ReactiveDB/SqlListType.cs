@@ -89,7 +89,10 @@ internal static class SqlListType
             }
         }
 
-        return Array.AsReadOnly(result);
+        return Wrap(result, shape[^1]);
+
+        static System.Collections.ObjectModel.ReadOnlyCollection<object?> Wrap(object?[] items, int width) =>
+            width == 0 ? Array.AsReadOnly(items) : new SqlFixedArray(items);
     }
 
     /// <summary>Rejects a nested collection where a scalar was declared.</summary>

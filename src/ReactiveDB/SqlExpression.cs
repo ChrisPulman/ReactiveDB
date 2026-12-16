@@ -531,6 +531,7 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Cast(Func<T, object?> input, bool tolerant)
     {
         var name = _current;
+        var typeStart = _offset - name.Length;
         var numeric = Is("DECIMAL") || Is("NUMERIC");
         Advance();
         var scalar = numeric ? DecimalType() : SqlCast.Resolve(name);
@@ -546,17 +547,10 @@ internal sealed class SqlExpression<T>(
             Require("]");
         }
 
-        var convert = SqlListType.Bind(scalar, text.AsSpan(start, _offset - _current.Length - start), tolerant);
-        return row =>
-        {
-            if (input(row) is not { } value)
-            {
-                return null;
-            }
-
-            var result = convert(value);
-            return result is null && !tolerant ? throw new FormatException($"Cannot convert value to {name}.") : result;
-        };
+        var end = _offset - _current.Length;
+        var convert = SqlListType.Bind(scalar, text.AsSpan(start, end - start), tolerant);
+        var declaration = start == end ? name : string.Concat(text[typeStart..end].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return new SqlCastReader<T>(input, convert, declaration, tolerant).Read;
     }
 
     /// <summary>Reads optional decimal precision and scale.</summary>

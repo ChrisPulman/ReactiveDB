@@ -9,4 +9,5 @@ namespace ReactiveDB;
 /// <summary>Preserves the original declaration for direct SQL table projections.</summary>
 /// <param name="Layout">Declared SQL types and accessors.</param>
 /// <param name="Statement">Parsed projection.</param>
-internal sealed record SqlOrigin(SqlLayout Layout, Match Statement);
+/// <param name="ArrayTypes">Direct array casts indexed by projection position.</param>
+internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? ArrayTypes = null);
