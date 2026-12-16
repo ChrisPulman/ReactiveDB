@@ -21,6 +21,7 @@ internal record struct SqlInferredType
         [typeof(uint)] = "UINTEGER",
         [typeof(long)] = "BIGINT",
         [typeof(ulong)] = "UBIGINT",
+        [typeof(Int128)] = "HUGEINT",
         [typeof(float)] = "REAL",
         [typeof(double)] = "DOUBLE",
         [typeof(bool)] = "BOOLEAN",

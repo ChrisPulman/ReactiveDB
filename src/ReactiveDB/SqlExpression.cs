@@ -165,7 +165,7 @@ internal sealed class SqlExpression<T>(
                 var first = args[0](row);
                 return SqlComparison.Compare(first, args[1](row)) == 0 ? null : first;
             },
-            _ => SqlMap.Bind(name, args) ?? SqlStruct.Bind(name, args) ?? SqlDateParts.Bind(name, args)
+            _ => SqlIntegerMath.Bind(name, args) ?? SqlMap.Bind(name, args) ?? SqlStruct.Bind(name, args) ?? SqlDateParts.Bind(name, args)
                 ?? SqlTextSimilarity.Bind(name, args) ?? SqlText.Bind(name, args) ?? SqlList.Bind(name, args),
         };
     }
@@ -269,9 +269,17 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Factor()
     {
         var value = Primary();
-        while (_current is "::" or "[")
+        while (_current is "::" or "[" or "!")
         {
             ConsumeTerm();
+            if (_current == "!")
+            {
+                var operand = value;
+                Advance();
+                value = row => SqlIntegerMath.Factorial(operand(row));
+                continue;
+            }
+
             var index = _current == "[";
             Advance();
             if (index)
