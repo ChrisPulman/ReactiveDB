@@ -352,7 +352,7 @@ internal sealed class SqlExpression<T>(
     /// <param name="name">Function name.</param>
     /// <returns>Function selector.</returns>
     private Func<T, object?> Call(string name) =>
-        name.Equals("STRUCT_PACK", StringComparison.OrdinalIgnoreCase) ? StructPack() : OrdinaryCall(name);
+        SqlStructEdit.Named(name) ? StructPack(name.ToUpperInvariant()) : OrdinaryCall(name);
 
     /// <summary>Reads an ordinary function call.</summary>
     /// <param name="name">Function.</param>
@@ -402,12 +402,20 @@ internal sealed class SqlExpression<T>(
         return Function(upper, Arguments(")"));
     }
 
-    /// <summary>Reads named struct constructor fields.</summary>
+    /// <summary>Reads named struct constructor or modification fields.</summary>
+    /// <param name="function">Function.</param>
     /// <returns>Constructor.</returns>
     /// <exception cref="FormatException">Invalid or duplicate fields.</exception>
-    private Func<T, object?> StructPack()
+    private Func<T, object?> StructPack(string function)
     {
         Advance();
+        Func<T, object?>? source = null;
+        if (function != "STRUCT_PACK")
+        {
+            source = Value();
+            Require(",");
+        }
+
         var names = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var readers = new List<Func<T, object?>>();
@@ -434,7 +442,9 @@ internal sealed class SqlExpression<T>(
         while (true);
 
         Require(")");
-        return new SqlStructReader<T>(names, readers, row => SqlStruct.Pack(names, readers, row)).Read;
+        return source is null
+            ? new SqlStructReader<T>(names, readers, row => SqlStruct.Pack(names, readers, row)).Read
+            : row => SqlStructEdit.Update(source(row), names, readers, row, function == "STRUCT_INSERT");
     }
 
     /// <summary>Binds a lambda in the same token stream and operand budget as its caller.</summary>
