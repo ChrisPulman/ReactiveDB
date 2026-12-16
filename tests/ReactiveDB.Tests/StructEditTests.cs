@@ -26,6 +26,35 @@ public sealed class StructEditTests
         await GroupingAssertions.CheckAsync(sql, [[1, Two, Three, Three, null, Three, Two]]);
     }
 
+    /// <summary>Exposes edited fields to recursive expansion.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task Expansion()
+    {
+        const string sql = "SELECT unnest(struct_concat(struct_update(struct_pack(x := 1), X := 2), "
+            + "struct_insert(struct_pack(y := 1), z := struct_pack(inner_value := 3))), recursive := true)";
+        var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
+        await Assert.That(row["x"]).IsEqualTo(Two);
+        await Assert.That(row["y"]).IsEqualTo(1);
+        await Assert.That(row["inner_value"]).IsEqualTo(Three);
+    }
+
+    /// <summary>Mapped dictionaries are copied without mutating the caller's object.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task MappedFields()
+    {
+        var original = new Dictionary<string, object?> { ["x"] = 1 };
+        var fields = new Dictionary<string, Func<int, object?>> { ["v"] = _ => original };
+        var data = Enumerable.Range(0, 1).ToAsyncEnumerable();
+        const string sql = "SELECT struct_update(v, X := 2)['x'] AS a, struct_concat(v, struct_pack(y := 3))['y'] AS b FROM t";
+        var row = await data.QuerySql(sql, fields, CancellationToken.None).SingleAsync();
+        await Assert.That(row["a"]).IsEqualTo(Two);
+        await Assert.That(row["b"]).IsEqualTo(Three);
+        await Assert.That(original["x"]).IsEqualTo(1);
+        await Assert.That(async () => await data.QuerySql("SELECT struct_insert(v, X := 2) FROM t", fields, CancellationToken.None).SingleAsync()).Throws<FormatException>();
+    }
+
     /// <summary>Rejects duplicate inserted names and invalid operands.</summary>
     /// <param name="expression">Invalid expression.</param>
     /// <returns>Test completion.</returns>

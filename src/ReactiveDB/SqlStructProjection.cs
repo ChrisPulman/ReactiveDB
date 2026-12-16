@@ -70,7 +70,7 @@ internal static class SqlStructProjection
         var args = SqlGrammar.Split(input[(start + 1)..end]);
         var operand = args[0];
         var read = mapping.GetValueOrDefault(operand);
-        if (operand.StartsWith("struct_pack", StringComparison.OrdinalIgnoreCase))
+        if (operand.StartsWith("struct_", StringComparison.OrdinalIgnoreCase))
         {
             read = new SqlExpression<T>(operand, mapping).Bind();
         }

@@ -28,6 +28,15 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
         return new SqlStructReader<Row>(names, bound, readColumn).Read;
     }
 
+    /// <summary>Appends bound fields in declaration order.</summary>
+    /// <param name="fields">Destination labels.</param>
+    /// <param name="selectors">Destination readers.</param>
+    internal void Append(List<string> fields, List<Func<T, object?>> selectors)
+    {
+        fields.AddRange(names);
+        selectors.AddRange(readers);
+    }
+
     /// <summary>Evaluates the original expression when requested as one column.</summary>
     /// <param name="row">Source row.</param>
     /// <returns>Struct value.</returns>

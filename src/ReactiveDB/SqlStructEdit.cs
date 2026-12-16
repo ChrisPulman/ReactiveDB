@@ -32,7 +32,77 @@ internal static class SqlStructEdit
             throw new FormatException("Struct concatenation requires at least one operand.");
         }
 
-        return row => Concat(args, row);
+        var names = new List<string>();
+        var readers = new List<Func<T, object?>>();
+        foreach (var arg in args)
+        {
+            if (arg.Target is not SqlStructReader<T> bound)
+            {
+                return row => Concat(args, row);
+            }
+
+            bound.Append(names, readers);
+        }
+
+        if (new HashSet<string>(names, StringComparer.OrdinalIgnoreCase).Count != names.Count)
+        {
+            throw new FormatException("Duplicate struct fields.");
+        }
+
+        return Pack(names, readers);
+    }
+
+    /// <summary>Creates an expandable struct projection.</summary>
+    /// <typeparam name="T">Row.</typeparam>
+    /// <param name="names">Field names.</param>
+    /// <param name="readers">Field selectors.</param>
+    /// <returns>Bound constructor.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Func<T, object?> Pack<T>(List<string> names, List<Func<T, object?>> readers) =>
+        new SqlStructReader<T>(names, readers, row => SqlStruct.Pack(names, readers, row)).Read;
+
+    /// <summary>Binds known field changes once while retaining a fallback for mapped dictionaries.</summary>
+    /// <typeparam name="T">Row.</typeparam>
+    /// <param name="source">Original struct selector.</param>
+    /// <param name="names">Changed field names.</param>
+    /// <param name="readers">Changed field selectors.</param>
+    /// <param name="insert">Whether existing fields are forbidden.</param>
+    /// <returns>Edited struct selector.</returns>
+    /// <exception cref="FormatException">Duplicate insertion.</exception>
+    internal static Func<T, object?> Patch<T>(Func<T, object?> source, List<string> names, List<Func<T, object?>> readers, bool insert)
+    {
+        if (source.Target is not SqlStructReader<T> bound)
+        {
+            return row => Update(source(row), names, readers, row, insert);
+        }
+
+        var fields = new List<string>();
+        var selectors = new List<Func<T, object?>>();
+        bound.Append(fields, selectors);
+        var positions = new Dictionary<string, int>(fields.Count, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < fields.Count; i++)
+        {
+            positions.Add(fields[i], i);
+        }
+
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (!positions.TryGetValue(names[i], out var slot))
+            {
+                fields.Add(names[i]);
+                selectors.Add(readers[i]);
+                continue;
+            }
+
+            if (insert)
+            {
+                throw new FormatException($"Duplicate struct field '{names[i]}'.");
+            }
+
+            selectors[slot] = readers[i];
+        }
+
+        return Pack(fields, selectors);
     }
 
     /// <summary>Copies the source and applies a named field patch.</summary>

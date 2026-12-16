@@ -443,8 +443,8 @@ internal sealed class SqlExpression<T>(
 
         Require(")");
         return source is null
-            ? new SqlStructReader<T>(names, readers, row => SqlStruct.Pack(names, readers, row)).Read
-            : row => SqlStructEdit.Update(source(row), names, readers, row, function == "STRUCT_INSERT");
+            ? SqlStructEdit.Pack(names, readers)
+            : SqlStructEdit.Patch(source, names, readers, function == "STRUCT_INSERT");
     }
 
     /// <summary>Binds a lambda in the same token stream and operand budget as its caller.</summary>
