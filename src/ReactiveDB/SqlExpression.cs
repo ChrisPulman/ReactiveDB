@@ -412,16 +412,9 @@ internal sealed class SqlExpression<T>(
             return Conditional();
         }
 
-        if (aggregate is not null && IsReduction(name))
+        if (aggregate is not null && (IsReduction(name) || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC"))
         {
-            var end = SqlNesting.Close(text, _offset);
-            var argument = text.AsSpan(_offset, end - _offset).Trim();
-            var expression = argument.IsEmpty && name.Equals("COUNT", StringComparison.OrdinalIgnoreCase)
-                ? "COUNT(*)"
-                : $"{name}({argument})";
-            _offset = end + 1;
-            Advance();
-            return aggregate(expression, ReadFilter());
+            return aggregate(ReadReduction(upper), ReadFilter());
         }
 
         Advance();
@@ -630,6 +623,33 @@ internal sealed class SqlExpression<T>(
 
         Advance();
         return dimension;
+    }
+
+    /// <summary>Reads aggregate arguments and an optional ordered-set clause.</summary>
+    /// <param name="name">Uppercase function name.</param>
+    /// <returns>Complete reduction expression without a local filter.</returns>
+    private string ReadReduction(string name)
+    {
+        var end = SqlNesting.Close(text, _offset);
+        var argument = text.AsSpan(_offset, end - _offset).Trim();
+        _offset = end + 1;
+        Advance();
+        if (!Is("WITHIN"))
+        {
+            return argument.IsEmpty && name == "COUNT" ? "COUNT(*)" : $"{name}({argument})";
+        }
+
+        Advance();
+        Require("GROUP");
+        Require("(");
+        Require("ORDER");
+        Require("BY");
+        var start = _offset - _current.Length;
+        end = SqlNesting.Close(text, start);
+        var order = text.AsSpan(start, end - start).Trim();
+        _offset = end + 1;
+        Advance();
+        return $"{name}({argument}) WITHIN GROUP (ORDER BY {order})";
     }
 
     /// <summary>Consumes the optional predicate attached to a single aggregate call.</summary>

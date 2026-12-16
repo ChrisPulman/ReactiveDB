@@ -686,17 +686,22 @@ internal sealed class SqlAggregate<T>
         /// <exception cref="FormatException">Unsupported projection.</exception>
         internal Projection Bind(string expression, Dictionary<string, Func<T, object?>> columns, string? filter)
         {
-            var match = SqlGrammar.AggregateCall.Match(expression);
-            if (!match.Success)
-            {
-                throw new FormatException("Expected an aggregate argument.");
-            }
-
             Func<T, bool?>? predicate = null;
             if (filter is not null)
             {
                 RequiresScan = true;
                 predicate = new SqlPredicate<T>(filter, columns, SqlComparison.Values).Bind();
+            }
+
+            if (expression.Contains(") WITHIN GROUP (ORDER BY ", StringComparison.Ordinal) && SqlGrammar.OrderedCall.Match(expression) is { Success: true } ordered)
+            {
+                return BindOrderedSet(ordered, columns, predicate);
+            }
+
+            var match = SqlGrammar.AggregateCall.Match(expression);
+            if (!match.Success)
+            {
+                throw new FormatException("Expected an aggregate argument.");
             }
 
             var operation = match.Groups["function"].Value.ToUpperInvariant();
@@ -773,6 +778,42 @@ internal sealed class SqlAggregate<T>
 
             var literal = SqlConstants.ConvertLiteral(parts[1]);
             return literal is null ? null : SqlMath.Text(literal);
+        }
+
+        /// <summary>Binds the single order expression as the input to an ordered-set reduction.</summary>
+        /// <param name="match">Normalized ordered-set call.</param>
+        /// <param name="columns">Input columns.</param>
+        /// <param name="filter">Optional local predicate.</param>
+        /// <returns>Bound mode or percentile.</returns>
+        /// <exception cref="FormatException">Invalid fraction, function or order key.</exception>
+        private Projection BindOrderedSet(System.Text.RegularExpressions.Match match, Dictionary<string, Func<T, object?>> columns, Func<T, bool?>? filter)
+        {
+            var order = match.Groups["order"].Value;
+            if (SqlGrammar.Split(order).Length != 1)
+            {
+                throw new FormatException("Expected a single ordered-set key.");
+            }
+
+            var term = SqlGrammar.OrderTerm.Match(order);
+            var key = term.Groups["key"].Value;
+            var parameter = match.Groups["parameter"].Value;
+            var operation = match.Groups["function"].Value;
+            if (operation == ModeOperation)
+            {
+                if (parameter.Length != 0)
+                {
+                    throw new FormatException("Ordered mode takes no arguments.");
+                }
+
+                var item = BindValue(operation, key, columns, false, filter);
+                return BindOrdering(item, key, order, columns);
+            }
+
+            var read = new SqlExpression<int>(parameter, [], predicate: true).Bind();
+            var kind = operation == "PERCENTILE_CONT" ? "QUANTILE_CONT" : "QUANTILE_DISC";
+            var descending = term.Groups["direction"].Value.Equals("DESC", StringComparison.OrdinalIgnoreCase);
+            var quantile = new SqlQuantile(kind, read(0), descending);
+            return BindValue(kind, key, columns, false, filter) with { Quantile = quantile };
         }
 
         /// <summary>Validates local ordering and retains it for order-sensitive reductions.</summary>
@@ -937,7 +978,7 @@ internal sealed class SqlAggregate<T>
             Count++;
             if (item.Terms is not null)
             {
-                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms));
+                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, operation == ModeOperation));
                 ordered.Add(row, value, operation is ListOperation or TextOperation or ModeOperation, operation == LastOperation);
             }
             else if (item.IsDispersion)

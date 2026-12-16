@@ -4,20 +4,17 @@
 
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
 /// <summary>Stores one ordered aggregate within one group, caching each evaluated key once.</summary>
 /// <typeparam name="T">Input row type.</typeparam>
 /// <param name="terms">Bound sort terms.</param>
-internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms)
+/// <param name="mode">Whether the reduction selects the most frequent input.</param>
+internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool mode)
 {
-    /// <summary>Scalar sort expression with optional direction and null placement.</summary>
-    private static readonly Regex Specification = new(
-        @"\A(?<key>[\s\S]+?)(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<nulls>FIRST|LAST))?\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+    /// <summary>Resolve ties by the input itself without retaining and sorting every row.</summary>
+    private readonly SqlMode? _frequencies = mode && terms is [{ Read: null }] ? new SqlMode(terms[0].Order) : null;
 
     /// <summary>Flat key storage shared by all rows in this aggregate.</summary>
     private readonly List<object?> _keys = [];
@@ -39,7 +36,7 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms)
         var terms = new Term[parts.Length];
         for (var index = 0; index < parts.Length; index++)
         {
-            var match = Specification.Match(parts[index]);
+            var match = SqlGrammar.OrderTerm.Match(parts[index]);
             var key = match.Groups["key"].Value;
             var comparison = argument.Contains('\'') ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
             var reuse = key.Equals(argument, comparison);
@@ -63,6 +60,12 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms)
     /// <param name="last">Whether to retain the last endpoint.</param>
     internal void Add(T row, object? value, bool collect, bool last)
     {
+        if (_frequencies is not null)
+        {
+            _frequencies.Add(value!);
+            return;
+        }
+
         var slot = _keys.Count;
         foreach (var term in terms)
         {
@@ -89,6 +92,11 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms)
     /// <returns>Most frequent value.</returns>
     internal object? Mode()
     {
+        if (_frequencies is not null)
+        {
+            return _frequencies.Value;
+        }
+
         _rows.Sort((left, right) => Compare(left.Slot, right.Slot));
         var mode = new SqlMode();
         foreach (var entry in _rows)

@@ -53,6 +53,22 @@ internal sealed class SqlQuantile
         }
     }
 
+    /// <summary>Initializes a new instance of the <see cref="SqlQuantile"/> class for a percentile.</summary>
+    /// <param name="operation">Quantile function.</param>
+    /// <param name="parameter">Unsigned probability or probability list.</param>
+    /// <param name="descending">Direction from the sort clause, including for zero fractions.</param>
+    /// <exception cref="FormatException">Negative percentile.</exception>
+    internal SqlQuantile(string operation, object? parameter, bool descending)
+        : this(operation, parameter)
+    {
+        if (_descending)
+        {
+            throw new FormatException("Percentile fractions must be between zero and one.");
+        }
+
+        _descending = descending;
+    }
+
     /// <summary>Recognizes exact quantile reductions.</summary>
     /// <param name="operation">Normalized aggregate name.</param>
     /// <returns>Whether to bind fractions.</returns>

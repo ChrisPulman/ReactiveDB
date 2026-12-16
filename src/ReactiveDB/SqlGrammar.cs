@@ -67,6 +67,18 @@ internal static class SqlGrammar
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Order expression with optional direction and null placement.</summary>
+    internal static readonly Regex OrderTerm = new(
+        @"\A(?<key>[\s\S]+?)(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<nulls>FIRST|LAST))?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Ordered reductions emitted by the expression reader.</summary>
+    internal static readonly Regex OrderedCall = new(
+        @"\A(?<function>percentile_cont|percentile_disc|mode)\((?<parameter>(?:[^']|'(?:[^']|'')*')*?)\) WITHIN GROUP \(ORDER BY (?<order>[\s\S]+)\)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Recognizes single-argument reductions in group expressions.</summary>
     internal static readonly Regex AggregateCall = new(
         @"\A(?<function>" + AggregateNames + @")\s*\(\s*(?<distinct>DISTINCT\s+)?(?<argument>\S[\s\S]*?)\s*\)\z",
@@ -141,7 +153,7 @@ internal static class SqlGrammar
 
     /// <summary>Finds aggregate openings and skips quoted literals.</summary>
     private static readonly Regex ReductionStart = new(
-        @"'(?:[^']|'')*'|\b(?:grouping_id|grouping|" + AggregateNames + @")\s*\(",
+        @"'(?:[^']|'')*'|\b(?:grouping_id|grouping|percentile_cont|percentile_disc|" + AggregateNames + @")\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
