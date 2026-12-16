@@ -830,7 +830,22 @@ ORDER BY id, position
 
 The output is `(1,12,1)`, `(1,15,2)` and `(3,18,1)`. A null or empty list contributes no elements. Multiple calls in a projection advance together and pad shorter inputs with nulls. Use `recursive := true` for nested lists or `max_depth := 2` to expand two levels. Positions currently support dimension one.
 
-Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query. Struct expansion is not supported yet.
+Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query.
+
+### Expanding struct fields
+
+In a projection, `unnest` expands a [named struct](StructValues.md) into one column per field in declaration order. A struct alone preserves the row count. Lists inside its fields stay in their cells, including during recursive struct expansion.
+
+```sql
+SELECT unnest(struct_pack(number := n, items := [n, NULL]))
+FROM (VALUES (1), (2)) t(n);
+
+SELECT item.* FROM (SELECT struct_pack(a := 1, b := 'row') AS item) q;
+
+SELECT unnest(struct_pack(a := 1, details := struct_pack(b := 2)), recursive := true);
+```
+
+By default a nested struct remains a single value. Use `max_depth := 2` to expose one additional level, or `recursive := true` to expose all nested fields. The planner obtains field names from `struct_pack` and can expand a direct struct column from a derived table without sampling its rows. Arbitrary runtime dictionaries have no declared field list.
 
 `flatten(list)` concatenates the inner lists into one list, removing exactly one level while preserving element order. For example, `flatten([[1,2], NULL, [], [NULL,3]])` returns `[1,2,NULL,3]`. A null input returns null. An empty input returns an empty list. Null and empty inner lists contribute no elements, but null elements inside an inner list are preserved. The argument must be a list of lists (or null). Scalar inputs and non-null scalar inner elements are invalid.
 

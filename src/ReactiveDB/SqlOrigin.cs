@@ -10,4 +10,5 @@ namespace ReactiveDB;
 /// <param name="Layout">Declared SQL types and accessors.</param>
 /// <param name="Statement">Parsed projection.</param>
 /// <param name="ArrayTypes">Direct array casts indexed by projection position.</param>
-internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? ArrayTypes = null);
+/// <param name="Structs">Ordered field readers for struct-valued columns.</param>
+internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? ArrayTypes = null, ISqlStruct?[]? Structs = null);

@@ -132,7 +132,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         }
 
         Row[]? cache = null;
-        return new(input.Names, Replay(cancellationToken));
+        return input with { Rows = Replay(cancellationToken) };
 
         async IAsyncEnumerable<Row> Replay([EnumeratorCancellation] CancellationToken token)
         {
@@ -450,7 +450,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             throw new FormatException("Column names must be unique and match the projection width.");
         }
 
-        return new(names, SqlSet.Remap(input.Rows, names, input.Names, cancellationToken));
+        return input with { Names = names, Rows = SqlSet.Remap(input.Rows, names, input.Names, cancellationToken) };
     }
 
     /// <summary>Resolves a leaf projection or a join over physical and local relations.</summary>
@@ -479,9 +479,11 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         }
 
         var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var column in relation.Names)
+        for (var i = 0; i < relation.Names.Length; i++)
         {
-            columns.Add(column, row => row[column]);
+            var column = relation.Names[i];
+            object? Read(Row row) => row[column];
+            columns.Add(column, relation.Origin?.Structs?[i] is { } fields ? fields.Rebind(Read) : Read);
         }
 
         return SqlExtensions.Bind(relation.Rows, statement, columns, cancellationToken, queries: queries);

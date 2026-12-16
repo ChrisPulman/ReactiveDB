@@ -122,7 +122,8 @@ internal static class SqlProjection
     /// <returns>Expressions in projection order.</returns>
     private static string[] Project<T>(string selected, IEnumerable<string> columns, Dictionary<string, Func<T, object?>> mapping, string[]? visible)
     {
-        var expressions = SqlGrammar.Split(selected);
+        var expressions = SqlStructProjection.Expand(selected, SqlGrammar.Split(selected), mapping);
+
         if (SqlColumns.Required(selected))
         {
             var expansion = new SqlColumns(new(visible ?? columns, mapping.Keys, visible is not null));

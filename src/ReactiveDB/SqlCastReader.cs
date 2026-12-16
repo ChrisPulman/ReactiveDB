@@ -18,13 +18,22 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
     /// <summary>Finds outermost array casts without evaluating any input rows.</summary>
     /// <param name="names">Ordered projection labels.</param>
     /// <param name="mapping">Final bindings by label.</param>
+    /// <param name="structs">Struct selectors for derived table projections.</param>
     /// <returns>Positional array declarations or null when none are present.</returns>
-    internal static string?[]? Declarations(string[] names, Dictionary<string, Func<T, object?>> mapping)
+    internal static string?[]? Declarations(string[] names, Dictionary<string, Func<T, object?>> mapping, out ISqlStruct?[]? structs)
     {
+        structs = null;
         string?[]? types = null;
         for (var i = 0; i < names.Length; i++)
         {
-            if (mapping[names[i]].Target is not SqlCastReader<T> reader || !reader.Declaration.EndsWith(']'))
+            var target = mapping[names[i]].Target;
+            if (target is ISqlStruct fields)
+            {
+                structs ??= new ISqlStruct?[names.Length];
+                structs[i] = fields;
+            }
+
+            if (target is not SqlCastReader<T> reader || !reader.Declaration.EndsWith(']'))
             {
                 continue;
             }

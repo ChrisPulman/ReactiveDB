@@ -81,13 +81,13 @@ public static class SqlExtensions
             var operands = new SqlDependent<SqlApplied<T>>();
             var rows = queries.Apply(source, statement, columns, operands, cancellationToken);
             var applied = new SqlPlan<SqlApplied<T>>(rows, statement, mapped, visible, queries, operands);
-            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.ArrayTypes));
+            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.ArrayTypes, applied.Structs));
         }
 
         var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null);
-        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.ArrayTypes));
+        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.ArrayTypes, plan.Structs));
 
-        SqlOrigin? Origin(string?[]? types) => layout is null && types is null ? null : new(layout, statement, types);
+        SqlOrigin? Origin(string?[]? types, ISqlStruct?[]? structs) => layout is null && types is null && structs is null ? null : new(layout, statement, types, structs);
     }
 
     /// <summary>Parsed query state.</summary>
@@ -155,7 +155,7 @@ public static class SqlExtensions
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
             (_source, _filter) = BindScan(source, match, queries, operands, expansion);
 
-            if (SqlUnnestSyntax.Required(selected))
+            if (Array.Exists(_names, SqlUnnestSyntax.Required))
             {
                 _pipeline = ExpandLists(match, distinct);
                 _order = [];
@@ -187,7 +187,8 @@ public static class SqlExtensions
             {
                 (_mapping, _order, _orderedProjection) = BindScalar(order, queries);
                 ValidateProjection();
-                ArrayTypes = SqlCastReader<T>.Declarations(_names, _mapping);
+                ArrayTypes = SqlCastReader<T>.Declarations(_names, _mapping, out var structs);
+                Structs = structs;
                 _projector = new(_names, _mapping);
             }
 
@@ -204,6 +205,9 @@ public static class SqlExtensions
 
         /// <summary>Gets explicit array casts retained independently of materialized rows.</summary>
         internal string?[]? ArrayTypes { get; }
+
+        /// <summary>Gets struct fields by result position.</summary>
+        internal ISqlStruct?[]? Structs { get; }
 
         /// <summary>Gets a value indicating whether results require a buffered projection.</summary>
         private bool RequiresMaterialization => _window is not null || _aggregate is not null;

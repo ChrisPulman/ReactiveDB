@@ -1,0 +1,81 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Expands fields of statically bound structs before list expansion.</summary>
+internal static class SqlStructProjection
+{
+    /// <summary>Projects struct fields in place while retaining scalar and list expressions.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="selected">Select list.</param>
+    /// <param name="expressions">Original expressions.</param>
+    /// <param name="mapping">Source and field readers.</param>
+    /// <returns>Expanded select list.</returns>
+    internal static string[] Expand<T>(string selected, string[] expressions, Dictionary<string, Func<T, object?>> mapping)
+    {
+        if (!selected.Contains("unnest", StringComparison.OrdinalIgnoreCase) && !selected.Contains(".*", StringComparison.Ordinal))
+        {
+            return expressions;
+        }
+
+        List<string>? result = null;
+        for (var i = 0; i < expressions.Length; i++)
+        {
+            var expression = expressions[i];
+            var reader = Resolve(expression, mapping, out var depth);
+            if (reader is null)
+            {
+                result?.Add(expression);
+                continue;
+            }
+
+            result ??= [.. expressions.AsSpan(0, i)];
+            reader.Expand(depth, mapping, result);
+        }
+
+        return result?.ToArray() ?? expressions;
+    }
+
+    /// <summary>Identifies a complete struct wildcard or top-level UNNEST.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="expression">Projection term.</param>
+    /// <param name="mapping">Available readers.</param>
+    /// <param name="depth">Requested field expansion depth.</param>
+    /// <returns>Struct reader, or null for other terms.</returns>
+    private static SqlStructReader<T>? Resolve<T>(string expression, Dictionary<string, Func<T, object?>> mapping, out int depth)
+    {
+        const string wildcard = ".*";
+        depth = 1;
+        if (expression.EndsWith(wildcard, StringComparison.Ordinal))
+        {
+            return mapping.GetValueOrDefault(expression[..^wildcard.Length])?.Target as SqlStructReader<T>;
+        }
+
+        var start = expression.IndexOf('(');
+        if (start < 0 || !expression.AsSpan(0, start).TrimEnd().Equals("unnest", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var alias = SqlGrammar.ColumnAlias.Match(expression);
+        var input = alias.Success ? alias.Groups["input"].Value : expression;
+        var end = SqlNesting.Close(input, start + 1);
+        if (end != input.Length - 1)
+        {
+            return null;
+        }
+
+        var args = SqlGrammar.Split(input[(start + 1)..end]);
+        var operand = args[0];
+        var read = mapping.GetValueOrDefault(operand);
+        if (operand.StartsWith("struct_pack", StringComparison.OrdinalIgnoreCase))
+        {
+            read = new SqlExpression<T>(operand, mapping).Bind();
+        }
+
+        depth = SqlUnnestSyntax.Depth(args, false);
+        return read?.Target as SqlStructReader<T>;
+    }
+}
