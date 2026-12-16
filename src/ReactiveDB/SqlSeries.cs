@@ -91,8 +91,9 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
 
     /// <summary>Computes exact aggregates from the two endpoints, including for descending progressions.</summary>
     /// <param name="operation">Validated aggregate name.</param>
+    /// <param name="quantile">Optional exact quantile positions.</param>
     /// <returns>Scalar in the same representation as a streamed reduction.</returns>
-    internal object? Reduce(string operation)
+    internal object? Reduce(string operation, SqlQuantile? quantile)
     {
         const int divisor = 2;
         var width = (bound - start) * Math.Sign(step);
@@ -111,6 +112,11 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
         if (count == 0)
         {
             return null;
+        }
+
+        if (quantile is not null)
+        {
+            return quantile.Series(start, step, (decimal)count);
         }
 
         // Every element has frequency one, so the first value wins ties.
