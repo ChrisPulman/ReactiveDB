@@ -141,7 +141,13 @@ internal static class CatalogQuery
     private static SqlJoinTest Predicate(Match statement, string condition, SqlJoinSchema schema, SqlSubqueries? queries)
     {
         var (left, prepare) = queries?.BindJoin(statement, condition, schema) ?? default;
-        return new(condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Scope, SqlComparison.Values).Bind(), left, prepare);
+        var test = condition.Length == 0
+            ? static _ => (bool?)true
+            : new SqlPredicate<Pair>(
+                new SqlExpression<Pair>(condition, schema.Scope, true) { Outer = queries?.Outer },
+                SqlComparison.Values,
+                false).Bind();
+        return new(test, left, prepare);
     }
 
     /// <summary>Chooses which unmatched inputs to retain.</summary>
