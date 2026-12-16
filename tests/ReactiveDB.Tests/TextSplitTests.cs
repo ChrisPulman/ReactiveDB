@@ -24,6 +24,18 @@ public sealed class TextSplitTests
         await GroupingAssertions.CheckAsync("SELECT split_part(NULL,',',1), split_part('a',NULL,1), split_part('a',',',NULL)", [[null, null, null]]);
     }
 
+    /// <summary>Stores the result in a table with an inferred list type.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task StoredFields()
+    {
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("CREATE TABLE parts AS SELECT string_split('one,,three',',') AS words", CancellationToken.None);
+        var row = await db.Current.QuerySql("SELECT words[2] AS middle, words[3] AS tail FROM parts", CancellationToken.None).SingleAsync();
+        await Assert.That(row["middle"]).IsEqualTo(string.Empty);
+        await Assert.That(row["tail"]).IsEqualTo("three");
+    }
+
     /// <summary>Rejects invalid arguments.</summary>
     /// <returns>Completion.</returns>
     [Test]

@@ -42,7 +42,7 @@ internal static class SqlTextSplit
     /// <param name="text">Input.</param>
     /// <param name="delimiter">Delimiter or null.</param>
     /// <returns>Fields.</returns>
-    private static string[] Split(string text, string? delimiter)
+    private static object?[] Split(string text, string? delimiter)
     {
         if (delimiter is null)
         {
@@ -51,10 +51,20 @@ internal static class SqlTextSplit
 
         if (delimiter.Length != 0)
         {
-            return text.Split(delimiter);
+            var span = text.AsSpan();
+            var separator = delimiter.AsSpan();
+            var fields = new object?[span.Count(separator) + 1];
+            var index = 0;
+            foreach (var range in span.Split(separator))
+            {
+                fields[index] = span[range].ToString();
+                index++;
+            }
+
+            return fields;
         }
 
-        var result = new List<string>();
+        var result = new List<object?>();
         foreach (var rune in text.EnumerateRunes())
         {
             result.Add(rune.ToString());
