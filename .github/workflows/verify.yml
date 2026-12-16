@@ -49,6 +49,7 @@ jobs:
         run: |
           dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f $env:TFM -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/TestCoverageGate.ps1
           ./scripts/VerifyCoverage.ps1 -ReportPath "tests/ReactiveDB.Tests/bin/Release/$env:TFM/TestResults/coverage.xml"
       # The solution build compiles both targets. Pack its outputs once without rebuilding.
       - name: Pack release library and portable symbols
