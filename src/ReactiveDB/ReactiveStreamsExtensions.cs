@@ -78,4 +78,19 @@ public static class ReactiveStreamsExtensions
             return Signal.FromAsync(token => executor.ExecuteSqlAsync(sql, token).AsTask());
         }
     }
+
+    /// <summary>Reactive projections for SQL changes.</summary>
+    /// <param name="executor">Destination for each subscription.</param>
+    extension(ISqlReturningExecutor executor)
+    {
+        /// <summary>Executes a RETURNING statement per subscription and emits its projected rows.</summary>
+        /// <param name="sql">SQL mutation with a RETURNING clause.</param>
+        /// <returns>A cold signal that emits rows after the write succeeds.</returns>
+        public IObservable<IReadOnlyDictionary<string, object?>> ExecuteReturningSignal(string sql)
+        {
+            ArgumentNullException.ThrowIfNull(executor);
+            ArgumentNullException.ThrowIfNull(sql);
+            return Signal.FromAsync(token => executor.ExecuteReturningAsync(sql, token).AsTask()).SelectMany(static rows => rows);
+        }
+    }
 }

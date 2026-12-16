@@ -8,7 +8,7 @@ namespace ReactiveDB;
 
 /// <summary>Stages catalog and table changes for one transaction. Use from one logical writer.</summary>
 [System.Diagnostics.DebuggerDisplay("Base version = {Basis.Version}")]
-public sealed class DatabaseTransaction : ISqlExecutor
+public sealed class DatabaseTransaction : ISqlReturningExecutor
 {
     /// <summary>Locally writable copies indexed by name.</summary>
     private readonly ImmutableDictionary<string, ITableState>.Builder _writes;
@@ -85,18 +85,16 @@ public sealed class DatabaseTransaction : ISqlExecutor
     /// <param name="sql">INSERT, UPDATE, DELETE, TRUNCATE or DROP TABLE.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Affected row count, or zero for a dropped table.</returns>
-    public ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var command = SqlCommand.Parse(sql);
-        var name = command.Groups["table"].Value;
-        if (command.Groups["drop"].Success)
-        {
-            Drop(name);
-            return new(0L);
-        }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken) =>
+        ExecuteCoreAsync(sql, null, cancellationToken);
 
-        return Writable(name).ExecuteAsync(command, this, cancellationToken);
+    /// <inheritdoc/>
+    public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
+    {
+        var output = new List<IReadOnlyDictionary<string, object?>>();
+        _ = await ExecuteCoreAsync(sql, output, cancellationToken).ConfigureAwait(false);
+        return output;
     }
 
     /// <summary>Resolves SELECT against the transaction's current staged tables.</summary>
@@ -106,6 +104,26 @@ public sealed class DatabaseTransaction : ISqlExecutor
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
         BindSql(sql, cancellationToken).Rows;
+
+    /// <summary>Validates the requested result shape before applying a mutation.</summary>
+    /// <param name="sql">Statement to execute.</param>
+    /// <param name="output">Destination for an explicit RETURNING projection.</param>
+    /// <param name="cancellationToken">Cancellation before publication.</param>
+    /// <returns>Affected row count.</returns>
+    /// <exception cref="FormatException">Statement and result type disagree.</exception>
+    internal ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var command = SqlCommand.Parse(sql, output is not null);
+        var name = command.Groups["table"].Value;
+        if (command.Groups["drop"].Success)
+        {
+            Drop(name);
+            return new(0L);
+        }
+
+        return Writable(name).ExecuteAsync(command, this, output, cancellationToken);
+    }
 
     /// <summary>Captures a query schema even when the input is empty.</summary>
     /// <param name="sql">Source query.</param>

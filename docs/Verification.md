@@ -9,7 +9,7 @@ dotnet publish samples/Smoke -c Release -f net10.0 --use-current-runtime -o nati
 dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*" --job short
 ```
 
-Run the published Smoke executable. Exit code zero means reactive insertion, transactional SQL inserts, updates and deletes, mapped SELECT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
+Run the published Smoke executable. Exit code zero means reactive insertion, transactional SQL inserts, updates and deletes with RETURNING, mapped SELECT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
 
 The BenchmarkDotNet comparison builds 1,000 integer entries. A preliminary .NET 10 Windows x64 ShortRun allocated 54.73 KB with the builder and 584.68 KB with repeated immutable additions. The timing intervals overlapped. Rerun on target hardware for throughput decisions.
 
@@ -56,15 +56,16 @@ The independent `IN` baseline varied from 71.29 µs to 115.4 µs across these ru
 
 ## SQL write benchmarks
 
-Run the [SQL write benchmarks](../benchmarks/ReactiveDB.Benchmarks/SqlWriteBenchmarks.cs) with `--filter "*SqlWriteBenchmarks*" --job short --inProcess`. Each operation creates a catalog and inserts 1,000 rows from a query. The third case also updates every row in the transaction. The fourth submits a second batch with 1,000 matching keys.
+Run the [SQL write benchmarks](../benchmarks/ReactiveDB.Benchmarks/SqlWriteBenchmarks.cs) with `--filter "*SqlWriteBenchmarks*" --job short --inProcess`. Each operation creates a catalog and inserts 1,000 rows from a query. The third case also updates every row in the transaction. The fourth submits a second batch with 1,000 matching keys. The fifth returns both columns and checks the sum of the amounts.
 
 | Operation | Mean on Windows x64, .NET 10 | Managed allocation |
 |---|---:|---:|
-| Insert with matching column names | 194.2 µs | 398.45 KB |
-| Insert with positional remapping | 251.6 µs | 608.02 KB |
-| Matching insert and arithmetic update | 391.9 µs | 789.03 KB |
-| Matching insert and conflict update | 539.6 µs | 1.14 MB |
+| Insert with matching column names | 144.1 µs | 260.13 KB |
+| Insert with positional remapping | 193.0 µs | 469.38 KB |
+| Matching insert and arithmetic update | 386.5 µs | 651.33 KB |
+| Matching insert and conflict update | 473.4 µs | 885.41 KB |
+| Matching insert with `RETURNING *` and sum check | 191.4 µs | 388.09 KB |
 
-Preallocating the key set and updating unchanged keys directly reduced allocations from 1.22 MB to 1.14 MB for the two-batch conflict case. The original mean was 605.3 µs. The timing confidence intervals overlap.
+The first `ReturningBatch` run used a dictionary for every result row and allocated 677.59 KB. Sharing column positions across returned rows reduced this to 537.16 KB. Applying the same layout to the input query reduced it to 396.43 KB. Reserving space for the accepted batch brought the final allocation to 388.09 KB. The initial mean was 241.4 µs. Timing confidence intervals overlap, so rerun on the target host before drawing throughput conclusions.
 
-Matching column names let the factory read the projected row directly. Binding update selectors once per statement reduced allocations for the combined operation from 843.61 KB to 789.03 KB. Timings varied across short runs, especially for positional mapping. Rerun on the target host before drawing throughput conclusions.
+Matching column names let the factory read the projected row directly. Update selectors are bound once per statement. The conflict case preallocates the key set and updates unchanged keys directly.

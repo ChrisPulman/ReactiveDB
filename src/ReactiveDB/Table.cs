@@ -206,8 +206,11 @@ public sealed class Table<TKey, TRow> : ITableState
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, CancellationToken token) =>
-        new SqlWriter<TKey, TRow>(this, _columns, _keySelector, _factory, _keyColumns).ExecuteAsync(command, transaction, token);
+    ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
+    {
+        var projection = output is null ? null : new SqlReturning<TRow>(command, _columns, output);
+        return new SqlWriter<TKey, TRow>(this, _columns, _keySelector, _factory, _keyColumns, projection).ExecuteAsync(command, transaction, token);
+    }
 
     /// <inheritdoc/>
     SqlResult ITableState.Query(Match statement, CancellationToken cancellationToken)
@@ -224,6 +227,7 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <param name="batch">Materialized proposed rows.</param>
     /// <param name="filter">Checks both versions of a conflicting row.</param>
     /// <param name="replace">Constructs the updated row.</param>
+    /// <param name="projection">Optional projection of accepted rows.</param>
     /// <param name="token">Cancellation before publication.</param>
     /// <returns>Number of inserted and updated keys.</returns>
     /// <exception cref="InvalidOperationException">A replacement collides with a different key.</exception>
@@ -231,64 +235,18 @@ public sealed class Table<TKey, TRow> : ITableState
         List<TRow> batch,
         Func<(TRow Stored, TRow Proposed), bool> filter,
         Func<(TRow Stored, TRow Proposed), TRow> replace,
+        SqlReturning<TRow>? projection,
         CancellationToken token)
     {
         while (true)
         {
             var before = Current;
             var builder = before.Rows.ToBuilder();
-            var count = Stage(before, builder);
+            var count = StageMerge(before, builder, batch, filter, replace, projection, token);
             if (TryCommit(before, builder.ToImmutable(), token, out _))
             {
                 return count;
             }
-        }
-
-        long Stage(Snapshot before, ImmutableDictionary<TKey, TRow>.Builder builder)
-        {
-            var seen = new HashSet<TKey>(batch.Count, before.Rows.KeyComparer);
-            long affected = 0;
-            foreach (var proposed in batch)
-            {
-                token.ThrowIfCancellationRequested();
-                var key = _keySelector(proposed);
-                if (!seen.Add(key))
-                {
-                    continue;
-                }
-
-                var row = proposed;
-                if (before.Rows.TryGetValue(key, out var stored))
-                {
-                    if (!filter((stored, proposed)))
-                    {
-                        continue;
-                    }
-
-                    row = replace((stored, proposed));
-                    var updatedKey = _keySelector(row);
-                    _ = ChangedKeys?.TryAdd(key, 0);
-                    if (before.Rows.KeyComparer.Equals(key, updatedKey))
-                    {
-                        builder[key] = row;
-                        affected++;
-                        continue;
-                    }
-
-                    _ = builder.Remove(key);
-                    key = updatedKey;
-                }
-
-                if (!builder.TryAdd(key, row))
-                {
-                    throw new InvalidOperationException("Conflict update would create a duplicate primary key.");
-                }
-
-                _ = ChangedKeys?.TryAdd(key, 0);
-                affected++;
-            }
-
-            return affected;
         }
     }
 
@@ -308,6 +266,76 @@ public sealed class Table<TKey, TRow> : ITableState
         }
 
         await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    /// <summary>Applies distinct incoming keys against one index version.</summary>
+    /// <param name="before">Original rows.</param>
+    /// <param name="builder">Pending changes.</param>
+    /// <param name="batch">Proposed input.</param>
+    /// <param name="filter">Condition for a replacement.</param>
+    /// <param name="replace">Replacement selector.</param>
+    /// <param name="projection">Optional result set.</param>
+    /// <param name="token">Cancellation before publication.</param>
+    /// <returns>Accepted row count.</returns>
+    /// <exception cref="InvalidOperationException">A new key already exists.</exception>
+    private long StageMerge(
+        Snapshot before,
+        ImmutableDictionary<TKey, TRow>.Builder builder,
+        List<TRow> batch,
+        Func<(TRow Stored, TRow Proposed), bool> filter,
+        Func<(TRow Stored, TRow Proposed), TRow> replace,
+        SqlReturning<TRow>? projection,
+        CancellationToken token)
+    {
+        var seen = new HashSet<TKey>(batch.Count, before.Rows.KeyComparer);
+        long affected = 0;
+        foreach (var proposed in batch)
+        {
+            token.ThrowIfCancellationRequested();
+            var key = _keySelector(proposed);
+            if (!seen.Add(key))
+            {
+                continue;
+            }
+
+            var row = proposed;
+            if (before.Rows.TryGetValue(key, out var stored))
+            {
+                if (!filter((stored, proposed)))
+                {
+                    continue;
+                }
+
+                row = replace((stored, proposed));
+                var updatedKey = _keySelector(row);
+                _ = ChangedKeys?.TryAdd(key, 0);
+                if (before.Rows.KeyComparer.Equals(key, updatedKey))
+                {
+                    builder[key] = row;
+                    Accepted(row);
+                    continue;
+                }
+
+                _ = builder.Remove(key);
+                key = updatedKey;
+            }
+
+            if (!builder.TryAdd(key, row))
+            {
+                throw new InvalidOperationException("Conflict update would create a duplicate primary key.");
+            }
+
+            _ = ChangedKeys?.TryAdd(key, 0);
+            Accepted(row);
+        }
+
+        return affected;
+
+        void Accepted(TRow row)
+        {
+            projection?.Add(row);
+            affected++;
+        }
     }
 
     /// <summary>Waits for a new committed snapshot between emissions.</summary>

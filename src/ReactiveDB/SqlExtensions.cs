@@ -88,6 +88,9 @@ public static class SqlExtensions
     /// <typeparam name="T">The row type.</typeparam>
     private sealed class SqlPlan<T>
     {
+        /// <summary>Shared scalar result layout.</summary>
+        private readonly SqlRowProjector<T> _projector;
+
         /// <summary>Optional grouped projection.</summary>
         private readonly SqlAggregate<T>? _aggregate;
 
@@ -166,9 +169,10 @@ public static class SqlExtensions
             }
             else
             {
-                _mapping = BindAliases();
+                _mapping = SqlProjection.BindAliases(_names, _mapping);
                 _order = SqlOrder.Bind(order, _names);
                 ValidateProjection();
+                _projector = new(_names, _mapping);
             }
 
             _limit = match.Groups["limit"].Success ? int.Parse(match.Groups["limit"].Value, CultureInfo.InvariantCulture) : int.MaxValue;
@@ -210,7 +214,7 @@ public static class SqlExtensions
                 for (var index = 0; index < count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    yield return Project(sorted[index + _offset].Row);
+                    yield return _projector.Project(sorted[index + _offset].Row);
                 }
 
                 yield break;
@@ -234,7 +238,7 @@ public static class SqlExtensions
                     continue;
                 }
 
-                yield return Project(row);
+                yield return _projector.Project(row);
                 remaining--;
                 if (remaining == 0)
                 {
@@ -368,41 +372,12 @@ public static class SqlExtensions
             return null;
         }
 
-        /// <summary>Resolves aliases against the original input so aliases cannot shadow later inputs.</summary>
-        /// <returns>Accessors for projections and ordering.</returns>
-        private Dictionary<string, Func<T, object?>> BindAliases()
-        {
-            Dictionary<string, Func<T, object?>>? aliases = null;
-            for (var index = 0; index < _names.Length; index++)
-            {
-                var alias = SqlGrammar.ColumnAlias.Match(_names[index]);
-                var input = alias.Success ? alias.Groups["input"].Value : _names[index];
-                var output = alias.Success ? alias.Groups["output"].Value : input;
-                if (!alias.Success && _mapping.ContainsKey(input))
-                {
-                    continue;
-                }
-
-                aliases ??= new(_mapping, StringComparer.OrdinalIgnoreCase);
-                aliases[output] = _mapping.TryGetValue(input, out var read) ? read : new SqlExpression<T>(input, _mapping).Bind();
-                _names[index] = output;
-            }
-
-            return aliases ?? _mapping;
-        }
-
         /// <summary>Checks ungrouped projection and ordering bindings.</summary>
-        /// <exception cref="FormatException">The projection repeats a column.</exception>
         private void ValidateProjection()
         {
             foreach (var name in _names)
             {
                 Validate(name);
-            }
-
-            if (new HashSet<string>(_names, StringComparer.OrdinalIgnoreCase).Count != _names.Length)
-            {
-                throw new FormatException("Duplicate projection column.");
             }
 
             foreach (var key in _order)
@@ -426,20 +401,6 @@ public static class SqlExtensions
         /// <param name="row">The row value.</param>
         /// <returns>The query operation result.</returns>
         private bool Matches(T row) => _filter is null || _filter(row) == true;
-
-        /// <summary>Projects a row into the selected columns.</summary>
-        /// <param name="row">Source row.</param>
-        /// <returns>Named output values.</returns>
-        private Dictionary<string, object?> Project(T row)
-        {
-            var result = new Dictionary<string, object?>(_names.Length, StringComparer.OrdinalIgnoreCase);
-            foreach (var name in _names)
-            {
-                result.Add(name, _mapping[name](row));
-            }
-
-            return result;
-        }
 
         /// <summary>Caches keys in a flat buffer. For a bounded page the worst retained key owns the next reusable slot.</summary>
         /// <param name="cancellationToken">Cancels reading.</param>

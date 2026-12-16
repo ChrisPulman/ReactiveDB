@@ -58,6 +58,53 @@ public sealed class SqlMutationJournalTests
         await Assert.That(rows[Ten]).IsEqualTo(Ten);
     });
 
+    /// <summary>Persists returning mutations executed directly and inside a transaction.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ReturningMutationsSurviveJournalReplay() => WithPathAsync(static async path =>
+    {
+        var schema = new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
+        long version;
+        await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
+        {
+            _ = await database.WriteAsync(
+                static (transaction, token) =>
+                {
+                    _ = transaction.Create(Items);
+                    return ValueTask.CompletedTask;
+                },
+                CancellationToken.None);
+
+            await AssertReturnedIdAsync(await database.ExecuteReturningAsync("INSERT INTO items (id) VALUES (1) RETURNING id", CancellationToken.None), 1);
+            await AssertReturnedIdAsync(await database.ExecuteReturningAsync("INSERT INTO items (id) VALUES (2) RETURNING id", CancellationToken.None), Two);
+            await AssertReturnedIdAsync(await database.ExecuteReturningAsync("UPDATE items SET id = 10 WHERE id = 1 RETURNING id", CancellationToken.None), Ten);
+            await AssertReturnedIdAsync(await database.ExecuteReturningAsync("DELETE FROM items WHERE id = 2 RETURNING id", CancellationToken.None), Two);
+
+            _ = await database.WriteAsync(
+                static async (transaction, token) =>
+                {
+                    await AssertReturnedIdAsync(await transaction.ExecuteReturningAsync("INSERT INTO items (id) VALUES (2) RETURNING id", token), Two);
+                    await AssertReturnedIdAsync(await transaction.ExecuteReturningAsync("UPDATE items SET id = 3 WHERE id = 2 RETURNING id", token), Three);
+                    await AssertReturnedIdAsync(await transaction.ExecuteReturningAsync("DELETE FROM items WHERE id = 3 RETURNING id", token), Three);
+                    await AssertReturnedIdAsync(await transaction.ExecuteReturningAsync("INSERT INTO items (id) VALUES (4) RETURNING id", token), Four);
+                },
+                CancellationToken.None);
+            version = database.Current.Version;
+            await Assert.That(File.Exists(Path.Combine($"{path}.wal", $"{version:D20}.wal"))).IsTrue();
+        }
+
+        await using var restored = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
+        var rows = restored.Current.Open(Items).Current.Rows;
+        await Assert.That(restored.Current.Version).IsEqualTo(version);
+        await Assert.That(rows.Count).IsEqualTo(Two);
+        await Assert.That(rows[Four]).IsEqualTo(Four);
+        await Assert.That(rows[Ten]).IsEqualTo(Ten);
+        await Assert.That(rows.ContainsKey(1)).IsFalse();
+        await Assert.That(rows.ContainsKey(Two)).IsFalse();
+        await Assert.That(rows.ContainsKey(Three)).IsFalse();
+    });
+
     /// <summary>Replays conflict updates and ignored inserts from the journal.</summary>
     /// <returns>The test task.</returns>
     [Test]
@@ -144,6 +191,16 @@ public sealed class SqlMutationJournalTests
         await Assert.That(restored.Current.Open(Items).Current.Rows.Count).IsEqualTo(Three);
         await Assert.That(restored.Current.Open(Items).Current.Rows[Four]).IsEqualTo(Four);
     });
+
+    /// <summary>Checks the single row returned by a mutation.</summary>
+    /// <param name="rows">The returned rows.</param>
+    /// <param name="expected">The expected identifier.</param>
+    /// <returns>The assertion task.</returns>
+    private static async Task AssertReturnedIdAsync(IReadOnlyList<IReadOnlyDictionary<string, object?>> rows, int expected)
+    {
+        await Assert.That(rows.Count).IsEqualTo(1);
+        await Assert.That(Convert.ToInt32(rows[0]["id"], System.Globalization.CultureInfo.InvariantCulture)).IsEqualTo(expected);
+    }
 
     /// <summary>Runs a test with an isolated database path.</summary>
     /// <param name="action">The test action.</param>

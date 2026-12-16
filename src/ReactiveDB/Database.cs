@@ -9,13 +9,22 @@ namespace ReactiveDB;
 
 /// <summary>Publishes atomic, in-memory transactions spanning multiple named tables.</summary>
 [System.Diagnostics.DebuggerDisplay("Version = {Current.Version}")]
-public sealed class Database : ISqlExecutor
+public sealed class Database : ISqlReturningExecutor
 {
     /// <summary>All tables and their common commit sequence.</summary>
     private DatabaseSnapshot _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Gets a consistent catalog for repeatable reads.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
+
+    /// <inheritdoc/>
+    public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
+    {
+        var output = new List<IReadOnlyDictionary<string, object?>>();
+        var command = new SqlCommand(sql, output);
+        _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
+        return output;
+    }
 
     /// <summary>Executes one SQL mutation in its own transaction.</summary>
     /// <param name="sql">SQL write statement.</param>

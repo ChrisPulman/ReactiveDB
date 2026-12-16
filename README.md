@@ -119,6 +119,23 @@ var changed = await db.ExecuteSqlAsync(
 Console.WriteLine(changed);
 ```
 
+### Get the rows changed by a write
+
+Use `RETURNING` to read values from the same operation. This example updates order 4 and then subscribes to a delete that emits the removed order.
+
+```csharp
+var updated = await db.ExecuteReturningAsync(
+    "UPDATE sales SET amount = amount + 1 WHERE id = 4 RETURNING id, amount AS total",
+    CancellationToken.None);
+Console.WriteLine(updated[0]["total"]); // 19.50 after the conflict example
+
+var remove = db.ExecuteReturningSignal("DELETE FROM sales WHERE id = 4 RETURNING *");
+var removed = await remove.CollectArrayAsync();
+Console.WriteLine(removed[0]["region"]); // West
+```
+
+The signal runs the statement once per subscription. A second subscription here would emit no rows because the order has already been deleted. Results are buffered before publication. Use `ExecuteSqlAsync` without a `RETURNING` clause when you only need a count.
+
 ## File-backed databases
 
 A new path such as `numbers` becomes `numbers.dbrx`. Existing extensionless databases and explicit filenames keep their original names. Use `DatabaseFile.FileExtension` when building file picker filters. The following example is a separate complete console program.
@@ -198,6 +215,8 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `TableDefinition.WithKeyColumn` | Bind a column that represents part or all of the primary key for explicit SQL conflict targets. |
 | `TableDefinition.WithRowFactory` | Construct typed rows for SQL inserts and updates. |
 | `ISqlExecutor.ExecuteSqlAsync(sql, token)` | Write through a database, file or transaction and get a row count. |
+| `ISqlReturningExecutor.ExecuteReturningAsync(sql, token)` | Return named columns from an insert, update or delete. |
+| `ExecuteReturningSignal(sql)` | Observe one result per affected row on each subscription. |
 | `ExecuteSqlSignal(sql)` | Run a write on each subscription and observe the count or error. |
 | `DatabaseSnapshot.QuerySql(sql, token)` | Query asynchronous rows with named column values. |
 | `DatabaseSchema.Register` | Register a table and source-generated recovery metadata. |

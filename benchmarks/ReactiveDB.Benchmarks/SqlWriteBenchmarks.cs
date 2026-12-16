@@ -52,6 +52,31 @@ public class SqlWriteBenchmarks
             },
             CancellationToken.None);
 
+    /// <summary>Returns 1,000 inserted rows and reads a named field from each result.</summary>
+    /// <returns>Published version.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> ReturningBatch() =>
+        new Database().WriteAsync(
+            static async (tx, token) =>
+            {
+                _ = tx.Create(Sales);
+                const string sql = "INSERT INTO sales SELECT i AS id, i + 1 AS amount FROM range(1000) t(i) RETURNING *";
+                var rows = await tx.ExecuteReturningAsync(sql, token).ConfigureAwait(false);
+                long sum = 0;
+                for (var index = 0; index < rows.Count; index++)
+                {
+                    sum += (long)rows[index]["amount"]!;
+                }
+
+                const long expected = 500_500L;
+                if (sum != expected)
+                {
+                    throw new InvalidOperationException("Unexpected total.");
+                }
+            },
+            CancellationToken.None);
+
     /// <summary>Creates a fresh catalog and runs the requested operations.</summary>
     /// <param name="positional">Map differently named columns.</param>
     /// <param name="update">Also evaluate a SET expression.</param>

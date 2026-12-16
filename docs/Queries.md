@@ -43,6 +43,22 @@ The table's typed key selector determines conflicts. For an explicit target, use
 
 For repeated input keys, only the first proposal for a key is considered. A change to an occupied key aborts the statement. Choose either a prefix such as `OR IGNORE` or an `ON CONFLICT` clause per statement.
 
+### Returning rows from a write
+
+Use `ExecuteReturningAsync` or `ExecuteReturningSignal` on a database, file or transaction with a trailing `RETURNING` clause. Choose a wildcard, mapped columns, or scalar expressions with optional `AS` labels.
+
+```sql
+INSERT INTO sales VALUES (7, 'East', 10.00) RETURNING *;
+UPDATE sales SET amount = amount + 2 WHERE id = 7 RETURNING sales.id, amount * 2 AS doubled;
+DELETE FROM sales WHERE id = 7 RETURNING id, region, amount;
+```
+
+Inserts and updates return the resulting values. Deletes return the original values. An ignored key or a conflict update rejected by its condition contributes no row. Empty results are valid. Use a returned key to identify rows because update and delete order is unspecified.
+
+The engine evaluates projections before publishing the write. A conversion error aborts the statement even if earlier rows converted successfully. Database and file calls expose the results after commit. Transaction calls expose staged results which can still be rolled back by the enclosing callback. Stopping observation after commit leaves the write in place.
+
+The output list uses memory proportional to the number of rows and selected columns. Each row supports case-insensitive field lookup. A reactive subscription executes the full statement even when the observer reads only the first result.
+
 ## Type conversions
 
 Use `CAST(value AS type)` or `value::type` for strict conversion. Invalid values and out-of-range integers raise `FormatException` during evaluation. `TRY_CAST(value AS type)` returns null for conversion failures. All forms preserve null. An unknown type or invalid precision fails during query binding, even in `TRY_CAST`.

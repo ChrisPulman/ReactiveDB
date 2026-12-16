@@ -16,12 +16,14 @@ namespace ReactiveDB;
 /// <param name="keySelector">Immutable row identity.</param>
 /// <param name="factory">Optional constructor for replacement rows.</param>
 /// <param name="keyColumns">Mapped SQL primary key columns.</param>
+/// <param name="returning">Optional projection of affected rows.</param>
 internal sealed class SqlWriter<TKey, TRow>(
     Table<TKey, TRow> table,
     IReadOnlyDictionary<string, Func<TRow, object?>> columns,
     Func<TRow, TKey> keySelector,
     Func<Row, TRow>? factory,
-    ImmutableHashSet<string> keyColumns)
+    ImmutableHashSet<string> keyColumns,
+    SqlReturning<TRow>? returning)
     where TKey : notnull
 {
     /// <summary>Resolves one statement against the transaction's current snapshot.</summary>
@@ -52,8 +54,19 @@ internal sealed class SqlWriter<TKey, TRow>(
         }
 
         var before = table.Current.Rows.Count;
-        _ = await table.DeleteAsync(filter, token).ConfigureAwait(false);
+        _ = await table.DeleteAsync(returning is null ? filter : Capture, token).ConfigureAwait(false);
         return before - table.Current.Rows.Count;
+
+        bool Capture(TRow row)
+        {
+            if (!filter(row))
+            {
+                return false;
+            }
+
+            returning.Add(row);
+            return true;
+        }
     }
 
     /// <summary>Binds a SQL WHERE predicate against original rows.</summary>
@@ -153,6 +166,7 @@ internal sealed class SqlWriter<TKey, TRow>(
             return Merge(groups, batch, token);
         }
 
+        returning?.AddBatch(batch, token);
         _ = conflict.Equals("REPLACE", StringComparison.OrdinalIgnoreCase)
             ? await table.UpsertAsync(batch, token).ConfigureAwait(false)
             : await table.InsertAsync(batch, token).ConfigureAwait(false);
@@ -208,8 +222,10 @@ internal sealed class SqlWriter<TKey, TRow>(
 
         TRow Replace(TRow original)
         {
+            var updated = replace(original);
+            returning?.Add(updated);
             count++;
-            return replace(original);
+            return updated;
         }
     }
 
@@ -254,7 +270,7 @@ internal sealed class SqlWriter<TKey, TRow>(
 
         var filter = Filter(groups["condition"].Value, bindings);
         var replace = Replacement(groups["change"].Value, bindings);
-        return table.Merge(batch, filter, replace, token);
+        return table.Merge(batch, filter, replace, returning, token);
     }
 
     /// <summary>Builds a complete replacement from simultaneous assignments.</summary>

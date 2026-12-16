@@ -34,7 +34,11 @@ _ = await database.WriteAsync(
         _ = await transaction.ExecuteSqlAsync("UPDATE numbers SET id = id + 1 WHERE id = 2", token).ConfigureAwait(false);
         const string merge = "INSERT INTO numbers VALUES (3) ON CONFLICT (id) DO UPDATE SET id = excluded.id + 1 WHERE numbers.id = 3";
         _ = await transaction.ExecuteSqlAsync(merge, token).ConfigureAwait(false);
-        _ = await transaction.ExecuteSqlAsync("DELETE FROM numbers WHERE id = 4", token).ConfigureAwait(false);
+        var deleted = await transaction.ExecuteReturningAsync("DELETE FROM numbers WHERE id = 4 RETURNING id - 3 AS original", token).ConfigureAwait(false);
+        if (deleted[0]["original"] is not 1)
+        {
+            throw new InvalidOperationException("Unexpected deleted row.");
+        }
     },
     CancellationToken.None).ConfigureAwait(false);
 

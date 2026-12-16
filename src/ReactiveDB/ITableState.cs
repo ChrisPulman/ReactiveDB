@@ -17,9 +17,10 @@ internal interface ITableState
     /// <summary>Applies a statement to this transaction-local table.</summary>
     /// <param name="command">Parsed SQL write.</param>
     /// <param name="transaction">Source catalog for inserts.</param>
+    /// <param name="output">Optional projected rows.</param>
     /// <param name="token">Cancellation before publication.</param>
     /// <returns>Number of affected rows.</returns>
-    ValueTask<long> ExecuteAsync(Match command, DatabaseTransaction transaction, CancellationToken token);
+    ValueTask<long> ExecuteAsync(Match command, DatabaseTransaction transaction, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token);
 
     /// <summary>Executes a parsed query on a stable row view.</summary>
     /// <param name="statement">Validated SQL syntax.</param>

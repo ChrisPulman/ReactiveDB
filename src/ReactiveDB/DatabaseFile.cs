@@ -13,7 +13,7 @@ namespace ReactiveDB;
 
 /// <summary>Owns a file-backed catalog with checksummed checkpoints and incremental transaction segments.</summary>
 [System.Diagnostics.DebuggerDisplay("Version = {Current.Version}, Path = {_path}")]
-public sealed class DatabaseFile : IAsyncDisposable, ISqlExecutor
+public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 {
     /// <summary>Size of the managed output buffer.</summary>
     private const int BufferSize = 4096;
@@ -88,6 +88,15 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlExecutor
             lease.Dispose();
             throw;
         }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
+    {
+        var output = new List<IReadOnlyDictionary<string, object?>>();
+        var command = new SqlCommand(sql, output);
+        _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
+        return output;
     }
 
     /// <summary>Executes one SQL mutation in its own transaction.</summary>

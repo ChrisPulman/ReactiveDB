@@ -41,6 +41,32 @@ internal static class SqlProjection
         return selected == "*" && visible is null ? [.. columns.Keys] : Project(selected, columns.Keys, mapping, visible);
     }
 
+    /// <summary>Resolves aliases against the original input so aliases cannot shadow later inputs.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="names">Expressions replaced with output labels.</param>
+    /// <param name="mapping">Original input bindings.</param>
+    /// <returns>Accessors for projections and ordering.</returns>
+    internal static Dictionary<string, Func<T, object?>> BindAliases<T>(string[] names, Dictionary<string, Func<T, object?>> mapping)
+    {
+        Dictionary<string, Func<T, object?>>? aliases = null;
+        for (var index = 0; index < names.Length; index++)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(names[index]);
+            var input = alias.Success ? alias.Groups["input"].Value : names[index];
+            var output = alias.Success ? alias.Groups["output"].Value : input;
+            if (!alias.Success && mapping.ContainsKey(input))
+            {
+                continue;
+            }
+
+            aliases ??= new(mapping, StringComparer.OrdinalIgnoreCase);
+            aliases[output] = mapping.TryGetValue(input, out var read) ? read : new SqlExpression<T>(input, mapping).Bind();
+            names[index] = output;
+        }
+
+        return aliases ?? mapping;
+    }
+
     /// <summary>Translates qualified order terms to their labels after grouping or windowing.</summary>
     /// <param name="order">Final ordering.</param>
     /// <param name="expressions">Select list before output binding.</param>
