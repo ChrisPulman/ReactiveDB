@@ -50,7 +50,7 @@ public class TableTests
         var table = new Table<int, int>(static x => x);
         await Assert.ThrowsAsync<ArgumentNullException>(static () =>
         {
-            _ = new Table<int, int>(null!);
+            _ = new Table<int, int>((Func<int, int>)null!);
             return Task.CompletedTask;
         });
         await Assert.ThrowsAsync<ArgumentNullException>(() => table.InsertAsync(null!).AsTask());

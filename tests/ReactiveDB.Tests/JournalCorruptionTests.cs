@@ -114,6 +114,73 @@ public sealed class JournalCorruptionTests
             await Assert.That(File.Exists(file)).IsTrue();
         });
 
+    /// <summary>Rejects truncation in both checksum and payload without deleting evidence.</summary>
+    /// <param name="length">Retained byte count, or negative for a truncated payload.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(31)]
+    [Arguments(32)]
+    [Arguments(-1)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TruncatedPublishedSegment(int length) =>
+        WithPathAsync(async path =>
+        {
+            var versions = await CreateJournalAsync(path);
+            var segment = SegmentPath(path, versions.Second);
+            var original = await File.ReadAllBytesAsync(segment);
+            var retained = length < 0 ? original.Length - 1 : length;
+            await File.WriteAllBytesAsync(segment, original.AsMemory(0, retained));
+            await AssertRejectedAsync(path);
+            await Assert.That(new FileInfo(segment).Length).IsEqualTo((long)retained);
+            await File.WriteAllBytesAsync(segment, original);
+            await using var recovered = await DatabaseFile.OpenAsync(path, CreateSchema(), CancellationToken.None);
+            await Assert.That(recovered.Current.Version).IsEqualTo(versions.Third);
+            await Assert.That(recovered.Current.Open(Items).Current.Rows.Count).IsEqualTo(ThirdKey);
+        });
+
+    /// <summary>Recovers the published history while an incomplete checkpoint staging file remains.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task InterruptedCheckpointStaging() =>
+        WithPathAsync(static async path =>
+        {
+            var versions = await CreateJournalAsync(path);
+            var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+            await File.WriteAllBytesAsync(temporary, [0]);
+            await using var recovered = await DatabaseFile.OpenAsync(path, CreateSchema(), CancellationToken.None);
+            await Assert.That(recovered.Current.Version).IsEqualTo(versions.Third);
+            await Assert.That(recovered.Current.Open(Items).Current.Rows.Count).IsEqualTo(ThirdKey);
+            await recovered.CheckpointAsync(CancellationToken.None);
+            await Assert.That(File.Exists(temporary)).IsTrue();
+        });
+
+    /// <summary>Preserves committed state when publication encounters an obstructing directory.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ObstructedJournalPublication() =>
+        WithPathAsync(static async path =>
+        {
+            var versions = await CreateJournalAsync(path);
+            await using var database = await DatabaseFile.OpenAsync(path, CreateSchema(), CancellationToken.None);
+            var obstruction = SegmentPath(path, versions.Third + 1);
+            _ = Directory.CreateDirectory(obstruction);
+            await Assert.That(async () => await database.WriteAsync(
+                static async (transaction, token) => { _ = await transaction.Open(Items).InsertAsync([0], token); },
+                CancellationToken.None)).Throws<IOException>();
+            await Assert.That(database.Current.Version).IsEqualTo(versions.Third);
+            await Assert.That(database.Current.Open(Items).Current.Rows.ContainsKey(0)).IsFalse();
+            Directory.Delete(obstruction);
+            _ = await database.WriteAsync(
+                static async (transaction, token) => { _ = await transaction.Open(Items).InsertAsync([0], token); },
+                CancellationToken.None);
+            await Assert.That(database.Current.Version).IsEqualTo(versions.Third + 1);
+            await Assert.That(database.Current.Open(Items).Current.Rows.ContainsKey(0)).IsTrue();
+        });
+
     /// <summary>Creates a checkpoint and two committed journal segments.</summary>
     /// <param name="path">The database path.</param>
     /// <returns>The versions of the two journal segments.</returns>
