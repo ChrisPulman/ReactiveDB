@@ -23,7 +23,7 @@ var rows = await query.ToSignal().CollectArrayAsync().ConfigureAwait(false);
 var database = new Database();
 
 var numbers = new TableDefinition<int, int>("numbers", static id => id)
-    .WithColumn("id", static id => id)
+    .WithKeyColumn("id", static id => id)
     .WithRowFactory(static values => (int)values["id"]!);
 
 _ = await database.WriteAsync(
@@ -32,7 +32,9 @@ _ = await database.WriteAsync(
         _ = await transaction.Create(numbers).InsertFromAsync(table.ReadAsync(token), token).ConfigureAwait(false);
         _ = await transaction.ExecuteSqlAsync("INSERT INTO numbers VALUES (2)", token).ConfigureAwait(false);
         _ = await transaction.ExecuteSqlAsync("UPDATE numbers SET id = id + 1 WHERE id = 2", token).ConfigureAwait(false);
-        _ = await transaction.ExecuteSqlAsync("DELETE FROM numbers WHERE id = 3", token).ConfigureAwait(false);
+        const string merge = "INSERT INTO numbers VALUES (3) ON CONFLICT (id) DO UPDATE SET id = excluded.id + 1 WHERE numbers.id = 3";
+        _ = await transaction.ExecuteSqlAsync(merge, token).ConfigureAwait(false);
+        _ = await transaction.ExecuteSqlAsync("DELETE FROM numbers WHERE id = 4", token).ConfigureAwait(false);
     },
     CancellationToken.None).ConfigureAwait(false);
 

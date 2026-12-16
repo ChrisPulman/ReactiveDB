@@ -58,6 +58,38 @@ public sealed class SqlMutationJournalTests
         await Assert.That(rows[Ten]).IsEqualTo(Ten);
     });
 
+    /// <summary>Replays conflict updates and ignored inserts from the journal.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ConflictActionsSurviveJournalReplay() => WithPathAsync(static async path =>
+    {
+        var schema = new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
+        long version;
+        await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
+        {
+            _ = await database.WriteAsync(
+                static (transaction, token) =>
+                {
+                    _ = transaction.Create(Items);
+                    return ValueTask.CompletedTask;
+                },
+                CancellationToken.None);
+            _ = await database.ExecuteSqlAsync("INSERT INTO items (id) VALUES (1)", CancellationToken.None);
+            await Assert.That(await database.ExecuteSqlAsync("INSERT INTO items (id) VALUES (1) ON CONFLICT DO UPDATE SET id = excluded.id + 9", CancellationToken.None)).IsEqualTo(1L);
+            await Assert.That(await database.ExecuteSqlAsync("INSERT INTO items (id) VALUES (10), (2) ON CONFLICT DO NOTHING", CancellationToken.None)).IsEqualTo(1L);
+            version = database.Current.Version;
+        }
+
+        await using var restored = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
+        var rows = restored.Current.Open(Items).Current.Rows;
+        await Assert.That(restored.Current.Version).IsEqualTo(version);
+        await Assert.That(rows.Count).IsEqualTo(Two);
+        await Assert.That(rows.ContainsKey(1)).IsFalse();
+        await Assert.That(rows[Two]).IsEqualTo(Two);
+        await Assert.That(rows[Ten]).IsEqualTo(Ten);
+    });
+
     /// <summary>Rolls back staged SQL mutations and permits subsequent writes after reopening.</summary>
     /// <returns>The test task.</returns>
     [Test]

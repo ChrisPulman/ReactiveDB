@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
+
 namespace ReactiveDB;
 
 /// <summary>Defines a typed table identifier and the primary key used on creation.</summary>
@@ -27,11 +29,13 @@ public sealed class TableDefinition<TKey, TRow>
     /// <param name="original">Base table definition.</param>
     /// <param name="name">New column name.</param>
     /// <param name="read">Column accessor.</param>
-    private TableDefinition(TableDefinition<TKey, TRow> original, string name, Func<TRow, object?> read)
+    /// <param name="key">Whether the column belongs to the primary key.</param>
+    private TableDefinition(TableDefinition<TKey, TRow> original, string name, Func<TRow, object?> read, bool key)
     {
         Name = original.Name;
         KeySelector = original.KeySelector;
         RowFactory = original.RowFactory;
+        KeyColumns = key ? original.KeyColumns.Add(name) : original.KeyColumns;
         var columns = new OrderedDictionary<string, Func<TRow, object?>>(original.Columns, StringComparer.OrdinalIgnoreCase);
         columns.Add(name, read);
         Columns = columns;
@@ -45,6 +49,7 @@ public sealed class TableDefinition<TKey, TRow>
         Name = original.Name;
         KeySelector = original.KeySelector;
         Columns = original.Columns;
+        KeyColumns = original.KeyColumns;
         RowFactory = factory;
     }
 
@@ -56,6 +61,9 @@ public sealed class TableDefinition<TKey, TRow>
 
     /// <summary>Gets the reflection-free SQL column accessors.</summary>
     internal IReadOnlyDictionary<string, Func<TRow, object?>> Columns { get; }
+
+    /// <summary>Gets the column names representing the typed key in SQL.</summary>
+    internal ImmutableHashSet<string> KeyColumns { get; } = ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Gets the optional constructor for SQL writes.</summary>
     internal Func<IReadOnlyDictionary<string, object?>, TRow>? RowFactory { get; }
@@ -77,6 +85,17 @@ public sealed class TableDefinition<TKey, TRow>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(read);
-        return new(this, name, read);
+        return new(this, name, read, false);
+    }
+
+    /// <summary>Maps a SQL column that forms all or part of the primary key selected by the constructor.</summary>
+    /// <param name="name">Column name for explicit conflict targets.</param>
+    /// <param name="read">Reads the key component.</param>
+    /// <returns>An extended definition.</returns>
+    public TableDefinition<TKey, TRow> WithKeyColumn(string name, Func<TRow, object?> read)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(read);
+        return new(this, name, read, true);
     }
 }

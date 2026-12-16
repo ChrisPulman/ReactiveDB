@@ -66,7 +66,7 @@ Define column selectors once when creating a named table. These selectors keep q
 var db = new Database();
 var sales = new TableDefinition<int, (int Id, string Region, decimal Total)>(
     "sales", static row => row.Id)
-    .WithColumn("id", static row => row.Id)
+    .WithKeyColumn("id", static row => row.Id)
     .WithColumn("region", static row => row.Region)
     .WithColumn("amount", static row => row.Total)
     .WithRowFactory(static values =>
@@ -107,6 +107,17 @@ Console.WriteLine(db.Current.Open(sales).Current.Rows[4].Total); // 16.50
 ```
 
 Creating the signal leaves the database unchanged. Each subscription runs the statement again, so subscribing twice adds two to the amount. The earlier `snapshot` still shows the original three orders. For an atomic group of statements, call `tx.ExecuteSqlAsync` inside `db.WriteAsync` and await each call in order.
+
+To keep the larger amount when an order already exists, use `ON CONFLICT`. The following statement compares the proposed amount with the stored amount. Running it twice returns one affected row the first time and zero the second.
+
+```csharp
+var changed = await db.ExecuteSqlAsync(
+    "INSERT INTO sales VALUES (4, 'West', 18.50) " +
+    "ON CONFLICT (id) DO UPDATE SET amount = excluded.amount " +
+    "WHERE excluded.amount > sales.amount",
+    CancellationToken.None);
+Console.WriteLine(changed);
+```
 
 ## File-backed databases
 
@@ -184,6 +195,7 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `Database.WriteAsync(callback, token)` | Stage changes across named tables and commit once. |
 | `DatabaseTransaction.Create`, `Open`, `Drop` | Manage tables within a transaction. |
 | `Database.Current` | Capture a consistent database snapshot. |
+| `TableDefinition.WithKeyColumn` | Bind a column that represents part or all of the primary key for explicit SQL conflict targets. |
 | `TableDefinition.WithRowFactory` | Construct typed rows for SQL inserts and updates. |
 | `ISqlExecutor.ExecuteSqlAsync(sql, token)` | Write through a database, file or transaction and get a row count. |
 | `ExecuteSqlSignal(sql)` | Run a write on each subscription and observe the count or error. |

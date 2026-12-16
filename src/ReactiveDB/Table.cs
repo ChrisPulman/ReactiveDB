@@ -25,6 +25,9 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <summary>Optional constructor for SQL writes.</summary>
     private readonly Func<IReadOnlyDictionary<string, object?>, TRow>? _factory;
 
+    /// <summary>Explicit conflict target for SQL inserts.</summary>
+    private readonly ImmutableHashSet<string> _keyColumns = ImmutableHashSet<string>.Empty;
+
     /// <summary>Latest atomic state.</summary>
     private Snapshot _current;
 
@@ -44,6 +47,7 @@ public sealed class Table<TKey, TRow> : ITableState
     {
         _columns = definition.Columns;
         _factory = definition.RowFactory;
+        _keyColumns = definition.KeyColumns;
     }
 
     /// <summary>Initializes a new instance of the <see cref="Table{TKey, TRow}"/> class from a recovered index.</summary>
@@ -61,6 +65,7 @@ public sealed class Table<TKey, TRow> : ITableState
         _keySelector = source._keySelector;
         _columns = source._columns;
         _factory = source._factory;
+        _keyColumns = source._keyColumns;
         var state = source.Current;
         _current = new(state.Version, state.Rows);
     }
@@ -202,7 +207,7 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, CancellationToken token) =>
-        new SqlWriter<TKey, TRow>(this, _columns, _keySelector, _factory).ExecuteAsync(command, transaction, token);
+        new SqlWriter<TKey, TRow>(this, _columns, _keySelector, _factory, _keyColumns).ExecuteAsync(command, transaction, token);
 
     /// <inheritdoc/>
     SqlResult ITableState.Query(Match statement, CancellationToken cancellationToken)
@@ -213,6 +218,78 @@ public sealed class Table<TKey, TRow> : ITableState
         }
 
         return SqlExtensions.Bind(ReadAsync(cancellationToken), statement, _columns, cancellationToken);
+    }
+
+    /// <summary>Inserts new keys and conditionally replaces conflicts in one snapshot.</summary>
+    /// <param name="batch">Materialized proposed rows.</param>
+    /// <param name="filter">Checks both versions of a conflicting row.</param>
+    /// <param name="replace">Constructs the updated row.</param>
+    /// <param name="token">Cancellation before publication.</param>
+    /// <returns>Number of inserted and updated keys.</returns>
+    /// <exception cref="InvalidOperationException">A replacement collides with a different key.</exception>
+    internal long Merge(
+        List<TRow> batch,
+        Func<(TRow Stored, TRow Proposed), bool> filter,
+        Func<(TRow Stored, TRow Proposed), TRow> replace,
+        CancellationToken token)
+    {
+        while (true)
+        {
+            var before = Current;
+            var builder = before.Rows.ToBuilder();
+            var count = Stage(before, builder);
+            if (TryCommit(before, builder.ToImmutable(), token, out _))
+            {
+                return count;
+            }
+        }
+
+        long Stage(Snapshot before, ImmutableDictionary<TKey, TRow>.Builder builder)
+        {
+            var seen = new HashSet<TKey>(batch.Count, before.Rows.KeyComparer);
+            long affected = 0;
+            foreach (var proposed in batch)
+            {
+                token.ThrowIfCancellationRequested();
+                var key = _keySelector(proposed);
+                if (!seen.Add(key))
+                {
+                    continue;
+                }
+
+                var row = proposed;
+                if (before.Rows.TryGetValue(key, out var stored))
+                {
+                    if (!filter((stored, proposed)))
+                    {
+                        continue;
+                    }
+
+                    row = replace((stored, proposed));
+                    var updatedKey = _keySelector(row);
+                    _ = ChangedKeys?.TryAdd(key, 0);
+                    if (before.Rows.KeyComparer.Equals(key, updatedKey))
+                    {
+                        builder[key] = row;
+                        affected++;
+                        continue;
+                    }
+
+                    _ = builder.Remove(key);
+                    key = updatedKey;
+                }
+
+                if (!builder.TryAdd(key, row))
+                {
+                    throw new InvalidOperationException("Conflict update would create a duplicate primary key.");
+                }
+
+                _ = ChangedKeys?.TryAdd(key, 0);
+                affected++;
+            }
+
+            return affected;
+        }
     }
 
     /// <summary>Streams one immutable index.</summary>

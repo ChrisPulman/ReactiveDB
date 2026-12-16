@@ -56,12 +56,15 @@ The independent `IN` baseline varied from 71.29 µs to 115.4 µs across these ru
 
 ## SQL write benchmarks
 
-Run the [SQL write benchmarks](../benchmarks/ReactiveDB.Benchmarks/SqlWriteBenchmarks.cs) with `--filter "*SqlWriteBenchmarks*" --job short --inProcess`. Each operation creates a catalog and inserts 1,000 rows from a query. The third case also updates every row in the transaction.
+Run the [SQL write benchmarks](../benchmarks/ReactiveDB.Benchmarks/SqlWriteBenchmarks.cs) with `--filter "*SqlWriteBenchmarks*" --job short --inProcess`. Each operation creates a catalog and inserts 1,000 rows from a query. The third case also updates every row in the transaction. The fourth submits a second batch with 1,000 matching keys.
 
 | Operation | Mean on Windows x64, .NET 10 | Managed allocation |
 |---|---:|---:|
 | Insert with matching column names | 194.2 µs | 398.45 KB |
 | Insert with positional remapping | 251.6 µs | 608.02 KB |
 | Matching insert and arithmetic update | 391.9 µs | 789.03 KB |
+| Matching insert and conflict update | 539.6 µs | 1.14 MB |
+
+Preallocating the key set and updating unchanged keys directly reduced allocations from 1.22 MB to 1.14 MB for the two-batch conflict case. The original mean was 605.3 µs. The timing confidence intervals overlap.
 
 Matching column names let the factory read the projected row directly. Binding update selectors once per statement reduced allocations for the combined operation from 843.61 KB to 789.03 KB. Timings varied across short runs, especially for positional mapping. Rerun on the target host before drawing throughput conclusions.

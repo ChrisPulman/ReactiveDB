@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
 using System.Text.RegularExpressions;
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
@@ -14,11 +15,13 @@ namespace ReactiveDB;
 /// <param name="columns">Readable column definitions.</param>
 /// <param name="keySelector">Immutable row identity.</param>
 /// <param name="factory">Optional constructor for replacement rows.</param>
+/// <param name="keyColumns">Mapped SQL primary key columns.</param>
 internal sealed class SqlWriter<TKey, TRow>(
     Table<TKey, TRow> table,
     IReadOnlyDictionary<string, Func<TRow, object?>> columns,
     Func<TRow, TKey> keySelector,
-    Func<Row, TRow>? factory)
+    Func<Row, TRow>? factory,
+    ImmutableHashSet<string> keyColumns)
     where TKey : notnull
 {
     /// <summary>Resolves one statement against the transaction's current snapshot.</summary>
@@ -54,17 +57,18 @@ internal sealed class SqlWriter<TKey, TRow>(
     }
 
     /// <summary>Binds a SQL WHERE predicate against original rows.</summary>
+    /// <typeparam name="T">Row or conflict pair.</typeparam>
     /// <param name="text">Optional filter expression.</param>
     /// <param name="bindings">Qualified and unqualified columns.</param>
     /// <returns>Selector accepting only SQL true.</returns>
-    private static Func<TRow, bool> Filter(string text, Dictionary<string, Func<TRow, object?>> bindings)
+    private static Func<T, bool> Filter<T>(string text, Dictionary<string, Func<T, object?>> bindings)
     {
         if (text.Length == 0)
         {
             return static _ => true;
         }
 
-        var evaluate = new SqlPredicate<TRow>(text, bindings, SqlComparison.Values).Bind();
+        var evaluate = new SqlPredicate<T>(text, bindings, SqlComparison.Values).Bind();
         return row => evaluate(row) == true;
     }
 
@@ -135,7 +139,20 @@ internal sealed class SqlWriter<TKey, TRow>(
     private async ValueTask<long> InsertAsync(GroupCollection groups, SqlResult source, CancellationToken token)
     {
         var conflict = groups["conflict"].Value;
-        var batch = await BufferAsync(groups, source, conflict, token).ConfigureAwait(false);
+        var skip = groups["skip"].Success;
+        var update = groups["change"].Success;
+        if (skip || update)
+        {
+            ValidateTarget(groups["target"], conflict);
+        }
+
+        var ignore = skip || conflict.Equals("IGNORE", StringComparison.OrdinalIgnoreCase);
+        var batch = await BufferAsync(groups, source, ignore, token).ConfigureAwait(false);
+        if (update)
+        {
+            return Merge(groups, batch, token);
+        }
+
         _ = conflict.Equals("REPLACE", StringComparison.OrdinalIgnoreCase)
             ? await table.UpsertAsync(batch, token).ConfigureAwait(false)
             : await table.InsertAsync(batch, token).ConfigureAwait(false);
@@ -145,15 +162,15 @@ internal sealed class SqlWriter<TKey, TRow>(
     /// <summary>Finishes reading and disposing the source before any table mutation.</summary>
     /// <param name="groups">Parsed insert.</param>
     /// <param name="source">Bound query.</param>
-    /// <param name="conflict">Conflict mode.</param>
+    /// <param name="ignore">Skip existing and repeated keys.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Accepted rows in input order.</returns>
-    private async ValueTask<List<TRow>> BufferAsync(GroupCollection groups, SqlResult source, string conflict, CancellationToken token)
+    private async ValueTask<List<TRow>> BufferAsync(GroupCollection groups, SqlResult source, bool ignore, CancellationToken token)
     {
         var create = RequireFactory();
         var targets = Targets(groups, source.Names);
         var direct = targets.Length == columns.Count && source.Names.AsSpan().SequenceEqual(targets);
-        var seen = conflict.Equals("IGNORE", StringComparison.OrdinalIgnoreCase) ? new HashSet<TKey>() : null;
+        var seen = ignore ? new HashSet<TKey>() : null;
         var batch = new List<TRow>();
         await using var cursor = source.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -184,8 +201,72 @@ internal sealed class SqlWriter<TKey, TRow>(
     /// <exception cref="FormatException">Missing, unknown or duplicate assignment.</exception>
     private async ValueTask<long> UpdateAsync(string text, Dictionary<string, Func<TRow, object?>> bindings, Func<TRow, bool> filter, CancellationToken token)
     {
+        var replace = Replacement(text, bindings);
+        long count = 0;
+        _ = await table.UpdateAsync(filter, Replace, token).ConfigureAwait(false);
+        return count;
+
+        TRow Replace(TRow original)
+        {
+            count++;
+            return replace(original);
+        }
+    }
+
+    /// <summary>Rejects ambiguous modes and conflict targets other than the declared primary key.</summary>
+    /// <param name="target">Optional column list.</param>
+    /// <param name="conflict">Prefix conflict action.</param>
+    /// <exception cref="FormatException">Invalid conflict clause.</exception>
+    private void ValidateTarget(Group target, string conflict)
+    {
+        if (conflict.Length != 0)
+        {
+            throw new FormatException("Specify only one conflict action.");
+        }
+
+        if (!target.Success)
+        {
+            return;
+        }
+
+        var names = target.Value.Split(',', StringSplitOptions.TrimEntries);
+        if (names.Length != keyColumns.Count || !keyColumns.SetEquals(names))
+        {
+            throw new FormatException("The conflict target must match the primary key registered with WithKeyColumn.");
+        }
+    }
+
+    /// <summary>Binds the original and excluded namespaces once per statement.</summary>
+    /// <param name="groups">Conflict action.</param>
+    /// <param name="batch">Converted input rows.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Inserted and updated row count.</returns>
+    private long Merge(GroupCollection groups, List<TRow> batch, CancellationToken token)
+    {
+        var bindings = new Dictionary<string, Func<(TRow Stored, TRow Proposed), object?>>(StringComparer.OrdinalIgnoreCase);
+        var target = groups[nameof(table)].Value;
+        foreach (var (name, read) in columns)
+        {
+            bindings.Add(name, pair => read(pair.Stored));
+            bindings.Add($"{target}.{name}", bindings[name]);
+            bindings[$"excluded.{name}"] = pair => read(pair.Proposed);
+        }
+
+        var filter = Filter(groups["condition"].Value, bindings);
+        var replace = Replacement(groups["change"].Value, bindings);
+        return table.Merge(batch, filter, replace, token);
+    }
+
+    /// <summary>Builds a complete replacement from simultaneous assignments.</summary>
+    /// <typeparam name="T">Original row or conflict pair.</typeparam>
+    /// <param name="text">SET expressions.</param>
+    /// <param name="bindings">Input selectors.</param>
+    /// <returns>Row constructor with bound expressions.</returns>
+    /// <exception cref="FormatException">Invalid assignment.</exception>
+    private Func<T, TRow> Replacement<T>(string text, Dictionary<string, Func<T, object?>> bindings)
+    {
         var create = RequireFactory();
-        var assignments = new Dictionary<string, Func<TRow, object?>>(StringComparer.OrdinalIgnoreCase);
+        var assignments = new Dictionary<string, Func<T, object?>>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in SqlGrammar.Split(text))
         {
             var equals = item.IndexOf('=');
@@ -195,25 +276,21 @@ internal sealed class SqlWriter<TKey, TRow>(
             }
 
             var name = item[..equals].Trim();
-            if (!columns.ContainsKey(name) || !assignments.TryAdd(name, new SqlExpression<TRow>(item[(equals + 1)..], bindings).Bind()))
+            if (!columns.ContainsKey(name) || !assignments.TryAdd(name, new SqlExpression<T>(item[(equals + 1)..], bindings).Bind()))
             {
                 throw new FormatException($"Unknown or repeated UPDATE column '{name}'.");
             }
         }
 
-        var projection = new (string Name, Func<TRow, object?> Read)[columns.Count];
+        var projection = new (string Name, Func<T, object?> Read)[columns.Count];
         var position = 0;
-        foreach (var (name, read) in columns)
+        foreach (var name in columns.Keys)
         {
-            projection[position] = (name, assignments.GetValueOrDefault(name, read));
+            projection[position] = (name, assignments.GetValueOrDefault(name, bindings[name]));
             position++;
         }
 
-        long count = 0;
-        _ = await table.UpdateAsync(filter, Replace, token).ConfigureAwait(false);
-        return count;
-
-        TRow Replace(TRow original)
+        return original =>
         {
             var values = new Dictionary<string, object?>(columns.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var (name, read) in projection)
@@ -221,9 +298,8 @@ internal sealed class SqlWriter<TKey, TRow>(
                 values.Add(name, read(original));
             }
 
-            count++;
             return create(values);
-        }
+        };
     }
 
     /// <summary>Checks construction support before reading any data.</summary>

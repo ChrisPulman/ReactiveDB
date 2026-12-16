@@ -25,6 +25,24 @@ DROP TABLE sales;
 - Assignments in one update read the original row. Updates and deletes return the number of matching rows. Omitting `WHERE` affects every row. Truncation removes all rows and retains the table. Dropping removes the table and returns zero.
 - `ExecuteSqlSignal` is cold. Complete any subscription on a transaction before leaving its callback. A successful transaction-local signal reports staged changes.
 
+### Insert conflicts
+
+Use `ON CONFLICT DO NOTHING` to keep existing rows or `DO UPDATE SET` to change specific columns. Both forms work with query input and literal rows.
+
+```sql
+INSERT INTO sales VALUES (4, 'West', 15.50) ON CONFLICT DO NOTHING;
+
+INSERT INTO sales VALUES (4, 'West', 18.50), (6, 'North', 3.50)
+ON CONFLICT (id) DO UPDATE SET amount = excluded.amount
+WHERE excluded.amount > sales.amount;
+```
+
+In the second statement the new order 6 is inserted even if order 4 fails the condition. A conflicting row contributes to the affected count only when its condition evaluates to true. Unqualified columns and `sales.amount` read the stored row. `excluded.amount` reads the incoming row. All assignments see the original values.
+
+The table's typed key selector determines conflicts. For an explicit target, use `WithKeyColumn` in place of `WithColumn` for each component of that same key. The target must name the complete set in any order. Omitting the target works with existing definitions. Independent unique indexes are unsupported.
+
+For repeated input keys, only the first proposal for a key is considered. A change to an occupied key aborts the statement. Choose either a prefix such as `OR IGNORE` or an `ON CONFLICT` clause per statement.
+
 ## Type conversions
 
 Use `CAST(value AS type)` or `value::type` for strict conversion. Invalid values and out-of-range integers raise `FormatException` during evaluation. `TRY_CAST(value AS type)` returns null for conversion failures. All forms preserve null. An unknown type or invalid precision fails during query binding, even in `TRY_CAST`.

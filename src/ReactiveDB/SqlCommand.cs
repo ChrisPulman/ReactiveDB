@@ -16,7 +16,9 @@ internal sealed class SqlCommand(string sql)
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
         @"\A\s*(?:INSERT(?:\s+OR\s+(?<conflict>REPLACE|IGNORE))?\s+INTO\s+(?<table>\w+)"
-        + @"(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\)|\s+BY\s+(?<mode>NAME|POSITION))?\s+(?<input>" + Expression + "+)"
+        + @"(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\)|\s+BY\s+(?<mode>NAME|POSITION))?\s+(?<input>" + Expression + "+?)"
+        + @"(?:\s+ON\s+CONFLICT(?:\s*\((?<target>\s*\w+(?:\s*,\s*\w+)*\s*)\))?\s+DO\s+"
+        + @"(?:(?<skip>NOTHING)|UPDATE\s+SET\s+(?<change>" + Expression + @"+?)(?:\s+WHERE\s+(?<condition>" + Expression + "+))?))?"
         + @"|(?:UPDATE\s+(?<table>\w+)\s+SET\s+(?<set>" + Expression + @"+?)|DELETE\s+FROM\s+(?<table>\w+))"
         + @"(?:\s+WHERE\s+(?<filter>" + Expression + "+))?"
         + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE\s+(?<table>\w+))\s*;?\s*\z",

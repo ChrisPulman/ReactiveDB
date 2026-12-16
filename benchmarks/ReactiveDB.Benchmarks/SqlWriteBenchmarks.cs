@@ -15,7 +15,7 @@ public class SqlWriteBenchmarks
     /// <summary>Schema used for each independent transaction.</summary>
     private static readonly TableDefinition<long, (long Id, long Amount)> Sales =
         new TableDefinition<long, (long Id, long Amount)>("sales", static row => row.Id)
-            .WithColumn("id", static row => row.Id)
+            .WithKeyColumn("id", static row => row.Id)
             .WithColumn("amount", static row => row.Amount)
             .WithRowFactory(static row => ((long)row["id"]!, (long)row["amount"]!));
 
@@ -36,6 +36,21 @@ public class SqlWriteBenchmarks
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> InsertAndUpdate() => RunAsync(false, true);
+
+    /// <summary>Combines two batches of 1,000 matching primary keys.</summary>
+    /// <returns>Published version.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> ConflictUpdate() =>
+        new Database().WriteAsync(
+            static async (tx, token) =>
+            {
+                _ = tx.Create(Sales);
+                const string insert = "INSERT INTO sales SELECT i AS id, i + 1 AS amount FROM range(1000) t(i)";
+                _ = await tx.ExecuteSqlAsync(insert, token).ConfigureAwait(false);
+                _ = await tx.ExecuteSqlAsync($"{insert} ON CONFLICT (id) DO UPDATE SET amount = amount + excluded.amount", token).ConfigureAwait(false);
+            },
+            CancellationToken.None);
 
     /// <summary>Creates a fresh catalog and runs the requested operations.</summary>
     /// <param name="positional">Map differently named columns.</param>
