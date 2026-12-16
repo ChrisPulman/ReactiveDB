@@ -395,7 +395,8 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             {
                 var input = recursion.Read(i);
                 var mode = group[i].Header["mode"];
-                tables[group[i].Name] = mode.Value.Equals("MATERIALIZED", StringComparison.OrdinalIgnoreCase) ? Materialize(input) : input;
+                var stream = mode.Success ? mode.ValueSpan.StartsWith("NOT", StringComparison.OrdinalIgnoreCase) : !group[i].Header["keys"].Success;
+                tables[group[i].Name] = stream ? input : Materialize(input);
             }
         }
     }
@@ -408,17 +409,12 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <exception cref="FormatException">Invalid recursive shape.</exception>
     private SqlMutualRecursion Mutual(List<SqlCte> group, Dictionary<string, SqlResult> tables, int depth)
     {
-        var seeds = new SqlResult[group.Count];
+        var history = group.Exists(static item => item.Body.Contains("recurring.", StringComparison.OrdinalIgnoreCase));
+        var plans = new SqlMutualRecursion.Plan[group.Count];
         var steps = new string[group.Count];
-        var all = new bool[group.Count];
         for (var i = 0; i < group.Count; i++)
         {
             var item = group[i];
-            if (item.Header["keys"].Success)
-            {
-                throw new FormatException("USING KEY requires a single recursive relation.");
-            }
-
             var (anchor, step, retain) = SqlCte.Split(item.Body);
             if (!group.Exists(member => SqlNesting.Reads(step, member.Name)))
             {
@@ -426,19 +422,26 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             }
 
             var labels = item.Header[Labels].Value;
-            seeds[i] = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
+            var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
             steps[i] = step;
-            all[i] = retain;
+            var keys = item.Header["keys"];
+            plans[i] = new(seed, retain, history, keys.Success ? new SqlRecursiveKey(seed.Names, keys.Value) : null);
         }
 
-        return new(seeds, all, BindSteps, cancellationToken);
+        return new(plans, BindSteps, cancellationToken);
 
-        SqlResult[] BindSteps(SqlResult[] inputs)
+        SqlResult[] BindSteps(SqlMutualRecursion.Member[] inputs)
         {
             var scope = new Dictionary<string, SqlResult>(tables, StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < inputs.Length; i++)
             {
-                scope[group[i].Name] = inputs[i];
+                var name = group[i].Name;
+                var names = plans[i].Seed.Names;
+                scope[name] = new(names, new SqlRecursiveRows(inputs[i].Working));
+                if (history && inputs[i].Index is { } index)
+                {
+                    scope[$"recurring.{name}"] = new(names, new SqlRecursiveRows(index.Rows));
+                }
             }
 
             return Array.ConvertAll(steps, step => Build(step, new(scope, StringComparer.OrdinalIgnoreCase), depth));

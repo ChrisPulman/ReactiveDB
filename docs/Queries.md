@@ -779,7 +779,7 @@ The result is 1, 2, 3 and 4. The edge from 3 back to 1 cannot restart the cycle 
 
 The two operands must have the same width. Columns match by position. Put the recursive reference in the final operand and place ordering and paging in the outer query.
 
-For [mutually recursive definitions](MutualRecursion.md), each step reads the previous generation of every relation it references. The cycle stops when all members produce no new rows. A `WITH RECURSIVE` definition can also depend on a helper declared later in the same clause.
+For [mutually recursive definitions](MutualRecursion.md), each step reads the previous generation of every relation it references. A step can read the accumulated rows of a keyed member with `recurring.name`. All members finish reading before any keyed changes become visible. The cycle stops when all members produce no new working rows. A `WITH RECURSIVE` definition can also depend on a helper declared later in the same clause.
 
 ### Keyed recursion
 
