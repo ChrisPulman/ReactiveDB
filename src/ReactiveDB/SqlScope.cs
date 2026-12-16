@@ -15,6 +15,9 @@ namespace ReactiveDB;
 /// <param name="cancellationToken">Query cancellation.</param>
 internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSequenceBindings? sequences, CancellationToken cancellationToken) : IAsyncEnumerable<Row>
 {
+    /// <summary>Optional column aliases in a local heading.</summary>
+    private const string Labels = "names";
+
     /// <summary>Bound physical leaves, populated before exposing the executable stream.</summary>
     private readonly Dictionary<string, SqlResult> _inputs = [];
 
@@ -335,6 +338,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     {
         var modifier = SqlNesting.Recursive.Match(text);
         text = text[modifier.Length..];
+        List<SqlCte>? deferred = null;
         var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (true)
         {
@@ -347,15 +351,97 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
 
             var close = SqlNesting.Close(text, header.Length);
             var definition = text[header.Length..close];
-            tables[name] = Definition(header.Groups, definition, modifier.Success, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1);
-
             text = text[(close + 1)..].TrimStart();
+            if (modifier.Success && (deferred is not null || text.StartsWith(',')))
+            {
+                (deferred ??= []).Add(new(header.Groups, definition));
+            }
+            else
+            {
+                tables[name] = Definition(header.Groups, definition, modifier.Success, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1);
+            }
+
             if (!text.StartsWith(','))
             {
+                if (deferred is not null)
+                {
+                    BindGroups(deferred, tables, depth + 1);
+                }
+
                 return text;
             }
 
             text = text[1..];
+        }
+    }
+
+    /// <summary>Binds recursive groups after all their external dependencies.</summary>
+    /// <param name="definitions">Local declarations.</param>
+    /// <param name="tables">Visible bindings.</param>
+    /// <param name="depth">Definition depth.</param>
+    private void BindGroups(List<SqlCte> definitions, Dictionary<string, SqlResult> tables, int depth)
+    {
+        foreach (var group in SqlCte.Groups(definitions))
+        {
+            if (group.Count == 1)
+            {
+                var item = group[0];
+                tables[item.Name] = Definition(item.Header, item.Body, true, new(tables, StringComparer.OrdinalIgnoreCase), depth);
+                continue;
+            }
+
+            var recursion = Mutual(group, new(tables, StringComparer.OrdinalIgnoreCase), depth);
+            for (var i = 0; i < group.Count; i++)
+            {
+                var input = recursion.Read(i);
+                var mode = group[i].Header["mode"];
+                tables[group[i].Name] = mode.Value.Equals("MATERIALIZED", StringComparison.OrdinalIgnoreCase) ? Materialize(input) : input;
+            }
+        }
+    }
+
+    /// <summary>Creates seeds outside the group and binds simultaneous recursive steps.</summary>
+    /// <param name="group">Members of the cycle.</param>
+    /// <param name="tables">External inputs.</param>
+    /// <param name="depth">Definition depth.</param>
+    /// <returns>Validated recursive component.</returns>
+    /// <exception cref="FormatException">Invalid recursive shape.</exception>
+    private SqlMutualRecursion Mutual(List<SqlCte> group, Dictionary<string, SqlResult> tables, int depth)
+    {
+        var seeds = new SqlResult[group.Count];
+        var steps = new string[group.Count];
+        var all = new bool[group.Count];
+        for (var i = 0; i < group.Count; i++)
+        {
+            var item = group[i];
+            if (item.Header["keys"].Success)
+            {
+                throw new FormatException("USING KEY requires a single recursive relation.");
+            }
+
+            var (anchor, step, retain) = SqlCte.Split(item.Body);
+            if (!group.Exists(member => SqlNesting.Reads(step, member.Name)))
+            {
+                throw new FormatException("A mutual step must read a member of the recursive group.");
+            }
+
+            var labels = item.Header[Labels].Value;
+            seeds[i] = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
+            steps[i] = step;
+            all[i] = retain;
+        }
+
+        return new(seeds, all, BindSteps, cancellationToken);
+
+        SqlResult[] BindSteps(SqlResult[] inputs)
+        {
+            var scope = new Dictionary<string, SqlResult>(tables, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < inputs.Length; i++)
+            {
+                scope[group[i].Name] = inputs[i];
+            }
+
+            return Array.ConvertAll(steps, step => Build(step, new(scope, StringComparer.OrdinalIgnoreCase), depth));
         }
     }
 
@@ -377,7 +463,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             throw new FormatException("USING KEY requires a recursive definition.");
         }
 
-        var input = recursive ? Recursive(text, header, tables, depth) : Rename(Build(text, tables, depth), header["names"].Value);
+        var input = recursive ? Recursive(text, header, tables, depth) : Rename(Build(text, tables, depth), header[Labels].Value);
         var mode = header["mode"];
         var stream = mode.Success ? mode.ValueSpan.StartsWith("NOT", StringComparison.OrdinalIgnoreCase) : recursive && !keyed;
         return stream ? input : Materialize(input);
@@ -392,24 +478,15 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <exception cref="FormatException">Invalid recursive operator or modifiers.</exception>
     private SqlResult Recursive(string text, GroupCollection header, Dictionary<string, SqlResult> tables, int depth)
     {
-        var (start, length, tail) = SqlCompound.Locate(text);
-        if (start < 0 || tail != text.Length || !text.AsSpan(start, length).StartsWith("UNION", StringComparison.OrdinalIgnoreCase)
-            || text.AsSpan(start, length).EndsWith("NAME", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new FormatException("A recursive definition requires a seed and a step separated by UNION or UNION ALL.");
-        }
-
+        var (anchor, step, all) = SqlCte.Split(text);
         var name = header["name"].Value;
-        var step = text[(start + length)..];
         if (!SqlNesting.Reads(step, name))
         {
             throw new FormatException("The final UNION operand must reference the recursive table.");
         }
 
-        var anchor = text[..start];
-        var labels = header["names"].Value;
+        var labels = header[Labels].Value;
         var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
-        var all = length > "UNION".Length;
         var keys = header["keys"];
         return keys.Success
             ? SqlKeyedRecursion.Bind(seed, keys.Value, all, step.Contains("recurring.", StringComparison.OrdinalIgnoreCase), BindStep, cancellationToken)

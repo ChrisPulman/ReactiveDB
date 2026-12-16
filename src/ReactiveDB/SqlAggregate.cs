@@ -74,7 +74,7 @@ internal sealed class SqlAggregate<T>
         var keys = ResolveKeys(group, names, out _sets);
         var bindings = BindKeys(keys, columns);
         queries?.Map(bindings);
-        Dictionary<(string Arguments, string? Filter), int>? pairs = null;
+        Dictionary<(string Arguments, string? Filter, bool Weighted), int>? pairs = null;
         var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
         _outputs = new (string, Func<object?[], object?>)[names.Length];
         var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -232,24 +232,31 @@ internal sealed class SqlAggregate<T>
     private static object? Finish(in Projection item, State state) => item.Operation switch
     {
         CountOperation => state.Count,
-        _ when SqlPairedStats.Supports(item.Operation) => SqlPairedStats.Read((SqlPairedStats?)state.Selected, item.Operation),
+        _ when SqlPairedStats.Supports(item.Operation) => SqlPairedStats.Read(state.Selected, item.Operation),
         _ when SqlArgExtrema.Supports(item.Operation) => ((SqlArgExtremaState<T>?)state.Selected)?.Result(),
         _ when state.Count == 0 => null,
         TextOperation when item.Separator is null => null,
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
         ModeOperation => ((SqlMode)state.Selected!).Value,
+        _ when item.Terms is not null && OrderedNumber(item.Operation) => ((SqlOrderedValues<T>)state.Selected!).Number(item.Operation),
         ProductOperation => ((SqlProduct)state.Selected!).Value,
         MedianOperation => ((SqlMedian)state.Selected!).Result(),
         _ when item.Quantile is { } quantile => quantile.Result((SqlQuantile.Sample)state.Selected!),
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
         TextOperation => state.Selected!.ToString(),
         _ when state.Selected is SqlBitAggregate bits => bits.Result,
+        _ when state.Selected is SqlPreciseTotal precise => precise.Result(item.Operation, state.Count),
         _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
         "SUM" => state.Sum.Value,
         "AVG" => state.Sum.Average(state.Count),
         ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
         _ => state.Selected,
     };
+
+    /// <summary>Identifies numerical reductions that depend on evaluation order.</summary>
+    /// <param name="operation">Normalized name.</param>
+    /// <returns>Whether to preserve an explicit local ordering.</returns>
+    private static bool OrderedNumber(string operation) => operation == ProductOperation || SqlPreciseTotal.Supports(operation);
 
     /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
     /// <param name="expression">Unaliased projection.</param>
@@ -450,9 +457,9 @@ internal sealed class SqlAggregate<T>
         in Projection item,
         string expression,
         string? filter,
-        Dictionary<(string Arguments, string? Filter), int> pairs)
+        Dictionary<(string Arguments, string? Filter, bool Weighted), int> pairs)
     {
-        var key = (expression[expression.IndexOf('(')..], filter);
+        var key = (expression[expression.IndexOf('(')..], filter, SqlPairedStats.IsWeighted(item.Operation));
         if (!pairs.TryGetValue(key, out var slot))
         {
             slot = _keys.Count + _items.Count;
@@ -461,7 +468,7 @@ internal sealed class SqlAggregate<T>
         }
 
         var operation = item.Operation;
-        return values => SqlPairedStats.Read((SqlPairedStats?)values[slot], operation);
+        return values => SqlPairedStats.Read(values[slot], operation);
     }
 
     /// <summary>Evaluates the select list over the finished key and reduction slots.</summary>
@@ -783,12 +790,9 @@ internal sealed class SqlAggregate<T>
                 throw new FormatException("Expected two expressions for a paired statistic.");
             }
 
-            if (order is not null)
-            {
-                _ = SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
-            }
-
-            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Second: new SqlExpression<T>(parts[1], columns).Bind());
+            var ordered = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
+            var terms = SqlPairedStats.IsWeighted(operation) ? ordered : null;
+            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Terms: terms, Second: new SqlExpression<T>(parts[1], columns).Bind());
         }
 
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
@@ -875,6 +879,12 @@ internal sealed class SqlAggregate<T>
             }
 
             var terms = SqlOrderedValues<T>.Bind(order, columns, argument, item.Distinct);
+            if (OrderedNumber(item.Operation))
+            {
+                RequiresScan = true;
+                return item with { Terms = terms };
+            }
+
             if (item.Operation is FirstOperation or LastOperation or "ANY_VALUE" or ModeOperation or ListOperation or TextOperation)
             {
                 RequiresScan |= terms is not [{ Read: null }];
@@ -919,7 +929,7 @@ internal sealed class SqlAggregate<T>
                 _ => operation,
             };
 
-            RequiresScan |= NeedsRows(operation);
+            RequiresScan |= SqlPreciseTotal.Supports(operation) || NeedsRows(operation);
 
             return new(operation, Argument(argument, columns), distinct, filter);
         }
@@ -1029,7 +1039,7 @@ internal sealed class SqlAggregate<T>
             if (item.Terms is not null)
             {
                 var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, operation == ModeOperation));
-                ordered.Add(row, value, operation is ListOperation or TextOperation or ModeOperation, operation == LastOperation);
+                ordered.Add(row, value, operation is not (FirstOperation or LastOperation or "ANY_VALUE"), operation == LastOperation);
             }
             else if (item.IsDispersion)
             {
@@ -1074,6 +1084,20 @@ internal sealed class SqlAggregate<T>
 
             if (y is null || x is null)
             {
+                return;
+            }
+
+            if (SqlPairedStats.IsWeighted(item.Operation))
+            {
+                if (item.Terms is { } terms)
+                {
+                    ((SqlWeightedOrdered<T>)(Selected ??= new SqlWeightedOrdered<T>(terms, item.Distinct))).Add(row, y, x);
+                }
+                else
+                {
+                    ((SqlWeightedAverage)(Selected ??= new SqlWeightedAverage())).Add(y, x, item.Distinct);
+                }
+
                 return;
             }
 
@@ -1123,11 +1147,27 @@ internal sealed class SqlAggregate<T>
             }
         }
 
+        /// <summary>Accumulates numeric or order statistics.</summary>
+        /// <param name="item">Projection.</param>
+        /// <param name="value">Input.</param>
+        /// <param name="compare">Comparator.</param>
+        private void AddStatistic(in Projection item, object? value, Comparison<object?> compare)
+        {
+            if (SqlPreciseTotal.Supports(item.Operation))
+            {
+                ((SqlPreciseTotal)(Selected ??= new SqlPreciseTotal())).Add(value!, item.Operation);
+            }
+            else
+            {
+                AddOrderStatistic(item, value, compare);
+            }
+        }
+
         /// <summary>Updates order statistics or a selected endpoint.</summary>
         /// <param name="item">Bound projection.</param>
         /// <param name="value">Accepted input.</param>
         /// <param name="compare">SQL comparator.</param>
-        private void AddStatistic(in Projection item, object? value, Comparison<object?> compare)
+        private void AddOrderStatistic(in Projection item, object? value, Comparison<object?> compare)
         {
             var operation = item.Operation;
             if (item.Quantile is not null)
