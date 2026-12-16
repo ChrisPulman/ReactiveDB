@@ -24,7 +24,8 @@ internal static class SqlText
         };
         if (operation is null)
         {
-            return SqlRegex.Bind(name, args) ?? SqlBlob.Bind(name, args) ?? SqlTextSplit.Bind(name, args) ?? SqlTextSlice.Bind(name, args);
+            return SqlEditDistance.Bind(name, args) ?? SqlRegex.Bind(name, args) ?? SqlBlob.Bind(name, args)
+                ?? SqlTextSplit.Bind(name, args) ?? SqlTextSlice.Bind(name, args);
         }
 
         if (args.Count != 2)
