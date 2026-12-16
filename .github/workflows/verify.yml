@@ -45,6 +45,12 @@ jobs:
             **/nuget.config
       - name: Build
         run: dotnet build ReactiveDB.slnx -c Release -warnaserror
+      - name: Compile release version resolver
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: dotnet build scripts/ReleaseVersion.cs
+      - name: Compile release signature verifier
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: dotnet build scripts/VerifySignatures.cs
       - name: Run TUnit and check library coverage
         run: dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f ${{ matrix.framework }} -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml
       - name: Check coverage verifier rejection cases

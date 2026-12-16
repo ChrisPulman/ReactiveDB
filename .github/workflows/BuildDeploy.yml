@@ -51,7 +51,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: scripts
           path: release-tools
       - uses: actions/setup-dotnet@v6.1.0
         with:
@@ -118,7 +117,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: scripts
           path: release-tools
       - name: Verify package, embedded libraries and symbol layout
         env:
