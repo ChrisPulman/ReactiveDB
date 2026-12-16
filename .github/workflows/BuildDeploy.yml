@@ -1,0 +1,236 @@
+name: BuildDeploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      verifyOnly:
+        description: Sign and verify without publishing to NuGet or creating a GitHub release
+        type: boolean
+        default: true
+      bump:
+        description: Release level
+        type: choice
+        required: true
+        default: patch
+        options: [patch, minor, major]
+      channel:
+        description: Release channel (none for stable)
+        type: choice
+        required: true
+        default: none
+        options: [none, alpha, beta, rc]
+      sourceRef:
+        description: Optional branch, tag or commit to build (defaults to the selected commit)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reactivedb-release
+  cancel-in-progress: false
+
+env:
+  # Public SHA-256 pin shared with AppLocalisation. Rotate with the Certum certificate.
+  CERTUM_CERT_FINGERPRINT: B306DD8211C841AE0E98FFF3AFEDDDD4B0930FAF6259CF1BD513F04496694590
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      sha: ${{ steps.next.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sourceRef || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve source commit and next release version
+        id: next
+        shell: pwsh
+        env:
+          BUMP: ${{ inputs.bump }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE) { throw 'Cannot resolve the release commit.' }
+          $tags = @(git tag --list 'v*')
+          if ($LASTEXITCODE) { throw 'Cannot enumerate release tags.' }
+          $base = [version]'0.0.0'
+          foreach ($tag in $tags) {
+            if ($tag -cmatch '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt $base) {
+              $base = [version]$Matches[1]
+            }
+          }
+          $version = switch ($env:BUMP) {
+            'major' { "$($base.Major + 1).0.0" }
+            'minor' { "$($base.Major).$($base.Minor + 1).0" }
+            'patch' { "$($base.Major).$($base.Minor).$($base.Build + 1)" }
+            default { throw 'Invalid release level.' }
+          }
+          if ($env:CHANNEL -ne 'none') {
+            if ($env:CHANNEL -notin 'alpha','beta','rc') { throw 'Invalid release channel.' }
+            $prefix = "$version-$env:CHANNEL."
+            $number = 0
+            foreach ($tag in $tags) {
+              if ($tag -cmatch ("^v" + [regex]::Escape($prefix) + '(\d+)$')) {
+                $number = [Math]::Max($number, [int]$Matches[1])
+              }
+            }
+            $version = "$prefix$($number + 1)"
+          }
+          if ("v$version" -in $tags) { throw "Tag v$version already exists." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          "ReactiveDB $version from $sha" >> $env:GITHUB_STEP_SUMMARY
+
+  build:
+    needs: version
+    uses: ./.github/workflows/verify.yml
+    with:
+      sourceSha: ${{ needs.version.outputs.sha }}
+      releaseVersion: ${{ needs.version.outputs.version }}
+
+  sign:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-nuget
+          path: packages
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Install SafeSign
+        run: dotnet tool install --tool-path ./tools SafeSign --version 1.1.0
+      - name: Sign both assemblies and the NuGet package in one Certum session
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          CERTUM_USER_ID: ${{ secrets.CERTUM_USER_ID }}
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+        run: |
+          if (!$env:CERTUM_USER_ID -or !$env:CERTUM_OTP_URI) { throw 'Missing Certum signing credentials.' }
+          # SafeSign signs the embedded PE files before signing the container.
+          ./tools/safesign sign "./packages/ReactiveDB.$env:VERSION.nupkg" --provider certum --hash SHA256 --timestamp-url http://time.certum.pl
+          if ($LASTEXITCODE) { throw 'SafeSign failed.' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-nuget
+          path: |
+            packages/ReactiveDB.${{ needs.version.outputs.version }}.nupkg
+            packages/ReactiveDB.${{ needs.version.outputs.version }}.snupkg
+          if-no-files-found: error
+
+  verify-signatures:
+    needs: [version, sign]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-nuget
+          path: packages
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Verify package, embedded libraries and symbol layout
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $base = Join-Path $env:GITHUB_WORKSPACE "packages/ReactiveDB.$env:VERSION"
+          $pin = $env:CERTUM_CERT_FINGERPRINT
+          $report = dotnet nuget verify "$base.nupkg" --all --certificate-fingerprint $pin --force-english-output 2>&1
+          $code = $LASTEXITCODE
+          $report | Out-Host
+          if ($code -or ($report -match 'NU3027')) { throw 'Invalid or untimestamped NuGet signature.' }
+
+          $package = [IO.Compression.ZipFile]::OpenRead("$base.nupkg")
+          $symbols = [IO.Compression.ZipFile]::OpenRead("$base.snupkg")
+          try {
+            $manifest = $package.GetEntry('ReactiveDB.nuspec')
+            $reader = [IO.StreamReader]::new($manifest.Open())
+            try { [xml]$nuspec = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $metadata = $nuspec.package.metadata
+            if ($metadata.id -cne 'ReactiveDB' -or $metadata.version -cne $env:VERSION) {
+              throw 'Unexpected package identity or version.'
+            }
+            $binaries = @($package.Entries | Where-Object FullName -Match '\.(dll|exe)$')
+            if ($binaries.Count -ne 2) { throw 'Unexpected package binaries.' }
+            foreach ($tfm in 'net10.0','net11.0') {
+              $entry = $package.GetEntry("lib/$tfm/ReactiveDB.dll")
+              $pdb = $symbols.GetEntry("lib/$tfm/ReactiveDB.pdb")
+              if (!$entry -or !$pdb -or !$pdb.Length) { throw "Missing library or symbols for $tfm." }
+              $path = Join-Path $env:RUNNER_TEMP "ReactiveDB.$tfm.dll"
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $path, $true)
+              $signature = Get-AuthenticodeSignature -LiteralPath $path
+              if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+                  $signature.SignerCertificate.GetCertHashString('SHA256') -ne $pin) {
+                throw "Invalid, untimestamped or unexpected Authenticode signature for $tfm."
+              }
+            }
+          } finally {
+            $symbols.Dispose()
+            $package.Dispose()
+          }
+
+  publish-nuget:
+    if: ${{ !inputs.verifyOnly }}
+    needs: [version, verify-signatures]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-nuget
+          path: packages
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: NuGet trusted publishing
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Publish package and symbols
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          feed=https://api.nuget.org/v3/index.json
+          dotnet nuget push "packages/ReactiveDB.$VERSION.nupkg" --source "$feed" --api-key "$NUGET_API_KEY" --no-symbols
+          dotnet nuget push "packages/ReactiveDB.$VERSION.snupkg" --source "$feed" --api-key "$NUGET_API_KEY"
+
+  create-release:
+    needs: [version, publish-nuget]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-nuget
+          path: packages
+      - name: Tag the tested commit and attach the verified artifacts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
+            --title "ReactiveDB $VERSION" --generate-notes "${flags[@]}" \
+            "packages/ReactiveDB.$VERSION.nupkg" "packages/ReactiveDB.$VERSION.snupkg"

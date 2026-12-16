@@ -1,5 +1,15 @@
 name: Verify ReactiveDB
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_call:
+    inputs:
+      sourceSha:
+        type: string
+        required: true
+      releaseVersion:
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -14,9 +24,13 @@ jobs:
       run:
         shell: pwsh
     env:
+      MinVerVersionOverride: ${{ inputs.releaseVersion }}
       TFM: ${{ matrix.framework }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sourceSha }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: |
@@ -37,6 +51,23 @@ jobs:
           [xml]$report = Get-Content "tests/ReactiveDB.Tests/bin/Release/$env:TFM/TestResults/coverage.xml" -Raw
           $library = $report.coverage.packages.package | Where-Object name -eq ReactiveDB
           if ($library.'line-rate' -ne '1' -or $library.'branch-rate' -ne '1') { throw 'Expected full ReactiveDB line and branch coverage' }
+      # The solution build compiles both targets. Pack its outputs once without rebuilding.
+      - name: Pack release library and portable symbols
+        if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: |
+          dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -o packages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($ext in 'nupkg','snupkg') {
+            if (!(Test-Path -LiteralPath "packages/ReactiveDB.$env:MinVerVersionOverride.$ext")) { throw "Missing $ext for release version." }
+          }
+      - uses: actions/upload-artifact@v7
+        if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        with:
+          name: unsigned-nuget
+          path: |
+            packages/ReactiveDB.${{ inputs.releaseVersion }}.nupkg
+            packages/ReactiveDB.${{ inputs.releaseVersion }}.snupkg
+          if-no-files-found: error
       - name: Publish and run native smoke test
         run: |
           dotnet publish samples/Smoke -c Release -f $env:TFM --use-current-runtime -o native
