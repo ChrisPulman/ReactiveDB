@@ -286,3 +286,15 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Computed equality `a.i + 0 = b.j` | 539.1 µs | 452.08 KiB |
 
 Before reusing left-only operands across candidates, the scalar case averaged 3,111.9 µs and 1,874.09 KiB. The membership case averaged 3,745.0 µs and 5,970.37 KiB. The two-sided query still evaluates its subquery for each pair. The computed equality exercises the general predicate path. It does not measure a direct hash join. Measurements used three iterations on Windows x64 with .NET 10.0.14.
+
+## Grouping sets
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*GroupingSetBenchmarks*" --job short --inProcess`. Each method computes sums over 4,096 generated rows grouped by two calculated keys, the first key alone and no keys. The 248 detail groups, eight subtotals and one grand total give 257 rows.
+
+| Strategy | Mean per query | Allocated |
+| --- | ---: | ---: |
+| Three branches with UNION ALL | 1,587.1 µs | 2,626.20 KiB |
+| ROLLUP | 883.2 µs | 957.46 KiB |
+| Explicit GROUPING SETS | 877.2 µs | 964.27 KiB |
+
+The last two queries read each input once and keep one accumulator per group per set. Both used about 36–37% of the allocations of the three-branch query. The short run used three iterations on Windows x64 with .NET 10.0.14. Costs depend on the number of groups and requested aggregates.

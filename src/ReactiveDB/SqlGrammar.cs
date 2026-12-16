@@ -98,7 +98,7 @@ internal static class SqlGrammar
         + @"(?:\s*\((?<rightArgs>[-+,\s\d]*)\))?(?:\s+(?:AS\s+)?(?<rightAlias>\w+)(?:\s*\(\s*(?<rightColumn>\w+)\s*\))?)??"
         + @"(?:\s+USING\s*\(\s*(?<key>\w+(?:\s*,\s*\w+)*)\s*\)|\s+ON\s+(?<condition>(?:[^';]|'(?:[^']|'')*')+?))?)?"
         + @"(?:\s+WHERE\s+(?<filter>(?:[^';]|'(?:[^']|'')*')+?))?"
-        + @"(?:\s+GROUP\s+BY\s+(?<group>[\w.]+(?:\s*,\s*[\w.]+)*))?"
+        + @"(?:\s+GROUP\s+BY\s+(?<group>(?:[^';]|'(?:[^']|'')*')+?))?"
         + @"(?:\s+HAVING\s+(?<having>(?:[^';]|'(?:[^']|'')*')+?))?"
         + @"(?:\s+WINDOW\s+(?<windows>(?:[^';]|'(?:[^']|'')*')+?\)))?"
         + @"(?:\s+QUALIFY\s+(?<qualify>(?:[^';]|'(?:[^']|'')*')+?))?"
@@ -121,7 +121,7 @@ internal static class SqlGrammar
 
     /// <summary>Finds aggregate openings and skips quoted literals.</summary>
     private static readonly Regex ReductionStart = new(
-        @"'(?:[^']|'')*'|\b(?:" + ReductionNames + @")\s*\(",
+        @"'(?:[^']|'')*'|\b(?:grouping_id|grouping|" + ReductionNames + @")\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

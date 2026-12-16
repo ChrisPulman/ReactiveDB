@@ -56,11 +56,30 @@ internal static class DurableChecks
         return changed == expected && deleted == expected && result[0]["merge_action"] is "INSERT" && result[0]["quantity"] is 1 && amended[0]["quantity"] is units;
     }
 
+    /// <summary>Exercises grouping sets on SQL and typed inputs.</summary>
+    /// <param name="snapshot">Recovered catalog.</param>
+    /// <returns>Whether both totals match.</returns>
+    private static async Task<bool> CheckGroupsAsync(DatabaseSnapshot snapshot)
+    {
+        const string sql = "SELECT GROUPING_ID() AS gid, COUNT(*) AS n FROM (VALUES (1, 2), (1, 3)) t(a,b) GROUP BY CUBE(a,b) HAVING GROUPING(a,b) = 3";
+        var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        Func<int, int>?[] selectors = [static value => value, null];
+        var groups = Enumerable.Range(0, selectors.Length).ToAsyncEnumerable().AggregateBySets(selectors, static () => 0, static (n, _) => n + 1, null, CancellationToken.None);
+        var total = await groups.LastAsync().ConfigureAwait(false);
+        const long grand = 3;
+        return row["gid"] is grand && row["n"] is long count && count == total.Value;
+    }
+
     /// <summary>Checks nested lookups and ordered joins on a reopened snapshot.</summary>
     /// <param name="recovered">Reopened database.</param>
     /// <returns>Whether query results matched.</returns>
     private static async Task<bool> CheckQueriesAsync(DatabaseFile recovered)
     {
+        if (!await CheckGroupsAsync(recovered.Current).ConfigureAwait(false))
+        {
+            return false;
+        }
+
         const string correlated = "SELECT a.i, b.j FROM range(3) a(i) LEFT JOIN range(3) b(j) ON b.j = (SELECT a.i) "
             + "AND EXISTS (SELECT 1 FROM range(1) c(k) WHERE c.k = b.j) ORDER BY i";
         var matches = await recovered.Current.QuerySql(correlated, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);

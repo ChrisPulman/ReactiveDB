@@ -414,6 +414,55 @@ Boolean expressions in projections and function arguments preserve null as unkno
 - `BOOL_AND` and `BOOL_OR` accept Boolean columns and predicates. Both ignore unknown results. These aggregate functions return null when there are no accepted values, except for counts, which return zero.
 - Comparisons use binary UTF-8 ordering for strings and decimal conversion for numeric values. NULL comparisons do not match. Use `IS NULL` or `IS NOT NULL`. Null sort keys are last. Sorting buffers qualifying rows.
 
+## Grouping sets and subtotals
+
+Use `GROUPING SETS` to calculate several summaries in one scan. Each parenthesized list defines one grouping. The empty list `()` requests a grand total. Repeated lists produce repeated results.
+
+```sql
+SELECT region, product, SUM(amount) AS revenue,
+       GROUPING_ID(region, product) AS level_id
+FROM (VALUES ('East', 'A', 10), ('East', NULL, 5), ('West', 'B', 20))
+     sales(region, product, amount)
+GROUP BY GROUPING SETS ((region, product), (region), ())
+ORDER BY level_id, region, product;
+```
+
+| region | product | revenue | level_id |
+| --- | --- | ---: | ---: |
+| East | A | 10 | 0 |
+| East | NULL | 5 | 0 |
+| West | B | 20 | 0 |
+| East | NULL | 15 | 1 |
+| West | NULL | 20 | 1 |
+| NULL | NULL | 35 | 3 |
+
+The two East rows with a null product mean different things. A level of 0 means a sale had a missing product. A level of 1 means the row covers all products in East.
+
+- `ROLLUP(region, product)` produces the three levels above. With `ROLLUP((region, product), month)`, region and product are removed together.
+- `CUBE(region, product)` also calculates totals by product across all regions. Their level is 2.
+- `GROUP BY region, ROLLUP(product)` keeps region in every group. Comma-separated factors combine all their alternatives.
+- `GROUPING` and `GROUPING_ID` return a signed 64-bit integer. Each omitted expression sets a bit. The final argument uses the lowest bit. Omit the arguments to use all grouping keys in declaration order. Use `HAVING GROUPING(product) = 1` to keep rows that summarize products.
+- Each empty grouping set emits one row even when the input is empty. Counts are zero and sums are null. The implementation supports up to 63 arguments per grouping function, 64 levels of grouping syntax and 65,535 expanded grouping sets.
+
+### Typed async summaries
+
+Pass one key selector per grouping to `AggregateBySets`. A null selector requests a grand total, with a default key and its own set index. The seed factory runs independently for every group.
+
+```csharp
+string[] data = ["Ax", "ax", "Ay"];
+Func<string, string>?[] selectors = [static row => row, static row => row[..1], null];
+var summaries = data.ToAsyncEnumerable().AggregateBySets(
+    selectors, static () => 0, static (count, _) => count + 1,
+    StringComparer.OrdinalIgnoreCase, CancellationToken.None);
+
+await foreach (var (setIndex, key, count) in summaries)
+{
+    Console.WriteLine($"{setIndex} {key ?? "All"} {count}");
+}
+```
+
+Set 0 counts each distinct code, set 1 counts by first letter, and set 2 counts all three rows. The operator copies the selectors at query creation and creates fresh accumulators for every enumeration.
+
 ## Ordered aggregates and text summaries
 
 Place `ORDER BY` after the final argument inside an aggregate. Each call can use its own keys, direction, null placement and filter. The outer `ORDER BY` controls the order of the result groups.

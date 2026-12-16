@@ -184,6 +184,12 @@ internal sealed class SqlExpression<T>(
         return null;
     }
 
+    /// <summary>Recognizes group metadata functions and reductions.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Whether the group binder owns the call.</returns>
+    private static bool IsReduction(string name) =>
+        SqlGrammar.Reductions.Contains(name) || name.Equals("GROUPING", StringComparison.OrdinalIgnoreCase) || name.Equals("GROUPING_ID", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Reads a scalar and continues into a Boolean expression only when required.</summary>
     /// <returns>Bound value preserving SQL unknown as null.</returns>
     private Func<T, object?> Value()
@@ -336,7 +342,7 @@ internal sealed class SqlExpression<T>(
             return Conditional();
         }
 
-        if (aggregate is not null && SqlGrammar.Reductions.Contains(name))
+        if (aggregate is not null && IsReduction(name))
         {
             var end = SqlNesting.Close(text, _offset);
             var argument = text.AsSpan(_offset, end - _offset).Trim();

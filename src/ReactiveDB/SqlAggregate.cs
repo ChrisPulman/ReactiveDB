@@ -38,6 +38,9 @@ internal sealed class SqlAggregate<T>
     /// <summary>Grouping columns in key order. An empty list indicates a global aggregate.</summary>
     private readonly List<Func<T, object?>> _keys = [];
 
+    /// <summary>Source key positions retained by each explicit grouping alternative.</summary>
+    private readonly int[][]? _sets;
+
     /// <summary>Whether a computed argument or a local predicate requires scanning the input.</summary>
     private Binder _binder;
 
@@ -60,7 +63,7 @@ internal sealed class SqlAggregate<T>
         SqlSubqueries? queries)
     {
         order = SqlProjection.OutputOrder(order, names);
-        var keys = ResolveKeys(group, names);
+        var keys = ResolveKeys(group, names, out _sets);
         var bindings = BindKeys(keys, columns);
         queries?.Map(bindings);
         var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
@@ -106,6 +109,11 @@ internal sealed class SqlAggregate<T>
                 return known;
             }
 
+            if (expression.StartsWith("GROUPING", StringComparison.OrdinalIgnoreCase))
+            {
+                return reductions[(expression, filter)] = SqlGrouping.Identifier(expression, keys, _sets, filter);
+            }
+
             var position = keys.Count + _items.Count;
             _items.Add(_binder.Bind(expression, columns, filter));
             return reductions[(expression, filter)] = values => values[position];
@@ -127,6 +135,11 @@ internal sealed class SqlAggregate<T>
         Comparison<object?> compare,
         CancellationToken cancellationToken)
     {
+        if (_sets is not null)
+        {
+            return ScanSetsAsync(source, filter, compare, cancellationToken);
+        }
+
         if (source is SqlSeries series && filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -152,9 +165,19 @@ internal sealed class SqlAggregate<T>
     /// <summary>Infers grouping columns from plain projections for GROUP BY ALL.</summary>
     /// <param name="group">Grouping clause.</param>
     /// <param name="names">Projected expressions.</param>
+    /// <param name="sets">Expanded grouping sets, if any.</param>
     /// <returns>Ordered grouping identifiers.</returns>
-    private static List<string> ResolveKeys(string group, string[] names)
+    private static List<string> ResolveKeys(string group, string[] names, out int[][]? sets)
     {
+        if (group.Contains('('))
+        {
+            var positions = new Dictionary<string, int>(names.Length, StringComparer.OrdinalIgnoreCase);
+            var grouping = new SqlGrouping(positions);
+            sets = grouping.Expand(group);
+            return grouping.Keys;
+        }
+
+        sets = null;
         if (!group.Equals("ALL", StringComparison.OrdinalIgnoreCase))
         {
             return [.. group.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
@@ -264,10 +287,13 @@ internal sealed class SqlAggregate<T>
         {
             cancellationToken.ThrowIfCancellationRequested();
             var row = cursor.Current;
-            if (filter is null || filter(row) == true)
+            if (filter is not null && filter(row) != true)
             {
-                key = Accumulate(groups, key, row, compare);
+                continue;
             }
+
+            ReadKeys(row, key);
+            key = Accumulate(groups, key, row, compare);
         }
 
         var results = new List<Dictionary<string, object?>>(groups.Count);
@@ -276,18 +302,95 @@ internal sealed class SqlAggregate<T>
         {
             cancellationToken.ThrowIfCancellationRequested();
             entry.Key.CopyTo(values, 0);
-            for (var index = 0; index < _items.Count; index++)
+            Complete(values, entry.Value, results);
+        }
+
+        return results;
+    }
+
+    /// <summary>Accumulates independent grouping alternatives in one pass.</summary>
+    /// <param name="source">Source rows.</param>
+    /// <param name="filter">Optional row filter.</param>
+    /// <param name="compare">Value comparison.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Completed groups in declaration order.</returns>
+    private async ValueTask<List<Dictionary<string, object?>>> ScanSetsAsync(
+        IAsyncEnumerable<T> source,
+        Func<T, bool?>? filter,
+        Comparison<object?> compare,
+        CancellationToken token)
+    {
+        var buckets = Array.ConvertAll(_sets!, positions => new Bucket(positions, _items.Count));
+        var values = new object?[_keys.Count + _items.Count + 1];
+        await using var cursor = source.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            var row = cursor.Current;
+            if (filter is not null && filter(row) != true)
             {
-                values[_keys.Count + index] = Finish(_items[index], entry.Value[index]);
+                continue;
             }
 
-            if (_having is null || _having(values) == true)
+            ReadKeys(row, values);
+            foreach (var bucket in buckets)
             {
-                results.Add(Project(values));
+                var key = bucket.Key;
+                for (var index = 0; index < key.Length; index++)
+                {
+                    key[index] = values[bucket.Positions[index]];
+                }
+
+                bucket.Key = Accumulate(bucket.Groups, key, row, compare);
+            }
+        }
+
+        return ProjectSets(buckets, values, token);
+    }
+
+    /// <summary>Fills inactive grouping columns with null and preserves one mask per set.</summary>
+    /// <param name="buckets">Accumulated groups.</param>
+    /// <param name="values">Reusable projection buffer.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Projected rows.</returns>
+    private List<Dictionary<string, object?>> ProjectSets(Bucket[] buckets, object?[] values, CancellationToken token)
+    {
+        var results = new List<Dictionary<string, object?>>();
+        for (var set = 0; set < buckets.Length; set++)
+        {
+            var bucket = buckets[set];
+            Array.Clear(values, 0, _keys.Count);
+            values[^1] = set;
+            foreach (var entry in bucket.Groups)
+            {
+                token.ThrowIfCancellationRequested();
+                for (var index = 0; index < entry.Key.Length; index++)
+                {
+                    values[bucket.Positions[index]] = entry.Key[index];
+                }
+
+                Complete(values, entry.Value, results);
             }
         }
 
         return results;
+    }
+
+    /// <summary>Finishes one group and applies HAVING.</summary>
+    /// <param name="values">Key and result slots.</param>
+    /// <param name="states">Reduction states.</param>
+    /// <param name="results">Accepted output rows.</param>
+    private void Complete(object?[] values, State[] states, List<Dictionary<string, object?>> results)
+    {
+        for (var index = 0; index < _items.Count; index++)
+        {
+            values[_keys.Count + index] = Finish(_items[index], states[index]);
+        }
+
+        if (_having is null || _having(values) == true)
+        {
+            results.Add(Project(values));
+        }
     }
 
     /// <summary>Evaluates the select list over the finished key and reduction slots.</summary>
@@ -304,6 +407,17 @@ internal sealed class SqlAggregate<T>
         return result;
     }
 
+    /// <summary>Reads each grouping expression once per input row.</summary>
+    /// <param name="row">Input row.</param>
+    /// <param name="key">Reusable key buffer.</param>
+    private void ReadKeys(T row, object?[] key)
+    {
+        for (var index = 0; index < _keys.Count; index++)
+        {
+            key[index] = _keys[index](row);
+        }
+    }
+
     /// <summary>Updates the target group without storing the source row.</summary>
     /// <param name="groups">State by grouping key.</param>
     /// <param name="key">Reusable scratch key.</param>
@@ -312,11 +426,6 @@ internal sealed class SqlAggregate<T>
     /// <returns>A fresh scratch key only when the existing key was retained.</returns>
     private object?[] Accumulate(Dictionary<object?[], State[]> groups, object?[] key, T row, Comparison<object?> compare)
     {
-        for (var index = 0; index < _keys.Count; index++)
-        {
-            key[index] = _keys[index](row);
-        }
-
         ref var states = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(groups, key, out var exists);
         states ??= new State[_items.Count];
         for (var index = 0; index < _items.Count; index++)
@@ -328,7 +437,7 @@ internal sealed class SqlAggregate<T>
             }
         }
 
-        return exists ? key : new object?[_keys.Count];
+        return exists ? key : new object?[key.Length];
     }
 
     /// <summary>Retains a running reduction across recursive generations.</summary>
@@ -779,6 +888,34 @@ internal sealed class SqlAggregate<T>
         private bool Accept(in Projection item, object? value) =>
             (value is not null || item.Operation is FirstOperation or LastOperation or ListOperation)
             && (!item.Distinct || (_seen ??= []).Add(value));
+    }
+
+    /// <summary>Per-enumeration state for one grouping alternative.</summary>
+    private sealed class Bucket
+    {
+        /// <summary>Initializes a new instance of the <see cref="Bucket"/> class.</summary>
+        /// <param name="positions">Active key positions.</param>
+        /// <param name="count">Number of reductions.</param>
+        internal Bucket(int[] positions, int count)
+        {
+            Positions = positions;
+            var groups = new Dictionary<object?[], State[]>(KeyComparer.Instance);
+            Groups = groups;
+            Key = new object?[positions.Length];
+            if (positions.Length == 0)
+            {
+                Groups.Add(Key, new State[count]);
+            }
+        }
+
+        /// <summary>Gets the active grouping expressions.</summary>
+        internal int[] Positions { get; }
+
+        /// <summary>Gets or sets the scratch key for insertion.</summary>
+        internal object?[] Key { get; set; }
+
+        /// <summary>Gets the distinct active keys and their accumulators.</summary>
+        internal Dictionary<object?[], State[]> Groups { get; }
     }
 
     /// <summary>Compares group keys component by component, treating nulls as peers.</summary>

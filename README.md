@@ -464,6 +464,19 @@ SELECT node, distance FROM paths ORDER BY node;
 
 Node 2 ends up at distance 2 because the route through node 3 costs less than the direct route.
 
+### Calculate subtotals and a grand total
+
+`ROLLUP` produces regional totals and a grand total in one scan. Use `GROUPING(region)` to identify the grand total even if a sale has no region.
+
+```sql
+SELECT region, SUM(amount) AS revenue, GROUPING(region) AS is_total
+FROM sales
+GROUP BY ROLLUP(region)
+ORDER BY is_total, region;
+```
+
+For more than one dimension, see [grouping sets and subtotals](docs/Queries.md#grouping-sets-and-subtotals). The guide also shows how to use `AggregateBySets` with typed async streams.
+
 ### Find the most recent price
 
 An `ASOF LEFT JOIN` keeps every trade and looks up the latest price at or before its tick.
