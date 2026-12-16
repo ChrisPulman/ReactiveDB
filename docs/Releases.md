@@ -15,3 +15,12 @@ The release runs the Windows, Linux and macOS checks for both target frameworks.
 - Signing uses `CERTUM_USER_ID` and `CERTUM_OTP_URI`. The public SHA-256 certificate fingerprint in `BuildDeploy.yml` matches AppLocalisation. Update it when rotating the certificate.
 - NuGet trusted publishing uses `NUGET_USER` and GitHub OIDC. The NuGet.org policy must match owner `ChrisPulman`, repository `ReactiveDB`, workflow `BuildDeploy.yml` and environment `release`.
 - After NuGet accepts both uploads, the workflow creates the GitHub release at the tested SHA and attaches both files. If a run stops after one upload, check NuGet before retrying. A published version cannot be overwritten.
+
+## Running release checks locally
+
+Use the .NET 11 SDK from the repository root. Both checks run independently of signing and publishing.
+
+- `dotnet run --file scripts/ReleaseVersion.cs` reads local Git tags and HEAD. Set `BUMP` and `CHANNEL` as above. Set `GITHUB_OUTPUT` and `GITHUB_STEP_SUMMARY` to disposable output file paths. The script appends the version and commit details without creating tags.
+- On Windows with the x64 Windows SDK SignTool installed, place the signed package and matching symbols in `packages/`. Set `VERSION` to the package version and `CERTUM_CERT_FINGERPRINT` to the public SHA-256 fingerprint in the workflow. Run `dotnet run --file scripts/VerifySignatures.cs`. A missing timestamp, unexpected signer, invalid signature or incomplete package fails verification.
+
+The release workflow takes these checks from the workflow commit, even when the selected source commit predates the scripts.

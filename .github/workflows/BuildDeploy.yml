@@ -47,44 +47,21 @@ jobs:
           ref: ${{ inputs.sourceRef || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: release-tools
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
       - name: Resolve source commit and next release version
         id: next
-        shell: pwsh
         env:
           BUMP: ${{ inputs.bump }}
           CHANNEL: ${{ inputs.channel }}
-        run: |
-          $sha = git rev-parse HEAD
-          if ($LASTEXITCODE) { throw 'Cannot resolve the release commit.' }
-          $tags = @(git tag --list 'v*')
-          if ($LASTEXITCODE) { throw 'Cannot enumerate release tags.' }
-          $base = [version]'0.0.0'
-          foreach ($tag in $tags) {
-            if ($tag -cmatch '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -gt $base) {
-              $base = [version]$Matches[1]
-            }
-          }
-          $version = switch ($env:BUMP) {
-            'major' { "$($base.Major + 1).0.0" }
-            'minor' { "$($base.Major).$($base.Minor + 1).0" }
-            'patch' { "$($base.Major).$($base.Minor).$($base.Build + 1)" }
-            default { throw 'Invalid release level.' }
-          }
-          if ($env:CHANNEL -ne 'none') {
-            if ($env:CHANNEL -notin 'alpha','beta','rc') { throw 'Invalid release channel.' }
-            $prefix = "$version-$env:CHANNEL."
-            $number = 0
-            foreach ($tag in $tags) {
-              if ($tag -cmatch ("^v" + [regex]::Escape($prefix) + '(\d+)$')) {
-                $number = [Math]::Max($number, [int]$Matches[1])
-              }
-            }
-            $version = "$prefix$($number + 1)"
-          }
-          if ("v$version" -in $tags) { throw "Tag v$version already exists." }
-          "version=$version" >> $env:GITHUB_OUTPUT
-          "sha=$sha" >> $env:GITHUB_OUTPUT
-          "ReactiveDB $version from $sha" >> $env:GITHUB_STEP_SUMMARY
+        run: dotnet run --file release-tools/scripts/ReleaseVersion.cs
 
   build:
     needs: version
@@ -110,16 +87,14 @@ jobs:
       - name: Install SafeSign
         run: dotnet tool install --tool-path ./tools SafeSign --version 1.1.0
       - name: Sign both assemblies and the NuGet package in one Certum session
-        shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
           CERTUM_USER_ID: ${{ secrets.CERTUM_USER_ID }}
           CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+        # SafeSign signs embedded assemblies before signing the package.
         run: |
-          if (!$env:CERTUM_USER_ID -or !$env:CERTUM_OTP_URI) { throw 'Missing Certum signing credentials.' }
-          # SafeSign signs the embedded PE files before signing the container.
-          ./tools/safesign sign "./packages/ReactiveDB.$env:VERSION.nupkg" --provider certum --hash SHA256 --timestamp-url http://time.certum.pl
-          if ($LASTEXITCODE) { throw 'SafeSign failed.' }
+          : "${CERTUM_USER_ID:?Missing Certum user ID}" "${CERTUM_OTP_URI:?Missing Certum OTP URI}"
+          ./tools/safesign sign "./packages/ReactiveDB.$VERSION.nupkg" --provider certum --hash SHA256 --timestamp-url http://time.certum.pl
       - uses: actions/upload-artifact@v7
         with:
           name: signed-nuget
@@ -139,46 +114,17 @@ jobs:
       - uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: 11.0.x
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+          path: release-tools
       - name: Verify package, embedded libraries and symbol layout
-        shell: pwsh
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          $base = Join-Path $env:GITHUB_WORKSPACE "packages/ReactiveDB.$env:VERSION"
-          $pin = $env:CERTUM_CERT_FINGERPRINT
-          $report = dotnet nuget verify "$base.nupkg" --all --certificate-fingerprint $pin --force-english-output 2>&1
-          $code = $LASTEXITCODE
-          $report | Out-Host
-          if ($code -or ($report -match 'NU3027')) { throw 'Invalid or untimestamped NuGet signature.' }
-
-          $package = [IO.Compression.ZipFile]::OpenRead("$base.nupkg")
-          $symbols = [IO.Compression.ZipFile]::OpenRead("$base.snupkg")
-          try {
-            $manifest = $package.GetEntry('ReactiveDB.nuspec')
-            $reader = [IO.StreamReader]::new($manifest.Open())
-            try { [xml]$nuspec = $reader.ReadToEnd() } finally { $reader.Dispose() }
-            $metadata = $nuspec.package.metadata
-            if ($metadata.id -cne 'ReactiveDB' -or $metadata.version -cne $env:VERSION) {
-              throw 'Unexpected package identity or version.'
-            }
-            $binaries = @($package.Entries | Where-Object FullName -Match '\.(dll|exe)$')
-            if ($binaries.Count -ne 2) { throw 'Unexpected package binaries.' }
-            foreach ($tfm in 'net10.0','net11.0') {
-              $entry = $package.GetEntry("lib/$tfm/ReactiveDB.dll")
-              $pdb = $symbols.GetEntry("lib/$tfm/ReactiveDB.pdb")
-              if (!$entry -or !$pdb -or !$pdb.Length) { throw "Missing library or symbols for $tfm." }
-              $path = Join-Path $env:RUNNER_TEMP "ReactiveDB.$tfm.dll"
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $path, $true)
-              $signature = Get-AuthenticodeSignature -LiteralPath $path
-              if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
-                  $signature.SignerCertificate.GetCertHashString('SHA256') -ne $pin) {
-                throw "Invalid, untimestamped or unexpected Authenticode signature for $tfm."
-              }
-            }
-          } finally {
-            $symbols.Dispose()
-            $package.Dispose()
-          }
+        shell: bash
+        run: dotnet run --file release-tools/scripts/VerifySignatures.cs
 
   publish-nuget:
     if: ${{ !inputs.verifyOnly }}
