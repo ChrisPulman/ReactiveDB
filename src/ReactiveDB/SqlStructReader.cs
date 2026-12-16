@@ -14,6 +14,47 @@ namespace ReactiveDB;
 /// <param name="read">Complete struct expression.</param>
 internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object?>> readers, Func<T, object?> read) : ISqlStruct
 {
+    /// <summary>Resolves a field path after checking for an exact column binding.</summary>
+    /// <param name="columns">Input bindings.</param>
+    /// <param name="symbol">Qualified field name.</param>
+    /// <returns>Field selector when the struct schema is known.</returns>
+    internal static Func<T, object?>? Resolve(Dictionary<string, Func<T, object?>> columns, string symbol)
+    {
+        if (columns.TryGetValue(symbol, out var read))
+        {
+            return read;
+        }
+
+        var separator = symbol.IndexOf('.');
+        if (separator < 0)
+        {
+            return null;
+        }
+
+        var second = symbol.IndexOf('.', separator + 1);
+        if (second >= 0 && columns.TryGetValue(symbol[..second], out read))
+        {
+            separator = second;
+        }
+        else
+        {
+            read = columns.GetValueOrDefault(symbol[..separator]);
+        }
+
+        var path = symbol.AsSpan(separator + 1);
+        foreach (var part in path.Split('.'))
+        {
+            if (read?.Target is not SqlStructReader<T> reader)
+            {
+                return null;
+            }
+
+            read = reader.Field(path[part]);
+        }
+
+        return read;
+    }
+
     /// <inheritdoc/>
     Func<Row, object?> ISqlStruct.Rebind(Func<Row, object?> readColumn)
     {
@@ -61,5 +102,21 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
             mapping.Add(symbol, readers[i]);
             output.Add($"{symbol} AS {names[i]}");
         }
+    }
+
+    /// <summary>Looks up a declared field once when binding an expression.</summary>
+    /// <param name="field">Field label.</param>
+    /// <returns>Matching field selector, if present.</returns>
+    private Func<T, object?>? Field(ReadOnlySpan<char> field)
+    {
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (field.Equals(names[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return readers[i];
+            }
+        }
+
+        return null;
     }
 }

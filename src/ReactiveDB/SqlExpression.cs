@@ -349,7 +349,8 @@ internal sealed class SqlExpression<T>(
     /// <exception cref="FormatException">Malformed operand.</exception>
     private Func<T, object?> Atom(string symbol)
     {
-        if (columns.TryGetValue(symbol, out var column))
+        var column = SqlStructReader<T>.Resolve(columns, symbol);
+        if (column is not null)
         {
             Reference?.Invoke(symbol);
             return column;

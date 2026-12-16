@@ -16,6 +16,15 @@ public sealed class StructExpandTests
         const int three = 3;
         const int ten = 10;
         await GroupingAssertions.CheckAsync(
+            "SELECT t.s.a FROM (SELECT struct_pack(a := 1) AS s) t",
+            [[1]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT s.child.B FROM (SELECT struct_pack(child := struct_pack(a := 1,b := 2)) AS s) t",
+            [[two]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT 1 AS id, s.* REPLACE (s.a + 1 AS a) FROM (SELECT struct_pack(a := 1,b := 3) AS s) t",
+            [[1, two, three]]);
+        await GroupingAssertions.CheckAsync(
             "SELECT s.* EXCLUDE (b) FROM (SELECT struct_pack(a := 1,b := 2,c := 3) AS s) t",
             [[1, three]]);
         await GroupingAssertions.CheckAsync(
@@ -28,6 +37,14 @@ public sealed class StructExpandTests
             "SELECT s.* EXCLUDE a, 1 AS extra FROM (SELECT struct_pack(a := 1,b := 2) AS s) t",
             [[two, 1]]);
     }
+
+    /// <summary>Rejects unknown fields in qualified expressions.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task Missing() =>
+        await Assert.That(static async () => await new Database().Current.QuerySql(
+            "SELECT s.missing FROM (SELECT struct_pack(a := 1) AS s) t",
+            CancellationToken.None).SingleAsync()).Throws<ArgumentException>();
 
     /// <summary>Rejects unknown fields in modifiers.</summary>
     /// <returns>Completion.</returns>
