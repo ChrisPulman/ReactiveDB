@@ -139,13 +139,23 @@ internal static class DurableChecks
         return last["name"] is string name && name == item.Name && last["value"] is int value && value == item.Value;
     }
 
+    /// <summary>Expands declared and nested fields from a recovered record.</summary>
+    /// <param name="snapshot">Recovered database snapshot.</param>
+    /// <returns>Whether both projections preserve the city.</returns>
+    private static async Task<bool> CheckPlacesAsync(DatabaseSnapshot snapshot)
+    {
+        const string nested = "SELECT s.address.* EXCLUDE point FROM (SELECT struct_pack(address := location) AS s FROM places) t";
+        var place = await snapshot.QuerySql("SELECT unnest(location) FROM places", CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        var address = await snapshot.QuerySql(nested, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        return place["city"] is "York" && address["city"] is "York" && address.Count == 1;
+    }
+
     /// <summary>Checks nested lookups and ordered joins on a reopened snapshot.</summary>
     /// <param name="recovered">Reopened database.</param>
     /// <returns>Whether query results matched.</returns>
     private static async Task<bool> CheckQueriesAsync(DatabaseFile recovered)
     {
-        var place = await recovered.Current.QuerySql("SELECT unnest(location) FROM places", CancellationToken.None).SingleAsync().ConfigureAwait(false);
-        if (place["city"] is not "York")
+        if (!await CheckPlacesAsync(recovered.Current).ConfigureAwait(false))
         {
             return false;
         }

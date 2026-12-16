@@ -77,14 +77,15 @@ internal static class SqlStructProjection
         const string wildcard = ".*";
         depth = 1;
         modifiers = string.Empty;
-        var star = expression.IndexOf(wildcard, StringComparison.Ordinal);
+        var start = expression.IndexOf('(');
+        var target = start < 0 ? expression.AsSpan() : expression.AsSpan(0, start);
+        var star = target.IndexOf(wildcard, StringComparison.Ordinal);
         if (star >= 0)
         {
             modifiers = expression[(star + wildcard.Length)..].Trim();
-            return mapping.GetValueOrDefault(expression[..star])?.Target as SqlStructReader<T>;
+            return SqlStructReader<T>.Resolve(mapping, expression[..star])?.Target as SqlStructReader<T>;
         }
 
-        var start = expression.IndexOf('(');
         if (start < 0 || !expression.AsSpan(0, start).TrimEnd().Equals("unnest", StringComparison.OrdinalIgnoreCase))
         {
             return null;
@@ -100,11 +101,9 @@ internal static class SqlStructProjection
 
         var args = SqlGrammar.Split(input[(start + 1)..end]);
         var operand = args[0];
-        var read = mapping.GetValueOrDefault(operand);
-        if (operand.StartsWith("struct_", StringComparison.OrdinalIgnoreCase))
-        {
-            read = new SqlExpression<T>(operand, mapping).Bind();
-        }
+        var read = operand.StartsWith("struct_", StringComparison.OrdinalIgnoreCase)
+            ? new SqlExpression<T>(operand, mapping).Bind()
+            : SqlStructReader<T>.Resolve(mapping, operand);
 
         depth = SqlUnnestSyntax.Depth(args, false);
         return read?.Target as SqlStructReader<T>;
