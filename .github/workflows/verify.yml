@@ -69,8 +69,5 @@ jobs:
             packages/ReactiveDB.${{ inputs.releaseVersion }}.nupkg
             packages/ReactiveDB.${{ inputs.releaseVersion }}.snupkg
           if-no-files-found: error
-      - name: Publish and run native smoke test
-        run: |
-          dotnet publish samples/Smoke -c Release -f $env:TFM --use-current-runtime -o native
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($IsWindows) { & ./native/Smoke.exe } else { & ./native/Smoke }
+      - name: Publish and run an isolated Native AOT package consumer
+        run: ./scripts/TestPackageConsumer.ps1 -Framework $env:TFM
