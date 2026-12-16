@@ -94,6 +94,13 @@ internal static class SqlList
     /// <exception cref="FormatException">Unsupported scalar.</exception>
     internal static IList List(object value) => value is IList list and not byte[] ? list : throw new FormatException("Expected a list value.");
 
+    /// <summary>Uses one-based indices with negative positions measured from the end.</summary>
+    /// <param name="source">Input list.</param>
+    /// <param name="position">Requested index.</param>
+    /// <returns>The element or null for a missing index.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static object? Index(object? source, object? position) => Extract(source, position);
+
     /// <summary>Binds single-list operations and binary element accessors.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="name">Uppercase function name.</param>

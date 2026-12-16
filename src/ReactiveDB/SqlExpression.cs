@@ -148,7 +148,7 @@ internal sealed class SqlExpression<T>(
                 var first = args[0](row);
                 return SqlComparison.Compare(first, args[1](row)) == 0 ? null : first;
             },
-            _ => SqlDateParts.Bind(name, args) ?? SqlText.Bind(name, args) ?? SqlList.Bind(name, args),
+            _ => SqlStruct.Bind(name, args) ?? SqlDateParts.Bind(name, args) ?? SqlText.Bind(name, args) ?? SqlList.Bind(name, args),
         };
     }
 
@@ -258,7 +258,9 @@ internal sealed class SqlExpression<T>(
             Advance();
             if (index)
             {
-                value = SqlList.Bind("LIST_EXTRACT", [value, Value()]);
+                var source = value;
+                var key = Value();
+                value = row => SqlStruct.Index(source(row), key(row));
                 Require("]");
                 continue;
             }
@@ -349,7 +351,13 @@ internal sealed class SqlExpression<T>(
     /// <summary>Reads a comma-separated function call.</summary>
     /// <param name="name">Function name.</param>
     /// <returns>Function selector.</returns>
-    private Func<T, object?> Call(string name)
+    private Func<T, object?> Call(string name) =>
+        name.Equals("STRUCT_PACK", StringComparison.OrdinalIgnoreCase) ? StructPack() : OrdinaryCall(name);
+
+    /// <summary>Reads an ordinary function call.</summary>
+    /// <param name="name">Function.</param>
+    /// <returns>Reader.</returns>
+    private Func<T, object?> OrdinaryCall(string name)
     {
         var upper = name.ToUpperInvariant();
         if (SqlLambda.Supports(upper))
@@ -392,6 +400,41 @@ internal sealed class SqlExpression<T>(
 
         Advance();
         return Function(upper, Arguments(")"));
+    }
+
+    /// <summary>Reads named struct constructor fields.</summary>
+    /// <returns>Constructor.</returns>
+    /// <exception cref="FormatException">Invalid or duplicate fields.</exception>
+    private Func<T, object?> StructPack()
+    {
+        Advance();
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var readers = new List<Func<T, object?>>();
+        do
+        {
+            var name = SqlStruct.Name(_current);
+            if (!seen.Add(name))
+            {
+                throw new FormatException("Struct field names must be unique.");
+            }
+
+            names.Add(name);
+            Advance();
+            Require(":");
+            Require("=");
+            readers.Add(Value());
+            if (_current != ",")
+            {
+                break;
+            }
+
+            Advance();
+        }
+        while (true);
+
+        Require(")");
+        return row => SqlStruct.Pack(names, readers, row);
     }
 
     /// <summary>Binds a lambda in the same token stream and operand budget as its caller.</summary>
