@@ -75,7 +75,7 @@ internal sealed class SqlMergeBatch<TKey, T>(Func<T, TKey> identity, SqlReturnin
         }
 
         source.Unmatched(() => Apply(SqlMergeClause.Incoming, default!));
-        table.ApplyMerge(before, _removed, _added, token);
+        table.ApplyChanges(before, _removed, _added, token);
     }
 
     /// <summary>Stages a single change and its optional projection.</summary>

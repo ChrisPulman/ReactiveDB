@@ -205,6 +205,21 @@ var changed = await db.ExecuteSqlAsync(
 Console.WriteLine(changed);
 ```
 
+### Use a named query in a write
+
+A [common table expression](docs/Queries.md#named-queries-in-writes) gives a query a name for one statement. Here the update adds a credit only to sales with a matching ID. Each subscription applies the credits again.
+
+```csharp
+var credits = db.ExecuteReturningSignal("""
+    WITH adjustments(id, credit) AS (VALUES (1, 2.50), (2, 1.25))
+    UPDATE sales AS t SET amount = t.amount + a.credit
+    FROM adjustments AS a
+    WHERE t.id = a.id
+    RETURNING id, amount
+    """);
+var credited = await credits.CollectArrayAsync();
+```
+
 ### Apply a batch of changes
 
 Use [`MERGE INTO`](docs/Queries.md#merging-rows) to update existing sales and insert missing ones in one transaction. The signal emits one result per changed row when you subscribe.

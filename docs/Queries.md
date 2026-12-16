@@ -241,6 +241,41 @@ DROP TABLE sales;
 - Assignments in one update read the original row. Updates and deletes return the number of matching rows. For a single table, omitting `WHERE` affects every row. Truncation removes all rows and retains the table. Dropping removes the table and returns zero.
 - `ExecuteSqlSignal` is cold. Complete any subscription on a transaction before leaving its callback. A successful transaction-local signal reports staged changes.
 
+### Named queries in writes
+
+Start an `INSERT`, `UPDATE`, `DELETE` or `MERGE` with `WITH` to give a source query a name. The names exist only during the statement. A local name takes precedence when reading, and the write destination remains a catalog table. Later definitions can refer to earlier ones. Use `WITH RECURSIVE` for a [seed and a repeating step](#recursive-queries).
+
+For example, create a table and populate three rows. Run each statement separately with `ExecuteSqlAsync`.
+
+```sql
+CREATE TABLE items (id INT PRIMARY KEY, qty INT);
+WITH RECURSIVE numbers(n) AS (
+    SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 3
+)
+INSERT INTO items SELECT n, n * 10 FROM numbers;
+```
+
+Use `ExecuteReturningAsync` or `ExecuteReturningSignal` to apply two adjustments. The filter checks for a matching input before the assignment runs. The scalar query uses the original target row through the qualified name `t.id`.
+
+```sql
+WITH changes(id, delta) AS MATERIALIZED (VALUES (1, 4), (2, 6))
+UPDATE items AS t
+SET qty = qty + (SELECT delta FROM changes AS c WHERE c.id = t.id)
+WHERE EXISTS (SELECT id FROM changes AS s WHERE s.id = t.id)
+RETURNING id, qty;
+```
+
+The updated quantities are 14 and 26. Row 3 keeps its original quantity of 30. A scalar subquery with no rows produces `NULL`. More than one row fails the statement. For a unique source key, [a joined update](#joining-a-write-to-another-source) can perform the same adjustment with a single lookup per target.
+
+For a deletion, use a membership test to select target rows. This statement removes item 3 and returns its original values.
+
+```sql
+WITH retired(id) AS (VALUES (3))
+DELETE FROM items WHERE id IN (SELECT id FROM retired) RETURNING id, qty;
+```
+
+A nonrecursive definition is materialized on first use by default. `AS MATERIALIZED` explicitly shares that result across references. `AS NOT MATERIALIZED` lets each reference read the input again. This matters for sequence calls such as `nextval`, which can generate a different number on each read.
+
 ### Joining a write to another source
 
 Use a table, view, table function or parenthesized query as the source. Give the inputs different aliases and qualify any column names they share. For example, apply price adjustments and then remove cancelled orders. Run each statement separately with `ExecuteReturningAsync` or `ExecuteReturningSignal`.

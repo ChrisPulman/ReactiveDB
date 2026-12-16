@@ -217,10 +217,10 @@ public sealed class Table<TKey, TRow> : ITableState
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
+    ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
     {
         var projection = output is null ? null : new SqlReturning<TRow>(command, _columns, output);
-        return new SqlWriter<TKey, TRow>(this, _columns, _keySelector, _factory, _keyColumns, projection).ExecuteAsync(command, transaction, token);
+        return new SqlWriter<TKey, TRow>(this, _columns, _keySelector, _factory, _keyColumns, projection).ExecuteAsync(command, context, token);
     }
 
     /// <inheritdoc/>
@@ -268,13 +268,13 @@ public sealed class Table<TKey, TRow> : ITableState
         }
     }
 
-    /// <summary>Publishes all merge changes together, allowing swaps of vacated keys.</summary>
+    /// <summary>Publishes all staged changes together, allowing swaps of vacated keys.</summary>
     /// <param name="before">Matched snapshot.</param>
     /// <param name="removed">Deleted or replaced identities.</param>
     /// <param name="added">New and replacement rows.</param>
     /// <param name="token">Cancellation before publication.</param>
     /// <exception cref="InvalidOperationException">Duplicate key or concurrent write.</exception>
-    internal void ApplyMerge(Snapshot before, List<TKey> removed, List<TRow> added, CancellationToken token)
+    internal void ApplyChanges(Snapshot before, List<TKey> removed, List<TRow> added, CancellationToken token)
     {
         var builder = before.Rows.ToBuilder();
         foreach (var key in removed)
@@ -290,7 +290,7 @@ public sealed class Table<TKey, TRow> : ITableState
             var key = _keySelector(row);
             if (!builder.TryAdd(key, row))
             {
-                throw new InvalidOperationException("MERGE would create a duplicate primary key.");
+                throw new InvalidOperationException("Statement would create a duplicate primary key.");
             }
 
             Track(key);
@@ -298,7 +298,7 @@ public sealed class Table<TKey, TRow> : ITableState
 
         if (!TryCommit(before, builder.ToImmutable(), token, out _))
         {
-            throw new InvalidOperationException("MERGE target changed during execution.");
+            throw new InvalidOperationException("Statement target changed during execution.");
         }
     }
 

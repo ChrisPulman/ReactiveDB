@@ -131,6 +131,11 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (sql.AsSpan().TrimStart().StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
+        {
+            return ExecuteWithAsync(sql, output, cancellationToken);
+        }
+
         if (output is not null && SqlSequenceQuery.IsSelection(sql))
         {
             return CollectSequenceAsync(sql, output, cancellationToken);
@@ -193,7 +198,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             return new(0L);
         }
 
-        return Writable(name).ExecuteAsync(command, this, output, cancellationToken);
+        return Writable(name).ExecuteAsync(command, new(this, null), output, cancellationToken);
     }
 
     /// <summary>Looks up a referenced SQL table including staged changes.</summary>
@@ -235,6 +240,13 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
         SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
             : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this));
+
+    /// <summary>Creates a query binder for one mutation.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Statement-local bindings.</returns>
+    internal SqlScope WriteScope(string sql, CancellationToken token) =>
+        new(sql, statement => CatalogQuery.Bind(statement, new(ResolveSource, 0), token), SqlSequenceBindings.Bind(sql, Sequences, this), token);
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>

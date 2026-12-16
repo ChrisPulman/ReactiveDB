@@ -35,11 +35,11 @@ internal readonly record struct SqlMutationInput(string Assignments, string Sour
     }
 
     /// <summary>Captures the source using the same staged catalog as the destination.</summary>
-    /// <param name="transaction">Current transaction.</param>
+    /// <param name="context">Current transaction.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Source alias and rows.</returns>
     /// <exception cref="FormatException">Unsupported input shape.</exception>
-    internal (string Alias, SqlResult Input) Bind(DatabaseTransaction transaction, CancellationToken token)
+    internal (string Alias, SqlResult Input) Bind(SqlWriteContext context, CancellationToken token)
     {
         var shape = Source.StartsWith('(') ? $"derived{Source[(SqlNesting.Close(Source, 1) + 1)..]}" : Source;
         var relation = Relation.Match(shape);
@@ -51,7 +51,8 @@ internal readonly record struct SqlMutationInput(string Assignments, string Sour
         SqlNesting.ValidateAliases(relation);
         var alias = relation.Groups["alias"];
         var name = relation.Groups["name"].Value;
-        return (alias.Success ? alias.Value : name[(name.LastIndexOf('.') + 1)..], transaction.BindSql($"SELECT * FROM {Source}", token));
+        var local = Source.Contains('(') ? null : context.Scope?.Local(name);
+        return (alias.Success ? alias.Value : name[(name.LastIndexOf('.') + 1)..], local ?? context.BindSql($"SELECT * FROM {Source}", token));
     }
 
     /// <summary>Finds outer clauses in a nonempty mutation body.</summary>

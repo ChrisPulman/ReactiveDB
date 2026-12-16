@@ -73,6 +73,50 @@ public sealed partial class DatabaseTransaction
             : GuardAsync(before, sql, output, cancellationToken);
     }
 
+    /// <summary>Finishes a sequence query within the current transaction.</summary>
+    /// <param name="result">Bound query.</param>
+    /// <param name="output">Statement result buffer.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Number of rows produced.</returns>
+    private static async ValueTask<long> CollectRowsAsync(SqlResult result, List<IReadOnlyDictionary<string, object?>> output, CancellationToken token)
+    {
+        await using var cursor = result.Rows.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            output.Add(cursor.Current);
+        }
+
+        return output.Count;
+    }
+
+    /// <summary>Binds a WITH prefix once before dispatching the outer operation.</summary>
+    /// <param name="sql">Complete statement.</param>
+    /// <param name="output">Optional result buffer.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Number of affected rows.</returns>
+    /// <exception cref="FormatException">The body is not a row mutation or returning sequence query.</exception>
+    private ValueTask<long> ExecuteWithAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
+    {
+        var scope = WriteScope(sql, token);
+        var body = scope.OpenWrite();
+        if (output is not null && SqlSequenceQuery.IsSelection(body))
+        {
+            return scope.HasSequences
+                ? CollectRowsAsync(scope.Input(body), output, token)
+                : throw new FormatException("Use QuerySql for ordinary queries.");
+        }
+
+        var command = SqlCommand.Parse(body, output is not null);
+        if (!command.Groups["mutation"].Success)
+        {
+            throw new FormatException("Expected a row mutation after WITH.");
+        }
+
+        var destination = Writable(command.Groups[SqlCommand.TableGroup].Value);
+        return destination.ExecuteAsync(command, new(this, scope), output, token);
+    }
+
     /// <summary>Materializes a counter query before committing the transaction.</summary>
     /// <param name="sql">Query text.</param>
     /// <param name="output">Projected rows.</param>
@@ -89,14 +133,7 @@ public sealed partial class DatabaseTransaction
 
         var bindings = SqlSequenceBindings.Bind(sql, Sequences, this) ?? throw new FormatException("Use QuerySql for ordinary queries.");
         var result = CatalogQuery.Execute(sql, ResolveSource, token, sequences: bindings);
-        await using var cursor = result.Rows.GetAsyncEnumerator(token);
-        while (await cursor.MoveNextAsync().ConfigureAwait(false))
-        {
-            token.ThrowIfCancellationRequested();
-            output.Add(cursor.Current);
-        }
-
-        return output.Count;
+        return await CollectRowsAsync(result, output, token).ConfigureAwait(false);
     }
 
     /// <summary>Runs a statement with sequence rollback.</summary>

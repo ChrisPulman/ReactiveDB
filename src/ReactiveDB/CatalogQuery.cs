@@ -81,20 +81,13 @@ internal static class CatalogQuery
         return (Join(left, right.Rows, LeftKey, RightKey, kind, comparer, token), schema);
     }
 
-    /// <summary>Validates every condition before enumerating either source.</summary>
-    /// <param name="condition">Optional condition.</param>
-    /// <param name="schema">Joined bindings.</param>
-    /// <returns>Predicate or the Cartesian product condition.</returns>
-    private static Func<Pair, bool?> Predicate(string condition, SqlJoinSchema schema) =>
-        condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Scope, SqlComparison.Values).Bind();
-
     /// <summary>Binds one query operand against the captured catalog.</summary>
     /// <param name="statement">Parsed selection.</param>
     /// <param name="catalog">Catalog lookup and nesting level.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Bound selection.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
-    private static SqlResult Bind(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
+    internal static SqlResult Bind(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
         var left = catalog.Resolve(statement.Groups["table"].Value);
         if (!statement.Groups["right"].Success)
@@ -106,6 +99,13 @@ internal static class CatalogQuery
         var allColumns = SqlGrammar.Parse("SELECT * FROM input");
         return BindJoin(statement, left.Query(allColumns, catalog, cancellationToken), right.Query(allColumns, catalog, cancellationToken), cancellationToken);
     }
+
+    /// <summary>Validates every condition before enumerating either source.</summary>
+    /// <param name="condition">Optional condition.</param>
+    /// <param name="schema">Joined bindings.</param>
+    /// <returns>Predicate or the Cartesian product condition.</returns>
+    private static Func<Pair, bool?> Predicate(string condition, SqlJoinSchema schema) =>
+        condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Scope, SqlComparison.Values).Bind();
 
     /// <summary>Chooses which unmatched inputs to retain.</summary>
     /// <param name="left">Left input stream.</param>

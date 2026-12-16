@@ -22,6 +22,12 @@ public class SqlMutationJoinBenchmarks
     /// <summary>Merge action for both predicates.</summary>
     private const string Action = " WHEN MATCHED THEN UPDATE SET amount = s.delta";
 
+    /// <summary>One input for both CTE modes.</summary>
+    private const string Input = "(SELECT id, delta FROM changes)";
+
+    /// <summary>Repeated lookup and membership test on the same source.</summary>
+    private const string Lookup = "UPDATE items t SET amount = (SELECT delta FROM src s WHERE s.id = t.id) WHERE t.id IN (SELECT id FROM src)";
+
     /// <summary>Database reused between updates.</summary>
     private readonly Database _database = new();
 
@@ -54,6 +60,24 @@ public class SqlMutationJoinBenchmarks
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> MergeEquality() => _database.ExecuteSqlAsync($"{Merge}{Action}", CancellationToken.None);
+
+    /// <summary>Reuses materialized source rows across two read sites.</summary>
+    /// <returns>Updated row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> CteCached() => _database.ExecuteSqlAsync($"WITH src AS MATERIALIZED {Input} {Lookup}", CancellationToken.None);
+
+    /// <summary>Reads the source twice using independent streaming scans.</summary>
+    /// <returns>Updated row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> CteStreamed() => _database.ExecuteSqlAsync($"WITH src AS NOT MATERIALIZED {Input} {Lookup}", CancellationToken.None);
+
+    /// <summary>Matches the same unique keys directly through a joined update.</summary>
+    /// <returns>Updated row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> CteJoined() => _database.ExecuteSqlAsync($"WITH src AS {Input} UPDATE items t SET amount = s.delta FROM src s WHERE s.id = t.id", CancellationToken.None);
 
     /// <summary>Indexes source rows by equality key.</summary>
     /// <returns>Updated row count.</returns>

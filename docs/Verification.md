@@ -214,3 +214,15 @@ Use the same command with `--filter "*SqlMutationJoinBenchmarks.Merge*"` to meas
 | Direct equality lookup | 118.8 µs | 162.77 KiB |
 
 In this three-iteration Windows x64 run on .NET 10.0.14, indexing the source cost 9.94 KiB more per statement and reduced the mean time by about 93%. The scan evaluates the additional condition. This comparison covers 256 matched updates and does not measure unmatched inserts or deletes.
+
+### Named inputs in writes
+
+Use `--filter "*SqlMutationJoinBenchmarks.Cte*"` with the joined write command. Each case updates 256 targets using unique matching source keys. The first two use an `IN` test and a correlated assignment. The joined case reads the source once.
+
+| Source strategy | Mean per statement | Allocated |
+| --- | ---: | ---: |
+| Materialized subqueries | 231.5 µs | 299.12 KiB |
+| Streaming subqueries | 234.2 µs | 310.74 KiB |
+| Joined update | 114.3 µs | 159.84 KiB |
+
+The three-iteration .NET 10.0.14 Windows x64 run showed similar timings for both subquery strategies. Reusing the bound relation directly in the joined update reduced allocations from 185.35 KiB to 159.84 KiB compared with projecting its rows again. These forms differ for duplicate source keys. A scalar assignment rejects multiple matches and a joined update uses the first match.

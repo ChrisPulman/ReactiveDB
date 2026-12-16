@@ -18,8 +18,14 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <summary>Bound physical leaves, populated before exposing the executable stream.</summary>
     private readonly Dictionary<string, SqlResult> _inputs = [];
 
+    /// <summary>Names shared across the inputs of one mutation.</summary>
+    private Dictionary<string, SqlResult>? _locals;
+
     /// <summary>First bound execution, claimed by exactly one consumer.</summary>
     private IAsyncEnumerable<Row>? _first;
+
+    /// <summary>Gets a value indicating whether this statement references a sequence function.</summary>
+    internal bool HasSequences => sequences is not null;
 
     /// <summary>Chooses the direct path or builds a scoped query.</summary>
     /// <param name="sql">Query text.</param>
@@ -45,6 +51,33 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IAsyncEnumerator<Row> IAsyncEnumerable<Row>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
         (Interlocked.Exchange(ref _first, null) ?? CreateStream().Rows).GetAsyncEnumerator(cancellationToken);
+
+    /// <summary>Captures definitions before looking up the destination table.</summary>
+    /// <returns>Statement following the last definition.</returns>
+    internal string OpenWrite()
+    {
+        var locals = new Dictionary<string, SqlResult>(StringComparer.OrdinalIgnoreCase);
+        _locals = locals;
+        return Definitions(sql.TrimStart()["WITH".Length..], locals, 0);
+    }
+
+    /// <summary>Reuses a named source when a write needs all its columns unchanged.</summary>
+    /// <param name="name">Relation name without the alias.</param>
+    /// <returns>Local input or null for a catalog name.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal SqlResult? Local(string name) => _locals!.TryGetValue(name, out var result) ? result : null;
+
+    /// <summary>Builds a source with a private copy of the names and shared materialization buffers.</summary>
+    /// <param name="text">Input query.</param>
+    /// <param name="parameters">Optional enclosing row parameters.</param>
+    /// <returns>Bound query.</returns>
+    internal SqlResult Input(string text, SqlCorrelation? parameters = null)
+    {
+        var tables = _locals is null
+            ? new Dictionary<string, SqlResult>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, SqlResult>(_locals, StringComparer.OrdinalIgnoreCase);
+        return Build(text, tables, 0, parameters);
+    }
 
     /// <summary>Checks a generated name against both visible sources and statement text.</summary>
     /// <param name="name">Candidate alias.</param>

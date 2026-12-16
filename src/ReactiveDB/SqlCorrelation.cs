@@ -111,7 +111,7 @@ internal sealed class SqlCorrelation(CancellationToken token)
         {
             var name = parameter.Name;
             var dot = name.IndexOf('.');
-            var key = !statement.Groups["right"].Success && name.AsSpan(0, dot).Equals(source, StringComparison.OrdinalIgnoreCase)
+            var key = !statement.Groups["mutation"].Success && !statement.Groups["right"].Success && name.AsSpan(0, dot).Equals(source, StringComparison.OrdinalIgnoreCase)
                 ? name[(dot + 1)..]
                 : name;
             if (!columns.TryGetValue(key, out var read))

@@ -58,14 +58,14 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
 
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:" + Mutation + "|" + Creation + "|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
+        @"\A\s*(?:(?<mutation>" + Mutation + ")|" + Creation + "|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
         + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Require the trailing projection so a source expression cannot consume it.</summary>
     private static readonly Regex Projected = new(
-        @"\A\s*" + Mutation + @"\s+RETURNING\s+(?<output>" + Expression + @"+)\s*;?\s*\z",
+        @"\A\s*(?<mutation>" + Mutation + @")\s+RETURNING\s+(?<output>" + Expression + @"+)\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

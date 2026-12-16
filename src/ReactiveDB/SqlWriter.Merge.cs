@@ -11,13 +11,13 @@ internal sealed partial class SqlWriter<TKey, TRow>
     /// <param name="text">Source and actions.</param>
     /// <param name="target">Target correlation name.</param>
     /// <param name="bindings">Target columns.</param>
-    /// <param name="transaction">Statement catalog.</param>
+    /// <param name="context">Statement catalog.</param>
     /// <param name="token">Cancellation before publication.</param>
     /// <returns>Number of changed rows.</returns>
-    private async ValueTask<long> MergeIntoAsync(string text, string target, Dictionary<string, Func<TRow, object?>> bindings, DatabaseTransaction transaction, CancellationToken token)
+    private async ValueTask<long> MergeIntoAsync(string text, string target, Dictionary<string, Func<TRow, object?>> bindings, SqlWriteContext context, CancellationToken token)
     {
         var plan = SqlMergeClause.Parse(text);
-        var relation = new SqlMutationInput(string.Empty, plan.Source, string.Empty).Bind(transaction, token);
+        var relation = new SqlMutationInput(string.Empty, plan.Source, string.Empty).Bind(context, token);
         var combined = new Dictionary<string, Func<TRow, object?>>(bindings, StringComparer.OrdinalIgnoreCase);
         var join = new SqlMutationJoin<TRow>(target, relation, combined);
         var condition = plan.Shared ? SqlMergeClause.Shared(plan.Condition, target, relation.Alias) : plan.Condition;

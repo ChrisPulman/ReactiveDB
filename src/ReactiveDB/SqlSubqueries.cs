@@ -42,13 +42,14 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Finds an expression preceding the first derived input.</summary>
     /// <param name="text">Query block.</param>
     /// <param name="source">First derived input or minus one.</param>
+    /// <param name="leading">Whether the input is an expression rather than a query block.</param>
     /// <returns>Next expression, if any.</returns>
-    internal static Match? Find(string text, int source)
+    internal static Match? Find(string text, int source, bool leading = false)
     {
         for (var match = Expressions.Match(text); match.Success; match = match.NextMatch())
         {
             var open = match.Groups["open"];
-            if (open.Success && open.Index > 0 && (source < 0 || open.Index < source))
+            if (open.Success && (leading || open.Index > 0) && (source < 0 || open.Index < source))
             {
                 return match;
             }
@@ -213,6 +214,60 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
 
                 yield return applied;
             }
+        }
+    }
+
+    /// <summary>Replaces nested operands and binds their result cells to a write expression.</summary>
+    /// <typeparam name="T">Target row.</typeparam>
+    /// <param name="text">Assignment list or predicate.</param>
+    /// <param name="command">Outer mutation.</param>
+    /// <param name="scope">Definitions visible to the nested queries.</param>
+    /// <param name="bindings">Readable columns.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Rewritten expression and asynchronous row preparation.</returns>
+    internal (string Text, Func<T, ValueTask> Prepare) BindWrite<T>(
+        string text,
+        Match command,
+        SqlScope scope,
+        Dictionary<string, Func<T, object?>> bindings,
+        CancellationToken token)
+    {
+        var first = _slots.Count;
+        var assignments = new List<Action<T>>();
+        while (Find(text, -1, true) is { } expression)
+        {
+            var start = expression.Groups["open"].Index + 1;
+            var close = SqlNesting.Close(text, start);
+            var body = text[start..close];
+            var correlation = new SqlCorrelation(token);
+            var result = scope.Input(body, correlation);
+            text = Add(text, expression, close, result, correlation);
+            var slot = _slots[^1];
+            slot.Correlation?.Bind(command, bindings, assignments);
+            bindings.Add(slot.Name, _ => slot.Value);
+        }
+
+        var end = _slots.Count;
+        var ready = false;
+        return (text, PrepareAsync);
+
+        async ValueTask PrepareAsync(T row)
+        {
+            foreach (var assign in assignments)
+            {
+                assign(row);
+            }
+
+            for (var index = first; index < end; index++)
+            {
+                var slot = _slots[index];
+                if (!ready || slot.Correlation is not null)
+                {
+                    slot.Value = await slot.ReadAsync(token).ConfigureAwait(false);
+                }
+            }
+
+            ready = true;
         }
     }
 

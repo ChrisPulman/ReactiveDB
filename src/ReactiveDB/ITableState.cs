@@ -22,9 +22,9 @@ internal interface ITableState : ISqlSource
 
     /// <summary>Applies a statement to this transaction-local table.</summary>
     /// <param name="command">Parsed SQL write.</param>
-    /// <param name="transaction">Source catalog for inserts.</param>
+    /// <param name="context">Source catalog for inserts.</param>
     /// <param name="output">Optional projected rows.</param>
     /// <param name="token">Cancellation before publication.</param>
     /// <returns>Number of affected rows.</returns>
-    ValueTask<long> ExecuteAsync(Match command, DatabaseTransaction transaction, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token);
+    ValueTask<long> ExecuteAsync(Match command, SqlWriteContext context, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token);
 }

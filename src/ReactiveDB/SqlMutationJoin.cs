@@ -42,6 +42,9 @@ internal sealed class SqlMutationJoin<T>
         Alias = source.Alias;
     }
 
+    /// <summary>Gets the bound source for predicates requiring asynchronous evaluation.</summary>
+    internal IAsyncEnumerable<Row> Rows => _source.Rows;
+
     /// <summary>Gets the correlation name of the read-only source.</summary>
     private string Alias { get; }
 

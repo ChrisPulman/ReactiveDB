@@ -33,15 +33,15 @@ internal sealed partial class SqlWriter<TKey, TRow>(
 
     /// <summary>Resolves one statement against the transaction's current snapshot.</summary>
     /// <param name="command">Parsed write.</param>
-    /// <param name="transaction">Source catalog.</param>
+    /// <param name="context">Source catalog.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Number of rows affected.</returns>
-    internal async ValueTask<long> ExecuteAsync(Match command, DatabaseTransaction transaction, CancellationToken token)
+    internal async ValueTask<long> ExecuteAsync(Match command, SqlWriteContext context, CancellationToken token)
     {
         var groups = command.Groups;
         if (groups["input"].Success)
         {
-            var source = Source(groups, transaction, token);
+            var source = Source(groups, context, token);
             return await InsertAsync(groups, source, token).ConfigureAwait(false);
         }
 
@@ -54,11 +54,17 @@ internal sealed partial class SqlWriter<TKey, TRow>(
 
         if (groups["merge"].Success)
         {
-            return await MergeIntoAsync(groups["merge"].Value, name, bindings, transaction, token).ConfigureAwait(false);
+            return await MergeIntoAsync(groups["merge"].Value, name, bindings, context, token).ConfigureAwait(false);
         }
 
         var input = SqlMutationInput.Parse(groups);
-        var join = input.Source.Length == 0 ? null : new SqlMutationJoin<TRow>(name, input.Bind(transaction, token), bindings);
+        var join = input.Source.Length == 0 ? null : new SqlMutationJoin<TRow>(name, input.Bind(context, token), bindings);
+        if (SqlNesting.Nested.IsMatch(input.Condition) || SqlNesting.Nested.IsMatch(input.Assignments))
+        {
+            var scope = context.Scope ?? context.Transaction.WriteScope(command.Value, token);
+            return await NestedAsync(command, input, bindings, join, scope, token).ConfigureAwait(false);
+        }
+
         var filter = Filter(input.Condition, bindings);
         if (join is not null)
         {
@@ -114,10 +120,10 @@ internal sealed partial class SqlWriter<TKey, TRow>(
 
     /// <summary>Chooses a target-aware VALUES parser for SQL-defined tables.</summary>
     /// <param name="groups">Insertion clauses.</param>
-    /// <param name="transaction">Source catalog.</param>
+    /// <param name="context">Source catalog.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Bound input rows.</returns>
-    private SqlResult Source(GroupCollection groups, DatabaseTransaction transaction, CancellationToken token)
+    private SqlResult Source(GroupCollection groups, SqlWriteContext context, CancellationToken token)
     {
         if (groups["defaultRow"].Success)
         {
@@ -127,7 +133,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         var input = groups["input"].Value;
         return options.Defaults is not null && SqlConstants.Insert(input, token) is { } values
             ? values
-            : transaction.BindSql(input, token);
+            : context.BindSql(input, token);
     }
 
     /// <summary>Supplies a single row of declared defaults.</summary>

@@ -60,12 +60,12 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
         SqlExtensions.Bind(SqlIndexScan.Read(this, statement, cancellationToken), statement, Layout.Selectors, cancellationToken) with { Origin = new(Layout, statement) };
 
     /// <inheritdoc/>
-    ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, List<Row>? output, CancellationToken token)
+    ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<Row>? output, CancellationToken token)
     {
         var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output);
-        return Indexes.Length == 0 && Lookups.Length == 0 && !transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
-            ? Writer(transaction, Data, projection).ExecuteAsync(command, transaction, token)
-            : ExecuteIndexedAsync(command, transaction, projection, token);
+        return Indexes.Length == 0 && Lookups.Length == 0 && !context.Transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
+            ? Writer(context.Transaction, Data, projection).ExecuteAsync(command, context, token)
+            : ExecuteIndexedAsync(command, context, projection, token);
     }
 
     /// <summary>Shares row and index snapshots across metadata-only changes.</summary>
@@ -183,22 +183,22 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
 
     /// <summary>Publishes a statement to the transaction only after all constraints pass.</summary>
     /// <param name="command">Parsed SQL.</param>
-    /// <param name="transaction">Staged catalog.</param>
+    /// <param name="context">Staged catalog.</param>
     /// <param name="projection">Optional result projection.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Number of accepted changes.</returns>
-    private async ValueTask<long> ExecuteIndexedAsync(Match command, DatabaseTransaction transaction, SqlReturning<SqlRecord>? projection, CancellationToken token)
+    private async ValueTask<long> ExecuteIndexedAsync(Match command, SqlWriteContext context, SqlReturning<SqlRecord>? projection, CancellationToken token)
     {
         var keys = new HashSet<object>();
         var candidate = Data.Stage(keys);
         var conflict = Indexes.Length == 0 ? null : SqlIndexConflict.Bind(command.Groups, Layout, Data.Current.Rows, Indexes);
-        var count = await Writer(transaction, candidate, projection, conflict).ExecuteAsync(command, transaction, token).ConfigureAwait(false);
+        var count = await Writer(context.Transaction, candidate, projection, conflict).ExecuteAsync(command, context, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var lookups = SqlLookupIndex.Update(Lookups, Data.Current.Rows, candidate.Current.Rows, keys, token);
-        if (!transaction.Relations.IsEmpty)
+        if (!context.Transaction.Relations.IsEmpty)
         {
             var after = new SqlTable(Layout, candidate) { Indexes = indexes };
-            transaction.Relations = SqlRelations.Apply(transaction, command.Groups[SqlCommand.TableGroup].Value, this, after, keys, token);
+            context.Transaction.Relations = SqlRelations.Apply(context.Transaction, command.Groups[SqlCommand.TableGroup].Value, this, after, keys, token);
         }
 
         foreach (var key in keys)
