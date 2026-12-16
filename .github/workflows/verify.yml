@@ -23,7 +23,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        shell: pwsh
+        shell: bash
     env:
       MinVerVersionOverride: ${{ inputs.releaseVersion }}
       TFM: ${{ matrix.framework }}
@@ -46,9 +46,7 @@ jobs:
       - name: Build
         run: dotnet build ReactiveDB.slnx -c Release -warnaserror
       - name: Run TUnit and check library coverage
-        run: |
-          dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f $env:TFM -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        run: dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f ${{ matrix.framework }} -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml
       - name: Check coverage verifier rejection cases
         run: dotnet run --file scripts/TestCoverageGate.cs
       - name: Verify exact library coverage
@@ -56,12 +54,10 @@ jobs:
       # The solution build compiles both targets. Pack its outputs once without rebuilding.
       - name: Pack release library and portable symbols
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
-        run: |
-          dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -o packages
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($ext in 'nupkg','snupkg') {
-            if (!(Test-Path -LiteralPath "packages/ReactiveDB.$env:MinVerVersionOverride.$ext")) { throw "Missing $ext for release version." }
-          }
+        run: dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -o packages
+      - name: Validate release package and symbol outputs
+        if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: dotnet run --file scripts/VerifyReleaseOutputs.cs -- packages "$MinVerVersionOverride"
       - uses: actions/upload-artifact@v7
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         with:
