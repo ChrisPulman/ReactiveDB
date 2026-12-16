@@ -40,6 +40,12 @@ internal ref struct SqlConstants
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Enclosing bindings for expressions inside a dependent VALUES operand.</summary>
+    private SqlCorrelation? _outer;
+
+    /// <summary>Whether any field must run at enumeration time.</summary>
+    private bool _deferred;
+
     /// <summary>Unconsumed input starting at the next token.</summary>
     private ReadOnlySpan<char> _rest;
 
@@ -70,6 +76,7 @@ internal ref struct SqlConstants
             throw new FormatException("Expected SELECT or VALUES.");
         }
 
+        parser._outer = queries?.Outer;
         var rows = parser.ReadRows(false, cancellationToken);
         var columns = new Dictionary<string, Func<object?[], object?>>(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < rows[0].Length; index++)
@@ -79,7 +86,8 @@ internal ref struct SqlConstants
         }
 
         var query = SqlGrammar.Parse($"SELECT * FROM constants {parser._rest}");
-        return SqlExtensions.Bind(rows.ToAsyncEnumerable(), query, columns, cancellationToken);
+        var source = rows.ToAsyncEnumerable();
+        return SqlExtensions.Bind(parser._deferred ? source.Select(Evaluate) : source, query, columns, cancellationToken, queries: queries);
     }
 
     /// <summary>Reads a direct VALUES insert without building a SELECT pipeline.</summary>
@@ -214,6 +222,20 @@ internal ref struct SqlConstants
             : decimal.Parse(token, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Evaluates dependent cells in a private row without modifying the bound template.</summary>
+    /// <param name="template">Constants and expression readers.</param>
+    /// <returns>Row values for the current enclosing input.</returns>
+    private static object?[] Evaluate(object?[] template)
+    {
+        var values = new object?[template.Length];
+        for (var index = 0; index < template.Length; index++)
+        {
+            values[index] = template[index] is Func<int, object?> read ? read(0) : template[index];
+        }
+
+        return values;
+    }
+
     /// <summary>Places a one-row input before optional result modifiers.</summary>
     /// <param name="body">Projection and trailing clauses.</param>
     /// <returns>Parsed query over one row.</returns>
@@ -314,7 +336,7 @@ internal ref struct SqlConstants
             _rest = start[length..].TrimStart();
             value = ConvertLiteral(start[..length]);
         }
-        else if (start.StartsWith('[') || start.StartsWith(StructPack, StringComparison.OrdinalIgnoreCase))
+        else if (_outer is null && (start.StartsWith('[') || start.StartsWith(StructPack, StringComparison.OrdinalIgnoreCase)))
         {
             value = ReadContainer(depth);
         }
@@ -333,10 +355,16 @@ internal ref struct SqlConstants
     private object? ReadExpression(ReadOnlySpan<char> start, int depth)
     {
         var length = SqlGrammar.FieldLength(start, depth);
-        var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), new Dictionary<string, Func<int, object?>>(), predicate: true);
+        var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), new Dictionary<string, Func<int, object?>>(), predicate: true) { Outer = _outer };
         var read = parser.Bind();
         _rest = start[length..].TrimStart();
-        return read(0);
+        if (_outer is null)
+        {
+            return read(0);
+        }
+
+        _deferred = true;
+        return read;
     }
 
     /// <summary>Reads a list or struct literal without a trailing expression.</summary>
