@@ -24,7 +24,7 @@ public sealed class DatabaseSnapshot
     /// <summary>Gets the database commit number.</summary>
     public long Version { get; }
 
-    /// <summary>Gets table names in unspecified order.</summary>
+    /// <summary>Gets table and view names in unspecified order.</summary>
     public IEnumerable<string> Names => Tables.Keys;
 
     /// <summary>Gets the immutable reference counts shared across transaction versions.</summary>

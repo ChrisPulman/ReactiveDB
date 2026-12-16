@@ -11,6 +11,9 @@ namespace ReactiveDB;
 [System.Diagnostics.DebuggerDisplay("Base version = {Basis.Version}")]
 public sealed class DatabaseTransaction : ISqlReturningExecutor
 {
+    /// <summary>Conditional creation capture.</summary>
+    private const string Preserve = "preserve";
+
     /// <summary>Conditional statement capture.</summary>
     private const string Optional = "optional";
 
@@ -95,7 +98,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     }
 
     /// <summary>Stages one SQL mutation without committing the enclosing transaction.</summary>
-    /// <param name="sql">One table, index or row mutation, including ALTER TABLE.</param>
+    /// <param name="sql">One table, view, index or row mutation.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Affected row count, or zero for a dropped table.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -129,6 +132,12 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         cancellationToken.ThrowIfCancellationRequested();
         var command = SqlCommand.Parse(sql, output is not null);
         var name = command.Groups[SqlCommand.TableGroup].Value;
+        if (command.Groups["view"].Success)
+        {
+            ChangeView(name, command.Groups, cancellationToken);
+            return new(0L);
+        }
+
         if (command.Groups["alter"].Success)
         {
             if (!command.Groups[Optional].Success || Contains(name))
@@ -154,6 +163,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         {
             if (!command.Groups[Optional].Success || Contains(name))
             {
+                RequireTable(name);
                 Drop(name);
             }
 
@@ -199,7 +209,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <returns>Bound source.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal SqlResult BindSql(string sql, CancellationToken token) =>
-        CatalogQuery.Execute(sql, name => _writes.TryGetValue(name, out var staged) ? staged : _originals[name], token);
+        CatalogQuery.Execute(sql, Resolve, token);
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>
@@ -219,6 +229,99 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <returns>Whether the table exists.</returns>
     internal bool Contains(string name) => _writes.ContainsKey(name) || _originals.ContainsKey(name);
 
+    /// <summary>Resolves the latest staged entry or the original snapshot.</summary>
+    /// <param name="name">Catalog name.</param>
+    /// <returns>Current table or view.</returns>
+    private ITableState Resolve(string name) => _writes.TryGetValue(name, out var staged) ? staged : _originals[name];
+
+    /// <summary>Prevents table commands from overwriting views.</summary>
+    /// <param name="name">Existing name.</param>
+    /// <exception cref="InvalidOperationException">Entry is a view.</exception>
+    private void RequireTable(string name)
+    {
+        if (Resolve(name) is SqlView)
+        {
+            throw new InvalidOperationException($"'{name}' is a view.");
+        }
+    }
+
+    /// <summary>Validates a view change before updating the staged namespace.</summary>
+    /// <param name="name">View identifier.</param>
+    /// <param name="groups">Parsed options.</param>
+    /// <param name="token">Binding cancellation.</param>
+    /// <exception cref="InvalidOperationException">Wrong object kind or duplicate destination.</exception>
+    /// <exception cref="KeyNotFoundException">View does not exist.</exception>
+    private void ChangeView(string name, GroupCollection groups, CancellationToken token)
+    {
+        var current = Contains(name) ? Resolve(name) : null;
+        if (current is not null and not SqlView)
+        {
+            throw new InvalidOperationException($"'{name}' is a table.");
+        }
+
+        if (groups["create"].Success)
+        {
+            CreateView(name, current is not null, groups, token);
+            return;
+        }
+
+        if (current is null)
+        {
+            if (!groups[Optional].Success)
+            {
+                throw new KeyNotFoundException(name);
+            }
+
+            return;
+        }
+
+        var destination = groups["destination"];
+        if (destination.Success)
+        {
+            if (Contains(destination.Value))
+            {
+                throw new InvalidOperationException("View destination already exists.");
+            }
+
+            _writes.Add(destination.Value, current);
+        }
+
+        Drop(name);
+    }
+
+    /// <summary>Resolves the definition against the staged catalog, rejecting cycles.</summary>
+    /// <param name="name">Target name.</param>
+    /// <param name="exists">Whether a view already exists.</param>
+    /// <param name="groups">Statement captures.</param>
+    /// <param name="token">Binding cancellation.</param>
+    /// <exception cref="FormatException">Conflicting options or a recursive dependency.</exception>
+    /// <exception cref="InvalidOperationException">Duplicate name.</exception>
+    private void CreateView(string name, bool exists, GroupCollection groups, CancellationToken token)
+    {
+        var replace = groups["replace"].Success;
+        var preserve = groups[Preserve].Success;
+        if (replace && preserve)
+        {
+            throw new FormatException("Cannot combine OR REPLACE with IF NOT EXISTS.");
+        }
+
+        if (exists && !replace)
+        {
+            if (preserve)
+            {
+                return;
+            }
+
+            throw new InvalidOperationException("View already exists.");
+        }
+
+        _writes[name] = SqlView.Create(groups["query"].Value, groups["labels"].Value, Lookup, token);
+
+        ITableState Lookup(string source) => name.Equals(source, StringComparison.OrdinalIgnoreCase)
+            ? throw new FormatException("A view cannot reference itself.")
+            : Resolve(source);
+    }
+
     /// <summary>Builds the replacement before making it visible, including for self-referencing queries.</summary>
     /// <param name="name">Target table.</param>
     /// <param name="groups">Parsed creation mode and source.</param>
@@ -228,16 +331,20 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <exception cref="InvalidOperationException">An existing table would be overwritten.</exception>
     private async ValueTask<long> CreateAsync(string name, GroupCollection groups, CancellationToken token)
     {
-        var preserve = groups["preserve"].Success;
+        var preserve = groups[Preserve].Success;
         var replace = groups["replace"].Success;
         if (preserve && replace)
         {
             throw new FormatException("Cannot combine OR REPLACE with IF NOT EXISTS.");
         }
 
-        if (Contains(name) && !replace)
+        if (Contains(name))
         {
-            return preserve ? 0L : throw new InvalidOperationException("Table already exists.");
+            RequireTable(name);
+            if (!replace)
+            {
+                return preserve ? 0L : throw new InvalidOperationException("Table already exists.");
+            }
         }
 
         var query = groups["query"];
@@ -340,7 +447,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
 
         if (owners.ContainsKey(index))
         {
-            if (groups["preserve"].Success)
+            if (groups[Preserve].Success)
             {
                 return;
             }

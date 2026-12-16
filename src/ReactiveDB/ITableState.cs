@@ -24,7 +24,8 @@ internal interface ITableState
 
     /// <summary>Executes a parsed query on a stable row view.</summary>
     /// <param name="statement">Validated SQL syntax.</param>
+    /// <param name="catalog">Snapshot resolver and current view nesting depth.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Projected rows.</returns>
-    SqlResult Query(Match statement, CancellationToken cancellationToken);
+    SqlResult Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken);
 }

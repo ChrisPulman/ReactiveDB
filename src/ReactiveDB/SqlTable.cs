@@ -50,7 +50,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    SqlResult ITableState.Query(Match statement, CancellationToken cancellationToken) =>
+    SqlResult ITableState.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken) =>
         SqlExtensions.Bind(SqlIndexScan.Read(this, statement, cancellationToken), statement, Layout.Selectors, cancellationToken) with { Origin = new(Layout, statement) };
 
     /// <inheritdoc/>

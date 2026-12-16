@@ -1,0 +1,138 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Stores a read-only query and its public output names without retaining any source rows.</summary>
+/// <param name="definition">Query text.</param>
+/// <param name="names">Names captured at creation.</param>
+internal sealed class SqlView(string definition, string[] names) : ITableState
+{
+    /// <summary>Projection that can reuse the original stream and its column metadata.</summary>
+    private static readonly Regex All = new(
+        @"\A\s*SELECT\s+\*\s+FROM\s+(?<source>\w+)\s*;?\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Unfiltered wildcard source, resolved afresh in the caller's snapshot.</summary>
+    private readonly string _source = All.Match(definition).Groups["source"].Value;
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    ITableState ITableState.Fork(bool trackChanges) => this;
+
+    /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">Views cannot be mutated.</exception>
+    ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, List<Row>? output, CancellationToken token) =>
+        throw new InvalidOperationException("A view is read-only.");
+
+    /// <inheritdoc/>
+    /// <exception cref="FormatException">Recursive expansion or incompatible projection.</exception>
+    SqlResult ITableState.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
+    {
+        const int maximumDepth = 64;
+        if (catalog.Depth >= maximumDepth)
+        {
+            throw new FormatException("Recursive view or too many nested views.");
+        }
+
+        if (_source.Length != 0 && catalog.Resolve(_source) is SqlTable table && Matches(table.Layout.Columns))
+        {
+            return ((ITableState)table).Query(statement, catalog, cancellationToken);
+        }
+
+        var input = CatalogQuery.Execute(definition, catalog.Resolve, cancellationToken, catalog.Depth + 1);
+        if (input.Names.Length != names.Length)
+        {
+            throw new FormatException("The view projection changed width. Replace the view to bind its new columns.");
+        }
+
+        if (All.IsMatch(statement.Value) && names.AsSpan().SequenceEqual(input.Names))
+        {
+            return input;
+        }
+
+        var bindings = new Dictionary<string, Func<Row, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < names.Length; index++)
+        {
+            var source = input.Names[index];
+            bindings.Add(names[index], row => row[source]);
+        }
+
+        return SqlExtensions.Bind(input.Rows, statement, bindings, cancellationToken);
+    }
+
+    /// <summary>Resolves the projection before a definition becomes visible.</summary>
+    /// <param name="query">Stored SQL.</param>
+    /// <param name="labels">Optional public column list.</param>
+    /// <param name="resolve">Staged sources.</param>
+    /// <param name="token">Binding cancellation.</param>
+    /// <returns>Validated definition.</returns>
+    /// <exception cref="FormatException">Duplicate labels or incompatible widths.</exception>
+    internal static SqlView Create(string query, string labels, Func<string, ITableState> resolve, CancellationToken token)
+    {
+        var result = CatalogQuery.Execute(query, resolve, token, 1);
+        var columns = labels.Length == 0 ? result.Names : labels.Split(',', StringSplitOptions.TrimEntries);
+        if (columns.Length != result.Names.Length || new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase).Count != columns.Length)
+        {
+            throw new FormatException("View column names must be distinct and match the query width.");
+        }
+
+        return new(query, columns);
+    }
+
+    /// <summary>Restores a definition without depending on catalog record order.</summary>
+    /// <param name="entry">Query followed by its column names.</param>
+    /// <returns>Immutable view.</returns>
+    internal static SqlView Read(JsonElement entry)
+    {
+        var columns = new string[entry.GetArrayLength() - 1];
+        for (var index = 0; index < columns.Length; index++)
+        {
+            columns[index] = entry[index + 1].GetString()!;
+        }
+
+        return new(entry[0].GetString()!, columns);
+    }
+
+    /// <summary>Writes a self-contained declaration in a checkpoint or journal entry.</summary>
+    /// <param name="writer">Catalog writer.</param>
+    internal void Write(Utf8JsonWriter writer)
+    {
+        writer.WriteStartArray();
+        writer.WriteStringValue(definition);
+        foreach (var name in names)
+        {
+            writer.WriteStringValue(name);
+        }
+
+        writer.WriteEndArray();
+    }
+
+    /// <summary>Checks whether delegating a projection preserves the public schema.</summary>
+    /// <param name="columns">Source schema in this snapshot.</param>
+    /// <returns>Whether every visible label and position is unchanged.</returns>
+    private bool Matches(SqlColumn[] columns)
+    {
+        if (columns.Length != names.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < columns.Length; index++)
+        {
+            if (!columns[index].Name.Equals(names[index], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

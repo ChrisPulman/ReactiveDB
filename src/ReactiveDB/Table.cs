@@ -218,7 +218,7 @@ public sealed class Table<TKey, TRow> : ITableState
     }
 
     /// <inheritdoc/>
-    SqlResult ITableState.Query(Match statement, CancellationToken cancellationToken)
+    SqlResult ITableState.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
         if (_columns.Count == 0)
         {

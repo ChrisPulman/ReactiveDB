@@ -130,3 +130,15 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Rewrite values | 10,000 | 1,721.60 µs | 1,340.33 KB |
 
 Sharing immutable rows kept the measured allocations for setting a default constant at both sizes. These are separate operations with different semantics. Results exclude journal writes, secondary indexes and foreign key validation.
+
+## View lookups
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlViewBenchmarks*' --job short --inProcess`. Setup checks that direct and view queries each return one row from a 10,000-row table. Both use the same primary key predicate.
+
+| Windows x64, .NET 10.0.14 | Mean | Allocated |
+| --- | ---: | ---: |
+| View before delegation | 1,012.99 µs | 722.13 KB |
+| View with delegation | 9.89 µs | 15.63 KB |
+| Direct query in the second run | 9.69 µs | 15.62 KB |
+
+The original view evaluated the source projection for every row before checking the key. The optimized version sends the outer query to the underlying SQL table when the view selects all columns unchanged. Direct and delegated timing intervals overlap in this short run. The measurements do not represent filtered, grouped or joined definitions.

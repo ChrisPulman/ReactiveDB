@@ -15,11 +15,12 @@ internal static class CatalogQuery
     /// <param name="sql">Statement text.</param>
     /// <param name="resolve">Table resolver for one catalog snapshot.</param>
     /// <param name="cancellationToken">Cancels enumeration.</param>
+    /// <param name="depth">Number of enclosing view definitions.</param>
     /// <returns>Projected rows.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlResult Execute(string sql, Func<string, ITableState> resolve, CancellationToken cancellationToken) =>
-        SqlScope.Execute(sql, statement => Bind(statement, resolve, cancellationToken), cancellationToken);
+    internal static SqlResult Execute(string sql, Func<string, ITableState> resolve, CancellationToken cancellationToken, int depth = 0) =>
+        SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth), cancellationToken), cancellationToken);
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>
     /// <param name="statement">Parsed selection.</param>
@@ -88,21 +89,21 @@ internal static class CatalogQuery
 
     /// <summary>Binds one query operand against the captured catalog.</summary>
     /// <param name="statement">Parsed selection.</param>
-    /// <param name="resolve">Catalog lookup.</param>
+    /// <param name="catalog">Catalog lookup and nesting level.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Bound selection.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
-    private static SqlResult Bind(Match statement, Func<string, ITableState> resolve, CancellationToken cancellationToken)
+    private static SqlResult Bind(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
-        var left = resolve(statement.Groups["table"].Value);
+        var left = catalog.Resolve(statement.Groups["table"].Value);
         if (!statement.Groups["right"].Success)
         {
-            return left.Query(statement, cancellationToken);
+            return left.Query(statement, catalog, cancellationToken);
         }
 
-        var right = resolve(statement.Groups["right"].Value);
+        var right = catalog.Resolve(statement.Groups["right"].Value);
         var allColumns = SqlGrammar.Parse("SELECT * FROM input");
-        return BindJoin(statement, left.Query(allColumns, cancellationToken), right.Query(allColumns, cancellationToken), cancellationToken);
+        return BindJoin(statement, left.Query(allColumns, catalog, cancellationToken), right.Query(allColumns, catalog, cancellationToken), cancellationToken);
     }
 
     /// <summary>Chooses which unmatched inputs to retain.</summary>

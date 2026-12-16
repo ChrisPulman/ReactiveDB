@@ -1,0 +1,10 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Supplies one consistent set of bindings while expanding nested views.</summary>
+/// <param name="Resolve">Reads a table or view in the captured catalog.</param>
+/// <param name="Depth">Enclosing view count.</param>
+internal readonly record struct SqlCatalog(Func<string, ITableState> Resolve, int Depth);

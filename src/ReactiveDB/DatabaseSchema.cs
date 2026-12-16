@@ -58,7 +58,11 @@ public sealed class DatabaseSchema
         {
             writer.WriteStartArray();
             writer.WriteStringValue(pair.Key);
-            if (pair.Value is SqlTable sql)
+            if (pair.Value is SqlView view)
+            {
+                view.Write(writer);
+            }
+            else if (pair.Value is SqlTable sql)
             {
                 SqlTableStorage.Write(writer, sql, null, null, cancellationToken);
             }
@@ -105,9 +109,12 @@ public sealed class DatabaseSchema
             cancellationToken.ThrowIfCancellationRequested();
             var entry = root[index];
             var name = entry[0].GetString()!;
-            tables.Add(name, entry[1].ValueKind == JsonValueKind.String
-                ? SqlTableStorage.Read(entry, cancellationToken)
-                : Resolve(name).Read(entry, cancellationToken));
+            tables.Add(name, entry[1].ValueKind switch
+            {
+                JsonValueKind.Array => SqlView.Read(entry[1]),
+                JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
+                _ => Resolve(name).Read(entry, cancellationToken),
+            });
         }
 
         return new(root[1].GetInt64(), tables.ToImmutable(), identity);
@@ -145,7 +152,11 @@ public sealed class DatabaseSchema
             writer.WriteStringValue(pair.Key);
             _ = before.TryGetValue(pair.Key, out var previous);
             var frozen = after.Tables[pair.Key];
-            if (frozen is SqlTable sql)
+            if (frozen is SqlView view)
+            {
+                view.Write(writer);
+            }
+            else if (frozen is SqlTable sql)
             {
                 SqlTableStorage.Write(writer, sql, (SqlTable)pair.Value, previous, cancellationToken);
             }
@@ -191,6 +202,7 @@ public sealed class DatabaseSchema
             tables[name] = entry[1].ValueKind switch
             {
                 JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
+                JsonValueKind.Array => SqlView.Read(entry[1]),
                 JsonValueKind.Null => SqlTableStorage.Apply(entry, (SqlTable)tables[name], cancellationToken),
                 _ => ReplayTyped(name, entry, tables, cancellationToken),
             };

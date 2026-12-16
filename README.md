@@ -56,6 +56,22 @@ Console.WriteLine($"{changes[0]["product"]} = {changes[0]["quantity"]}");
 
 The first run prints `Notebook = 3`. Run it again in the same directory to see `Notebook = 6`. ReactiveDB recovers the SQL schema and data from the file and its journal. Each subscription adds another three notebooks. The `UNIQUE` constraint prevents two IDs sharing a product name. `CHECK` rejects negative quantities. See [creating tables](docs/Queries.md#creating-tables) for composite keys, defaults and copying query results. Use [foreign keys](docs/Queries.md#foreign-keys) to prevent orders from referring to missing products.
 
+### Save a query as a view
+
+Append this code to the inventory example. The [view](docs/Queries.md#views) stores the query in `stock.dbrx`. Subscribing to the creation signal runs the statement. Each call to `file.Current.QuerySql` reads a fresh snapshot.
+
+```csharp
+var define = file.ExecuteSqlSignal(
+    "CREATE VIEW IF NOT EXISTS low_stock AS " +
+    "SELECT product, quantity FROM inventory WHERE quantity < 5");
+await define.CollectArrayAsync();
+var low = await file.Current.QuerySql("SELECT * FROM low_stock", token)
+    .ToSignal().CollectArrayAsync();
+Console.WriteLine($"Low stock items = {low.Length}");
+```
+
+Starting with a new file, the first run reports one low-stock item. The second run reports zero because the notebook quantity has reached six.
+
 ### Read and write typed rows
 
 The next two C# blocks form a separate program. Paste them into `Program.cs` in order. The later file and CSV examples are independent.
@@ -243,7 +259,8 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `ISqlReturningExecutor.ExecuteReturningAsync(sql, token)` | Return named columns from an insert, update or delete. |
 | `ExecuteReturningSignal(sql)` | Observe one result per affected row on each subscription. |
 | `ExecuteSqlSignal(sql)` | Run a write on each subscription and observe the count or error. |
-| `DatabaseSnapshot.QuerySql(sql, token)` | Query asynchronous rows with named column values. |
+| `DatabaseSnapshot.Names` | Enumerate table and view names in the captured catalog. |
+| `DatabaseSnapshot.QuerySql(sql, token)` | Query tables and views as asynchronous rows with named column values. |
 | `DatabaseSchema.Register` | Register a typed table and source-generated recovery metadata. SQL-created tables need no registration. |
 | `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |
 | `DatabaseFile.CheckpointAsync(token)` | Compact the checkpoint and prune covered journal segments. |

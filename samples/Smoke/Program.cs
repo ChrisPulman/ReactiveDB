@@ -167,6 +167,7 @@ try
                 _ = await transaction.ExecuteSqlAsync("INSERT INTO details SELECT code FROM amounts", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("ALTER TABLE details ADD COLUMN units INT DEFAULT 1", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("ALTER TABLE details RENAME COLUMN units TO quantity", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("CREATE VIEW units (code) AS SELECT code FROM details WHERE quantity = 1", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("UPDATE amounts SET amount = amount + 1", token).ConfigureAwait(false);
             },
             CancellationToken.None).ConfigureAwait(false);
@@ -174,7 +175,7 @@ try
 
     await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false);
     _ = await recovered.ExecuteSqlAsync("INSERT INTO details (code) VALUES (1)", CancellationToken.None).ConfigureAwait(false);
-    var matches = await recovered.Current.QuerySql("SELECT code FROM details WHERE quantity = 1 AND code = 1", CancellationToken.None).CountAsync().ConfigureAwait(false);
+    var matches = await recovered.Current.QuerySql("SELECT code FROM units WHERE code = 1", CancellationToken.None).CountAsync().ConfigureAwait(false);
     _ = await recovered.ExecuteSqlAsync("DROP INDEX copied_id", CancellationToken.None).ConfigureAwait(false);
     var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);

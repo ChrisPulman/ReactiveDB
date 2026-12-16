@@ -53,6 +53,29 @@ Deleting product 1 now fails. Delete the order or move it to another existing pr
 - Changes are checked against the resulting statement, including self-references, conflict updates and writes with `RETURNING`. A failed statement leaves prior transaction changes intact. Constraints are immediate. Cascading actions and deferred checks are unsupported.
 - Opening a `.dbrx` file rebuilds reference counts after replaying its journal. Later writes update counts for affected rows only.
 
+## Views
+
+A view is a named, read-only query. The catalog stores its SQL and output names. Its rows come from the snapshot used for each query. Use `CREATE TABLE ... AS SELECT` to keep a separate copy of the results.
+
+Pass each definition to `ExecuteSqlAsync` and read the results with `QuerySql`. This example uses the [stock table](#creating-tables).
+
+```sql
+CREATE VIEW IF NOT EXISTS reorder_list (site, item)
+    AS SELECT warehouse, product FROM stock WHERE quantity = 0;
+SELECT item FROM reorder_list WHERE site = 1;
+CREATE OR REPLACE VIEW reorder_list (site, item)
+    AS SELECT warehouse, product FROM stock WHERE quantity < 5;
+ALTER VIEW reorder_list RENAME TO low_stock;
+DROP VIEW IF EXISTS low_stock;
+```
+
+- View and table names share a case-insensitive namespace. View statements return zero affected rows. An explicit column list must have a distinct name for every output.
+- Views can read other views, typed tables with SQL bindings, joins, grouped queries and common table expressions. Use them as sources for `INSERT ... SELECT` and `CREATE TABLE ... AS`. Write changes to the underlying tables. Recursive view definitions are rejected and nesting is limited to 64 views.
+- A transaction sees its staged changes. A query created before another write retains its earlier inputs. Replacing a view leaves older snapshots usable.
+- A file stores view definitions in its journal and checkpoint. Keep the schema registration for any underlying typed tables. A view needs no registration of its own.
+- Definitions resolve source names when queried. Renaming or dropping a source does not rewrite dependent SQL. Replace the view if its source names change or a wildcard gains or loses columns. Output names remain fixed by position until replacement.
+- An unfiltered `SELECT * FROM table_name` view over a SQL table can use the underlying indexes directly when column names and positions match. More complex definitions evaluate their own query before the outer projection.
+
 ## Changing a table
 
 Use `ALTER TABLE` on SQL-created tables. Each successful statement returns zero. The following migration adds a reorder threshold to the [stock table](#creating-tables), changes the default for future inserts and widens the quantity type. Run all three statements in one transaction so they commit together.
