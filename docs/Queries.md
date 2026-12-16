@@ -832,6 +832,8 @@ The output is `(1,12,1)`, `(1,15,2)` and `(3,18,1)`. A null or empty list contri
 
 Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query. Struct expansion is not supported yet.
 
+`flatten(list)` concatenates the inner lists into one list, removing exactly one level while preserving element order. For example, `flatten([[1,2], NULL, [], [NULL,3]])` returns `[1,2,NULL,3]`. A null input returns null. An empty input returns an empty list. Null and empty inner lists contribute no elements, but null elements inside an inner list are preserved. The argument must be a list of lists (or null). Scalar inputs and non-null scalar inner elements are invalid.
+
 ### Store typed lists
 
 Append `[]` to a scalar type for each level. You can store up to 32 levels. List columns support defaults, nullability and check constraints. Use scalar columns for primary keys, unique constraints and indexes.

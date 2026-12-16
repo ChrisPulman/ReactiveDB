@@ -97,6 +97,7 @@ internal static class SqlList
             "ARRAY_LENGTH" => row => read(row) is { } value ? List(value).Count : null,
             "LIST_COUNT" => row => read(row) is { } value ? Count(List(value)) : null,
             "LIST_REVERSE" => row => read(row) is { } value ? Reverse(List(value)) : null,
+            "FLATTEN" => row => read(row) is { } value ? Flatten(List(value)) : null,
             _ => throw new FormatException($"Unknown unary function {name}."),
         };
     }
@@ -168,6 +169,38 @@ internal static class SqlList
         for (var i = 0; i < result.Length; i++)
         {
             result[i] = list[result.Length - i - 1];
+        }
+
+        return Array.AsReadOnly(result);
+    }
+
+    /// <summary>Concatenates inner lists while preserving their elements.</summary>
+    /// <param name="list">Outer list containing lists or nulls.</param>
+    /// <returns>Read-only result with one level removed.</returns>
+    /// <exception cref="FormatException">An inner value is not a list.</exception>
+    private static ReadOnlyCollection<object?> Flatten(IList list)
+    {
+        var count = 0;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] is { } value)
+            {
+                count = checked(count + List(value).Count);
+            }
+        }
+
+        var result = new object?[count];
+        var offset = 0;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] is not { } value)
+            {
+                continue;
+            }
+
+            var inner = List(value);
+            inner.CopyTo(result, offset);
+            offset += inner.Count;
         }
 
         return Array.AsReadOnly(result);
