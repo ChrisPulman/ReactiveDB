@@ -72,6 +72,7 @@ internal sealed class SqlAggregate<T>
         var keys = ResolveKeys(group, names, out _sets);
         var bindings = BindKeys(keys, columns);
         queries?.Map(bindings);
+        Dictionary<(string Arguments, string? Filter), int>? pairs = null;
         var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
         _outputs = new (string, Func<object?[], object?>)[names.Length];
         var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -120,9 +121,9 @@ internal sealed class SqlAggregate<T>
                 return reductions[(expression, filter)] = SqlGrouping.Identifier(expression, keys, _sets, filter);
             }
 
-            var position = keys.Count + _items.Count;
-            _items.Add(_binder.Bind(expression, columns, filter));
-            return reductions[(expression, filter)] = values => values[position];
+            var item = _binder.Bind(expression, columns, filter);
+            var read = item.Second is null ? BindScalar(item) : BindStatistic(item, expression, filter, pairs ??= []);
+            return reductions[(expression, filter)] = read;
         }
     }
 
@@ -229,6 +230,7 @@ internal sealed class SqlAggregate<T>
     private static object? Finish(in Projection item, State state) => item.Operation switch
     {
         CountOperation => state.Count,
+        _ when item.Second is not null => SqlPairedStats.Read((SqlPairedStats?)state.Selected, item.Operation),
         _ when state.Count == 0 => null,
         TextOperation when item.Separator is null => null,
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
@@ -412,13 +414,48 @@ internal sealed class SqlAggregate<T>
     {
         for (var index = 0; index < _items.Count; index++)
         {
-            values[_keys.Count + index] = Finish(_items[index], states[index]);
+            var item = _items[index];
+            values[_keys.Count + index] = item.Second is null ? Finish(item, states[index]) : states[index].Selected;
         }
 
         if (_having is null || _having(values) == true)
         {
             results.Add(Project(values));
         }
+    }
+
+    /// <summary>Allocates a slot for one scalar reduction.</summary>
+    /// <param name="item">Bound reduction.</param>
+    /// <returns>Accessor for its final value.</returns>
+    private Func<object?[], object?> BindScalar(in Projection item)
+    {
+        var position = _keys.Count + _items.Count;
+        _items.Add(item);
+        return values => values[position];
+    }
+
+    /// <summary>Shares one accumulator for identical arguments, filters and distinct policies.</summary>
+    /// <param name="item">Paired reduction.</param>
+    /// <param name="expression">Complete call including any local ordering.</param>
+    /// <param name="filter">Local predicate.</param>
+    /// <param name="pairs">Positions already bound for this query.</param>
+    /// <returns>Accessor for the requested statistic.</returns>
+    private Func<object?[], object?> BindStatistic(
+        in Projection item,
+        string expression,
+        string? filter,
+        Dictionary<(string Arguments, string? Filter), int> pairs)
+    {
+        var key = (expression[expression.IndexOf('(')..], filter);
+        if (!pairs.TryGetValue(key, out var slot))
+        {
+            slot = _keys.Count + _items.Count;
+            pairs.Add(key, slot);
+            _items.Add(item);
+        }
+
+        var operation = item.Operation;
+        return values => SqlPairedStats.Read((SqlPairedStats?)values[slot], operation);
     }
 
     /// <summary>Evaluates the select list over the finished key and reduction slots.</summary>
@@ -665,21 +702,46 @@ internal sealed class SqlAggregate<T>
             var argument = match.Groups["argument"].Value;
             var order = SqlGrammar.SplitOrdering(ref argument);
             var distinct = match.Groups["distinct"].Success;
+            if (SqlPairedStats.Supports(operation))
+            {
+                RequiresScan = true;
+                return BindPair(operation, argument, columns, distinct, predicate, order);
+            }
+
             var separator = Delimiter(operation, ref argument);
             var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator };
-            if (order is null)
+            return BindOrdering(item, argument, order, columns);
+        }
+
+        /// <summary>Binds paired statistics without creating a tuple per input row.</summary>
+        /// <param name="operation">Reduction name.</param>
+        /// <param name="argument">Dependent and independent expressions.</param>
+        /// <param name="columns">Input bindings.</param>
+        /// <param name="distinct">Whether to deduplicate pairs.</param>
+        /// <param name="filter">Local filter.</param>
+        /// <param name="order">Optional local ordering.</param>
+        /// <returns>Bound pair.</returns>
+        /// <exception cref="FormatException">Invalid argument count.</exception>
+        private static Projection BindPair(
+            string operation,
+            string argument,
+            Dictionary<string, Func<T, object?>> columns,
+            bool distinct,
+            Func<T, bool?>? filter,
+            string? order)
+        {
+            var parts = SqlGrammar.Split(argument);
+            if (parts.Length != 2)
             {
-                return item;
+                throw new FormatException("Expected two expressions for a paired statistic.");
             }
 
-            var terms = SqlOrderedValues<T>.Bind(order, columns, argument, distinct);
-            if (item.Operation is FirstOperation or LastOperation or "ANY_VALUE" or ModeOperation or ListOperation or TextOperation)
+            if (order is not null)
             {
-                RequiresScan |= terms is not [{ Read: null }];
-                return item with { Terms = terms };
+                _ = SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
             }
 
-            return item;
+            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Second: new SqlExpression<T>(parts[1], columns).Bind());
         }
 
         /// <summary>Separates a constant string delimiter from the input expression.</summary>
@@ -709,6 +771,29 @@ internal sealed class SqlAggregate<T>
 
             var literal = SqlConstants.ConvertLiteral(parts[1]);
             return literal is null ? null : SqlMath.Text(literal);
+        }
+
+        /// <summary>Validates local ordering and retains it for order-sensitive reductions.</summary>
+        /// <param name="item">Input projection.</param>
+        /// <param name="argument">Argument expression.</param>
+        /// <param name="order">Local ordering.</param>
+        /// <param name="columns">Input bindings.</param>
+        /// <returns>Ordered projection.</returns>
+        private Projection BindOrdering(in Projection item, string argument, string? order, Dictionary<string, Func<T, object?>> columns)
+        {
+            if (order is null)
+            {
+                return item;
+            }
+
+            var terms = SqlOrderedValues<T>.Bind(order, columns, argument, item.Distinct);
+            if (item.Operation is FirstOperation or LastOperation or "ANY_VALUE" or ModeOperation or ListOperation or TextOperation)
+            {
+                RequiresScan |= terms is not [{ Read: null }];
+                return item with { Terms = terms };
+            }
+
+            return item;
         }
 
         /// <summary>Normalizes aliases and binds Boolean arguments as complete predicates.</summary>
@@ -774,13 +859,15 @@ internal sealed class SqlAggregate<T>
     /// <param name="Filter">Optional row predicate applied before evaluating the argument.</param>
     /// <param name="Separator">String concatenation delimiter.</param>
     /// <param name="Terms">Ordering for an order-sensitive reduction.</param>
+    /// <param name="Second">Independent expression for paired statistics.</param>
     private readonly record struct Projection(
         string Operation,
         Func<T, object?> Read,
         bool Distinct,
         Func<T, bool?>? Filter,
         string? Separator = null,
-        SqlOrderedValues<T>.Term[]? Terms = null)
+        SqlOrderedValues<T>.Term[]? Terms = null,
+        Func<T, object?>? Second = null)
     {
         /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
         internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
@@ -831,6 +918,12 @@ internal sealed class SqlAggregate<T>
         public void Add(in Projection item, T row, Comparison<object?> compare)
         {
             var value = item.Read(row);
+            if (item.Second is { } second)
+            {
+                AddPair(item, value, second(row));
+                return;
+            }
+
             if (!Accept(item, value))
             {
                 return;
@@ -869,6 +962,21 @@ internal sealed class SqlAggregate<T>
             {
                 Sum -= Convert.ToDecimal(value, CultureInfo.InvariantCulture);
             }
+        }
+
+        /// <summary>Updates a statistic only for complete pairs.</summary>
+        /// <param name="item">Bound reduction.</param>
+        /// <param name="y">Dependent value.</param>
+        /// <param name="x">Independent value.</param>
+        private void AddPair(in Projection item, object? y, object? x)
+        {
+            if (y is null || x is null)
+            {
+                return;
+            }
+
+            var paired = (SqlPairedStats)(Selected ??= new SqlPairedStats());
+            paired.Add(y, x, item.Distinct);
         }
 
         /// <summary>Accumulates one accepted value in input order.</summary>

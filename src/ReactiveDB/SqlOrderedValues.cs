@@ -30,9 +30,10 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms)
     /// <param name="columns">Input columns.</param>
     /// <param name="argument">Aggregate input expression.</param>
     /// <param name="distinct">Whether to restrict ordering to the aggregate input.</param>
+    /// <param name="second">Second valid argument for a paired reduction.</param>
     /// <returns>Bound ordering.</returns>
     /// <exception cref="FormatException">Empty or incompatible ordering term.</exception>
-    internal static Term[] Bind(string order, Dictionary<string, Func<T, object?>> columns, string argument, bool distinct)
+    internal static Term[] Bind(string order, Dictionary<string, Func<T, object?>> columns, string argument, bool distinct, string? second = null)
     {
         var parts = SqlGrammar.Split(order);
         var terms = new Term[parts.Length];
@@ -42,7 +43,7 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms)
             var key = match.Groups["key"].Value;
             var comparison = argument.Contains('\'') ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
             var reuse = key.Equals(argument, comparison);
-            if (!match.Success || (distinct && !reuse))
+            if (!match.Success || (distinct && !reuse && !key.Equals(second, StringComparison.OrdinalIgnoreCase)))
             {
                 throw new FormatException("Expected an aggregate order key compatible with the input.");
             }

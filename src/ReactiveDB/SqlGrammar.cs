@@ -21,7 +21,7 @@ internal static class SqlGrammar
     internal const string ReductionNames = "count|sum|avg|min|max|median|mode|first|arbitrary|last|any_value|list|array_agg|bool_and|bool_or|string_agg|group_concat|listagg";
 
     /// <summary>All reductions, including sample and population statistics.</summary>
-    internal const string AggregateNames = $"{ReductionNames}|var_pop|var_samp|variance|stddev_pop|stddev_samp|stddev";
+    internal const string AggregateNames = $"{ReductionNames}|var_pop|var_samp|variance|stddev_pop|stddev_samp|stddev|{SqlPairedStats.Names}";
 
     /// <summary>Aggregate identifiers recognized in group filters.</summary>
     internal static readonly FrozenSet<string> Reductions = AggregateNames.Split('|').ToFrozenSet(StringComparer.OrdinalIgnoreCase);
