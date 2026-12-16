@@ -28,9 +28,10 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
     /// <param name="argument">Aggregate input expression.</param>
     /// <param name="distinct">Whether to restrict ordering to the aggregate input.</param>
     /// <param name="second">Second valid argument for a paired reduction.</param>
+    /// <param name="outer">Enclosing lexical scope.</param>
     /// <returns>Bound ordering.</returns>
     /// <exception cref="FormatException">Empty or incompatible ordering term.</exception>
-    internal static Term[] Bind(string order, Dictionary<string, Func<T, object?>> columns, string argument, bool distinct, string? second = null)
+    internal static Term[] Bind(string order, Dictionary<string, Func<T, object?>> columns, string argument, bool distinct, string? second = null, SqlCorrelation? outer = null)
     {
         var parts = SqlGrammar.Split(order);
         var terms = new Term[parts.Length];
@@ -47,7 +48,7 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
 
             var descending = match.Groups["direction"].Value.Equals("DESC", StringComparison.OrdinalIgnoreCase);
             var first = match.Groups["nulls"].Value.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
-            terms[index] = new(new(key, descending, first), reuse ? null : new SqlExpression<T>(key, columns, true).Bind());
+            terms[index] = new(new(key, descending, first), reuse ? null : new SqlExpression<T>(key, columns, true) { Outer = outer }.Bind());
         }
 
         return terms;

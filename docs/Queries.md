@@ -677,7 +677,7 @@ ORDER BY i
 | 2 | 1 |
 | 3 | 2 |
 
-Each row supplies its own parameters. A local alias hides an outer alias of the same name. Correlated scalar queries support aggregates, inner ordering and limits. A scalar query returning multiple rows raises `InvalidOperationException`. Use `EXISTS`, `IN`, `ANY`, `SOME` or `ALL` when several rows can match.
+Each row supplies its own parameters. A local alias hides an outer alias of the same name. Correlated scalar queries support aggregates, [ordering by an enclosing value](OrderedOuter.md), inner ordering and limits. A scalar query returning multiple rows raises `InvalidOperationException`. Use `EXISTS`, `IN`, `ANY`, `SOME` or `ALL` when several rows can match.
 
 A direct equality such as `WHERE b.j = a.i` can use an index built once per enumeration. The index preserves duplicate inner rows and excludes null keys. Integer series check bounds and stride directly. Other predicates can scan the inner input for each outer row. Use a replayable input for those queries.
 

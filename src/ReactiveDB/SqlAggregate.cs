@@ -800,7 +800,7 @@ internal sealed class SqlAggregate<T>
                 throw new FormatException("The extrema limit must be a positive integer.");
             }
 
-            var terms = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
+            var terms = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1], outer);
             return new(
                 operation,
                 new SqlExpression<T>(parts[0], columns) { Outer = outer }.Bind(),
@@ -836,7 +836,7 @@ internal sealed class SqlAggregate<T>
                 throw new FormatException("Expected two expressions for a paired statistic.");
             }
 
-            var ordered = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
+            var ordered = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1], outer);
             var terms = SqlPairedStats.IsWeighted(operation) ? ordered : null;
             return new(
                 operation,
@@ -930,7 +930,7 @@ internal sealed class SqlAggregate<T>
                 return item;
             }
 
-            var terms = SqlOrderedValues<T>.Bind(order, columns, argument, item.Distinct);
+            var terms = SqlOrderedValues<T>.Bind(order, columns, argument, item.Distinct, outer: Outer);
             if (OrderedNumber(item.Operation))
             {
                 RequiresScan = true;
