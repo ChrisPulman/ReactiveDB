@@ -1,0 +1,194 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections;
+using System.Collections.ObjectModel;
+
+namespace ReactiveDB;
+
+/// <summary>Copies, sorts and deduplicates SQL lists.</summary>
+internal static class SqlListOperations
+{
+    /// <summary>Maximum normal sort arguments.</summary>
+    private const int SortArguments = 3;
+
+    /// <summary>Null option index.</summary>
+    private const int NullIndex = 2;
+
+    /// <summary>Supported SQL names.</summary>
+    private static readonly string[] Names =
+    [
+        "LIST_SORT", "ARRAY_SORT", "LIST_REVERSE_SORT", "ARRAY_REVERSE_SORT",
+        "LIST_DISTINCT", "ARRAY_DISTINCT", "LIST_UNIQUE", "ARRAY_UNIQUE",
+    ];
+
+    /// <summary>Shares numeric equality and hashing with scalar SQL joins.</summary>
+    private static readonly SqlJoinKeys ScalarKeys = new([], false);
+
+    /// <summary>Identifies supported names.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Whether supported.</returns>
+    internal static bool Supports(string name) => Array.IndexOf(Names, name) >= 0;
+
+    /// <summary>Binds list ordering and set functions.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Argument readers.</param>
+    /// <returns>Bound reader.</returns>
+    /// <exception cref="FormatException">Invalid arity.</exception>
+    internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
+    {
+        var reverse = name.EndsWith("REVERSE_SORT", StringComparison.Ordinal);
+        var sort = name.EndsWith("SORT", StringComparison.Ordinal);
+
+        if (args.Count < 1 || args.Count > Maximum(sort, reverse))
+        {
+            throw new FormatException($"Invalid arguments for {name}.");
+        }
+
+        if (sort)
+        {
+            return row => Sort(args, row, reverse);
+        }
+
+        var countOnly = name.EndsWith("UNIQUE", StringComparison.Ordinal);
+        return row => args[0](row) is { } source ? Distinct(SqlList.List(source), countOnly) : null;
+    }
+
+    /// <summary>Gets valid arity.</summary>
+    /// <param name="sort">Sort flag.</param>
+    /// <param name="reverse">Reverse flag.</param>
+    /// <returns>Maximum.</returns>
+    private static int Maximum(bool sort, bool reverse)
+    {
+        if (!sort)
+        {
+            return 1;
+        }
+
+        return reverse ? NullIndex : SortArguments;
+    }
+
+    /// <summary>Counts unique values or returns them in first occurrence order.</summary>
+    /// <param name="source">List operand.</param>
+    /// <param name="countOnly">Skip materializing the output list.</param>
+    /// <returns>Number of distinct elements or a read-only result.</returns>
+    private static object Distinct(IList source, bool countOnly)
+    {
+        List<object?>? output = countOnly ? null : [];
+        var count = Collect(source, output);
+        return output is null ? (object)count : output.AsReadOnly();
+    }
+
+    /// <summary>Uses content hashes for nested lists and SQL equality for scalar keys.</summary>
+    /// <param name="source">Input values.</param>
+    /// <param name="output">Optional destination in insertion order.</param>
+    /// <returns>Distinct non-null element count.</returns>
+    private static int Collect(IList source, List<object?>? output)
+    {
+        var seen = new HashSet<object>(ScalarKeys);
+        HashSet<object?[]>? nested = null;
+        for (var i = 0; i < source.Count; i++)
+        {
+            if (source[i] is not { } element)
+            {
+                continue;
+            }
+
+            var added = element is ReadOnlyCollection<object?>
+                ? (nested ??= CreateNested()).Add([element])
+                : seen.Add(element);
+            if (added)
+            {
+                output?.Add(element);
+            }
+        }
+
+        return seen.Count + (nested?.Count ?? 0);
+    }
+
+    /// <summary>Allocates a structural set only for lists containing lists.</summary>
+    /// <returns>Content-based SQL keys.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static HashSet<object?[]> CreateNested() =>
+#if NET11_0_OR_GREATER
+        [with(SqlKeyComparer.Instance)];
+#else
+        new(SqlKeyComparer.Instance);
+#endif
+
+    /// <summary>Sorts a detached copy, propagating null options.</summary>
+    /// <typeparam name="T">Input type.</typeparam>
+    /// <param name="args">List and ordering expressions.</param>
+    /// <param name="row">Current input.</param>
+    /// <param name="reverse">Use descending order with an optional null placement.</param>
+    /// <returns>Sorted list or SQL null.</returns>
+    private static ReadOnlyCollection<object?>? Sort<T>(List<Func<T, object?>> args, T row, bool reverse)
+    {
+        if (args[0](row) is not { } input)
+        {
+            return null;
+        }
+
+        var source = SqlList.List(input);
+        var nullIndex = reverse ? 1 : NullIndex;
+        var direction = !reverse && args.Count > 1 ? args[1](row) : "ASC";
+        var nulls = args.Count > nullIndex ? args[nullIndex](row) : "NULLS LAST";
+        if (direction is null || nulls is null)
+        {
+            return null;
+        }
+
+        var descending = reverse || Option(direction, "ASC", "DESC");
+        var first = Option(nulls, "NULLS LAST", "NULLS FIRST");
+        var values = new object?[source.Count];
+        source.CopyTo(values, 0);
+        Array.Sort(values, (left, right) => Compare(left, right, first, descending));
+        return Array.AsReadOnly(values);
+    }
+
+    /// <summary>Compares sorted elements.</summary>
+    /// <param name="left">First.</param>
+    /// <param name="right">Second.</param>
+    /// <param name="first">Nulls first.</param>
+    /// <param name="descending">Descending.</param>
+    /// <returns>Order.</returns>
+    private static int Compare(object? left, object? right, bool first, bool descending)
+    {
+        if (left is null)
+        {
+            if (right is null)
+            {
+                return 0;
+            }
+
+            return first ? -1 : 1;
+        }
+
+        if (right is null)
+        {
+            return first ? 1 : -1;
+        }
+
+        var result = SqlComparison.Compare(left, right);
+        return descending ? -Math.Sign(result) : result;
+    }
+
+    /// <summary>Validates an ordering option.</summary>
+    /// <param name="value">Option value.</param>
+    /// <param name="negative">False option.</param>
+    /// <param name="positive">True option.</param>
+    /// <returns>Selected option.</returns>
+    /// <exception cref="FormatException">Invalid option.</exception>
+    private static bool Option(object? value, string negative, string positive)
+    {
+        var text = value as string;
+        if (string.Equals(text, positive, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return string.Equals(text, negative, StringComparison.OrdinalIgnoreCase) ? false : throw new FormatException("Invalid list ordering option.");
+    }
+}
