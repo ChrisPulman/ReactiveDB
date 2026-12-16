@@ -18,7 +18,7 @@ internal static class SqlMath
     internal static object? Binary(object? left, object? right, string operation) =>
         left is null || right is null ? null : operation switch
         {
-            "||" => string.Concat(Text(left), Text(right)),
+            "||" => SqlListConcat.Operator(left, right),
             "<->" => SqlVector.Evaluate(left, right, SqlVector.Distance),
             "<=>" => SqlVector.Evaluate(left, right, static (a, b) => 1 - SqlVector.Similarity(a, b)),
             _ => Numeric(left, right, operation),

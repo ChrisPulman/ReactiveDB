@@ -155,16 +155,33 @@ internal sealed class SqlExpression<T>(
     /// <summary>Concatenates non-null operands.</summary>
     /// <param name="args">Bound arguments.</param>
     /// <param name="row">Current row.</param>
-    /// <returns>Combined text.</returns>
-    private static string Concatenate(List<Func<T, object?>> args, T row)
+    /// <returns>Combined text or a read-only list.</returns>
+    private static object Concatenate(List<Func<T, object?>> args, T row)
     {
-        var builder = new StringBuilder();
+        StringBuilder? builder = null;
+        List<object?>? list = null;
         foreach (var argument in args)
         {
-            _ = builder.Append(SqlMath.Text(argument(row)));
+            var value = argument(row);
+            if (value is null)
+            {
+                continue;
+            }
+
+            if (value is System.Collections.IList and not byte[])
+            {
+                SqlListConcat.Validate(builder is not null);
+                list ??= [];
+                SqlListConcat.Append(list, SqlList.List(value));
+            }
+            else
+            {
+                SqlListConcat.Validate(list is not null);
+                _ = (builder ??= new StringBuilder()).Append(SqlMath.Text(value));
+            }
         }
 
-        return builder.ToString();
+        return list is null ? builder?.ToString() ?? string.Empty : list.AsReadOnly();
     }
 
     /// <summary>Evaluates only as many operands as necessary.</summary>
