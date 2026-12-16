@@ -54,7 +54,7 @@ var changes = await add.CollectArrayAsync();
 Console.WriteLine($"{changes[0]["product"]} = {changes[0]["quantity"]}");
 ```
 
-The first run prints `Notebook = 3`. Run it again in the same directory to see `Notebook = 6`. ReactiveDB recovers the SQL schema and data from the file and its journal. Each subscription adds another three notebooks. The `UNIQUE` constraint prevents two IDs sharing a product name. `CHECK` rejects negative quantities. See [creating tables](docs/Queries.md#creating-tables) for composite keys, defaults and copying query results.
+The first run prints `Notebook = 3`. Run it again in the same directory to see `Notebook = 6`. ReactiveDB recovers the SQL schema and data from the file and its journal. Each subscription adds another three notebooks. The `UNIQUE` constraint prevents two IDs sharing a product name. `CHECK` rejects negative quantities. See [creating tables](docs/Queries.md#creating-tables) for composite keys, defaults and copying query results. Use [foreign keys](docs/Queries.md#foreign-keys) to prevent orders from referring to missing products.
 
 ### Read and write typed rows
 

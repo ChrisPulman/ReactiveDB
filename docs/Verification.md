@@ -93,3 +93,16 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Conflict update allocated | 22.63 KB | 21.72 KB | 21.72 KB |
 
 The isolated SQL writer can iterate its own set directly, avoiding a copy of the changed keys. Both runs allocated less. The update means were higher and the short runs had overlapping confidence intervals. These measurements do not establish a throughput improvement.
+
+## Foreign key benchmarks
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlForeignBenchmarks*' --job short --inProcess`. Setup creates two parents and a population of children referencing the first. Each parent update changes a non-key value. Each child write moves one existing row between parents by primary key.
+
+| Operation on Windows x64, .NET 10.0.14 | Child rows | Mean | Allocated |
+| --- | ---: | ---: | ---: |
+| Parent update | 1,000 | 9.55 µs | 8.75 KB |
+| Parent update | 100,000 | 10.15 µs | 8.75 KB |
+| Move child | 1,000 | 18.57 µs | 19.78 KB |
+| Move child | 100,000 | 12.69 µs | 20.22 KB |
+
+The parent write allocated the same amount at both sizes. The child write allocated 0.44 KB more at the larger size. Timing intervals overlap, so these short runs cannot establish a speed difference.

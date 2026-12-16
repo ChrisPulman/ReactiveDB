@@ -27,6 +27,9 @@ public sealed class DatabaseSnapshot
     /// <summary>Gets table names in unspecified order.</summary>
     public IEnumerable<string> Names => Tables.Keys;
 
+    /// <summary>Gets the immutable reference counts shared across transaction versions.</summary>
+    internal ImmutableArray<SqlRelation> Relations { get; init; } = [];
+
     /// <summary>Gets the durable commit identity, preserved across compaction.</summary>
     internal Guid CommitId { get; }
 

@@ -23,7 +23,7 @@ internal sealed class SqlUniqueIndex
         _positions = Array.ConvertAll(names, columns.IndexOf);
         if (Names.Count != names.Length || Array.IndexOf(_positions, -1) >= 0)
         {
-            throw new FormatException("UNIQUE requires distinct, existing columns.");
+            throw new FormatException("A key requires distinct, existing columns.");
         }
 
         Entries = ImmutableDictionary<object, object>.Empty;
@@ -38,6 +38,9 @@ internal sealed class SqlUniqueIndex
         _positions = source._positions;
         Entries = entries;
     }
+
+    /// <summary>Gets key components in index order.</summary>
+    internal int[] Positions => _positions;
 
     /// <summary>Gets the column names for conflict target resolution.</summary>
     internal ImmutableHashSet<string> Names { get; }

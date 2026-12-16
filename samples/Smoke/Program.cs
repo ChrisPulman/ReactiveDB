@@ -161,12 +161,15 @@ try
             async (transaction, token) =>
             {
                 _ = await transaction.Open(numbers).InsertAsync([int.MaxValue], token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("CREATE TABLE details (code INT REFERENCES amounts(code))", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("INSERT INTO details SELECT code FROM amounts", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("UPDATE amounts SET amount = amount + 1", token).ConfigureAwait(false);
             },
             CancellationToken.None).ConfigureAwait(false);
     }
 
     await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false);
+    _ = await recovered.ExecuteSqlAsync("INSERT INTO details VALUES (1)", CancellationToken.None).ConfigureAwait(false);
     var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);

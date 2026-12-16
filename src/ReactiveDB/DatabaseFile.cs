@@ -81,7 +81,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                 ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
                 : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
-            return new(fullPath, lease, schema, recovered);
+            return new(fullPath, lease, schema, SqlRelations.Restore(recovered, cancellationToken));
         }
         catch
         {

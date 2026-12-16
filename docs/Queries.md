@@ -35,6 +35,24 @@ DROP TABLE IF EXISTS reorder;
 
 SQL-created tables persist their declarations and values in `.dbrx` files. Pass an empty `DatabaseSchema` when all tables are SQL-created. For a mixed catalog, register the C# tables. The checkpoint includes each SQL declaration, and subsequent journal records store changed rows.
 
+### Foreign keys
+
+Create the referenced table first. Pass each statement separately to `ExecuteSqlAsync` or run them in order inside one `WriteAsync` transaction.
+
+```sql
+CREATE TABLE products (id INTEGER PRIMARY KEY, sku VARCHAR UNIQUE);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id));
+INSERT INTO products VALUES (1, 'NB');
+INSERT INTO orders VALUES (10, 1);
+```
+
+Deleting product 1 now fails. Delete the order or move it to another existing product first. To remove the tables, drop `orders` before `products`. Even an empty referencing table prevents dropping or replacing the referenced table.
+
+- Use `REFERENCES products` for the primary key or `REFERENCES products(sku)` for the unique text key. Source and target types must match. Both tables must be SQL-created.
+- For a composite key, add a table constraint such as `FOREIGN KEY (site, item) REFERENCES stock(warehouse, product)`. Columns pair in the specified order. If any component is null, the row needs no match. Use `NOT NULL` on every component to require a match.
+- Changes are checked against the resulting statement, including self-references, conflict updates and writes with `RETURNING`. A failed statement leaves prior transaction changes intact. Constraints are immediate. Cascading actions and deferred checks are unsupported.
+- Opening a `.dbrx` file rebuilds reference counts after replaying its journal. Later writes update counts for affected rows only.
+
 ## SQL writes
 
 Use `ExecuteSqlAsync` on a `Database`, `DatabaseFile` or active `DatabaseTransaction`. Pass one statement per call. A database or file commits on success. A transaction stages the change until its callback completes successfully. Let a failure propagate out of the callback to roll back the entire group.

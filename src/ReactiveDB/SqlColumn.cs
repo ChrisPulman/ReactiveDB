@@ -28,8 +28,9 @@ internal sealed class SqlColumn
     /// <summary>Initializes a new instance of the <see cref="SqlColumn"/> class.</summary>
     /// <param name="text">Column declaration.</param>
     /// <param name="checks">Predicates bound once all column names are known.</param>
+    /// <param name="references">Foreign keys bound after schema creation.</param>
     /// <exception cref="FormatException">Invalid column type or constraints.</exception>
-    internal SqlColumn(string text, List<string> checks)
+    internal SqlColumn(string text, List<string> checks, List<SqlReference> references)
     {
         var match = Declaration.Match(text);
         if (!match.Success)
@@ -44,7 +45,7 @@ internal sealed class SqlColumn
         var hasDefault = false;
         while (rest.Length != 0)
         {
-            if (SqlLayout.TakeCheck(ref rest, checks))
+            if (SqlLayout.TakeCheck(ref rest, checks) || SqlReference.TryColumn(ref rest, Name, references))
             {
                 continue;
             }
@@ -100,6 +101,11 @@ internal sealed class SqlColumn
     /// <exception cref="FormatException">The value cannot be represented.</exception>
     internal object? ConvertValue(object? value) =>
         value is null ? null : _convert(value) ?? throw new FormatException($"Invalid value for column '{Name}'.");
+
+    /// <summary>Checks shared conversion semantics, including SQL aliases.</summary>
+    /// <param name="other">Referenced column.</param>
+    /// <returns>Whether the two columns have compatible key types.</returns>
+    internal bool Compatible(SqlColumn other) => _convert == other._convert || TypeName.Equals(other.TypeName, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Accepts each attribute at most once.</summary>
     /// <param name="group">Recognized attribute.</param>

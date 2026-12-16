@@ -11,6 +11,9 @@ namespace ReactiveDB;
 /// <param name="output">Optional destination for projected rows.</param>
 internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, object?>>? output = null)
 {
+    /// <summary>Capture containing the destination name.</summary>
+    internal const string TableGroup = "table";
+
     /// <summary>Quoted literals remain intact when recognizing assignments and predicates.</summary>
     private const string Expression = "(?:[^';]|'(?:[^']|'')*')";
 

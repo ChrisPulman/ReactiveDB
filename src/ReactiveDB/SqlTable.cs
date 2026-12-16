@@ -31,8 +31,8 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     /// <summary>Gets the indexed data.</summary>
     internal Table<object, SqlRecord> Data { get; private set; } = table;
 
-    /// <summary>Gets or sets the unique indexes for the current row version.</summary>
-    private SqlUniqueIndex[] Indexes { get; set; } = layout.EmptyIndexes;
+    /// <summary>Gets the unique indexes for the current row version.</summary>
+    internal SqlUniqueIndex[] Indexes { get; private set; } = layout.EmptyIndexes;
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -48,7 +48,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, List<Row>? output, CancellationToken token)
     {
         var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output);
-        return Indexes.Length == 0
+        return Indexes.Length == 0 && !transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
             ? Writer(Data, projection).ExecuteAsync(command, transaction, token)
             : ExecuteIndexedAsync(command, transaction, projection, token);
     }
@@ -105,9 +105,15 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     {
         var keys = new HashSet<object>();
         var candidate = Data.Stage(keys);
-        var conflict = SqlIndexConflict.Bind(command.Groups, Layout, Data.Current.Rows, Indexes);
+        var conflict = Indexes.Length == 0 ? null : SqlIndexConflict.Bind(command.Groups, Layout, Data.Current.Rows, Indexes);
         var count = await Writer(candidate, projection, conflict).ExecuteAsync(command, transaction, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
+        if (!transaction.Relations.IsEmpty)
+        {
+            var after = new SqlTable(Layout, candidate) { Indexes = indexes };
+            transaction.Relations = SqlRelations.Apply(transaction, command.Groups[SqlCommand.TableGroup].Value, this, after, keys, token);
+        }
+
         foreach (var key in keys)
         {
             _ = Changes?.TryAdd(key, 0);

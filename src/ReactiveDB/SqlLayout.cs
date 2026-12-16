@@ -39,17 +39,18 @@ internal sealed class SqlLayout
     {
         Declaration = declaration;
         var columns = new List<SqlColumn>();
-        var keys = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
+        var keys = new List<string>();
         var checks = new List<string>();
         var unique = new List<string[]>();
+        var references = new List<SqlReference>();
         foreach (var field in SqlGrammar.Split(declaration))
         {
-            if (TableConstraint(field, checks, keys, unique))
+            if (SqlReference.TryTable(field, references) || TableConstraint(field, checks, keys, unique))
             {
                 continue;
             }
 
-            var column = new SqlColumn(field, checks);
+            var column = new SqlColumn(field, checks, references);
             if (column.Unique)
             {
                 unique.Add([column.Name]);
@@ -63,12 +64,24 @@ internal sealed class SqlLayout
             columns.Add(column);
         }
 
+        References = references.ToArray();
         Columns = columns.ToArray();
-        KeyColumns = keys.ToImmutable();
-        _keys = Bind();
+        KeyColumns = ImmutableHashSet.CreateRange(StringComparer.OrdinalIgnoreCase, keys);
+        if (KeyColumns.Count != keys.Count)
+        {
+            throw new FormatException("Repeated primary key column.");
+        }
+
+        _keys = Bind(keys);
         EmptyIndexes = unique.ConvertAll(names => new SqlUniqueIndex(names, Selectors)).ToArray();
         _checks = BindChecks(checks);
     }
+
+    /// <summary>Gets the foreign keys to bind against a complete catalog.</summary>
+    internal SqlReference[] References { get; }
+
+    /// <summary>Gets primary key positions in physical index order.</summary>
+    internal int[] Positions => _keys;
 
     /// <summary>Gets empty index definitions shared by new snapshots.</summary>
     internal SqlUniqueIndex[] EmptyIndexes { get; }
@@ -163,7 +176,7 @@ internal sealed class SqlLayout
     /// <param name="unique">Independent unique keys.</param>
     /// <returns>Whether a table constraint was found.</returns>
     /// <exception cref="FormatException">Extraneous text follows a check.</exception>
-    private static bool TableConstraint(string field, List<string> checks, ImmutableHashSet<string>.Builder keys, List<string[]> unique)
+    private static bool TableConstraint(string field, List<string> checks, List<string> keys, List<string[]> unique)
     {
         if (TakeCheck(ref field, checks))
         {
@@ -192,21 +205,15 @@ internal sealed class SqlLayout
     /// <summary>Validates a primary key declaration.</summary>
     /// <param name="keys">Columns already declared.</param>
     /// <param name="names">Proposed key.</param>
-    /// <exception cref="FormatException">Multiple or duplicate keys.</exception>
-    private static void DeclareKey(ImmutableHashSet<string>.Builder keys, ReadOnlySpan<string> names)
+    /// <exception cref="FormatException">Multiple primary key declarations.</exception>
+    private static void DeclareKey(List<string> keys, ReadOnlySpan<string> names)
     {
         if (keys.Count != 0)
         {
             throw new FormatException("A table can have only one primary key.");
         }
 
-        foreach (var name in names)
-        {
-            if (!keys.Add(name))
-            {
-                throw new FormatException($"Repeated primary key column '{name}'.");
-            }
-        }
+        keys.AddRange(names);
     }
 
     /// <summary>Resolves predicates after all columns have been declared.</summary>
@@ -252,11 +259,11 @@ internal sealed class SqlLayout
     }
 
     /// <summary>Resolves key components and column accessors once.</summary>
+    /// <param name="keys">Key columns in declaration order.</param>
     /// <returns>Key positions.</returns>
     /// <exception cref="FormatException">Invalid column names.</exception>
-    private int[] Bind()
+    private int[] Bind(List<string> keys)
     {
-        var positions = new List<int>(KeyColumns.Count);
         for (var index = 0; index < Columns.Length; index++)
         {
             var offset = index;
@@ -267,17 +274,14 @@ internal sealed class SqlLayout
             }
 
             Defaults.Add(name, Columns[index].DefaultValue);
-            if (KeyColumns.Contains(name))
-            {
-                positions.Add(index);
-            }
         }
 
-        if (Columns.Length == 0 || positions.Count != KeyColumns.Count)
+        var positions = Array.ConvertAll(keys.ToArray(), Selectors.IndexOf);
+        if (Columns.Length == 0 || Array.IndexOf(positions, -1) >= 0)
         {
             throw new FormatException("Expected table columns and a valid primary key.");
         }
 
-        return positions.ToArray();
+        return positions;
     }
 }

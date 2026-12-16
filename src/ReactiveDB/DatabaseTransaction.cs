@@ -28,6 +28,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         _writes = ImmutableDictionary.CreateBuilder<string, ITableState>(basis.Tables.KeyComparer);
         _trackChanges = trackChanges;
         Basis = basis;
+        Relations = basis.Relations;
         _originals = basis.Tables;
     }
 
@@ -36,6 +37,9 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
 
     /// <summary>Gets the staging handles with their transaction-local change sets.</summary>
     internal IReadOnlyDictionary<string, ITableState> Writes => _writes;
+
+    /// <summary>Gets or sets the dependency indexes for the current staged version.</summary>
+    internal ImmutableArray<SqlRelation> Relations { get; set; }
 
     /// <summary>Creates a new table in this transaction.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
@@ -74,6 +78,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     /// <exception cref="KeyNotFoundException">No table has this name.</exception>
     public void Drop(string name)
     {
+        Relations = SqlRelations.Remove(Relations, name);
         if (!_writes.Remove(name) && !_originals.ContainsKey(name))
         {
             throw new KeyNotFoundException(name);
@@ -116,7 +121,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     {
         cancellationToken.ThrowIfCancellationRequested();
         var command = SqlCommand.Parse(sql, output is not null);
-        var name = command.Groups["table"].Value;
+        var name = command.Groups[SqlCommand.TableGroup].Value;
         if (command.Groups["create"].Success)
         {
             return CreateAsync(name, command.Groups, cancellationToken);
@@ -133,6 +138,36 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         }
 
         return Writable(name).ExecuteAsync(command, this, output, cancellationToken);
+    }
+
+    /// <summary>Looks up a referenced SQL table including staged changes.</summary>
+    /// <param name="name">Parent table name.</param>
+    /// <returns>Current parent version.</returns>
+    /// <exception cref="FormatException">No matching SQL table.</exception>
+    internal SqlTable Parent(string name)
+    {
+        if (!_writes.TryGetValue(name, out var table))
+        {
+            _ = _originals.TryGetValue(name, out table);
+        }
+
+        return table as SqlTable ?? throw new FormatException($"Expected a referenced SQL table '{name}'.");
+    }
+
+    /// <summary>Determines whether a write needs referential validation.</summary>
+    /// <param name="name">Changed table.</param>
+    /// <returns>Whether any relation involves this table.</returns>
+    internal bool Related(string name)
+    {
+        foreach (var relation in Relations)
+        {
+            if (relation.Child.Equals(name, StringComparison.OrdinalIgnoreCase) || relation.Parent.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Captures a query schema even when the input is empty.</summary>
@@ -153,7 +188,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
             catalog[pair.Key] = pair.Value.Fork(false);
         }
 
-        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty);
+        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty) { Relations = Relations };
     }
 
     /// <summary>Checks both staged and unchanged catalog names.</summary>
@@ -187,6 +222,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
             ? await SqlTableSource.CopyAsync(BindSql(query.Value, token), token).ConfigureAwait(false)
             : new SqlTable(groups["definition"].Value);
         token.ThrowIfCancellationRequested();
+        Relations = SqlRelations.Create(this, name, table);
         _writes[name] = table;
         return table.Data.Current.Rows.Count;
     }
