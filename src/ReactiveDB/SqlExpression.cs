@@ -148,7 +148,7 @@ internal sealed class SqlExpression<T>(
                 var first = args[0](row);
                 return SqlComparison.Compare(first, args[1](row)) == 0 ? null : first;
             },
-            _ => SqlList.Bind(name, args),
+            _ => SqlText.Bind(name, args) ?? SqlList.Bind(name, args),
         };
     }
 
