@@ -94,6 +94,33 @@ public sealed class WeightedAverageTests
         await GroupingAssertions.CheckAsync(sql, [[1D, null], [Five / Three, 1D], [Thirteen / Five, Five / Three]]);
     }
 
+    /// <summary>Applies aggregate-local ordering before summing and respects distinct pairs.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LocalOrdering()
+    {
+        const double weighted = 2.5;
+        const string source = " FROM (VALUES (CAST('1e308' AS DOUBLE),1,2),(CAST('1e308' AS DOUBLE),1,3),"
+            + "(CAST('-1e308' AS DOUBLE),1,1),(NULL,1,0)) t(v,w,k)";
+        const string sql = "SELECT weighted_avg(v,w ORDER BY k) AS ordered, wavg(v,w ORDER BY k DESC) AS reversed, "
+            + "wavg(v,w ORDER BY k) FILTER (WHERE k > 1) AS filtered";
+        var row = await new Database().Current.QuerySql(sql + source, CancellationToken.None).SingleAsync();
+        await Assert.That((double)row["ordered"]!).IsEqualTo(1e308 / Three);
+        await Assert.That(double.IsPositiveInfinity((double)row["reversed"]!)).IsTrue();
+        await Assert.That(double.IsPositiveInfinity((double)row["filtered"]!)).IsTrue();
+        const string deduplicated = "SELECT wavg(DISTINCT v,w ORDER BY v) FROM (VALUES (1,1),(1,1),(3,3)) t(v,w)";
+        await GroupingAssertions.CheckAsync(deduplicated, [[weighted]]);
+    }
+
+    /// <summary>Reorders each changing window frame using the aggregate order keys.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task OrderedWindow()
+    {
+        const string sql = "SELECT wavg(i,i ORDER BY i DESC) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM range(1,4) t(i)";
+        await GroupingAssertions.CheckAsync(sql, [[1D], [Five / Three], [Thirteen / Five]]);
+    }
+
     /// <summary>Rejects invalid argument counts and nonnumeric values.</summary>
     /// <returns>Test completion.</returns>
     [Test]

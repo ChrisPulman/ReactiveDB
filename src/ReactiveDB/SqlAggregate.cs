@@ -783,12 +783,9 @@ internal sealed class SqlAggregate<T>
                 throw new FormatException("Expected two expressions for a paired statistic.");
             }
 
-            if (order is not null)
-            {
-                _ = SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
-            }
-
-            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Second: new SqlExpression<T>(parts[1], columns).Bind());
+            var ordered = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1]);
+            var terms = SqlPairedStats.IsWeighted(operation) ? ordered : null;
+            return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Terms: terms, Second: new SqlExpression<T>(parts[1], columns).Bind());
         }
 
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
@@ -1079,7 +1076,15 @@ internal sealed class SqlAggregate<T>
 
             if (SqlPairedStats.IsWeighted(item.Operation))
             {
-                ((SqlWeightedAverage)(Selected ??= new SqlWeightedAverage())).Add(y, x, item.Distinct);
+                if (item.Terms is { } terms)
+                {
+                    ((SqlWeightedOrdered<T>)(Selected ??= new SqlWeightedOrdered<T>(terms, item.Distinct))).Add(row, y, x);
+                }
+                else
+                {
+                    ((SqlWeightedAverage)(Selected ??= new SqlWeightedAverage())).Add(y, x, item.Distinct);
+                }
+
                 return;
             }
 

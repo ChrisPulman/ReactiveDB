@@ -5,7 +5,7 @@
 namespace ReactiveDB;
 
 /// <summary>Accumulates a weighted mean with compensated sums.</summary>
-internal sealed class SqlWeightedAverage
+internal sealed class SqlWeightedAverage : ISqlWeightedResult
 {
     /// <summary>Pairs already seen by a distinct aggregate.</summary>
     private HashSet<object?[]>? _seen;
@@ -24,6 +24,9 @@ internal sealed class SqlWeightedAverage
 
     /// <summary>Gets the weighted average, including IEEE zero-denominator results.</summary>
     internal double Result => (_numerator + _numeratorError) / (_weight + _weightError);
+
+    /// <inheritdoc/>
+    double ISqlWeightedResult.Result => Result;
 
     /// <summary>Adds a complete pair to both sums.</summary>
     /// <param name="value">Value to average.</param>

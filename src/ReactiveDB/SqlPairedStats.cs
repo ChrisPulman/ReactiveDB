@@ -51,7 +51,7 @@ internal sealed class SqlPairedStats
     {
         if (IsWeighted(operation))
         {
-            return ((SqlWeightedAverage?)state)?.Result;
+            return ((ISqlWeightedResult?)state)?.Result;
         }
 
         var paired = (SqlPairedStats?)state;

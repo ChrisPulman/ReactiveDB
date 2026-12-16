@@ -138,6 +138,17 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
         return result.ToString();
     }
 
+    /// <summary>Visits retained values in stable order together with their original positions.</summary>
+    /// <param name="visitor">Callback for each value and input position.</param>
+    internal void Visit(Action<object?, int> visitor)
+    {
+        _rows.Sort((left, right) => Compare(left.Slot, right.Slot));
+        foreach (var entry in _rows)
+        {
+            visitor(entry.Value, entry.Slot / terms.Length);
+        }
+    }
+
     /// <summary>Compares cached keys and breaks ties using input sequence.</summary>
     /// <param name="left">First key block.</param>
     /// <param name="right">Second key block.</param>

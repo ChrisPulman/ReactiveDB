@@ -19,6 +19,13 @@ public class WeightedAverageBenchmarks
     public Task<IReadOnlyDictionary<string, object?>[]> Weighted() =>
         new Database().Current.QuerySql("SELECT weighted_avg(i,i) AS v FROM range(1000) t(i)", CancellationToken.None).ToArrayAsync().AsTask();
 
+    /// <summary>Calculates a weighted mean with local ordering.</summary>
+    /// <returns>Query rows.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task<IReadOnlyDictionary<string, object?>[]> Ordered() =>
+        new Database().Current.QuerySql("SELECT weighted_avg(i,i ORDER BY i DESC) AS v FROM range(1000) t(i)", CancellationToken.None).ToArrayAsync().AsTask();
+
     /// <summary>Calculates a regression statistic.</summary>
     /// <returns>Query rows.</returns>
     [Benchmark]
