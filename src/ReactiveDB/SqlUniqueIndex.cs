@@ -1,0 +1,109 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Immutable;
+using Records = System.Collections.Immutable.ImmutableDictionary<object, ReactiveDB.SqlRecord>;
+
+namespace ReactiveDB;
+
+/// <summary>Maps non-null unique tuples to primary or private row identities.</summary>
+internal sealed class SqlUniqueIndex
+{
+    /// <summary>Storage positions in constraint order.</summary>
+    private readonly int[] _positions;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlUniqueIndex"/> class.</summary>
+    /// <param name="names">Unique key columns.</param>
+    /// <param name="columns">Storage schema.</param>
+    /// <exception cref="FormatException">An unknown or repeated column was declared.</exception>
+    internal SqlUniqueIndex(string[] names, OrderedDictionary<string, Func<SqlRecord, object?>> columns)
+    {
+        Names = ImmutableHashSet.CreateRange(StringComparer.OrdinalIgnoreCase, names);
+        _positions = Array.ConvertAll(names, columns.IndexOf);
+        if (Names.Count != names.Length || Array.IndexOf(_positions, -1) >= 0)
+        {
+            throw new FormatException("UNIQUE requires distinct, existing columns.");
+        }
+
+        Entries = ImmutableDictionary<object, object>.Empty;
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="SqlUniqueIndex"/> class with updated entries.</summary>
+    /// <param name="source">Shared key bindings.</param>
+    /// <param name="entries">Validated index.</param>
+    private SqlUniqueIndex(SqlUniqueIndex source, ImmutableDictionary<object, object> entries)
+    {
+        Names = source.Names;
+        _positions = source._positions;
+        Entries = entries;
+    }
+
+    /// <summary>Gets the column names for conflict target resolution.</summary>
+    internal ImmutableHashSet<string> Names { get; }
+
+    /// <summary>Gets the immutable owner of each populated key.</summary>
+    internal ImmutableDictionary<object, object> Entries { get; }
+
+    /// <summary>Checks a conflict target regardless of declaration order.</summary>
+    /// <param name="names">Requested columns.</param>
+    /// <returns>Whether the target matches exactly.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool Matches(string[] names) => Names.Count == names.Length && Names.SetEquals(names);
+
+    /// <summary>Returns no key when any participating column is null.</summary>
+    /// <param name="row">Converted row.</param>
+    /// <returns>Comparable value or null.</returns>
+    internal object? Key(SqlRecord row)
+    {
+        if (_positions.Length == 1)
+        {
+            return row.Values[_positions[0]];
+        }
+
+        var parts = new object?[_positions.Length];
+        for (var index = 0; index < parts.Length; index++)
+        {
+            var value = row.Values[_positions[index]];
+            if (value is null)
+            {
+                return null;
+            }
+
+            parts[index] = value;
+        }
+
+        return new SqlCompositeKey(parts);
+    }
+
+    /// <summary>Removes all original owners before checking replacements so values may swap.</summary>
+    /// <param name="before">Original rows.</param>
+    /// <param name="after">Proposed rows.</param>
+    /// <param name="keys">Identities touched by the statement.</param>
+    /// <param name="token">Validation cancellation.</param>
+    /// <returns>Validated index for the next snapshot.</returns>
+    /// <exception cref="InvalidOperationException">Two surviving rows share a non-null unique key.</exception>
+    internal SqlUniqueIndex Apply(Records before, Records after, ICollection<object> keys, CancellationToken token)
+    {
+        var builder = Entries.ToBuilder();
+        foreach (var key in keys)
+        {
+            token.ThrowIfCancellationRequested();
+            if (before.TryGetValue(key, out var original) && Key(original) is { } old)
+            {
+                _ = builder.Remove(old);
+            }
+        }
+
+        foreach (var key in keys)
+        {
+            token.ThrowIfCancellationRequested();
+            if (after.TryGetValue(key, out var proposed) && Key(proposed) is { } uniqueKey && !builder.TryAdd(uniqueKey, key))
+            {
+                throw new InvalidOperationException($"Duplicate value for UNIQUE ({string.Join(", ", Names)}).");
+            }
+        }
+
+        return new(this, builder.ToImmutable());
+    }
+}

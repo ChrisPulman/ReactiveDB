@@ -152,8 +152,9 @@ try
             {
                 _ = await transaction.Create(numbers).InsertFromAsync(current, token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE TABLE copied AS SELECT id FROM numbers", token).ConfigureAwait(false);
-                _ = await transaction.ExecuteSqlAsync("CREATE TABLE amounts (id INTEGER PRIMARY KEY, amount DECIMAL(8,2) DEFAULT 1)", token).ConfigureAwait(false);
-                _ = await transaction.ExecuteSqlAsync("INSERT INTO amounts (id) SELECT id FROM copied", token).ConfigureAwait(false);
+                const string create = "CREATE TABLE amounts (id INTEGER PRIMARY KEY, code INTEGER UNIQUE, amount DECIMAL(8,2) DEFAULT 1 CHECK (amount > 0))";
+                _ = await transaction.ExecuteSqlAsync(create, token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("INSERT INTO amounts (id, code) SELECT id, id AS code FROM copied", token).ConfigureAwait(false);
             },
             CancellationToken.None).ConfigureAwait(false);
         _ = await file.WriteAsync(
@@ -169,7 +170,8 @@ try
     var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
-    if (restoredCount != lag + 1 || imported != lag)
+    var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
+    if (restoredCount != lag + 1 || imported != lag || ignored != 0)
     {
         return 1;
     }

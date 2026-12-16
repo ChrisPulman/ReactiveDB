@@ -11,11 +11,20 @@ namespace ReactiveDB;
 /// <summary>Binds a persisted SQL table declaration to a reflection-free index and row factory.</summary>
 internal sealed class SqlLayout
 {
-    /// <summary>Table-level key declaration.</summary>
-    private static readonly Regex Primary = new(
-        @"\APRIMARY\s+KEY\s*\(\s*(?<names>\w+(?:\s*,\s*\w+)*)\s*\)\z",
+    /// <summary>Beginning of an inline or table-level check.</summary>
+    private static readonly Regex Check = new(
+        @"\A\s*CHECK\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Table-level key declaration.</summary>
+    private static readonly Regex KeyClause = new(
+        @"\A(?:PRIMARY\s+KEY|(?<unique>UNIQUE))\s*\(\s*(?<names>\w+(?:\s*,\s*\w+)*)\s*\)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Resolved checks evaluated against converted values.</summary>
+    private readonly Func<SqlRecord, bool?>[] _checks;
 
     /// <summary>Index components in declaration order.</summary>
     private readonly int[] _keys;
@@ -31,16 +40,21 @@ internal sealed class SqlLayout
         Declaration = declaration;
         var columns = new List<SqlColumn>();
         var keys = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
+        var checks = new List<string>();
+        var unique = new List<string[]>();
         foreach (var field in SqlGrammar.Split(declaration))
         {
-            var primary = Primary.Match(field);
-            if (primary.Success)
+            if (TableConstraint(field, checks, keys, unique))
             {
-                DeclareKey(keys, primary.Groups["names"].Value.Split(',', StringSplitOptions.TrimEntries));
                 continue;
             }
 
-            var column = new SqlColumn(field);
+            var column = new SqlColumn(field, checks);
+            if (column.Unique)
+            {
+                unique.Add([column.Name]);
+            }
+
             if (column.Primary)
             {
                 DeclareKey(keys, [column.Name]);
@@ -52,7 +66,12 @@ internal sealed class SqlLayout
         Columns = columns.ToArray();
         KeyColumns = keys.ToImmutable();
         _keys = Bind();
+        EmptyIndexes = unique.ConvertAll(names => new SqlUniqueIndex(names, Selectors)).ToArray();
+        _checks = BindChecks(checks);
     }
+
+    /// <summary>Gets empty index definitions shared by new snapshots.</summary>
+    internal SqlUniqueIndex[] EmptyIndexes { get; }
 
     /// <summary>Gets the schema persisted with a newly created table.</summary>
     internal string Declaration { get; }
@@ -68,6 +87,24 @@ internal sealed class SqlLayout
 
     /// <summary>Gets missing-column defaults in SQL insert order.</summary>
     internal Dictionary<string, object?> Defaults { get; } = [];
+
+    /// <summary>Consumes one balanced CHECK and leaves following column constraints intact.</summary>
+    /// <param name="text">Remaining constraint text.</param>
+    /// <param name="checks">Unbound predicates.</param>
+    /// <returns>Whether a check was consumed.</returns>
+    internal static bool TakeCheck(ref string text, List<string> checks)
+    {
+        var start = Check.Match(text);
+        if (!start.Success)
+        {
+            return false;
+        }
+
+        var close = SqlNesting.Close(text, start.Length);
+        checks.Add(text[start.Length..close]);
+        text = text[(close + 1)..];
+        return true;
+    }
 
     /// <summary>Converts an insert or replacement into an owned row.</summary>
     /// <param name="input">Named scalar values.</param>
@@ -107,7 +144,49 @@ internal sealed class SqlLayout
             _ => Composite(values),
         };
 
-        return new(key, values);
+        var record = new SqlRecord(key, values);
+        foreach (var check in _checks)
+        {
+            if (check(record) == false)
+            {
+                throw new InvalidOperationException("Row violates a CHECK constraint.");
+            }
+        }
+
+        return record;
+    }
+
+    /// <summary>Registers constraints that do not declare a column.</summary>
+    /// <param name="field">One declaration.</param>
+    /// <param name="checks">Predicates to resolve.</param>
+    /// <param name="keys">Primary key components.</param>
+    /// <param name="unique">Independent unique keys.</param>
+    /// <returns>Whether a table constraint was found.</returns>
+    /// <exception cref="FormatException">Extraneous text follows a check.</exception>
+    private static bool TableConstraint(string field, List<string> checks, ImmutableHashSet<string>.Builder keys, List<string[]> unique)
+    {
+        if (TakeCheck(ref field, checks))
+        {
+            return field.Length == 0 ? true : throw new FormatException("Unexpected text after CHECK.");
+        }
+
+        var match = KeyClause.Match(field);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var names = match.Groups["names"].Value.Split(',', StringSplitOptions.TrimEntries);
+        if (match.Groups[nameof(unique)].Success)
+        {
+            unique.Add(names);
+        }
+        else
+        {
+            DeclareKey(keys, names);
+        }
+
+        return true;
     }
 
     /// <summary>Validates a primary key declaration.</summary>
@@ -128,6 +207,20 @@ internal sealed class SqlLayout
                 throw new FormatException($"Repeated primary key column '{name}'.");
             }
         }
+    }
+
+    /// <summary>Resolves predicates after all columns have been declared.</summary>
+    /// <param name="checks">Constraint expressions.</param>
+    /// <returns>Three-valued row predicates.</returns>
+    private Func<SqlRecord, bool?>[] BindChecks(List<string> checks)
+    {
+        if (checks.Count == 0)
+        {
+            return [];
+        }
+
+        var bindings = new Dictionary<string, Func<SqlRecord, object?>>(Selectors, StringComparer.OrdinalIgnoreCase);
+        return checks.ConvertAll(text => new SqlPredicate<SqlRecord>(text, bindings, SqlComparison.Values).Bind()).ToArray();
     }
 
     /// <summary>Allocates new identities atomically or advances the sequence during single-threaded recovery.</summary>
@@ -180,9 +273,9 @@ internal sealed class SqlLayout
             }
         }
 
-        if (positions.Count != KeyColumns.Count)
+        if (Columns.Length == 0 || positions.Count != KeyColumns.Count)
         {
-            throw new FormatException("Unknown primary key column.");
+            throw new FormatException("Expected table columns and a valid primary key.");
         }
 
         return positions.ToArray();

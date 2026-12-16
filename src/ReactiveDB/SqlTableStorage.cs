@@ -27,7 +27,7 @@ internal static class SqlTableStorage
     /// <param name="token">Serialization cancellation.</param>
     internal static void Write(Utf8JsonWriter writer, SqlTable table, SqlTable? staged, ITableState? previous, CancellationToken token)
     {
-        var changes = staged?.Data.ChangedKeys;
+        var changes = staged?.Changes;
         var state = table.Data.Current;
         var hidden = table.Layout.KeyColumns.IsEmpty;
         if (changes is null)
@@ -75,7 +75,13 @@ internal static class SqlTableStorage
             rows.Add(row.Key, row);
         }
 
-        return Restore(entry, layout, rows);
+        var result = Restore(entry, layout, rows);
+        if (layout.EmptyIndexes.Length != 0)
+        {
+            result.RecoverIndexes(null, ((IDictionary<object, SqlRecord>)result.Data.Current.Rows).Keys, token);
+        }
+
+        return result;
     }
 
     /// <summary>Replays deletions and upserts against a recovered table.</summary>
@@ -86,20 +92,30 @@ internal static class SqlTableStorage
     internal static SqlTable Apply(JsonElement entry, SqlTable previous, CancellationToken token)
     {
         var rows = previous.Data.Current.Rows.ToBuilder();
+        var keys = previous.Layout.EmptyIndexes.Length == 0 ? null : new HashSet<object>();
         foreach (var item in entry[Deletes].EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
-            _ = rows.Remove(ReadRow(item, previous.Layout).Key);
+            var key = ReadRow(item, previous.Layout).Key;
+            _ = keys?.Add(key);
+            _ = rows.Remove(key);
         }
 
         foreach (var item in entry[Rows].EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
             var row = ReadRow(item, previous.Layout);
+            _ = keys?.Add(row.Key);
             rows[row.Key] = row;
         }
 
-        return Restore(entry, previous.Layout, rows);
+        var result = Restore(entry, previous.Layout, rows);
+        if (keys is not null)
+        {
+            result.RecoverIndexes(previous, keys, token);
+        }
+
+        return result;
     }
 
     /// <summary>Writes a batch in declaration order.</summary>

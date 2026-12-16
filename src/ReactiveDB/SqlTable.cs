@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
@@ -23,13 +25,19 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     /// <summary>Gets the declared SQL schema.</summary>
     internal SqlLayout Layout { get; } = layout;
 
+    /// <summary>Gets the cumulative journal keys for this transaction.</summary>
+    internal ConcurrentDictionary<object, byte>? Changes { get; } = table.ChangedKeys;
+
     /// <summary>Gets the indexed data.</summary>
-    internal Table<object, SqlRecord> Data { get; } = table;
+    internal Table<object, SqlRecord> Data { get; private set; } = table;
+
+    /// <summary>Gets or sets the unique indexes for the current row version.</summary>
+    private SqlUniqueIndex[] Indexes { get; set; } = layout.EmptyIndexes;
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) =>
-        new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges));
+        new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges)) { Indexes = Indexes };
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -40,7 +48,73 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     ValueTask<long> ITableState.ExecuteAsync(Match command, DatabaseTransaction transaction, List<Row>? output, CancellationToken token)
     {
         var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output);
-        var writer = new SqlWriter<object, SqlRecord>(Data, Layout.Selectors, static row => row.Key, Layout.Create, Layout.KeyColumns, projection, Layout.Defaults);
-        return writer.ExecuteAsync(command, transaction, token);
+        return Indexes.Length == 0
+            ? Writer(Data, projection).ExecuteAsync(command, transaction, token)
+            : ExecuteIndexedAsync(command, transaction, projection, token);
+    }
+
+    /// <summary>Reconstructs index ownership from a checkpoint or a verified journal delta.</summary>
+    /// <param name="previous">Prior version for delta replay.</param>
+    /// <param name="keys">Modified keys or all keys for a complete record.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    internal void RecoverIndexes(SqlTable? previous, ICollection<object> keys, CancellationToken token)
+    {
+        var before = previous?.Data.Current.Rows ?? ImmutableDictionary<object, SqlRecord>.Empty;
+        Indexes = Apply(previous?.Indexes ?? Indexes, before, Data.Current.Rows, keys, token);
+    }
+
+    /// <summary>Builds a private index set without mutating any committed index.</summary>
+    /// <param name="indexes">Previous unique indexes.</param>
+    /// <param name="before">Original primary index.</param>
+    /// <param name="after">Candidate primary index.</param>
+    /// <param name="keys">Touched row identities.</param>
+    /// <param name="token">Operation cancellation.</param>
+    /// <returns>New immutable indexes.</returns>
+    private static SqlUniqueIndex[] Apply(
+        SqlUniqueIndex[] indexes,
+        ImmutableDictionary<object, SqlRecord> before,
+        ImmutableDictionary<object, SqlRecord> after,
+        ICollection<object> keys,
+        CancellationToken token)
+    {
+        var result = new SqlUniqueIndex[indexes.Length];
+        for (var index = 0; index < indexes.Length; index++)
+        {
+            result[index] = indexes[index].Apply(before, after, keys, token);
+        }
+
+        return result;
+    }
+
+    /// <summary>Creates a writer for the supplied index version.</summary>
+    /// <param name="destination">Statement destination.</param>
+    /// <param name="projection">Optional result projection.</param>
+    /// <param name="conflict">Optional secondary conflict lookup.</param>
+    /// <returns>Bound SQL writer.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private SqlWriter<object, SqlRecord> Writer(Table<object, SqlRecord> destination, SqlReturning<SqlRecord>? projection, SqlIndexConflict? conflict = null) =>
+        new(destination, Layout.Selectors, static row => row.Key, Layout.Create, Layout.KeyColumns, projection, (Layout.Defaults, conflict));
+
+    /// <summary>Publishes a statement to the transaction only after all constraints pass.</summary>
+    /// <param name="command">Parsed SQL.</param>
+    /// <param name="transaction">Staged catalog.</param>
+    /// <param name="projection">Optional result projection.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Number of accepted changes.</returns>
+    private async ValueTask<long> ExecuteIndexedAsync(Match command, DatabaseTransaction transaction, SqlReturning<SqlRecord>? projection, CancellationToken token)
+    {
+        var keys = new HashSet<object>();
+        var candidate = Data.Stage(keys);
+        var conflict = SqlIndexConflict.Bind(command.Groups, Layout, Data.Current.Rows, Indexes);
+        var count = await Writer(candidate, projection, conflict).ExecuteAsync(command, transaction, token).ConfigureAwait(false);
+        var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
+        foreach (var key in keys)
+        {
+            _ = Changes?.TryAdd(key, 0);
+        }
+
+        Data = candidate;
+        Indexes = indexes;
+        return count;
     }
 }

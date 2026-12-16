@@ -28,6 +28,9 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <summary>Explicit conflict target for SQL inserts.</summary>
     private readonly ImmutableHashSet<string> _keyColumns = ImmutableHashSet<string>.Empty;
 
+    /// <summary>Keys changed by a single isolated SQL statement.</summary>
+    private readonly HashSet<TKey>? _localKeys;
+
     /// <summary>Latest atomic state.</summary>
     private Snapshot _current;
 
@@ -59,8 +62,10 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <summary>Initializes a new instance of the <see cref="Table{TKey, TRow}"/> class with a private notification channel.</summary>
     /// <param name="source">Table whose immutable index is shared.</param>
     /// <param name="trackChanges">Collect touched keys for incremental commits.</param>
-    private Table(Table<TKey, TRow> source, bool trackChanges)
+    /// <param name="localKeys">Optional single-writer statement tracker.</param>
+    private Table(Table<TKey, TRow> source, bool trackChanges, HashSet<TKey>? localKeys = null)
     {
+        _localKeys = localKeys;
         ChangedKeys = trackChanges ? new() : null;
         _keySelector = source._keySelector;
         _columns = source._columns;
@@ -168,7 +173,7 @@ public sealed class Table<TKey, TRow> : ITableState
                     continue;
                 }
 
-                _ = ChangedKeys?.TryAdd(pair.Key, 0);
+                Track(pair.Key);
                 _ = builder.Remove(pair.Key);
             }
 
@@ -223,8 +228,15 @@ public sealed class Table<TKey, TRow> : ITableState
         return SqlExtensions.Bind(ReadAsync(cancellationToken), statement, _columns, cancellationToken);
     }
 
+    /// <summary>Stages one isolated SQL statement with a single writer.</summary>
+    /// <param name="keys">Receives affected row identities.</param>
+    /// <returns>Private writable table.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal Table<TKey, TRow> Stage(HashSet<TKey> keys) => new(this, false, keys);
+
     /// <summary>Inserts new keys and conditionally replaces conflicts in one snapshot.</summary>
     /// <param name="batch">Materialized proposed rows.</param>
+    /// <param name="lookup">Resolve the target row identity.</param>
     /// <param name="filter">Checks both versions of a conflicting row.</param>
     /// <param name="replace">Constructs the updated row.</param>
     /// <param name="projection">Optional projection of accepted rows.</param>
@@ -233,6 +245,7 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <exception cref="InvalidOperationException">A replacement collides with a different key.</exception>
     internal long Merge(
         List<TRow> batch,
+        Func<TRow, TKey> lookup,
         Func<(TRow Stored, TRow Proposed), bool> filter,
         Func<(TRow Stored, TRow Proposed), TRow> replace,
         SqlReturning<TRow>? projection,
@@ -241,9 +254,8 @@ public sealed class Table<TKey, TRow> : ITableState
         while (true)
         {
             var before = Current;
-            var builder = before.Rows.ToBuilder();
-            var count = StageMerge(before, builder, batch, filter, replace, projection, token);
-            if (TryCommit(before, builder.ToImmutable(), token, out _))
+            var (count, rows) = StageMerge(before, batch, lookup, filter, replace, projection, token);
+            if (TryCommit(before, rows, token, out _))
             {
                 return count;
             }
@@ -268,36 +280,40 @@ public sealed class Table<TKey, TRow> : ITableState
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
+    /// <summary>Records a touched identity for journaling or constraint checks.</summary>
+    /// <param name="key">Row identity.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Track(TKey key)
+    {
+        _ = ChangedKeys?.TryAdd(key, 0);
+        _ = _localKeys?.Add(key);
+    }
+
     /// <summary>Applies distinct incoming keys against one index version.</summary>
     /// <param name="before">Original rows.</param>
-    /// <param name="builder">Pending changes.</param>
     /// <param name="batch">Proposed input.</param>
+    /// <param name="lookup">Resolve the target row identity.</param>
     /// <param name="filter">Condition for a replacement.</param>
     /// <param name="replace">Replacement selector.</param>
     /// <param name="projection">Optional result set.</param>
     /// <param name="token">Cancellation before publication.</param>
-    /// <returns>Accepted row count.</returns>
+    /// <returns>Accepted row count and proposed index.</returns>
     /// <exception cref="InvalidOperationException">A new key already exists.</exception>
-    private long StageMerge(
+    private (long Count, ImmutableDictionary<TKey, TRow> Rows) StageMerge(
         Snapshot before,
-        ImmutableDictionary<TKey, TRow>.Builder builder,
         List<TRow> batch,
+        Func<TRow, TKey> lookup,
         Func<(TRow Stored, TRow Proposed), bool> filter,
         Func<(TRow Stored, TRow Proposed), TRow> replace,
         SqlReturning<TRow>? projection,
         CancellationToken token)
     {
-        var seen = new HashSet<TKey>(batch.Count, before.Rows.KeyComparer);
+        var builder = before.Rows.ToBuilder();
         long affected = 0;
         foreach (var proposed in batch)
         {
             token.ThrowIfCancellationRequested();
-            var key = _keySelector(proposed);
-            if (!seen.Add(key))
-            {
-                continue;
-            }
-
+            var key = lookup(proposed);
             var row = proposed;
             if (before.Rows.TryGetValue(key, out var stored))
             {
@@ -308,7 +324,7 @@ public sealed class Table<TKey, TRow> : ITableState
 
                 row = replace((stored, proposed));
                 var updatedKey = _keySelector(row);
-                _ = ChangedKeys?.TryAdd(key, 0);
+                Track(key);
                 if (before.Rows.KeyComparer.Equals(key, updatedKey))
                 {
                     builder[key] = row;
@@ -325,11 +341,11 @@ public sealed class Table<TKey, TRow> : ITableState
                 throw new InvalidOperationException("Conflict update would create a duplicate primary key.");
             }
 
-            _ = ChangedKeys?.TryAdd(key, 0);
+            Track(key);
             Accepted(row);
         }
 
-        return affected;
+        return (affected, builder.ToImmutable());
 
         void Accepted(TRow row)
         {
@@ -371,7 +387,7 @@ public sealed class Table<TKey, TRow> : ITableState
                 continue;
             }
 
-            _ = ChangedKeys?.TryAdd(pair.Key, 0);
+            Track(pair.Key);
             var row = update(pair.Value);
             var key = _keySelector(row);
             if (before.Rows.KeyComparer.Equals(pair.Key, key))
@@ -381,7 +397,7 @@ public sealed class Table<TKey, TRow> : ITableState
             else
             {
                 _ = builder.Remove(pair.Key);
-                _ = ChangedKeys?.TryAdd(key, 0);
+                Track(key);
                 moved.Add(new(key, row));
             }
         }
@@ -436,7 +452,7 @@ public sealed class Table<TKey, TRow> : ITableState
                     throw new InvalidOperationException("Duplicate primary key.");
                 }
 
-                _ = ChangedKeys?.TryAdd(key, 0);
+                Track(key);
                 builder[key] = row;
             }
 

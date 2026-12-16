@@ -80,3 +80,16 @@ Run the [SQL write benchmarks](../benchmarks/ReactiveDB.Benchmarks/SqlWriteBench
 The first `ReturningBatch` run used a dictionary for every result row and allocated 677.59 KB. Sharing column positions across returned rows reduced this to 537.16 KB. Applying the same layout to the input query reduced it to 396.43 KB. Reserving space for the accepted batch brought the final allocation to 388.09 KB. The initial mean was 241.4 µs. Timing confidence intervals overlap, so rerun on the target host before drawing throughput conclusions.
 
 Matching column names let the factory read the projected row directly. Update selectors are bound once per statement. The conflict case preallocates the key set and updates unchanged keys directly.
+
+## SQL constraint benchmarks
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlConstraintBenchmarks*' --job short --inProcess` to measure indexed writes. The insert creates a checked table with a primary key and a unique code, then loads 1,000 rows. The conflict update finds one existing row by code and increments its amount.
+
+| Windows x64, .NET 10.0.14 | Concurrent key tracking | Statement-local set | Repeat with local set |
+| --- | ---: | ---: | ---: |
+| Insert batch mean | 1,082 µs | 1,014 µs | 1,414 µs |
+| Insert batch allocated | 580.22 KB | 495.53 KB | 495.84 KB |
+| Conflict update mean | 23.63 µs | 43.76 µs | 27.20 µs |
+| Conflict update allocated | 22.63 KB | 21.72 KB | 21.72 KB |
+
+The isolated SQL writer can iterate its own set directly, avoiding a copy of the changed keys. Both runs allocated less. The update means were higher and the short runs had overlapping confidence intervals. These measurements do not establish a throughput improvement.

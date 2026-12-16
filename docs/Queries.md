@@ -13,8 +13,11 @@ Pass one statement at a time to `ExecuteSqlAsync` on a database, file or transac
 CREATE TABLE stock (
     warehouse INTEGER,
     product VARCHAR NOT NULL,
-    quantity INTEGER DEFAULT 0,
+    quantity INTEGER DEFAULT 0 CHECK (quantity >= 0),
     cost DECIMAL(10,2),
+    sku VARCHAR,
+    UNIQUE (warehouse, sku),
+    CHECK (cost >= 0),
     PRIMARY KEY (warehouse, product)
 );
 INSERT INTO stock (warehouse, product, cost) VALUES (1, 'Notebook', 2.50);
@@ -25,6 +28,8 @@ DROP TABLE IF EXISTS reorder;
 - `CREATE TABLE` returns zero and fails if the name already exists. `CREATE TABLE IF NOT EXISTS` keeps an existing table. `CREATE OR REPLACE TABLE` builds the new table before replacing the old one. You can select from the original table while replacing it.
 - Use simple unquoted identifiers. Types include signed and unsigned integers, floating point, `DECIMAL`, `BOOLEAN`, `VARCHAR`, `DATE`, `TIME`, `TIMESTAMP` and `UUID`. The [conversion rules](#type-conversions) apply to incoming values. An invalid conversion aborts the statement.
 - Use inline `PRIMARY KEY` for one column or a table-level key for multiple columns. Key columns cannot be null. Without a key, duplicate rows are independent. The private row identity is omitted from projections.
+- Use `sku VARCHAR UNIQUE` for a globally unique SKU or `UNIQUE (warehouse, sku)` for one SKU per warehouse. Rows with a null in any component can repeat. An update can swap unique values between rows. Duplicate values in the final result reject the whole statement.
+- A column or table `CHECK` rejects a row when its expression evaluates to false. A null result passes. Add `NOT NULL` when the value is required. Checks run on converted values including defaults.
 - A literal `DEFAULT` applies to omitted columns. Explicit `NULL` remains null unless rejected by a constraint. `INSERT INTO table_name DEFAULT VALUES` inserts one row using all defaults.
 - `CREATE TABLE ... AS` materializes a finite query and returns its row count. It copies values without copying constraints. Direct references to SQL table columns retain their declared types, including for empty selections. Other expressions infer scalar types from non-null results. Empty or all-null expressions without a declared type use `INTEGER`. Use `AS` to give computed expressions simple names. Nested collection values cannot be stored in these tables.
 
@@ -64,7 +69,9 @@ WHERE excluded.amount > sales.amount;
 
 In the second statement the new order 6 is inserted even if order 4 fails the condition. A conflicting row contributes to the affected count only when its condition evaluates to true. Unqualified columns and `sales.amount` read the stored row. `excluded.amount` reads the incoming row. All assignments see the original values.
 
-The declared primary key determines conflicts on SQL-created tables. On typed tables the key selector determines conflicts. For an explicit target on a typed table, use `WithKeyColumn` in place of `WithColumn` for each component of that same key. The target must name the complete set in any order. Omitting the target works with existing definitions. Independent unique indexes are unsupported.
+On SQL-created tables, `OR IGNORE` and untargeted `ON CONFLICT DO NOTHING` skip conflicts on any primary or unique key. A target such as `ON CONFLICT (warehouse, sku)` handles just that key. Other constraints still apply. When several keys are declared, specify the target for `DO UPDATE`. The `OR REPLACE` shortcut requires an unambiguous key. Standalone `CREATE INDEX` statements are unsupported.
+
+On typed tables the key selector determines conflicts. For an explicit target on a typed table, use `WithKeyColumn` in place of `WithColumn` for each component of that same key. The target must name the complete set in any order. Omitting the target works with existing definitions.
 
 For repeated input keys, only the first proposal for a key is considered. A change to an occupied key aborts the statement. Choose either a prefix such as `OR IGNORE` or an `ON CONFLICT` clause per statement.
 

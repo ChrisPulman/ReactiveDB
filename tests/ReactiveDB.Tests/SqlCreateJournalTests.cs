@@ -102,6 +102,48 @@ public sealed class SqlCreateJournalTests
         await Assert.That(Count(replayed, static row => Equals(row[Label], "remove") && row[Price] is null)).IsEqualTo(1);
     });
 
+    /// <summary>Rebuilds unique indexes from checkpoints and reapplies stored constraints across journal deltas.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ConstraintRecovery() => WithPathAsync(static async path =>
+    {
+        const string duplicate = "INSERT INTO inventory VALUES (4, 'taken', 1)";
+        const string invalid = "UPDATE inventory SET qty = 0 WHERE id = 1";
+        await using (var file = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+        {
+            _ = await file.ExecuteSqlAsync("CREATE TABLE inventory (id INT PRIMARY KEY, tag TEXT UNIQUE, qty INT CHECK(qty > 0))", CancellationToken.None);
+            _ = await file.ExecuteSqlAsync("INSERT INTO inventory VALUES (1,'before',1), (2,'old',2)", CancellationToken.None);
+            await file.CheckpointAsync(CancellationToken.None);
+            _ = await file.WriteAsync(
+                static async (tx, token) =>
+                {
+                    _ = await tx.ExecuteSqlAsync("UPDATE inventory SET tag = 'taken' WHERE id = 1", token);
+                    await Assert.That(async () => await tx.ExecuteSqlAsync(duplicate, token)).Throws<InvalidOperationException>();
+                    _ = await tx.ExecuteSqlAsync("DELETE FROM inventory WHERE id = 2", token);
+                    _ = await tx.ExecuteSqlAsync("INSERT INTO inventory VALUES (3, 'before', 1)", token);
+                },
+                CancellationToken.None);
+        }
+
+        await using (var file = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+        {
+            await Assert.That(async () => await file.ExecuteSqlAsync(duplicate, CancellationToken.None)).Throws<InvalidOperationException>();
+            await Assert.That(async () => await file.ExecuteSqlAsync(invalid, CancellationToken.None)).Throws<InvalidOperationException>();
+            _ = await file.ExecuteSqlAsync("INSERT INTO inventory VALUES (2, 'old', 1)", CancellationToken.None);
+            await file.CheckpointAsync(CancellationToken.None);
+        }
+
+        await using var restored = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+        await Assert.That(async () => await restored.ExecuteSqlAsync(duplicate, CancellationToken.None)).Throws<InvalidOperationException>();
+        await Assert.That(async () => await restored.ExecuteSqlAsync(invalid, CancellationToken.None)).Throws<InvalidOperationException>();
+        var returned = await restored.ExecuteReturningAsync(
+            "INSERT INTO inventory VALUES (5,'taken',2) ON CONFLICT(tag) DO UPDATE SET qty = qty + excluded.qty RETURNING id, qty",
+            CancellationToken.None);
+        await Assert.That(returned[0]["id"]).IsEqualTo(1);
+        await Assert.That(returned[0]["qty"]).IsEqualTo(Three);
+    });
+
     /// <summary>Counts rows without assuming an index order.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="rows">Query results.</param>

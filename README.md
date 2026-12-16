@@ -43,7 +43,8 @@ var token = CancellationToken.None;
 await using var file = await DatabaseFile.OpenAsync("stock.dbrx", new DatabaseSchema(), token);
 await file.ExecuteSqlAsync(
     "CREATE TABLE IF NOT EXISTS inventory " +
-    "(id INTEGER PRIMARY KEY, product VARCHAR NOT NULL, quantity INTEGER DEFAULT 0)", token);
+    "(id INTEGER PRIMARY KEY, product VARCHAR NOT NULL UNIQUE, " +
+    "quantity INTEGER DEFAULT 0 CHECK (quantity >= 0))", token);
 
 var add = file.ExecuteReturningSignal(
     "INSERT INTO inventory VALUES (1, 'Notebook', 3) " +
@@ -53,7 +54,7 @@ var changes = await add.CollectArrayAsync();
 Console.WriteLine($"{changes[0]["product"]} = {changes[0]["quantity"]}");
 ```
 
-The first run prints `Notebook = 3`. Run it again in the same directory to see `Notebook = 6`. ReactiveDB recovers the SQL schema and data from the file and its journal. Each subscription adds another three notebooks. See [creating tables](docs/Queries.md#creating-tables) for composite keys, defaults and copying query results.
+The first run prints `Notebook = 3`. Run it again in the same directory to see `Notebook = 6`. ReactiveDB recovers the SQL schema and data from the file and its journal. Each subscription adds another three notebooks. The `UNIQUE` constraint prevents two IDs sharing a product name. `CHECK` rejects negative quantities. See [creating tables](docs/Queries.md#creating-tables) for composite keys, defaults and copying query results.
 
 ### Read and write typed rows
 

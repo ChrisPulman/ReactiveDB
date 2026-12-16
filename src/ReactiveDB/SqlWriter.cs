@@ -17,7 +17,7 @@ namespace ReactiveDB;
 /// <param name="factory">Optional constructor for replacement rows.</param>
 /// <param name="keyColumns">Mapped SQL primary key columns.</param>
 /// <param name="returning">Optional projection of affected rows.</param>
-/// <param name="defaults">Optional SQL defaults for omitted insert columns.</param>
+/// <param name="options">Optional SQL defaults and secondary key resolution.</param>
 internal sealed class SqlWriter<TKey, TRow>(
     Table<TKey, TRow> table,
     IReadOnlyDictionary<string, Func<TRow, object?>> columns,
@@ -25,9 +25,12 @@ internal sealed class SqlWriter<TKey, TRow>(
     Func<Row, TRow>? factory,
     ImmutableHashSet<string> keyColumns,
     SqlReturning<TRow>? returning,
-    Row? defaults = null)
+    (Row? Defaults, ISqlConflict<TKey, TRow>? Secondary) options = default)
     where TKey : notnull
 {
+    /// <summary>Conflict assignment capture.</summary>
+    private const string Change = "change";
+
     /// <summary>Resolves one statement against the transaction's current snapshot.</summary>
     /// <param name="command">Parsed write.</param>
     /// <param name="transaction">Source catalog.</param>
@@ -93,12 +96,12 @@ internal sealed class SqlWriter<TKey, TRow>(
     /// <exception cref="FormatException">Missing SQL schema or explicit target mapping.</exception>
     private SqlResult DefaultRow(GroupCollection groups)
     {
-        if (defaults is null || groups["names"].Success || groups["mode"].Success)
+        if (options.Defaults is null || groups["names"].Success || groups["mode"].Success)
         {
             throw new FormatException("DEFAULT VALUES requires an SQL table without an explicit column list or mapping mode.");
         }
 
-        return new([.. columns.Keys], new[] { defaults }.ToAsyncEnumerable());
+        return new([.. columns.Keys], new[] { options.Defaults }.ToAsyncEnumerable());
     }
 
     /// <summary>Resolves target names once, even when the query yields no rows.</summary>
@@ -148,7 +151,7 @@ internal sealed class SqlWriter<TKey, TRow>(
         {
             foreach (var name in columns.Keys)
             {
-                values.Add(name, defaults?[name]);
+                values.Add(name, options.Defaults?[name]);
             }
         }
 
@@ -169,7 +172,7 @@ internal sealed class SqlWriter<TKey, TRow>(
     {
         var conflict = groups["conflict"].Value;
         var skip = groups["skip"].Success;
-        var update = groups["change"].Success;
+        var update = groups[Change].Success;
         if (skip || update)
         {
             ValidateTarget(groups["target"], conflict);
@@ -182,8 +185,14 @@ internal sealed class SqlWriter<TKey, TRow>(
             return Merge(groups, batch, token);
         }
 
+        var replace = conflict.Equals("REPLACE", StringComparison.OrdinalIgnoreCase);
+        if (replace && options.Secondary is not null)
+        {
+            return table.Merge(batch, options.Secondary.Resolve, static _ => true, static pair => pair.Proposed, returning, token);
+        }
+
         returning?.AddBatch(batch, token);
-        _ = conflict.Equals("REPLACE", StringComparison.OrdinalIgnoreCase)
+        _ = replace
             ? await table.UpsertAsync(batch, token).ConfigureAwait(false)
             : await table.InsertAsync(batch, token).ConfigureAwait(false);
         return batch.Count;
@@ -200,26 +209,36 @@ internal sealed class SqlWriter<TKey, TRow>(
         var create = RequireFactory();
         var targets = Targets(groups, source.Names);
         var direct = targets.Length == columns.Count && source.Names.AsSpan().SequenceEqual(targets);
-        var seen = ignore ? new HashSet<TKey>() : null;
+        var seen = options.Secondary is null && (ignore || groups[Change].Success) ? new HashSet<TKey>() : null;
         var batch = new List<TRow>();
         await using var cursor = source.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
             var row = create(direct ? cursor.Current : Align(cursor.Current, source.Names, targets));
-            if (seen is not null)
+            if (Accepted(row, seen, ignore))
             {
-                var key = keySelector(row);
-                if (table.Current.Rows.ContainsKey(key) || !seen.Add(key))
-                {
-                    continue;
-                }
+                batch.Add(row);
             }
-
-            batch.Add(row);
         }
 
         return batch;
+    }
+
+    /// <summary>Checks whether a proposal survives duplicate handling.</summary>
+    /// <param name="row">Proposed values.</param>
+    /// <param name="seen">Primary keys reserved within this input.</param>
+    /// <param name="ignore">Skip stored primary keys.</param>
+    /// <returns>Whether to process the row.</returns>
+    private bool Accepted(TRow row, HashSet<TKey>? seen, bool ignore)
+    {
+        if (seen is null)
+        {
+            return options.Secondary?.Accept(row) ?? true;
+        }
+
+        var key = keySelector(row);
+        return (!ignore || !table.Current.Rows.ContainsKey(key)) && seen.Add(key);
     }
 
     /// <summary>Compiles assignments against the old row before applying them together.</summary>
@@ -256,7 +275,7 @@ internal sealed class SqlWriter<TKey, TRow>(
             throw new FormatException("Specify only one conflict action.");
         }
 
-        if (!target.Success)
+        if (!target.Success || options.Secondary is not null)
         {
             return;
         }
@@ -285,8 +304,8 @@ internal sealed class SqlWriter<TKey, TRow>(
         }
 
         var filter = Filter(groups["condition"].Value, bindings);
-        var replace = Replacement(groups["change"].Value, bindings);
-        return table.Merge(batch, filter, replace, returning, token);
+        var replace = Replacement(groups[Change].Value, bindings);
+        return table.Merge(batch, options.Secondary is null ? keySelector : options.Secondary.Resolve, filter, replace, returning, token);
     }
 
     /// <summary>Builds a complete replacement from simultaneous assignments.</summary>

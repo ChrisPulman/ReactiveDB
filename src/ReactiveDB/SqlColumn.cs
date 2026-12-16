@@ -18,7 +18,7 @@ internal sealed class SqlColumn
 
     /// <summary>Consumes a single constraint without splitting inside a quoted literal.</summary>
     private static readonly Regex Constraint = new(
-        @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|DEFAULT\s+(?<literal>'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
+        @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|(?<unique>UNIQUE)|DEFAULT\s+(?<literal>'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -27,8 +27,9 @@ internal sealed class SqlColumn
 
     /// <summary>Initializes a new instance of the <see cref="SqlColumn"/> class.</summary>
     /// <param name="text">Column declaration.</param>
+    /// <param name="checks">Predicates bound once all column names are known.</param>
     /// <exception cref="FormatException">Invalid column type or constraints.</exception>
-    internal SqlColumn(string text)
+    internal SqlColumn(string text, List<string> checks)
     {
         var match = Declaration.Match(text);
         if (!match.Success)
@@ -43,16 +44,25 @@ internal sealed class SqlColumn
         var hasDefault = false;
         while (rest.Length != 0)
         {
+            if (SqlLayout.TakeCheck(ref rest, checks))
+            {
+                continue;
+            }
+
             var part = Constraint.Match(rest);
-            if (part.Groups["key"].Success && !Primary)
+            if (First(part.Groups["key"], Primary))
             {
                 Primary = true;
             }
-            else if (part.Groups["required"].Success && !Required)
+            else if (First(part.Groups["required"], Required))
             {
                 Required = true;
             }
-            else if (part.Groups["literal"].Success && !hasDefault)
+            else if (First(part.Groups["unique"], Unique))
+            {
+                Unique = true;
+            }
+            else if (First(part.Groups["literal"], hasDefault))
             {
                 DefaultValue = ConvertValue(SqlConstants.ConvertLiteral(part.Groups["literal"].ValueSpan));
                 hasDefault = true;
@@ -78,6 +88,9 @@ internal sealed class SqlColumn
     /// <summary>Gets a value indicating whether nulls are forbidden.</summary>
     internal bool Required { get; }
 
+    /// <summary>Gets a value indicating whether a separate unique index is required.</summary>
+    internal bool Unique { get; }
+
     /// <summary>Gets the value for an omitted insert column.</summary>
     internal object? DefaultValue { get; }
 
@@ -87,6 +100,13 @@ internal sealed class SqlColumn
     /// <exception cref="FormatException">The value cannot be represented.</exception>
     internal object? ConvertValue(object? value) =>
         value is null ? null : _convert(value) ?? throw new FormatException($"Invalid value for column '{Name}'.");
+
+    /// <summary>Accepts each attribute at most once.</summary>
+    /// <param name="group">Recognized attribute.</param>
+    /// <param name="seen">Whether it already appeared.</param>
+    /// <returns>Whether the attribute is new.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool First(Group group, bool seen) => group.Success && !seen;
 
     /// <summary>Binds the same invariant conversions as CAST.</summary>
     /// <param name="groups">Parsed type and parameters.</param>
