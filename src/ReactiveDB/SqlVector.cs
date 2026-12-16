@@ -28,6 +28,36 @@ internal static class SqlVector
         return a.Count == b.Count ? metric(a, b) : throw new FormatException("Vectors must have equal lengths.");
     }
 
+    /// <summary>Computes the oriented cross product of three-component vectors.</summary>
+    /// <param name="left">First vector.</param>
+    /// <param name="right">Second vector.</param>
+    /// <returns>Read-only result, or SQL null.</returns>
+    /// <exception cref="FormatException">Invalid vector size or component.</exception>
+    internal static object? Cross(object? left, object? right)
+    {
+        if (left is null || right is null)
+        {
+            return null;
+        }
+
+        const int dimensions = 3;
+        const int last = 2;
+        var a = SqlList.List(left);
+        var b = SqlList.List(right);
+        if (a.Count != dimensions || b.Count != dimensions)
+        {
+            throw new FormatException("Cross products require three components.");
+        }
+
+        var ax = Number(a[0]);
+        var ay = Number(a[1]);
+        var az = Number(a[last]);
+        var bx = Number(b[0]);
+        var by = Number(b[1]);
+        var bz = Number(b[last]);
+        return Array.AsReadOnly<object?>([(ay * bz) - (az * by), (az * bx) - (ax * bz), (ax * by) - (ay * bx)]);
+    }
+
     /// <summary>Euclidean distance.</summary>
     /// <param name="a">First vector.</param>
     /// <param name="b">Second vector.</param>

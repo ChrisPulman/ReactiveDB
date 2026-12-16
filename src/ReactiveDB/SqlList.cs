@@ -18,6 +18,9 @@ internal static class SqlList
     /// <summary>Two-argument operations indexed by SQL function name.</summary>
     private static readonly FrozenDictionary<string, Func<object?, object?, object?>> Binary = new Dictionary<string, Func<object?, object?, object?>>(StringComparer.Ordinal)
     {
+        ["ARRAY_CROSS_PRODUCT"] = SqlVector.Cross,
+        ["LIST_NEGATIVE_DOT_PRODUCT"] = static (left, right) => SqlVector.Evaluate(left, right, static (a, b) => -SqlVector.Dot(a, b)),
+        ["ARRAY_NEGATIVE_DOT_PRODUCT"] = static (left, right) => SqlVector.Evaluate(left, right, static (a, b) => -SqlVector.Dot(a, b)),
         ["LIST_DISTANCE"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Distance),
         ["LIST_COSINE_SIMILARITY"] = static (left, right) => SqlVector.Evaluate(left, right, SqlVector.Similarity),
         ["LIST_COSINE_DISTANCE"] = static (left, right) => SqlVector.Evaluate(left, right, static (a, b) => 1 - SqlVector.Similarity(a, b)),
