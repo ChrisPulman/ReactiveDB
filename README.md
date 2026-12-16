@@ -466,6 +466,18 @@ SELECT node, distance FROM paths ORDER BY node;
 
 Node 2 ends up at distance 2 because the route through node 3 costs less than the direct route.
 
+### Select columns by name
+
+Use `COLUMNS` to apply the same calculation to each matching field. This query returns one row with `low_a = 2` and `low_b = 1`. The filter keeps a row only when both measurements are positive.
+
+```sql
+SELECT MIN(COLUMNS('^v_(\w+)$')) AS 'low_\1'
+FROM (VALUES (1, 2, 3), (2, 3, 1)) t(id, v_a, v_b)
+WHERE COLUMNS(* EXCLUDE id) > 0
+```
+
+To keep the original column order while changing individual fields, use `SELECT * EXCLUDE id REPLACE (a + 1 AS a) RENAME (b AS total) FROM items`. See [column selection](docs/Queries.md#column-selection) for ordered lists, pattern syntax and function arguments.
+
 ### Turn rows into columns
 
 Use `PIVOT` to make one column per month. This example adds sales for each store, including both January sales for store 7.

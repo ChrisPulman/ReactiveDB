@@ -11,9 +11,9 @@ namespace ReactiveDB;
 /// <summary>Turns groups of columns into rows in source order.</summary>
 internal sealed class SqlUnpivot
 {
-    /// <summary>Schema-driven star expansion.</summary>
+    /// <summary>Schema-driven selection.</summary>
     private static readonly Regex Columns = new(
-        @"\ACOLUMNS\s*\(\s*\*(?:\s+EXCLUDE\s+(?:\((?<omit>[^()]+)\)|(?<omit>\w+)))?\s*\)\z",
+        @"\ACOLUMNS\s*\((?<selector>[\s\S]+)\)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -70,11 +70,6 @@ internal sealed class SqlUnpivot
             Add(item);
         }
 
-        if (_entries.Count == 0)
-        {
-            throw new FormatException("UNPIVOT needs at least one input group.");
-        }
-
         _positions.Clear();
         var retained = Array.FindAll(_source.Names, name => !_used.Contains(name));
         string[] names = [.. retained, _syntax.Name, .. _syntax.Values];
@@ -104,27 +99,10 @@ internal sealed class SqlUnpivot
             return;
         }
 
-        var omit = match.Groups["omit"];
-        var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (omit.Success)
+        var star = new SqlStar(_source.Names, _source.Names);
+        foreach (var field in star.Select(match.Groups["selector"].Value.Trim()))
         {
-            foreach (var name in SqlGrammar.Split(omit.Value))
-            {
-                if (!_columns.ContainsKey(name))
-                {
-                    throw new ArgumentException($"Unknown excluded column '{name}'.", nameof(item));
-                }
-
-                _ = excluded.Add(name);
-            }
-        }
-
-        foreach (var column in _source.Names)
-        {
-            if (!excluded.Contains(column))
-            {
-                BindGroup([column], string.Empty);
-            }
+            BindGroup([field.Value], field.Name);
         }
     }
 

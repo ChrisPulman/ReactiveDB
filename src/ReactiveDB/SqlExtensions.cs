@@ -151,7 +151,8 @@ public static class SqlExtensions
 
             var selected = SqlGrammar.Projection(match, out var distinct);
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
-            (_source, _filter) = BindScan(source, match, queries, operands);
+            var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
+            (_source, _filter) = BindScan(source, match, queries, operands, expansion);
 
             var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlGrammar.WindowCall.IsMatch(name));
             var order = match.Groups["order"].Value;
@@ -185,7 +186,7 @@ public static class SqlExtensions
             _offset = match.Groups["offset"].Success ? int.Parse(match.Groups["offset"].Value, CultureInfo.InvariantCulture) : 0;
             if (distinct is not null)
             {
-                _unique = BindDistinct(distinct.Length == 0 ? _names : distinct, queries);
+                _unique = BindDistinct(distinct, expansion, queries);
             }
         }
 
@@ -209,11 +210,13 @@ public static class SqlExtensions
         private static bool IsGrouped(bool aggregate, string group, string having) => aggregate || group.Length > 0 || having.Length > 0;
 
         /// <summary>Binds keys against the source or the completed aggregate and window output.</summary>
-        /// <param name="keys">Distinct keys.</param>
+        /// <param name="distinct">Distinct keys.</param>
+        /// <param name="expansion">Column selector schema.</param>
         /// <param name="queries">Subquery context.</param>
         /// <returns>Executable result stream.</returns>
-        private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] keys, SqlSubqueries? queries)
+        private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] distinct, SqlColumns expansion, SqlSubqueries? queries)
         {
+            var keys = distinct.Length == 0 ? _names : expansion.Keys(distinct);
             if (!RequiresMaterialization)
             {
                 var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true);
@@ -427,13 +430,19 @@ public static class SqlExtensions
         /// <param name="match">Current query.</param>
         /// <param name="queries">Optional correlated operands.</param>
         /// <param name="operands">Per-row values.</param>
+        /// <param name="expansion">Column selector schema.</param>
         /// <returns>Input and remaining filter.</returns>
-        private (IAsyncEnumerable<T> Source, Func<T, bool?>? Filter) BindScan(IAsyncEnumerable<T> source, Match match, SqlSubqueries? queries, SqlDependent<T>? operands)
+        private (IAsyncEnumerable<T> Source, Func<T, bool?>? Filter) BindScan(IAsyncEnumerable<T> source, Match match, SqlSubqueries? queries, SqlDependent<T>? operands, SqlColumns expansion)
         {
             queries?.BindInputs(match, _mapping, operands);
-            var filter = match.Groups["filter"];
+            var filter = match.Groups["filter"].Value;
+            if (filter.Contains("COLUMNS", StringComparison.OrdinalIgnoreCase))
+            {
+                filter = expansion.Filter(filter);
+            }
+
             var test = BindFilter(filter, operands, queries?.Outer);
-            return (queries?.Optimize(source, filter.Value, _mapping, operands) ?? source, test);
+            return (queries?.Optimize(source, filter, _mapping, operands) ?? source, test);
         }
 
         /// <summary>Transfers filtering to the dependent scan when a query has correlated expressions.</summary>
@@ -441,14 +450,14 @@ public static class SqlExtensions
         /// <param name="operands">Per-row operand bindings.</param>
         /// <param name="outer">Lateral scalar scope.</param>
         /// <returns>Predicate for the ordinary scan, if needed.</returns>
-        private Func<T, bool?>? BindFilter(Group filter, SqlDependent<T>? operands, SqlCorrelation? outer)
+        private Func<T, bool?>? BindFilter(string filter, SqlDependent<T>? operands, SqlCorrelation? outer)
         {
-            if (!filter.Success)
+            if (filter.Length == 0)
             {
                 return null;
             }
 
-            var scalar = new SqlExpression<T>(filter.Value, _mapping, true) { Outer = outer };
+            var scalar = new SqlExpression<T>(filter, _mapping, true) { Outer = outer };
             var test = new SqlPredicate<T>(scalar, SqlComparison.Values, false).Bind();
             if (operands is null)
             {

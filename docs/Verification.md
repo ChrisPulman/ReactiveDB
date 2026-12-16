@@ -332,3 +332,15 @@ On Windows x64 with .NET 10.0.14, the single scan allocated about 44% less memor
 | PIVOT with discovered categories | 858.4 µs | 996.61 KiB |
 
 The short run used three measured iterations on Windows x64 with .NET 10.0.14. Both pivot plans allocated roughly the same amount as the filtered sums. Their mean elapsed times were 20–23% lower on this input. Category counts, group sizes and sparsity affect these results.
+
+## Column selection
+
+Run `--filter "*.ColumnSelectionBenchmarks.*" --job short --inProcess` to compare three ways of selecting the same three measurements. Each operation binds a query, reads an asynchronous stream and counts the output rows.
+
+| Projection | One row | Allocated | 4,096 rows | Allocated |
+| --- | ---: | ---: | ---: | ---: |
+| Explicit names | 7.40 µs | 5.27 KiB | 301.68 µs | 613.13 KiB |
+| `* EXCLUDE id` | 9.36 µs | 7.20 KiB | 296.31 µs | 615.06 KiB |
+| `COLUMNS('^metric_')` | 10.18 µs | 5.83 KiB | 295.97 µs | 613.68 KiB |
+
+On Windows x64 with .NET 10.0.14, direct prefix comparison reduced one-row allocations from 20.87 KiB to 5.83 KiB compared with evaluating the same selector through the general pattern matcher. The three measured iterations per case were insufficient to rank the 4,096-row timings reliably.

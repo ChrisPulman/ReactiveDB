@@ -818,6 +818,31 @@ TABLE t;
 
 The final row has `id = 1`, `v = 10` and `previous = 6`. A keyed definition shares its completed result by default. Specify `AS NOT MATERIALIZED` to evaluate independent scans. You can feed the final rows into [a write](#named-queries-in-writes) by replacing `TABLE t` with `INSERT INTO totals SELECT * FROM t` for a compatible destination.
 
+## Column selection
+
+A star selects fields in schema order. Qualify it with a table alias such as `l.*` to select one side of a join. Chain modifiers to remove fields with `EXCLUDE` or `EXCEPT`, update expressions with `REPLACE` and change labels with `RENAME`.
+
+```sql
+SELECT * EXCLUDE (id) REPLACE (a + 1 AS a) RENAME (b AS total)
+FROM (VALUES (1, 2, 3)) t(id, a, b)
+```
+
+This produces `a = 3` and `total = 3`. You can also filter labels with `* LIKE 'a%'`, `* ILIKE 'a%'`, `* GLOB 'a*'` or `* SIMILAR TO 'a.*'`. Add `NOT` before the operator to invert the test.
+
+| Expression | Effect |
+| --- | --- |
+| `COLUMNS(['b', 'a'])` | Selects two fields in the order given |
+| `MIN(COLUMNS(* EXCLUDE id))` | Computes a minimum for each other field |
+| `COLUMNS(lambda c, i: i > 1)` | Skips the first field using a one-based index |
+| `COLUMNS('^v_(\w+)$') AS 'value_\1'` | Labels `v_x` as `value_x` using capture group 1 |
+| `coalesce(UNPACK(COLUMNS(*)))` | Passes all fields to one call and returns the first non-null value |
+
+`*COLUMNS(...)` also expands a function argument list. Repeated selectors in one scalar expression must agree. In `WHERE`, the expanded predicates are combined with `AND`. Selectors can also supply keys to `DISTINCT ON` and source columns to `UNPIVOT`.
+
+String selectors search within names. Use `^` and `$` to anchor them. The bounded matcher supports alternation, numbered capture groups, character classes and greedy repetitions. It rejects lookaround and pattern backreferences. In output aliases, `\0` is the full column name and `\1` is the first capture. Use a verbatim C# string to preserve backslashes.
+
+The matcher accepts up to 512 pattern characters, 64 nested groups and 4,096 characters per label. It allows 100,000 evaluation steps per label. Exceeding a limit or selecting no fields raises `FormatException`.
+
 ## Pivoting rows
 
 `PIVOT` and `PIVOT_WIDER` turn category values into column names. Use `ON` to choose the category and `USING` for the aggregate. The default aggregate is `COUNT(*)`. A missing cell produces zero for a count and null for a sum. Without `GROUP BY`, the query keeps source columns unused by the category expressions or measures as row keys.

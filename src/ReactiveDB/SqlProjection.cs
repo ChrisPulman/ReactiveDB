@@ -123,6 +123,12 @@ internal static class SqlProjection
     private static string[] Project<T>(string selected, IEnumerable<string> columns, Dictionary<string, Func<T, object?>> mapping, string[]? visible)
     {
         var expressions = SqlGrammar.Split(selected);
+        if (SqlColumns.Required(selected))
+        {
+            var expansion = new SqlColumns(new(visible ?? columns, mapping.Keys, visible is not null));
+            return Label(expansion.Project(expressions), mapping);
+        }
+
         if (!selected.Contains('.') && Array.IndexOf(expressions, "*") < 0)
         {
             return expressions;

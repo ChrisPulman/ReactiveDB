@@ -54,7 +54,7 @@ internal static class SqlCompound
         foreach (var match in Tokens.EnumerateMatches(text))
         {
             var initial = char.ToUpperInvariant(text[match.Index]);
-            if (Skip(initial, ref depth))
+            if (Skip(initial, ref depth) || StarException(initial, text, match.Index))
             {
                 continue;
             }
@@ -82,6 +82,14 @@ internal static class SqlCompound
 
         return depth == 0 ? (start, length, tail) : throw new FormatException("Unclosed parenthesis.");
     }
+
+    /// <summary>Distinguishes a wildcard exclusion from set subtraction.</summary>
+    /// <param name="initial">Token initial.</param>
+    /// <param name="text">Query text.</param>
+    /// <param name="position">Operator position.</param>
+    /// <returns>Whether the token modifies a star.</returns>
+    private static bool StarException(char initial, string text, int position) =>
+        initial == 'E' && text.AsSpan(0, position).TrimEnd().EndsWith("*");
 
     /// <summary>Binds the rightmost operator of lowest precedence, then applies outer modifiers.</summary>
     /// <param name="text">Trimmed expression.</param>

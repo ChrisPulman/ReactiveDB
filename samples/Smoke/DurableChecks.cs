@@ -72,6 +72,17 @@ internal static class DurableChecks
         return best["v"] is (int)grand && row["gid"] is grand && row["n"] is long count && count == total.Value;
     }
 
+    /// <summary>Checks capture aliases and column-wise filters.</summary>
+    /// <param name="snapshot">Recovered catalog.</param>
+    /// <returns>Whether both minima match.</returns>
+    private static async Task<bool> CheckColumnsAsync(DatabaseSnapshot snapshot)
+    {
+        const string sql = @"SELECT MIN(COLUMNS('^v_(\w+)$')) AS 'low_\1' FROM (VALUES (1,2,3),(2,3,1)) t(id,v_a,v_b) WHERE COLUMNS(* EXCLUDE id) > 0";
+        var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        const int expected = 2;
+        return row["low_a"] is expected && row["low_b"] is 1;
+    }
+
     /// <summary>Checks fixed, discovered and typed pivot columns.</summary>
     /// <param name="snapshot">Recovered catalog.</param>
     /// <returns>Whether all three scans agree.</returns>
@@ -83,7 +94,7 @@ internal static class DurableChecks
         const int count = 2;
         var stream = Enumerable.Range(0, count).ToAsyncEnumerable().Pivot(static _ => 0, static _ => "a", static () => 0, static (n, _) => n + 1, CancellationToken.None);
         var typed = await stream.SingleAsync().ConfigureAwait(false);
-        return wide["a"] is decimal total && total == typed.Cells["a"] && Equals(wide["a"], fixedRow["a"]);
+        return await CheckColumnsAsync(snapshot).ConfigureAwait(false) && wide["a"] is decimal total && total == typed.Cells["a"] && Equals(wide["a"], fixedRow["a"]);
     }
 
     /// <summary>Verifies named measurements in SQL and on a typed stream.</summary>
