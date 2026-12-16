@@ -17,14 +17,14 @@ Use a .NET 10 or .NET 11 application. When a release is available on your config
 To build the current source, install the .NET 11 SDK and run this command from the repository root.
 
 ```sh
-dotnet pack src/ReactiveDB -c Release -p:PackageVersion=0.1.0-local -o artifacts/packages
+dotnet pack src/ReactiveDB -c Release -p:MinVerSkip=true -p:Version=0.1.0-local -o artifacts/packages
 ```
 
 Then run the following in your application's directory, replacing the source path with the absolute directory containing the generated package.
 
 ```sh
 dotnet add package ReactiveDB --version 0.1.0-local --no-restore
-dotnet restore --source /absolute/path/to/ReactiveDB/artifacts/packages --source https://api.nuget.org/v3/index.json
+dotnet restore "-p:RestoreAdditionalProjectSources=/absolute/path/to/ReactiveDB/artifacts/packages"
 ```
 
 Alternatively, reference `src/ReactiveDB/ReactiveDB.csproj` directly. The package includes dependencies on `ReactiveUI.Primitives` and `ReactiveUI.Primitives.Async`.
