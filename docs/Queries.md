@@ -5,6 +5,31 @@
 - Generate signed 64-bit integers with `range(stop)`, `range(start, stop)` or `range(start, stop, step)`. The default start is zero and the default step is one. `range` excludes the stop value. `generate_series` includes it when reached. Both accept negative steps and reject zero. For example, `SELECT i FROM generate_series(5, 1, -2) AS t(i)` returns 5, 3 and 1.
 - Global aggregates over an unfiltered integer series use the endpoints and step when the input is the series column or `COUNT(*)`. Arithmetic over completed reductions retains this optimization. Ordered `FIRST`, `LAST` and `ANY_VALUE` also use the bounds when the series column is the sole sort key. Computed arguments and order keys, `FILTER`, list, text and Boolean aggregates, grouping, `WHERE` and `HAVING` use the ordinary scan path. The count must fit in a signed 64-bit integer and sums must fit in a decimal.
 
+## Creating tables
+
+Pass one statement at a time to `ExecuteSqlAsync` on a database, file or transaction. The following example creates a composite key, inserts a row with a default quantity, and copies a query into another table.
+
+```sql
+CREATE TABLE stock (
+    warehouse INTEGER,
+    product VARCHAR NOT NULL,
+    quantity INTEGER DEFAULT 0,
+    cost DECIMAL(10,2),
+    PRIMARY KEY (warehouse, product)
+);
+INSERT INTO stock (warehouse, product, cost) VALUES (1, 'Notebook', 2.50);
+CREATE TABLE reorder AS SELECT warehouse, product FROM stock WHERE quantity = 0;
+DROP TABLE IF EXISTS reorder;
+```
+
+- `CREATE TABLE` returns zero and fails if the name already exists. `CREATE TABLE IF NOT EXISTS` keeps an existing table. `CREATE OR REPLACE TABLE` builds the new table before replacing the old one. You can select from the original table while replacing it.
+- Use simple unquoted identifiers. Types include signed and unsigned integers, floating point, `DECIMAL`, `BOOLEAN`, `VARCHAR`, `DATE`, `TIME`, `TIMESTAMP` and `UUID`. The [conversion rules](#type-conversions) apply to incoming values. An invalid conversion aborts the statement.
+- Use inline `PRIMARY KEY` for one column or a table-level key for multiple columns. Key columns cannot be null. Without a key, duplicate rows are independent. The private row identity is omitted from projections.
+- A literal `DEFAULT` applies to omitted columns. Explicit `NULL` remains null unless rejected by a constraint. `INSERT INTO table_name DEFAULT VALUES` inserts one row using all defaults.
+- `CREATE TABLE ... AS` materializes a finite query and returns its row count. It copies values without copying constraints. Direct references to SQL table columns retain their declared types, including for empty selections. Other expressions infer scalar types from non-null results. Empty or all-null expressions without a declared type use `INTEGER`. Use `AS` to give computed expressions simple names. Nested collection values cannot be stored in these tables.
+
+SQL-created tables persist their declarations and values in `.dbrx` files. Pass an empty `DatabaseSchema` when all tables are SQL-created. For a mixed catalog, register the C# tables. The checkpoint includes each SQL declaration, and subsequent journal records store changed rows.
+
 ## SQL writes
 
 Use `ExecuteSqlAsync` on a `Database`, `DatabaseFile` or active `DatabaseTransaction`. Pass one statement per call. A database or file commits on success. A transaction stages the change until its callback completes successfully. Let a failure propagate out of the callback to roll back the entire group.
@@ -19,7 +44,7 @@ TRUNCATE TABLE sales;
 DROP TABLE sales;
 ```
 
-- Create the table with `tx.Create`. Use `WithColumn` for each readable column and `WithRowFactory` to construct rows for inserts and updates. Include the key and all fields you want to preserve. Register the same mapping when reopening a file.
+- SQL-created tables already have column mappings. For a typed table created with `tx.Create`, use `WithColumn` for each readable column and `WithRowFactory` to construct rows for inserts and updates. Include the key and all fields you want to preserve. Register the same mapping when reopening a file.
 - An insert takes a finite query such as `VALUES`, `SELECT` or `WITH`. By default or with `BY POSITION`, supply values in column registration order. An explicit list maps positions to the listed names. `BY NAME` matches query labels to columns. Names are case-insensitive. Missing columns are passed as null. Check the CLR types in your factory, particularly for 64-bit series values and decimal arithmetic.
 - A plain insert rejects the batch on a duplicate key. `OR IGNORE` skips existing keys and later duplicates. `OR REPLACE` replaces complete rows. The result counts accepted input rows, including replacements. The engine buffers the input before writing.
 - Assignments in one update read the original row. Updates and deletes return the number of matching rows. Omitting `WHERE` affects every row. Truncation removes all rows and retains the table. Dropping removes the table and returns zero.
@@ -39,7 +64,7 @@ WHERE excluded.amount > sales.amount;
 
 In the second statement the new order 6 is inserted even if order 4 fails the condition. A conflicting row contributes to the affected count only when its condition evaluates to true. Unqualified columns and `sales.amount` read the stored row. `excluded.amount` reads the incoming row. All assignments see the original values.
 
-The table's typed key selector determines conflicts. For an explicit target, use `WithKeyColumn` in place of `WithColumn` for each component of that same key. The target must name the complete set in any order. Omitting the target works with existing definitions. Independent unique indexes are unsupported.
+The declared primary key determines conflicts on SQL-created tables. On typed tables the key selector determines conflicts. For an explicit target on a typed table, use `WithKeyColumn` in place of `WithColumn` for each component of that same key. The target must name the complete set in any order. Omitting the target works with existing definitions. Independent unique indexes are unsupported.
 
 For repeated input keys, only the first proposal for a key is considered. A change to an occupied key aborts the statement. Choose either a prefix such as `OR IGNORE` or an `ON CONFLICT` clause per statement.
 

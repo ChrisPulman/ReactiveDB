@@ -58,7 +58,15 @@ public sealed class DatabaseSchema
         {
             writer.WriteStartArray();
             writer.WriteStringValue(pair.Key);
-            Resolve(pair.Key).Write(writer, pair.Value, cancellationToken);
+            if (pair.Value is SqlTable sql)
+            {
+                SqlTableStorage.Write(writer, sql, null, null, cancellationToken);
+            }
+            else
+            {
+                Resolve(pair.Key).Write(writer, pair.Value, cancellationToken);
+            }
+
             writer.WriteEndArray();
         }
 
@@ -97,7 +105,9 @@ public sealed class DatabaseSchema
             cancellationToken.ThrowIfCancellationRequested();
             var entry = root[index];
             var name = entry[0].GetString()!;
-            tables.Add(name, Resolve(name).Read(entry, cancellationToken));
+            tables.Add(name, entry[1].ValueKind == JsonValueKind.String
+                ? SqlTableStorage.Read(entry, cancellationToken)
+                : Resolve(name).Read(entry, cancellationToken));
         }
 
         return new(root[1].GetInt64(), tables.ToImmutable(), identity);
@@ -134,7 +144,16 @@ public sealed class DatabaseSchema
             writer.WriteStartArray();
             writer.WriteStringValue(pair.Key);
             _ = before.TryGetValue(pair.Key, out var previous);
-            Resolve(pair.Key).Append(writer, pair.Value, after.Tables[pair.Key], previous, cancellationToken);
+            var frozen = after.Tables[pair.Key];
+            if (frozen is SqlTable sql)
+            {
+                SqlTableStorage.Write(writer, sql, (SqlTable)pair.Value, previous, cancellationToken);
+            }
+            else
+            {
+                Resolve(pair.Key).Append(writer, pair.Value, frozen, previous, cancellationToken);
+            }
+
             writer.WriteEndArray();
         }
 
@@ -158,7 +177,6 @@ public sealed class DatabaseSchema
 
         var tables = before.Tables.ToBuilder();
         const int firstEntry = commitIndex + 1;
-        const int replacementSize = 3;
         for (var index = firstEntry; index < root.GetArrayLength(); index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -170,10 +188,12 @@ public sealed class DatabaseSchema
                 continue;
             }
 
-            var codec = Resolve(name);
-            tables[name] = entry.GetArrayLength() == replacementSize
-                ? codec.Read(entry, cancellationToken)
-                : codec.Apply(entry, tables[name], cancellationToken);
+            tables[name] = entry[1].ValueKind switch
+            {
+                JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
+                JsonValueKind.Null => SqlTableStorage.Apply(entry, (SqlTable)tables[name], cancellationToken),
+                _ => ReplayTyped(name, entry, tables, cancellationToken),
+            };
         }
 
         return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid());
@@ -223,6 +243,19 @@ public sealed class DatabaseSchema
         }
 
         return new(definition, new(entry[1].GetInt64(), index.ToImmutable()));
+    }
+
+    /// <summary>Resolves a typed entry by its registered codec.</summary>
+    /// <param name="name">Registered table name.</param>
+    /// <param name="entry">Replacement or delta.</param>
+    /// <param name="tables">Current catalog.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    /// <returns>Recovered table.</returns>
+    private ITableState ReplayTyped(string name, JsonElement entry, ImmutableDictionary<string, ITableState>.Builder tables, CancellationToken token)
+    {
+        const int replacementSize = 3;
+        var codec = Resolve(name);
+        return entry.GetArrayLength() == replacementSize ? codec.Read(entry, token) : codec.Apply(entry, tables[name], token);
     }
 
     /// <summary>Finds a registered table codec by name.</summary>

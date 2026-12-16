@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Immutable;
+using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
@@ -82,7 +83,7 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
     }
 
     /// <summary>Stages one SQL mutation without committing the enclosing transaction.</summary>
-    /// <param name="sql">INSERT, UPDATE, DELETE, TRUNCATE or DROP TABLE.</param>
+    /// <param name="sql">CREATE TABLE, INSERT, UPDATE, DELETE, TRUNCATE or DROP TABLE.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Affected row count, or zero for a dropped table.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -116,9 +117,18 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         cancellationToken.ThrowIfCancellationRequested();
         var command = SqlCommand.Parse(sql, output is not null);
         var name = command.Groups["table"].Value;
+        if (command.Groups["create"].Success)
+        {
+            return CreateAsync(name, command.Groups, cancellationToken);
+        }
+
         if (command.Groups["drop"].Success)
         {
-            Drop(name);
+            if (!command.Groups["optional"].Success || Contains(name))
+            {
+                Drop(name);
+            }
+
             return new(0L);
         }
 
@@ -144,6 +154,41 @@ public sealed class DatabaseTransaction : ISqlReturningExecutor
         }
 
         return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty);
+    }
+
+    /// <summary>Checks both staged and unchanged catalog names.</summary>
+    /// <param name="name">Table identifier.</param>
+    /// <returns>Whether the table exists.</returns>
+    private bool Contains(string name) => _writes.ContainsKey(name) || _originals.ContainsKey(name);
+
+    /// <summary>Builds the replacement before making it visible, including for self-referencing queries.</summary>
+    /// <param name="name">Target table.</param>
+    /// <param name="groups">Parsed creation mode and source.</param>
+    /// <param name="token">Cancellation before staging.</param>
+    /// <returns>Number of rows copied.</returns>
+    /// <exception cref="FormatException">Conflicting creation modes.</exception>
+    /// <exception cref="InvalidOperationException">An existing table would be overwritten.</exception>
+    private async ValueTask<long> CreateAsync(string name, GroupCollection groups, CancellationToken token)
+    {
+        var preserve = groups["preserve"].Success;
+        var replace = groups["replace"].Success;
+        if (preserve && replace)
+        {
+            throw new FormatException("Cannot combine OR REPLACE with IF NOT EXISTS.");
+        }
+
+        if (Contains(name) && !replace)
+        {
+            return preserve ? 0L : throw new InvalidOperationException("Table already exists.");
+        }
+
+        var query = groups["query"];
+        var table = query.Success
+            ? await SqlTableSource.CopyAsync(BindSql(query.Value, token), token).ConfigureAwait(false)
+            : new SqlTable(groups["definition"].Value);
+        token.ThrowIfCancellationRequested();
+        _writes[name] = table;
+        return table.Data.Current.Rows.Count;
     }
 
     /// <summary>Opens a private copy on the first typed or SQL write.</summary>

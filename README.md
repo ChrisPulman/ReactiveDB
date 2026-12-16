@@ -2,7 +2,7 @@
 
 # ReactiveDB
 
-ReactiveDB is a pure C# database library for typed tables, asynchronous queries and reactive subscriptions on .NET 10 and .NET 11. Store data in memory or persist it in a `.dbrx` database file. Explicit column selectors and source-generated JSON metadata support Native AOT applications.
+ReactiveDB is a pure C# database library for SQL and typed tables, asynchronous queries and reactive subscriptions on .NET 10 and .NET 11. Store data in memory or persist it in a `.dbrx` database file. Explicit column selectors and source-generated JSON metadata support Native AOT applications.
 
 ReactiveDB is under active development. Review the query boundaries and persistence limits below before choosing it for an application.
 
@@ -31,9 +31,33 @@ Alternatively, reference `src/ReactiveDB/ReactiveDB.csproj` directly. The packag
 
 ## Getting started
 
-Create a console project with implicit usings enabled. Paste the next two C# blocks into `Program.cs` in order and run `dotnet run`. The file and CSV examples are separate programs.
+Create a console project with implicit usings enabled. The following file-backed example is a complete `Program.cs`. Run it with `dotnet run`.
 
-### Read and write
+### Create a database with SQL
+
+```csharp
+using ReactiveDB;
+using ReactiveUI.Primitives;
+
+var token = CancellationToken.None;
+await using var file = await DatabaseFile.OpenAsync("stock.dbrx", new DatabaseSchema(), token);
+await file.ExecuteSqlAsync(
+    "CREATE TABLE IF NOT EXISTS inventory " +
+    "(id INTEGER PRIMARY KEY, product VARCHAR NOT NULL, quantity INTEGER DEFAULT 0)", token);
+
+var add = file.ExecuteReturningSignal(
+    "INSERT INTO inventory VALUES (1, 'Notebook', 3) " +
+    "ON CONFLICT (id) DO UPDATE SET quantity = quantity + excluded.quantity " +
+    "RETURNING product, quantity");
+var changes = await add.CollectArrayAsync();
+Console.WriteLine($"{changes[0]["product"]} = {changes[0]["quantity"]}");
+```
+
+The first run prints `Notebook = 3`. Run it again in the same directory to see `Notebook = 6`. ReactiveDB recovers the SQL schema and data from the file and its journal. Each subscription adds another three notebooks. See [creating tables](docs/Queries.md#creating-tables) for composite keys, defaults and copying query results.
+
+### Read and write typed rows
+
+The next two C# blocks form a separate program. Paste them into `Program.cs` in order. The later file and CSV examples are independent.
 
 ```csharp
 using ReactiveDB;
@@ -140,7 +164,7 @@ The signal runs the statement once per subscription. A second subscription here 
 
 A new path such as `numbers` becomes `numbers.dbrx`. Existing extensionless databases and explicit filenames keep their original names. Use `DatabaseFile.FileExtension` when building file picker filters. The following example is a separate complete console program.
 
-`DatabaseFile` exposes the same snapshot, transaction and watch operations as `Database`. Register every table with its primary key selector, optional SQL column bindings and source-generated JSON array metadata. Registering a definition makes it available for recovery. A transaction must still create the actual table.
+`DatabaseFile` exposes the same snapshot, transaction and watch operations as `Database`. Tables created with SQL store their own declarations. Register each C# table created with `tx.Create` using its primary key selector, optional SQL column bindings and source-generated JSON array metadata. Registering a definition makes it available for recovery. A transaction must still create the actual table.
 
 ```csharp
 using ReactiveDB;
@@ -219,7 +243,7 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `ExecuteReturningSignal(sql)` | Observe one result per affected row on each subscription. |
 | `ExecuteSqlSignal(sql)` | Run a write on each subscription and observe the count or error. |
 | `DatabaseSnapshot.QuerySql(sql, token)` | Query asynchronous rows with named column values. |
-| `DatabaseSchema.Register` | Register a table and source-generated recovery metadata. |
+| `DatabaseSchema.Register` | Register a typed table and source-generated recovery metadata. SQL-created tables need no registration. |
 | `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |
 | `DatabaseFile.CheckpointAsync(token)` | Compact the checkpoint and prune covered journal segments. |
 | `DatabaseFile.DisposeAsync()` | Release persistent resources and finish watches. |

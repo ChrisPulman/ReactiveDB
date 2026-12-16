@@ -1,0 +1,12 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Preserves the original declaration for direct SQL table projections.</summary>
+/// <param name="Layout">Declared SQL types and accessors.</param>
+/// <param name="Statement">Parsed projection.</param>
+internal sealed record SqlOrigin(SqlLayout Layout, Match Statement);

@@ -17,13 +17,15 @@ namespace ReactiveDB;
 /// <param name="factory">Optional constructor for replacement rows.</param>
 /// <param name="keyColumns">Mapped SQL primary key columns.</param>
 /// <param name="returning">Optional projection of affected rows.</param>
+/// <param name="defaults">Optional SQL defaults for omitted insert columns.</param>
 internal sealed class SqlWriter<TKey, TRow>(
     Table<TKey, TRow> table,
     IReadOnlyDictionary<string, Func<TRow, object?>> columns,
     Func<TRow, TKey> keySelector,
     Func<Row, TRow>? factory,
     ImmutableHashSet<string> keyColumns,
-    SqlReturning<TRow>? returning)
+    SqlReturning<TRow>? returning,
+    Row? defaults = null)
     where TKey : notnull
 {
     /// <summary>Resolves one statement against the transaction's current snapshot.</summary>
@@ -36,7 +38,7 @@ internal sealed class SqlWriter<TKey, TRow>(
         var groups = command.Groups;
         if (groups["input"].Success)
         {
-            var source = transaction.BindSql(groups["input"].Value, token);
+            var source = groups["defaultRow"].Success ? DefaultRow(groups) : transaction.BindSql(groups["input"].Value, token);
             return await InsertAsync(groups, source, token).ConfigureAwait(false);
         }
 
@@ -83,6 +85,20 @@ internal sealed class SqlWriter<TKey, TRow>(
 
         var evaluate = new SqlPredicate<T>(text, bindings, SqlComparison.Values).Bind();
         return row => evaluate(row) == true;
+    }
+
+    /// <summary>Supplies a single row of declared defaults.</summary>
+    /// <param name="groups">Parsed insert.</param>
+    /// <returns>All mapped default values.</returns>
+    /// <exception cref="FormatException">Missing SQL schema or explicit target mapping.</exception>
+    private SqlResult DefaultRow(GroupCollection groups)
+    {
+        if (defaults is null || groups["names"].Success || groups["mode"].Success)
+        {
+            throw new FormatException("DEFAULT VALUES requires an SQL table without an explicit column list or mapping mode.");
+        }
+
+        return new([.. columns.Keys], new[] { defaults }.ToAsyncEnumerable());
     }
 
     /// <summary>Resolves target names once, even when the query yields no rows.</summary>
@@ -132,7 +148,7 @@ internal sealed class SqlWriter<TKey, TRow>(
         {
             foreach (var name in columns.Keys)
             {
-                values.Add(name, null);
+                values.Add(name, defaults?[name]);
             }
         }
 

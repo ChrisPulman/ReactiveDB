@@ -9,4 +9,5 @@ namespace ReactiveDB;
 /// <summary>Bound output schema and lazy execution stream, including for empty results.</summary>
 /// <param name="Names">Column names in projection order.</param>
 /// <param name="Rows">Result stream.</param>
-internal readonly record struct SqlResult(string[] Names, IAsyncEnumerable<Row> Rows);
+/// <param name="Origin">Direct SQL table and its projection for schema-preserving copies.</param>
+internal readonly record struct SqlResult(string[] Names, IAsyncEnumerable<Row> Rows, SqlOrigin? Origin = null);

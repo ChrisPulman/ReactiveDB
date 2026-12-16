@@ -191,6 +191,7 @@ public sealed class FileRoundTripTests
     /// <returns>The test task.</returns>
     [Test]
     [Arguments("[\"ReactiveDB/2\",1]")]
+    [Arguments("[\"ReactiveDB/1\",1,[\"sales\",\"id INTEGER PRIMARY KEY\",1,[[\"1\",\"extra\"]]]]")]
     [Arguments("[\"ReactiveDB/1\",1,[\"first\",1,null]]")]
     [Arguments("[\"ReactiveDB/1\",1,[\"first\",1,[1,1]]]")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

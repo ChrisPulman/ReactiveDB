@@ -147,6 +147,11 @@ internal static class SqlCast
     private static object? Integer<TNumber>(object value)
         where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber>
     {
+        if (value is TNumber)
+        {
+            return value;
+        }
+
         if (value is string text && TNumber.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
         {
             return parsed;
