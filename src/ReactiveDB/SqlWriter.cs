@@ -254,6 +254,11 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     private async ValueTask<List<TRow>> BufferAsync(GroupCollection groups, SqlResult source, bool ignore, CancellationToken token)
     {
         var create = RequireFactory();
+        if (source.Rows is SqlDeferred pending)
+        {
+            source = await pending.ResolveAsync(token).ConfigureAwait(false);
+        }
+
         var targets = Targets(groups, source.Names);
         var direct = targets.Length == columns.Count && source.Names.AsSpan().SequenceEqual(targets);
         var seen = options.Secondary is null && (ignore || groups[Change].Success) ? new HashSet<TKey>() : null;

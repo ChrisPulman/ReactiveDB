@@ -9,7 +9,7 @@ dotnet publish samples/Smoke -c Release -f net10.0 --use-current-runtime -o nati
 dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*" --job short
 ```
 
-Run the published Smoke executable. Exit code zero means reactive insertion, SQL table creation, query-derived tables, mixed-schema recovery, transactional SQL inserts, updates and deletes with RETURNING, mapped SELECT, ordered DISTINCT ON, typed and SQL UNPIVOT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
+Run the published Smoke executable. Exit code zero means reactive insertion, SQL table creation, query-derived tables, mixed-schema recovery, transactional SQL inserts, updates and deletes with RETURNING, mapped SELECT, ordered DISTINCT ON, typed and SQL PIVOT and UNPIVOT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
 
 The BenchmarkDotNet comparison builds 1,000 integer entries. A preliminary .NET 10 Windows x64 ShortRun allocated 54.73 KB with the builder and 584.68 KB with repeated immutable additions. The timing intervals overlapped. Rerun on target hardware for throughput decisions.
 
@@ -320,3 +320,15 @@ The three measured iterations on Windows x64 with .NET 10.0.14 used about 66% le
 | UNPIVOT over one scan | 860.3 µs | 1.75 MiB |
 
 On Windows x64 with .NET 10.0.14, the single scan allocated about 44% less memory. These three measured iterations compare full enumeration of 8,192 rows. The queries emit rows in different orders. Neither requests a sort.
+
+## Turning rows into columns
+
+`PivotBenchmarks` reduces 4,096 generated records into 64 groups with four sums each. Run `--filter "*.PivotBenchmarks.*" --job short --inProcess` to compare the SQL plans.
+
+| Query | Mean | Allocated per operation |
+| --- | ---: | ---: |
+| Four filtered sums | 1,114.9 µs | 999.24 KiB |
+| PIVOT with an IN list | 886.8 µs | 997.00 KiB |
+| PIVOT with discovered categories | 858.4 µs | 996.61 KiB |
+
+The short run used three measured iterations on Windows x64 with .NET 10.0.14. Both pivot plans allocated roughly the same amount as the filtered sums. Their mean elapsed times were 20–23% lower on this input. Category counts, group sizes and sparsity affect these results.

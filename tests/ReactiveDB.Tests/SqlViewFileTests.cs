@@ -40,6 +40,34 @@ public sealed class SqlViewFileTests
     /// <summary>Latest quantity.</summary>
     private const int Latest = 40;
 
+    /// <summary>Checks the source labels of renamed dynamic columns after recovery.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task PivotSchemaSurvivesRecovery() => WithPathAsync(static async path =>
+    {
+        var token = CancellationToken.None;
+        const string read = "SELECT * FROM totals";
+        await using (var database = await DatabaseFile.OpenAsync(path, new(), token))
+        {
+            _ = await database.ExecuteSqlAsync(Schema, token);
+            _ = await database.ExecuteSqlAsync(Seed, token);
+            _ = await database.ExecuteSqlAsync("CREATE VIEW totals (first_id, second_id) AS PIVOT items ON id USING SUM(quantity)", token);
+        }
+
+        await using (var database = await DatabaseFile.OpenAsync(path, new(), token))
+        {
+            var row = await database.Current.QuerySql(read, token).SingleAsync(token);
+            await Assert.That(row["second_id"]).IsEqualTo((decimal)Second);
+            await database.CheckpointAsync(token);
+        }
+
+        await using var restored = await DatabaseFile.OpenAsync(path, new(), token);
+        _ = await restored.ExecuteSqlAsync("DELETE FROM items WHERE id = 2", token);
+        _ = await restored.ExecuteSqlAsync("INSERT INTO items VALUES (3,30)", token);
+        await Assert.That(async () => await restored.Current.QuerySql(read, token).CountAsync(token)).Throws<FormatException>();
+    });
+
     /// <summary>Views and their dependencies survive replay and checkpoint while reflecting current table rows.</summary>
     /// <returns>The test task.</returns>
     [Test]

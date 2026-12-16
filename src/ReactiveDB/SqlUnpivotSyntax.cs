@@ -16,12 +16,6 @@ namespace ReactiveDB;
 /// <param name="Tail">Remaining clauses.</param>
 internal sealed record SqlUnpivotSyntax(string Source, string Items, string Name, string[] Values, bool IncludeNulls, string Projection, string Tail)
 {
-    /// <summary>Top-level keywords and protected regions.</summary>
-    private static readonly Regex Tokens = new(
-        @"'(?:[^']|'')*'|[()]|\b(?:UNPIVOT|FROM|ON|INTO)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
-
     /// <summary>Output names of the simplified form.</summary>
     private static readonly Regex Destination = new(
         @"\A\s*NAME\s+(?<name>\w+)\s+VALUE\s+(?<values>\w+(?:\s*,\s*\w+)*)\s*\z",
@@ -45,7 +39,7 @@ internal sealed record SqlUnpivotSyntax(string Source, string Items, string Name
             return null;
         }
 
-        var start = Find(text, keyword);
+        var start = SqlGrammar.FindClause(text, keyword);
         if (start < 0)
         {
             return null;
@@ -61,51 +55,13 @@ internal sealed record SqlUnpivotSyntax(string Source, string Items, string Name
         return body.StartsWith('(') || body.StartsWith("INCLUDE", StringComparison.OrdinalIgnoreCase) ? From(text[..start], body) : null;
     }
 
-    /// <summary>Looks for a keyword outside strings and parenthesized expressions.</summary>
-    /// <param name="text">SQL fragment.</param>
-    /// <param name="keyword">Clause name.</param>
-    /// <returns>Token position or minus one.</returns>
-    private static int Find(string text, string keyword)
-    {
-        var depth = 0;
-        foreach (var match in Tokens.EnumerateMatches(text))
-        {
-            switch (text[match.Index])
-            {
-                case '(':
-                {
-                    depth++;
-                    break;
-                }
-
-                case ')':
-                {
-                    depth--;
-                    break;
-                }
-
-                default:
-                {
-                    if (depth == 0 && text.AsSpan(match.Index, match.Length).Equals(keyword, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return match.Index;
-                    }
-
-                    break;
-                }
-            }
-        }
-
-        return -1;
-    }
-
     /// <summary>Parses the standalone form.</summary>
     /// <param name="body">Text following UNPIVOT.</param>
     /// <returns>Unpivot inputs.</returns>
     /// <exception cref="FormatException">Missing source or malformed destination.</exception>
     private static SqlUnpivotSyntax Simplified(string body)
     {
-        var on = Find(body, "ON");
+        var on = SqlGrammar.FindClause(body, "ON");
         if (on <= 0)
         {
             throw new FormatException("UNPIVOT requires a source and ON list.");
@@ -113,7 +69,7 @@ internal sealed record SqlUnpivotSyntax(string Source, string Items, string Name
 
         var source = body[..on].TrimEnd();
         var items = body[(on + "ON".Length)..].TrimStart();
-        var into = Find(items, "INTO");
+        var into = SqlGrammar.FindClause(items, "INTO");
         if (into < 0)
         {
             return new(source, items, "name", ["value"], false, string.Empty, string.Empty);
@@ -135,7 +91,7 @@ internal sealed record SqlUnpivotSyntax(string Source, string Items, string Name
     /// <exception cref="FormatException">Malformed clause.</exception>
     private static SqlUnpivotSyntax From(string prefix, string body)
     {
-        var from = Find(prefix, "FROM");
+        var from = SqlGrammar.FindClause(prefix, "FROM");
         var header = Standard.Match(body);
         if (from < 0 || !header.Success)
         {

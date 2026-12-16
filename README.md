@@ -352,6 +352,8 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `DatabaseSnapshot.SequenceNames` | List the sequences visible in this snapshot. |
 | `DatabaseTransaction.NextValue(name)` | Reserve the next integer within a `WriteAsync` callback. |
 | `DatabaseTransaction.CurrentValue(name)` | Read the most recently generated value, including staged changes. |
+| `rows.Pivot(rowKey, columnKey, seed, add, token)` | Accumulate a dictionary of observed column values for each row key. |
+| `rows.Unpivot(keySelector, columns, includeNulls, token)` | Stream named measurements in selector order. |
 | `DatabaseSnapshot.QuerySql(sql, token)` | Query tables and views as asynchronous rows with named column values. |
 | `DatabaseSchema.Register` | Register a typed table and source-generated recovery metadata. SQL-created tables need no registration. |
 | `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |
@@ -463,6 +465,26 @@ SELECT node, distance FROM paths ORDER BY node;
 ```
 
 Node 2 ends up at distance 2 because the route through node 3 costs less than the direct route.
+
+### Turn rows into columns
+
+Use `PIVOT` to make one column per month. This example adds sales for each store, including both January sales for store 7.
+
+```sql
+PIVOT (VALUES (7,'jan',100), (7,'jan',20), (7,'feb',135), (8,'feb',90))
+    t(store, month, sales)
+ON month IN ('jan', 'feb')
+USING SUM(sales)
+GROUP BY store
+ORDER BY store;
+```
+
+| store | jan | feb |
+| ---: | ---: | ---: |
+| 7 | 120 | 135 |
+| 8 | NULL | 90 |
+
+Omit `IN ('jan', 'feb')` to discover the columns from the data. See [pivoting rows](docs/Queries.md#pivoting-rows) for multiple measures, stored views, and typed `.Pivot(...).ToSignal()` queries.
 
 ### Turn columns into rows
 

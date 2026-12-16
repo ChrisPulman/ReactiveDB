@@ -40,6 +40,11 @@ internal static class SqlTableSource
     /// <returns>The fully populated table.</returns>
     internal static async ValueTask<SqlTable> CopyAsync(SqlResult source, CancellationToken token)
     {
+        if (source.Rows is SqlDeferred pending)
+        {
+            source = await pending.ResolveAsync(token).ConfigureAwait(false);
+        }
+
         var types = new Type?[source.Names.Length];
         var scales = new int[types.Length];
         var data = new List<object?[]>();

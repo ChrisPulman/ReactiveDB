@@ -12,7 +12,8 @@ namespace ReactiveDB;
 /// <summary>Stores a read-only query and its public output names without retaining any source rows.</summary>
 /// <param name="definition">Query text.</param>
 /// <param name="names">Names captured at creation.</param>
-internal sealed class SqlView(string definition, string[] names) : ITableState
+/// <param name="categories">Original dynamic field names for an explicitly relabeled view.</param>
+internal sealed class SqlView(string definition, string[] names, string[]? categories = null) : ITableState
 {
     /// <summary>Projection that can reuse the original stream and its column metadata.</summary>
     private static readonly Regex All = new(
@@ -57,6 +58,11 @@ internal sealed class SqlView(string definition, string[] names) : ITableState
         }
 
         var input = CatalogQuery.Execute(definition, catalog.Resolve, cancellationToken, catalog.Depth + 1);
+        if (input.Rows is SqlDeferred pending)
+        {
+            input = new(names, ReadDynamic(pending, cancellationToken));
+        }
+
         if (input.Names.Length != names.Length)
         {
             throw new FormatException("The view projection changed width. Replace the view to bind its new columns.");
@@ -84,16 +90,23 @@ internal sealed class SqlView(string definition, string[] names) : ITableState
     /// <param name="token">Binding cancellation.</param>
     /// <returns>Validated definition.</returns>
     /// <exception cref="FormatException">Duplicate labels or incompatible widths.</exception>
-    internal static SqlView Create(string query, string labels, Func<string, ISqlSource> resolve, CancellationToken token)
+    internal static async ValueTask<SqlView> CreateAsync(string query, string labels, Func<string, ISqlSource> resolve, CancellationToken token)
     {
         var result = CatalogQuery.Execute(query, resolve, token, 1);
+        string[]? categories = null;
+        if (result.Rows is SqlDeferred pending)
+        {
+            result = await pending.ResolveAsync(token).ConfigureAwait(false);
+            categories = labels.Length == 0 ? null : result.Names;
+        }
+
         var columns = labels.Length == 0 ? result.Names : labels.Split(',', StringSplitOptions.TrimEntries);
         if (columns.Length != result.Names.Length || new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase).Count != columns.Length)
         {
             throw new FormatException("View column names must be distinct and match the query width.");
         }
 
-        return new(query, columns);
+        return new(query, columns, categories);
     }
 
     /// <summary>Restores a definition without depending on catalog record order.</summary>
@@ -101,13 +114,27 @@ internal sealed class SqlView(string definition, string[] names) : ITableState
     /// <returns>Immutable view.</returns>
     internal static SqlView Read(JsonElement entry)
     {
-        var columns = new string[entry.GetArrayLength() - 1];
+        var count = entry.GetArrayLength() - 1;
+        string[]? categories = null;
+        var last = entry[count];
+        if (last.ValueKind == JsonValueKind.Array)
+        {
+            categories = new string[last.GetArrayLength()];
+            for (var i = 0; i < categories.Length; i++)
+            {
+                categories[i] = last[i].GetString()!;
+            }
+
+            count--;
+        }
+
+        var columns = new string[count];
         for (var index = 0; index < columns.Length; index++)
         {
             columns[index] = entry[index + 1].GetString()!;
         }
 
-        return new(entry[0].GetString()!, columns);
+        return new(entry[0].GetString()!, columns, categories);
     }
 
     /// <summary>Reports types for direct references to declared SQL columns.</summary>
@@ -132,7 +159,39 @@ internal sealed class SqlView(string definition, string[] names) : ITableState
             writer.WriteStringValue(name);
         }
 
+        if (categories is not null)
+        {
+            writer.WriteStartArray();
+            foreach (var category in categories)
+            {
+                writer.WriteStringValue(category);
+            }
+
+            writer.WriteEndArray();
+        }
+
         writer.WriteEndArray();
+    }
+
+    /// <summary>Rebinds a dynamic projection to the view's declared column positions.</summary>
+    /// <param name="pending">Data-dependent query.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Rows under the view names.</returns>
+    /// <exception cref="FormatException">The discovered fields have changed.</exception>
+    private async IAsyncEnumerable<Row> ReadDynamic(SqlDeferred pending, [EnumeratorCancellation] CancellationToken token)
+    {
+        var input = await pending.ResolveAsync(token).ConfigureAwait(false);
+        if (!input.Names.AsSpan().SequenceEqual(categories ?? names))
+        {
+            throw new FormatException("The dynamic view changed columns. Replace the view to bind its new columns.");
+        }
+
+        var rows = names.AsSpan().SequenceEqual(input.Names) ? input.Rows : SqlSet.Remap(input.Rows, names, input.Names, token);
+        await using var cursor = rows.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            yield return cursor.Current;
+        }
     }
 
     /// <summary>Checks whether delegating a projection preserves the public schema.</summary>

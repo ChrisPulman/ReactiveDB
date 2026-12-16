@@ -162,8 +162,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     {
         if (command.Groups["view"].Success)
         {
-            ChangeView(name, command.Groups, cancellationToken);
-            return new(0L);
+            return ChangeViewAsync(name, command.Groups, cancellationToken);
         }
 
         if (command.Groups["alter"].Success)
@@ -291,9 +290,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <param name="name">View identifier.</param>
     /// <param name="groups">Parsed options.</param>
     /// <param name="token">Binding cancellation.</param>
+    /// <returns>Zero affected data rows.</returns>
     /// <exception cref="InvalidOperationException">Wrong object kind or duplicate destination.</exception>
     /// <exception cref="KeyNotFoundException">View does not exist.</exception>
-    private void ChangeView(string name, GroupCollection groups, CancellationToken token)
+    private async ValueTask<long> ChangeViewAsync(string name, GroupCollection groups, CancellationToken token)
     {
         var current = Contains(name) ? Resolve(name) : null;
         if (current is not null and not SqlView)
@@ -303,8 +303,8 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
 
         if (groups["create"].Success)
         {
-            CreateView(name, current is not null, groups, token);
-            return;
+            await CreateViewAsync(name, current is not null, groups, token).ConfigureAwait(false);
+            return 0L;
         }
 
         if (current is null)
@@ -314,7 +314,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
                 throw new KeyNotFoundException(name);
             }
 
-            return;
+            return 0L;
         }
 
         var destination = groups["destination"];
@@ -329,6 +329,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
         }
 
         Drop(name);
+        return 0L;
     }
 
     /// <summary>Resolves the definition against the staged catalog, rejecting cycles.</summary>
@@ -336,9 +337,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <param name="exists">Whether a view already exists.</param>
     /// <param name="groups">Statement captures.</param>
     /// <param name="token">Binding cancellation.</param>
+    /// <returns>Creation completion.</returns>
     /// <exception cref="FormatException">Conflicting options or a recursive dependency.</exception>
     /// <exception cref="InvalidOperationException">Duplicate name.</exception>
-    private void CreateView(string name, bool exists, GroupCollection groups, CancellationToken token)
+    private async ValueTask CreateViewAsync(string name, bool exists, GroupCollection groups, CancellationToken token)
     {
         var replace = groups["replace"].Success;
         var preserve = groups[Preserve].Success;
@@ -357,7 +359,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             throw new InvalidOperationException("View already exists.");
         }
 
-        _writes[name] = SqlView.Create(groups["query"].Value, groups["labels"].Value, Lookup, token);
+        _writes[name] = await SqlView.CreateAsync(groups["query"].Value, groups["labels"].Value, Lookup, token).ConfigureAwait(false);
 
         ISqlSource Lookup(string source) => name.Equals(source, StringComparison.OrdinalIgnoreCase)
             ? throw new FormatException("A view cannot reference itself.")

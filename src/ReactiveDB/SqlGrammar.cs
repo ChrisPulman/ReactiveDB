@@ -113,6 +113,12 @@ internal static class SqlGrammar
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Top-level keywords and protected regions.</summary>
+    private static readonly Regex Clauses = new(
+        @"'(?:[^']|'')*'|[()]|\b(?:PIVOT_WIDER|PIVOT|UNPIVOT|FROM|ON|INTO|IN|USING|GROUP|ORDER|LIMIT|OFFSET|FOR)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Ordering keyword outside string constants and nested calls.</summary>
     private static readonly Regex OrderTokens = new(
         @"'(?:[^']|'')*'|[()]|\bORDER\s+BY\b",
@@ -136,6 +142,44 @@ internal static class SqlGrammar
         "'(?:[^']|'')*'|[(),]",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Looks for a keyword outside strings and parenthesized expressions.</summary>
+    /// <param name="text">SQL fragment.</param>
+    /// <param name="keyword">Clause name.</param>
+    /// <returns>Token position or minus one.</returns>
+    internal static int FindClause(string text, string keyword)
+    {
+        var depth = 0;
+        foreach (var match in Clauses.EnumerateMatches(text))
+        {
+            switch (text[match.Index])
+            {
+                case '(':
+                {
+                    depth++;
+                    break;
+                }
+
+                case ')':
+                {
+                    depth--;
+                    break;
+                }
+
+                default:
+                {
+                    if (depth == 0 && text.AsSpan(match.Index, match.Length).Equals(keyword, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return match.Index;
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        return -1;
+    }
 
     /// <summary>Identifies the comparison operator preceding a possible source clause.</summary>
     /// <param name="prefix">SQL preceding the possible source clause.</param>

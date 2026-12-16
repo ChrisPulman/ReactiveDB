@@ -44,7 +44,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         var scope = new SqlScope(sql, binder, sequences, token);
         var first = scope.CreateStream();
         scope._first = first.Rows;
-        return new(first.Names, scope);
+        return first.Rows is SqlDeferred ? new SqlDeferred(scope.DiscoverAsync, token).Result : new(first.Names, scope);
     }
 
     /// <inheritdoc/>
@@ -112,11 +112,24 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         return Build(sql, tables, 0);
     }
 
+    /// <summary>Claims the initial discovery or creates an independent subscription.</summary>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Complete relation.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ValueTask<SqlResult> DiscoverAsync(CancellationToken token) =>
+        ((SqlDeferred)(Interlocked.Exchange(ref _first, null) ?? new SqlScope(sql, bind, sequences, cancellationToken).CreateStream().Rows)).ResolveAsync(token);
+
     /// <summary>Materializes only when first used, sharing one result among references within this execution.</summary>
     /// <param name="input">Bound definition.</param>
     /// <returns>Replayable relation.</returns>
     private SqlResult Materialize(SqlResult input)
     {
+        if (input.Rows is SqlDeferred pending)
+        {
+            SqlResult? resolved = null;
+            return new SqlDeferred(async token => resolved ??= Materialize(await pending.ResolveAsync(token).ConfigureAwait(false)), cancellationToken).Result;
+        }
+
         Row[]? cache = null;
         return new(input.Names, Replay(cancellationToken));
 
@@ -152,30 +165,70 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             text = Definitions(text["WITH".Length..], tables, depth);
         }
 
+        var pivot = SqlPivotSyntax.Parse(text);
         var reshape = SqlUnpivotSyntax.Parse(text);
-        if (reshape is null)
+        return pivot is null && reshape is null
+            ? BindBody(text, tables, depth, parameters)
+            : Reshape(text, tables, depth, parameters, pivot, reshape);
+    }
+
+    /// <summary>Resolves the source before binding a reshape and its outer projection.</summary>
+    /// <param name="text">Statement.</param>
+    /// <param name="tables">Available relations.</param>
+    /// <param name="depth">Scope depth.</param>
+    /// <param name="parameters">Enclosing bindings.</param>
+    /// <param name="pivot">Pivot specification.</param>
+    /// <param name="reshape">Unpivot specification.</param>
+    /// <returns>Reshaped relation.</returns>
+    private SqlResult Reshape(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters, SqlPivotSyntax? pivot, SqlUnpivotSyntax? reshape)
+    {
+        var relation = pivot?.Source ?? reshape!.Source;
+        var source = ReshapeSource(relation, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, parameters);
+        return source.Rows is SqlDeferred pending ? pending.Then(Transform) : Transform(source);
+
+        SqlResult Transform(SqlResult input)
         {
-            return BindBody(text, tables, depth, parameters);
+            var result = pivot is null ? new SqlUnpivot(reshape!, input).Bind(cancellationToken) : new SqlPivot(pivot, input).Bind(cancellationToken);
+            var projection = pivot?.Projection ?? reshape!.Projection;
+            var tail = pivot?.Tail ?? reshape!.Tail;
+            if (projection.Length == 0 && tail.Length == 0)
+            {
+                return result;
+            }
+
+            var suffix = tables.Count;
+            var name = $"__unpivot_{suffix}";
+            while (Conflicts(name, tables, text))
+            {
+                suffix++;
+                name = $"__unpivot_{suffix}";
+            }
+
+            tables.Add(name, result);
+            var select = projection.Length == 0 ? "SELECT *" : projection;
+            return Build($"{select} FROM {name} {tail}", tables, depth + 1, parameters);
+        }
+    }
+
+    /// <summary>Avoids projecting every field twice when the source is already a complete derived query.</summary>
+    /// <param name="relation">Input specification.</param>
+    /// <param name="tables">Source scope.</param>
+    /// <param name="depth">Nesting depth.</param>
+    /// <param name="parameters">Enclosing bindings.</param>
+    /// <returns>Bound source.</returns>
+    private SqlResult ReshapeSource(string relation, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
+    {
+        if (relation.StartsWith('('))
+        {
+            var close = SqlNesting.Close(relation, 1);
+            var suffix = relation[(close + 1)..];
+            if (SqlNesting.SimpleAlias.IsMatch(suffix))
+            {
+                return Build(relation[1..close], tables, depth, parameters);
+            }
         }
 
-        var source = Build($"SELECT * FROM {reshape.Source}", new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, parameters);
-        var result = new SqlUnpivot(reshape, source).Bind(cancellationToken);
-        if (reshape.Projection.Length == 0 && reshape.Tail.Length == 0)
-        {
-            return result;
-        }
-
-        var suffix = tables.Count;
-        var name = $"__unpivot_{suffix}";
-        while (Conflicts(name, tables, text))
-        {
-            suffix++;
-            name = $"__unpivot_{suffix}";
-        }
-
-        tables.Add(name, result);
-        var projection = reshape.Projection.Length == 0 ? "SELECT *" : reshape.Projection;
-        return Build($"{projection} FROM {name} {reshape.Tail}", tables, depth + 1, parameters);
+        return Build($"SELECT * FROM {relation}", tables, depth, parameters);
     }
 
     /// <summary>Binds nested inputs and operand queries in lexical order.</summary>
@@ -207,6 +260,28 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             }
 
             text = AddSource(text, tables, (start, close), result, join ? correlation : null, ref queries);
+        }
+
+        return BindOuter(text, tables, queries);
+    }
+
+    /// <summary>Completes dynamic schemas before binding projections and joins.</summary>
+    /// <param name="text">Remaining SQL.</param>
+    /// <param name="tables">Local relations.</param>
+    /// <param name="queries">Nested expressions.</param>
+    /// <returns>Bound query.</returns>
+    private SqlResult BindOuter(string text, Dictionary<string, SqlResult> tables, SqlSubqueries? queries)
+    {
+        foreach (var pair in tables)
+        {
+            if (pair.Value.Rows is SqlDeferred pending && SqlNesting.Reads(text, pair.Key))
+            {
+                return pending.Then(result =>
+                {
+                    tables[pair.Key] = result;
+                    return BindOuter(text, tables, queries);
+                });
+            }
         }
 
         var outer = SqlCompound.Execute(text, statement => Select(statement, tables, queries), cancellationToken, queries);
@@ -361,6 +436,11 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         if (columns.Length == 0)
         {
             return input;
+        }
+
+        if (input.Rows is SqlDeferred pending)
+        {
+            return pending.Then(result => Rename(result, columns));
         }
 
         var names = columns.Split(',', StringSplitOptions.TrimEntries);

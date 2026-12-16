@@ -72,6 +72,20 @@ internal static class DurableChecks
         return best["v"] is (int)grand && row["gid"] is grand && row["n"] is long count && count == total.Value;
     }
 
+    /// <summary>Checks fixed, discovered and typed pivot columns.</summary>
+    /// <param name="snapshot">Recovered catalog.</param>
+    /// <returns>Whether all three scans agree.</returns>
+    private static async Task<bool> CheckPivotAsync(DatabaseSnapshot snapshot)
+    {
+        const string source = "PIVOT (VALUES ('a', 1), ('a', 1)) t(k,n) ON k";
+        var wide = await snapshot.QuerySql($"{source} USING SUM(n)", CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        var fixedRow = await snapshot.QuerySql($"{source} IN ('a') USING SUM(n)", CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        const int count = 2;
+        var stream = Enumerable.Range(0, count).ToAsyncEnumerable().Pivot(static _ => 0, static _ => "a", static () => 0, static (n, _) => n + 1, CancellationToken.None);
+        var typed = await stream.SingleAsync().ConfigureAwait(false);
+        return wide["a"] is decimal total && total == typed.Cells["a"] && Equals(wide["a"], fixedRow["a"]);
+    }
+
     /// <summary>Verifies named measurements in SQL and on a typed stream.</summary>
     /// <param name="snapshot">Recovered catalog.</param>
     /// <returns>Whether both projections agree.</returns>
@@ -91,6 +105,11 @@ internal static class DurableChecks
     private static async Task<bool> CheckQueriesAsync(DatabaseFile recovered)
     {
         if (!await CheckGroupsAsync(recovered.Current).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        if (!await CheckPivotAsync(recovered.Current).ConfigureAwait(false))
         {
             return false;
         }

@@ -1,0 +1,106 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using ReactiveUI.Primitives;
+
+namespace ReactiveDB.Tests;
+
+/// <summary>Validates discovery before dependent relational operations.</summary>
+public sealed class PivotCompositionTests
+{
+    /// <summary>Source with a deliberately unsorted category domain.</summary>
+    private const string Pivot = "PIVOT (VALUES ('b',1),('a',2)) t(k,n) ON k USING SUM(n)";
+
+    /// <summary>Expected higher value.</summary>
+    private const decimal Two = 2;
+
+    /// <summary>Captures the dynamic schema for a table and aligns subsequent inserts by name.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task TableAndInsert()
+    {
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync($"CREATE TABLE totals AS {Pivot}", CancellationToken.None);
+        _ = await db.ExecuteSqlAsync($"INSERT INTO totals BY NAME {Pivot}", CancellationToken.None);
+        var row = await db.Current.QuerySql("SELECT SUM(b) AS total FROM totals", CancellationToken.None).SingleAsync();
+        await Assert.That(row["total"]).IsEqualTo(Two);
+        var fields = await db.Current.QuerySql($"DESCRIBE {Pivot}", CancellationToken.None).ToArrayAsync();
+        await Assert.That(fields[0]["column_name"]).IsEqualTo("a");
+        await Assert.That(fields[1]["column_name"]).IsEqualTo("b");
+    }
+
+    /// <summary>Reuses generated fields in a derived table with explicit labels.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DerivedLabels()
+    {
+        const string sql = $"SELECT y, x FROM ({Pivot}) q(x, y)";
+        await GroupingAssertions.CheckAsync(sql, [[1M, Two]]);
+    }
+
+    /// <summary>Reverses a dynamic pivot through a second reshape.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RoundTrip()
+    {
+        const string sql = $"UNPIVOT ({Pivot}) q ON COLUMNS(*)";
+        await GroupingAssertions.CheckAsync(sql, [["a", Two], ["b", 1M]]);
+    }
+
+    /// <summary>Resolves independent pivots before joining their generated fields.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task Join()
+    {
+        const string sql = $"WITH p AS ({Pivot}), q AS ({Pivot}) SELECT p.a, q.b FROM p JOIN q ON p.a = q.a";
+        await GroupingAssertions.CheckAsync(sql, [[Two, 1M]]);
+    }
+
+    /// <summary>Resolves a shared category domain once for both a dependent CTE and the final join.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SharedDefinition()
+    {
+        const string sql = $"WITH p AS ({Pivot}), q AS (SELECT a FROM p) SELECT q.a, p.b FROM q JOIN p ON q.a = p.a";
+        await GroupingAssertions.CheckAsync(sql, [[Two, 1M]]);
+    }
+
+    /// <summary>Replays typed and dynamic queries independently of consumer cancellation.</summary>
+    /// <param name="axis">Category specification.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("k")]
+    [Arguments("k IN ('a','b')")]
+    public async Task Replay(string axis)
+    {
+        using var producer = new CancellationTokenSource();
+        using var consumer = new CancellationTokenSource();
+        var stream = new Database().Current.QuerySql($"PIVOT (VALUES ('b',1),('a',2)) t(k,n) ON {axis} USING SUM(n)", producer.Token);
+        var row = await stream.FirstAsync(consumer.Token);
+        await Assert.That(row["a"]).IsEqualTo(Two);
+        var replay = await stream.ToSignal().CollectArrayAsync();
+        await Assert.That(replay[0]["b"]).IsEqualTo(1M);
+    }
+
+    /// <summary>Reevaluates stored pivots within the captured snapshot.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task View()
+    {
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("CREATE TABLE samples (k VARCHAR, n INTEGER)", CancellationToken.None);
+        _ = await db.ExecuteSqlAsync("INSERT INTO samples VALUES ('a', 2)", CancellationToken.None);
+        _ = await db.ExecuteSqlAsync("CREATE VIEW measured AS PIVOT samples ON k USING SUM(n)", CancellationToken.None);
+        _ = await db.ExecuteSqlAsync("CREATE VIEW renamed (amount) AS PIVOT samples ON k USING SUM(n)", CancellationToken.None);
+        var snapshot = db.Current;
+        _ = await db.ExecuteSqlAsync("INSERT INTO samples VALUES ('b', 3)", CancellationToken.None);
+        using var producer = new CancellationTokenSource();
+        using var consumer = new CancellationTokenSource();
+        var first = await snapshot.QuerySql("SELECT * FROM measured", producer.Token).FirstAsync(consumer.Token);
+        await Assert.That(first["a"]).IsEqualTo(Two);
+        var named = await snapshot.QuerySql("SELECT * FROM renamed", CancellationToken.None).SingleAsync();
+        await Assert.That(named["amount"]).IsEqualTo(Two);
+        await Assert.That(async () => await db.Current.QuerySql("SELECT * FROM measured", CancellationToken.None).CountAsync()).Throws<FormatException>();
+    }
+}

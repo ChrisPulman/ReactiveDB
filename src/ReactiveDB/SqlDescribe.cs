@@ -11,7 +11,7 @@ internal static class SqlDescribe
 {
     /// <summary>One catalog object or a query after the description keyword.</summary>
     private static readonly Regex Command = new(
-        @"\A\s*(?:(?<list>SHOW\s+TABLES)|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
+        @"\A\s*(?:(?<list>SHOW\s+TABLES)|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -44,10 +44,15 @@ internal static class SqlDescribe
         }
 
         var query = match.Groups["query"];
-        var rows = query.Success
-            ? Projection(CatalogQuery.Execute(query.Value, resolve, token))
-            : Definition((ITableState)resolve(match.Groups["name"].Value), resolve);
-        return Fields.Bind(rows, SqlGrammar.Parse("SELECT * FROM description"), token);
+        if (!query.Success)
+        {
+            return Describe(Definition((ITableState)resolve(match.Groups["name"].Value), resolve));
+        }
+
+        var input = CatalogQuery.Execute(query.Value, resolve, token);
+        return input.Rows is SqlDeferred pending ? pending.Then(result => Describe(Projection(result))) : Describe(Projection(input));
+
+        SqlResult Describe(IEnumerable<object?[]> rows) => Fields.Bind(rows, SqlGrammar.Parse("SELECT * FROM description"), token);
     }
 
     /// <summary>Reads column types without copying source constraints to a projection.</summary>

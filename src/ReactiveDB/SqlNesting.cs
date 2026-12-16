@@ -12,7 +12,13 @@ internal static class SqlNesting
 {
     /// <summary>Detects a local name scope or a subquery source.</summary>
     internal static readonly Regex Nested = new(
-        @"\A\s*WITH\b|\bUNPIVOT\b|\b(?:FROM|JOIN)\s*\(|\(\s*(?:SELECT|VALUES|WITH)\b",
+        @"\A\s*WITH\b|\b(?:UNPIVOT|PIVOT(?:_WIDER)?)\b|\b(?:FROM|JOIN)\s*\(|\(\s*(?:SELECT|VALUES|WITH)\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Optional relation alias without a column list.</summary>
+    internal static readonly Regex SimpleAlias = new(
+        @"\A(?:\s+(?:AS\s+)?\w+)?\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

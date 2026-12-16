@@ -818,6 +818,55 @@ TABLE t;
 
 The final row has `id = 1`, `v = 10` and `previous = 6`. A keyed definition shares its completed result by default. Specify `AS NOT MATERIALIZED` to evaluate independent scans. You can feed the final rows into [a write](#named-queries-in-writes) by replacing `TABLE t` with `INSERT INTO totals SELECT * FROM t` for a compatible destination.
 
+## Pivoting rows
+
+`PIVOT` and `PIVOT_WIDER` turn category values into column names. Use `ON` to choose the category and `USING` for the aggregate. The default aggregate is `COUNT(*)`. A missing cell produces zero for a count and null for a sum. Without `GROUP BY`, the query keeps source columns unused by the category expressions or measures as row keys.
+
+```sql
+WITH wide AS (
+    PIVOT (VALUES ('east','a',2), ('east','a',3), ('west','b',4))
+        t(region, category, n)
+    ON category
+    USING SUM(n) AS total, COUNT(*) AS tally
+    GROUP BY region
+)
+SELECT region, a_total, a_tally, b_total, b_tally
+FROM wide ORDER BY region;
+```
+
+The east row has an `a_total` of 5 and an `a_tally` of 2. The west row has a `b_total` of 4 and a `b_tally` of 1.
+
+- Dynamic axes discover non-null categories during aggregation and order the columns by their text labels. The result schema becomes available after the scan. Use a finite input.
+- An explicit list such as `ON category IN ('b' AS blue, 'a' AS amber)` fixes column order and retains categories even when absent from the input. Use `NULL AS missing` to name a null category.
+- Multiple axes such as `ON category, period` produce every combination of categories with underscore-separated names. A pivot permits up to 100,000 generated columns. Only occupied cells hold aggregate state during the scan.
+- Use `ORDER BY` and `LIMIT` after grouping to page wide rows. A dynamic view checks the discovered fields against the schema stored when the view was created. If categories change, replace the view or use an explicit list for a stable schema.
+
+The standard form places the measures before `FOR` and requires an explicit list for each axis.
+
+```sql
+FROM (VALUES ('east', 'a', 2), ('west', 'b', 4)) t(region, category, n)
+PIVOT (SUM(n) FOR category IN ('a', 'b'));
+```
+
+### Typed pivots
+
+The typed operation returns only occupied cells. Each subscription creates fresh accumulators. Use `TryGetValue` on `Cells` when a category may be missing. This example uses `ReactiveDB` and `ReactiveUI.Primitives`.
+
+```csharp
+(string Region, string Month, int Sales)[] input =
+    [("east", "jan", 10), ("east", "jan", 20), ("west", "feb", 40)];
+
+var totals = input.ToAsyncEnumerable().Pivot(
+    static sale => sale.Region,
+    static sale => sale.Month,
+    static () => 0,
+    static (sum, sale) => sum + sale.Sales,
+    CancellationToken.None);
+
+var rows = await totals.ToSignal().CollectArrayAsync();
+Console.WriteLine(rows[0].Cells["jan"]); // 30
+```
+
 ## Unpivoting columns
 
 `UNPIVOT` keeps unselected fields on each output row. Each input row produces one result per selected column or group in declaration order. When no destination is specified, the output columns are `name` and `value`.
