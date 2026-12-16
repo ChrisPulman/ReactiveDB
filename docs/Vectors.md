@@ -1,5 +1,8 @@
 # Vector metrics
 
+Use `array_cross_product(a,b)` for the oriented cross product of numeric three-element vectors. The result is a read-only list of three doubles. Null vectors return null. Wrong sizes and null components raise FormatException. Floating arithmetic follows IEEE 754, including infinities and NaN. `list_negative_dot_product` and `array_negative_dot_product` alias the negated inner product.
+
+
 Compare equally sized numeric lists with `list_distance`, `list_cosine_similarity`, `list_cosine_distance`, `list_inner_product`, `list_dot_product` or `list_negative_inner_product`. Each also accepts the `array_` prefix.
 
 ```sql
