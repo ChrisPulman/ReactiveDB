@@ -22,13 +22,24 @@ public sealed class JoinOuterTests
         await GroupingAssertions.CheckAsync(left, [[0L, 1L], [1L, 1L], [two, two]]);
     }
 
+    /// <summary>Offsets either side of the nearest match using an enclosing row.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task Nearest()
+    {
+        const long two = 2;
+        const string sql = "SELECT (SELECT b FROM range(1) l(a) ASOF JOIN range(3) r(b) ON a + cutoff >= b) AS x, "
+            + "(SELECT b FROM range(1) l(a) ASOF JOIN range(3) r(b) ON a >= b - t.cutoff) AS y FROM range(3) t(cutoff)";
+        await GroupingAssertions.CheckAsync(sql, [[0L, 0L], [1L, 1L], [two, two]]);
+    }
+
     /// <summary>Resolves local names before outer scope and rejects missing names.</summary>
     /// <returns>Completion.</returns>
     [Test]
     public async Task Shadowing()
     {
-        const string sql = "SELECT (SELECT COUNT(*) FROM range(1) l(cutoff) JOIN range(3) r(b) ON b = cutoff) AS n FROM range(1) t(cutoff)";
-        await GroupingAssertions.CheckAsync(sql, [[1L]]);
+        const string sql = "SELECT (SELECT COUNT(*) FROM range(1) l(cutoff) JOIN range(1) r(b) ON b = cutoff) AS n FROM range(2) t(cutoff)";
+        await GroupingAssertions.CheckAsync(sql, [[1L], [1L]]);
         await Assert.That(static async () => await new Database().Current.QuerySql(
             "SELECT (SELECT COUNT(*) FROM range(1) l(a) LEFT JOIN range(1) r(b) ON l.missing=b) FROM range(1) t(cutoff)",
             CancellationToken.None).SingleAsync()).Throws<ArgumentException>();

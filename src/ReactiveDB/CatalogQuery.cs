@@ -73,7 +73,7 @@ internal static class CatalogQuery
 
         if (statement.Groups["asof"].Success)
         {
-            return (SqlAsOfJoin.Bind(left, right.Rows, schema, (shared, condition, kind), token), schema);
+            return (SqlAsOfJoin.Bind(left, right.Rows, schema, (shared, condition, kind), queries?.Outer, token), schema);
         }
 
         var test = Predicate(statement, condition, schema, queries);
