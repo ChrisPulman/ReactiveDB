@@ -227,6 +227,7 @@ internal sealed class SqlAggregate<T>
         TextOperation when item.Separator is null => null,
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
         TextOperation => state.Selected!.ToString(),
+        _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
         "SUM" => state.Sum,
         "AVG" => state.Sum / state.Count,
         ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
@@ -772,6 +773,9 @@ internal sealed class SqlAggregate<T>
         string? Separator = null,
         SqlOrderedValues<T>.Term[]? Terms = null)
     {
+        /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
+        internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
+
         /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
         internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
     }
@@ -829,6 +833,10 @@ internal sealed class SqlAggregate<T>
             {
                 var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms));
                 ordered.Add(row, value, operation is ListOperation or TextOperation, operation == LastOperation);
+            }
+            else if (item.IsDispersion)
+            {
+                ((SqlDispersion)(Selected ??= new SqlDispersion())).Add(value!, Count);
             }
             else
             {

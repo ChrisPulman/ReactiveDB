@@ -20,8 +20,11 @@ internal static class SqlGrammar
     /// <summary>Supported functions shared by the projection detector and aggregate binder.</summary>
     internal const string ReductionNames = "count|sum|avg|min|max|first|arbitrary|last|any_value|list|array_agg|bool_and|bool_or|string_agg|group_concat|listagg";
 
+    /// <summary>All reductions, including sample and population statistics.</summary>
+    internal const string AggregateNames = $"{ReductionNames}|var_pop|var_samp|variance|stddev_pop|stddev_samp|stddev";
+
     /// <summary>Aggregate identifiers recognized in group filters.</summary>
-    internal static readonly FrozenSet<string> Reductions = ReductionNames.Split('|').ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    internal static readonly FrozenSet<string> Reductions = AggregateNames.Split('|').ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Tokens that end a Boolean factor without a binary operator.</summary>
     internal static readonly FrozenSet<string> PredicateEnds = new[] { string.Empty, ")", ",", "AND", "OR", "AS", "THEN", "WHEN", "ELSE", "END" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -66,7 +69,7 @@ internal static class SqlGrammar
 
     /// <summary>Recognizes single-argument reductions in group expressions.</summary>
     internal static readonly Regex AggregateCall = new(
-        @"\A(?<function>" + ReductionNames + @")\s*\(\s*(?<distinct>DISTINCT\s+)?(?<argument>\S[\s\S]*?)\s*\)\z",
+        @"\A(?<function>" + AggregateNames + @")\s*\(\s*(?<distinct>DISTINCT\s+)?(?<argument>\S[\s\S]*?)\s*\)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -138,7 +141,7 @@ internal static class SqlGrammar
 
     /// <summary>Finds aggregate openings and skips quoted literals.</summary>
     private static readonly Regex ReductionStart = new(
-        @"'(?:[^']|'')*'|\b(?:grouping_id|grouping|" + ReductionNames + @")\s*\(",
+        @"'(?:[^']|'')*'|\b(?:grouping_id|grouping|" + AggregateNames + @")\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
