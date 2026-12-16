@@ -57,7 +57,7 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
                 continue;
             }
 
-            var symbol = $"@field{output.Count}$";
+            var symbol = $"@field{mapping.Count}$";
             mapping.Add(symbol, readers[i]);
             output.Add($"{symbol} AS {names[i]}");
         }

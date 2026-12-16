@@ -32,10 +32,41 @@ internal static class SqlStructProjection
             }
 
             result ??= [.. expressions.AsSpan(0, i)];
+            var previous = result.Count;
             reader.Expand(depth, mapping, result);
+            var expanded = result.GetRange(previous, result.Count - previous);
+            result.RemoveRange(previous, result.Count - previous);
+            var star = expression.IndexOf(".*", StringComparison.Ordinal);
+            if (star >= 0)
+            {
+                ApplyModifiers(expression[(star + ".*".Length)..].Trim(), expanded);
+            }
+
+            result.AddRange(expanded);
         }
 
         return result?.ToArray() ?? expressions;
+    }
+
+    /// <summary>Applies ordinary wildcard modifiers to expanded struct fields.</summary>
+    /// <param name="modifiers">Modifier suffix.</param>
+    /// <param name="expanded">Bound field projections.</param>
+    private static void ApplyModifiers(string modifiers, List<string> expanded)
+    {
+        var fields = new List<SqlField>(expanded.Count);
+        foreach (var expression in expanded)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(expression);
+            var name = alias.Groups["output"].Value;
+            fields.Add(new(name, alias.Groups["input"].Value, name));
+        }
+
+        SqlStar.Modify(fields, modifiers);
+        expanded.Clear();
+        foreach (var field in fields)
+        {
+            expanded.Add($"{field.Value} AS {field.Name}");
+        }
     }
 
     /// <summary>Identifies a complete struct wildcard or top-level UNNEST.</summary>
@@ -48,9 +79,10 @@ internal static class SqlStructProjection
     {
         const string wildcard = ".*";
         depth = 1;
-        if (expression.EndsWith(wildcard, StringComparison.Ordinal))
+        var star = expression.IndexOf(wildcard, StringComparison.Ordinal);
+        if (star >= 0)
         {
-            return mapping.GetValueOrDefault(expression[..^wildcard.Length])?.Target as SqlStructReader<T>;
+            return mapping.GetValueOrDefault(expression[..star])?.Target as SqlStructReader<T>;
         }
 
         var start = expression.IndexOf('(');
