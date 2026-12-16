@@ -117,7 +117,6 @@ internal static class SqlListAggregate
     /// <returns>Reduction result.</returns>
     private static object? Evaluate(IList list, string operation, string? separator) => operation switch
     {
-        _ when operation.EndsWith("_POP", StringComparison.Ordinal) || operation.EndsWith("_SAMP", StringComparison.Ordinal) => Dispersion(list, operation),
         "BOOL_AND" => SqlAggregate<object?>.ReduceList(list, "MIN", BooleanValue, null),
         "BOOL_OR" => SqlAggregate<object?>.ReduceList(list, "MAX", BooleanValue, null),
         "PRODUCT" => Product(list),
@@ -145,38 +144,5 @@ internal static class SqlListAggregate
         }
 
         return product;
-    }
-
-    /// <summary>Uses Welford's online update to avoid subtracting large sums of squares.</summary>
-    /// <param name="list">Input list.</param>
-    /// <param name="operation">Population or sample statistic.</param>
-    /// <returns>Variance or standard deviation, or null for insufficient data.</returns>
-    private static double? Dispersion(IList list, string operation)
-    {
-        var count = 0;
-        var mean = 0D;
-        var squares = 0D;
-        for (var i = 0; i < list.Count; i++)
-        {
-            if (list[i] is not { } element)
-            {
-                continue;
-            }
-
-            var value = Convert.ToDouble(element, CultureInfo.InvariantCulture);
-            count++;
-            var delta = value - mean;
-            mean += delta / count;
-            squares += delta * (value - mean);
-        }
-
-        var divisor = operation.EndsWith("_SAMP", StringComparison.Ordinal) ? count - 1 : count;
-        if (divisor <= 0)
-        {
-            return null;
-        }
-
-        var variance = squares / divisor;
-        return operation.StartsWith("STDDEV", StringComparison.Ordinal) ? Math.Sqrt(variance) : variance;
     }
 }

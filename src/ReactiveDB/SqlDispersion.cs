@@ -1,0 +1,70 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+
+namespace ReactiveDB;
+
+/// <summary>Accumulates a second central moment without storing input rows.</summary>
+internal sealed class SqlDispersion
+{
+    /// <summary>Running mean of accepted values.</summary>
+    private double _mean;
+
+    /// <summary>Sum of squared deviations from the running mean.</summary>
+    private double _squares;
+
+    /// <summary>Recognizes normalized dispersion operations.</summary>
+    /// <param name="operation">Uppercase aggregate name.</param>
+    /// <returns>Whether to use a second moment.</returns>
+    internal static bool Supports(string operation) =>
+        operation is "VAR_POP" or "VAR_SAMP" or "VARIANCE" or "STDDEV_POP" or "STDDEV_SAMP" or "STDDEV";
+
+    /// <summary>Evaluates the second moment of a nonempty arithmetic progression.</summary>
+    /// <param name="operation">Requested statistic.</param>
+    /// <param name="count">Number of terms.</param>
+    /// <param name="step">Signed step.</param>
+    /// <returns>Statistic, or null for an insufficient sample.</returns>
+    internal static double? Series(string operation, double count, double step)
+    {
+        const int factor = 12;
+        var squares = step * step * count * (count - 1) * (count + 1) / factor;
+        return Finish(operation, count, squares);
+    }
+
+    /// <summary>Updates the mean and sum of squared deviations using Welford's recurrence.</summary>
+    /// <param name="value">Non-null numeric value.</param>
+    /// <param name="count">Count including this value.</param>
+    internal void Add(object value, long count)
+    {
+        var number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        var delta = number - _mean;
+        _mean += delta / count;
+        _squares += delta * (number - _mean);
+    }
+
+    /// <summary>Returns the requested dispersion statistic.</summary>
+    /// <param name="operation">Aggregate name.</param>
+    /// <param name="count">Number of accepted values.</param>
+    /// <returns>Variance, standard deviation or null.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal double? Result(string operation, long count) => Finish(operation, count, _squares);
+
+    /// <summary>Normalizes a second moment using population or sample size.</summary>
+    /// <param name="operation">Aggregate name.</param>
+    /// <param name="count">Non-null input count.</param>
+    /// <param name="squares">Sum of squared deviations.</param>
+    /// <returns>Statistic, or null for a single-element sample.</returns>
+    private static double? Finish(string operation, double count, double squares)
+    {
+        var divisor = operation.EndsWith("_POP", StringComparison.Ordinal) ? count : count - 1;
+        if (divisor == 0)
+        {
+            return null;
+        }
+
+        var variance = squares / divisor;
+        return operation.StartsWith("STDDEV", StringComparison.Ordinal) ? Math.Sqrt(variance) : variance;
+    }
+}
