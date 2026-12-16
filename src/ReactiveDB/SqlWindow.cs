@@ -37,18 +37,23 @@ internal sealed class SqlWindow<T>
     /// <summary>Peer ordering.</summary>
     private readonly SqlOrderedValues<T>.Term[] _order;
 
+    /// <summary>Enclosing lexical scope.</summary>
+    private readonly SqlCorrelation? _outer;
+
     /// <summary>Functions requiring non-null ordinals.</summary>
     private List<SqlWindowSkip<T>>? _skip;
 
     /// <summary>Initializes a new instance of the <see cref="SqlWindow{T}"/> class.</summary>
     /// <param name="specification">Contents of OVER.</param>
     /// <param name="columns">Source accessors.</param>
+    /// <param name="outer">Enclosing lexical scope.</param>
     /// <exception cref="FormatException">Malformed partition.</exception>
-    internal SqlWindow(string specification, Dictionary<string, Func<T, object?>> columns)
+    internal SqlWindow(string specification, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
     {
+        _outer = outer;
         _bounds = SqlWindowBounds.Parse(ref specification);
         var order = SqlGrammar.SplitOrdering(ref specification);
-        _order = order is null ? [] : SqlOrderedValues<T>.Bind(order, columns, string.Empty, false);
+        _order = order is null ? [] : SqlOrderedValues<T>.Bind(order, columns, string.Empty, false, outer: outer);
         if (_bounds.NeedsKey && _order.Length != 1)
         {
             throw new FormatException("RANGE offsets require one ORDER BY key.");
@@ -66,7 +71,7 @@ internal sealed class SqlWindow<T>
             throw new FormatException("Expected PARTITION BY or ORDER BY in OVER.");
         }
 
-        _partition = Array.ConvertAll(SqlGrammar.Split(match.Groups[1].Value), key => new SqlExpression<T>(key, columns).Bind());
+        _partition = Array.ConvertAll(SqlGrammar.Split(match.Groups[1].Value), key => new SqlExpression<T>(key, columns) { Outer = outer }.Bind());
     }
 
     /// <summary>Registers a scalar function or reduction for this window.</summary>
@@ -80,7 +85,7 @@ internal sealed class SqlWindow<T>
     {
         if (SqlGrammar.Reductions.Contains(function))
         {
-            _aggregates.Add(new(name, function, arguments, filter, columns));
+            _aggregates.Add(new(name, function, arguments, filter, columns, _outer));
         }
         else if (filter is not null)
         {
@@ -202,12 +207,12 @@ internal sealed class SqlWindow<T>
             arguments = arguments[..treatment.Index];
             if (treatment.Groups["mode"].Value.Equals("IGNORE", StringComparison.OrdinalIgnoreCase))
             {
-                (_skip ??= []).Add(new(name, kind, arguments, columns));
+                (_skip ??= []).Add(new(name, kind, arguments, columns, _outer));
                 return;
             }
         }
 
-        _calls.Add(SqlWindowCall<T>.Bind(name, function, arguments, columns));
+        _calls.Add(SqlWindowCall<T>.Bind(name, function, arguments, columns, _outer));
     }
 
     /// <summary>Prepares lookups for this execution only.</summary>

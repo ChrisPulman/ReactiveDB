@@ -589,13 +589,14 @@ internal sealed class SqlAggregate<T>
         /// <param name="args">Aggregate arguments.</param>
         /// <param name="filter">Optional predicate.</param>
         /// <param name="columns">Source bindings.</param>
-        internal Window(string name, string function, string args, string? filter, Dictionary<string, Func<T, object?>> columns)
+        /// <param name="outer">Enclosing lexical scope.</param>
+        internal Window(string name, string function, string args, string? filter, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
         {
             Name = name;
             var expression = args.Length == 0 && function.Equals(CountOperation, StringComparison.OrdinalIgnoreCase)
                 ? "COUNT(*)"
                 : $"{function}({args})";
-            _item = default(Binder).Bind(expression, columns, filter);
+            _item = new Binder { Outer = outer }.Bind(expression, columns, filter);
             _left.Lower = -1;
             _left.Upper = -1;
         }
