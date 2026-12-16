@@ -87,13 +87,22 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     private static bool Conflicts(string name, Dictionary<string, SqlResult> tables, string text) =>
         text.Contains(name, StringComparison.OrdinalIgnoreCase) || tables.ContainsKey(name);
 
-    /// <summary>Creates parameter storage only for operands with potentially qualified names.</summary>
-    /// <param name="expression">Expression marker, absent for derived tables.</param>
+    /// <summary>Shares a FROM frame and creates a fresh frame for a dependent operand.</summary>
+    /// <param name="expression">Scalar or predicate operand marker.</param>
+    /// <param name="join">Whether a preceding input can supply lateral values.</param>
     /// <param name="body">Nested SQL text.</param>
+    /// <param name="parent">Parent frame inherited by a derived FROM source.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Optional correlation state.</returns>
-    private static SqlCorrelation? Capture(Match? expression, string body, CancellationToken token) =>
-        expression is not null && body.Contains('.') ? new SqlCorrelation(token) : null;
+    private static SqlCorrelation? Capture(Match? expression, bool join, string body, SqlCorrelation? parent, CancellationToken token)
+    {
+        if (expression is null)
+        {
+            return join ? new SqlCorrelation(token, true) : parent;
+        }
+
+        return body.Contains('.') ? new SqlCorrelation(token) : null;
+    }
 
     /// <summary>Creates independent materialization buffers for one consumer.</summary>
     /// <returns>Bound query stream.</returns>
@@ -157,9 +166,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         var queries = SqlSubqueries.Create(parameters, sequences);
         while (true)
         {
-            var source = SqlNesting.FindSource(text);
-            var expression = SqlSubqueries.Find(text, source);
-            var open = expression?.Groups["open"].Index ?? source;
+            var (open, start, join, expression) = SqlNesting.NextInput(text);
             if (open < 0)
             {
                 break;
@@ -167,7 +174,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
 
             var close = SqlNesting.Close(text, open + 1);
             var body = text[(open + 1)..close];
-            var correlation = Capture(expression, body, cancellationToken);
+            var correlation = Capture(expression, join, body, parameters, cancellationToken);
             var result = Build(body, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, correlation);
             if (expression is not null)
             {
@@ -176,21 +183,47 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
                 continue;
             }
 
-            var index = tables.Count;
-            var name = $"__derived_{index}";
-            while (Conflicts(name, tables, text))
-            {
-                index++;
-                name = $"__derived_{index}";
-            }
-
-            var remaining = SqlNesting.SkipAlias(text[(close + 1)..], out var columns);
-            tables.Add(name, Rename(result, columns));
-            text = $"{text[..open]} {name}{remaining}";
+            text = AddSource(text, tables, (start, close), result, join ? correlation : null, ref queries);
         }
 
         var outer = SqlCompound.Execute(text, statement => Select(statement, tables, queries), cancellationToken, queries);
         return queries is null ? outer : queries.Wrap(outer, cancellationToken);
+    }
+
+    /// <summary>Registers a derived source and normalizes the join introducer.</summary>
+    /// <param name="text">Query text.</param>
+    /// <param name="tables">Local relations.</param>
+    /// <param name="bounds">Source introducer and closing parenthesis.</param>
+    /// <param name="result">Derived relation.</param>
+    /// <param name="correlation">Possible references to preceding inputs.</param>
+    /// <param name="queries">Dependent input bindings.</param>
+    /// <returns>SQL containing the internal source name.</returns>
+    private string AddSource(string text, Dictionary<string, SqlResult> tables, (int Start, int Close) bounds, SqlResult result, SqlCorrelation? correlation, ref SqlSubqueries? queries)
+    {
+        var (start, close) = bounds;
+        var index = tables.Count;
+        var name = $"__derived_{index}";
+        while (Conflicts(name, tables, text))
+        {
+            index++;
+            name = $"__derived_{index}";
+        }
+
+        var remaining = SqlNesting.SkipAlias(text[(close + 1)..], out var columns);
+        tables.Add(name, Rename(result, columns));
+        if (correlation?.Required == true)
+        {
+            queries ??= new();
+            queries.AddLateral(name, correlation);
+        }
+
+        var keyword = text[start] switch
+        {
+            ',' => " CROSS JOIN",
+            'J' or 'j' => "JOIN",
+            _ => "FROM",
+        };
+        return $"{text[..start]}{keyword} {name}{remaining}";
     }
 
     /// <summary>Processes comma-separated WITH definitions in dependency order.</summary>

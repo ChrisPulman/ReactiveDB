@@ -58,8 +58,14 @@ internal static class CatalogQuery
         var shared = SqlJoinSchema.Shared(statement, labels, right.Names);
         var kind = statement.Groups["kind"].Value.ToUpperInvariant();
         var condition = statement.Groups["condition"].Value;
-        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous);
+        var lateral = queries?.Lateral(statement);
+        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral);
         queries?.Map(schema.Scope);
+        if (lateral is not null)
+        {
+            return (lateral.Join(left, right.Rows, Predicate(condition, schema), (kind, shared), token), schema);
+        }
+
         if (kind == "POSITIONAL")
         {
             return (left.PositionalJoin(right.Rows, (static (x, y) => new Pair(x, y), static x => new Pair(x, null), static y => new Pair(null, y)), token), schema);
@@ -72,23 +78,9 @@ internal static class CatalogQuery
 
         var test = Predicate(condition, schema);
         var keys = shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
-        if (keys is not { } names)
-        {
-            return (SqlPredicateJoin.Execute(left, right.Rows, test, kind, token), schema);
-        }
-
-        var comparer = new SqlJoinKeys(shared, names.NullSafe);
-        object LeftKey(object row) => comparer.Read(row, names.Left);
-        object RightKey(Row row) => comparer.Read(row, names.Right);
-        if (kind is "SEMI" or "ANTI")
-        {
-            var filtered = kind == "SEMI"
-                ? left.SemiJoin(right.Rows, LeftKey, RightKey, comparer, token)
-                : left.AntiJoin(right.Rows, LeftKey, RightKey, comparer, token);
-            return (filtered.Select(static row => new Pair(row, null)), schema);
-        }
-
-        return (Join(left, right.Rows, LeftKey, RightKey, kind, comparer, token), schema);
+        return keys is { } names
+            ? (KeyJoin(left, right.Rows, names, shared, kind, token), schema)
+            : (SqlPredicateJoin.Execute(left, right.Rows, test, kind, token), schema);
     }
 
     /// <summary>Binds one query operand against the captured catalog.</summary>
@@ -108,6 +100,36 @@ internal static class CatalogQuery
         var right = catalog.Resolve(statement.Groups["right"].Value);
         var allColumns = SqlGrammar.Parse("SELECT * FROM input");
         return BindJoin(statement, left.Query(allColumns, catalog, cancellationToken), right.Query(allColumns, catalog, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Joins using one or more equality keys.</summary>
+    /// <param name="left">Probe rows.</param>
+    /// <param name="right">Indexed rows.</param>
+    /// <param name="names">Key names and null comparison.</param>
+    /// <param name="shared">Shared keys.</param>
+    /// <param name="kind">Join type.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Matched and preserved rows.</returns>
+    private static IAsyncEnumerable<Pair> KeyJoin(
+        IAsyncEnumerable<object> left,
+        IAsyncEnumerable<Row> right,
+        (string Left, string Right, bool NullSafe) names,
+        string[] shared,
+        string kind,
+        CancellationToken token)
+    {
+        var comparer = new SqlJoinKeys(shared, names.NullSafe);
+        object LeftKey(object row) => comparer.Read(row, names.Left);
+        object RightKey(Row row) => comparer.Read(row, names.Right);
+        if (kind is "SEMI" or "ANTI")
+        {
+            var filtered = kind == "SEMI"
+                ? left.SemiJoin(right, LeftKey, RightKey, comparer, token)
+                : left.AntiJoin(right, LeftKey, RightKey, comparer, token);
+            return filtered.Select(static row => new Pair(row, null));
+        }
+
+        return Join(left, right, LeftKey, RightKey, kind, comparer, token);
     }
 
     /// <summary>Validates every condition before enumerating either source.</summary>

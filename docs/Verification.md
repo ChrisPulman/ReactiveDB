@@ -260,3 +260,16 @@ Use `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | `b.j + 0 = a.i` | 6,027.9 µs | 6,127.49 KiB |
 
 The direct equality lets the engine seek to the candidate before computing the inner expression. Adding zero to the key forces a scan in this implementation. These three-iteration results are from .NET 10.0.14 on Windows x64.
+
+## Lateral joins
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*LateralJoinBenchmarks*" --job short --inProcess`. The equality queries return 500 matching pairs. The page queries stop at 16 pairs and vary the size of the right series.
+
+| Query | Mean | Allocated |
+| --- | ---: | ---: |
+| Qualified equality `c.j = a.i` | 184.41 µs | 213.16 KiB |
+| Bare equality `j = i` | 201.51 µs | 212.86 KiB |
+| First 16 pairs, 500 right candidates | 35.61 µs | 50.68 KiB |
+| First 16 pairs, 500,000 right candidates | 36.28 µs | 50.70 KiB |
+
+Before moving lookup selection after name resolution, the bare equality scanned the inner series and averaged 6,430.42 µs and 6,122.14 KiB. The optimized query can seek directly to the requested key. The page queries stream the right input without ordering. An inner sort can require a full scan. These are short, three-iteration measurements on .NET 10.0.14 for Windows x64.

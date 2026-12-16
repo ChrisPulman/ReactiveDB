@@ -478,6 +478,20 @@ ORDER BY t.tick;
 
 The prices are `NULL`, `10` and `12`. To pair two streams by row number, use `POSITIONAL JOIN`. See [ordered joins](docs/Queries.md#ordered-joins) for partitioning, tie handling and fluent C# examples.
 
+### Get the top match for each input
+
+Use a [lateral join](docs/Queries.md#lateral-joins) to apply sorting and a row limit separately to each input. The following query returns each tick and its predecessor. The first tick has no predecessor, so its second column is null.
+
+```sql
+SELECT a.i AS tick, b.j AS previous_tick
+FROM range(4) a(i)
+LEFT JOIN LATERAL (
+    SELECT c.j FROM range(3) c(j)
+    WHERE c.j < a.i ORDER BY c.j DESC LIMIT 1
+) b ON TRUE
+ORDER BY tick;
+```
+
 ## Branding and license
 
 The [branding pack](branding/README.md) contains package, application and database file icons, wordmarks and the README infographic. ReactiveDB is distributed under the [MIT license](LICENSE).

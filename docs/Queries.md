@@ -644,7 +644,38 @@ ORDER BY v;
 
 The totals are 12, 22 and `NULL`. The first two rows share a lookup key and each supplies its own quantity. Key 2 has no matching fee. Nested subqueries in an update assignment or a write filter can also reference the target alias. A closer alias hides all columns of the more distant alias, even when a requested column is missing locally.
 
-Lateral derived tables and correlated operands in join conditions remain unsupported.
+### Lateral joins
+
+Use a lateral derived table to run a query for each row on the left. An inner `ORDER BY` and `LIMIT` apply independently to each row. This query returns the largest earlier tick for every input, including inputs with no earlier tick.
+
+```sql
+SELECT a.i AS tick, b.j AS previous_tick
+FROM range(4) a(i)
+LEFT JOIN LATERAL (
+    SELECT c.j FROM range(3) c(j)
+    WHERE c.j < a.i
+    ORDER BY c.j DESC LIMIT 1
+) b ON TRUE
+ORDER BY tick;
+```
+
+The previous ticks are `NULL`, 0, 1 and 2. Use `CROSS JOIN LATERAL` to emit every pair, or a regular `JOIN LATERAL` with `ON` or `USING` to filter pairs. A left join keeps unmatched inputs even if the filter rejects every candidate. Semi and anti joins stop at the first qualifying candidate.
+
+The right query can read preceding aliases, including those in a join chain. For scalar expressions and filters, a local name takes precedence over a bare name from the left. Prefer qualified names for clarity. You can omit `LATERAL` for dependent derived tables. The comma form `FROM range(2) a(i), LATERAL (SELECT a.i + 1 AS n) b` is also a cross join.
+
+With C# streams, the right selector receives the left item and the active cancellation token. Supply a second projection to keep unmatched items, or pass `null` to omit them.
+
+```csharp
+var left = new[] { 1, 2 }.ToAsyncEnumerable();
+var rows = left.LateralJoin(
+    static (x, _) => Enumerable.Range(0, x).ToAsyncEnumerable(),
+    static (_, y) => y > 0,
+    (static (x, y) => x + y, static x => -x),
+    CancellationToken.None);
+var values = await rows.ToArrayAsync(); // [-1, 3]
+```
+
+Dependent right inputs cannot use right, full, positional or as-of joins. A correlated subquery placed directly in an `ON` predicate remains unsupported.
 
 ## Recursive queries
 

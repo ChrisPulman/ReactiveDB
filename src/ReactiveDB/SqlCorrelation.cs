@@ -8,7 +8,8 @@ namespace ReactiveDB;
 
 /// <summary>Captures qualified references to enclosing rows while binding a subquery.</summary>
 /// <param name="token">Query cancellation.</param>
-internal sealed class SqlCorrelation(CancellationToken token)
+/// <param name="lateral">Whether missing bare names may belong to a preceding input.</param>
+internal sealed class SqlCorrelation(CancellationToken token, bool lateral = false)
 {
     /// <summary>Qualified identifiers outside string literals and numeric constants.</summary>
     private static readonly Regex References = new(
@@ -27,6 +28,20 @@ internal sealed class SqlCorrelation(CancellationToken token)
 
     /// <summary>Gets a value indicating whether the query depends on an enclosing row.</summary>
     internal bool Required => _parameters.Count != 0;
+
+    /// <summary>Gets a value indicating whether this frame can capture unqualified lateral inputs.</summary>
+    internal bool Lateral { get; } = lateral;
+
+    /// <summary>Captures an unqualified name after resolving all local columns.</summary>
+    /// <typeparam name="T">Local row.</typeparam>
+    /// <param name="name">Missing local identifier.</param>
+    /// <returns>Accessor for the preceding input.</returns>
+    internal Func<T, object?> Capture<T>(string name)
+    {
+        var parameter = new Parameter(name);
+        _parameters.Add(parameter);
+        return _ => parameter.Value;
+    }
 
     /// <summary>Discovers qualified names after local aliases and nested operands have been resolved.</summary>
     /// <typeparam name="T">Inner row type.</typeparam>
@@ -112,7 +127,7 @@ internal sealed class SqlCorrelation(CancellationToken token)
         {
             var name = parameter.Name;
             var dot = name.IndexOf('.');
-            var key = !statement.Groups["mutation"].Success && !statement.Groups["right"].Success && name.AsSpan(0, dot).Equals(source, StringComparison.OrdinalIgnoreCase)
+            var key = dot >= 0 && !statement.Groups["mutation"].Success && !statement.Groups["right"].Success && name.AsSpan(0, dot).Equals(source, StringComparison.OrdinalIgnoreCase)
                 ? name[(dot + 1)..]
                 : name;
             if (!columns.TryGetValue(key, out var read))
@@ -139,6 +154,11 @@ internal sealed class SqlCorrelation(CancellationToken token)
     /// <returns>Whether this scope declares the alias.</returns>
     private static bool IsLocal<T>(Match statement, IReadOnlyDictionary<string, Func<T, object?>> columns, string name, int dot)
     {
+        if (dot < 0)
+        {
+            return false;
+        }
+
         var owner = name.AsSpan(0, dot);
         if (owner.Equals(SqlProjection.Source(statement, false), StringComparison.OrdinalIgnoreCase)
             || owner.Equals(SqlProjection.Source(statement, true), StringComparison.OrdinalIgnoreCase))

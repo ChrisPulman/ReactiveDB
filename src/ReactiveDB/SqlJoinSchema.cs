@@ -30,8 +30,9 @@ internal sealed class SqlJoinSchema
     /// <param name="right">Right output names.</param>
     /// <param name="shared">Keys coalesced by USING or NATURAL.</param>
     /// <param name="previous">Prior joined schema, if present.</param>
+    /// <param name="lateral">Dependent right input.</param>
     /// <exception cref="ArgumentException">Duplicate source or unknown shared key.</exception>
-    internal SqlJoinSchema(Match statement, string[] left, string[] right, string[] shared, SqlJoinSchema? previous)
+    internal SqlJoinSchema(Match statement, string[] left, string[] right, string[] shared, SqlJoinSchema? previous, SqlLateral? lateral)
     {
         _chained = previous is not null;
         _left = SqlProjection.Source(statement, false);
@@ -44,6 +45,7 @@ internal sealed class SqlJoinSchema
         var kind = statement.Groups["kind"].Value;
         var existence = kind.Equals("SEMI", StringComparison.OrdinalIgnoreCase) || kind.Equals("ANTI", StringComparison.OrdinalIgnoreCase);
         var columns = BindLeft(left, previous);
+        lateral?.Bind(statement, columns);
         var names = LeftNames(left, previous, existence ? [] : shared);
         Columns = existence ? new(columns, StringComparer.OrdinalIgnoreCase) : columns;
         Visible = existence ? [.. names] : [];

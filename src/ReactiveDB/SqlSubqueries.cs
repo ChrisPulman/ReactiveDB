@@ -29,8 +29,14 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Original expression labels by rewritten fragment.</summary>
     private readonly Dictionary<string, string> _labels = [];
 
+    /// <summary>Dependent sources by generated relation name.</summary>
+    private Dictionary<string, SqlLateral>? _lateral;
+
     /// <summary>Gets a value indicating whether projections may advance counters.</summary>
     internal bool HasSequences => sequences is not null;
+
+    /// <summary>Gets a lateral scope for locally unresolved scalar names.</summary>
+    internal SqlCorrelation? Outer => parameters is { Lateral: true } ? parameters : null;
 
     /// <summary>Allocates hidden bindings only when a scope needs them.</summary>
     /// <param name="parameters">Correlated operands.</param>
@@ -57,6 +63,18 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
 
         return null;
     }
+
+    /// <summary>Registers a derived input that needs the current left row.</summary>
+    /// <param name="name">Generated relation name.</param>
+    /// <param name="correlation">Input references.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void AddLateral(string name, SqlCorrelation correlation) => (_lateral ??= []).Add(name, new(correlation, parameters));
+
+    /// <summary>Finds a dependent join input.</summary>
+    /// <param name="statement">Current join.</param>
+    /// <returns>Bindings for the right input, when required.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal SqlLateral? Lateral(Match statement) => _lateral?.GetValueOrDefault(statement.Groups["right"].Value);
 
     /// <summary>Checks one set operand for dependent references.</summary>
     /// <param name="statement">Current operand.</param>
@@ -111,13 +129,10 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
 
     /// <summary>Registers parameters and per-row operands against the input schema.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
-    /// <param name="source">Input stream.</param>
     /// <param name="statement">Bound statement.</param>
     /// <param name="columns">Input mappings.</param>
     /// <param name="operands">Hidden per-row results.</param>
-    /// <returns>Bound input with an optional equality lookup.</returns>
-    internal IAsyncEnumerable<T> BindInputs<T>(
-        IAsyncEnumerable<T> source,
+    internal void BindInputs<T>(
         Match statement,
         Dictionary<string, Func<T, object?>> columns,
         SqlDependent<T>? operands)
@@ -125,7 +140,6 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         if (operands is null)
         {
             parameters?.Discover(statement, columns);
-            source = parameters?.Optimize(source, statement.Groups["filter"].Value, columns) ?? source;
         }
 
         Map(columns);
@@ -136,9 +150,18 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
                 columns.Add(name, read);
             }
         }
-
-        return source;
     }
+
+    /// <summary>Chooses a lookup once the filter has resolved its unqualified outer references.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="source">Original input.</param>
+    /// <param name="filter">Bound predicate text.</param>
+    /// <param name="columns">Local columns.</param>
+    /// <param name="operands">Per-row operands already optimized on their underlying input.</param>
+    /// <returns>Selected input stream.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal IAsyncEnumerable<T> Optimize<T>(IAsyncEnumerable<T> source, string filter, Dictionary<string, Func<T, object?>> columns, SqlDependent<T>? operands) =>
+        operands is null && parameters is not null ? parameters.Optimize(source, filter, columns) : source;
 
     /// <summary>Registers operands after wildcard expansion.</summary>
     /// <typeparam name="T">Outer row type.</typeparam>

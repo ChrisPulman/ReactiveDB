@@ -44,7 +44,13 @@ internal static class SqlNesting
 
     /// <summary>Skips literals while locating a derived table source.</summary>
     private static readonly Regex Source = new(
-        @"'(?:[^']|'')*'|\b(?:FROM|JOIN)\s*\(",
+        @"'(?:[^']|'')*'|(?:\bFROM|\bJOIN(?:\s+LATERAL)?|,\s*LATERAL)\s*\(",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Identifies the active top-level clause before an ambiguous comma.</summary>
+    private static readonly Regex ClausesAndGroups = new(
+        @"'(?:[^']|'')*'|[()]|\b(?:SELECT|FROM|WHERE|GROUP|HAVING|WINDOW|QUALIFY|ORDER|LIMIT|OFFSET|UNION|EXCEPT|INTERSECT)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -89,20 +95,23 @@ internal static class SqlNesting
         }
     }
 
-    /// <summary>Gets the first derived input opening parenthesis.</summary>
-    /// <param name="text">Query text.</param>
-    /// <returns>Position or minus one for named sources.</returns>
-    internal static int FindSource(string text)
+    /// <summary>Distinguishes an implicit comma join from a scalar subquery in an expression list.</summary>
+    /// <param name="text">Query block.</param>
+    /// <returns>Opening delimiter, source introducer, join flag and optional scalar expression.</returns>
+    internal static (int Open, int Start, bool Join, Match? Expression) NextInput(string text)
     {
-        foreach (var match in Source.EnumerateMatches(text))
+        var source = FindSource(text, out var start, out var join);
+        var expression = SqlSubqueries.Find(text, source);
+        if (expression is null)
         {
-            if (text[match.Index] != '\'' && !SqlGrammar.IsDistinctPrefix(text.AsSpan(0, match.Index)))
-            {
-                return match.Index + match.Length - 1;
-            }
+            return (source, start, join, null);
         }
 
-        return -1;
+        var open = expression.Groups["open"].Index;
+        var prefix = text.AsSpan(0, open).TrimEnd();
+        return prefix.EndsWith(",") && InSourceList(prefix)
+            ? (open, prefix.Length - 1, true, null)
+            : (open, start, false, expression);
     }
 
     /// <summary>Finds the closing parenthesis of a nested query.</summary>
@@ -155,5 +164,56 @@ internal static class SqlNesting
 
         var name = alias.Groups["name"].Value;
         return !alias.Groups["explicit"].Success && Clauses.Contains(name) ? suffix : $" AS {name}{suffix[alias.Length..]}";
+    }
+
+    /// <summary>Gets the first derived input opening parenthesis.</summary>
+    /// <param name="text">Query text.</param>
+    /// <param name="start">Start of the source introducer.</param>
+    /// <param name="join">Whether this input can depend on a preceding source.</param>
+    /// <returns>Position or minus one for named sources.</returns>
+    private static int FindSource(string text, out int start, out bool join)
+    {
+        foreach (var match in Source.EnumerateMatches(text))
+        {
+            if (text[match.Index] == '\'' || SqlGrammar.IsDistinctPrefix(text.AsSpan(0, match.Index)))
+            {
+                continue;
+            }
+
+            start = match.Index;
+            join = text[start] is 'J' or 'j' or ',';
+            return match.Index + match.Length - 1;
+        }
+
+        start = -1;
+        join = false;
+        return -1;
+    }
+
+    /// <summary>Tests whether a comma separates sources at query depth zero.</summary>
+    /// <param name="prefix">Input through the comma.</param>
+    /// <returns>Whether a derived table can follow.</returns>
+    private static bool InSourceList(ReadOnlySpan<char> prefix)
+    {
+        var depth = 0;
+        var from = false;
+        foreach (var match in ClausesAndGroups.EnumerateMatches(prefix))
+        {
+            var first = prefix[match.Index];
+            if (first == '(')
+            {
+                depth++;
+            }
+            else if (first == ')')
+            {
+                depth--;
+            }
+            else if (depth == 0 && first != '\'')
+            {
+                from = prefix.Slice(match.Index, match.Length).Equals("FROM", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return from && depth == 0;
     }
 }

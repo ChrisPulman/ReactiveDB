@@ -146,8 +146,7 @@ public static class SqlExtensions
 
             var selected = match.Groups["select"].Value.Trim();
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
-            _source = queries is null ? source : queries.BindInputs(source, match, _mapping, operands);
-            _filter = BindFilter(match.Groups["filter"], operands);
+            (_source, _filter) = BindScan(source, match, queries, operands);
 
             var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlGrammar.WindowCall.IsMatch(name));
             var order = match.Groups["order"].Value;
@@ -317,7 +316,7 @@ public static class SqlExtensions
         private (Dictionary<string, Func<T, object?>> Mapping, SqlOrder[] Keys, bool Cache) BindScalar(string order, SqlSubqueries? queries)
         {
             var expressions = queries?.HasSequences == true && order.Length != 0 ? (string[])_names.Clone() : null;
-            var aliases = SqlProjection.BindAliases(_names, _mapping);
+            var aliases = SqlProjection.BindAliases(_names, _mapping, queries?.Outer);
             var keys = SqlOrder.Bind(order, _names);
             return (aliases, keys, expressions is not null && SqlSequenceBindings.Ordered(expressions, _names, keys));
         }
@@ -387,18 +386,34 @@ public static class SqlExtensions
             }
         }
 
+        /// <summary>Resolves parameter cells before selecting the input access path.</summary>
+        /// <param name="source">Input relation.</param>
+        /// <param name="match">Current query.</param>
+        /// <param name="queries">Optional correlated operands.</param>
+        /// <param name="operands">Per-row values.</param>
+        /// <returns>Input and remaining filter.</returns>
+        private (IAsyncEnumerable<T> Source, Func<T, bool?>? Filter) BindScan(IAsyncEnumerable<T> source, Match match, SqlSubqueries? queries, SqlDependent<T>? operands)
+        {
+            queries?.BindInputs(match, _mapping, operands);
+            var filter = match.Groups["filter"];
+            var test = BindFilter(filter, operands, queries?.Outer);
+            return (queries?.Optimize(source, filter.Value, _mapping, operands) ?? source, test);
+        }
+
         /// <summary>Transfers filtering to the dependent scan when a query has correlated expressions.</summary>
         /// <param name="filter">Optional WHERE clause.</param>
         /// <param name="operands">Per-row operand bindings.</param>
+        /// <param name="outer">Lateral scalar scope.</param>
         /// <returns>Predicate for the ordinary scan, if needed.</returns>
-        private Func<T, bool?>? BindFilter(Group filter, SqlDependent<T>? operands)
+        private Func<T, bool?>? BindFilter(Group filter, SqlDependent<T>? operands, SqlCorrelation? outer)
         {
             if (!filter.Success)
             {
                 return null;
             }
 
-            var test = new SqlPredicate<T>(filter.Value, _mapping, SqlComparison.Values).Bind();
+            var scalar = new SqlExpression<T>(filter.Value, _mapping, true) { Outer = outer };
+            var test = new SqlPredicate<T>(scalar, SqlComparison.Values, false).Bind();
             if (operands is null)
             {
                 return test;

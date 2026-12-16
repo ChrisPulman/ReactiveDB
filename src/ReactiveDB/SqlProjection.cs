@@ -56,8 +56,9 @@ internal static class SqlProjection
     /// <typeparam name="T">Source row.</typeparam>
     /// <param name="names">Expressions replaced with output labels.</param>
     /// <param name="mapping">Original input bindings.</param>
+    /// <param name="outer">Optional lateral binding scope.</param>
     /// <returns>Accessors for projections and ordering.</returns>
-    internal static Dictionary<string, Func<T, object?>> BindAliases<T>(string[] names, Dictionary<string, Func<T, object?>> mapping)
+    internal static Dictionary<string, Func<T, object?>> BindAliases<T>(string[] names, Dictionary<string, Func<T, object?>> mapping, SqlCorrelation? outer = null)
     {
         Dictionary<string, Func<T, object?>>? aliases = null;
         for (var index = 0; index < names.Length; index++)
@@ -71,7 +72,7 @@ internal static class SqlProjection
             }
 
             aliases ??= new(mapping, StringComparer.OrdinalIgnoreCase);
-            aliases[output] = mapping.TryGetValue(input, out var read) ? read : new SqlExpression<T>(input, mapping).Bind();
+            aliases[output] = mapping.TryGetValue(input, out var read) ? read : new SqlExpression<T>(input, mapping) { Outer = outer }.Bind();
             names[index] = output;
         }
 

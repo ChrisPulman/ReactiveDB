@@ -41,6 +41,9 @@ internal sealed class SqlExpression<T>(
     /// <summary>Bound on nesting and generated delegate depth.</summary>
     private int _remaining = MaximumOperands;
 
+    /// <summary>Gets the enclosing lateral scope for otherwise unresolved names.</summary>
+    internal SqlCorrelation? Outer { get; init; }
+
     /// <summary>Gets an optional hook for tracking column ownership while binding an operand.</summary>
     internal Action<string>? Reference { get; init; }
 
@@ -289,7 +292,13 @@ internal sealed class SqlExpression<T>(
 
         if (!SqlGrammar.ScalarLiteral.IsMatch(symbol))
         {
-            if (!predicate && symbol.Length != 0 && char.IsLetter(symbol[0]))
+            var identifier = symbol.Length != 0 && (char.IsLetter(symbol[0]) || symbol[0] == '_');
+            if (Outer is not null && identifier)
+            {
+                return Outer.Capture<T>(symbol);
+            }
+
+            if (!predicate && identifier)
             {
                 throw new ArgumentException($"Unknown mapped column '{symbol}'.", "sql");
             }
