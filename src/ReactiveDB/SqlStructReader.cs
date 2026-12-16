@@ -14,6 +14,56 @@ namespace ReactiveDB;
 /// <param name="read">Complete struct expression.</param>
 internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object?>> readers, Func<T, object?> read) : ISqlStruct
 {
+    /// <summary>Preserves field schemas across lazy conditional alternatives.</summary>
+    /// <param name="alternatives">Possible branch readers.</param>
+    /// <param name="select">Lazy branch selection.</param>
+    /// <returns>Reader retaining known field metadata.</returns>
+    internal static Func<T, object?> Choice(IEnumerable<Func<T, object?>?> alternatives, Func<T, object?> select)
+    {
+        Dictionary<string, List<Func<T, object?>>>? fields = null;
+        foreach (var alternative in alternatives)
+        {
+            if (alternative?.Target is not SqlStructReader<T> schema)
+            {
+                continue;
+            }
+
+#if NET11_0_OR_GREATER
+            fields ??= [with(StringComparer.OrdinalIgnoreCase)];
+#else
+            fields ??= new(StringComparer.OrdinalIgnoreCase);
+#endif
+            var labels = new List<string>();
+            var values = new List<Func<T, object?>>();
+            schema.Append(labels, values);
+            for (var i = 0; i < labels.Count; i++)
+            {
+                ref var known = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(fields, labels[i], out _);
+                known ??= [];
+
+                known.Add(values[i]);
+            }
+        }
+
+        if (fields is null)
+        {
+            return select;
+        }
+
+        var names = new List<string>(fields.Count);
+        var readers = new List<Func<T, object?>>(fields.Count);
+        foreach (var field in fields)
+        {
+            var name = field.Key;
+            object? ReadField(T row) => select(row) is { } value ? ReadConditionalField(value, name) : null;
+
+            names.Add(name);
+            readers.Add(Choice(field.Value, ReadField));
+        }
+
+        return new SqlStructReader<T>(names, readers, select).Read;
+    }
+
     /// <summary>Resolves a field path after checking for an exact column binding.</summary>
     /// <param name="columns">Input bindings.</param>
     /// <param name="symbol">Qualified field name.</param>
@@ -62,7 +112,8 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
         for (var i = 0; i < names.Count; i++)
         {
             var key = names[i];
-            object? Field(Row row) => ((Row?)readColumn(row))?[key];
+            object? Field(Row row) =>
+                readColumn(row) is { } value ? ReadConditionalField(value, key) : null;
             bound.Add(readers[i].Target is ISqlStruct nested ? nested.Rebind(Field) : Field);
         }
 
@@ -103,6 +154,14 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
             output.Add($"{symbol} AS {names[i]}");
         }
     }
+
+    /// <summary>Reads an optional field from a selected conditional struct.</summary>
+    /// <param name="value">Selected value.</param>
+    /// <param name="key">Field label.</param>
+    /// <returns>Field value or null.</returns>
+    /// <exception cref="FormatException">Selected value is scalar.</exception>
+    private static object? ReadConditionalField(object value, string key) =>
+        value is Row fields ? fields.GetValueOrDefault(key) : throw new FormatException("Conditional result must be a struct.");
 
     /// <summary>Looks up a declared field once when binding an expression.</summary>
     /// <param name="field">Field label.</param>

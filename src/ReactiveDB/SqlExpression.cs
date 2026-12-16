@@ -160,7 +160,7 @@ internal sealed class SqlExpression<T>(
         return name switch
         {
             "CONCAT" when args.Count > 0 => row => Concatenate(args, row),
-            "COALESCE" when args.Count > 0 => row => Coalesce(args, row),
+            "COALESCE" when args.Count > 0 => SqlStructReader<T>.Choice(args, row => Coalesce(args, row)),
             "NULLIF" when args.Count == pair => row =>
             {
                 var first = args[0](row);
@@ -697,7 +697,15 @@ internal sealed class SqlExpression<T>(
         }
 
         Require("END");
-        return row =>
+        var alternatives = new List<Func<T, object?>?>(choices.Count + 1);
+        foreach (var choice in choices)
+        {
+            alternatives.Add(choice.Result);
+        }
+
+        alternatives.Add(fallback);
+
+        return SqlStructReader<T>.Choice(alternatives, row =>
         {
             var value = input?.Invoke(row);
             foreach (var choice in choices)
@@ -709,7 +717,7 @@ internal sealed class SqlExpression<T>(
             }
 
             return fallback?.Invoke(row);
-        };
+        });
     }
 
     /// <summary>Tests a predicate or compares the simple CASE input with a non-null candidate.</summary>
@@ -738,7 +746,7 @@ internal sealed class SqlExpression<T>(
         Require(",");
         var negative = Value();
         Require(")");
-        return row => condition(row) == true ? positive(row) : negative(row);
+        return SqlStructReader<T>.Choice([positive, negative], row => condition(row) == true ? positive(row) : negative(row));
     }
 
     /// <summary>Checks a delimiter or case-insensitive keyword.</summary>
