@@ -42,6 +42,11 @@ internal static class SqlList
             return row => Pack(args, row);
         }
 
+        if (SqlListOperations.Supports(name))
+        {
+            return SqlListOperations.Bind(name, args);
+        }
+
         if (name == "LIST_CONCAT")
         {
             return row => Concat(args, row);
