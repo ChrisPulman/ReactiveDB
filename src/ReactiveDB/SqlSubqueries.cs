@@ -4,6 +4,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Pair = ReactiveDB.SqlJoinPair;
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
 namespace ReactiveDB;
@@ -76,6 +77,32 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal SqlLateral? Lateral(Match statement) => _lateral?.GetValueOrDefault(statement.Groups["right"].Value);
 
+    /// <summary>Binds dependent ON operands against both candidate rows, before outer padding.</summary>
+    /// <param name="statement">Current join.</param>
+    /// <param name="condition">Rewritten predicate.</param>
+    /// <param name="schema">Columns visible to the predicate.</param>
+    /// <returns>Optional per-candidate evaluator.</returns>
+    internal (Func<Pair, CancellationToken, ValueTask>? Left, Func<Pair, CancellationToken, ValueTask>? Pair) BindJoin(Match statement, string condition, SqlJoinSchema schema)
+    {
+        JoinInputs? left = null;
+        JoinInputs? pairs = null;
+        foreach (var slot in _slots)
+        {
+            if (slot.Correlation is null || !condition.Contains(slot.Name, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var inputs = slot.Correlation.UsesRight(schema) ? pairs ??= new() : left ??= new();
+            slot.Correlation.Bind(statement, schema.Scope, inputs.Assignments, parameters);
+            inputs.Slots.Add(slot);
+            slot.InJoin = true;
+            schema.Scope.Add(slot.Name, _ => slot.Value);
+        }
+
+        return (left is null ? null : left.PrepareAsync, pairs is null ? null : pairs.PrepareAsync);
+    }
+
     /// <summary>Checks one set operand for dependent references.</summary>
     /// <param name="statement">Current operand.</param>
     /// <returns>Whether any subquery depends on this operand.</returns>
@@ -83,7 +110,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     {
         foreach (var slot in _slots)
         {
-            if (slot.Correlation is not null && statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
+            if (slot.Correlation is not null && !slot.InJoin && statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -212,7 +239,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         var projections = new List<(Slot Slot, int Index)>();
         foreach (var slot in _slots)
         {
-            if (slot.Correlation is null || !statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
+            if (slot.Correlation is null || slot.InJoin || !statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -373,6 +400,33 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         }
     }
 
+    /// <summary>Per-enumeration storage for dependent join expressions.</summary>
+    private sealed class JoinInputs
+    {
+        /// <summary>Gets the candidate parameter setters.</summary>
+        internal List<Action<Pair>> Assignments { get; } = [];
+
+        /// <summary>Gets the operands used by this join alone.</summary>
+        internal List<Slot> Slots { get; } = [];
+
+        /// <summary>Computes all operands before the join predicate reads them.</summary>
+        /// <param name="pair">Current candidate.</param>
+        /// <param name="token">Enumeration cancellation.</param>
+        /// <returns>Completion of the dependent reads.</returns>
+        internal async ValueTask PrepareAsync(Pair pair, CancellationToken token)
+        {
+            foreach (var assign in Assignments)
+            {
+                assign(pair);
+            }
+
+            foreach (var slot in Slots)
+            {
+                slot.Value = await slot.ReadAsync(token).ConfigureAwait(false);
+            }
+        }
+    }
+
     /// <summary>One asynchronous input and its result.</summary>
     /// <param name="name">Hidden operand.</param>
     /// <param name="mode">Comparison kind.</param>
@@ -383,6 +437,9 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     {
         /// <summary>Gets the parameters supplied for each row.</summary>
         internal SqlCorrelation? Correlation => correlation;
+
+        /// <summary>Gets or sets a value indicating whether this operand belongs to a join predicate.</summary>
+        internal bool InJoin { get; set; }
 
         /// <summary>Gets the hidden operand.</summary>
         internal string Name => name;

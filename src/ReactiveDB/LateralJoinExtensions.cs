@@ -32,7 +32,28 @@ public static class LateralJoinExtensions
             ArgumentNullException.ThrowIfNull(right);
             ArgumentNullException.ThrowIfNull(condition);
             ArgumentNullException.ThrowIfNull(project.Both);
-            return Scan(source, right, condition, (project.Both, project.Left, false), cancellationToken);
+            return Scan(source, right, (condition, null), (project.Both, project.Left, false), cancellationToken);
+        }
+
+        /// <summary>Streams pairs selected by an asynchronous predicate.</summary>
+        /// <typeparam name="TRight">Dependent input row.</typeparam>
+        /// <typeparam name="TResult">Output row.</typeparam>
+        /// <param name="right">Creates the dependent stream for each left row.</param>
+        /// <param name="condition">Asynchronous match test receiving the active scan token.</param>
+        /// <param name="project">Matched and optional unmatched projections.</param>
+        /// <param name="cancellationToken">Scan cancellation.</param>
+        /// <returns>Qualifying pairs and requested unmatched rows in input order.</returns>
+        public IAsyncEnumerable<TResult> LateralJoin<TRight, TResult>(
+            Func<TLeft, CancellationToken, IAsyncEnumerable<TRight>> right,
+            Func<TLeft, TRight, CancellationToken, ValueTask<bool>> condition,
+            (Func<TLeft, TRight, TResult> Both, Func<TLeft, TResult>? Left) project,
+            CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(right);
+            ArgumentNullException.ThrowIfNull(condition);
+            ArgumentNullException.ThrowIfNull(project.Both);
+            return Scan(source, right, (null, condition), (project.Both, project.Left, false), cancellationToken);
         }
     }
 
@@ -49,7 +70,7 @@ public static class LateralJoinExtensions
     internal static async IAsyncEnumerable<TResult> Scan<TLeft, TRight, TResult>(
         IAsyncEnumerable<TLeft> left,
         Func<TLeft, CancellationToken, IAsyncEnumerable<TRight>> right,
-        Func<TLeft, TRight, bool> condition,
+        (Func<TLeft, TRight, bool>? Test, Func<TLeft, TRight, CancellationToken, ValueTask<bool>>? TestAsync) condition,
         (Func<TLeft, TRight, TResult>? Both, Func<TLeft, TResult>? Left, bool FirstOnly) project,
         [EnumeratorCancellation] CancellationToken token)
     {
@@ -65,7 +86,7 @@ public static class LateralJoinExtensions
                 {
                     token.ThrowIfCancellationRequested();
                     var candidate = inner.Current;
-                    if (!condition(row, candidate))
+                    if (!await MatchesAsync(row, candidate, condition, token).ConfigureAwait(false))
                     {
                         continue;
                     }
@@ -90,4 +111,20 @@ public static class LateralJoinExtensions
             }
         }
     }
+
+    /// <summary>Evaluates the selected predicate without allocating a task for synchronous matches.</summary>
+    /// <typeparam name="TLeft">Probe row.</typeparam>
+    /// <typeparam name="TRight">Candidate row.</typeparam>
+    /// <param name="row">Left input.</param>
+    /// <param name="candidate">Right input.</param>
+    /// <param name="condition">Configured predicate.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Whether this pair qualifies.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ValueTask<bool> MatchesAsync<TLeft, TRight>(
+        TLeft row,
+        TRight candidate,
+        (Func<TLeft, TRight, bool>? Test, Func<TLeft, TRight, CancellationToken, ValueTask<bool>>? TestAsync) condition,
+        CancellationToken token) =>
+        condition.Test is { } test ? new(test(row, candidate)) : condition.TestAsync!(row, candidate, token);
 }

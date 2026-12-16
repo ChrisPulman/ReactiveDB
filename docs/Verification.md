@@ -273,3 +273,16 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | First 16 pairs, 500,000 right candidates | 36.28 µs | 50.70 KiB |
 
 Before moving lookup selection after name resolution, the bare equality scanned the inner series and averaged 6,430.42 µs and 6,122.14 KiB. The optimized query can seek directly to the requested key. The page queries stream the right input without ordering. An inner sort can require a full scan. These are short, three-iteration measurements on .NET 10.0.14 for Windows x64.
+
+## Correlated join predicates
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*JoinOperandBenchmarks*" --job short --inProcess`. Each query compares two 128-row series and returns 128 matches from 16,384 candidate pairs.
+
+| Predicate | Mean per query | Allocated |
+| --- | ---: | ---: |
+| Scalar subquery reading the left key | 299.4 µs | 96.11 KiB |
+| Membership subquery reading the left key | 332.4 µs | 128.38 KiB |
+| Existence subquery reading both keys | 2,463.5 µs | 2,133.68 KiB |
+| Computed equality `a.i + 0 = b.j` | 539.1 µs | 452.08 KiB |
+
+Before reusing left-only operands across candidates, the scalar case averaged 3,111.9 µs and 1,874.09 KiB. The membership case averaged 3,745.0 µs and 5,970.37 KiB. The two-sided query still evaluates its subquery for each pair. The computed equality exercises the general predicate path. It does not measure a direct hash join. Measurements used three iterations on Windows x64 with .NET 10.0.14.

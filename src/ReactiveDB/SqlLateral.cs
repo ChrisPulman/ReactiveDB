@@ -40,16 +40,20 @@ internal sealed class SqlLateral(SqlCorrelation correlation, SqlCorrelation? par
     internal IAsyncEnumerable<Pair> Join(
         IAsyncEnumerable<object> left,
         IAsyncEnumerable<Row> right,
-        Func<Pair, bool?> test,
+        SqlJoinTest test,
         (string Kind, string[] Shared) options,
         CancellationToken token)
     {
         Func<object, Row, Pair>? both = options.Kind == "ANTI" ? null : static (x, y) => new(x, y);
         Func<object, Pair>? missing = options.Kind is "LEFT" or "ANTI" ? static x => new(x, null) : null;
-        return LateralJoinExtensions.Scan(left, Open, Matches, (both, missing, options.Kind == "SEMI"), token);
+        var first = true;
+        (Func<object, Row, bool>?, Func<object, Row, CancellationToken, ValueTask<bool>>?) predicate =
+            test.Prepare is null && test.Left is null ? (Matches, null) : (null, MatchesAsync);
+        return LateralJoinExtensions.Scan(left, Open, predicate, (both, missing, options.Kind == "SEMI"), token);
 
         IAsyncEnumerable<Row> Open(object row, CancellationToken _)
         {
+            first = true;
             foreach (var assign in _assignments)
             {
                 assign(new(row, null));
@@ -69,7 +73,24 @@ internal sealed class SqlLateral(SqlCorrelation correlation, SqlCorrelation? par
                 }
             }
 
-            return test(new(row, candidate)) == true;
+            return test.Test(new(row, candidate)) == true;
+        }
+
+        async ValueTask<bool> MatchesAsync(object row, Row candidate, CancellationToken cancellationToken)
+        {
+            var pair = new Pair(row, candidate);
+            if (first && test.Left is { } prepare)
+            {
+                await prepare(pair, cancellationToken).ConfigureAwait(false);
+            }
+
+            first = false;
+            if (test.Prepare is { } evaluate)
+            {
+                await evaluate(pair, cancellationToken).ConfigureAwait(false);
+            }
+
+            return test.Test(pair) == true;
         }
     }
 }

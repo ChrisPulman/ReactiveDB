@@ -675,7 +675,38 @@ var rows = left.LateralJoin(
 var values = await rows.ToArrayAsync(); // [-1, 3]
 ```
 
-Dependent right inputs cannot use right, full, positional or as-of joins. A correlated subquery placed directly in an `ON` predicate remains unsupported.
+Dependent right inputs cannot use right, full, positional or as-of joins.
+
+### Subqueries in join conditions
+
+A subquery in `ON` can use qualified columns from either candidate row and from earlier joins. For example, keep each input tick and match the corresponding right tick only when it is present in the allowed series.
+
+```sql
+SELECT a.i, b.j
+FROM range(3) a(i)
+LEFT JOIN range(3) b(j)
+  ON EXISTS (
+      SELECT 1 FROM range(2) c(k)
+      WHERE c.k = a.i AND c.k = b.j
+  )
+ORDER BY a.i;
+```
+
+The result pairs are `(0, 0)`, `(1, 1)` and `(2, NULL)`. The predicate tests actual candidate pairs before the join fills missing columns with nulls. Only true results match. A scalar subquery with no rows produces null, and one with multiple rows raises `InvalidOperationException`.
+
+Use scalar expressions, `EXISTS`, `IN` or quantified comparisons in ordinary and lateral join predicates. A subquery that depends only on the left row runs once when that row has candidates. A reference to the right input requires evaluation for each candidate tested. For a simple equality between two columns, prefer a direct join to use the hash lookup. As-of joins still require their ordering comparison and optional equality keys.
+
+The asynchronous `LateralJoin` overload accepts a predicate returning `ValueTask<bool>`. The third argument to the predicate is the active enumeration token. This example checks a stream of allowed values before returning a pair.
+
+```csharp
+var allowed = new[] { 1, 3 }.ToAsyncEnumerable();
+var source = new[] { 1, 2 }.ToAsyncEnumerable();
+var matches = source.LateralJoin(
+    static (x, _) => Enumerable.Range(0, x + 1).ToAsyncEnumerable(),
+    (_, y, token) => allowed.ContainsAsync(y, cancellationToken: token),
+    (static (x, y) => (x, y), null),
+    CancellationToken.None);
+```
 
 ## Recursive queries
 

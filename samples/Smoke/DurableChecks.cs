@@ -61,6 +61,14 @@ internal static class DurableChecks
     /// <returns>Whether query results matched.</returns>
     private static async Task<bool> CheckQueriesAsync(DatabaseFile recovered)
     {
+        const string correlated = "SELECT a.i, b.j FROM range(3) a(i) LEFT JOIN range(3) b(j) ON b.j = (SELECT a.i) "
+            + "AND EXISTS (SELECT 1 FROM range(1) c(k) WHERE c.k = b.j) ORDER BY i";
+        var matches = await recovered.Current.QuerySql(correlated, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        if (matches[0]["j"] is not 0L || matches[1]["j"] is not null)
+        {
+            return false;
+        }
+
         const string lateral = "SELECT b.n FROM range(2) a(i) CROSS JOIN LATERAL (SELECT c.j + a.i AS n FROM range(2) c(j) WHERE c.j = a.i) b ORDER BY n";
         var pairs = await recovered.Current.QuerySql(lateral, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
         const long doubled = 2;

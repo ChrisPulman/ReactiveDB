@@ -63,7 +63,7 @@ internal static class CatalogQuery
         queries?.Map(schema.Scope);
         if (lateral is not null)
         {
-            return (lateral.Join(left, right.Rows, Predicate(condition, schema), (kind, shared), token), schema);
+            return (lateral.Join(left, right.Rows, Predicate(statement, condition, schema, queries), (kind, shared), token), schema);
         }
 
         if (kind == "POSITIONAL")
@@ -76,7 +76,7 @@ internal static class CatalogQuery
             return (SqlAsOfJoin.Bind(left, right.Rows, schema, (shared, condition, kind), token), schema);
         }
 
-        var test = Predicate(condition, schema);
+        var test = Predicate(statement, condition, schema, queries);
         var keys = shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
         return keys is { } names
             ? (KeyJoin(left, right.Rows, names, shared, kind, token), schema)
@@ -133,11 +133,16 @@ internal static class CatalogQuery
     }
 
     /// <summary>Validates every condition before enumerating either source.</summary>
+    /// <param name="statement">Parsed join.</param>
     /// <param name="condition">Optional condition.</param>
     /// <param name="schema">Joined bindings.</param>
+    /// <param name="queries">Optional subquery bindings.</param>
     /// <returns>Predicate or the Cartesian product condition.</returns>
-    private static Func<Pair, bool?> Predicate(string condition, SqlJoinSchema schema) =>
-        condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Scope, SqlComparison.Values).Bind();
+    private static SqlJoinTest Predicate(Match statement, string condition, SqlJoinSchema schema, SqlSubqueries? queries)
+    {
+        var (left, prepare) = queries?.BindJoin(statement, condition, schema) ?? default;
+        return new(condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Scope, SqlComparison.Values).Bind(), left, prepare);
+    }
 
     /// <summary>Chooses which unmatched inputs to retain.</summary>
     /// <param name="left">Left input stream.</param>

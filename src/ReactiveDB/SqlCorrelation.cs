@@ -113,6 +113,22 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
         }
     }
 
+    /// <summary>Checks whether a new right candidate can change this operand.</summary>
+    /// <param name="schema">Current join bindings.</param>
+    /// <returns>Whether any captured column belongs to the right input.</returns>
+    internal bool UsesRight(SqlJoinSchema schema)
+    {
+        foreach (var parameter in _parameters)
+        {
+            if (schema.Right(parameter.Name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Binds each parameter to a validated outer selector.</summary>
     /// <typeparam name="T">Outer row type.</typeparam>
     /// <param name="statement">Enclosing statement.</param>

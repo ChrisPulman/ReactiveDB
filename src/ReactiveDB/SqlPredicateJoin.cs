@@ -20,7 +20,7 @@ internal static class SqlPredicateJoin
     internal static async IAsyncEnumerable<SqlJoinPair> Execute(
         IAsyncEnumerable<object> left,
         IAsyncEnumerable<Row> right,
-        Func<SqlJoinPair, bool?> condition,
+        SqlJoinTest condition,
         string kind,
         [EnumeratorCancellation] CancellationToken token)
     {
@@ -32,7 +32,7 @@ internal static class SqlPredicateJoin
         {
             token.ThrowIfCancellationRequested();
             var row = probe.Current;
-            var index = Next(row, rows, condition, 0, token);
+            var index = await NextAsync(row, rows, condition, 0, token).ConfigureAwait(false);
             if (index == rows.Length && preserve)
             {
                 yield return new(row, null);
@@ -47,7 +47,7 @@ internal static class SqlPredicateJoin
                     break;
                 }
 
-                index = Next(row, rows, condition, index + 1, token);
+                index = await NextAsync(row, rows, condition, index + 1, token).ConfigureAwait(false);
             }
         }
 
@@ -59,6 +59,39 @@ internal static class SqlPredicateJoin
                 yield return new(null, rows[index]);
             }
         }
+    }
+
+    /// <summary>Resolves asynchronous operands only when a join contains dependent subqueries.</summary>
+    /// <param name="left">Current probe.</param>
+    /// <param name="rows">Right rows.</param>
+    /// <param name="condition">Bound condition.</param>
+    /// <param name="start">First candidate.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Match position or input length.</returns>
+    private static async ValueTask<int> NextAsync(object left, Row[] rows, SqlJoinTest condition, int start, CancellationToken token)
+    {
+        if (start == 0 && rows.Length != 0 && condition.Left is { } prepare)
+        {
+            await prepare(new(left, null), token).ConfigureAwait(false);
+        }
+
+        if (condition.Prepare is null)
+        {
+            return Next(left, rows, condition.Test, start, token);
+        }
+
+        for (var index = start; index < rows.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var pair = new SqlJoinPair(left, rows[index]);
+            await condition.Prepare(pair, token).ConfigureAwait(false);
+            if (condition.Test(pair) == true)
+            {
+                return index;
+            }
+        }
+
+        return rows.Length;
     }
 
     /// <summary>Finds the next qualifying right row.</summary>
