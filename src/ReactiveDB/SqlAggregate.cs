@@ -833,7 +833,7 @@ internal sealed class SqlAggregate<T>
                 _ => operation,
             };
 
-            RequiresScan |= operation is ListOperation or TextOperation;
+            RequiresScan |= SqlBitAggregate.RequiresScan(operation);
 
             return new(operation, Argument(argument, columns), distinct, filter);
         }
@@ -1007,6 +1007,10 @@ internal sealed class SqlAggregate<T>
             else if (operation == ListOperation)
             {
                 ((List<object?>)(Selected ??= new List<object?>())).Add(value);
+            }
+            else if (SqlBitAggregate.Supports(operation))
+            {
+                Selected = SqlBitAggregate.Add(Selected, value!, operation);
             }
             else
             {
