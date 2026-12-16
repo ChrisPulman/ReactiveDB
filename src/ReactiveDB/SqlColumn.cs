@@ -12,7 +12,7 @@ internal sealed class SqlColumn
 {
     /// <summary>One identifier, a scalar or list type, and optional column constraints.</summary>
     private static readonly Regex Declaration = new(
-        @"\A(?<name>\w+)\s+(?<type>\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
+        @"\A(?<name>\w+)\s+(?<type>\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\s*\d*\s*\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -40,7 +40,7 @@ internal sealed class SqlColumn
 
         Name = match.Groups["name"].Value;
         TypeName = text[match.Groups["type"].Index..match.Groups["rest"].Index];
-        _convert = SqlListType.Bind(Converter(match.Groups), match.Groups["lists"].Length / "[]".Length, false);
+        _convert = SqlListType.Bind(Converter(match.Groups), match.Groups["lists"].ValueSpan, false);
         var rest = match.Groups["rest"].Value;
         var hasDefault = false;
         while (rest.Length != 0)

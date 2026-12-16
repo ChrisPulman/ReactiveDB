@@ -491,15 +491,19 @@ internal sealed class SqlExpression<T>(
         var numeric = Is("DECIMAL") || Is("NUMERIC");
         Advance();
         var scalar = numeric ? DecimalType() : SqlCast.Resolve(name);
-        var depth = 0;
-        while (_current == "[" && text.AsSpan(_offset).TrimStart().StartsWith(']'))
+        var start = _offset - _current.Length;
+        while (_current == "[")
         {
             Advance();
-            Advance();
-            depth++;
+            if (_current != "]")
+            {
+                Advance();
+            }
+
+            Require("]");
         }
 
-        var convert = SqlListType.Bind(scalar, depth, tolerant);
+        var convert = SqlListType.Bind(scalar, text.AsSpan(start, _offset - _current.Length - start), tolerant);
         return row =>
         {
             if (input(row) is not { } value)

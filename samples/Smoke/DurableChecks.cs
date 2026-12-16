@@ -61,6 +61,13 @@ internal static class DurableChecks
     /// <returns>Whether all list operations produced the expected values.</returns>
     private static async Task<bool> CheckListsAsync(DatabaseSnapshot snapshot)
     {
+        const string arrays = "SELECT CAST(['1','2'] AS INTEGER[2])[1] AS x, TRY_CAST([1] AS INTEGER[2]) AS invalid";
+        var point = await snapshot.QuerySql(arrays, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        if (point["x"] is not 1 || point["invalid"] is not null)
+        {
+            return false;
+        }
+
         const string sql = "SELECT list_sort([3,1,NULL])[1] AS low, list_unique([1,1,NULL]) AS n, list_distinct([1,1])[1] AS v, "
             + "list_reduce(list_filter(list_transform([0,1], lambda x: x + 1), lambda x: x > 1), lambda a, x: a - x, 3) AS folded";
         var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
