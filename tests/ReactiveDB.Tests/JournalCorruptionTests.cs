@@ -1,0 +1,182 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB.Tests;
+
+/// <summary>Checks recovery rejects damaged or inconsistent journals.</summary>
+public sealed class JournalCorruptionTests
+{
+    /// <summary>Test value for SecondKey.</summary>
+    private const int SecondKey = 2;
+
+    /// <summary>Test value for ThirdKey.</summary>
+    private const int ThirdKey = 3;
+
+    /// <summary>The table persisted by the tests.</summary>
+    private static readonly TableDefinition<int, int> Items = new TableDefinition<int, int>("items", static row => row).WithColumn("id", static row => row);
+
+    /// <summary>Rejects a journal segment whose payload no longer matches its checksum.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CorruptPayloadIsRejected() =>
+        WithPathAsync(static async path =>
+        {
+            var versions = await CreateJournalAsync(path);
+            var segment = SegmentPath(path, versions.Second);
+            var bytes = await File.ReadAllBytesAsync(segment);
+            bytes[^1] ^= 1;
+            await File.WriteAllBytesAsync(segment, bytes);
+            await AssertRejectedAsync(path);
+        });
+
+    /// <summary>Rejects a checksummed segment from a different history at the expected version.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ForeignCommitIsRejected() =>
+        WithPathAsync(static async path =>
+        {
+            var other = $"{path}.other";
+            var versions = await CreateJournalAsync(path);
+            _ = await CreateJournalAsync(other);
+            File.Copy(SegmentPath(other, versions.Third), SegmentPath(path, versions.Third), overwrite: true);
+            await AssertRejectedAsync(path);
+        });
+
+    /// <summary>Rejects a gap between the checkpoint and a later journal segment.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task MissingIntermediateSegmentIsRejected() =>
+        WithPathAsync(static async path =>
+        {
+            var versions = await CreateJournalAsync(path);
+            File.Delete(SegmentPath(path, versions.Second));
+            await AssertRejectedAsync(path);
+        });
+
+    /// <summary>Rejects journal segments when their checkpoint is missing.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task MissingCheckpointIsRejected() =>
+        WithPathAsync(static async path =>
+        {
+            _ = await CreateJournalAsync(path);
+            File.Delete(path);
+            await AssertRejectedAsync(path);
+        });
+
+    /// <summary>Rejects a valid segment whose filename disagrees with its encoded version.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SegmentWithMismatchedFilenameIsRejected() =>
+        WithPathAsync(static async path =>
+        {
+            var versions = await CreateJournalAsync(path);
+            File.Delete(SegmentPath(path, versions.Second));
+            File.Move(SegmentPath(path, versions.Third), SegmentPath(path, versions.Second));
+            await AssertRejectedAsync(path);
+        });
+
+    /// <summary>Ignores incomplete temporary files while replaying committed segments.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TemporaryFilesAreIgnored() =>
+        WithPathAsync(static async path =>
+        {
+            var versions = await CreateJournalAsync(path);
+            await File.WriteAllBytesAsync($"{SegmentPath(path, versions.Third + 1)}.tmp", [0, 1, SecondKey]);
+            await using var restored = await DatabaseFile.OpenAsync(path, CreateSchema(), CancellationToken.None);
+            await Assert.That(restored.Current.Version).IsEqualTo(versions.Third);
+            await Assert.That(restored.Current.Open(Items).Current.Rows.Count).IsEqualTo(ThirdKey);
+            await Assert.That(restored.Current.Open(Items).Current.Rows[ThirdKey]).IsEqualTo(ThirdKey);
+        });
+
+    /// <summary>Rejects malformed numeric identifiers without pruning files.</summary>
+    /// <param name="name">Unrecognized commit filename.</param>
+    /// <returns>The test task.</returns>
+    [Test]
+    [Arguments("short.wal")]
+    [Arguments("abcdefghijklmnopqrst.wal")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task InvalidSegmentName(string name) =>
+        WithPathAsync(async path =>
+        {
+            _ = await CreateJournalAsync(path);
+            var file = Path.Combine($"{path}.wal", name);
+            await File.WriteAllBytesAsync(file, [0]);
+            await AssertRejectedAsync(path);
+            await Assert.That(File.Exists(file)).IsTrue();
+        });
+
+    /// <summary>Creates a checkpoint and two committed journal segments.</summary>
+    /// <param name="path">The database path.</param>
+    /// <returns>The versions of the two journal segments.</returns>
+    private static async Task<(long Second, long Third)> CreateJournalAsync(string path)
+    {
+        await using var database = await DatabaseFile.OpenAsync(path, CreateSchema(), CancellationToken.None);
+        _ = await database.WriteAsync(
+            static async (transaction, token) =>
+            {
+                _ = await transaction.Create(Items).InsertAsync([1], token);
+            },
+            CancellationToken.None);
+        _ = await database.WriteAsync(
+            static async (transaction, token) =>
+            {
+                _ = await transaction.Open(Items).InsertAsync([SecondKey], token);
+            },
+            CancellationToken.None);
+        var second = database.Current.Version;
+        _ = await database.WriteAsync(
+            static async (transaction, token) =>
+            {
+                _ = await transaction.Open(Items).InsertAsync([ThirdKey], token);
+            },
+            CancellationToken.None);
+        return (second, database.Current.Version);
+    }
+
+    /// <summary>Checks opening the journal fails with invalid data.</summary>
+    /// <param name="path">The database path.</param>
+    /// <returns>The assertion task.</returns>
+    private static async Task AssertRejectedAsync(string path) =>
+        await Assert.That(async () =>
+        {
+            await using var rejected = await DatabaseFile.OpenAsync(path, CreateSchema(), CancellationToken.None);
+        }).Throws<InvalidDataException>();
+
+    /// <summary>Builds the segment path for a database version.</summary>
+    /// <param name="path">The database path.</param>
+    /// <param name="version">The committed version.</param>
+    /// <returns>The segment path.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string SegmentPath(string path, long version) => Path.Combine($"{path}.wal", $"{version:D20}.wal");
+
+    /// <summary>Creates the test schema.</summary>
+    /// <returns>The schema.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static DatabaseSchema CreateSchema() => new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
+
+    /// <summary>Runs a test with an isolated database path.</summary>
+    /// <param name="action">The test action.</param>
+    /// <returns>The test task.</returns>
+    private static async Task WithPathAsync(Func<string, Task> action)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        _ = Directory.CreateDirectory(directory);
+        try
+        {
+            await action(Path.Combine(directory, "database.dbrx"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+}

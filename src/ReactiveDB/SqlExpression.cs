@@ -1,0 +1,516 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Frozen;
+using System.Text;
+
+namespace ReactiveDB;
+
+/// <summary>Binds scalar expressions to reusable row accessors without runtime code generation.</summary>
+/// <typeparam name="T">Input row type.</typeparam>
+/// <param name="text">Expression without its alias.</param>
+/// <param name="columns">Input bindings.</param>
+/// <param name="predicate">Whether unknown identifiers are invalid predicate syntax.</param>
+/// <param name="aggregate">Binder for reductions in group expressions.</param>
+internal sealed class SqlExpression<T>(
+    string text,
+    Dictionary<string, Func<T, object?>> columns,
+    bool predicate = false,
+    Func<string, string?, Func<T, object?>>? aggregate = null)
+{
+    /// <summary>Maximum operand count per expression.</summary>
+    private const int MaximumOperands = 256;
+
+    /// <summary>Null-propagating single-argument functions.</summary>
+    private static readonly FrozenDictionary<string, Func<object, object>> Unary = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
+    {
+        ["ABS"] = Absolute,
+        ["UPPER"] = static value => SqlMath.Text(value)!.ToUpperInvariant(),
+        ["LOWER"] = static value => SqlMath.Text(value)!.ToLowerInvariant(),
+        ["TRIM"] = static value => SqlMath.Text(value)!.Trim(),
+        ["LENGTH"] = static value => Length(SqlMath.Text(value)!),
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>Current lexical element.</summary>
+    private string _current = string.Empty;
+
+    /// <summary>Position following the current element.</summary>
+    private int _offset;
+
+    /// <summary>Bound on nesting and generated delegate depth.</summary>
+    private int _remaining = MaximumOperands;
+
+    /// <summary>Gets the current token shared with the predicate parser.</summary>
+    internal string Current => _current;
+
+    /// <summary>Checks whether an opening parenthesis encloses a complete Boolean group.</summary>
+    /// <returns>True for a Boolean group, false for a scalar operand.</returns>
+    internal bool IsGroup()
+    {
+        var end = SqlNesting.Close(text, _offset);
+        return SqlGrammar.GroupEnd.IsMatch(text.AsSpan(end + 1));
+    }
+
+    /// <summary>Counts scalar factors and nested Boolean terms against one recursion limit.</summary>
+    /// <exception cref="FormatException">The expression exceeds its complexity limit.</exception>
+    internal void ConsumeTerm()
+    {
+        _remaining--;
+        if (_remaining < 0)
+        {
+            throw new FormatException("SQL expression is too complex.");
+        }
+    }
+
+    /// <summary>Reads one scalar operand up to a comparison or Boolean delimiter.</summary>
+    /// <param name="embedded">Whether the caller shares the enclosing expression budget.</param>
+    /// <returns>Bound selector.</returns>
+    internal Func<T, object?> Operand(bool embedded)
+    {
+        if (!embedded)
+        {
+            _remaining = MaximumOperands;
+        }
+
+        return Expression(1);
+    }
+
+    /// <summary>Parses the whole expression before reading any input.</summary>
+    /// <returns>Result selector.</returns>
+    internal Func<T, object?> Bind()
+    {
+        Advance();
+        var selector = Value();
+        Require(string.Empty);
+        return selector;
+    }
+
+    /// <summary>Reads the next token without splitting quoted text.</summary>
+    internal void Advance()
+    {
+        var rest = text.AsSpan(_offset).TrimStart();
+        var tokens = SqlGrammar.ScalarToken.EnumerateMatches(rest);
+        _current = tokens.MoveNext() ? rest[..tokens.Current.Length].ToString() : string.Empty;
+        _offset = text.Length - rest.Length + _current.Length;
+    }
+
+    /// <summary>Returns a magnitude in the argument's numeric type.</summary>
+    /// <param name="value">Input number.</param>
+    /// <returns>Absolute value.</returns>
+    private static object Absolute(object value) => value switch
+    {
+        int number => (object)Math.Abs(number),
+        long number => Math.Abs(number),
+        decimal number => Math.Abs(number),
+        _ => Math.Abs(Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture)),
+    };
+
+    /// <summary>Counts Unicode scalar values, including supplementary characters.</summary>
+    /// <param name="value">Text input.</param>
+    /// <returns>Number of code points.</returns>
+    private static long Length(string value)
+    {
+        long count = 0;
+        foreach (var rune in value.EnumerateRunes())
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>Resolves function arguments and arity during binding.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Reusable function selector.</returns>
+    /// <exception cref="FormatException">Invalid function or arity.</exception>
+    private static Func<T, object?> Function(string name, List<Func<T, object?>> args)
+    {
+        const int pair = 2;
+        if (args.Count == 1 && Unary.TryGetValue(name, out var unary))
+        {
+            return row => args[0](row) is { } value ? unary(value) : null;
+        }
+
+        return name switch
+        {
+            "CONCAT" => row => Concatenate(args, row),
+            "COALESCE" => row => Coalesce(args, row),
+            "NULLIF" when args.Count == pair => row =>
+            {
+                var first = args[0](row);
+                return SqlComparison.Compare(first, args[1](row)) == 0 ? null : first;
+            },
+            _ => throw new FormatException($"Unsupported function or argument count for '{name}'."),
+        };
+    }
+
+    /// <summary>Concatenates non-null operands.</summary>
+    /// <param name="args">Bound arguments.</param>
+    /// <param name="row">Current row.</param>
+    /// <returns>Combined text.</returns>
+    private static string Concatenate(List<Func<T, object?>> args, T row)
+    {
+        var builder = new StringBuilder();
+        foreach (var argument in args)
+        {
+            _ = builder.Append(SqlMath.Text(argument(row)));
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>Evaluates only as many operands as necessary.</summary>
+    /// <param name="args">Bound arguments.</param>
+    /// <param name="row">Current row.</param>
+    /// <returns>First non-null value.</returns>
+    private static object? Coalesce(List<Func<T, object?>> args, T row)
+    {
+        foreach (var argument in args)
+        {
+            if (argument(row) is { } value)
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Reads a scalar and continues into a Boolean expression only when required.</summary>
+    /// <returns>Bound value preserving SQL unknown as null.</returns>
+    private Func<T, object?> Value()
+    {
+        Func<T, object?>? first = null;
+        if (!Is("NOT"))
+        {
+            first = Expression(1);
+            if (!SqlGrammar.Operators.ContainsKey(_current) && !SqlGrammar.PredicateKeywords.Contains(_current))
+            {
+                return first;
+            }
+        }
+
+        var test = new SqlPredicate<T>(this, SqlComparison.Compare, true).Disjunction(first);
+        return row => SqlComparison.Box(test(row));
+    }
+
+    /// <summary>Applies operator precedence and left associativity.</summary>
+    /// <param name="minimum">Lowest accepted binding strength.</param>
+    /// <returns>Bound expression.</returns>
+    private Func<T, object?> Expression(int minimum)
+    {
+        var result = Factor();
+        while (true)
+        {
+            if (!SqlGrammar.Precedence.TryGetValue(_current, out var precedence) || precedence < minimum)
+            {
+                return result;
+            }
+
+            var left = result;
+            var operation = _current;
+            Advance();
+            var right = Expression(precedence + 1);
+            result = row => SqlMath.Binary(left(row), right(row), operation);
+        }
+    }
+
+    /// <summary>Applies postfix type conversions in written order.</summary>
+    /// <returns>Converted scalar.</returns>
+    private Func<T, object?> Factor()
+    {
+        var value = Primary();
+        while (_current == "::")
+        {
+            ConsumeTerm();
+            Advance();
+            value = Cast(value, false);
+        }
+
+        return value;
+    }
+
+    /// <summary>Resolves unary operators, grouping, functions and atomic operands.</summary>
+    /// <returns>Bound operand.</returns>
+    /// <exception cref="FormatException">Invalid operand or excessive nesting.</exception>
+    /// <exception cref="ArgumentException">Unknown column.</exception>
+    private Func<T, object?> Primary()
+    {
+        ConsumeTerm();
+        var symbol = _current;
+        Advance();
+        if (symbol is "+" or "-")
+        {
+            var value = Factor();
+            return symbol == "+" ? value : row => SqlMath.Binary(0, value(row), "-");
+        }
+
+        if (symbol == "(")
+        {
+            var inner = Value();
+            Require(")");
+            return inner;
+        }
+
+        if (symbol.Equals("CASE", StringComparison.OrdinalIgnoreCase))
+        {
+            return CaseExpression();
+        }
+
+        if (_current.StartsWith('\''))
+        {
+            var convert = SqlCast.Resolve(symbol);
+            var literal = SqlConstants.ConvertLiteral(_current);
+            Advance();
+            var value = convert(literal!) ?? throw new FormatException($"Invalid literal for {symbol}.");
+            return _ => value;
+        }
+
+        return _current == "(" ? Call(symbol) : Atom(symbol);
+    }
+
+    /// <summary>Resolves a column reference or literal.</summary>
+    /// <param name="symbol">Token spelling.</param>
+    /// <returns>Value selector.</returns>
+    /// <exception cref="ArgumentException">Unmapped column.</exception>
+    /// <exception cref="FormatException">Malformed operand.</exception>
+    private Func<T, object?> Atom(string symbol)
+    {
+        if (columns.TryGetValue(symbol, out var column))
+        {
+            return column;
+        }
+
+        if (!SqlGrammar.ScalarLiteral.IsMatch(symbol))
+        {
+            if (!predicate && symbol.Length != 0 && char.IsLetter(symbol[0]))
+            {
+                throw new ArgumentException($"Unknown mapped column '{symbol}'.", "sql");
+            }
+
+            throw new FormatException($"Expected a column or literal, found '{symbol}'.");
+        }
+
+        var literal = SqlConstants.ConvertLiteral(symbol);
+        return _ => literal;
+    }
+
+    /// <summary>Reads a comma-separated function call.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Function selector.</returns>
+    private Func<T, object?> Call(string name)
+    {
+        var tolerant = name.Equals("TRY_CAST", StringComparison.OrdinalIgnoreCase);
+        if (tolerant || name.Equals("CAST", StringComparison.OrdinalIgnoreCase))
+        {
+            Advance();
+            var input = Value();
+            Require("AS");
+            var converted = Cast(input, tolerant);
+            Require(")");
+            return converted;
+        }
+
+        if (name.Equals("IF", StringComparison.OrdinalIgnoreCase))
+        {
+            return Conditional();
+        }
+
+        if (aggregate is not null && SqlGrammar.Reductions.Contains(name))
+        {
+            var end = SqlNesting.Close(text, _offset);
+            var argument = text.AsSpan(_offset, end - _offset).Trim();
+            var expression = argument.IsEmpty && name.Equals("COUNT", StringComparison.OrdinalIgnoreCase)
+                ? "COUNT(*)"
+                : $"{name}({argument})";
+            _offset = end + 1;
+            Advance();
+            return aggregate(expression, ReadFilter());
+        }
+
+        var args = new List<Func<T, object?>>();
+        do
+        {
+            Advance();
+            args.Add(Value());
+        }
+        while (_current == ",");
+
+        Require(")");
+        return Function(name.ToUpperInvariant(), args);
+    }
+
+    /// <summary>Resolves the target once and converts non-null input at evaluation time.</summary>
+    /// <param name="input">Source expression.</param>
+    /// <param name="tolerant">Whether conversion failures return null.</param>
+    /// <returns>Bound conversion.</returns>
+    /// <exception cref="FormatException">The input does not fit the target.</exception>
+    private Func<T, object?> Cast(Func<T, object?> input, bool tolerant)
+    {
+        var name = _current;
+        var numeric = Is("DECIMAL") || Is("NUMERIC");
+        Advance();
+        var convert = numeric ? DecimalType() : SqlCast.Resolve(name);
+        return row =>
+        {
+            if (input(row) is not { } value)
+            {
+                return null;
+            }
+
+            var result = convert(value);
+            return result is null && !tolerant ? throw new FormatException($"Cannot convert value to {name}.") : result;
+        };
+    }
+
+    /// <summary>Reads optional decimal precision and scale.</summary>
+    /// <returns>Fixed point converter.</returns>
+    private Func<object, object?> DecimalType()
+    {
+        var width = SqlCast.DefaultWidth;
+        var scale = SqlCast.DefaultScale;
+        if (Is("("))
+        {
+            Advance();
+            if (!Is(")"))
+            {
+                width = Dimension();
+                scale = 0;
+                if (Is(","))
+                {
+                    Advance();
+                    if (!Is(")"))
+                    {
+                        scale = Dimension();
+                    }
+                }
+            }
+
+            Require(")");
+        }
+
+        return SqlCast.FixedPoint(width, scale);
+    }
+
+    /// <summary>Reads one nonnegative precision or scale.</summary>
+    /// <returns>Decimal type parameter.</returns>
+    /// <exception cref="FormatException">Missing or malformed type parameter.</exception>
+    private int Dimension()
+    {
+        if (!int.TryParse(_current, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var dimension))
+        {
+            throw new FormatException("Expected an unsigned decimal type parameter.");
+        }
+
+        Advance();
+        return dimension;
+    }
+
+    /// <summary>Consumes the optional predicate attached to a single aggregate call.</summary>
+    /// <returns>Predicate text without the optional WHERE prefix, or null.</returns>
+    private string? ReadFilter()
+    {
+        if (!_current.Equals("FILTER", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        Advance();
+        Require("(");
+        var start = _current.Equals("WHERE", StringComparison.OrdinalIgnoreCase) ? _offset : _offset - _current.Length;
+        var end = SqlNesting.Close(text, start);
+        var condition = text.AsSpan(start, end - start).Trim().ToString();
+        _offset = end + 1;
+        Advance();
+        return condition;
+    }
+
+    /// <summary>Binds a simple or searched CASE, evaluating at most one result per row.</summary>
+    /// <returns>Lazy branch selector.</returns>
+    private Func<T, object?> CaseExpression()
+    {
+        var searched = Is("WHEN");
+        var input = searched ? null : Value();
+        var choices = new List<(Func<T, object?, bool> Matches, Func<T, object?> Result)>();
+        do
+        {
+            Require("WHEN");
+            var matches = CaseCondition(searched);
+            Require("THEN");
+            choices.Add((matches, Value()));
+        }
+        while (Is("WHEN"));
+
+        Func<T, object?>? fallback = null;
+        if (Is("ELSE"))
+        {
+            Advance();
+            fallback = Value();
+        }
+
+        Require("END");
+        return row =>
+        {
+            var value = input?.Invoke(row);
+            foreach (var choice in choices)
+            {
+                if (choice.Matches(row, value))
+                {
+                    return choice.Result(row);
+                }
+            }
+
+            return fallback?.Invoke(row);
+        };
+    }
+
+    /// <summary>Tests a predicate or compares the simple CASE input with a non-null candidate.</summary>
+    /// <param name="searched">Whether WHEN introduces a predicate.</param>
+    /// <returns>Branch condition.</returns>
+    private Func<T, object?, bool> CaseCondition(bool searched)
+    {
+        if (searched)
+        {
+            var condition = new SqlPredicate<T>(this, SqlComparison.Compare, true).Disjunction();
+            return (row, _) => condition(row) == true;
+        }
+
+        var candidate = Value();
+        return (row, value) => value is not null && candidate(row) is { } other && SqlComparison.Compare(value, other) == 0;
+    }
+
+    /// <summary>Parses IF with a three-valued condition and two lazy alternatives.</summary>
+    /// <returns>Conditional value selector.</returns>
+    private Func<T, object?> Conditional()
+    {
+        Advance();
+        var condition = new SqlPredicate<T>(this, SqlComparison.Compare, true).Disjunction();
+        Require(",");
+        var positive = Value();
+        Require(",");
+        var negative = Value();
+        Require(")");
+        return row => condition(row) == true ? positive(row) : negative(row);
+    }
+
+    /// <summary>Checks a delimiter or case-insensitive keyword.</summary>
+    /// <param name="expected">Token spelling.</param>
+    /// <returns>Whether the current token matches.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private bool Is(string expected) => _current.Equals(expected, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Checks a mandatory delimiter.</summary>
+    /// <param name="expected">Delimiter or end marker.</param>
+    /// <exception cref="FormatException">Malformed expression.</exception>
+    private void Require(string expected)
+    {
+        if (!Is(expected))
+        {
+            throw new FormatException($"Unexpected token '{_current}'.");
+        }
+
+        Advance();
+    }
+}

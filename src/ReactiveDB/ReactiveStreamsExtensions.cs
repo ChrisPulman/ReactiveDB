@@ -1,0 +1,66 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using ReactiveUI.Primitives;
+using ReactiveUI.Primitives.Async;
+using ReactiveUI.Primitives.Signals;
+
+namespace ReactiveDB;
+
+/// <summary>Bridges asynchronous rows to the ReactiveUI.Primitives signal APIs.</summary>
+public static class ReactiveStreamsExtensions
+{
+    /// <summary>Reactive bridges for asynchronous rows.</summary>
+    /// <typeparam name="T">The row type.</typeparam>
+    /// <param name="source">The rows.</param>
+    extension<T>(IAsyncEnumerable<T> source)
+    {
+        /// <summary>Creates a cold signal without external cancellation.</summary>
+        /// <returns>A cold signal.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public IObservable<T> ToSignal() => source.ToSignal(CancellationToken.None);
+
+        /// <summary>Creates a cold signal; every subscription independently enumerates the rows.</summary>
+        /// <param name="cancellationToken">Cancellation for enumeration.</param>
+        /// <returns>A cold signal.</returns>
+        public IObservable<T> ToSignal(CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            return Signal.FromAsyncEnumerable(source, cancellationToken);
+        }
+
+        /// <summary>Inserts a finite stream as one atomic batch when subscribed.</summary>
+        /// <typeparam name="TKey">Destination primary key type.</typeparam>
+        /// <param name="destination">Table receiving the batch.</param>
+        /// <returns>A cold signal that completes after commit or reports the insertion error.</returns>
+        public IObservableAsync<RxVoid> InsertInto<TKey>(Table<TKey, T> destination)
+            where TKey : notnull
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(destination);
+            return SignalAsyncReactiveExtensions.FromAsync(async cancellationToken =>
+            {
+                _ = await destination.InsertFromAsync(source, cancellationToken).ConfigureAwait(false);
+            });
+        }
+
+        /// <summary>Creates a cold asynchronous completion signal that processes rows in order with backpressure.</summary>
+        /// <param name="onNext">The asynchronous row callback.</param>
+        /// <returns>A cold completion signal.</returns>
+        /// <remarks>Subscribe to the returned signal to start enumeration. Callback failures flow to its error channel.</remarks>
+        public IObservableAsync<RxVoid> ForEachSignal(Func<T, CancellationToken, ValueTask> onNext)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(onNext);
+            return SignalAsyncReactiveExtensions.FromAsync(async cancellationToken =>
+            {
+                await using var cursor = source.GetAsyncEnumerator(cancellationToken);
+                while (await cursor.MoveNextAsync().ConfigureAwait(false))
+                {
+                    await onNext(cursor.Current, cancellationToken).ConfigureAwait(false);
+                }
+            });
+        }
+    }
+}

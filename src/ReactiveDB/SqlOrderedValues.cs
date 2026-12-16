@@ -1,0 +1,140 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Stores one ordered aggregate within one group, caching each evaluated key once.</summary>
+/// <typeparam name="T">Input row type.</typeparam>
+/// <param name="terms">Bound sort terms.</param>
+internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms)
+{
+    /// <summary>Scalar sort expression with optional direction and null placement.</summary>
+    private static readonly Regex Specification = new(
+        @"\A(?<key>[\s\S]+?)(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<nulls>FIRST|LAST))?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Flat key storage shared by all rows in this aggregate.</summary>
+    private readonly List<object?> _keys = [];
+
+    /// <summary>Value and key offset, preserving insertion order for ties.</summary>
+    private readonly List<(int Slot, object? Value)> _rows = [];
+
+    /// <summary>Resolves key expressions before the first input is scanned.</summary>
+    /// <param name="order">Local order clause.</param>
+    /// <param name="columns">Input columns.</param>
+    /// <param name="argument">Aggregate input expression.</param>
+    /// <param name="distinct">Whether to restrict ordering to the aggregate input.</param>
+    /// <returns>Bound ordering.</returns>
+    /// <exception cref="FormatException">Empty or incompatible ordering term.</exception>
+    internal static Term[] Bind(string order, Dictionary<string, Func<T, object?>> columns, string argument, bool distinct)
+    {
+        var parts = SqlGrammar.Split(order);
+        var terms = new Term[parts.Length];
+        for (var index = 0; index < parts.Length; index++)
+        {
+            var match = Specification.Match(parts[index]);
+            var key = match.Groups["key"].Value;
+            var comparison = argument.Contains('\'') ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            var reuse = key.Equals(argument, comparison);
+            if (!match.Success || (distinct && !reuse))
+            {
+                throw new FormatException("Expected an aggregate order key compatible with the input.");
+            }
+
+            var descending = match.Groups["direction"].Value.Equals("DESC", StringComparison.OrdinalIgnoreCase);
+            var first = match.Groups["nulls"].Value.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
+            terms[index] = new(new(key, descending, first), reuse ? null : new SqlExpression<T>(key, columns, true).Bind());
+        }
+
+        return terms;
+    }
+
+    /// <summary>Buffers collection inputs or retains the best endpoint and one scratch key.</summary>
+    /// <param name="row">Source row.</param>
+    /// <param name="value">Accepted argument.</param>
+    /// <param name="collect">Whether all values are required.</param>
+    /// <param name="last">Whether to retain the last endpoint.</param>
+    internal void Add(T row, object? value, bool collect, bool last)
+    {
+        var slot = _keys.Count;
+        foreach (var term in terms)
+        {
+            _keys.Add(term.Read is null ? value : term.Read(row));
+        }
+
+        if (collect || slot == 0)
+        {
+            _rows.Add((slot, value));
+            return;
+        }
+
+        if ((Compare(slot, 0) > 0) == last)
+        {
+            var keys = CollectionsMarshal.AsSpan(_keys);
+            keys[slot..].CopyTo(keys);
+            _rows[0] = (0, value);
+        }
+
+        _keys.RemoveRange(slot, terms.Length);
+    }
+
+    /// <summary>Finishes a stable collection or returns the selected endpoint.</summary>
+    /// <param name="list">Whether the output is a list.</param>
+    /// <param name="separator">Delimiter for string aggregation or null for other operations.</param>
+    /// <returns>Completed value.</returns>
+    internal object? Finish(bool list, string? separator)
+    {
+        if (!list && separator is null)
+        {
+            return _rows[0].Value;
+        }
+
+        _rows.Sort((left, right) => Compare(left.Slot, right.Slot));
+        if (list)
+        {
+            return _rows.ConvertAll(static entry => entry.Value).AsReadOnly();
+        }
+
+        var result = new StringBuilder();
+        foreach (var entry in _rows)
+        {
+            if (entry.Slot != _rows[0].Slot)
+            {
+                _ = result.Append(separator);
+            }
+
+            _ = result.Append(SqlMath.Text(entry.Value));
+        }
+
+        return result.ToString();
+    }
+
+    /// <summary>Compares cached keys and breaks ties using input sequence.</summary>
+    /// <param name="left">First key block.</param>
+    /// <param name="right">Second key block.</param>
+    /// <returns>Relative order.</returns>
+    private int Compare(int left, int right)
+    {
+        for (var index = 0; index < terms.Length; index++)
+        {
+            var result = terms[index].Order.Compare(_keys[left + index], _keys[right + index]);
+            if (result != 0)
+            {
+                return result;
+            }
+        }
+
+        return left.CompareTo(right);
+    }
+
+    /// <summary>One resolved order expression.</summary>
+    /// <param name="Order">Comparison rules.</param>
+    /// <param name="Read">Key selector, or null to reuse the accepted input.</param>
+    internal readonly record struct Term(SqlOrder Order, Func<T, object?>? Read);
+}

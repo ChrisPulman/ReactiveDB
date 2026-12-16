@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="920" viewBox="0 0 820 460" role="img" aria-labelledby="title description">
+  <title id="title">ReactiveDB — data that flows with your application</title>
+  <desc id="description">Typed C# data enters ReactiveDB. Applications query consistent snapshots, subscribe to table changes, and persist database files with the .dbrx extension. Built with pure C# for .NET 10 and .NET 11, with Native AOT compatibility.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#10203D"/><stop offset="1" stop-color="#142C4D"/></linearGradient>
+    <linearGradient id="accent"><stop stop-color="#52E6C4"/><stop offset="1" stop-color="#387BFF"/></linearGradient>
+    <style>text{font-family:Segoe UI,Arial,sans-serif}.heading{fill:#fff;font-weight:650}.body{fill:#C5D5EA;font-size:13px}.label{fill:#52E6C4;font-size:11px;font-weight:700;letter-spacing:1.7px}.icon{fill:none;stroke:#52E6C4;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}</style>
+  </defs>
+  <rect width="820" height="460" rx="24" fill="url(#bg)"/>
+  <path d="M28 0H792" stroke="url(#accent)" stroke-width="4"/>
+  <text x="36" y="42" class="label">REACTIVEDB</text>
+  <text x="36" y="78" font-size="29" class="heading">Data that flows with your application.</text>
+  <text x="36" y="104" class="body" font-size="14">Typed tables, fluent async operations and reactive queries in C#.</text>
+  <g fill="#193453" stroke="#2E4A69"><rect x="36" y="146" width="188" height="220" rx="15"/><rect x="252" y="146" width="216" height="220" rx="15"/><rect x="496" y="146" width="288" height="102" rx="15"/><rect x="496" y="264" width="288" height="102" rx="15"/></g>
+  <g class="icon"><rect x="56" y="169" width="41" height="32" rx="4"/><path d="M56 180H97M70 169V201M83 180V201M56 191H97"/></g>
+  <text x="56" y="231" class="heading" font-size="19">Typed data</text>
+  <text x="56" y="259" class="body">Define tables and keys.</text>
+  <text x="56" y="280" class="body">Insert, update and delete</text>
+  <text x="56" y="301" class="body">with async operations.</text>
+  <text x="56" y="341" class="label">YOUR APPLICATION</text>
+  <g class="icon"><ellipse cx="284" cy="175" rx="15" ry="6"/><path d="M269 175V196C269 204 299 204 299 196V175M269 186C269 194 299 194 299 186"/></g>
+  <text x="272" y="231" class="heading" font-size="19">Snapshot queries</text>
+  <text x="272" y="259" class="body">Read a consistent view.</text>
+  <text x="272" y="280" class="body">Filter, join and aggregate</text>
+  <text x="272" y="301" class="body">with fluent APIs or SQL.</text>
+  <text x="272" y="341" class="label">REACTIVEDB</text>
+  <path d="M225 220H246M239 216L246 220L239 224M469 220H482V197H490M484 193L490 197L484 201M482 220V315H490M484 311L490 315L484 319" fill="none" stroke="#52E6C4" stroke-width="2"/>
+  <g class="icon"><path d="M514 195H523L528 183 535 208 541 195H551"/></g>
+  <text x="568" y="185" class="heading" font-size="17">Reactive subscriptions</text>
+  <text x="568" y="208" class="body">Observe table changes.</text>
+  <text x="568" y="228" class="body">Combine signals and streams.</text>
+  <g class="icon"><path d="M519 286H537L546 295V325H519ZM537 286V296H546M525 307H539M525 315H536"/></g>
+  <text x="568" y="303" class="heading" font-size="17">Persistent .dbrx files</text>
+  <text x="568" y="326" class="body">Save, reopen and recover data.</text>
+  <text x="568" y="346" class="body">Checkpoint the database journal.</text>
+  <path d="M36 394H784" stroke="#2E4A69"/>
+  <text x="36" y="427" class="body">Pure C#</text><circle cx="111" cy="422" r="2" fill="#52E6C4"/><text x="128" y="427" class="body">Native AOT compatible</text><circle cx="278" cy="422" r="2" fill="#52E6C4"/><text x="295" y="427" class="body">.NET 10 + .NET 11</text><text x="784" y="427" text-anchor="end" class="label">ASYNC BY DESIGN</text>
+</svg>

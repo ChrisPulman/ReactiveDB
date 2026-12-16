@@ -1,0 +1,124 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Aligns query projections before applying a set or multiset operation.</summary>
+internal static class SqlSet
+{
+    /// <summary>Combines two operands without enumerating either during binding.</summary>
+    /// <param name="left">Left input.</param>
+    /// <param name="right">Right input.</param>
+    /// <param name="operation">Validated operator.</param>
+    /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <returns>The combined projection.</returns>
+    /// <exception cref="FormatException">The positional inputs differ in width.</exception>
+    internal static SqlResult Combine(SqlResult left, SqlResult right, string operation, CancellationToken cancellationToken)
+    {
+        var byName = operation.EndsWith("NAME", StringComparison.OrdinalIgnoreCase);
+        var all = operation.Contains("ALL", StringComparison.OrdinalIgnoreCase);
+        var names = left.Names;
+        if (byName)
+        {
+            var known = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            var merged = new List<string>(names);
+            foreach (var name in right.Names)
+            {
+                if (known.Add(name))
+                {
+                    merged.Add(name);
+                }
+            }
+
+            names = merged.ToArray();
+        }
+        else if (names.Length != right.Names.Length)
+        {
+            throw new FormatException("Set operands must project the same number of columns.");
+        }
+
+        var first = Align(left, names, byName, cancellationToken);
+        var second = Align(right, names, byName, cancellationToken);
+        var comparer = new RowComparer(names);
+        if (operation.StartsWith("UNION", StringComparison.OrdinalIgnoreCase))
+        {
+            return new(names, all ? first.Concat(second) : first.Union(second, comparer));
+        }
+
+        if (operation.StartsWith("INTERSECT", StringComparison.OrdinalIgnoreCase))
+        {
+            return new(names, all ? first.IntersectAll(second, comparer, cancellationToken) : first.Intersect(second, comparer));
+        }
+
+        return new(names, all ? first.ExceptAll(second, comparer, cancellationToken) : first.Except(second, comparer));
+    }
+
+    /// <summary>Renames or pads one input stream.</summary>
+    /// <param name="rows">Incoming records.</param>
+    /// <param name="names">Output column names.</param>
+    /// <param name="lookup">Input name per output position.</param>
+    /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <returns>Aligned records.</returns>
+    internal static async IAsyncEnumerable<Row> Remap(
+        IAsyncEnumerable<Row> rows,
+        string[] names,
+        string[] lookup,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var row in rows.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            var output = new Dictionary<string, object?>(names.Length, StringComparer.OrdinalIgnoreCase);
+            for (var index = 0; index < names.Length; index++)
+            {
+                _ = row.TryGetValue(lookup[index], out var value);
+                output.Add(names[index], value);
+            }
+
+            yield return output;
+        }
+    }
+
+    /// <summary>Skips rewriting rows whose column layout already matches.</summary>
+    /// <param name="source">Input projection.</param>
+    /// <param name="names">Output layout.</param>
+    /// <param name="byName">Fill missing fields with null.</param>
+    /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <returns>Aligned rows.</returns>
+    private static IAsyncEnumerable<Row> Align(SqlResult source, string[] names, bool byName, CancellationToken cancellationToken) =>
+        source.Names.AsSpan().SequenceEqual(names) ? source.Rows : Remap(source.Rows, names, byName ? names : source.Names, cancellationToken);
+
+    /// <summary>Compares projected values, treating two nulls as equal for set operations.</summary>
+    /// <param name="names">Shared row layout.</param>
+    private sealed class RowComparer(string[] names) : IEqualityComparer<Row>
+    {
+        /// <inheritdoc/>
+        public bool Equals(Row? x, Row? y)
+        {
+            foreach (var name in names)
+            {
+                if (!object.Equals(x![name], y![name]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <inheritdoc/>
+        public int GetHashCode(Row obj)
+        {
+            HashCode hash = default;
+            foreach (var name in names)
+            {
+                hash.Add(obj[name]);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+}

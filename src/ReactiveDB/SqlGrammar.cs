@@ -1,0 +1,249 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Frozen;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Shared SELECT syntax for catalog and stream queries.</summary>
+internal static class SqlGrammar
+{
+    /// <summary>Binding strength of addition and subtraction.</summary>
+    internal const int Additive = 2;
+
+    /// <summary>Binding strength of products, quotients and remainders.</summary>
+    internal const int Multiplicative = 3;
+
+    /// <summary>Supported functions shared by the projection detector and aggregate binder.</summary>
+    internal const string ReductionNames = "count|sum|avg|min|max|first|arbitrary|last|any_value|list|array_agg|bool_and|bool_or|string_agg|group_concat|listagg";
+
+    /// <summary>Aggregate identifiers recognized in group filters.</summary>
+    internal static readonly FrozenSet<string> Reductions = ReductionNames.Split('|').ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Tokens that end a Boolean factor without a binary operator.</summary>
+    internal static readonly FrozenSet<string> PredicateEnds = new[] { string.Empty, ")", ",", "AND", "OR", "AS", "THEN", "WHEN", "ELSE", "END" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Operators that can follow a projected scalar.</summary>
+    internal static readonly FrozenSet<string> PredicateKeywords = new[] { "IS", "NOT", "AND", "OR", "LIKE", "ILIKE", "IN", "BETWEEN" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Maps comparison symbols to predicates on the sign of a comparison.</summary>
+    internal static readonly FrozenDictionary<string, Func<int, bool>> Operators = new Dictionary<string, Func<int, bool>>(StringComparer.Ordinal)
+    {
+        ["="] = static order => order == 0,
+        ["!="] = static order => order != 0,
+        ["<>"] = static order => order != 0,
+        [">"] = static order => order > 0,
+        ["<"] = static order => order < 0,
+        [">="] = static order => order >= 0,
+        ["<="] = static order => order <= 0,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>Scalar operators in increasing precedence order.</summary>
+    internal static readonly FrozenDictionary<string, int> Precedence = new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["||"] = 1,
+        ["+"] = Additive,
+        ["-"] = Additive,
+        ["*"] = Multiplicative,
+        ["/"] = Multiplicative,
+        ["//"] = Multiplicative,
+        ["%"] = Multiplicative,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>Recognizes an explicit output alias on a column reference.</summary>
+    internal static readonly Regex ColumnAlias = new(
+        @"\A(?<input>[\s\S]+?)\s+AS\s+(?<output>\w+)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Recognizes single-argument reductions in group expressions.</summary>
+    internal static readonly Regex AggregateCall = new(
+        @"\A(?<function>" + ReductionNames + @")\s*\(\s*(?<distinct>DISTINCT\s+)?(?<argument>\S[\s\S]*?)\s*\)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Matches a window projection including an optional alias.</summary>
+    internal static readonly Regex WindowCall = new(
+        @"\A(?<function>\w+)\s*\((?<args>(?:[^']|'(?:[^']|'')*')*?)\)(?:\s*FILTER\s*\(\s*(?:WHERE\s+)?(?<predicate>(?:[^']|'(?:[^']|'')*')*?)\))?\s*OVER(?:\s*\((?<spec>[\s\S]*)\)|\s+(?<named>\w+))(?:\s+AS\s+\w+)?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Matches an entire scalar constant.</summary>
+    internal static readonly Regex ScalarLiteral = new(
+        @"\A(?:'(?:[^']|'')*'|\d+(?:\.\d+)?|NULL|TRUE|FALSE)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
+    internal static readonly Regex ScalarToken = new(
+        @"\A(?:'(?:[^']|'')*'|\d+(?:\.\d+)?|\w+(?:\.\w+)?|::|//|\|\||<>|!=|>=|<=|\S)",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Recognizes boundaries following a parenthesized Boolean expression.</summary>
+    internal static readonly Regex GroupEnd = new(
+        @"\A\s*(?:\z|[),]|(?:AND|OR|IS|AS|THEN|WHEN|ELSE|END)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Bounded, linear-time grammar shared by all row types.</summary>
+    internal static readonly Regex Statement = new(
+        @"\A\s*SELECT\s+(?<unique>DISTINCT\s+)?(?<select>(?:[^';]|'(?:[^']|'')*')+?)"
+        + @"\s+FROM\s+(?<table>\w+)(?:\s*\((?<args>[-+,\s\d]*)\))?(?:\s+(?:AS\s+)?(?<alias>\w+)(?:\s*\(\s*(?<column>\w+)\s*\))?)??"
+        + @"(?:\s+(?<natural>NATURAL\s+)?(?:(?:(?<kind>INNER|SEMI|ANTI|CROSS)|(?<kind>LEFT|RIGHT|FULL)(?:\s+OUTER)?)\s+)?JOIN\s+(?<right>\w+)"
+        + @"(?:\s*\((?<rightArgs>[-+,\s\d]*)\))?(?:\s+(?:AS\s+)?(?<rightAlias>\w+)(?:\s*\(\s*(?<rightColumn>\w+)\s*\))?)??"
+        + @"(?:\s+USING\s*\(\s*(?<key>\w+(?:\s*,\s*\w+)*)\s*\)|\s+ON\s+(?<condition>(?:[^';]|'(?:[^']|'')*')+?))?)?"
+        + @"(?:\s+WHERE\s+(?<filter>(?:[^';]|'(?:[^']|'')*')+?))?"
+        + @"(?:\s+GROUP\s+BY\s+(?<group>[\w.]+(?:\s*,\s*[\w.]+)*))?"
+        + @"(?:\s+HAVING\s+(?<having>(?:[^';]|'(?:[^']|'')*')+?))?"
+        + @"(?:\s+WINDOW\s+(?<windows>(?:[^';]|'(?:[^']|'')*')+?\)))?"
+        + @"(?:\s+QUALIFY\s+(?<qualify>(?:[^';]|'(?:[^']|'')*')+?))?"
+        + @"(?:\s+ORDER\s+BY\s+(?<order>[\w\s,.]+?))?"
+        + @"(?:\s+LIMIT\s+(?<limit>\d+))?(?:\s+OFFSET\s+(?<offset>\d+))?\s*;?\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Ordering keyword outside string constants and nested calls.</summary>
+    private static readonly Regex OrderTokens = new(
+        @"'(?:[^']|'')*'|[()]|\bORDER\s+BY\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Prefix of a null-safe comparison immediately before FROM.</summary>
+    private static readonly Regex DistinctPrefix = new(
+        @"\bIS\s+(?:NOT\s+)?DISTINCT\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Finds aggregate openings and skips quoted literals.</summary>
+    private static readonly Regex ReductionStart = new(
+        @"'(?:[^']|'')*'|\b(?:" + ReductionNames + @")\s*\(",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Finds list punctuation and skips SQL strings.</summary>
+    private static readonly Regex Delimiters = new(
+        "'(?:[^']|'')*'|[(),]",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Identifies the comparison operator preceding a possible source clause.</summary>
+    /// <param name="prefix">SQL preceding the possible source clause.</param>
+    /// <returns>Whether the clause belongs to a comparison.</returns>
+    internal static bool IsDistinctPrefix(ReadOnlySpan<char> prefix)
+    {
+        prefix = prefix.TrimEnd();
+        return prefix.EndsWith("DISTINCT", StringComparison.OrdinalIgnoreCase) && DistinctPrefix.IsMatch(prefix);
+    }
+
+    /// <summary>Checks for a reduction anywhere in the expression outside string constants.</summary>
+    /// <param name="expression">SQL expression.</param>
+    /// <returns>Whether a group binding is needed.</returns>
+    internal static bool HasReduction(string expression)
+    {
+        foreach (var match in ReductionStart.EnumerateMatches(expression))
+        {
+            if (expression[match.Index] != '\'')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Validates an integer parameter before enumeration.</summary>
+    /// <param name="text">Literal.</param>
+    /// <param name="minimum">Smallest permitted value.</param>
+    /// <returns>Parsed number.</returns>
+    /// <exception cref="FormatException">Invalid parameter.</exception>
+    internal static int WindowNumber(string text, int minimum) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value >= minimum
+            ? value
+            : throw new FormatException("Invalid window function integer parameter.");
+
+    /// <summary>Separates a local order clause from the argument list.</summary>
+    /// <param name="arguments">Arguments with the ordering suffix removed on return.</param>
+    /// <returns>Sort expressions or null when no clause is present.</returns>
+    internal static string? SplitOrdering(ref string arguments)
+    {
+        var depth = 0;
+        foreach (var token in OrderTokens.EnumerateMatches(arguments))
+        {
+            switch (char.ToUpperInvariant(arguments[token.Index]))
+            {
+                case '(':
+                {
+                    depth++;
+                    break;
+                }
+
+                case ')':
+                {
+                    depth--;
+                    break;
+                }
+
+                case 'O' when depth == 0:
+                {
+                    var order = arguments[(token.Index + token.Length)..].Trim();
+                    arguments = arguments[..token.Index].TrimEnd();
+                    return order;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Separates projections without splitting nested function arguments.</summary>
+    /// <param name="text">Select list.</param>
+    /// <returns>Expressions in projection order.</returns>
+    internal static string[] Split(string text)
+    {
+        var fields = new List<string>();
+        var offset = 0;
+        var depth = 0;
+        foreach (var match in Delimiters.EnumerateMatches(text))
+        {
+            switch (text[match.Index])
+            {
+                case '(':
+                {
+                    depth++;
+                    break;
+                }
+
+                case ')':
+                {
+                    depth--;
+                    break;
+                }
+
+                case ',' when depth == 0:
+                {
+                    fields.Add(text[offset..match.Index].Trim());
+                    offset = match.Index + 1;
+                    break;
+                }
+            }
+        }
+
+        fields.Add(text[offset..].Trim());
+        return fields.ToArray();
+    }
+
+    /// <summary>Parses one statement for either a catalog or an explicit source.</summary>
+    /// <param name="sql">SQL input.</param>
+    /// <returns>Validated clauses.</returns>
+    /// <exception cref="FormatException">Unsupported SQL grammar.</exception>
+    internal static Match Parse(string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        var match = Statement.Match(sql);
+        return match.Success ? match : throw new FormatException("Unsupported SELECT syntax.");
+    }
+}

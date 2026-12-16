@@ -1,0 +1,70 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+
+namespace ReactiveDB;
+
+/// <summary>Converts ISO calendar and clock values without using the host time zone.</summary>
+internal static class SqlTemporal
+{
+    /// <summary>ISO calendar format.</summary>
+    private const string Calendar = "yyyy-MM-dd";
+
+    /// <summary>Clock format with optional microseconds.</summary>
+    private const string Clock = "HH:mm:ss.FFFFFF";
+
+    /// <summary>Unzoned date and time format.</summary>
+    private const string Combined = $"{Calendar} {Clock}";
+
+    /// <summary>Accepted clock inputs.</summary>
+    private static readonly string[] Times = [Clock, "HH:mm"];
+
+    /// <summary>Accepted timestamp inputs.</summary>
+    private static readonly string[] Timestamps = [Combined, $"{Calendar}'T'{Clock}", Calendar];
+
+    /// <summary>Extracts a calendar date.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Calendar date or null.</returns>
+    internal static object? Date(object value) => value switch
+    {
+        DateOnly => value,
+        DateTime instant => DateOnly.FromDateTime(instant),
+        string text when DateOnly.TryParseExact(text.AsSpan().Trim(), Calendar, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
+        _ => null,
+    };
+
+    /// <summary>Extracts a time of day.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Time of day or null.</returns>
+    internal static object? Time(object value) => value switch
+    {
+        TimeOnly => value,
+        DateTime instant => TimeOnly.FromDateTime(instant),
+        string text when TimeOnly.TryParseExact(text.Trim(), Times, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
+        _ => null,
+    };
+
+    /// <summary>Reads an unzoned timestamp or promotes a date to midnight.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Timestamp or null.</returns>
+    internal static object? Timestamp(object value) => value switch
+    {
+        DateTime => value,
+        DateOnly date => date.ToDateTime(TimeOnly.MinValue),
+        string text when DateTime.TryParseExact(text.Trim(), Timestamps, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
+        _ => null,
+    };
+
+    /// <summary>Formats dates, times and timestamps in invariant SQL notation.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Formatted text.</returns>
+    internal static string? Format(object value) => value switch
+    {
+        DateOnly date => date.ToString(Calendar, CultureInfo.InvariantCulture),
+        TimeOnly time => time.ToString(Clock, CultureInfo.InvariantCulture),
+        DateTime instant => instant.ToString(Combined, CultureInfo.InvariantCulture),
+        _ => SqlMath.Text(value),
+    };
+}

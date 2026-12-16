@@ -1,0 +1,90 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Hashes SQL join keys without allocating composite tuples or boxed numeric conversions.</summary>
+/// <param name="shared">Shared names for a multi-column join.</param>
+/// <param name="nullSafe">Whether two null values are equal.</param>
+internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityComparer<object>
+{
+    /// <summary>Represents an indexable SQL null for null-safe equality.</summary>
+    private static readonly object NullKey = new();
+
+    /// <summary>Reads a scalar key or reuses a source row as a composite key.</summary>
+    /// <param name="row">Source row.</param>
+    /// <param name="column">Scalar key name.</param>
+    /// <returns>Key or null for unmatchable rows.</returns>
+    internal object Read(Row row, string column)
+    {
+        if (shared.Length <= 1)
+        {
+            return row[column] ?? (nullSafe ? NullKey : null!);
+        }
+
+        foreach (var name in shared)
+        {
+            if (row[name] is null)
+            {
+                return null!;
+            }
+        }
+
+        return row;
+    }
+
+    /// <inheritdoc/>
+    bool IEqualityComparer<object>.Equals(object? x, object? y)
+    {
+        if (shared.Length <= 1)
+        {
+            return Equal(x!, y!);
+        }
+
+        var left = (Row)x!;
+        var right = (Row)y!;
+        foreach (var name in shared)
+        {
+            if (!Equal(left[name]!, right[name]!))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc/>
+    int IEqualityComparer<object>.GetHashCode(object obj)
+    {
+        if (shared.Length <= 1)
+        {
+            return Hash(obj);
+        }
+
+        var hash = default(HashCode);
+        var row = (Row)obj;
+        foreach (var name in shared)
+        {
+            hash.Add(Hash(row[name]!));
+        }
+
+        return hash.ToHashCode();
+    }
+
+    /// <summary>Compares numeric values across compatible CLR types.</summary>
+    /// <param name="left">First key.</param>
+    /// <param name="right">Second key.</param>
+    /// <returns>Whether both keys compare equal.</returns>
+    private static bool Equal(object left, object right) =>
+        SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right) ? SqlComparison.Compare(left, right) == 0 : left.Equals(right);
+
+    /// <summary>Hashes numbers using a shared decimal domain.</summary>
+    /// <param name="value">Non-null key.</param>
+    /// <returns>Hash code.</returns>
+    private static int Hash(object value) => SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value.GetHashCode();
+}

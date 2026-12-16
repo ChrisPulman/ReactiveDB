@@ -1,0 +1,90 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using System.Numerics;
+
+namespace ReactiveDB;
+
+/// <summary>Applies SQL scalar arithmetic with null propagation and numeric promotion.</summary>
+internal static class SqlMath
+{
+    /// <summary>Combines two scalar operands.</summary>
+    /// <param name="left">Left value.</param>
+    /// <param name="right">Right value.</param>
+    /// <param name="operation">Bound operator.</param>
+    /// <returns>The computed value.</returns>
+    internal static object? Binary(object? left, object? right, string operation)
+    {
+        if (left is null || right is null)
+        {
+            return null;
+        }
+
+        if (operation == "||")
+        {
+            return string.Concat(Text(left), Text(right));
+        }
+
+        var culture = CultureInfo.InvariantCulture;
+        if (operation == "/" || Floating(left) || Floating(right))
+        {
+            return Apply(Convert.ToDouble(left, culture), Convert.ToDouble(right, culture), operation);
+        }
+
+        if (Wide(left) || Wide(right))
+        {
+            return operation == "//"
+                ? (object)(Convert.ToDouble(left, culture) / Convert.ToDouble(right, culture))
+                : Apply(Convert.ToDecimal(left, culture), Convert.ToDecimal(right, culture), operation);
+        }
+
+        return Integral(left, right, operation);
+    }
+
+    /// <summary>Formats a scalar with invariant numeric conventions.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Text representation.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string? Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture);
+
+    /// <summary>Chooses the signed integer width.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <param name="operation">Bound operator.</param>
+    /// <returns>The computed integer.</returns>
+    private static object Integral(object left, object right, string operation)
+    {
+        var culture = CultureInfo.InvariantCulture;
+        return left is long or uint || right is long or uint
+            ? (object)Apply(Convert.ToInt64(left, culture), Convert.ToInt64(right, culture), operation)
+            : Apply(Convert.ToInt32(left, culture), Convert.ToInt32(right, culture), operation);
+    }
+
+    /// <summary>Identifies binary floating point values.</summary>
+    /// <param name="value">Operand.</param>
+    /// <returns>Whether double arithmetic is needed.</returns>
+    private static bool Floating(object value) => value is float or double;
+
+    /// <summary>Identifies operands requiring decimal precision.</summary>
+    /// <param name="value">Operand.</param>
+    /// <returns>Whether decimal arithmetic is needed.</returns>
+    private static bool Wide(object value) => value is decimal or ulong;
+
+    /// <summary>Evaluates a typed arithmetic operation.</summary>
+    /// <typeparam name="T">Promoted numeric type.</typeparam>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="operation">Bound operator.</param>
+    /// <returns>Arithmetic result.</returns>
+    private static T Apply<T>(T left, T right, string operation)
+        where T : INumber<T> => operation switch
+        {
+            "+" => checked(left + right),
+            "-" => checked(left - right),
+            "*" => checked(left * right),
+            "%" => left % right,
+            _ => left / right,
+        };
+}

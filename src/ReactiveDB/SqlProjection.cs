@@ -1,0 +1,168 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Separates source-qualified accessors from visible output names.</summary>
+internal static class SqlProjection
+{
+    /// <summary>Resolves the correlation name of a source.</summary>
+    /// <param name="statement">Selection.</param>
+    /// <param name="right">Use the joined source.</param>
+    /// <returns>Alias or original relation name.</returns>
+    internal static string Source(Match statement, bool right)
+    {
+        var alias = statement.Groups[right ? "rightAlias" : "alias"];
+        return alias.Success ? alias.Value : statement.Groups[right ? "right" : "table"].Value;
+    }
+
+    /// <summary>Registers qualified names and expands wildcard projections.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="statement">Selection.</param>
+    /// <param name="selected">Raw projection.</param>
+    /// <param name="columns">Input schema.</param>
+    /// <param name="mapping">Binding scope.</param>
+    /// <param name="visible">Optional joined wildcard.</param>
+    /// <returns>Expressions with output labels.</returns>
+    internal static string[] Bind<T>(Match statement, string selected, IReadOnlyDictionary<string, Func<T, object?>> columns, Dictionary<string, Func<T, object?>> mapping, string[]? visible)
+    {
+        if (visible is null && statement.ValueSpan.Contains('.'))
+        {
+            var source = Source(statement, false);
+            foreach (var column in columns)
+            {
+                mapping.Add($"{source}.{column.Key}", column.Value);
+            }
+        }
+
+        return selected == "*" && visible is null ? [.. columns.Keys] : Project(selected, columns.Keys, mapping, visible);
+    }
+
+    /// <summary>Translates qualified order terms to their labels after grouping or windowing.</summary>
+    /// <param name="order">Final ordering.</param>
+    /// <param name="expressions">Select list before output binding.</param>
+    /// <returns>Order terms referencing projected labels.</returns>
+    internal static string OutputOrder(string order, string[] expressions)
+    {
+        if (!order.Contains('.'))
+        {
+            return order;
+        }
+
+        var terms = order.Split(',', StringSplitOptions.TrimEntries);
+        foreach (var expression in expressions)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(expression);
+            var input = alias.Groups["input"].Value;
+            if (!input.Contains('.'))
+            {
+                continue;
+            }
+
+            for (var index = 0; index < terms.Length; index++)
+            {
+                var term = terms[index];
+                if (term.StartsWith(input, StringComparison.OrdinalIgnoreCase) && (term.Length == input.Length || char.IsWhiteSpace(term[input.Length])))
+                {
+                    terms[index] = string.Concat(alias.Groups["output"].ValueSpan, term.AsSpan(input.Length));
+                }
+            }
+        }
+
+        return string.Join(',', terms);
+    }
+
+    /// <summary>Resolves the selected names without exposing hidden accessors.</summary>
+    /// <typeparam name="T">Input type.</typeparam>
+    /// <param name="selected">Raw projection.</param>
+    /// <param name="columns">Unqualified names.</param>
+    /// <param name="mapping">Source bindings.</param>
+    /// <param name="visible">Joined wildcard projection.</param>
+    /// <returns>Expressions in projection order.</returns>
+    private static string[] Project<T>(string selected, IEnumerable<string> columns, Dictionary<string, Func<T, object?>> mapping, string[]? visible)
+    {
+        var expressions = SqlGrammar.Split(selected);
+        if (!selected.Contains('.') && Array.IndexOf(expressions, "*") < 0)
+        {
+            return expressions;
+        }
+
+        var expanded = new List<string>(expressions.Length);
+        foreach (var expression in expressions)
+        {
+            if (expression == "*")
+            {
+                expanded.AddRange(visible ?? columns);
+            }
+            else if (expression.EndsWith(".*", StringComparison.Ordinal))
+            {
+                Expand(expression, mapping.Keys, expanded);
+            }
+            else
+            {
+                expanded.Add(expression);
+            }
+        }
+
+        return Label(expanded, mapping);
+    }
+
+    /// <summary>Expands a qualified wildcard in source order.</summary>
+    /// <param name="expression">Qualified star.</param>
+    /// <param name="names">Binding names.</param>
+    /// <param name="expanded">Output projection.</param>
+    /// <exception cref="ArgumentException">Unknown qualifier.</exception>
+    private static void Expand(string expression, IEnumerable<string> names, List<string> expanded)
+    {
+        var count = expanded.Count;
+        var prefix = expression[..^1];
+        foreach (var name in names)
+        {
+            if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                expanded.Add(name);
+            }
+        }
+
+        if (expanded.Count == count)
+        {
+            throw new ArgumentException("Unknown wildcard qualifier.", nameof(expression));
+        }
+    }
+
+    /// <summary>Labels direct qualified references and numbers colliding output names.</summary>
+    /// <typeparam name="T">Input type.</typeparam>
+    /// <param name="expressions">Expanded projection.</param>
+    /// <param name="mapping">Available bindings.</param>
+    /// <returns>Projection with implicit column labels.</returns>
+    private static string[] Label<T>(List<string> expressions, Dictionary<string, Func<T, object?>> mapping)
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < expressions.Count; index++)
+        {
+            var expression = expressions[index];
+            var dot = expression.IndexOf('.');
+            if (dot < 0 || !mapping.ContainsKey(expression))
+            {
+                _ = used.Add(expression);
+                continue;
+            }
+
+            var name = expression[(dot + 1)..];
+            var label = name;
+            var suffix = 1;
+            while (!used.Add(label))
+            {
+                label = $"{name}_{suffix}";
+                suffix++;
+            }
+
+            expressions[index] = $"{expression} AS {label}";
+        }
+
+        return [.. expressions];
+    }
+}

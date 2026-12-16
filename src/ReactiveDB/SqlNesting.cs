@@ -1,0 +1,128 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Frozen;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Locates nested SQL input sources without interpreting parentheses or keywords in literals.</summary>
+internal static class SqlNesting
+{
+    /// <summary>Detects a local name scope or a subquery source.</summary>
+    internal static readonly Regex Nested = new(
+        @"\A\s*WITH\b|\b(?:FROM|JOIN)\s*\(",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>CTE name, optional column names, materialization mode and opening parenthesis.</summary>
+    internal static readonly Regex Header = new(
+        @"\A\s*(?<name>\w+)(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\))?\s+AS\s*(?:(?<mode>(?:NOT\s+)?MATERIALIZED)\s*)?\(",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Clause starters that cannot serve as implicit table aliases.</summary>
+    private static readonly FrozenSet<string> Clauses = new[]
+    {
+        "WHERE", "ORDER", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ON", "CROSS", "NATURAL", "OUTER", "LIMIT", "OFFSET", "JOIN", "USING",
+        "INNER", "LEFT", "RIGHT", "FULL", "SEMI", "ANTI", "UNION", "INTERSECT", "EXCEPT", "AS",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Skips literals while locating a derived table source.</summary>
+    private static readonly Regex Source = new(
+        @"'(?:[^']|'')*'|\b(?:FROM|JOIN)\s*\(",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Parentheses outside quoted text.</summary>
+    private static readonly Regex Delimiters = new(
+        "'(?:[^']|'')*'|[()]",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Optional table alias.</summary>
+    private static readonly Regex Alias = new(
+        @"\A\s+(?:(?<explicit>AS)\s+)?(?<name>\w+)(?:\s*\((?<aliases>\s*\w+(?:\s*,\s*\w+)*\s*)\))?",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Rejects incomplete clauses parsed as correlation names.</summary>
+    /// <param name="statement">Parsed statement.</param>
+    /// <exception cref="FormatException">Reserved clause in the alias position.</exception>
+    internal static void ValidateAliases(Match statement)
+    {
+        if (Clauses.Contains(statement.Groups["alias"].Value) || Clauses.Contains(statement.Groups["rightAlias"].Value))
+        {
+            throw new FormatException("Expected an alias distinct from SQL clause keywords.");
+        }
+    }
+
+    /// <summary>Gets the first derived input opening parenthesis.</summary>
+    /// <param name="text">Query text.</param>
+    /// <returns>Position or minus one for named sources.</returns>
+    internal static int FindSource(string text)
+    {
+        foreach (var match in Source.EnumerateMatches(text))
+        {
+            if (text[match.Index] != '\'' && !SqlGrammar.IsDistinctPrefix(text.AsSpan(0, match.Index)))
+            {
+                return match.Index + match.Length - 1;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>Finds the closing parenthesis of a nested query.</summary>
+    /// <param name="text">Input SQL.</param>
+    /// <param name="start">First character after the opening parenthesis.</param>
+    /// <returns>Index of the closing parenthesis.</returns>
+    /// <exception cref="FormatException">Missing closing parenthesis.</exception>
+    internal static int Close(string text, int start)
+    {
+        var level = 1;
+        foreach (var match in Delimiters.EnumerateMatches(text.AsSpan(start)))
+        {
+            var index = start + match.Index;
+            switch (text[index])
+            {
+                case '(':
+                {
+                    level++;
+                    break;
+                }
+
+                case ')':
+                {
+                    level--;
+                    if (level == 0)
+                    {
+                        return index;
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        throw new FormatException("Missing closing parenthesis in nested query.");
+    }
+
+    /// <summary>Skips a derived table alias while retaining following clauses.</summary>
+    /// <param name="suffix">Remaining SQL after the closing parenthesis.</param>
+    /// <param name="columns">Declared output column names.</param>
+    /// <returns>Unconsumed text.</returns>
+    internal static string SkipAlias(string suffix, out string columns)
+    {
+        var alias = Alias.Match(suffix);
+        columns = alias.Groups["aliases"].Value;
+        if (!alias.Success)
+        {
+            return suffix;
+        }
+
+        var name = alias.Groups["name"].Value;
+        return !alias.Groups["explicit"].Success && Clauses.Contains(name) ? suffix : $" AS {name}{suffix[alias.Length..]}";
+    }
+}

@@ -1,0 +1,190 @@
+# ReactiveDB query guide
+
+- Catalog and transaction queries resolve unquoted names from `FROM`. Use a source alias to qualify columns. Each query block supports one join. Nest a query to join its results to another input. A stream's `QuerySql` overload uses the supplied stream and dictionary of column selectors.
+- Query literal rows without creating a table. `SELECT 42 AS answer, 'it''s ready' AS message` returns a single row. `VALUES (1, 'a'), (2, NULL)` assigns names `col0` and `col1`. Rename them with `SELECT id, label FROM (VALUES (1, 'a'), (2, NULL)) AS items(id, label)`. Supported literals are signed integers, decimal fractions, strings, booleans and null. Each literal keeps its own CLR type.
+- Generate signed 64-bit integers with `range(stop)`, `range(start, stop)` or `range(start, stop, step)`. The default start is zero and the default step is one. `range` excludes the stop value. `generate_series` includes it when reached. Both accept negative steps and reject zero. For example, `SELECT i FROM generate_series(5, 1, -2) AS t(i)` returns 5, 3 and 1.
+- Global aggregates over an unfiltered integer series use the endpoints and step when the input is the series column or `COUNT(*)`. Arithmetic over completed reductions retains this optimization. Ordered `FIRST`, `LAST` and `ANY_VALUE` also use the bounds when the series column is the sole sort key. Computed arguments and order keys, `FILTER`, list, text and Boolean aggregates, grouping, `WHERE` and `HAVING` use the ordinary scan path. The count must fit in a signed 64-bit integer and sums must fit in a decimal.
+
+## Type conversions
+
+Use `CAST(value AS type)` or `value::type` for strict conversion. Invalid values and out-of-range integers raise `FormatException` during evaluation. `TRY_CAST(value AS type)` returns null for conversion failures. All forms preserve null. An unknown type or invalid precision fails during query binding, even in `TRY_CAST`.
+
+```sql
+SELECT SUM(TRY_CAST(amount AS DECIMAL(9, 2))) AS total
+FROM (VALUES ('12.345'), ('invalid'), ('4.50')) t(amount)
+```
+
+The query returns 16.85. The sum ignores the null produced by the invalid amount.
+
+| Targets | Representation and limits |
+| --- | --- |
+| `TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT` | Signed 8, 16, 32 and 64-bit integers. Prefix each name with `U` for its unsigned counterpart. |
+| `FLOAT`, `REAL`, `DOUBLE` | Single or double precision floating point. When converting to an integer, midpoint ties round to even. |
+| `DECIMAL(p,s)`, `NUMERIC(p,s)` | CLR decimal, precision 1 through 28 and scale 0 through precision. Defaults to `DECIMAL(18,3)`. Specifying only precision sets scale to zero. Decimal midpoint ties round away from zero. |
+| `BOOLEAN`, `BOOL` | True or false. Numeric zero converts to false. Text accepts true, false, t, f, 1 and 0. |
+| `VARCHAR`, `TEXT`, `STRING` | Invariant text, including lowercase Boolean values. |
+| `DATE`, `TIME`, `TIMESTAMP` | `DateOnly`, `TimeOnly` and unzoned `DateTime`. Use ISO calendar dates and 24-hour times with up to six fractional digits. |
+| `UUID` | `Guid` values. |
+
+Typed literals such as `DATE '2024-02-29'` and `TIMESTAMP '2024-02-29 12:30:00'` can appear in scalar expressions. For example, `SELECT TIMESTAMP '2024-02-29 12:30:00'::DATE AS day` extracts the calendar date.
+
+## Conditional expressions
+
+Use a simple `CASE` to compare one value against several alternatives. A searched `CASE` tests each `WHEN` predicate in order. The first true match selects the result. A missing `ELSE` returns null when nothing matches. Use `WHEN x IS NULL` to detect a null input because `CASE x WHEN NULL` never matches.
+
+```sql
+SELECT i,
+       CASE i WHEN 0 THEN 'zero' WHEN 1 THEN 'one' ELSE 'many' END AS label,
+       CASE WHEN i = 0 THEN NULL ELSE 12 // i END AS quotient,
+       IF(i % 2 = 0, 'even', 'odd') AS parity,
+       i BETWEEN 1 AND 2 AS in_range
+FROM range(4) t(i)
+ORDER BY i
+```
+
+`IF(condition, yes, no)` selects the second argument when the condition is true and the third when it is false or unknown. Scalar branches evaluate lazily, so the expression above avoids division by zero. Aggregate calls still accumulate before the group is projected. Use `FILTER` to control which rows reach an aggregate. Each result keeps the selected branch's CLR type.
+
+Boolean expressions in projections and function arguments preserve null as unknown. For example, `SELECT COALESCE(NULL = 1, FALSE) AS known` returns false.
+
+## Expressions and aggregation
+
+- Scalar projections, aggregate arguments and operands in `WHERE` and `HAVING` support parentheses, unary signs, `+`, `-`, `*`, `/`, `//`, `%` and `||`. Division with `/` returns a double. With integer operands `//` truncates toward zero. Expressions can use `ABS`, `LOWER`, `UPPER`, `TRIM`, `LENGTH`, `CONCAT`, `NULLIF` and `COALESCE`. Length counts Unicode code points. Concatenation with `||` propagates nulls while `CONCAT` skips them.
+- For example, `SELECT i % 2 AS parity, SUM(i * i) AS squares FROM range(5) t(i) GROUP BY ALL ORDER BY parity` returns 20 for even values and 10 for odd values. Use a projected alias in `ORDER BY`. Use `HAVING ABS(SUM(i * i)) > 10` to filter groups by a computed aggregate. The `SELECT` list can combine completed aggregates with scalar functions, arithmetic and grouping keys. For example, `SELECT SUM(i) / COUNT(*) AS mean FROM range(5) t(i)` returns 2. Identical reduction calls share one accumulator across projections and `HAVING`. Each scalar expression has a 256-term parsing limit shared with embedded predicates. Numeric promotion follows the supported CLR types, and `NULLIF` uses the same comparison as `WHERE` for non-null values.
+- SQL supports column lists, wildcards, compound WHERE predicates, grouped and global aggregation, HAVING, multiple sort keys, LIMIT and independent OFFSET. Use `COUNT(*)`, `COUNT(column)`, `SUM`, `AVG`, `MIN`, `MAX`, optional DISTINCT arguments and AS aliases for aggregates. Numeric sums and averages use decimal arithmetic. Plain `SELECT DISTINCT`, multiple grouping columns and `GROUP BY ALL` use structural grouping. Grouping buffers one state per group, with additional sets for distinct reductions.
+- Use `COUNT()` or `COUNT(*)` to count rows. A FILTER clause applies to one aggregate. For example, `SELECT COUNT() FILTER (WHERE i % 2 = 0) AS evens, SUM(i) FILTER (i % 2 = 1) AS odd_total FROM range(5) t(i)` returns 3 and 4. A false or unknown predicate skips the input for that aggregate. The group remains visible even when none of its rows qualify.
+- `FIRST` (also `ARBITRARY`), `LAST` and `LIST` (also `ARRAY_AGG`) retain nulls in input order. `ANY_VALUE` selects the first non-null value. Lists buffer accepted inputs and expose an `IReadOnlyList<object?>`. Use an `ORDER BY` inside a call to control its input order.
+- `BOOL_AND` and `BOOL_OR` accept Boolean columns and predicates. Both ignore unknown results. These aggregate functions return null when there are no accepted values, except for counts, which return zero.
+- Comparisons use binary UTF-8 ordering for strings and decimal conversion for numeric values. NULL comparisons do not match. Use `IS NULL` or `IS NOT NULL`. Null sort keys are last. Sorting buffers qualifying rows.
+
+## Ordered aggregates and text summaries
+
+Place `ORDER BY` after the final argument inside an aggregate. Each call can use its own keys, direction, null placement and filter. The outer `ORDER BY` controls the order of the result groups.
+
+```sql
+SELECT region,
+       FIRST(name ORDER BY amount DESC, name) AS leader,
+       STRING_AGG(name, ', ' ORDER BY name) FILTER (amount > 0) AS sellers
+FROM (VALUES ('East', 'Sam', 12), ('East', 'Jo', 8), ('West', 'Lee', 7))
+     AS sales(region, name, amount)
+GROUP BY region
+ORDER BY region
+```
+
+The East row lists Sam as the leader and `Jo, Sam` as the sellers. `STRING_AGG`, `GROUP_CONCAT` and `LISTAGG` skip null inputs and use a comma by default. Supply a literal separator to override it. A null separator or no accepted values produces null.
+
+When keys tie, the original input order decides the result. Include a unique final sort key for deterministic output over unordered inputs. With `DISTINCT`, repeat the input expression as the sort key. Ordered `FIRST`, `LAST` and `ANY_VALUE` retain a single candidate per group. Ordered lists and text summaries buffer accepted values and their keys. Distinct reductions also retain a set of seen values. Order-insensitive reductions validate the sort clause and skip sorting.
+
+## Window functions
+
+Use a window to compare rows while keeping each input row. This example returns the two highest scores in each team and shows the preceding score, including the first row's null predecessor.
+
+```sql
+SELECT team, score,
+       ROW_NUMBER() OVER (PARTITION BY team ORDER BY score DESC) AS place,
+       LAG(score) OVER (PARTITION BY team ORDER BY score DESC) AS previous
+FROM (VALUES ('a', 7), ('b', 4), ('a', 9), ('a', 2)) t(team, score)
+QUALIFY place <= 2
+ORDER BY team, place
+```
+
+- `WHERE` filters inputs before window evaluation. `QUALIFY` filters projected values after evaluation and before final ordering and pagination. Use projected names in both `QUALIFY` and the final `ORDER BY`.
+- `ROW_NUMBER` numbers individual rows. `RANK` leaves gaps after ties and `DENSE_RANK` counts distinct peer groups. `PERCENT_RANK` and `CUME_DIST` return fractions. `NTILE(n)` splits each partition into buckets, giving larger buckets the earliest numbers.
+- `LAG(value, offset, fallback)` and `LEAD(value, offset, fallback)` look backward and forward. The offset defaults to one. The fallback defaults to null and applies only outside the partition. Use nonnegative integer literals for offsets and positive integer literals for bucket counts and ordinals.
+- `FIRST_VALUE`, `LAST_VALUE` and `NTH_VALUE(value, n)` default to the frame from the partition start through all peers of the current row. Without ordering the frame covers the whole partition. Positions start at one.
+- Window queries buffer filtered input in memory. Identical window specifications reuse sorted indices. Ties preserve input order within the window. Add a unique final window key for deterministic row numbers across different input orders.
+- Use standalone window calls in the select list. To rank grouped results, put the grouping in a derived table. Interval offsets are currently unsupported.
+
+### Named windows and null handling
+
+Define a window after `WHERE` and before `QUALIFY`. The following example finds the previous known reading and calculates the average of the adjacent rows, excluding the current reading.
+
+```sql
+SELECT id, reading,
+       LAG(reading IGNORE NULLS) OVER readings AS previous_known,
+       AVG(reading) OVER (
+           readings ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW
+       ) AS adjacent_average
+FROM (VALUES (1, 10), (2, NULL), (3, 14), (4, 20)) t(id, reading)
+WINDOW readings AS (ORDER BY id)
+ORDER BY id
+```
+
+At row 2 the adjacent average is 12. At row 3 the previous known value is 10. Without `IGNORE NULLS`, the previous value at row 3 is null.
+
+- Use `OVER name` to reuse a complete window. Definitions are case-insensitive and local to the query. An unframed definition can supply a base for a later definition or an inline `OVER (name ...)`. Add an order if the base has none, or add a frame. A derived window cannot replace the partition or override an existing ordering.
+- Use `IGNORE NULLS` or `RESPECT NULLS` inside `LAG`, `LEAD`, `FIRST_VALUE`, `LAST_VALUE` and `NTH_VALUE`, after the last argument. The default is `RESPECT NULLS`. An offset of zero reads the current cell. Non-null offsets count only eligible values within the partition, and a fallback applies when too few eligible values remain.
+- Add an exclusion to an explicit frame to change the inputs to aggregates and frame value functions. It does not change ranking or offset positions.
+
+| Exclusion | Rows removed from the frame |
+| --- | --- |
+| `EXCLUDE CURRENT ROW` | Only the current row |
+| `EXCLUDE GROUP` | The current row and its ordering peers |
+| `EXCLUDE TIES` | All ordering peers except the current row |
+| `EXCLUDE NO OTHERS` | None, the default |
+
+### Moving aggregates and frames
+
+Use an aggregate with `OVER` to return one result per input row. The example below calculates a running total, an average over the latest three rows and the number of positive values in that same frame.
+
+```sql
+SELECT i,
+       SUM(i) OVER (ORDER BY i) AS running,
+       AVG(i) OVER (ORDER BY i ROWS 2 PRECEDING) AS moving_mean,
+       COUNT(*) FILTER (WHERE i > 0) OVER (
+           ORDER BY i ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+       ) AS positives
+FROM range(5) t(i)
+ORDER BY i
+```
+
+At `i = 3` the running total is 6, the moving mean is 2 and the positive count is 3. An empty frame returns zero for counts and null for other aggregates. The aggregate accepts the same arguments, `DISTINCT`, local ordering and `FILTER` as a grouped reduction. A filter changes which values enter the aggregate while preserving the frame boundaries.
+
+| Frame | Meaning of `1 PRECEDING` |
+| --- | --- |
+| `ROWS` | One physical row earlier in window order |
+| `GROUPS` | The preceding group of rows tied on every ordering key |
+| `RANGE` | One numeric unit earlier in window order, including ties |
+
+Use nonnegative integer offsets with `PRECEDING` or `FOLLOWING`. A single starting bound implies an end of `CURRENT ROW`. To include the entire partition even when sorting, use `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`. For `RANGE` with a nonzero distance, supply one numeric ordering key. Null keys form a peer group. For `GROUPS` and `RANGE`, `CURRENT ROW` includes all peers.
+
+Moving `COUNT`, `SUM` and `AVG` without `DISTINCT` update their state as rows enter and leave. Other aggregates can rescan a frame when its start moves. Use a narrow frame when collecting lists or text for many rows.
+
+## Joins and set operations
+
+Use `ON` to relate columns with different names or apply conditions to candidate pairs.
+
+```sql
+SELECT o.id, o.amount, d.rate
+FROM (VALUES (1, 100), (2, 15)) AS o(id, amount)
+LEFT JOIN (VALUES (1, 10), (2, 2)) AS d(order_id, rate)
+    ON o.id = d.order_id AND d.rate >= 5
+ORDER BY o.id
+```
+
+This query returns `(1, 100, 10)` and `(2, 15, NULL)`. Moving the rate condition to `WHERE` removes the second row because filtering happens after the join.
+
+- Use `INNER JOIN` or `JOIN` for matching pairs. `LEFT`, `RIGHT` and `FULL` retain unmatched rows on the specified sides. `SEMI` returns each matching left row once, and `ANTI` returns each nonmatching left row. `CROSS JOIN` returns every pair without a condition.
+- For shared keys use `USING (store_id)` or `USING (region, store_id)`. Each key appears once in `SELECT *`. `NATURAL JOIN` uses every common name and requires at least one. An explicit key list keeps schema changes from silently changing the match criteria.
+- Use `a.*` to expand one input or `a.id AS left_id, b.id AS right_id` to name both copies. Aliases hide original table names. Qualify ambiguous inputs. When a join wildcard includes the same label twice, the second label gets a numeric suffix such as `id_1`.
+- Direct column equality, `IS NOT DISTINCT FROM`, `NATURAL JOIN` and `USING` build a hash index on the right input. Ordinary keys containing null never match. Use `ON a.id IS NOT DISTINCT FROM b.id` to match two nulls. Numeric keys use decimal comparison across supported numeric types.
+- Other `ON` expressions buffer the right input and may compare every pair. This includes compound conditions and inequalities. Use explicit aliases when joining a source to itself.
+
+### Fluent joins and set operations
+
+- Fluent `InnerHashJoin` and `OuterHashJoin` buffer right rows. The outer projection tuple specifies the matched projection and optional left-only and right-only projections. Supply both for full outer joins. `SemiJoin` and `AntiJoin` index right keys and preserve left multiplicity. Null keys never match.
+- `IntersectAll` and `ExceptAll` preserve multiplicities using row equality. Supply a structural comparer for reference types without value equality.
+- Use a nonrecursive `WITH` clause to define local tables in dependency order. For example, `WITH totals(region, revenue) AS (SELECT region, SUM(amount) FROM sales GROUP BY region) SELECT region FROM totals WHERE revenue > 100`. The optional column list must name every output. Names are case-insensitive and local names take precedence over catalog entries.
+- By default, each common table expression buffers its rows on first use within an enumeration. `AS MATERIALIZED` makes that behavior explicit. `AS NOT MATERIALIZED` streams the definition for each reference. Repeated references to a streamed definition need a reusable input. Concurrent enumerations have separate caches and share the captured catalog view.
+- A parenthesized query can supply either side of a `JOIN` or the source of a `SELECT`. For example, `SELECT recent.id FROM (SELECT id FROM sales ORDER BY id DESC LIMIT 10) AS recent ORDER BY recent.id` returns the ten highest identifiers in ascending order. Source nesting is limited to 64 scopes.
+- Compound queries support `UNION`, `INTERSECT` and `EXCEPT`, each with optional `ALL`. Without `ALL`, duplicates are removed and nulls compare equal. Ordinary set operators align columns by position using the first projection’s names. Wildcards on catalog tables follow `WithColumn` declaration order. Use `AS` to rename a column. `UNION [ALL] BY NAME` matches names case-insensitively, appends new columns in encounter order and fills absent fields with nulls.
+- `INTERSECT` binds more tightly than `UNION` and `EXCEPT`. Parenthesize an operand to give it its own ordering or page. A trailing `ORDER BY`, `LIMIT` or `OFFSET` applies to the combined result. For example, `SELECT id, amount AS total FROM sales UNION ALL BY NAME SELECT id FROM pending ORDER BY id LIMIT 20` gives pending rows a null total.
+- Set comparisons use CLR value equality. Supply matching types because automatic SQL type coercion is still missing. A mapped stream is enumerated separately for each operand and must be reusable. Catalog queries bind all operands against one captured view. Set-expression nesting is limited to 128 levels.
+
+## Ordering and filtering
+
+- `ORDER BY` accepts column names, aggregate output aliases and one-based projection positions, each with optional `ASC` or `DESC` and `NULLS FIRST` or `NULLS LAST`. Nulls default to last in either direction. Use `ORDER BY ALL DESC` to sort every projected column in sequence. Text compares in binary UTF-8 order for valid Unicode.
+- Row ordering preserves input order for ties. For a bounded page with `LIMIT + OFFSET` below 2,147,483,647 the sorter scans all matches and retains at most that many rows plus one candidate's sort keys. Without a limit it buffers all matches. Grouped queries materialize and sort the result groups before paging.
+- Combine comparisons with `NOT`, `AND`, `OR` and parentheses. Boolean columns and literals can serve as filters directly. Predicates include `IS [NOT] NULL`, `IS [NOT] TRUE`, `IS [NOT] FALSE`, `IS [NOT] UNKNOWN`, `IS [NOT] DISTINCT FROM`, inclusive `[NOT] BETWEEN` and `[NOT] IN` lists. Both filters keep only true results. For example, `id NOT IN (1, NULL)` never evaluates to true. Each predicate is limited to 256 factors, including parentheses and prefix negations.
+- `[NOT] LIKE` matches a whole string. `%` matches any sequence and `_` matches one Unicode code point. `[NOT] ILIKE` uses invariant case folding. Use `name LIKE 'sale!_%' ESCAPE '!'` for a literal underscore after `sale`. An empty escape disables escaping. A null input, pattern or escape yields unknown.
+- `HAVING` runs after grouping and before ordering and paging. It can reference grouping columns, selected aggregate aliases and additional aggregate calls. For example, `SELECT region, SUM(amount) AS revenue FROM sales WHERE amount > 0 GROUP BY region HAVING COUNT(*) >= 2 AND revenue > 100 ORDER BY revenue DESC` returns two columns. The count is used only for filtering.
+- Use `ScanBy`, `RowNumberBy`, `Lag` and `Lead` on explicitly ordered streams. Lag retains at most the offset for each partition. Lead buffers the finite input. Use a nullable selector or an explicit fallback for missing offsets.

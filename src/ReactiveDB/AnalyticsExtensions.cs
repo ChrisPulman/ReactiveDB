@@ -1,0 +1,201 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+
+namespace ReactiveDB;
+
+/// <summary>Analytical operators over asynchronous rows.</summary>
+public static class AnalyticsExtensions
+{
+    /// <summary>Analyzes source rows.</summary>
+    /// <typeparam name="T">The row type.</typeparam>
+    /// <param name="source">The source rows.</param>
+    extension<T>(IAsyncEnumerable<T> source)
+    {
+        /// <summary>Aggregates groups in first-key encounter order. Buffers one accumulator per key.</summary>
+        /// <typeparam name="TKey">The TKey type.</typeparam>
+        /// <typeparam name="TAccumulate">The TAccumulate type.</typeparam>
+        /// <param name="keySelector">The keySelector.</param>
+        /// <param name="seedFactory">The seedFactory.</param>
+        /// <param name="accumulator">The accumulator.</param>
+        /// <returns>The resulting rows.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateBy<TKey, TAccumulate>(
+            Func<T, TKey> keySelector,
+            Func<TKey, TAccumulate> seedFactory,
+            Func<TAccumulate, T, TAccumulate> accumulator)
+            where TKey : notnull => source.AggregateBy(keySelector, seedFactory, accumulator, null);
+
+        /// <summary>Produces analytical results.</summary>
+        /// <typeparam name="TKey">The TKey type.</typeparam>
+        /// <typeparam name="TAccumulate">The TAccumulate type.</typeparam>
+        /// <param name="keySelector">The keySelector.</param>
+        /// <param name="seedFactory">The seedFactory.</param>
+        /// <param name="accumulator">The accumulator.</param>
+        /// <param name="comparer">The comparer.</param>
+        /// <returns>The resulting rows.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateBy<TKey, TAccumulate>(
+            Func<T, TKey> keySelector,
+            Func<TKey, TAccumulate> seedFactory,
+            Func<TAccumulate, T, TAccumulate> accumulator,
+            IEqualityComparer<TKey>? comparer)
+            where TKey : notnull => source.AggregateBy(keySelector, seedFactory, accumulator, comparer, CancellationToken.None);
+
+        /// <summary>Produces analytical results.</summary>
+        /// <typeparam name="TKey">The TKey type.</typeparam>
+        /// <typeparam name="TAccumulate">The TAccumulate type.</typeparam>
+        /// <param name="keySelector">The keySelector.</param>
+        /// <param name="seedFactory">The seedFactory.</param>
+        /// <param name="accumulator">The accumulator.</param>
+        /// <param name="comparer">The comparer.</param>
+        /// <param name="cancellationToken">Cancels the operation.</param>
+        /// <returns>The resulting rows.</returns>
+        public IAsyncEnumerable<KeyValuePair<TKey, TAccumulate>> AggregateBy<TKey, TAccumulate>(
+            Func<T, TKey> keySelector,
+            Func<TKey, TAccumulate> seedFactory,
+            Func<TAccumulate, T, TAccumulate> accumulator,
+            IEqualityComparer<TKey>? comparer,
+            CancellationToken cancellationToken)
+            where TKey : notnull
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(keySelector);
+            ArgumentNullException.ThrowIfNull(seedFactory);
+            ArgumentNullException.ThrowIfNull(accumulator);
+            return Core(cancellationToken);
+
+            async IAsyncEnumerable<KeyValuePair<TKey, TAccumulate>> Core([EnumeratorCancellation] CancellationToken cancellationToken = default)
+            {
+                var values = new Dictionary<TKey, TAccumulate>(comparer);
+                var keys = new List<TKey>();
+                await foreach (var row in source.WithCancellation(cancellationToken).ConfigureAwait(false))
+                {
+                    var key = keySelector(row);
+                    if (!values.TryGetValue(key, out var value))
+                    {
+                        value = seedFactory(key);
+                        keys.Add(key);
+                    }
+
+                    values[key] = accumulator(value, row);
+                }
+
+                foreach (var key in keys)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    yield return new KeyValuePair<TKey, TAccumulate>(key, values[key]);
+                }
+            }
+        }
+
+        /// <summary>Produces a cumulative value per partition in source order, including the current row.</summary>
+        /// <typeparam name="TKey">The TKey type.</typeparam>
+        /// <typeparam name="TAccumulate">The TAccumulate type.</typeparam>
+        /// <typeparam name="TResult">The TResult type.</typeparam>
+        /// <param name="partitionSelector">The partitionSelector.</param>
+        /// <param name="seedFactory">The seedFactory.</param>
+        /// <param name="accumulator">The accumulator.</param>
+        /// <param name="resultSelector">The resultSelector.</param>
+        /// <returns>The resulting rows.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<TResult> ScanBy<TKey, TAccumulate, TResult>(
+            Func<T, TKey> partitionSelector,
+            Func<TKey, TAccumulate> seedFactory,
+            Func<TAccumulate, T, TAccumulate> accumulator,
+            Func<T, TAccumulate, TResult> resultSelector)
+            where TKey : notnull => source.ScanBy(partitionSelector, seedFactory, accumulator, resultSelector, null);
+
+        /// <summary>Produces analytical results.</summary>
+        /// <typeparam name="TKey">The TKey type.</typeparam>
+        /// <typeparam name="TAccumulate">The TAccumulate type.</typeparam>
+        /// <typeparam name="TResult">The TResult type.</typeparam>
+        /// <param name="partitionSelector">The partitionSelector.</param>
+        /// <param name="seedFactory">The seedFactory.</param>
+        /// <param name="accumulator">The accumulator.</param>
+        /// <param name="resultSelector">The resultSelector.</param>
+        /// <param name="comparer">The comparer.</param>
+        /// <returns>The resulting rows.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<TResult> ScanBy<TKey, TAccumulate, TResult>(
+            Func<T, TKey> partitionSelector,
+            Func<TKey, TAccumulate> seedFactory,
+            Func<TAccumulate, T, TAccumulate> accumulator,
+            Func<T, TAccumulate, TResult> resultSelector,
+            IEqualityComparer<TKey>? comparer)
+            where TKey : notnull => source.ScanBy(partitionSelector, seedFactory, accumulator, resultSelector, comparer, CancellationToken.None);
+
+        /// <summary>Produces analytical results.</summary>
+        /// <typeparam name="TKey">The TKey type.</typeparam>
+        /// <typeparam name="TAccumulate">The TAccumulate type.</typeparam>
+        /// <typeparam name="TResult">The TResult type.</typeparam>
+        /// <param name="partitionSelector">The partitionSelector.</param>
+        /// <param name="seedFactory">The seedFactory.</param>
+        /// <param name="accumulator">The accumulator.</param>
+        /// <param name="resultSelector">The resultSelector.</param>
+        /// <param name="comparer">The comparer.</param>
+        /// <param name="cancellationToken">Cancels the operation.</param>
+        /// <returns>The resulting rows.</returns>
+        public IAsyncEnumerable<TResult> ScanBy<TKey, TAccumulate, TResult>(
+            Func<T, TKey> partitionSelector,
+            Func<TKey, TAccumulate> seedFactory,
+            Func<TAccumulate, T, TAccumulate> accumulator,
+            Func<T, TAccumulate, TResult> resultSelector,
+            IEqualityComparer<TKey>? comparer,
+            CancellationToken cancellationToken)
+            where TKey : notnull
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(partitionSelector);
+            ArgumentNullException.ThrowIfNull(seedFactory);
+            ArgumentNullException.ThrowIfNull(accumulator);
+            ArgumentNullException.ThrowIfNull(resultSelector);
+            return Core(cancellationToken);
+
+            async IAsyncEnumerable<TResult> Core([EnumeratorCancellation] CancellationToken cancellationToken = default)
+            {
+                var values = new Dictionary<TKey, TAccumulate>(comparer);
+                await foreach (var row in source.WithCancellation(cancellationToken).ConfigureAwait(false))
+                {
+                    var key = partitionSelector(row);
+                    var value = values.TryGetValue(key, out var previous) ? previous : seedFactory(key);
+                    value = accumulator(value, row);
+                    values[key] = value;
+                    yield return resultSelector(row, value);
+                }
+            }
+        }
+
+        /// <summary>Assigns one-based row numbers within each partition, in source order.</summary>
+        /// <typeparam name="TKey">The TKey type.</typeparam>
+        /// <typeparam name="TResult">The TResult type.</typeparam>
+        /// <param name="partitionSelector">The partitionSelector.</param>
+        /// <param name="resultSelector">The resultSelector.</param>
+        /// <returns>The resulting rows.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<TResult> RowNumberBy<TKey, TResult>(
+            Func<T, TKey> partitionSelector,
+            Func<T, long, TResult> resultSelector)
+            where TKey : notnull => source.RowNumberBy(partitionSelector, resultSelector, null);
+
+        /// <summary>Produces analytical results.</summary>
+        /// <typeparam name="TKey">The TKey type.</typeparam>
+        /// <typeparam name="TResult">The TResult type.</typeparam>
+        /// <param name="partitionSelector">The partitionSelector.</param>
+        /// <param name="resultSelector">The resultSelector.</param>
+        /// <param name="comparer">The comparer.</param>
+        /// <returns>The resulting rows.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<TResult> RowNumberBy<TKey, TResult>(
+            Func<T, TKey> partitionSelector,
+            Func<T, long, TResult> resultSelector,
+            IEqualityComparer<TKey>? comparer)
+            where TKey : notnull
+        {
+            ArgumentNullException.ThrowIfNull(resultSelector);
+            return source.ScanBy(partitionSelector, static _ => 0L, static (number, _) => checked(number + 1), resultSelector, comparer);
+        }
+    }
+}

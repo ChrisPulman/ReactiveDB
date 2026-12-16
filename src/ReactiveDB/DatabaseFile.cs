@@ -1,0 +1,247 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers;
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
+
+namespace ReactiveDB;
+
+/// <summary>Owns a file-backed catalog with checksummed checkpoints and incremental transaction segments.</summary>
+[System.Diagnostics.DebuggerDisplay("Version = {Current.Version}, Path = {_path}")]
+public sealed class DatabaseFile : IAsyncDisposable
+{
+    /// <summary>Size of the managed output buffer.</summary>
+    private const int BufferSize = 4096;
+
+    /// <summary>Serializes file replacement and handle release only.</summary>
+    private readonly Lock _gate = new();
+
+    /// <summary>Destination on the same volume as its staged checkpoints.</summary>
+    private readonly string _path;
+
+    /// <summary>Exclusive ownership of the adjacent lock file.</summary>
+    private readonly SafeFileHandle _lease;
+
+    /// <summary>Source-generated serialization bindings.</summary>
+    private readonly DatabaseSchema _schema;
+
+    /// <summary>Last fully committed state.</summary>
+    private DatabaseSnapshot _current;
+
+    /// <summary>Last compaction published by this handle, preventing older in-flight replacements.</summary>
+    private long _compactedVersion;
+
+    /// <summary>Whether this file has been released.</summary>
+    private bool _closed;
+
+    /// <summary>Initializes a new instance of the <see cref="DatabaseFile"/> class.</summary>
+    /// <param name="path">Absolute file name.</param>
+    /// <param name="lease">Exclusive lock handle.</param>
+    /// <param name="schema">Serialization mappings.</param>
+    /// <param name="snapshot">Recovered data.</param>
+    private DatabaseFile(string path, SafeFileHandle lease, DatabaseSchema schema, DatabaseSnapshot snapshot)
+    {
+        _path = path;
+        _lease = lease;
+        _schema = schema;
+        _current = snapshot;
+    }
+
+    /// <summary>Gets the default extension for database checkpoint files.</summary>
+    public static string FileExtension => ".dbrx";
+
+    /// <summary>Gets a consistent catalog at the last successful commit.</summary>
+    public DatabaseSnapshot Current => Volatile.Read(ref _current);
+
+    /// <summary>Opens an existing file or starts an empty catalog that will be created on first commit.</summary>
+    /// <param name="path">Checkpoint path. New extensionless paths receive the default extension.</param>
+    /// <param name="schema">All table registrations needed to recover or write this database.</param>
+    /// <param name="cancellationToken">Cancels opening and recovery.</param>
+    /// <returns>A database owning an exclusive sidecar lock until disposal.</returns>
+    public static async ValueTask<DatabaseFile> OpenAsync(string path, DatabaseSchema schema, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(schema);
+        cancellationToken.ThrowIfCancellationRequested();
+        var fullPath = Path.GetFullPath(path);
+        if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
+        {
+            fullPath += FileExtension;
+        }
+
+        var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            var snapshot = File.Exists(fullPath)
+                ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
+                : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
+            var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
+            return new(fullPath, lease, schema, recovered);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Runs the transaction once and publishes only after the commit file is durable.</summary>
+    /// <param name="write">All operations in the transaction.</param>
+    /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
+    /// <returns>The committed database version.</returns>
+    /// <exception cref="InvalidOperationException">The transaction was based on a stale snapshot.</exception>
+    public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
+        cancellationToken.ThrowIfCancellationRequested();
+        var before = Current;
+        var transaction = new DatabaseTransaction(before, true);
+        await write(transaction, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var after = transaction.Freeze();
+        var initial = before.Version == 0;
+        var destination = initial ? _path : JournalFiles.Destination(_path, after.Version);
+        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await StageAsync(temporary, after, initial ? null : transaction, cancellationToken).ConfigureAwait(false);
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(before, _current))
+                {
+                    throw new InvalidOperationException("Transaction conflict. The database has advanced since this transaction started.");
+                }
+
+                File.Move(temporary, destination);
+                Volatile.Write(ref _current, after);
+                before.Changed.SetResult();
+            }
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+
+        return after.Version;
+    }
+
+    /// <summary>Consolidates the latest committed version and removes superseded journal segments.</summary>
+    /// <param name="cancellationToken">Cancels before replacing the checkpoint.</param>
+    /// <returns>Completion of checkpoint publication and cleanup.</returns>
+    /// <remarks>Concurrent commits remain in the journal for replay over the new checkpoint.</remarks>
+    public async ValueTask CheckpointAsync(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
+        cancellationToken.ThrowIfCancellationRequested();
+        var snapshot = Current;
+        if (snapshot.Version == 0)
+        {
+            return;
+        }
+
+        var temporary = $"{_path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await StageAsync(temporary, snapshot, null, cancellationToken).ConfigureAwait(false);
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_compactedVersion > snapshot.Version)
+                {
+                    return;
+                }
+
+                File.Move(temporary, _path, overwrite: true);
+                _compactedVersion = snapshot.Version;
+                JournalFiles.Prune(_path, snapshot.Version);
+            }
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    /// <summary>Yields consistent snapshots until cancellation or disposal. Slow readers may skip versions.</summary>
+    /// <param name="cancellationToken">Cancels pending waits.</param>
+    /// <returns>Successive database snapshots.</returns>
+    public async IAsyncEnumerable<DatabaseSnapshot> WatchAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var snapshot = Current;
+            if (Volatile.Read(ref _closed))
+            {
+                yield break;
+            }
+
+            yield return snapshot;
+            await snapshot.Changed.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Releases file ownership and completes pending observers.</summary>
+    /// <returns>Completion of handle release.</returns>
+    public ValueTask DisposeAsync()
+    {
+        lock (_gate)
+        {
+            Volatile.Write(ref _closed, true);
+            _lease.Dispose();
+            _ = _current.Changed.TrySetResult();
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>Verifies the entire payload before invoking user-supplied codecs.</summary>
+    /// <param name="path">Checkpoint source.</param>
+    /// <param name="schema">Recovery registrations.</param>
+    /// <param name="cancellationToken">Cancels reading and index creation.</param>
+    /// <returns>Fully recovered snapshot.</returns>
+    /// <exception cref="InvalidDataException">Checksum mismatch or incomplete header.</exception>
+    private static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, CancellationToken cancellationToken)
+    {
+        using var document = await JournalFiles.ReadAsync(path, cancellationToken).ConfigureAwait(false);
+        return schema.Read(document.RootElement, cancellationToken);
+    }
+
+    /// <summary>Writes a checksum and complete payload to a unique sibling file.</summary>
+    /// <param name="temporary">Unpublished file name.</param>
+    /// <param name="snapshot">Proposed state.</param>
+    /// <param name="transaction">Change tracker, or null for full checkpoints.</param>
+    /// <param name="cancellationToken">Cancels staging.</param>
+    /// <returns>Completion of the write-through output.</returns>
+    private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CancellationToken cancellationToken)
+    {
+        var payload = new ArrayBufferWriter<byte>();
+        await using (var writer = new Utf8JsonWriter(payload))
+        {
+            if (transaction is null)
+            {
+                _schema.Write(writer, snapshot, cancellationToken);
+            }
+            else
+            {
+                _schema.WriteChanges(writer, transaction, snapshot, cancellationToken);
+            }
+        }
+
+        var digest = SHA256.HashData(payload.WrittenSpan);
+        const FileOptions options = FileOptions.Asynchronous | FileOptions.WriteThrough;
+        await using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, options);
+        await stream.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+}

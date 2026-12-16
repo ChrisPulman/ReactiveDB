@@ -1,0 +1,286 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Window projections sharing the same partition and order expressions.</summary>
+/// <typeparam name="T">Source row.</typeparam>
+internal sealed class SqlWindow<T>
+{
+    /// <summary>Optional partition expressions before the ordering clause.</summary>
+    private static readonly Regex Partition = new(
+        @"\APARTITION\s+BY\s+([\s\S]+)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Trailing null handling modifier within a value call.</summary>
+    private static readonly Regex Treatment = new(
+        @"\s+(?<mode>IGNORE|RESPECT)\s+NULLS\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Parsed frame offsets.</summary>
+    private readonly SqlWindowBounds _bounds;
+
+    /// <summary>Initial aggregate states copied for each execution.</summary>
+    private readonly List<SqlAggregate<T>.Window> _aggregates = [];
+
+    /// <summary>Bound scalar window functions.</summary>
+    private readonly List<SqlWindowCall<T>> _calls = [];
+
+    /// <summary>Partition key accessors.</summary>
+    private readonly Func<T, object?>[] _partition;
+
+    /// <summary>Peer ordering.</summary>
+    private readonly SqlOrderedValues<T>.Term[] _order;
+
+    /// <summary>Functions requiring non-null ordinals.</summary>
+    private List<SqlWindowSkip<T>>? _skip;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlWindow{T}"/> class.</summary>
+    /// <param name="specification">Contents of OVER.</param>
+    /// <param name="columns">Source accessors.</param>
+    /// <exception cref="FormatException">Malformed partition.</exception>
+    internal SqlWindow(string specification, Dictionary<string, Func<T, object?>> columns)
+    {
+        _bounds = SqlWindowBounds.Parse(ref specification);
+        var order = SqlGrammar.SplitOrdering(ref specification);
+        _order = order is null ? [] : SqlOrderedValues<T>.Bind(order, columns, string.Empty, false);
+        if (_bounds.NeedsKey && _order.Length != 1)
+        {
+            throw new FormatException("RANGE offsets require one ORDER BY key.");
+        }
+
+        if (specification.Length == 0)
+        {
+            _partition = [];
+            return;
+        }
+
+        var match = Partition.Match(specification);
+        if (!match.Success)
+        {
+            throw new FormatException("Expected PARTITION BY or ORDER BY in OVER.");
+        }
+
+        _partition = Array.ConvertAll(SqlGrammar.Split(match.Groups[1].Value), key => new SqlExpression<T>(key, columns).Bind());
+    }
+
+    /// <summary>Registers a scalar function or reduction for this window.</summary>
+    /// <param name="name">Output label.</param>
+    /// <param name="function">Function name.</param>
+    /// <param name="arguments">Arguments.</param>
+    /// <param name="filter">Aggregate filter.</param>
+    /// <param name="columns">Column accessors.</param>
+    /// <exception cref="FormatException">Filter on a scalar function.</exception>
+    internal void Bind(string name, string function, string arguments, string? filter, Dictionary<string, Func<T, object?>> columns)
+    {
+        if (SqlGrammar.Reductions.Contains(function))
+        {
+            _aggregates.Add(new(name, function, arguments, filter, columns));
+        }
+        else if (filter is not null)
+        {
+            throw new FormatException("FILTER requires a window aggregate.");
+        }
+        else
+        {
+            BindScalar(name, function, arguments, columns);
+        }
+    }
+
+    /// <summary>Sorts cached keys and writes results at the original row positions.</summary>
+    /// <param name="rows">Filtered input.</param>
+    /// <param name="results">Output rows.</param>
+    /// <param name="token">Query cancellation.</param>
+    internal void Apply(List<T> rows, List<Dictionary<string, object?>> results, CancellationToken token)
+    {
+        var width = _partition.Length + _order.Length;
+        var keys = new object?[checked(rows.Count * width)];
+        var indices = new int[rows.Count];
+        var slot = 0;
+        for (var index = 0; index < rows.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            indices[index] = index;
+            foreach (var read in _partition)
+            {
+                keys[slot] = read(rows[index]);
+                slot++;
+            }
+
+            foreach (var term in _order)
+            {
+                keys[slot] = term.Read!(rows[index]);
+                slot++;
+            }
+        }
+
+        if (width > 0)
+        {
+            Array.Sort(indices, (left, right) =>
+            {
+                var comparison = ComparePartition(left, right);
+                comparison = comparison == 0 ? ComparePeers(left, right) : comparison;
+                return comparison == 0 ? left.CompareTo(right) : comparison;
+            });
+        }
+
+        int ComparePartition(int left, int right)
+        {
+            for (var index = 0; index < _partition.Length; index++)
+            {
+                var diff = SqlComparison.Compare(keys[(left * width) + index], keys[(right * width) + index]);
+                if (diff != 0)
+                {
+                    return diff;
+                }
+            }
+
+            return 0;
+        }
+
+        int ComparePeers(int left, int right)
+        {
+            var offset = _partition.Length;
+            foreach (var term in _order)
+            {
+                var diff = term.Order.Compare(keys[(left * width) + offset], keys[(right * width) + offset]);
+                if (diff != 0)
+                {
+                    return diff;
+                }
+
+                offset++;
+            }
+
+            return 0;
+        }
+
+        Fill(rows, results, indices, keys, ComparePartition, ComparePeers, token);
+    }
+
+    /// <summary>Computes each function for a shared frame.</summary>
+    /// <param name="frame">Current frame.</param>
+    /// <param name="result">Output row.</param>
+    /// <param name="aggregates">Per-query aggregate states.</param>
+    /// <param name="calls">Prepared value functions.</param>
+    /// <param name="token">Query cancellation.</param>
+    private static void Write(in SqlWindowCall<T>.Frame frame, Dictionary<string, object?> result, SqlAggregate<T>.Window[] aggregates, List<SqlWindowCall<T>> calls, CancellationToken token)
+    {
+        foreach (ref var aggregate in aggregates.AsSpan())
+        {
+            result[aggregate.Name] = aggregate.Evaluate(frame, token);
+        }
+
+        foreach (var call in calls)
+        {
+            result[call.Name] = call.Evaluate(frame);
+        }
+    }
+
+    /// <summary>Routes value functions by null treatment.</summary>
+    /// <param name="name">Output label.</param>
+    /// <param name="function">Function identifier.</param>
+    /// <param name="arguments">Function arguments.</param>
+    /// <param name="columns">Column bindings.</param>
+    /// <exception cref="FormatException">Null modifier on a ranking function.</exception>
+    private void BindScalar(string name, string function, string arguments, Dictionary<string, Func<T, object?>> columns)
+    {
+        var treatment = Treatment.Match(arguments);
+        if (treatment.Success)
+        {
+            var kind = function.ToUpperInvariant();
+            if (kind is not ("LAG" or "LEAD" or "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE"))
+            {
+                throw new FormatException("Null treatment requires an offset or value function.");
+            }
+
+            arguments = arguments[..treatment.Index];
+            if (treatment.Groups["mode"].Value.Equals("IGNORE", StringComparison.OrdinalIgnoreCase))
+            {
+                (_skip ??= []).Add(new(name, kind, arguments, columns));
+                return;
+            }
+        }
+
+        _calls.Add(SqlWindowCall<T>.Bind(name, function, arguments, columns));
+    }
+
+    /// <summary>Prepares lookups for this execution only.</summary>
+    /// <param name="rows">Input rows.</param>
+    /// <param name="indices">Sorted indices.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Scalar evaluators.</returns>
+    private List<SqlWindowCall<T>> Prepare(List<T> rows, int[] indices, CancellationToken token)
+    {
+        if (_skip is null)
+        {
+            return _calls;
+        }
+
+        Dictionary<string, SqlNonNulls<T>> cache = [];
+        var calls = new List<SqlWindowCall<T>>(_calls.Count + _skip.Count);
+        calls.AddRange(_calls);
+        foreach (var function in _skip)
+        {
+            calls.Add(function.Prepare(cache, rows, indices, token));
+        }
+
+        return calls;
+    }
+
+    /// <summary>Walks sorted partitions and peer groups.</summary>
+    /// <param name="rows">Source rows.</param>
+    /// <param name="results">Output rows.</param>
+    /// <param name="indices">Sorted indices.</param>
+    /// <param name="keys">Flat sort key cache.</param>
+    /// <param name="partition">Partition comparison.</param>
+    /// <param name="peers">Order comparison.</param>
+    /// <param name="token">Cancellation.</param>
+    private void Fill(List<T> rows, List<Dictionary<string, object?>> results, int[] indices, object?[] keys, Comparison<int> partition, Comparison<int> peers, CancellationToken token)
+    {
+        var aggregates = _aggregates.ToArray();
+        var calls = Prepare(rows, indices, token);
+        var cursor = new SqlFrameCursor(_bounds, indices, keys, _partition.Length + _order.Length, _bounds.NeedsKey ? _order[0].Order : default, peers);
+        var start = 0;
+        while (start < rows.Count)
+        {
+            var end = start + 1;
+            while (end < rows.Count && partition(indices[start], indices[end]) == 0)
+            {
+                end++;
+            }
+
+            cursor.Reset(start);
+            long dense = 0;
+            var first = start;
+            while (first < end)
+            {
+                var after = first + 1;
+                while (after < end && peers(indices[first], indices[after]) == 0)
+                {
+                    after++;
+                }
+
+                dense++;
+                for (var pos = first; pos < after; pos++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var (lower, upper) = cursor.Resolve(start, end, first, after, dense, pos);
+                    var gap = _bounds.Gap(lower, upper, first, after, pos);
+                    var frame = new SqlWindowCall<T>.Frame(rows, indices, start, end, first, after, pos, dense, lower, upper, gap);
+                    var result = results[indices[pos]];
+                    Write(frame, result, aggregates, calls, token);
+                }
+
+                first = after;
+            }
+
+            start = end;
+        }
+    }
+}

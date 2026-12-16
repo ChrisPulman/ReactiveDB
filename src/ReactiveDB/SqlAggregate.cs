@@ -1,0 +1,779 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using System.Text;
+
+namespace ReactiveDB;
+
+/// <summary>Compiles grouped expressions and accumulates one state array per distinct key.</summary>
+/// <typeparam name="T">Input row type.</typeparam>
+internal sealed class SqlAggregate<T>
+{
+    /// <summary>First value including nulls.</summary>
+    private const string FirstOperation = "FIRST";
+
+    /// <summary>Last value including nulls.</summary>
+    private const string LastOperation = "LAST";
+
+    /// <summary>Concatenate non-null values.</summary>
+    private const string TextOperation = "STRING_AGG";
+
+    /// <summary>Collect values including nulls.</summary>
+    private const string ListOperation = "LIST";
+
+    /// <summary>Counts accepted rows.</summary>
+    private const string CountOperation = "COUNT";
+
+    /// <summary>Unique reductions shared by the select list and group filter.</summary>
+    private readonly List<Projection> _items = [];
+
+    /// <summary>Optional filter over completed groups.</summary>
+    private readonly Func<object?[], bool?>? _having;
+
+    /// <summary>Output names and selectors over completed group values.</summary>
+    private readonly (string Name, Func<object?[], object?> Read)[] _outputs;
+
+    /// <summary>Grouping columns in key order. An empty list indicates a global aggregate.</summary>
+    private readonly List<Func<T, object?>> _keys = [];
+
+    /// <summary>Whether a computed argument or a local predicate requires scanning the input.</summary>
+    private Binder _binder;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlAggregate{T}"/> class.</summary>
+    /// <param name="names">Select list expressions.</param>
+    /// <param name="group">Grouping column or empty string.</param>
+    /// <param name="columns">Case-insensitive input bindings.</param>
+    /// <param name="order">Requested output ordering.</param>
+    /// <param name="having">Group predicate.</param>
+    /// <param name="compare">Compares SQL values.</param>
+    /// <exception cref="FormatException">Invalid expression or duplicate output name.</exception>
+    internal SqlAggregate(
+        string[] names,
+        string group,
+        Dictionary<string, Func<T, object?>> columns,
+        string order,
+        string having,
+        Comparison<object?> compare)
+    {
+        order = SqlProjection.OutputOrder(order, names);
+        var keys = ResolveKeys(group, names);
+        var bindings = BindKeys(keys, columns);
+        var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
+        _outputs = new (string, Func<object?[], object?>)[names.Length];
+        var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < names.Length; index++)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(names[index]);
+            var expression = alias.Success ? alias.Groups["input"].Value : names[index];
+            var name = alias.Success ? alias.Groups["output"].Value : expression;
+            if (!outputs.Add(name))
+            {
+                throw new FormatException("Duplicate aggregate output name.");
+            }
+
+            names[index] = name;
+            _outputs[index] = (name, Select(expression, keys, bindings, BindReduction));
+        }
+
+        Order = SqlOrder.Bind(order, names);
+        if (having.Length != 0)
+        {
+            foreach (var output in _outputs)
+            {
+                bindings[output.Name] = output.Read;
+            }
+
+            _having = new SqlPredicate<object?[]>(having, bindings, compare, BindReduction).Bind();
+        }
+
+        foreach (var key in Order)
+        {
+            if (!outputs.Contains(key.Name))
+            {
+                throw new FormatException("ORDER BY must reference a projected column or aggregate alias.");
+            }
+        }
+
+        Func<object?[], object?> BindReduction(string expression, string? filter)
+        {
+            if (reductions.TryGetValue((expression, filter), out var known))
+            {
+                return known;
+            }
+
+            var position = keys.Count + _items.Count;
+            _items.Add(_binder.Bind(expression, columns, filter));
+            return reductions[(expression, filter)] = values => values[position];
+        }
+    }
+
+    /// <summary>Gets the order of visible output columns.</summary>
+    internal SqlOrder[] Order { get; }
+
+    /// <summary>Accumulates qualifying rows before projecting the result groups.</summary>
+    /// <param name="source">Input stream.</param>
+    /// <param name="filter">SQL predicate.</param>
+    /// <param name="compare">SQL value comparison.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>One result per group or a single global result.</returns>
+    internal ValueTask<List<Dictionary<string, object?>>> ReduceAsync(
+        IAsyncEnumerable<T> source,
+        Func<T, bool?>? filter,
+        Comparison<object?> compare,
+        CancellationToken cancellationToken)
+    {
+        if (source is SqlSeries series && filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var values = new object?[_items.Count];
+            for (var index = 0; index < _items.Count; index++)
+            {
+                var item = _items[index];
+                var operation = item.Operation;
+                if (item.Terms is not null)
+                {
+                    operation = (operation == LastOperation) != item.Terms[0].Order.Descending ? "MAX" : "MIN";
+                }
+
+                values[index] = series.Reduce(operation);
+            }
+
+            return new([Project(values)]);
+        }
+
+        return ScanAsync(source, filter, compare, cancellationToken);
+    }
+
+    /// <summary>Infers grouping columns from plain projections for GROUP BY ALL.</summary>
+    /// <param name="group">Grouping clause.</param>
+    /// <param name="names">Projected expressions.</param>
+    /// <returns>Ordered grouping identifiers.</returns>
+    private static List<string> ResolveKeys(string group, string[] names)
+    {
+        if (!group.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            return [.. group.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        }
+
+        var keys = new List<string>();
+        foreach (var name in names)
+        {
+            if (SqlGrammar.HasReduction(name))
+            {
+                continue;
+            }
+
+            var alias = SqlGrammar.ColumnAlias.Match(name);
+            keys.Add(alias.Success ? alias.Groups["input"].Value : name);
+        }
+
+        return keys;
+    }
+
+    /// <summary>Converts an accumulator to its SQL result, including empty input semantics.</summary>
+    /// <param name="item">Bound projection.</param>
+    /// <param name="state">Accumulated values.</param>
+    /// <returns>Final scalar value.</returns>
+    private static object? Finish(in Projection item, State state) => item.Operation switch
+    {
+        CountOperation => state.Count,
+        _ when state.Count == 0 => null,
+        TextOperation when item.Separator is null => null,
+        _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
+        TextOperation => state.Selected!.ToString(),
+        "SUM" => state.Sum,
+        "AVG" => state.Sum / state.Count,
+        ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
+        _ => state.Selected,
+    };
+
+    /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
+    /// <param name="expression">Unaliased projection.</param>
+    /// <param name="keys">Grouping expressions in slot order.</param>
+    /// <param name="bindings">Column references.</param>
+    /// <param name="reduce">Reduction binder.</param>
+    /// <returns>Completed group selector.</returns>
+    private static Func<object?[], object?> Select(
+        string expression,
+        List<string> keys,
+        Dictionary<string, Func<object?[], object?>> bindings,
+        Func<string, string?, Func<object?[], object?>> reduce)
+    {
+        var position = keys.IndexOf(expression);
+        if (position >= 0)
+        {
+            return values => values[position];
+        }
+
+        return expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression)
+            ? reduce(expression, null)
+            : new SqlExpression<object?[]>(expression, bindings, true, reduce).Bind();
+    }
+
+    /// <summary>Resolves input keys and maps their positions in the completed group.</summary>
+    /// <param name="keys">Grouping expressions.</param>
+    /// <param name="columns">Input bindings.</param>
+    /// <returns>Selectors for the grouping values.</returns>
+    private Dictionary<string, Func<object?[], object?>> BindKeys(List<string> keys, Dictionary<string, Func<T, object?>> columns)
+    {
+        var bindings = new Dictionary<string, Func<object?[], object?>>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < keys.Count; index++)
+        {
+            var key = keys[index];
+            var position = index;
+            if (columns.TryGetValue(key, out var read))
+            {
+                bindings[key] = values => values[position];
+                _keys.Add(read);
+            }
+            else
+            {
+                _keys.Add(new SqlExpression<T>(key, columns).Bind());
+            }
+        }
+
+        return bindings;
+    }
+
+    /// <summary>Reduces inputs requiring a full row scan.</summary>
+    /// <param name="source">Input rows.</param>
+    /// <param name="filter">Optional filter.</param>
+    /// <param name="compare">SQL comparison.</param>
+    /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <returns>Completed groups.</returns>
+    private async ValueTask<List<Dictionary<string, object?>>> ScanAsync(
+        IAsyncEnumerable<T> source,
+        Func<T, bool?>? filter,
+        Comparison<object?> compare,
+        CancellationToken cancellationToken)
+    {
+        var groups = new Dictionary<object?[], State[]>(KeyComparer.Instance);
+        var key = new object?[_keys.Count];
+        if (_keys.Count == 0)
+        {
+            groups.Add(key, new State[_items.Count]);
+        }
+
+        await using var cursor = source.GetAsyncEnumerator(cancellationToken);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var row = cursor.Current;
+            if (filter is null || filter(row) == true)
+            {
+                key = Accumulate(groups, key, row, compare);
+            }
+        }
+
+        var results = new List<Dictionary<string, object?>>(groups.Count);
+        var values = new object?[_keys.Count + _items.Count];
+        foreach (var entry in groups)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            entry.Key.CopyTo(values, 0);
+            for (var index = 0; index < _items.Count; index++)
+            {
+                values[_keys.Count + index] = Finish(_items[index], entry.Value[index]);
+            }
+
+            if (_having is null || _having(values) == true)
+            {
+                results.Add(Project(values));
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>Evaluates the select list over the finished key and reduction slots.</summary>
+    /// <param name="values">Reusable slots for this group.</param>
+    /// <returns>Projected output row.</returns>
+    private Dictionary<string, object?> Project(object?[] values)
+    {
+        var result = new Dictionary<string, object?>(_outputs.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var output in _outputs)
+        {
+            result.Add(output.Name, output.Read(values));
+        }
+
+        return result;
+    }
+
+    /// <summary>Updates the target group without storing the source row.</summary>
+    /// <param name="groups">State by grouping key.</param>
+    /// <param name="key">Reusable scratch key.</param>
+    /// <param name="row">Current input.</param>
+    /// <param name="compare">Value comparison.</param>
+    /// <returns>A fresh scratch key only when the existing key was retained.</returns>
+    private object?[] Accumulate(Dictionary<object?[], State[]> groups, object?[] key, T row, Comparison<object?> compare)
+    {
+        for (var index = 0; index < _keys.Count; index++)
+        {
+            key[index] = _keys[index](row);
+        }
+
+        ref var states = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(groups, key, out var exists);
+        states ??= new State[_items.Count];
+        for (var index = 0; index < _items.Count; index++)
+        {
+            var item = _items[index];
+            if (item.Filter is null || item.Filter(row) == true)
+            {
+                states[index].Add(item, row, compare);
+            }
+        }
+
+        return exists ? key : new object?[_keys.Count];
+    }
+
+    /// <summary>Tracks the active range of one window aggregate per enumeration.</summary>
+    internal record struct Window
+    {
+        /// <summary>Bound aggregate input.</summary>
+        private readonly Projection _item;
+
+        /// <summary>Accumulator before the excluded interval.</summary>
+        private WindowRange _left;
+
+        /// <summary>Accumulator after the excluded interval.</summary>
+        private WindowRange _right;
+
+        /// <summary>Cached result shared by peers.</summary>
+        private object? _result;
+
+        /// <summary>Initializes a new instance of the <see cref="Window"/> struct.</summary>
+        /// <param name="name">Output label.</param>
+        /// <param name="function">Aggregate name.</param>
+        /// <param name="args">Aggregate arguments.</param>
+        /// <param name="filter">Optional predicate.</param>
+        /// <param name="columns">Source bindings.</param>
+        internal Window(string name, string function, string args, string? filter, Dictionary<string, Func<T, object?>> columns)
+        {
+            Name = name;
+            var expression = args.Length == 0 && function.Equals(CountOperation, StringComparison.OrdinalIgnoreCase)
+                ? "COUNT(*)"
+                : $"{function}({args})";
+            _item = default(Binder).Bind(expression, columns, filter);
+            _left.Lower = -1;
+            _left.Upper = -1;
+        }
+
+        /// <summary>Gets the output label.</summary>
+        internal readonly string Name { get; }
+
+        /// <summary>Advances both frame edges and snapshots mutable list results.</summary>
+        /// <param name="frame">Current row and frame bounds.</param>
+        /// <param name="token">Query cancellation.</param>
+        /// <returns>Value at the current position.</returns>
+        internal object? Evaluate(in SqlWindowCall<T>.Frame frame, CancellationToken token)
+        {
+            if (frame.Gap.Count != 0 && !_item.Invertible)
+            {
+                return ReduceVisible(frame, token);
+            }
+
+            var split = _item.Invertible ? frame.Gap.Start : frame.Upper;
+            if (split != frame.Upper)
+            {
+                _left.Move(_item, frame, frame.Lower, split, token);
+                _right.Move(_item, frame, frame.Gap.End, frame.Upper, token);
+                var combined = _left.Value;
+                var right = _right.Value;
+                combined.Merge(right.Count, right.Sum);
+                if (frame.Gap.Keep >= 0)
+                {
+                    combined.Include(_item, frame.At(frame.Gap.Keep));
+                }
+
+                return Finish(_item, combined);
+            }
+
+            if (_left.Lower != frame.Lower || _left.Upper != frame.Upper)
+            {
+                _left.Move(_item, frame, frame.Lower, frame.Upper, token);
+                _result = _left.Value.Selected is List<object?> list ? Array.AsReadOnly(list.ToArray()) : Finish(_item, _left.Value);
+            }
+
+            return _result;
+        }
+
+        /// <summary>Accumulates only visible rows when a reduction cannot be merged.</summary>
+        /// <param name="frame">Current row and bounds.</param>
+        /// <param name="token">Query cancellation.</param>
+        /// <returns>Reduced value.</returns>
+        private readonly object? ReduceVisible(in SqlWindowCall<T>.Frame frame, CancellationToken token)
+        {
+            State state = default;
+            for (var index = 0; index < frame.Length; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                state.Include(_item, frame.At(frame.Gap.Map(frame.Lower + index)));
+            }
+
+            return Finish(_item, state);
+        }
+    }
+
+    /// <summary>One contiguous segment of a moving frame.</summary>
+    private struct WindowRange
+    {
+        /// <summary>Running state.</summary>
+        private State _value;
+
+        /// <summary>Gets a snapshot of the current segment.</summary>
+        internal readonly State Value => _value;
+
+        /// <summary>Gets or sets the first included position.</summary>
+        internal int Lower { get; set; }
+
+        /// <summary>Gets or sets the exclusive upper bound.</summary>
+        internal int Upper { get; set; }
+
+        /// <summary>Advances monotone bounds and evicts expired values.</summary>
+        /// <param name="item">Aggregate input.</param>
+        /// <param name="frame">Sorted rows.</param>
+        /// <param name="lower">Next first position.</param>
+        /// <param name="upper">Next exclusive end.</param>
+        /// <param name="token">Query cancellation.</param>
+        internal void Move(in Projection item, in SqlWindowCall<T>.Frame frame, int lower, int upper, CancellationToken token)
+        {
+            if (Lower != lower && (lower >= Upper || !item.Invertible))
+            {
+                _value = default;
+                Lower = lower;
+                Upper = lower;
+            }
+
+            while (Lower < lower)
+            {
+                token.ThrowIfCancellationRequested();
+                var row = frame.At(Lower);
+                if (item.Filter is null || item.Filter(row) == true)
+                {
+                    _value.Remove(item, row);
+                }
+
+                Lower++;
+            }
+
+            while (Upper < upper)
+            {
+                token.ThrowIfCancellationRequested();
+                _value.Include(item, frame.At(Upper));
+                Upper++;
+            }
+        }
+    }
+
+    /// <summary>Resolves a reduction and records whether input scanning is necessary.</summary>
+    private struct Binder
+    {
+        /// <summary>Shared non-null sentinel for COUNT(*).</summary>
+        private static readonly object Wildcard = new();
+
+        /// <summary>Gets a value indicating whether series shortcuts are unavailable.</summary>
+        internal bool RequiresScan { get; private set; }
+
+        /// <summary>Resolves an aggregate call.</summary>
+        /// <param name="expression">Trimmed projection.</param>
+        /// <param name="columns">Source bindings.</param>
+        /// <param name="filter">Optional predicate local to this reduction.</param>
+        /// <returns>Validated expression.</returns>
+        /// <exception cref="FormatException">Unsupported projection.</exception>
+        internal Projection Bind(string expression, Dictionary<string, Func<T, object?>> columns, string? filter)
+        {
+            var match = SqlGrammar.AggregateCall.Match(expression);
+            if (!match.Success)
+            {
+                throw new FormatException("Expected an aggregate argument.");
+            }
+
+            Func<T, bool?>? predicate = null;
+            if (filter is not null)
+            {
+                RequiresScan = true;
+                predicate = new SqlPredicate<T>(filter, columns, SqlComparison.Compare).Bind();
+            }
+
+            var operation = match.Groups["function"].Value.ToUpperInvariant();
+            var argument = match.Groups["argument"].Value;
+            var order = SqlGrammar.SplitOrdering(ref argument);
+            var distinct = match.Groups["distinct"].Success;
+            var separator = Delimiter(operation, ref argument);
+            var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator };
+            if (order is null)
+            {
+                return item;
+            }
+
+            var terms = SqlOrderedValues<T>.Bind(order, columns, argument, distinct);
+            if (item.Operation is FirstOperation or LastOperation or "ANY_VALUE" or ListOperation or TextOperation)
+            {
+                RequiresScan |= terms is not [{ Read: null }];
+                return item with { Terms = terms };
+            }
+
+            return item;
+        }
+
+        /// <summary>Separates a constant string delimiter from the input expression.</summary>
+        /// <param name="operation">Aggregate function.</param>
+        /// <param name="argument">Argument list replaced by the input expression.</param>
+        /// <returns>Decoded separator or null for other reductions.</returns>
+        /// <exception cref="FormatException">Invalid argument count or nonconstant separator.</exception>
+        private static string? Delimiter(string operation, ref string argument)
+        {
+            if (operation is not (TextOperation or "GROUP_CONCAT" or "LISTAGG"))
+            {
+                return null;
+            }
+
+            var parts = SqlGrammar.Split(argument);
+            argument = parts[0];
+            if (parts.Length == 1)
+            {
+                return ",";
+            }
+
+            const int pair = 2;
+            if (parts.Length != pair || !SqlGrammar.ScalarLiteral.IsMatch(parts[1]))
+            {
+                throw new FormatException("Expected a single constant separator.");
+            }
+
+            var literal = SqlConstants.ConvertLiteral(parts[1]);
+            return literal is null ? null : SqlMath.Text(literal);
+        }
+
+        /// <summary>Normalizes aliases and binds Boolean arguments as complete predicates.</summary>
+        /// <param name="operation">Function name.</param>
+        /// <param name="argument">Input expression.</param>
+        /// <param name="columns">Input bindings.</param>
+        /// <param name="distinct">Whether to deduplicate inputs.</param>
+        /// <param name="filter">Local aggregate predicate.</param>
+        /// <returns>Reduction over input rows.</returns>
+        /// <exception cref="FormatException">Wildcard argument outside a row count.</exception>
+        private Projection BindValue(string operation, string argument, Dictionary<string, Func<T, object?>> columns, bool distinct, Func<T, bool?>? filter)
+        {
+            if (argument == "*")
+            {
+                if (operation != CountOperation || distinct)
+                {
+                    throw new FormatException("Only COUNT accepts a wildcard.");
+                }
+
+                return new(operation, static _ => Wildcard, false, filter);
+            }
+
+            if (operation is "BOOL_AND" or "BOOL_OR")
+            {
+                RequiresScan = true;
+                var evaluate = new SqlPredicate<T>(argument, columns, SqlComparison.Compare).Bind();
+                return new(operation == "BOOL_AND" ? "MIN" : "MAX", row => SqlComparison.Box(evaluate(row)), distinct, filter);
+            }
+
+            operation = operation switch
+            {
+                "ARBITRARY" => FirstOperation,
+                "ARRAY_AGG" => ListOperation,
+                "GROUP_CONCAT" or "LISTAGG" => TextOperation,
+                _ => operation,
+            };
+
+            RequiresScan |= operation is ListOperation or TextOperation;
+
+            return new(operation, Argument(argument, columns), distinct, filter);
+        }
+
+        /// <summary>Disables endpoint reductions when evaluating a transformed argument.</summary>
+        /// <param name="expression">Argument expression.</param>
+        /// <param name="columns">Input bindings.</param>
+        /// <returns>Bound value accessor.</returns>
+        private Func<T, object?> Argument(string expression, Dictionary<string, Func<T, object?>> columns)
+        {
+            if (columns.TryGetValue(expression, out var read))
+            {
+                return read;
+            }
+
+            RequiresScan = true;
+            return new SqlExpression<T>(expression, columns).Bind();
+        }
+    }
+
+    /// <summary>Stores a bound expression.</summary>
+    /// <param name="Operation">Function name.</param>
+    /// <param name="Read">Value accessor.</param>
+    /// <param name="Distinct">Whether duplicate inputs are ignored.</param>
+    /// <param name="Filter">Optional row predicate applied before evaluating the argument.</param>
+    /// <param name="Separator">String concatenation delimiter.</param>
+    /// <param name="Terms">Ordering for an order-sensitive reduction.</param>
+    private readonly record struct Projection(
+        string Operation,
+        Func<T, object?> Read,
+        bool Distinct,
+        Func<T, bool?>? Filter,
+        string? Separator = null,
+        SqlOrderedValues<T>.Term[]? Terms = null)
+    {
+        /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
+        internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
+    }
+
+    /// <summary>Stores a running reduction.</summary>
+    private struct State
+    {
+        /// <summary>Seen inputs for distinct reductions.</summary>
+        private HashSet<object?>? _seen;
+
+        /// <summary>Gets the number of accepted rows.</summary>
+        public long Count { get; private set; }
+
+        /// <summary>Gets the accumulated numeric value.</summary>
+        public decimal Sum { get; private set; }
+
+        /// <summary>Gets the selected scalar or collected list.</summary>
+        public object? Selected { get; private set; }
+
+        /// <summary>Combines numeric totals for disjoint segments.</summary>
+        /// <param name="count">Following segment count.</param>
+        /// <param name="sum">Following segment sum.</param>
+        public void Merge(long count, decimal sum)
+        {
+            Count += count;
+            Sum += sum;
+        }
+
+        /// <summary>Applies the local filter before adding a row.</summary>
+        /// <param name="item">Bound aggregate.</param>
+        /// <param name="row">Source row.</param>
+        public void Include(in Projection item, T row)
+        {
+            if (item.Filter is null || item.Filter(row) == true)
+            {
+                Add(item, row, SqlComparison.Compare);
+            }
+        }
+
+        /// <summary>Consumes one value according to the aggregate null policy.</summary>
+        /// <param name="item">Bound aggregate.</param>
+        /// <param name="row">Current input row.</param>
+        /// <param name="compare">SQL comparison.</param>
+        public void Add(in Projection item, T row, Comparison<object?> compare)
+        {
+            var value = item.Read(row);
+            if (!Accept(item, value))
+            {
+                return;
+            }
+
+            var operation = item.Operation;
+            Count++;
+            if (item.Terms is not null)
+            {
+                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms));
+                ordered.Add(row, value, operation is ListOperation or TextOperation, operation == LastOperation);
+            }
+            else
+            {
+                AddUnordered(item, value, compare);
+            }
+        }
+
+        /// <summary>Removes a previously counted input from a sliding numeric aggregate.</summary>
+        /// <param name="item">Bound aggregate.</param>
+        /// <param name="row">Expired row.</param>
+        public void Remove(in Projection item, T row)
+        {
+            var value = item.Read(row);
+            if (value is null)
+            {
+                return;
+            }
+
+            Count--;
+            if (item.Operation != CountOperation)
+            {
+                Sum -= Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+            }
+        }
+
+        /// <summary>Accumulates one accepted value in input order.</summary>
+        /// <param name="item">Bound reduction.</param>
+        /// <param name="value">Input value.</param>
+        /// <param name="compare">SQL comparison.</param>
+        private void AddUnordered(in Projection item, object? value, Comparison<object?> compare)
+        {
+            var operation = item.Operation;
+            if (operation == TextOperation)
+            {
+                var builder = (StringBuilder)(Selected ??= new StringBuilder());
+                if (Count > 1)
+                {
+                    _ = builder.Append(item.Separator);
+                }
+
+                _ = builder.Append(SqlMath.Text(value));
+            }
+            else if (operation is "SUM" or "AVG")
+            {
+                Sum += Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+            }
+            else if (operation == ListOperation)
+            {
+                ((List<object?>)(Selected ??= new List<object?>())).Add(value);
+            }
+            else if (Selects(operation, value, compare))
+            {
+                Selected = value;
+            }
+        }
+
+        /// <summary>Checks whether the current value replaces the selected endpoint.</summary>
+        /// <param name="operation">Normalized aggregate name.</param>
+        /// <param name="value">Current input.</param>
+        /// <param name="compare">SQL comparison.</param>
+        /// <returns>Whether to replace the current value.</returns>
+        private readonly bool Selects(string operation, object? value, Comparison<object?> compare) => operation switch
+        {
+            FirstOperation or "ANY_VALUE" => Count == 1,
+            LastOperation => true,
+            "MIN" => Selected is null || compare(value, Selected) < 0,
+            "MAX" => Selected is null || compare(value, Selected) > 0,
+            _ => false,
+        };
+
+        /// <summary>Checks null policy before deduplicating values.</summary>
+        /// <param name="item">Bound aggregate.</param>
+        /// <param name="value">Input value.</param>
+        /// <returns>Whether to accumulate the input.</returns>
+        private bool Accept(in Projection item, object? value) =>
+            (value is not null || item.Operation is FirstOperation or LastOperation or ListOperation)
+            && (!item.Distinct || (_seen ??= []).Add(value));
+    }
+
+    /// <summary>Compares group keys component by component, treating nulls as peers.</summary>
+    private sealed class KeyComparer : IEqualityComparer<object?[]>
+    {
+        /// <summary>Gets the shared stateless comparer.</summary>
+        internal static KeyComparer Instance { get; } = new();
+
+        /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public bool Equals(object?[]? x, object?[]? y) => x.AsSpan().SequenceEqual(y);
+
+        /// <inheritdoc/>
+        public int GetHashCode(object?[] obj)
+        {
+            HashCode hash = default;
+            foreach (var value in obj)
+            {
+                hash.Add(value);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+}

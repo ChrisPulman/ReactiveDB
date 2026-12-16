@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup Condition="'$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe'">
+    <ApplicationIcon>$(MSBuildThisFileDirectory)branding/ReactiveDB.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsPackable)' != 'false'">
+    <PackageIcon>ReactiveDB.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/ChrisPulman/ReactiveDB</PackageProjectUrl>
+    <RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>ReactiveDB;database;reactive;async;sql;nativeaot</PackageTags>
+    <Description>Embedded C# database with typed tables, asynchronous queries, reactive streams and .dbrx persistence for .NET 10 and .NET 11.</Description>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(IsPackable)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)branding/ReactiveDB.png" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)docs/NuGet.md" Pack="true" PackagePath="README.md" />
+  </ItemGroup>
+</Project>

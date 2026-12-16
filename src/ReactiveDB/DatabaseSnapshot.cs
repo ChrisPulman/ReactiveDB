@@ -1,0 +1,58 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Immutable;
+
+namespace ReactiveDB;
+
+/// <summary>Captures all table indexes at one commit boundary.</summary>
+[System.Diagnostics.DebuggerDisplay("Version = {Version}, Count = {Tables.Count}")]
+public sealed class DatabaseSnapshot
+{
+    /// <summary>Initializes a new instance of the <see cref="DatabaseSnapshot"/> class.</summary>
+    /// <param name="version">Commit sequence.</param>
+    /// <param name="tables">Private catalog entries.</param>
+    /// <param name="commitId">Durable commit identity.</param>
+    internal DatabaseSnapshot(long version, ImmutableDictionary<string, ITableState> tables, Guid commitId = default)
+    {
+        Version = version;
+        Tables = tables;
+        CommitId = commitId;
+    }
+
+    /// <summary>Gets the database commit number.</summary>
+    public long Version { get; }
+
+    /// <summary>Gets table names in unspecified order.</summary>
+    public IEnumerable<string> Names => Tables.Keys;
+
+    /// <summary>Gets the durable commit identity, preserved across compaction.</summary>
+    internal Guid CommitId { get; }
+
+    /// <summary>Gets the private catalog index.</summary>
+    internal ImmutableDictionary<string, ITableState> Tables { get; }
+
+    /// <summary>Gets the asynchronous notification for a later commit.</summary>
+    internal TaskCompletionSource Changed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Resolves the source table in this snapshot.</summary>
+    /// <param name="sql">SQL SELECT statement.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <returns>Projected rows.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
+        CatalogQuery.Execute(sql, name => Tables[name], cancellationToken);
+
+    /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
+    /// <typeparam name="TKey">Primary key type.</typeparam>
+    /// <typeparam name="TRow">Stored row type.</typeparam>
+    /// <param name="definition">Case-insensitive table identifier.</param>
+    /// <returns>A detached table pinned to this snapshot.</returns>
+    public Table<TKey, TRow> Open<TKey, TRow>(TableDefinition<TKey, TRow> definition)
+        where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        return (Table<TKey, TRow>)Tables[definition.Name].Fork(false);
+    }
+}

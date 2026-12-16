@@ -1,0 +1,380 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Stores immutable rows keyed by a unique primary key.</summary>
+/// <typeparam name="TKey">Primary key type.</typeparam>
+/// <typeparam name="TRow">Immutable row type.</typeparam>
+[System.Diagnostics.DebuggerDisplay("Version = {Version}")]
+public sealed class Table<TKey, TRow> : ITableState
+    where TKey : notnull
+{
+    /// <summary>Extracts each row's identity.</summary>
+    private readonly Func<TRow, TKey> _keySelector;
+
+    /// <summary>Column accessors for catalog queries.</summary>
+    private readonly IReadOnlyDictionary<string, Func<TRow, object?>> _columns = ImmutableDictionary<string, Func<TRow, object?>>.Empty;
+
+    /// <summary>Latest atomic state.</summary>
+    private Snapshot _current;
+
+    /// <summary>Initializes a new instance of the <see cref="Table{TKey, TRow}"/> class.</summary>
+    /// <param name="keySelector">Extracts the primary key.</param>
+    public Table(Func<TRow, TKey> keySelector)
+    {
+        ArgumentNullException.ThrowIfNull(keySelector);
+        _keySelector = keySelector;
+        _current = new(0, ImmutableDictionary<TKey, TRow>.Empty);
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="Table{TKey, TRow}"/> class for the catalog.</summary>
+    /// <param name="definition">Table schema.</param>
+    internal Table(TableDefinition<TKey, TRow> definition)
+        : this(definition.KeySelector) => _columns = definition.Columns;
+
+    /// <summary>Initializes a new instance of the <see cref="Table{TKey, TRow}"/> class from a recovered index.</summary>
+    /// <param name="definition">Application-provided table schema.</param>
+    /// <param name="snapshot">Reconstructed table state.</param>
+    internal Table(TableDefinition<TKey, TRow> definition, Snapshot snapshot)
+        : this(definition) => _current = snapshot;
+
+    /// <summary>Initializes a new instance of the <see cref="Table{TKey, TRow}"/> class with a private notification channel.</summary>
+    /// <param name="source">Table whose immutable index is shared.</param>
+    /// <param name="trackChanges">Collect touched keys for incremental commits.</param>
+    private Table(Table<TKey, TRow> source, bool trackChanges)
+    {
+        ChangedKeys = trackChanges ? new() : null;
+        _keySelector = source._keySelector;
+        _columns = source._columns;
+        var state = source.Current;
+        _current = new(state.Version, state.Rows);
+    }
+
+    /// <summary>Gets the latest committed version.</summary>
+    public long Version => Current.Version;
+
+    /// <summary>Gets the index and version from one atomic read.</summary>
+    public Snapshot Current => Volatile.Read(ref _current);
+
+    /// <summary>Gets keys touched by a transaction, including both sides of key moves.</summary>
+    internal ConcurrentDictionary<TKey, byte>? ChangedKeys { get; }
+
+    /// <summary>Reads a consistent snapshot.</summary>
+    /// <returns>Rows in unspecified order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IAsyncEnumerable<TRow> ReadAsync() => ReadAsync(CancellationToken.None);
+
+    /// <summary>Reads a consistent snapshot.</summary>
+    /// <param name="cancellationToken">Cancels enumeration.</param>
+    /// <returns>Rows in unspecified order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IAsyncEnumerable<TRow> ReadAsync(CancellationToken cancellationToken) =>
+        EnumerateAsync(Current.Rows, cancellationToken);
+
+    /// <summary>Observes the initial snapshot and the latest snapshot after each change.</summary>
+    /// <returns>Versioned snapshots. Slow consumers skip intermediate versions.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IAsyncEnumerable<Snapshot> WatchAsync() => WatchCoreAsync(CancellationToken.None);
+
+    /// <summary>Observes snapshots until cancellation or disposal.</summary>
+    /// <param name="cancellationToken">Cancels pending waits.</param>
+    /// <returns>The latest committed snapshots.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IAsyncEnumerable<Snapshot> WatchAsync(CancellationToken cancellationToken) => WatchCoreAsync(cancellationToken);
+
+    /// <summary>Inserts an atomic batch.</summary>
+    /// <param name="rows">Rows with unique keys.</param>
+    /// <returns>Committed version.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> InsertAsync(IEnumerable<TRow> rows) => InsertAsync(rows, CancellationToken.None);
+
+    /// <summary>Inserts an atomic batch.</summary>
+    /// <param name="rows">Rows with unique keys.</param>
+    /// <param name="cancellationToken">Cancels before commit.</param>
+    /// <returns>Committed version.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> InsertAsync(IEnumerable<TRow> rows, CancellationToken cancellationToken) =>
+        WriteAsync(rows, false, cancellationToken);
+
+    /// <summary>Consumes an asynchronous source and publishes its rows in one atomic insert.</summary>
+    /// <param name="source">Finite row stream.</param>
+    /// <param name="cancellationToken">Cancels ingestion before publication.</param>
+    /// <returns>Committed version.</returns>
+    public async ValueTask<long> InsertFromAsync(IAsyncEnumerable<TRow> source, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var batch = new List<TRow>();
+        var cursor = source.GetAsyncEnumerator(cancellationToken);
+        try
+        {
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                batch.Add(cursor.Current);
+            }
+        }
+        finally
+        {
+            await cursor.DisposeAsync().ConfigureAwait(false);
+        }
+
+        return await InsertAsync(batch, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Inserts or replaces rows in one commit.</summary>
+    /// <param name="rows">Rows to write. Last value wins.</param>
+    /// <param name="cancellationToken">Cancels before commit.</param>
+    /// <returns>Committed version.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> UpsertAsync(IEnumerable<TRow> rows, CancellationToken cancellationToken) =>
+        WriteAsync(rows, true, cancellationToken);
+
+    /// <summary>Deletes matching rows atomically.</summary>
+    /// <param name="predicate">Pure filter that may run again under contention.</param>
+    /// <param name="cancellationToken">Cancels before commit.</param>
+    /// <returns>Committed version.</returns>
+    public ValueTask<long> DeleteAsync(Func<TRow, bool> predicate, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        while (true)
+        {
+            var before = Volatile.Read(ref _current);
+            var builder = before.Rows.ToBuilder();
+            foreach (var pair in before.Rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!predicate(pair.Value))
+                {
+                    continue;
+                }
+
+                _ = ChangedKeys?.TryAdd(pair.Key, 0);
+                _ = builder.Remove(pair.Key);
+            }
+
+            if (TryCommit(before, builder.ToImmutable(), cancellationToken, out var version))
+            {
+                return new(version);
+            }
+        }
+    }
+
+    /// <summary>Replaces matching rows atomically. Selectors may be repeated after a concurrent commit.</summary>
+    /// <param name="predicate">Selects rows from the original snapshot.</param>
+    /// <param name="update">Pure transformation, including any primary key change.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>The resulting commit version.</returns>
+    /// <exception cref="InvalidOperationException">The final state would contain duplicate keys.</exception>
+    public ValueTask<long> UpdateAsync(Func<TRow, bool> predicate, Func<TRow, TRow> update, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(predicate);
+        ArgumentNullException.ThrowIfNull(update);
+        while (true)
+        {
+            var before = Current;
+            var rows = Transform(before, predicate, update, cancellationToken);
+            if (TryCommit(before, rows, cancellationToken, out var version))
+            {
+                return new(version);
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    ITableState ITableState.Fork(bool trackChanges) => new Table<TKey, TRow>(this, trackChanges);
+
+    /// <inheritdoc/>
+    SqlResult ITableState.Query(Match statement, CancellationToken cancellationToken)
+    {
+        if (_columns.Count == 0)
+        {
+            throw new InvalidOperationException("Register column selectors with WithColumn before creating the table.");
+        }
+
+        return SqlExtensions.Bind(ReadAsync(cancellationToken), statement, _columns, cancellationToken);
+    }
+
+    /// <summary>Streams one immutable index.</summary>
+    /// <param name="rows">Snapshot to read.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>Snapshot rows.</returns>
+    private static async IAsyncEnumerable<TRow> EnumerateAsync(
+        ImmutableDictionary<TKey, TRow> rows,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        foreach (var pair in rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return pair.Value;
+        }
+
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    /// <summary>Waits for a new committed snapshot between emissions.</summary>
+    /// <param name="cancellationToken">Cancels observation.</param>
+    /// <returns>Latest snapshots.</returns>
+    private async IAsyncEnumerable<Snapshot> WatchCoreAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var snapshot = Volatile.Read(ref _current);
+            yield return snapshot;
+            await snapshot.Changed.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Applies key moves after removing all vacated keys, allowing swaps.</summary>
+    /// <param name="before">Original snapshot.</param>
+    /// <param name="predicate">Selection predicate.</param>
+    /// <param name="update">Replacement selector.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>The proposed index.</returns>
+    /// <exception cref="InvalidOperationException">A primary key conflicts.</exception>
+    private ImmutableDictionary<TKey, TRow> Transform(Snapshot before, Func<TRow, bool> predicate, Func<TRow, TRow> update, CancellationToken cancellationToken)
+    {
+        var builder = before.Rows.ToBuilder();
+        var moved = new List<KeyValuePair<TKey, TRow>>();
+        foreach (var pair in before.Rows)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!predicate(pair.Value))
+            {
+                continue;
+            }
+
+            _ = ChangedKeys?.TryAdd(pair.Key, 0);
+            var row = update(pair.Value);
+            var key = _keySelector(row);
+            if (before.Rows.KeyComparer.Equals(pair.Key, key))
+            {
+                builder[key] = row;
+            }
+            else
+            {
+                _ = builder.Remove(pair.Key);
+                _ = ChangedKeys?.TryAdd(key, 0);
+                moved.Add(new(key, row));
+            }
+        }
+
+        foreach (var pair in moved)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!builder.TryAdd(pair.Key, pair.Value))
+            {
+                throw new InvalidOperationException("Update would create a duplicate primary key.");
+            }
+        }
+
+        return builder.ToImmutable();
+    }
+
+    /// <summary>Rebases a materialized batch after collisions.</summary>
+    /// <param name="rows">Incoming rows.</param>
+    /// <param name="replace">Whether to replace existing rows.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>Committed version.</returns>
+    /// <exception cref="InvalidOperationException">A key conflicts on insert.</exception>
+    private ValueTask<long> WriteAsync(IEnumerable<TRow> rows, bool replace, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        cancellationToken.ThrowIfCancellationRequested();
+        var batch = rows as IReadOnlyList<TRow> ?? Buffer(rows, cancellationToken);
+
+        static List<TRow> Buffer(IEnumerable<TRow> input, CancellationToken token)
+        {
+            var buffer = new List<TRow>();
+            foreach (var row in input)
+            {
+                token.ThrowIfCancellationRequested();
+                buffer.Add(row);
+            }
+
+            return buffer;
+        }
+
+        while (true)
+        {
+            var before = Volatile.Read(ref _current);
+            var builder = before.Rows.ToBuilder();
+            for (var index = 0; index < batch.Count; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var row = batch[index];
+                var key = _keySelector(row);
+                if (!replace && builder.ContainsKey(key))
+                {
+                    throw new InvalidOperationException("Duplicate primary key.");
+                }
+
+                _ = ChangedKeys?.TryAdd(key, 0);
+                builder[key] = row;
+            }
+
+            if (TryCommit(before, builder.ToImmutable(), cancellationToken, out var version))
+            {
+                return new(version);
+            }
+        }
+    }
+
+    /// <summary>Publishes the complete index only if its base is still current.</summary>
+    /// <param name="before">Original snapshot.</param>
+    /// <param name="rows">Proposed index.</param>
+    /// <param name="cancellationToken">Cancels before commit.</param>
+    /// <param name="version">Committed version on success.</param>
+    /// <returns>Whether the operation succeeded.</returns>
+    private bool TryCommit(Snapshot before, ImmutableDictionary<TKey, TRow> rows, CancellationToken cancellationToken, out long version)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (ReferenceEquals(before.Rows, rows))
+        {
+            version = before.Version;
+            return true;
+        }
+
+        version = before.Version + 1;
+        var after = new Snapshot(version, rows);
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref _current, after, before), before))
+        {
+            return false;
+        }
+
+        before.Changed.SetResult();
+        return true;
+    }
+
+    /// <summary>Represents one committed table state.</summary>
+    [System.Diagnostics.DebuggerDisplay("Version = {Version}, Count = {Rows.Count}")]
+    public sealed class Snapshot
+    {
+        /// <summary>Initializes a new instance of the <see cref="Snapshot"/> class.</summary>
+        /// <param name="version">Commit number.</param>
+        /// <param name="rows">Primary key index.</param>
+        internal Snapshot(long version, ImmutableDictionary<TKey, TRow> rows)
+        {
+            Version = version;
+            Rows = rows;
+        }
+
+        /// <summary>Gets the commit version.</summary>
+        public long Version { get; }
+
+        /// <summary>Gets the immutable primary key index.</summary>
+        public ImmutableDictionary<TKey, TRow> Rows { get; }
+
+        /// <summary>Gets the notification for the next commit.</summary>
+        internal TaskCompletionSource Changed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+}

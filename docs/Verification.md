@@ -1,0 +1,40 @@
+# Building and verifying ReactiveDB
+
+Install the .NET 11 SDK, the .NET 10 runtime and the host Native AOT toolchain. Run from the solution directory. Repeat the framework-specific commands with `net11.0`.
+
+```sh
+dotnet build ReactiveDB.slnx -c Release -warnaserror
+dotnet run --project tests/ReactiveDB.Tests -c Release -f net10.0 -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml
+dotnet publish samples/Smoke -c Release -f net10.0 --use-current-runtime -o native
+dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*" --job short
+```
+
+Run the published Smoke executable. Exit code zero means reactive insertion, mapped SELECT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
+
+The BenchmarkDotNet comparison builds 1,000 integer entries. A preliminary .NET 10 Windows x64 ShortRun allocated 54.73 KB with the builder and 584.68 KB with repeated immutable additions. The timing intervals overlapped. Rerun on target hardware for throughput decisions.
+
+The [lag benchmark](../benchmarks/ReactiveDB.Benchmarks/WindowBenchmarks.cs) sums preceding values across 10,000 rows and 16 interleaved partitions. A Windows x64 .NET 10 in-process ShortRun measured 232.0 µs and 131.95 KB for buffering partition lists and directly summing their elements, versus 477.4 µs and 2.63 KB for consuming every pair from the streaming lag operator. The buffered baseline does less work because it does not emit individual results.
+
+The [SQL window benchmark](../benchmarks/ReactiveDB.Benchmarks/SqlWindowBenchmarks.cs) evaluates rank and lag on 10,000 generated non-null integers. Sharing one ordering allocated 3.38 MB per query compared with 3.73 MB for two separate sort orders. The [moving sum benchmark](../benchmarks/ReactiveDB.Benchmarks/FrameBenchmarks.cs) uses a 100-row frame over consecutive unique integers. In the same run, `ROWS`, `GROUPS` and numeric `RANGE` each allocated 3.68 MB. Replacing a list of peer boundaries with moving cursors reduced the `GROUPS` result from 3.81 MB. Timing intervals overlapped for these SQL comparisons.
+
+The [journal benchmark](../benchmarks/ReactiveDB.Benchmarks/JournalBenchmarks.cs) starts with 100,000 integers and commits one insert per operation, with 128 operations per iteration. A Windows x64 .NET 10 ShortRun measured 2.276 ms and 10.51 KB allocated per commit with compaction deferred, compared with 7.368 ms and 2,584.42 KB when checkpointing after every insert. Timing intervals overlapped. The deferred measurement excludes subsequent compaction and recovery, so choose a checkpoint interval with journal size and restart time in mind.
+
+The [ordering benchmark](../benchmarks/ReactiveDB.Benchmarks/OrderBenchmarks.cs) reads ten rows after ordering 10,000 integers by two keys. A Windows x64 .NET 10 ShortRun measured 411.8 µs and 482.37 KB with SQL `LIMIT 10`, compared with 3,835.0 µs and 1,504.65 KB when sorting all matches and stopping the consumer after ten rows. Timing intervals overlapped. The bounded plan still evaluates both keys on every input row.
+
+The [series benchmark](../benchmarks/ReactiveDB.Benchmarks/SeriesBenchmarks.cs) calculates count, sum, minimum, maximum and average over 10,000 integers. A Windows x64 .NET 10 ShortRun measured 19.00 µs and 15.64 KB for endpoint calculations and 1,573.82 µs and 1,194.13 KB for a scan forced by an always-true `WHERE i IS NOT NULL` predicate. Both timings include query binding. The scan measurement includes predicate evaluation. The shortcut for simple reductions saved 0.98 KB per invocation on each path compared with parsing every projection as a scalar expression. Both elapsed times increased between runs, so these measurements establish an allocation saving only for the shortcut.
+
+The [cast benchmark](../benchmarks/ReactiveDB.Benchmarks/CastBenchmarks.cs) sums 10,000 text fields with `TRY_CAST(value AS INTEGER)`. Every tenth field contains invalid text. A Windows x64 .NET 10 ShortRun measured 606.5 µs when every input went through the decimal parser and 410.2 µs with direct integer parsing followed by decimal fallback. Both runs allocated 219.38 KB per query. The timing intervals overlap. The test excludes formatting the input strings.
+
+The [ordered aggregate benchmark](../benchmarks/ReactiveDB.Benchmarks/OrderedAggregateBenchmarks.cs) selects the highest of 10,000 generated integers. A Windows x64 .NET 10 ShortRun measured the following means and allocations per query, including binding.
+
+| Query strategy | Mean | Allocated |
+| --- | ---: | ---: |
+| Sort a derived table and take the first value | 6,422.55 µs | 3,621.21 KB |
+| Retain one candidate with a computed key, `FIRST(i ORDER BY i + 0 DESC)` | 1,119.89 µs | 716.34 KB |
+| Resolve the endpoint directly, `FIRST(i ORDER BY i DESC)` | 17.36 µs | 11.21 KB |
+
+The computed key forces a scan and includes arithmetic costs. The direct endpoint optimization applies to unfiltered series. The derived-table timings varied widely, so use the allocation figures and rerun on target hardware before drawing throughput conclusions.
+
+The [non-null window benchmark](../benchmarks/ReactiveDB.Benchmarks/NonNullBenchmarks.cs) runs `LAG` and `LEAD` on 10,000 rows with every tenth value present. Using identical argument text lets both functions share prefix counts and compacted values. A Windows x64 .NET 10 in-process ShortRun allocated 5.60 MB per shared query and 5.71 MB when using different casing to force separate indexes. Timing intervals overlapped.
+
+The [join benchmark](../benchmarks/ReactiveDB.Benchmarks/JoinBenchmarks.cs) joins two series of 500 non-null integers on Windows x64 with .NET 10. Before indexing null-safe equality, a ShortRun measured 10.403 ms and 385.18 KB per `IS NOT DISTINCT FROM` query. After indexing it, another in-process ShortRun measured 157.6 µs and 466.44 KB. The hash index trades memory for fewer comparisons. In the second run ordinary equality measured 154.7 µs and 459.24 KB, and `USING` measured 167.1 µs and 451.55 KB. The timing intervals overlap among the indexed variants. These results describe non-null keys with one match each.

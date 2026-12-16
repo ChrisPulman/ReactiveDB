@@ -1,0 +1,117 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Binds integral range and generate_series sources without allocating an intermediate row per value.</summary>
+/// <param name="start">First value.</param>
+/// <param name="step">Nonzero increment.</param>
+/// <param name="bound">Exclusive bound in extended precision.</param>
+internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnumerable<long>
+{
+    /// <inheritdoc/>
+    public async IAsyncEnumerator<long> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+    {
+        await Task.CompletedTask.ConfigureAwait(false);
+        for (var current = (Int128)start; step > 0 ? current < bound : current > bound; current += step)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return (long)current;
+        }
+    }
+
+    /// <summary>Creates a projected series or an unfiltered join input.</summary>
+    /// <param name="statement">Bound FROM and JOIN syntax.</param>
+    /// <param name="right">Use the right source.</param>
+    /// <param name="projection">Projection to apply to the generated values.</param>
+    /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <returns>Lazy sequence and output names.</returns>
+    /// <exception cref="FormatException">Invalid argument list or unsupported function.</exception>
+    internal static SqlResult Bind(Match statement, bool right, Match projection, CancellationToken cancellationToken)
+    {
+        var groups = statement.Groups;
+        var name = groups[right ? "right" : "table"].Value.ToLowerInvariant();
+        if (name is not ("range" or "generate_series"))
+        {
+            throw new FormatException("Unsupported table function.");
+        }
+
+        var arguments = groups[right ? "rightArgs" : "args"].Value;
+        var alias = groups[right ? "rightColumn" : "column"].Value;
+        var bounds = Bounds(arguments);
+        var exclusive = (Int128)bounds.Stop;
+        if (name == "generate_series")
+        {
+            exclusive += Math.Sign(bounds.Step);
+        }
+
+        var values = new SqlSeries(bounds.Start, bounds.Step, exclusive);
+        var columns = new Dictionary<string, Func<long, object?>> { [alias.Length == 0 ? name : alias] = static value => value };
+        return SqlExtensions.Bind(values, projection, columns, cancellationToken);
+    }
+
+    /// <summary>Computes exact aggregates from the two endpoints, including for descending progressions.</summary>
+    /// <param name="operation">Validated aggregate name.</param>
+    /// <returns>Scalar in the same representation as a streamed reduction.</returns>
+    internal object? Reduce(string operation)
+    {
+        const int divisor = 2;
+        var width = (bound - start) * Math.Sign(step);
+        var stride = Int128.Abs(step);
+        var count = Int128.Max(0, (width + stride - 1) / stride);
+        if (operation == "COUNT")
+        {
+            return checked((long)count);
+        }
+
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var last = (long)(start + ((count - 1) * step));
+        var endpoints = (Int128)start + last;
+        return operation switch
+        {
+            "FIRST" or "ANY_VALUE" => (object)start,
+            "LAST" => (object)last,
+            "MIN" => (object)Math.Min(start, last),
+            "MAX" => (object)Math.Max(start, last),
+            "AVG" => (decimal)endpoints / divisor,
+            _ => (decimal)(endpoints * count / divisor),
+        };
+    }
+
+    /// <summary>Parses signed 64-bit bounds and a nonzero step.</summary>
+    /// <param name="arguments">Comma-separated integers.</param>
+    /// <returns>Start, stop and increment.</returns>
+    /// <exception cref="FormatException">Malformed integer or invalid step.</exception>
+    private static (long Start, long Stop, long Step) Bounds(string arguments)
+    {
+        const int maximum = 3;
+        const int stepIndex = 2;
+        Span<long> bounds = stackalloc long[maximum];
+        var count = 0;
+        foreach (var part in arguments.AsSpan().Split(','))
+        {
+            if (count == maximum || !long.TryParse(arguments.AsSpan(part), NumberStyles.Integer, CultureInfo.InvariantCulture, out bounds[count]))
+            {
+                throw new FormatException("Expected one to three signed integers.");
+            }
+
+            count++;
+        }
+
+        if (count == 1)
+        {
+            return (0, bounds[0], 1);
+        }
+
+        var step = count == maximum ? bounds[stepIndex] : 1;
+        return step != 0 ? (bounds[0], bounds[1], step) : throw new FormatException("Series step cannot be zero.");
+    }
+}

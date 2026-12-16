@@ -1,0 +1,211 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Resolves nested relations against the same captured physical inputs on every enumeration.</summary>
+/// <param name="sql">Nested query text.</param>
+/// <param name="bind">Binds physical inputs at query creation.</param>
+/// <param name="cancellationToken">Query cancellation.</param>
+internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, CancellationToken cancellationToken) : IAsyncEnumerable<Row>
+{
+    /// <summary>Bound physical leaves, populated before exposing the executable stream.</summary>
+    private readonly Dictionary<string, SqlResult> _inputs = [];
+
+    /// <summary>First bound execution, claimed by exactly one consumer.</summary>
+    private IAsyncEnumerable<Row>? _first;
+
+    /// <summary>Chooses the direct path or builds a scoped query.</summary>
+    /// <param name="sql">Query text.</param>
+    /// <param name="binder">Physical table binder.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Reusable result stream.</returns>
+    internal static IAsyncEnumerable<Row> Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        if (!SqlNesting.Nested.IsMatch(sql))
+        {
+            return SqlCompound.Execute(sql, binder, token).Rows;
+        }
+
+        var scope = new SqlScope(sql, binder, token);
+        scope._first = scope.CreateStream();
+        return scope;
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    IAsyncEnumerator<Row> IAsyncEnumerable<Row>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
+        (Interlocked.Exchange(ref _first, null) ?? CreateStream()).GetAsyncEnumerator(cancellationToken);
+
+    /// <summary>Creates independent materialization buffers for one consumer.</summary>
+    /// <returns>Bound query stream.</returns>
+    private IAsyncEnumerable<Row> CreateStream()
+    {
+        var tables = new Dictionary<string, SqlResult>(StringComparer.OrdinalIgnoreCase);
+        return Build(sql, tables, 0).Rows;
+    }
+
+    /// <summary>Materializes only when first used, sharing one result among references within this execution.</summary>
+    /// <param name="input">Bound definition.</param>
+    /// <returns>Replayable relation.</returns>
+    private SqlResult Materialize(SqlResult input)
+    {
+        Row[]? cache = null;
+        return new(input.Names, Replay(cancellationToken));
+
+        async IAsyncEnumerable<Row> Replay([EnumeratorCancellation] CancellationToken token)
+        {
+            cache ??= await input.Rows.ToArrayAsync(token).ConfigureAwait(false);
+            foreach (var row in cache)
+            {
+                token.ThrowIfCancellationRequested();
+                yield return row;
+            }
+        }
+    }
+
+    /// <summary>Builds a lexical scope, resolving each definition before exposing its name.</summary>
+    /// <param name="sql">SQL text for this scope.</param>
+    /// <param name="tables">Inherited names.</param>
+    /// <param name="depth">Nested source depth.</param>
+    /// <returns>Resolved query.</returns>
+    /// <exception cref="FormatException">Nesting limit exceeded.</exception>
+    private SqlResult Build(string sql, Dictionary<string, SqlResult> tables, int depth)
+    {
+        const int maximumDepth = 64;
+        if (depth >= maximumDepth)
+        {
+            throw new FormatException("Too many nested query scopes.");
+        }
+
+        var text = sql.TrimStart();
+        if (text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
+        {
+            text = Definitions(text["WITH".Length..], tables, depth);
+        }
+
+        var open = SqlNesting.FindSource(text);
+        while (open >= 0)
+        {
+            var close = SqlNesting.Close(text, open + 1);
+            var result = Build(text[(open + 1)..close], new(tables, StringComparer.OrdinalIgnoreCase), depth + 1);
+            var index = tables.Count;
+            var name = $"__derived_{index}";
+            while (text.Contains(name, StringComparison.OrdinalIgnoreCase) || tables.ContainsKey(name))
+            {
+                index++;
+                name = $"__derived_{index}";
+            }
+
+            var remaining = SqlNesting.SkipAlias(text[(close + 1)..], out var columns);
+            tables.Add(name, Rename(result, columns));
+            text = $"{text[..open]} {name}{remaining}";
+            open = SqlNesting.FindSource(text);
+        }
+
+        return SqlCompound.Execute(text, statement => Select(statement, tables), cancellationToken);
+    }
+
+    /// <summary>Processes comma-separated WITH definitions in dependency order.</summary>
+    /// <param name="text">Text following WITH.</param>
+    /// <param name="tables">Visible relations.</param>
+    /// <param name="depth">Nesting depth.</param>
+    /// <returns>Body of the main query.</returns>
+    /// <exception cref="FormatException">Malformed or duplicate definition.</exception>
+    private string Definitions(string text, Dictionary<string, SqlResult> tables, int depth)
+    {
+        var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (true)
+        {
+            var header = SqlNesting.Header.Match(text);
+            var name = header.Groups["name"].Value;
+            if (!header.Success || !declared.Add(name))
+            {
+                throw new FormatException("Expected a unique WITH name and an AS subquery.");
+            }
+
+            var close = SqlNesting.Close(text, header.Length);
+            var inner = Build(text[header.Length..close], new(tables, StringComparer.OrdinalIgnoreCase), depth + 1);
+            var input = Rename(inner, header.Groups["names"].Value);
+            tables[name] = header.Groups["mode"].Value.StartsWith("NOT", StringComparison.OrdinalIgnoreCase) ? input : Materialize(input);
+            text = text[(close + 1)..].TrimStart();
+            if (!text.StartsWith(','))
+            {
+                return text;
+            }
+
+            text = text[1..];
+        }
+    }
+
+    /// <summary>Applies an optional column list from a CTE or derived table.</summary>
+    /// <param name="input">Original relation.</param>
+    /// <param name="columns">Comma-separated replacement names.</param>
+    /// <returns>The renamed input.</returns>
+    /// <exception cref="FormatException">Names are not unique or have the wrong width.</exception>
+    private SqlResult Rename(SqlResult input, string columns)
+    {
+        if (columns.Length == 0)
+        {
+            return input;
+        }
+
+        var names = columns.Split(',', StringSplitOptions.TrimEntries);
+        if (names.Length != input.Names.Length || new HashSet<string>(names, StringComparer.OrdinalIgnoreCase).Count != names.Length)
+        {
+            throw new FormatException("Column names must be unique and match the projection width.");
+        }
+
+        return new(names, SqlSet.Remap(input.Rows, names, input.Names, cancellationToken));
+    }
+
+    /// <summary>Resolves a leaf projection or a join over physical and local relations.</summary>
+    /// <param name="statement">Parsed statement.</param>
+    /// <param name="tables">Local relations.</param>
+    /// <returns>Bound projection.</returns>
+    private SqlResult Select(Match statement, Dictionary<string, SqlResult> tables)
+    {
+        var name = statement.Groups["table"].Value;
+        if (statement.Groups["right"].Success)
+        {
+            var left = Resolve(name);
+            var right = Resolve(statement.Groups["right"].Value);
+            return CatalogQuery.BindJoin(statement, left, right, cancellationToken);
+        }
+
+        if (!tables.TryGetValue(name, out var relation))
+        {
+            return Physical(statement);
+        }
+
+        var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in relation.Names)
+        {
+            columns.Add(column, row => row[column]);
+        }
+
+        return SqlExtensions.Bind(relation.Rows, statement, columns, cancellationToken);
+
+        SqlResult Resolve(string table) => tables.TryGetValue(table, out var local) ? local : Physical(SqlGrammar.Parse($"SELECT * FROM {table}"));
+    }
+
+    /// <summary>Captures a physical leaf once during initial binding.</summary>
+    /// <param name="statement">Selection on a physical source.</param>
+    /// <returns>Reusable snapshot scan.</returns>
+    private SqlResult Physical(Match statement)
+    {
+        ref var input = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_inputs, statement.Value, out var exists);
+        if (!exists)
+        {
+            input = bind(statement);
+        }
+
+        return input;
+    }
+}

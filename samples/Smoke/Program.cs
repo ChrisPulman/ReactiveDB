@@ -1,0 +1,137 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using ReactiveDB;
+using ReactiveUI.Primitives;
+using ReactiveUI.Primitives.Async;
+
+var table = new Table<int, int>(static value => value);
+
+var input = new Table<int, int>(static value => value);
+
+_ = await input.InsertAsync([0, 1]).ConfigureAwait(false);
+
+_ = await input.ReadAsync().InsertInto(table).AsSignal().CollectArrayAsync().ConfigureAwait(false);
+
+var columns = new Dictionary<string, Func<int, object?>> { ["id"] = static value => value };
+
+var query = table.ReadAsync().QuerySql("SELECT id FROM numbers WHERE id IS NOT NULL ORDER BY 1 DESC NULLS FIRST, id LIMIT 1", columns);
+
+var rows = await query.ToSignal().CollectArrayAsync().ConfigureAwait(false);
+
+var database = new Database();
+
+var numbers = new TableDefinition<int, int>("numbers", static id => id).WithColumn("id", static id => id);
+
+_ = await database.WriteAsync(
+    async (transaction, token) =>
+    {
+        _ = await transaction.Create(numbers).InsertFromAsync(table.ReadAsync(token), token).ConfigureAwait(false);
+    },
+    CancellationToken.None).ConfigureAwait(false);
+
+var catalog = await database.Current.QuerySql("SELECT COUNT(DISTINCT id) AS n FROM numbers WHERE id IS NOT NULL", CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+const string combined = "WITH t AS (SELECT id FROM numbers) SELECT id FROM t SEMI JOIN numbers USING (id) UNION BY NAME SELECT id FROM (SELECT id FROM t) AS nested";
+
+var matchCount = await database.Current.QuerySql(combined, CancellationToken.None).CountAsync().ConfigureAwait(false);
+
+const string joinQuery = "SELECT a.id FROM numbers AS a JOIN range(2) b(id) ON b.id IS NOT DISTINCT FROM a.id WHERE a.id > 0";
+
+var matched = await database.Current.QuerySql(joinQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+if (matched["id"] is not 1)
+{
+    return 1;
+}
+
+var current = database.Current.Open(numbers).ReadAsync();
+
+var joined = current.InnerHashJoin(input.ReadAsync(), static x => x, static y => y, static (x, y) => x + y, null, CancellationToken.None);
+
+var filtered = joined.ExceptAll(new Table<int, int>(static id => id).ReadAsync());
+
+const string aggregateQuery = "SELECT SUM(id) AS total FROM numbers WHERE id BETWEEN 0 AND 2 AND id IN (0, 2) HAVING total = 2 AND COUNT(*) > 0 ORDER BY ALL DESC";
+
+var group = await filtered.QuerySql(aggregateQuery, columns).SingleAsync().ConfigureAwait(false);
+
+const string generatedSql = "WITH source(id) AS (VALUES (0), (1) UNION ALL SELECT 1) SELECT SUM(id) AS total FROM source UNION SELECT SUM(n) FROM range(2, 3) t(n)";
+
+var generated = await database.Current.QuerySql(generatedSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+const string scalarQuery = "SELECT ABS(SUM(CAST(i AS INT) * i) FILTER (WHERE i > 0)) AS squares, LIST(i ORDER BY i DESC) AS items,"
+    + " STRING_AGG(i, ',' ORDER BY i DESC) AS digits, FIRST(i ORDER BY i) AS head,"
+    + " CASE WHEN COUNT(*) = 3 THEN IF(MAX(i)::DECIMAL(5,2) = 2, TRY_CAST('bad' AS INT) IS NULL, FALSE) ELSE FALSE END AS valid FROM range(3) t(i)"
+    + " WHERE DATE '2024-02-29'::TIMESTAMP::DATE = CAST('2024-02-29' AS DATE) AND (i + 1) > 0 AND CONCAT('v', i) LIKE 'v_' HAVING ABS(SUM(i * i)) = 5 AND BOOL_AND(i >= 0) AND LAST(i) = 2";
+
+var scalar = await database.Current.QuerySql(scalarQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+const int expectedItems = 3;
+
+const decimal expectedSquares = 5M;
+
+var lag = await current.Lag(static _ => 0, static x => x).CountAsync().ConfigureAwait(false);
+
+const decimal expectedTotal = 2M;
+
+using var csv = new StringReader("a,\"b,c\"\n");
+
+await using var output = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+
+_ = await Csv.WriteAsync(Csv.ReadAsync(csv, CancellationToken.None), output, CancellationToken.None).ConfigureAwait(false);
+
+if (scalar["digits"] is not "2,1,0" || scalar["head"] is not 0L
+    || scalar["valid"] is not true || scalar["items"] is not IReadOnlyList<object?> { Count: expectedItems }
+    || scalar["squares"] is not expectedSquares || generated["total"] is not expectedTotal || output.ToString() != "a,\"b,c\"\n")
+{
+    return 1;
+}
+
+const string windowSql = "SELECT ROW_NUMBER() OVER w AS rn, LAG(i IGNORE NULLS) OVER w AS previous,"
+    + " SUM(i) OVER (w ROWS 1 PRECEDING) AS rolling, SUM(i) OVER (w ROWS 1 PRECEDING EXCLUDE CURRENT ROW) AS prior_sum"
+    + " FROM range(2) t(i) WINDOW w AS (ORDER BY i) QUALIFY rn = 2";
+
+var window = await database.Current.QuerySql(windowSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+if (window["previous"] is not 0L || window["rolling"] is not 1M || window["prior_sum"] is not 0M)
+{
+    return 1;
+}
+
+var directory = Directory.CreateTempSubdirectory();
+
+try
+{
+    var path = Path.Combine(directory.FullName, "smoke.dbrx");
+    var schema = new DatabaseSchema().Register(numbers, SmokeJsonContext.Default.Int32Array);
+    await using (var file = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false))
+    {
+        _ = await file.WriteAsync(
+            async (transaction, token) =>
+            {
+                _ = await transaction.Create(numbers).InsertFromAsync(current, token).ConfigureAwait(false);
+            },
+            CancellationToken.None).ConfigureAwait(false);
+        _ = await file.WriteAsync(
+            async (transaction, token) =>
+            {
+                _ = await transaction.Open(numbers).InsertAsync([int.MaxValue], token).ConfigureAwait(false);
+            },
+            CancellationToken.None).ConfigureAwait(false);
+    }
+
+    await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false);
+    var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
+    await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
+    if (restoredCount != lag + 1)
+    {
+        return 1;
+    }
+}
+finally
+{
+    directory.Delete(recursive: true);
+}
+
+return catalog["n"] is long count && count == lag && matchCount == lag && rows.Length == 1 && rows[0]["id"] is 1 && group["total"] is expectedTotal && lag == table.Current.Rows.Count ? 0 : 1;

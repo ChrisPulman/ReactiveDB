@@ -1,0 +1,119 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+
+namespace ReactiveDB;
+
+/// <summary>One output computed from a sorted partition.</summary>
+/// <typeparam name="T">Input row.</typeparam>
+/// <param name="Name">Output name.</param>
+/// <param name="Evaluate">Bound evaluator.</param>
+internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall<T>.Frame, object?> Evaluate)
+{
+    /// <summary>Resolves arguments and validates function arity.</summary>
+    /// <param name="name">Output alias.</param>
+    /// <param name="function">Function identifier.</param>
+    /// <param name="arguments">Argument text.</param>
+    /// <param name="columns">Source accessors.</param>
+    /// <returns>Bound projection.</returns>
+    /// <exception cref="FormatException">Invalid call.</exception>
+    internal static SqlWindowCall<T> Bind(string name, string function, string arguments, Dictionary<string, Func<T, object?>> columns)
+    {
+        var args = arguments.Length == 0 ? [] : SqlGrammar.Split(arguments);
+        var kind = function.ToUpperInvariant();
+        if (args.Length == 0)
+        {
+            return new(name, kind switch
+            {
+                "ROW_NUMBER" => static f => (long)(f.Position - f.Start + 1),
+                "RANK" => static f => (long)(f.First - f.Start + 1),
+                "DENSE_RANK" => static f => f.Dense,
+                "PERCENT_RANK" => static f => f.End - f.Start == 1 ? 0D : (double)(f.First - f.Start) / (f.End - f.Start - 1),
+                "CUME_DIST" => static f => (double)(f.After - f.Start) / (f.End - f.Start),
+                _ => throw new FormatException("Expected a ranking function without arguments."),
+            });
+        }
+
+        if (kind == "NTILE" && args.Length == 1)
+        {
+            var buckets = SqlGrammar.WindowNumber(args[0], 1);
+            return new(name, f => f.Tile(buckets));
+        }
+
+        return BindValue(name, kind, args, columns);
+    }
+
+    /// <summary>Resolves value and offset expressions.</summary>
+    /// <param name="name">Alias.</param>
+    /// <param name="kind">Normalized identifier.</param>
+    /// <param name="args">Arguments.</param>
+    /// <param name="columns">Source accessors.</param>
+    /// <returns>Bound value function.</returns>
+    /// <exception cref="FormatException">Invalid value function.</exception>
+    private static SqlWindowCall<T> BindValue(string name, string kind, string[] args, Dictionary<string, Func<T, object?>> columns)
+    {
+        const int maxArguments = 3;
+        var read = new SqlExpression<T>(args[0], columns).Bind();
+        if (kind is "LAG" or "LEAD" && args.Length <= maxArguments)
+        {
+            var offset = args.Length == 1 ? 1 : SqlGrammar.WindowNumber(args[1], 0);
+            var distance = kind == "LAG" ? -offset : offset;
+            var fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns).Bind() : null;
+            return new(name, f =>
+            {
+                var target = (long)f.Position + distance;
+                return target >= f.Start && target < f.End ? read(f.At((int)target)) : fallback?.Invoke(f.At(f.Position));
+            });
+        }
+
+        if (kind == "NTH_VALUE" && args.Length == 2)
+        {
+            var ordinal = SqlGrammar.WindowNumber(args[1], 1);
+            return new(name, f => ordinal <= f.Length ? read(f.At(f.Gap.Map(f.Lower + ordinal - 1))) : null);
+        }
+
+        return new(name, (kind, args.Length) switch
+        {
+            ("FIRST_VALUE", 1) => f => f.Length == 0 ? null : read(f.At(f.Gap.Map(f.Lower))),
+            ("LAST_VALUE", 1) => f => f.Length == 0 ? null : read(f.At(f.Gap.Map(f.Lower + f.Length - 1))),
+            _ => throw new FormatException("Invalid window function or argument count."),
+        });
+    }
+
+    /// <summary>Position, partition bounds and peer bounds with exclusive ends.</summary>
+    /// <param name="Rows">Filtered source.</param>
+    /// <param name="Indices">Sorted row indices.</param>
+    /// <param name="Start">Partition start.</param>
+    /// <param name="End">Partition end.</param>
+    /// <param name="First">Peer start.</param>
+    /// <param name="After">Peer end.</param>
+    /// <param name="Position">Current position.</param>
+    /// <param name="Dense">One-based peer number.</param>
+    /// <param name="Lower">Frame start.</param>
+    /// <param name="Upper">Exclusive frame end.</param>
+    /// <param name="Gap">Excluded rows.</param>
+    internal readonly record struct Frame(List<T> Rows, int[] Indices, int Start, int End, int First, int After, int Position, long Dense, int Lower, int Upper, SqlFrameGap Gap)
+    {
+        /// <summary>Gets the number of remaining positions.</summary>
+        internal int Length => Upper - Lower - Gap.Count;
+
+        /// <summary>Reads a source row by sorted index.</summary>
+        /// <param name="index">Sorted position.</param>
+        /// <returns>Original row.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal T At(int index) => Rows[Indices[index]];
+
+        /// <summary>Distributes the remainder among the first buckets.</summary>
+        /// <param name="count">Requested bucket count.</param>
+        /// <returns>Bucket number.</returns>
+        internal long Tile(int count)
+        {
+            var size = (End - Start) / count;
+            var larger = ((End - Start) % count) * (size + 1L);
+            var index = Position - Start;
+            return index < larger ? 1 + (index / (size + 1L)) : 1 + ((index - ((End - Start) % count)) / size);
+        }
+    }
+}

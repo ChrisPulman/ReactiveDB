@@ -1,0 +1,468 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Reflection-free SQL SELECT over mapped asynchronous rows.</summary>
+public static class SqlExtensions
+{
+    /// <summary>Extension members for <c>IAsyncEnumerable&lt;T&gt;</c>.</summary>
+    /// <typeparam name="T">The row type.</typeparam>
+    /// <param name="source">The row stream.</param>
+    extension<T>(IAsyncEnumerable<T> source)
+    {
+        /// <summary>Supports SELECT columns FROM name, an optional WHERE predicate, ORDER BY and LIMIT/OFFSET. Column names are case insensitive. Ordering buffers the source.</summary>
+        /// <param name="sql">The SELECT statement.</param>
+        /// <param name="columns">Explicit column accessors.</param>
+        /// <returns>The projected rows.</returns>
+        /// <exception cref="FormatException">Unsupported syntax or duplicate projection.</exception>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, IReadOnlyDictionary<string, Func<T, object?>> columns) =>
+            source.QuerySql(sql, columns, CancellationToken.None);
+
+        /// <summary>Supports SELECT columns FROM name, an optional WHERE predicate, ORDER BY and LIMIT/OFFSET. Column names are case insensitive. Ordering buffers the source.</summary>
+        /// <param name="sql">The SELECT statement.</param>
+        /// <param name="columns">Explicit column accessors.</param>
+        /// <param name="cancellationToken">Cancels this query.</param>
+        /// <returns>The projected rows.</returns>
+        /// <exception cref="FormatException">Unsupported syntax or duplicate projection.</exception>
+        public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, IReadOnlyDictionary<string, Func<T, object?>> columns, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            return SqlScope.Execute(sql, BindStream, cancellationToken);
+
+            SqlResult BindStream(Match statement)
+            {
+                if (statement.Groups["right"].Success)
+                {
+                    throw new FormatException("JOIN requires a database catalog.");
+                }
+
+                return Bind(source, statement, columns, cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>Binds column accessors to the selected table.</summary>
+    /// <typeparam name="T">Stored row type.</typeparam>
+    /// <param name="source">Captured snapshot rows.</param>
+    /// <param name="statement">Parsed SQL.</param>
+    /// <param name="columns">Schema accessors.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <param name="visible">Optional join wildcard projection.</param>
+    /// <returns>Executable stream.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static SqlResult Bind<T>(
+        IAsyncEnumerable<T> source,
+        Match statement,
+        IReadOnlyDictionary<string, Func<T, object?>> columns,
+        CancellationToken cancellationToken,
+        string[]? visible = null)
+    {
+        var plan = new SqlPlan<T>(source, statement, columns, visible);
+        return new(plan.Names, plan.Core(cancellationToken));
+    }
+
+    /// <summary>Parsed query state.</summary>
+    /// <typeparam name="T">The row type.</typeparam>
+    private sealed class SqlPlan<T>
+    {
+        /// <summary>Shared comparison delegate for filters and reductions.</summary>
+        private static readonly Comparison<object?> CompareValues = SqlComparison.Compare;
+
+        /// <summary>Optional grouped projection.</summary>
+        private readonly SqlAggregate<T>? _aggregate;
+
+        /// <summary>Optional window projection.</summary>
+        private readonly SqlWindowProjection<T>? _window;
+
+        /// <summary>Asynchronous input supplied by the caller.</summary>
+        private readonly IAsyncEnumerable<T> _source;
+
+        /// <summary>Case-insensitive accessors.</summary>
+        private readonly Dictionary<string, Func<T, object?>> _mapping;
+
+        /// <summary>Columns in projection order.</summary>
+        private readonly string[] _names;
+
+        /// <summary>Bound WHERE predicate.</summary>
+        private readonly Func<T, bool?>? _filter;
+
+        /// <summary>Sort key column.</summary>
+        private readonly SqlOrder[] _order;
+
+        /// <summary>Maximum number of output rows.</summary>
+        private readonly int _limit;
+
+        /// <summary>Number of qualifying rows to skip.</summary>
+        private readonly int _offset;
+
+        /// <summary>Initializes a new instance of the <see cref="SqlPlan{T}"/> class.</summary>
+        /// <param name="source">Source rows.</param>
+        /// <param name="match">Parsed query.</param>
+        /// <param name="columns">Column accessors.</param>
+        /// <param name="visible">Optional join wildcard projection.</param>
+        /// <exception cref="FormatException">Unsupported syntax or duplicate projection.</exception>
+        public SqlPlan(IAsyncEnumerable<T> source, Match match, IReadOnlyDictionary<string, Func<T, object?>> columns, string[]? visible)
+        {
+            _source = source;
+            ArgumentNullException.ThrowIfNull(columns);
+            _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
+            foreach (var column in _mapping)
+            {
+                ArgumentNullException.ThrowIfNull(column.Value);
+            }
+
+            var selected = match.Groups["select"].Value.Trim();
+            _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
+            if (match.Groups["filter"].Success)
+            {
+                _filter = new SqlPredicate<T>(match.Groups["filter"].Value, _mapping, CompareValues).Bind();
+            }
+
+            var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlGrammar.WindowCall.IsMatch(name));
+            var order = match.Groups["order"].Value;
+            var group = ResolveGroup(match, aggregate);
+            var having = match.Groups["having"].Value;
+            var grouped = IsGrouped(aggregate, group, having);
+            var definitions = SqlWindowNames.Parse(match.Groups["windows"].Value);
+            var qualify = match.Groups["qualify"].Value;
+            if (Array.Exists(_names, SqlGrammar.WindowCall.IsMatch))
+            {
+                _window = BindWindow(grouped, qualify, order, definitions);
+                _order = _window.Order;
+            }
+            else if (qualify.Length != 0)
+            {
+                throw new FormatException("QUALIFY requires a window projection.");
+            }
+            else if (grouped)
+            {
+                _aggregate = new(_names, group, _mapping, order, having, CompareValues);
+                _order = _aggregate.Order;
+            }
+            else
+            {
+                _mapping = BindAliases();
+                _order = SqlOrder.Bind(order, _names);
+                ValidateProjection();
+            }
+
+            _limit = match.Groups["limit"].Success ? int.Parse(match.Groups["limit"].Value, CultureInfo.InvariantCulture) : int.MaxValue;
+            _offset = match.Groups["offset"].Success ? int.Parse(match.Groups["offset"].Value, CultureInfo.InvariantCulture) : 0;
+        }
+
+        /// <summary>Gets projected column names, including aggregate aliases.</summary>
+        internal string[] Names => _names;
+
+        /// <summary>Gets a value indicating whether results require a buffered projection.</summary>
+        private bool RequiresMaterialization => _window is not null || _aggregate is not null;
+
+        /// <summary>Enumerates projected rows.</summary>
+        /// <param name="cancellationToken">The cancellationToken value.</param>
+        /// <returns>The query operation result.</returns>
+        public async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Core([EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            if (_limit == 0)
+            {
+                yield break;
+            }
+
+            if (RequiresMaterialization)
+            {
+                var results = await MaterializeAsync(cancellationToken).ConfigureAwait(false);
+                foreach (var result in GroupPage(results))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    yield return result;
+                }
+
+                yield break;
+            }
+
+            if (_order.Length != 0)
+            {
+                var sorted = await SortAsync(cancellationToken).ConfigureAwait(false);
+                var count = Math.Min(sorted.Count - _offset, _limit);
+                for (var index = 0; index < count; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    yield return Project(sorted[index + _offset].Row);
+                }
+
+                yield break;
+            }
+
+            var remaining = _limit;
+            var skip = _offset;
+            await using var cursor = _source.GetAsyncEnumerator(cancellationToken);
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var row = cursor.Current;
+                if (!Matches(row))
+                {
+                    continue;
+                }
+
+                if (skip > 0)
+                {
+                    skip--;
+                    continue;
+                }
+
+                yield return Project(row);
+                remaining--;
+                if (remaining == 0)
+                {
+                    yield break;
+                }
+            }
+        }
+
+        /// <summary>Appends a row of sort values or reuses a discarded row's space.</summary>
+        /// <param name="keys">Flat sort buffer.</param>
+        /// <param name="slot">Start of the key block.</param>
+        /// <param name="selectors">Accessors in sort order.</param>
+        /// <param name="item">Matching row.</param>
+        private static void CacheKeys(List<object?> keys, int slot, Func<T, object?>[] selectors, T item)
+        {
+            foreach (var selector in selectors)
+            {
+                if (slot == keys.Count)
+                {
+                    keys.Add(selector(item));
+                }
+                else
+                {
+                    keys[slot] = selector(item);
+                }
+
+                slot++;
+            }
+        }
+
+        /// <summary>Determines whether the query needs a reduction.</summary>
+        /// <param name="aggregate">Aggregate projection.</param>
+        /// <param name="group">Grouping clause.</param>
+        /// <param name="having">Group predicate.</param>
+        /// <returns>Whether to group.</returns>
+        private static bool IsGrouped(bool aggregate, string group, string having) => aggregate || group.Length > 0 || having.Length > 0;
+
+        /// <summary>Applies implicit grouping to distinct column lists.</summary>
+        /// <param name="match">Parsed statement.</param>
+        /// <param name="aggregate">Whether an aggregate is projected.</param>
+        /// <returns>Grouping specification.</returns>
+        /// <exception cref="FormatException">DISTINCT over grouped results is unsupported.</exception>
+        private static string ResolveGroup(Match match, bool aggregate)
+        {
+            var group = match.Groups["group"].Value;
+            if (!match.Groups["unique"].Success)
+            {
+                return group;
+            }
+
+            if (group.Length > 0 || aggregate)
+            {
+                throw new FormatException("DISTINCT over aggregate results is unsupported.");
+            }
+
+            return "ALL";
+        }
+
+        /// <summary>Builds grouped or windowed output.</summary>
+        /// <param name="token">Cancellation.</param>
+        /// <returns>Rows before final sorting.</returns>
+        private ValueTask<List<Dictionary<string, object?>>> MaterializeAsync(CancellationToken token) =>
+            _window is not null
+                ? _window.EvaluateAsync(_source, _filter, token)
+                : _aggregate!.ReduceAsync(_source, _filter, CompareValues, token);
+
+        /// <summary>Binds window projections.</summary>
+        /// <param name="grouped">Whether grouping was requested.</param>
+        /// <param name="qualify">Post-window predicate.</param>
+        /// <param name="order">Final ordering.</param>
+        /// <param name="definitions">Named window specifications.</param>
+        /// <returns>Projection and expanded labels.</returns>
+        /// <exception cref="FormatException">Conflicting grouping.</exception>
+        private SqlWindowProjection<T> BindWindow(bool grouped, string qualify, string order, Dictionary<string, string>? definitions)
+        {
+            if (grouped)
+            {
+                throw new FormatException("Apply windows to grouped results through a derived table.");
+            }
+
+            return new(_names, _mapping, qualify, order, definitions);
+        }
+
+        /// <summary>Orders grouped outputs and applies the requested page bounds.</summary>
+        /// <param name="results">Mutable group outputs.</param>
+        /// <returns>Projected result page.</returns>
+        private IEnumerable<Dictionary<string, object?>> GroupPage(List<Dictionary<string, object?>> results)
+        {
+            if (_order.Length != 0)
+            {
+                results.Sort((left, right) =>
+                {
+                    foreach (var key in _order)
+                    {
+                        var result = key.Compare(left[key.Name], right[key.Name]);
+                        if (result != 0)
+                        {
+                            return result;
+                        }
+                    }
+
+                    return 0;
+                });
+            }
+
+            for (var index = _offset; index < results.Count && index - _offset < _limit; index++)
+            {
+                yield return results[index];
+            }
+        }
+
+        /// <summary>Resolves aliases against the original input so aliases cannot shadow later inputs.</summary>
+        /// <returns>Accessors for projections and ordering.</returns>
+        private Dictionary<string, Func<T, object?>> BindAliases()
+        {
+            Dictionary<string, Func<T, object?>>? aliases = null;
+            for (var index = 0; index < _names.Length; index++)
+            {
+                var alias = SqlGrammar.ColumnAlias.Match(_names[index]);
+                var input = alias.Success ? alias.Groups["input"].Value : _names[index];
+                var output = alias.Success ? alias.Groups["output"].Value : input;
+                if (!alias.Success && _mapping.ContainsKey(input))
+                {
+                    continue;
+                }
+
+                aliases ??= new(_mapping, StringComparer.OrdinalIgnoreCase);
+                aliases[output] = _mapping.TryGetValue(input, out var read) ? read : new SqlExpression<T>(input, _mapping).Bind();
+                _names[index] = output;
+            }
+
+            return aliases ?? _mapping;
+        }
+
+        /// <summary>Checks ungrouped projection and ordering bindings.</summary>
+        /// <exception cref="FormatException">The projection repeats a column.</exception>
+        private void ValidateProjection()
+        {
+            foreach (var name in _names)
+            {
+                Validate(name);
+            }
+
+            if (new HashSet<string>(_names, StringComparer.OrdinalIgnoreCase).Count != _names.Length)
+            {
+                throw new FormatException("Duplicate projection column.");
+            }
+
+            foreach (var key in _order)
+            {
+                Validate(key.Name);
+            }
+        }
+
+        /// <summary>Checks a column binding before enumeration.</summary>
+        /// <param name="name">The name value.</param>
+        /// <exception cref="ArgumentException">Thrown when <c>!_mapping.ContainsKey(name)</c>.</exception>
+        private void Validate(string name)
+        {
+            if (!_mapping.ContainsKey(name))
+            {
+                throw new ArgumentException($"Unknown mapped column '{name}'.", "sql");
+            }
+        }
+
+        /// <summary>Evaluates the optional filter.</summary>
+        /// <param name="row">The row value.</param>
+        /// <returns>The query operation result.</returns>
+        private bool Matches(T row) => _filter is null || _filter(row) == true;
+
+        /// <summary>Projects a row into the selected columns.</summary>
+        /// <param name="row">Source row.</param>
+        /// <returns>Named output values.</returns>
+        private Dictionary<string, object?> Project(T row)
+        {
+            var result = new Dictionary<string, object?>(_names.Length, StringComparer.OrdinalIgnoreCase);
+            foreach (var name in _names)
+            {
+                result.Add(name, _mapping[name](row));
+            }
+
+            return result;
+        }
+
+        /// <summary>Caches keys in a flat buffer. For a bounded page the worst retained key owns the next reusable slot.</summary>
+        /// <param name="cancellationToken">Cancels reading.</param>
+        /// <returns>Matching rows in stable order.</returns>
+        private async ValueTask<List<(T Row, int Slot, long Position)>> SortAsync(CancellationToken cancellationToken)
+        {
+            var sorted = new List<(T Row, int Slot, long Position)>();
+            var selectors = Array.ConvertAll(_order, key => _mapping[key.Name]);
+            var keys = new List<object?>();
+            var capacity = (long)_limit + _offset;
+            var heap = capacity < int.MaxValue
+                ? new PriorityQueue<int, int>(Comparer<int>.Create((left, right) => CompareRows(sorted[right], sorted[left])))
+                : null;
+            var slot = 0;
+            long position = 0;
+            await using var cursor = _source.GetAsyncEnumerator(cancellationToken);
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var item = cursor.Current;
+                if (!Matches(item))
+                {
+                    continue;
+                }
+
+                CacheKeys(keys, slot, selectors, item);
+                var candidate = (item, slot, position);
+                position++;
+                if (sorted.Count < capacity)
+                {
+                    slot += selectors.Length;
+                    sorted.Add(candidate);
+                    heap?.Enqueue(sorted.Count - 1, sorted.Count - 1);
+                }
+                else
+                {
+                    var worst = heap!.Peek();
+                    if (CompareRows(candidate, sorted[worst]) < 0)
+                    {
+                        _ = heap.Dequeue();
+                        slot = sorted[worst].Slot;
+                        sorted[worst] = candidate;
+                        heap.Enqueue(worst, worst);
+                    }
+                }
+            }
+
+            sorted.Sort(CompareRows);
+            return sorted;
+
+            int CompareRows((T Row, int Slot, long Position) left, (T Row, int Slot, long Position) right)
+            {
+                for (var index = 0; index < _order.Length; index++)
+                {
+                    var result = _order[index].Compare(keys[left.Slot + index], keys[right.Slot + index]);
+                    if (result != 0)
+                    {
+                        return result;
+                    }
+                }
+
+                return left.Position.CompareTo(right.Position);
+            }
+        }
+    }
+}

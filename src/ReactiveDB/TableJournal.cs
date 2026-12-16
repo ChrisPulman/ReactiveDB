@@ -1,0 +1,86 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+
+namespace ReactiveDB;
+
+/// <summary>Encodes and replays changes using the same generated row codec as the checkpoint.</summary>
+/// <typeparam name="TKey">Primary key type.</typeparam>
+/// <typeparam name="TRow">Stored value type.</typeparam>
+internal static class TableJournal<TKey, TRow>
+    where TKey : notnull
+{
+    /// <summary>Records each touched key at most once. Deletions carry the original row so no key serializer is required.</summary>
+    /// <param name="writer">Journal output.</param>
+    /// <param name="staged">Transaction-local change tracking.</param>
+    /// <param name="frozen">Final table snapshot.</param>
+    /// <param name="previous">Table before the transaction.</param>
+    /// <param name="metadata">Source-generated array metadata.</param>
+    /// <param name="token">Cancels materialization.</param>
+    internal static void Append(
+        Utf8JsonWriter writer,
+        ITableState staged,
+        ITableState frozen,
+        ITableState? previous,
+        JsonTypeInfo<TRow[]> metadata,
+        CancellationToken token)
+    {
+        var after = ((Table<TKey, TRow>)frozen).Current;
+        writer.WriteNumberValue(after.Version);
+        var changes = ((Table<TKey, TRow>)staged).ChangedKeys;
+        if (changes is null)
+        {
+            JsonSerializer.Serialize(writer, TableStorage.CopyRows(after, token), metadata);
+            return;
+        }
+
+        var before = ((Table<TKey, TRow>)previous!).Current;
+        var upserts = new List<TRow>();
+        var deletes = new List<TRow>();
+        foreach (var pair in changes)
+        {
+            token.ThrowIfCancellationRequested();
+            if (after.Rows.TryGetValue(pair.Key, out var value))
+            {
+                upserts.Add(value);
+            }
+            else if (before.Rows.TryGetValue(pair.Key, out var removed))
+            {
+                deletes.Add(removed);
+            }
+        }
+
+        JsonSerializer.Serialize(writer, upserts.ToArray(), metadata);
+        JsonSerializer.Serialize(writer, deletes.ToArray(), metadata);
+    }
+
+    /// <summary>Rebuilds only changed branches of the primary index.</summary>
+    /// <param name="entry">Per-table change record.</param>
+    /// <param name="previous">Recovered table before replay.</param>
+    /// <param name="definition">Table binding.</param>
+    /// <param name="metadata">Array codec.</param>
+    /// <param name="token">Cancels index changes.</param>
+    /// <returns>Reconstructed table with the persisted version.</returns>
+    internal static ITableState Apply(JsonElement entry, ITableState previous, TableDefinition<TKey, TRow> definition, JsonTypeInfo<TRow[]> metadata, CancellationToken token)
+    {
+        const int upserts = 2;
+        const int deletions = 3;
+        var rows = ((Table<TKey, TRow>)previous).Current.Rows.ToBuilder();
+        foreach (var deleted in entry[deletions].Deserialize(metadata)!)
+        {
+            token.ThrowIfCancellationRequested();
+            _ = rows.Remove(definition.KeySelector(deleted));
+        }
+
+        foreach (var row in entry[upserts].Deserialize(metadata)!)
+        {
+            token.ThrowIfCancellationRequested();
+            rows[definition.KeySelector(row)] = row;
+        }
+
+        return new Table<TKey, TRow>(definition, new(entry[1].GetInt64(), rows.ToImmutable()));
+    }
+}

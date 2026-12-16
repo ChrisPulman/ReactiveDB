@@ -1,2 +1,238 @@
+<p align="center"><img src="branding/ReactiveDB.png" width="96" alt="ReactiveDB icon"></p>
+
 # ReactiveDB
-A reactive database based on ReactiveUI.Primitives built for analytics
+
+ReactiveDB is a pure C# database library for typed tables, asynchronous queries and reactive subscriptions on .NET 10 and .NET 11. Store data in memory or persist it in a `.dbrx` database file. Explicit column selectors and source-generated JSON metadata support Native AOT applications.
+
+ReactiveDB is under active development. Review the query boundaries and persistence limits below before choosing it for an application.
+
+![ReactiveDB workflow](branding/ReactiveDB-overview.svg)
+
+[Install](#installation) · [Quick start](#getting-started) · [Database files](#file-backed-databases) · [API guide](#api-guide) · [SQL examples](#more-sql-examples)
+
+## Installation
+
+Use a .NET 10 or .NET 11 application. When a release is available on your configured feed, install it with `dotnet add package ReactiveDB`.
+
+To build the current source, install the .NET 11 SDK and run this command from the repository root.
+
+```sh
+dotnet pack src/ReactiveDB -c Release -p:PackageVersion=0.1.0-local -o artifacts/packages
+```
+
+Then run the following in your application's directory, replacing the source path with the absolute directory containing the generated package.
+
+```sh
+dotnet add package ReactiveDB --version 0.1.0-local --no-restore
+dotnet restore --source /absolute/path/to/ReactiveDB/artifacts/packages --source https://api.nuget.org/v3/index.json
+```
+
+Alternatively, reference `src/ReactiveDB/ReactiveDB.csproj` directly. The package includes dependencies on `ReactiveUI.Primitives` and `ReactiveUI.Primitives.Async`.
+
+## Getting started
+
+Create a console project with implicit usings enabled. Paste the next two C# blocks into `Program.cs` in order and run `dotnet run`. The file and CSV examples are separate programs.
+
+### Read and write
+
+```csharp
+using ReactiveDB;
+using ReactiveUI.Primitives;
+using ReactiveUI.Primitives.Async;
+
+var orders = new Table<int, (int Id, string Region, decimal Total)>(row => row.Id);
+await orders.InsertAsync([(1, "East", 12m), (2, "West", 8m), (3, "East", 10m)]);
+
+var totals = orders.ReadAsync()
+    .AggregateBy(row => row.Region, _ => 0m, (sum, row) => sum + row.Total);
+var result = await totals.ToSignal().CollectArrayAsync();
+
+var large = new Table<int, (int Id, string Region, decimal Total)>(row => row.Id);
+var write = orders.ReadAsync().Where(row => row.Total >= 10m).InsertInto(large);
+await write.AsSignal().CollectArrayAsync();
+```
+
+Each subscription to `InsertInto` attempts a fresh atomic batch. A duplicate key rejects the entire insert. Use `InsertFromAsync` for direct asynchronous ingestion, `UpsertAsync` for replacement by key, `UpdateAsync` for atomic transformations (including primary key swaps) and `DeleteAsync` for predicate deletion. Finite input streams are buffered before commit. In-memory operations may complete synchronously on the calling thread.
+
+`ReadAsync()` captures a snapshot at call time. Its row order is unspecified. Use immutable keys and rows. Values are shared by reference and never deep-copied. `Current.Rows` provides a key lookup. A table uses optimistic atomic publication within a single process. Multiple writers can prepare changes concurrently. A writer retries when another commit wins, so key selectors and predicates must be pure and input collections must remain stable during writes.
+
+`WatchAsync()` yields the initial snapshot and the latest version after a change. Slow observers can skip intermediate versions. Cancel or dispose the enumerator to stop. Use `ToSignal()` for an observable, or `ForEachSignal` to await callbacks sequentially.
+
+### Catalog and transactions
+
+Define column selectors once when creating a named table. These selectors keep query binding free of reflection. This example uses the `orders` table above.
+
+```csharp
+var db = new Database();
+var sales = new TableDefinition<int, (int Id, string Region, decimal Total)>(
+    "sales", static row => row.Id)
+    .WithColumn("region", static row => row.Region)
+    .WithColumn("amount", static row => row.Total);
+
+await db.WriteAsync(async (tx, token) =>
+{
+    await tx.Create(sales).InsertFromAsync(orders.ReadAsync(token), token);
+}, CancellationToken.None);
+
+var snapshot = db.Current;
+var report = snapshot.QuerySql(
+    "SELECT region, SUM(amount) AS revenue FROM sales GROUP BY region ORDER BY revenue DESC",
+    CancellationToken.None);
+var revenue = await report.ToSignal().CollectArrayAsync();
+foreach (var row in revenue)
+{
+    Console.WriteLine($"{row["region"]} = {row["revenue"]}");
+}
+```
+
+The result contains East with 22 and West with 8. Use `tx.Open(sales)` for further writes and `tx.Drop("sales")` to remove a table. A transaction sees its own staged writes. Await all of its operations before returning. The callback runs once and commits on successful return. An exception, cancellation before publication, or a competing catalog commit aborts the transaction. The conflict check spans the entire database, including transactions modifying different tables. A callback's external side effects cannot be rolled back.
+
+`db.Current` pins one committed version across multiple reads. `snapshot.Open(sales)` returns a detached table sharing an immutable index. Mutations to a detached or previously staged table do not change the catalog. Use `db.WatchAsync(token)` for committed snapshots. A watcher can skip intermediate commits.
+
+## File-backed databases
+
+A new path such as `numbers` becomes `numbers.dbrx`. Existing extensionless databases and explicit filenames keep their original names. Use `DatabaseFile.FileExtension` when building file picker filters. The following example is a separate complete console program.
+
+`DatabaseFile` exposes the same snapshot, transaction and watch operations as `Database`. Register every table with its primary key selector, optional SQL column bindings and source-generated JSON array metadata. Registering a definition makes it available for recovery. A transaction must still create the actual table.
+
+```csharp
+using ReactiveDB;
+using ReactiveUI.Primitives.Async;
+using System.Text.Json.Serialization;
+
+var numbers = new TableDefinition<int, int>("numbers", static x => x)
+    .WithColumn("id", static x => x);
+var schema = new DatabaseSchema().Register(numbers, FileJson.Default.Int32Array);
+await using var file = await DatabaseFile.OpenAsync("numbers.dbrx", schema, CancellationToken.None);
+if (file.Current.Version == 0)
+{
+    await file.WriteAsync(async (tx, token) =>
+    {
+        await tx.Create(numbers).InsertAsync([1, 2, 3], token);
+    }, CancellationToken.None);
+}
+
+var query = file.Current.QuerySql("SELECT SUM(id) AS total FROM numbers", CancellationToken.None);
+var result = await query.SingleAsync();
+Console.WriteLine(result["total"]); // 6
+
+[JsonSerializable(typeof(int[]))]
+internal sealed partial class FileJson : JsonSerializerContext;
+```
+
+A new database creates its checkpoint on the first successful write. Open handles hold an exclusive sibling `.lock` file. The empty lock file can remain after close. Share a single open database across concurrent callers. Dispose it before another process opens it. Closing completes pending watches. Table and database versions, empty tables and drops survive reopening. Keep the definitions, key selectors and serialization settings consistent between sessions. The file does not store executable mappings.
+
+Subsequent commits write one checksummed segment per transaction to a sibling `.wal` directory. For existing tables, segments contain changed rows and the original rows for deleted keys. Newly created or replaced tables are written in full. The writer stages data with write-through enabled, checks for a conflicting commit, then renames the file before notifying readers. Recovery checks SHA-256 digests, version continuity and parent commit identities. These checks detect accidental damage and mixed histories. They cannot authenticate data or detect removal of the entire tail of a journal.
+
+Call `await file.CheckpointAsync(CancellationToken.None);` periodically to consolidate a snapshot and prune covered segments. Concurrent commits beyond the snapshot remain available for replay. Closing alone leaves the journal in place. For a backup, pause writes, checkpoint, close and copy the database file. If you skip compaction, copy both the closed database file and its matching `.wal` directory together.
+
+The catalog stays in memory. Recovery buffers one file at a time, and compaction buffers a complete checkpoint. ReactiveDB uses its own UTF-8 JSON formats with SHA-256 prefixes. It reads legacy `ReactiveDB/1` checkpoints and writes `ReactiveDB/Checkpoint2` checkpoints and `ReactiveDB/WAL1` segments. Older builds cannot replay these segments. Atomic replacement depends on the local filesystem. Recovery after power loss has not been verified.
+
+Use the [query guide](docs/Queries.md) for expressions, joins, grouping, sorting, set operations and limits.
+
+## CSV and snapshots
+
+`Csv.ReadAsync` reads data records from a caller-owned `TextReader` and returns `string?[]` rows. `Csv.WriteAsync` writes to a caller-owned `TextWriter`. Both use a comma delimiter, double quotes and doubled quote escapes. Unquoted empty fields are null and quoted empty fields are empty text. The reader treats the first record as data. Headers, schema inference and dialect detection are not automatic.
+
+```csharp
+using ReactiveDB;
+
+using var input = new StringReader("1,East\n2,\"West, Central\"\n");
+var regions = new Table<string, string?[]>(static row => row[0]!);
+await regions.InsertFromAsync(Csv.ReadAsync(input, CancellationToken.None), CancellationToken.None);
+```
+
+The parser streams records, but `InsertFromAsync` buffers the batch until parsing completes so malformed input can abort the insert. Treat arrays stored in a table as immutable.
+
+`TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history.
+
+Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multiple joins in a single query block, recursive CTEs, correlated and scalar subqueries, full type and function libraries, Parquet and extensions.
+
+## API guide
+
+| API | Purpose |
+| --- | --- |
+| `Table<TKey, TRow>` | Rows indexed by an explicit primary key selector. |
+| `InsertAsync(rows, token)` | Insert a batch atomically and reject duplicate keys. |
+| `InsertFromAsync(source, token)` | Buffer and insert an asynchronous stream atomically. |
+| `UpsertAsync(rows, token)` | Insert or replace rows by key. |
+| `UpdateAsync(predicate, update, token)` | Transform matching rows atomically. |
+| `DeleteAsync(predicate, token)` | Remove matching rows atomically. |
+| `ReadAsync(token)` | Enumerate a captured table snapshot. |
+| `Current.Rows` | Look up table rows by key. |
+| `WatchAsync(token)` | Observe the initial and subsequent committed snapshots. |
+| `TableDefinition.WithColumn` | Bind SQL column names to selectors. |
+| `Database.WriteAsync(callback, token)` | Stage changes across named tables and commit once. |
+| `DatabaseTransaction.Create`, `Open`, `Drop` | Manage tables within a transaction. |
+| `Database.Current` | Capture a consistent database snapshot. |
+| `DatabaseSnapshot.QuerySql(sql, token)` | Query asynchronous rows with named column values. |
+| `DatabaseSchema.Register` | Register a table and source-generated recovery metadata. |
+| `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |
+| `DatabaseFile.CheckpointAsync(token)` | Compact the checkpoint and prune covered journal segments. |
+| `DatabaseFile.DisposeAsync()` | Release persistent resources and finish watches. |
+| `ToSignal`, `AsSignal`, `ForEachSignal` | Connect asynchronous operations to reactive subscriptions. |
+| `AggregateBy`, `InsertInto` | Compose grouping and writes over streams. |
+| `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
+| `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
+| `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |
+| `TableStorage.SaveAsync`, `LoadAsync` | Persist standalone table snapshots. |
+
+Table and database write methods return the committed version. Pass cancellation tokens through queries, watchers and file operations. Use `await using` for an open `DatabaseFile`.
+
+## More SQL examples
+
+Pass these query strings to `db.Current.QuerySql(sql, CancellationToken.None)`. The first example uses the sales catalog defined above.
+
+```sql
+SELECT region, SUM(amount) AS revenue
+FROM sales
+WHERE amount >= 10
+GROUP BY region
+ORDER BY revenue DESC
+LIMIT 10
+```
+
+```sql
+SELECT COUNT() FILTER (WHERE i % 2 = 0) AS evens,
+       SUM(i) FILTER (WHERE i % 2 = 1) AS odd_total
+FROM range(5) t(i)
+```
+
+```sql
+WITH totals(region, revenue) AS (
+    SELECT region, SUM(amount) FROM sales GROUP BY region
+)
+SELECT region FROM totals WHERE revenue > 20
+```
+
+Use [window functions](docs/Queries.md#window-functions) to compare rows. This query returns the two highest scores per team and the preceding score within each team.
+
+```sql
+SELECT team, score,
+       ROW_NUMBER() OVER standings AS place,
+       LAG(score) OVER standings AS previous
+FROM (VALUES ('a', 7), ('b', 4), ('a', 9), ('a', 2)) t(team, score)
+WINDOW standings AS (PARTITION BY team ORDER BY score DESC)
+QUALIFY place <= 2
+ORDER BY team, place
+```
+
+Use a qualified `ON` condition to join differently named columns. A left join keeps orders without a matching discount.
+
+```sql
+SELECT o.id, o.amount, d.rate
+FROM (VALUES (1, 100), (2, 15)) AS o(id, amount)
+LEFT JOIN (VALUES (1, 10)) AS d(order_id, rate)
+    ON o.id = d.order_id
+ORDER BY o.id
+```
+
+See [joins and set operations](docs/Queries.md#joins-and-set-operations) for composite keys, null-safe comparisons and join performance.
+
+Use the typed write API for data modifications. The SQL API currently provides query operations.
+
+## Branding and license
+
+The [branding pack](branding/README.md) contains package, application and database file icons, wordmarks and the README infographic. ReactiveDB is distributed under the [MIT license](LICENSE).
+
+See [building, testing and benchmarks](docs/Verification.md) for contributor instructions.
