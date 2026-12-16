@@ -18,7 +18,7 @@ namespace ReactiveDB;
 /// <param name="keyColumns">Mapped SQL primary key columns.</param>
 /// <param name="returning">Optional projection of affected rows.</param>
 /// <param name="options">Optional SQL defaults and secondary key resolution.</param>
-internal sealed class SqlWriter<TKey, TRow>(
+internal sealed partial class SqlWriter<TKey, TRow>(
     Table<TKey, TRow> table,
     IReadOnlyDictionary<string, Func<TRow, object?>> columns,
     Func<TRow, TKey> keySelector,
@@ -50,6 +50,11 @@ internal sealed class SqlWriter<TKey, TRow>(
         foreach (var column in columns)
         {
             bindings.Add($"{name}.{column.Key}", column.Value);
+        }
+
+        if (groups["merge"].Success)
+        {
+            return await MergeIntoAsync(groups["merge"].Value, name, bindings, transaction, token).ConfigureAwait(false);
         }
 
         var input = SqlMutationInput.Parse(groups);

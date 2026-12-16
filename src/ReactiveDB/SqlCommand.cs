@@ -26,6 +26,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         + @"(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\)|\s+BY\s+(?<mode>NAME|POSITION))?\s+(?<input>(?<defaultRow>DEFAULT\s+VALUES)|" + Expression + "+?)"
         + @"(?:\s+ON\s+CONFLICT(?:\s*\((?<target>\s*\w+(?:\s*,\s*\w+)*\s*)\))?\s+DO\s+"
         + @"(?:(?<skip>NOTHING)|UPDATE\s+SET\s+(?<change>" + Expression + @"+?)(?:\s+WHERE\s+(?<condition>" + Expression + "+?))?))?"
+        + @"|MERGE\s+INTO\s+" + Destination + @"\s+USING\s+(?<merge>" + Expression + "+?)"
         + @"|UPDATE\s+" + Destination + @"\s+SET\s+(?<set>" + Expression + "+?)"
         + @"|DELETE\s+FROM\s+(?:" + Destination + @"(?:\s+USING\s+(?<using>" + Expression + @"+?)|\s+WHERE\s+(?<filter>" + Expression + "+?))"
         + @"|(?<table>\w+)(?:\s+AS\s+(?<alias>\w+))?))";

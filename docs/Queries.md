@@ -259,6 +259,39 @@ The engine reads the source before changing the target. Each target row changes 
 
 A direct equality predicate builds a lookup on the source. Use `IS NOT DISTINCT FROM` to match two null keys. Other predicates scan the buffered source for each target row. To combine multiple sources, put their join inside a derived query.
 
+### Merging rows
+
+Use `MERGE INTO` when one input batch can require several different actions. This example treats a zero quantity as a cancellation and ignores cancellations for unknown products.
+
+```sql
+CREATE TABLE inventory (id INT PRIMARY KEY, quantity INT DEFAULT 0);
+INSERT INTO inventory VALUES (1, 4), (2, 7);
+
+MERGE INTO inventory AS t
+USING (VALUES (1, 0), (2, 5), (3, 8), (4, 0)) AS s(id, quantity)
+ON t.id = s.id
+WHEN MATCHED AND s.quantity = 0 THEN DELETE
+WHEN MATCHED THEN UPDATE SET quantity = s.quantity
+WHEN NOT MATCHED AND s.quantity > 0 THEN INSERT BY NAME
+RETURNING merge_action, id, quantity;
+```
+
+Run the first two statements separately with `ExecuteSqlAsync`. Use `ExecuteReturningAsync` or `ExecuteReturningSignal` for the merge. Expect the following rows in any order.
+
+| merge_action | id | quantity |
+| --- | ---: | ---: |
+| DELETE | 1 | 4 |
+| UPDATE | 2 | 5 |
+| INSERT | 3 | 8 |
+
+Use `ExecuteSqlAsync` or `ExecuteSqlSignal` without `RETURNING` for just the count. The example changes three rows. The engine buffers one named or derived source, matches the original target rows and evaluates eligible clauses in order. The first applicable clause wins for each pair. A skipped match still counts as a match for deciding which rows are missing.
+
+- Replace `ON t.id = s.id` with `USING (id)` for a shared key. Several names in the list require all keys to match. Use `IS NOT DISTINCT FROM` for null-safe comparison.
+- `WHEN MATCHED` supports `UPDATE`, `UPDATE SET`, `DELETE` or `DO NOTHING`. A bare update copies source columns by position. `UPDATE BY NAME` maps them by name.
+- `WHEN NOT MATCHED` and `WHEN NOT MATCHED BY TARGET` see only the source. Use `INSERT` by position, `INSERT BY NAME`, `INSERT (id) VALUES (s.id)`, `INSERT DEFAULT VALUES` or `DO NOTHING`.
+- `WHEN NOT MATCHED BY SOURCE` sees only the target. Use `UPDATE SET`, `DELETE` or `DO NOTHING`. **Use deletion here only with a complete source snapshot.** An empty source makes every target row eligible.
+- Place conditions before the unconditional clause for each category. If two source rows would change the same target, or a constraint fails, the entire merge fails. Deduplicate the source or refine the match condition before retrying.
+
 ### Insert conflicts
 
 Use `ON CONFLICT DO NOTHING` to keep existing rows or `DO UPDATE SET` to change specific columns. Both forms work with query input and literal rows.

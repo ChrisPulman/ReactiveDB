@@ -16,6 +16,12 @@ public class SqlMutationJoinBenchmarks
     /// <summary>Update shared by both strategies.</summary>
     private const string Statement = "UPDATE items AS t SET amount = s.delta FROM changes AS s WHERE t.id = s.id";
 
+    /// <summary>Common merge input and match key.</summary>
+    private const string Merge = "MERGE INTO items AS t USING changes AS s ON t.id = s.id";
+
+    /// <summary>Merge action for both predicates.</summary>
+    private const string Action = " WHEN MATCHED THEN UPDATE SET amount = s.delta";
+
     /// <summary>Database reused between updates.</summary>
     private readonly Database _database = new();
 
@@ -36,6 +42,18 @@ public class SqlMutationJoinBenchmarks
     [Benchmark(Baseline = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> Scan() => _database.ExecuteSqlAsync($"{Statement} AND s.id >= 0", CancellationToken.None);
+
+    /// <summary>Runs the merge scan with one redundant condition.</summary>
+    /// <returns>Updated row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> MergeScan() => _database.ExecuteSqlAsync($"{Merge} AND s.id >= 0{Action}", CancellationToken.None);
+
+    /// <summary>Runs an indexed merge over the same inputs.</summary>
+    /// <returns>Updated row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> MergeEquality() => _database.ExecuteSqlAsync($"{Merge}{Action}", CancellationToken.None);
 
     /// <summary>Indexes source rows by equality key.</summary>
     /// <returns>Updated row count.</returns>

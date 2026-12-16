@@ -45,6 +45,10 @@ internal sealed class SqlMutationJoin<T>
     /// <summary>Gets the correlation name of the read-only source.</summary>
     private string Alias { get; }
 
+    /// <summary>Sets the source row for a merge action.</summary>
+    /// <param name="row">Current source row.</param>
+    internal void Select(Row row) => _current = row;
+
     /// <summary>Builds an equality lookup or a general predicate scan.</summary>
     /// <param name="condition">Outer WHERE clause.</param>
     /// <param name="columns">Original destination schema.</param>
@@ -52,6 +56,16 @@ internal sealed class SqlMutationJoin<T>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Filter that retains the matching source through the immediate update.</returns>
     internal ValueTask<Func<T, bool>> MatchAsync(string condition, IReadOnlyDictionary<string, Func<T, object?>> columns, Func<T, bool> filter, CancellationToken token)
+    {
+        var index = Key(condition, columns);
+        return index is null ? ScanAsync(filter, token) : IndexAsync(index.Value.Read, index.Value.Field, index.Value.Safe, token);
+    }
+
+    /// <summary>Resolves a direct comparison between target and source.</summary>
+    /// <param name="condition">Join condition.</param>
+    /// <param name="columns">Target columns.</param>
+    /// <returns>Selectors for indexable equality.</returns>
+    internal (Func<T, object?> Read, string Field, bool Safe)? Key(string condition, IReadOnlyDictionary<string, Func<T, object?>> columns)
     {
         var match = SqlJoinSchema.Equality.Match(condition);
         if (match.Success)
@@ -63,11 +77,11 @@ internal sealed class SqlMutationJoin<T>
             var right = Source(groups["b"].Value, y);
             if (left != right && columns.TryGetValue(left ? y : x, out var read))
             {
-                return IndexAsync(read, left ? x : y, groups["safe"].Success, token);
+                return (read, left ? x : y, groups["safe"].Success);
             }
         }
 
-        return ScanAsync(filter, token);
+        return null;
     }
 
     /// <summary>Resolves ownership after the predicate binder rejects ambiguous names.</summary>

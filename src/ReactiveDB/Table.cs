@@ -268,6 +268,40 @@ public sealed class Table<TKey, TRow> : ITableState
         }
     }
 
+    /// <summary>Publishes all merge changes together, allowing swaps of vacated keys.</summary>
+    /// <param name="before">Matched snapshot.</param>
+    /// <param name="removed">Deleted or replaced identities.</param>
+    /// <param name="added">New and replacement rows.</param>
+    /// <param name="token">Cancellation before publication.</param>
+    /// <exception cref="InvalidOperationException">Duplicate key or concurrent write.</exception>
+    internal void ApplyMerge(Snapshot before, List<TKey> removed, List<TRow> added, CancellationToken token)
+    {
+        var builder = before.Rows.ToBuilder();
+        foreach (var key in removed)
+        {
+            token.ThrowIfCancellationRequested();
+            _ = builder.Remove(key);
+            Track(key);
+        }
+
+        foreach (var row in added)
+        {
+            token.ThrowIfCancellationRequested();
+            var key = _keySelector(row);
+            if (!builder.TryAdd(key, row))
+            {
+                throw new InvalidOperationException("MERGE would create a duplicate primary key.");
+            }
+
+            Track(key);
+        }
+
+        if (!TryCommit(before, builder.ToImmutable(), token, out _))
+        {
+            throw new InvalidOperationException("MERGE target changed during execution.");
+        }
+    }
+
     /// <summary>Streams one immutable index.</summary>
     /// <param name="rows">Snapshot to read.</param>
     /// <param name="cancellationToken">Cancels the scan.</param>

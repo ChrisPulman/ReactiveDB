@@ -33,6 +33,8 @@ internal static class DurableChecks
         const string remove = "DELETE FROM details d USING (VALUES (1)) AS s(code) WHERE d.code = s.code";
         var changed = await recovered.ExecuteSqlAsync(adjust, CancellationToken.None).ConfigureAwait(false);
         var deleted = await recovered.ExecuteSqlAsync(remove, CancellationToken.None).ConfigureAwait(false);
-        return changed == expected && deleted == expected;
+        const string merge = "MERGE INTO details d USING (VALUES (1)) s(code) USING (code) WHEN NOT MATCHED THEN INSERT (code) VALUES (s.code) RETURNING merge_action, quantity";
+        var result = await recovered.ExecuteReturningAsync(merge, CancellationToken.None).ConfigureAwait(false);
+        return changed == expected && deleted == expected && result[0]["merge_action"] is "INSERT" && result[0]["quantity"] is 1;
     }
 }

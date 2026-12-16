@@ -205,6 +205,26 @@ var changed = await db.ExecuteSqlAsync(
 Console.WriteLine(changed);
 ```
 
+### Apply a batch of changes
+
+Use [`MERGE INTO`](docs/Queries.md#merging-rows) to update existing sales and insert missing ones in one transaction. The signal emits one result per changed row when you subscribe.
+
+```csharp
+var applied = await db.ExecuteReturningSignal("""
+    MERGE INTO sales AS t
+    USING (VALUES (1, 'East', 21.50), (5, 'West', 9.25)) AS s(id, region, amount)
+    USING (id)
+    WHEN MATCHED THEN UPDATE SET amount = s.amount
+    WHEN NOT MATCHED THEN INSERT BY NAME
+    RETURNING merge_action, id, amount
+    """).CollectArrayAsync();
+
+foreach (var row in applied)
+{
+    Console.WriteLine($"{row["merge_action"]} sale {row["id"]} = {row["amount"]}");
+}
+```
+
 ### Get the rows changed by a write
 
 Use [`UPDATE … FROM` and `DELETE … USING`](docs/Queries.md#joining-a-write-to-another-source) to change rows using another table or query. For example, apply a set of adjustments and collect the revised amounts in one subscription.

@@ -203,3 +203,14 @@ Run `dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks
 | Direct equality with a lookup | 100.8 µs | 156.63 KiB |
 
 On Windows x64 with .NET 10.0.14 the lookup used about 16 KiB more per statement and took about one eighth of the time. This three-iteration run includes predicate evaluation, row reconstruction and commit. The results depend on source size and key distribution.
+
+### Merge matching
+
+Use the same command with `--filter "*SqlMutationJoinBenchmarks.Merge*"` to measure a matched update using `MERGE INTO`. Both cases check for additional source matches that would change a target twice.
+
+| Match strategy | Mean per statement | Allocated |
+| --- | ---: | ---: |
+| General scan with nonnegative key test | 1,624.9 µs | 152.83 KiB |
+| Direct equality lookup | 118.8 µs | 162.77 KiB |
+
+In this three-iteration Windows x64 run on .NET 10.0.14, indexing the source cost 9.94 KiB more per statement and reduced the mean time by about 93%. The scan evaluates the additional condition. This comparison covers 256 matched updates and does not measure unmatched inserts or deletes.

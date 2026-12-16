@@ -17,6 +17,9 @@ internal sealed class SqlReturning<T>
     /// <summary>Results private to the executing command.</summary>
     private readonly List<Row> _rows;
 
+    /// <summary>Action visible while projecting a merge result.</summary>
+    private string? _action;
+
     /// <summary>Initializes a new instance of the <see cref="SqlReturning{T}"/> class.</summary>
     /// <param name="command">Parsed mutation.</param>
     /// <param name="columns">Table schema.</param>
@@ -25,6 +28,11 @@ internal sealed class SqlReturning<T>
     internal SqlReturning(Match command, IReadOnlyDictionary<string, Func<T, object?>> columns, List<Row> rows)
     {
         var bindings = new Dictionary<string, Func<T, object?>>(columns, StringComparer.OrdinalIgnoreCase);
+        if (command.Groups["merge"].Success)
+        {
+            bindings["merge_action"] = _ => _action;
+        }
+
         var names = SqlProjection.Bind(command, command.Groups["output"].Value.Trim(), columns, bindings, null);
         if (names.Length == 0)
         {
@@ -47,6 +55,15 @@ internal sealed class SqlReturning<T>
             token.ThrowIfCancellationRequested();
             Add(row);
         }
+    }
+
+    /// <summary>Projects a single changed target with its merge action.</summary>
+    /// <param name="row">Affected target.</param>
+    /// <param name="action">Action label.</param>
+    internal void Add(T row, string action)
+    {
+        _action = action;
+        Add(row);
     }
 
     /// <summary>Evaluates each requested field for one accepted row.</summary>
