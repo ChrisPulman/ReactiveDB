@@ -23,3 +23,18 @@ For example, `SELECT list_grade_up([30,10,20,10])` returns `[2,4,3,1]`. Both ten
 ## Measurement
 
 Run BenchmarkDotNet with `--filter "*.ListFunctionBenchmarks.*" --job short --inProcess`. Each operation binds one query over a mapped array of 1,024 distinct integers. In a three-iteration Windows x64 .NET 10 run, replacing repeated scans with hash lookups reduced the mean time for `list_distinct` from 11.39 ms to 76.85 µs and allocations from 134.92 KiB to 118.23 KiB. Inputs with many repeated values can behave differently.
+
+## Membership and set operations
+
+`list_has_any(left, right)` checks whether the lists share a non-null element. `list_has_all(left, right)` checks that every non-null right element occurs on the left. Duplicate right elements do not require duplicate left elements. Both ignore null elements and return null for a null list operand. Empty lists have no overlap; every list contains all elements of an empty list.
+
+`list_intersect(left, right)` returns distinct common non-null elements as a new read-only list in left encounter order. A null left list returns null; a null right list returns an empty list. Nested SQL lists compare structurally, including nulls inside nested lists. Numeric elements compare by SQL value across numeric CLR types; text comparisons are case sensitive.
+
+The aliases are `array_has_any`, `array_has_all` and `array_intersect`. `list_has` and `array_has` alias `list_contains`; `array_position` aliases `list_position`, returning the first one-based position or zero when missing. Null list or search element returns null.
+
+```sql
+SELECT list_has_all([1,2,NULL], [2,2,NULL]); -- true
+SELECT list_has_any([NULL], [NULL]); -- false
+SELECT list_intersect([3,2,3,NULL,1], [1,3]); -- [3,1]
+SELECT array_position([4,5,4], 4); -- 1
+```
