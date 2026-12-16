@@ -100,7 +100,7 @@ internal static class SqlTableSource
                 throw new FormatException("Use AS to give each expression a simple column name.");
             }
 
-            if ((source.Origin?.ArrayTypes?[index] ?? declared[index]) is { } original)
+            if ((source.Origin?.CastTypes?[index] ?? declared[index]) is { } original)
             {
                 fields[index] = $"{name} {original}";
                 continue;

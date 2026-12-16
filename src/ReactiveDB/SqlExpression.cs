@@ -562,10 +562,9 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Cast(Func<T, object?> input, bool tolerant)
     {
         var name = _current;
-        var typeStart = _offset - name.Length;
         var numeric = Is("DECIMAL") || Is("NUMERIC");
         Advance();
-        var scalar = numeric ? DecimalType() : SqlCast.Resolve(name);
+        var scalar = numeric ? DecimalType(out name) : SqlCast.Resolve(name);
         var start = _offset - _current.Length;
         while (_current == "[")
         {
@@ -580,13 +579,14 @@ internal sealed class SqlExpression<T>(
 
         var end = _offset - _current.Length;
         var convert = SqlListType.Bind(scalar, text.AsSpan(start, end - start), tolerant);
-        var declaration = start == end ? name : string.Concat(text[typeStart..end].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var declaration = start == end ? name : name + string.Concat(text[start..end].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return new SqlCastReader<T>(input, convert, declaration, tolerant).Read;
     }
 
     /// <summary>Reads optional decimal precision and scale.</summary>
+    /// <param name="declaration">Canonical type including precision and scale.</param>
     /// <returns>Fixed point converter.</returns>
-    private Func<object, object?> DecimalType()
+    private Func<object, object?> DecimalType(out string declaration)
     {
         var width = SqlCast.DefaultWidth;
         var scale = SqlCast.DefaultScale;
@@ -610,6 +610,7 @@ internal sealed class SqlExpression<T>(
             Require(")");
         }
 
+        declaration = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL({width},{scale})");
         return SqlCast.FixedPoint(width, scale);
     }
 

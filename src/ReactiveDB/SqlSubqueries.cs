@@ -352,7 +352,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         var rows = Execute(outer.Rows, token);
         if (!Array.Exists(outer.Names, static name => name.Contains('$')))
         {
-            return new(outer.Names, rows);
+            return outer with { Rows = rows };
         }
 
         var names = (string[])outer.Names.Clone();
@@ -369,7 +369,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             throw new FormatException("Duplicate subquery projection.");
         }
 
-        return new(names, SqlSet.Remap(rows, names, outer.Names, token));
+        return outer with { Names = names, Rows = SqlSet.Remap(rows, names, outer.Names, token) };
     }
 
     /// <summary>Determines whether comparisons need the full membership index.</summary>
