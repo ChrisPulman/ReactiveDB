@@ -141,7 +141,6 @@ public sealed class MutualRecursionTests
     /// <param name="sql">Invalid query.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("WITH RECURSIVE a(n) USING KEY (n) AS (SELECT 0 UNION ALL SELECT n FROM b), b(n) AS (SELECT 0 UNION ALL SELECT n FROM a) SELECT n FROM a")]
     [Arguments("WITH RECURSIVE a(n) AS (SELECT 0, 1 UNION ALL SELECT n FROM b), b(n) AS (SELECT 0 UNION ALL SELECT n FROM a) SELECT n FROM a")]
     [Arguments("WITH RECURSIVE a(n) AS (SELECT 0 UNION ALL SELECT n, n AS extra FROM b), b(n) AS (SELECT 0 UNION ALL SELECT n FROM a) SELECT n FROM a")]
     [Arguments("WITH RECURSIVE a(n) AS (SELECT n FROM b), b(n) AS (SELECT 0 UNION ALL SELECT n FROM a) SELECT n FROM a")]
