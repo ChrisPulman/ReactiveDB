@@ -58,6 +58,11 @@ internal static class SqlList
             return row => Pack(args, row);
         }
 
+        if (name is "LIST_RESIZE" or "ARRAY_RESIZE")
+        {
+            return SqlListResize.Bind(name, args);
+        }
+
         if (SqlListOperations.Supports(name))
         {
             return SqlListOperations.Bind(name, args);
