@@ -103,14 +103,14 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             return checked((long)count);
         }
 
+        if (count > 0 && SqlDispersion.Supports(operation))
+        {
+            return SqlDispersion.Series(operation, (double)count, step);
+        }
+
         if (count == 0)
         {
             return null;
-        }
-
-        if (SqlDispersion.Supports(operation))
-        {
-            return SqlDispersion.Series(operation, (double)count, step);
         }
 
         var last = (long)(start + ((count - 1) * step));
