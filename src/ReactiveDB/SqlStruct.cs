@@ -76,8 +76,15 @@ internal static class SqlStruct
     /// <param name="source">Container.</param>
     /// <param name="key">Name or position.</param>
     /// <returns>Value.</returns>
-    internal static object? Index(object? source, object? key) =>
-        source is IReadOnlyDictionary<string, object?> ? Extract(source, key) : SqlList.Index(source, key);
+    internal static object? Index(object? source, object? key)
+    {
+        if (source is SqlTuple tuple)
+        {
+            return tuple.At(key);
+        }
+
+        return source is IReadOnlyDictionary<string, object?> ? Extract(source, key) : SqlList.Index(source, key);
+    }
 
     /// <summary>Extracts a field by case-insensitive name.</summary>
     /// <param name="source">Struct.</param>
@@ -86,6 +93,11 @@ internal static class SqlStruct
     /// <exception cref="FormatException">Invalid operand or missing field.</exception>
     internal static object? Extract(object? source, object? key)
     {
+        if (source is SqlTuple tuple)
+        {
+            return tuple.At(key);
+        }
+
         if (source is null || key is null)
         {
             return null;
@@ -115,6 +127,11 @@ internal static class SqlStruct
     /// <exception cref="FormatException">Invalid position.</exception>
     internal static object? At(object? source, object? position)
     {
+        if (source is SqlTuple tuple)
+        {
+            return tuple.At(position);
+        }
+
         if (source is null || position is null)
         {
             return null;
