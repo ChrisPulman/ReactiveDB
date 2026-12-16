@@ -123,6 +123,24 @@ internal sealed class SqlAggregate<T>
     /// <summary>Gets the order of visible output columns.</summary>
     internal SqlOrder[] Order { get; }
 
+    /// <summary>Applies the grouped accumulator directly to list elements without creating a row stream.</summary>
+    /// <param name="list">Source elements.</param>
+    /// <param name="operation">Normalized aggregate name.</param>
+    /// <param name="read">Element reader.</param>
+    /// <param name="separator">Delimiter for string aggregation.</param>
+    /// <returns>Aggregate value for one input list.</returns>
+    internal static object? ReduceList(System.Collections.IList list, string operation, Func<T, object?> read, string? separator)
+    {
+        var item = new Projection(operation, read, false, null, separator);
+        State state = default;
+        for (var i = 0; i < list.Count; i++)
+        {
+            state.Add(item, (T)list[i]!, SqlComparison.Values);
+        }
+
+        return Finish(item, state);
+    }
+
     /// <summary>Accumulates qualifying rows before projecting the result groups.</summary>
     /// <param name="source">Input stream.</param>
     /// <param name="filter">SQL predicate.</param>
