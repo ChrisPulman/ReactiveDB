@@ -28,7 +28,7 @@ internal static class SqlEditDistance
         }
 
         return row => args[0](row) is { } a && args[1](row) is { } b
-            ? Compute(name, Runes(Text(a)), Runes(Text(b)))
+            ? Compute(name, Text(a), Text(b))
             : null;
     }
 
@@ -40,16 +40,18 @@ internal static class SqlEditDistance
 
     /// <summary>Materializes Unicode code points.</summary>
     /// <param name="value">Text to read.</param>
+    /// <param name="items">Destination with capacity for every code unit.</param>
     /// <returns>Scalar sequence.</returns>
-    private static Rune[] Runes(string value)
+    private static ReadOnlySpan<Rune> Runes(string value, Span<Rune> items)
     {
-        var items = new List<Rune>();
+        var count = 0;
         foreach (var rune in value.EnumerateRunes())
         {
-            items.Add(rune);
+            items[count] = rune;
+            count++;
         }
 
-        return items.ToArray();
+        return items[..count];
     }
 
     /// <summary>Dispatches a bound distance.</summary>
@@ -57,19 +59,27 @@ internal static class SqlEditDistance
     /// <param name="a">First sequence.</param>
     /// <param name="b">Second sequence.</param>
     /// <returns>Distance as a long.</returns>
-    private static long Compute(string name, Rune[] a, Rune[] b) => name switch
+    private static long Compute(string name, string a, string b)
     {
-        "HAMMING" or "MISMATCHES" => Hamming(a, b),
-        "DAMERAU_LEVENSHTEIN" => Damerau(a, b),
-        _ => Levenshtein(a, b),
-    };
+        const int stackLimit = 256;
+        var length = checked(a.Length + b.Length);
+        Span<Rune> buffer = length <= stackLimit ? stackalloc Rune[length] : new Rune[length];
+        var left = Runes(a, buffer[..a.Length]);
+        var right = Runes(b, buffer[a.Length..]);
+        return name switch
+        {
+            "HAMMING" or "MISMATCHES" => Hamming(left, right),
+            "DAMERAU_LEVENSHTEIN" => Damerau(left, right),
+            _ => left.Length >= right.Length ? Levenshtein(left, right) : Levenshtein(right, left),
+        };
+    }
 
     /// <summary>Counts positions with distinct scalars.</summary>
     /// <param name="a">First sequence.</param>
     /// <param name="b">Second sequence.</param>
     /// <returns>Mismatch count.</returns>
     /// <exception cref="FormatException">Lengths differ.</exception>
-    private static long Hamming(Rune[] a, Rune[] b)
+    private static long Hamming(ReadOnlySpan<Rune> a, ReadOnlySpan<Rune> b)
     {
         if (a.Length != b.Length)
         {
@@ -92,49 +102,47 @@ internal static class SqlEditDistance
     /// <param name="a">First sequence.</param>
     /// <param name="b">Second sequence.</param>
     /// <returns>Minimum edits.</returns>
-    private static long Levenshtein(Rune[] a, Rune[] b)
+    private static long Levenshtein(ReadOnlySpan<Rune> a, ReadOnlySpan<Rune> b)
     {
-        if (a.Length < b.Length)
+        const int stackLimit = 256;
+        Span<int> costs = b.Length < stackLimit ? stackalloc int[b.Length + 1] : new int[b.Length + 1];
+        for (var j = 0; j < costs.Length; j++)
         {
-            (a, b) = (b, a);
-        }
-
-        var previous = new int[b.Length + 1];
-        var current = new int[b.Length + 1];
-        for (var j = 0; j < previous.Length; j++)
-        {
-            previous[j] = j;
+            costs[j] = j;
         }
 
         for (var i = 1; i <= a.Length; i++)
         {
-            current[0] = i;
+            var diagonal = costs[0];
+            costs[0] = i;
             for (var j = 1; j <= b.Length; j++)
             {
-                current[j] = Math.Min(Math.Min(previous[j] + 1, current[j - 1] + 1), previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+                var above = costs[j];
+                costs[j] = Math.Min(Math.Min(above, costs[j - 1]) + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
+                diagonal = above;
             }
-
-            (previous, current) = (current, previous);
         }
 
-        return previous[b.Length];
+        return costs[b.Length];
     }
 
     /// <summary>Computes unrestricted Damerau distance using last-seen positions.</summary>
     /// <param name="a">First sequence.</param>
     /// <param name="b">Second sequence.</param>
     /// <returns>Minimum edits including adjacent transpositions.</returns>
-    private static long Damerau(Rune[] a, Rune[] b)
+    private static long Damerau(ReadOnlySpan<Rune> a, ReadOnlySpan<Rune> b)
     {
         const int extra = 2;
         var height = checked(a.Length + extra);
         var width = checked(b.Length + extra);
         var limit = checked(a.Length + b.Length);
-        var cells = new int[checked(height * width)];
+        const int stackLimit = 512;
+        var size = checked(height * width);
+        Span<int> cells = size <= stackLimit ? stackalloc int[size] : new int[size];
         cells[0] = limit;
         for (var i = 0; i <= a.Length; i++)
         {
-            cells[((i + 1) * width)] = limit;
+            cells[(i + 1) * width] = limit;
             cells[((i + 1) * width) + 1] = i;
         }
 
@@ -144,13 +152,17 @@ internal static class SqlEditDistance
             cells[width + j + 1] = j;
         }
 
-        var seen = new Dictionary<Rune, int>();
+        const int asciiSize = 128;
+        Span<int> ascii = stackalloc int[asciiSize];
+        ascii.Clear();
+        var seen = new Positions(ascii);
         for (var i = 1; i <= a.Length; i++)
         {
             var lastMatch = 0;
             for (var j = 1; j <= b.Length; j++)
             {
-                _ = seen.TryGetValue(b[j - 1], out var previousRow);
+                var symbol = b[j - 1];
+                var previousRow = seen[symbol];
                 var previousColumn = lastMatch;
                 var equal = a[i - 1] == b[j - 1];
                 if (equal)
@@ -161,7 +173,7 @@ internal static class SqlEditDistance
                 var substitution = cells[(i * width) + j] + (equal ? 0 : 1);
                 var insertion = cells[((i + 1) * width) + j] + 1;
                 var deletion = cells[(i * width) + j + 1] + 1;
-                var transpose = cells[(previousRow * width) + previousColumn] + i - previousRow - 1 + 1 + j - previousColumn - 1;
+                var transpose = cells[(previousRow * width) + previousColumn] + i - previousRow + j - previousColumn - 1;
                 cells[((i + 1) * width) + j + 1] = Math.Min(Math.Min(substitution, insertion), Math.Min(deletion, transpose));
             }
 
@@ -169,5 +181,35 @@ internal static class SqlEditDistance
         }
 
         return cells[(height * width) - 1];
+    }
+
+    /// <summary>Tracks last-seen rows without allocating a dictionary for ASCII input.</summary>
+    /// <param name="ascii">Zero-initialized ASCII positions.</param>
+    private ref struct Positions(Span<int> ascii)
+    {
+        /// <summary>Last rows for ASCII scalars.</summary>
+        private readonly Span<int> _ascii = ascii;
+
+        /// <summary>Positions of non-ASCII scalars.</summary>
+        private Dictionary<Rune, int>? _others;
+
+        /// <summary>Gets or sets the last row containing a scalar.</summary>
+        /// <param name="symbol">Input scalar.</param>
+        /// <returns>One-based row, or zero if absent.</returns>
+        public int this[Rune symbol]
+        {
+            get => symbol.IsAscii ? _ascii[symbol.Value] : _others?.GetValueOrDefault(symbol) ?? 0;
+            set
+            {
+                if (symbol.IsAscii)
+                {
+                    _ascii[symbol.Value] = value;
+                }
+                else
+                {
+                    (_others ??= [])[symbol] = value;
+                }
+            }
+        }
     }
 }

@@ -18,7 +18,20 @@ public sealed class EditDistanceTests
             + "levenshtein('abc',''), levenshtein('😀a','😀b'), damerau_levenshtein('CA','ABC'), "
             + "damerau_levenshtein('😀a','a😀'), damerau_levenshtein('','abc'), damerau_levenshtein('abc',''), "
             + "hamming('ab😀','ab😃'), mismatches('abc','abc'), levenshtein(NULL,'a'), hamming('a',NULL)";
+        await GroupingAssertions.CheckAsync("SELECT damerau_levenshtein('😃😀😃','😀😃😀')", [[two]]);
         await GroupingAssertions.CheckAsync(sql, [[three, 1L, three, three, 1L, two, 1L, three, three, 1L, 0L, null, null]]);
+    }
+
+    /// <summary>Checks long inputs that exceed the stack buffers.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LongInputs()
+    {
+        const int size = 256;
+        var text = new string('x', size);
+        await GroupingAssertions.CheckAsync(
+            $"SELECT levenshtein('{text}a','{text}b'), damerau_levenshtein('{text}ab','{text}ba')",
+            [[1L, 1L]]);
     }
 
     /// <summary>Rejects incompatible strings, values and arities.</summary>
