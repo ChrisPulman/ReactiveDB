@@ -16,11 +16,12 @@ internal static class CatalogQuery
     /// <param name="resolve">Table resolver for one catalog snapshot.</param>
     /// <param name="cancellationToken">Cancels enumeration.</param>
     /// <param name="depth">Number of enclosing view definitions.</param>
+    /// <param name="sequences">Optional transaction or snapshot counter bindings.</param>
     /// <returns>Projected rows.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlResult Execute(string sql, Func<string, ITableState> resolve, CancellationToken cancellationToken, int depth = 0) =>
-        SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth), cancellationToken), cancellationToken);
+    internal static SqlResult Execute(string sql, Func<string, ITableState> resolve, CancellationToken cancellationToken, int depth = 0, SqlSequenceBindings? sequences = null) =>
+        SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth), cancellationToken), cancellationToken, sequences);
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>
     /// <param name="statement">Parsed selection.</param>

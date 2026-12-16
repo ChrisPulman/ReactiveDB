@@ -25,6 +25,12 @@ public class SqlSequenceBenchmarks
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> GeneratedKeys() => InsertAsync("INSERT INTO items (payload) SELECT i FROM range(1,1001) t(i)");
 
+    /// <summary>Generates keys in the source projection.</summary>
+    /// <returns>Commit version.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> ProjectedKeys() => InsertAsync("INSERT INTO items SELECT nextval('ids') AS id, i AS payload FROM range(1,1001) t(i)");
+
     /// <summary>Runs a batch against a fresh catalog.</summary>
     /// <param name="sql">Batch insertion.</param>
     /// <returns>Commit version.</returns>

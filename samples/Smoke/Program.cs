@@ -192,6 +192,13 @@ try
         return 1;
     }
 
+    var allocations = await recovered.ExecuteReturningAsync("SELECT nextval('ids') AS id, i FROM range(2) t(i) ORDER BY id DESC", CancellationToken.None).ConfigureAwait(false);
+    const long fourthKey = 4;
+    if (allocations[0]["id"] is not fourthKey)
+    {
+        return 1;
+    }
+
     const int expectedDetails = 2;
     if (matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
     {

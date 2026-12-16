@@ -81,7 +81,23 @@ INSERT INTO tickets (title) VALUES ('Printer'), ('Network') RETURNING id;
 SELECT nextval('ticket_ids') AS reserved;
 ```
 
-The insert returns 10 and 12. The final query reserves 14. Read `SELECT currval('ticket_ids') AS id` through `db.Current.QuerySql` to see 14 without advancing. A snapshot keeps its value across later writes. Reading before the first allocation fails. Scalar sequence queries support a single function call with an optional alias. A read-only snapshot cannot advance a sequence.
+The insert returns 10 and 12. The final query reserves 14. Read `SELECT currval('ticket_ids') AS id` through `db.Current.QuerySql` to see 14 without advancing. A snapshot keeps its value across later writes. Reading before the first allocation fails. A read-only snapshot cannot advance a sequence.
+
+Use a sequence in a projection to allocate a batch of IDs or generate keys while copying data. The first example reserves three IDs. The second inserts two tickets. Pass each statement to `ExecuteReturningAsync` separately.
+
+```sql
+SELECT nextval('ticket_ids') AS id, currval('ticket_ids') AS allocated, i AS position
+FROM range(3) t(i);
+
+INSERT INTO tickets
+SELECT nextval('ticket_ids') AS id, title
+FROM (VALUES ('Printer'), ('Network')) AS incoming(title)
+RETURNING id, title;
+```
+
+- The first projection evaluates fields from left to right, so `id` and `allocated` match in each row. Sequence names must be string literals. You can combine calls with arithmetic, casts and other projected fields.
+- Filtering and paging happen before ordinary output projection. If you sort by a generated ID, the sort needs a value for every qualifying row. Even with `LIMIT`, the counter advances for all those rows. The returned IDs reuse the generated sort values.
+- `ExecuteReturningAsync` and `ExecuteReturningSignal` buffer the query results before publishing the write. A failed allocation rolls back the statement. Use `QuerySql` on a snapshot for ordinary reads.
 
 - Ascending sequences default to 1 and descending sequences to −1. Set `MINVALUE`, `MAXVALUE` and `CYCLE` to wrap at a bound. The default is `NO CYCLE`, which raises an error on exhaustion.
 - An omitted column uses its default. Explicit values leave the counter unchanged. Adding a generated column to an existing table assigns one value per stored row. Setting a default on an existing column affects future inserts.

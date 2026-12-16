@@ -73,6 +73,14 @@ Console.WriteLine(deliveries[0]["id"]);
 
 Use [`DEFAULT` in an individual field](docs/Queries.md#using-column-defaults) to request its declared value. For example, `UPDATE inventory SET quantity = DEFAULT WHERE id = 1` resets the notebook quantity to zero.
 
+To reserve several IDs in one transaction, subscribe to a sequence query. Each subscription advances the counter again, even if you never insert the reserved IDs.
+
+```csharp
+var reserve = file.ExecuteReturningSignal(
+    "SELECT nextval('delivery_ids') AS id, i AS position FROM range(3) t(i)");
+var reserved = await reserve.CollectArrayAsync();
+```
+
 ### Save a query as a view
 
 Append this code to the inventory example. The [view](docs/Queries.md#views) stores the query in `stock.dbrx`. Subscribing to the creation signal runs the statement. Each call to `file.Current.QuerySql` reads a fresh snapshot.
@@ -273,7 +281,7 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `TableDefinition.WithKeyColumn` | Bind a column that represents part or all of the primary key for explicit SQL conflict targets. |
 | `TableDefinition.WithRowFactory` | Construct typed rows for SQL inserts and updates. |
 | `ISqlExecutor.ExecuteSqlAsync(sql, token)` | Write through a database, file or transaction and get a row count. |
-| `ISqlReturningExecutor.ExecuteReturningAsync(sql, token)` | Return named columns from an insert, update or delete. |
+| `ISqlReturningExecutor.ExecuteReturningAsync(sql, token)` | Return named columns from an insert, update, delete or [sequence query](docs/Queries.md#sequences). |
 | `ExecuteReturningSignal(sql)` | Observe one result per affected row on each subscription. |
 | `ExecuteSqlSignal(sql)` | Run a write on each subscription and observe the count or error. |
 | `DatabaseSnapshot.Names` | Enumerate table and view names in the captured catalog. |

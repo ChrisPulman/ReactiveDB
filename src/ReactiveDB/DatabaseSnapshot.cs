@@ -53,7 +53,7 @@ public sealed class DatabaseSnapshot
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
-            : CatalogQuery.Execute(sql, name => Tables[name], cancellationToken).Rows;
+            : CatalogQuery.Execute(sql, name => Tables[name], cancellationToken, sequences: SqlSequenceBindings.Bind(sql, Sequences, null)).Rows;
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>

@@ -112,6 +112,9 @@ public static class SqlExtensions
         /// <summary>Sort key column.</summary>
         private readonly SqlOrder[] _order;
 
+        /// <summary>Whether sorting needs the generated fields before pagination.</summary>
+        private readonly bool _orderedProjection;
+
         /// <summary>Maximum number of output rows.</summary>
         private readonly int _limit;
 
@@ -169,8 +172,7 @@ public static class SqlExtensions
             }
             else
             {
-                _mapping = SqlProjection.BindAliases(_names, _mapping);
-                _order = SqlOrder.Bind(order, _names);
+                (_mapping, _order, _orderedProjection) = BindScalar(order, queries);
                 ValidateProjection();
                 _projector = new(_names, _mapping);
             }
@@ -209,12 +211,14 @@ public static class SqlExtensions
 
             if (_order.Length != 0)
             {
-                var sorted = await SortAsync(cancellationToken).ConfigureAwait(false);
+                var outputs = CreateOutputs();
+                var sorted = await SortAsync(outputs, cancellationToken).ConfigureAwait(false);
                 var count = Math.Min(sorted.Count - _offset, _limit);
                 for (var index = 0; index < count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    yield return _projector.Project(sorted[index + _offset].Row);
+                    var item = sorted[index + _offset];
+                    yield return Output(item.Row, item.Slot, outputs);
                 }
 
                 yield break;
@@ -247,28 +251,6 @@ public static class SqlExtensions
             }
         }
 
-        /// <summary>Appends a row of sort values or reuses a discarded row's space.</summary>
-        /// <param name="keys">Flat sort buffer.</param>
-        /// <param name="slot">Start of the key block.</param>
-        /// <param name="selectors">Accessors in sort order.</param>
-        /// <param name="item">Matching row.</param>
-        private static void CacheKeys(List<object?> keys, int slot, Func<T, object?>[] selectors, T item)
-        {
-            foreach (var selector in selectors)
-            {
-                if (slot == keys.Count)
-                {
-                    keys.Add(selector(item));
-                }
-                else
-                {
-                    keys[slot] = selector(item);
-                }
-
-                slot++;
-            }
-        }
-
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="aggregate">Aggregate projection.</param>
         /// <param name="group">Grouping clause.</param>
@@ -296,6 +278,60 @@ public static class SqlExtensions
 
             return "ALL";
         }
+
+        /// <summary>Appends a row of sort values or reuses a discarded row's space.</summary>
+        /// <param name="keys">Flat sort buffer.</param>
+        /// <param name="slot">Start of the key block.</param>
+        /// <param name="selectors">Accessors in sort order.</param>
+        /// <param name="item">Matching row.</param>
+        /// <param name="outputs">Optional generated projections by retained slot.</param>
+        private void CacheKeys(List<object?> keys, int slot, Func<T, object?>[] selectors, T item, Dictionary<int, SqlOutputRow>? outputs)
+        {
+            SqlOutputRow? output = null;
+            if (outputs is not null)
+            {
+                output = _projector.Project(item);
+                outputs[slot] = output;
+            }
+
+            for (var index = 0; index < selectors.Length; index++)
+            {
+                var value = output is not null && output.TryGetValue(_order[index].Name, out var cached) ? cached : selectors[index](item);
+                if (slot == keys.Count)
+                {
+                    keys.Add(value);
+                }
+                else
+                {
+                    keys[slot] = value;
+                }
+
+                slot++;
+            }
+        }
+
+        /// <summary>Resolves ordering after binding expressions to their labels.</summary>
+        /// <param name="order">Sort clause.</param>
+        /// <param name="queries">Hidden bindings.</param>
+        /// <returns>Bound accessors, order and projection timing.</returns>
+        private (Dictionary<string, Func<T, object?>> Mapping, SqlOrder[] Keys, bool Cache) BindScalar(string order, SqlSubqueries? queries)
+        {
+            var expressions = queries?.HasSequences == true && order.Length != 0 ? (string[])_names.Clone() : null;
+            var aliases = SqlProjection.BindAliases(_names, _mapping);
+            var keys = SqlOrder.Bind(order, _names);
+            return (aliases, keys, expressions is not null && SqlSequenceBindings.Ordered(expressions, _names, keys));
+        }
+
+        /// <summary>Allocates storage only for volatile ordering expressions.</summary>
+        /// <returns>Optional sort slot cache.</returns>
+        private Dictionary<int, SqlOutputRow>? CreateOutputs() => _orderedProjection ? [] : null;
+
+        /// <summary>Returns the retained projection or constructs it on demand.</summary>
+        /// <param name="row">Input row.</param>
+        /// <param name="slot">Sort key offset.</param>
+        /// <param name="outputs">Optional retained projections.</param>
+        /// <returns>Output fields.</returns>
+        private SqlOutputRow Output(T row, int slot, Dictionary<int, SqlOutputRow>? outputs) => outputs is null ? _projector.Project(row) : outputs[slot];
 
         /// <summary>Builds grouped or windowed output.</summary>
         /// <param name="token">Cancellation.</param>
@@ -403,9 +439,10 @@ public static class SqlExtensions
         private bool Matches(T row) => _filter is null || _filter(row) == true;
 
         /// <summary>Caches keys in a flat buffer. For a bounded page the worst retained key owns the next reusable slot.</summary>
+        /// <param name="outputs">Optional retained projections.</param>
         /// <param name="cancellationToken">Cancels reading.</param>
         /// <returns>Matching rows in stable order.</returns>
-        private async ValueTask<List<(T Row, int Slot, long Position)>> SortAsync(CancellationToken cancellationToken)
+        private async ValueTask<List<(T Row, int Slot, long Position)>> SortAsync(Dictionary<int, SqlOutputRow>? outputs, CancellationToken cancellationToken)
         {
             var sorted = new List<(T Row, int Slot, long Position)>();
             var selectors = Array.ConvertAll(_order, key => _mapping[key.Name]);
@@ -426,7 +463,7 @@ public static class SqlExtensions
                     continue;
                 }
 
-                CacheKeys(keys, slot, selectors, item);
+                CacheKeys(keys, slot, selectors, item, outputs);
                 var candidate = (item, slot, position);
                 position++;
                 if (sorted.Count < capacity)

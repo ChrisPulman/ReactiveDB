@@ -131,10 +131,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (output is not null && SqlSequenceQuery.Evaluate(sql, Sequences, this, cancellationToken) is { } row)
+        if (output is not null && SqlSequenceQuery.IsSelection(sql))
         {
-            output.Add(row);
-            return new(1L);
+            return CollectSequenceAsync(sql, output, cancellationToken);
         }
 
         var command = SqlCommand.Parse(sql, output is not null);
@@ -235,7 +234,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal SqlResult BindSql(string sql, CancellationToken token) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
-            : CatalogQuery.Execute(sql, Resolve, token);
+            : CatalogQuery.Execute(sql, Resolve, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this));
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>

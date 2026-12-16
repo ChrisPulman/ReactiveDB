@@ -11,8 +11,9 @@ namespace ReactiveDB;
 /// <summary>Resolves nested relations against the same captured physical inputs on every enumeration.</summary>
 /// <param name="sql">Nested query text.</param>
 /// <param name="bind">Binds physical inputs at query creation.</param>
+/// <param name="sequences">Statement-local sequence functions.</param>
 /// <param name="cancellationToken">Query cancellation.</param>
-internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, CancellationToken cancellationToken) : IAsyncEnumerable<Row>
+internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSequenceBindings? sequences, CancellationToken cancellationToken) : IAsyncEnumerable<Row>
 {
     /// <summary>Bound physical leaves, populated before exposing the executable stream.</summary>
     private readonly Dictionary<string, SqlResult> _inputs = [];
@@ -24,16 +25,17 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
     /// <param name="sql">Query text.</param>
     /// <param name="binder">Physical table binder.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="sequences">Optional sequence bindings.</param>
     /// <returns>Reusable result stream.</returns>
-    internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token)
+    internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token, SqlSequenceBindings? sequences = null)
     {
         ArgumentNullException.ThrowIfNull(sql);
-        if (!SqlNesting.Nested.IsMatch(sql))
+        if (sequences is null && !SqlNesting.Nested.IsMatch(sql))
         {
             return SqlCompound.Execute(sql, binder, token);
         }
 
-        var scope = new SqlScope(sql, binder, token);
+        var scope = new SqlScope(sql, binder, sequences, token);
         var first = scope.CreateStream();
         scope._first = first.Rows;
         return new(first.Names, scope);
@@ -119,7 +121,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
     /// <returns>Executable selection.</returns>
     private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
-        SqlSubqueries? queries = parameters is null ? null : new(parameters);
+        var queries = SqlSubqueries.Create(parameters, sequences);
         while (true)
         {
             var source = SqlNesting.FindSource(text);

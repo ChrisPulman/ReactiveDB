@@ -10,7 +10,8 @@ namespace ReactiveDB;
 
 /// <summary>Typed subquery results for one enumeration of one SQL scope.</summary>
 /// <param name="parameters">Qualified references to the enclosing row.</param>
-internal sealed class SqlSubqueries(SqlCorrelation? parameters = null)
+/// <param name="sequences">Counter bindings visible in this query scope.</param>
+internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequenceBindings? sequences = null)
 {
     /// <summary>Existence predicate.</summary>
     private const string Exists = "EXISTS";
@@ -27,6 +28,16 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null)
 
     /// <summary>Original expression labels by rewritten fragment.</summary>
     private readonly Dictionary<string, string> _labels = [];
+
+    /// <summary>Gets a value indicating whether projections may advance counters.</summary>
+    internal bool HasSequences => sequences is not null;
+
+    /// <summary>Allocates hidden bindings only when a scope needs them.</summary>
+    /// <param name="parameters">Correlated operands.</param>
+    /// <param name="sequences">Counter functions.</param>
+    /// <returns>Optional scope data.</returns>
+    internal static SqlSubqueries? Create(SqlCorrelation? parameters, SqlSequenceBindings? sequences) =>
+        parameters is null && sequences is null ? null : new(parameters, sequences);
 
     /// <summary>Finds an expression preceding the first derived input.</summary>
     /// <param name="text">Query block.</param>
@@ -129,6 +140,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null)
     internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
     {
         parameters?.Map(columns);
+        sequences?.Map(columns);
         foreach (var slot in _slots)
         {
             if (slot.Correlation is null)

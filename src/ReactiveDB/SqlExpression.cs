@@ -302,6 +302,11 @@ internal sealed class SqlExpression<T>(
     /// <returns>Function selector.</returns>
     private Func<T, object?> Call(string name)
     {
+        if (SqlSequenceBindings.IsFunction(name))
+        {
+            return Counter(name);
+        }
+
         var tolerant = name.Equals("TRY_CAST", StringComparison.OrdinalIgnoreCase);
         if (tolerant || name.Equals("CAST", StringComparison.OrdinalIgnoreCase))
         {
@@ -340,6 +345,19 @@ internal sealed class SqlExpression<T>(
 
         Require(")");
         return Function(name.ToUpperInvariant(), args);
+    }
+
+    /// <summary>Resolves a sequence accessor bound to this statement.</summary>
+    /// <param name="name">Function identifier.</param>
+    /// <returns>Sequence value selector.</returns>
+    /// <exception cref="FormatException">Invalid or unavailable counter argument.</exception>
+    private Func<T, object?> Counter(string name)
+    {
+        Advance();
+        var key = $"{name}({_current})";
+        Advance();
+        Require(")");
+        return columns.TryGetValue(key, out var accessor) ? accessor : throw new FormatException("Expected a bound sequence name.");
     }
 
     /// <summary>Resolves the target once and converts non-null input at evaluation time.</summary>

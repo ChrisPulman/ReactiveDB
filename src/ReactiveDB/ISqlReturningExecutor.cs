@@ -4,13 +4,13 @@
 
 namespace ReactiveDB;
 
-/// <summary>Executes SQL mutations that can also return projected rows.</summary>
+/// <summary>Executes SQL mutations and sequence queries that return projected rows.</summary>
 public interface ISqlReturningExecutor : ISqlExecutor
 {
-    /// <summary>Executes one INSERT, UPDATE or DELETE with a RETURNING projection.</summary>
-    /// <param name="sql">Statement including its RETURNING clause.</param>
+    /// <summary>Executes a mutation with RETURNING or a SELECT containing sequence calls.</summary>
+    /// <param name="sql">Write statement with a RETURNING clause or sequence query.</param>
     /// <param name="cancellationToken">Cancellation before publication.</param>
-    /// <returns>Inserted or updated rows, or the original deleted rows. Transactions return staged values.</returns>
-    /// <exception cref="FormatException">The statement lacks a RETURNING projection.</exception>
+    /// <returns>Projected query results, inserted or updated rows, or the original deleted rows. Transactions return staged values.</returns>
+    /// <exception cref="FormatException">The statement lacks a RETURNING projection or a sequence query.</exception>
     ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken);
 }

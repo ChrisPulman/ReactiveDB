@@ -73,6 +73,32 @@ public sealed partial class DatabaseTransaction
             : GuardAsync(before, sql, output, cancellationToken);
     }
 
+    /// <summary>Materializes a counter query before committing the transaction.</summary>
+    /// <param name="sql">Query text.</param>
+    /// <param name="output">Projected rows.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Number of rows produced.</returns>
+    /// <exception cref="FormatException">The query has no sequence operations.</exception>
+    private async ValueTask<long> CollectSequenceAsync(string sql, List<IReadOnlyDictionary<string, object?>> output, CancellationToken token)
+    {
+        if (SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } scalar)
+        {
+            output.Add(scalar);
+            return 1;
+        }
+
+        var bindings = SqlSequenceBindings.Bind(sql, Sequences, this) ?? throw new FormatException("Use QuerySql for ordinary queries.");
+        var result = CatalogQuery.Execute(sql, Resolve, token, sequences: bindings);
+        await using var cursor = result.Rows.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            output.Add(cursor.Current);
+        }
+
+        return output.Count;
+    }
+
     /// <summary>Runs a statement with sequence rollback.</summary>
     /// <param name="before">Previous values.</param>
     /// <param name="sql">Write statement.</param>

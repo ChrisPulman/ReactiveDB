@@ -16,6 +16,16 @@ internal static class SqlSequenceQuery
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Recognizes candidate query statements on the returning write path.</summary>
+    /// <param name="sql">SQL statement.</param>
+    /// <returns>Whether the statement begins a query.</returns>
+    internal static bool IsSelection(string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        var text = sql.AsSpan().TrimStart();
+        return text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) || text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Evaluates a scalar query against the supplied version.</summary>
     /// <param name="sql">Query text.</param>
     /// <param name="sequences">State before evaluation.</param>

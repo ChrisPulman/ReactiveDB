@@ -156,6 +156,18 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 
 The internal SQL constructor copies values into owned row storage, allowing the writer to reuse its column map. User-supplied row constructors still receive independent maps. The counter writes back to the catalog when the sequence changes or the statement ends. Timing intervals for the two final methods overlap. These in-memory measurements exclude file I/O.
 
+### Generating keys in a SELECT
+
+The same `SqlSequenceBenchmarks` command now also runs a projection that selects `nextval('ids') AS id, i AS payload` for the 1,000 input rows. These results come from a separate short run on Windows x64 with .NET 10.
+
+| Key source | Mean | Allocated per batch |
+| --- | ---: | ---: |
+| Explicit ID | 189.2 µs | 300.56 KB |
+| Column default | 201.6 µs | 288.86 KB |
+| Sequence in the source projection | 197.7 µs | 303.42 KB |
+
+Scanning sequence calls using spans reduced the projection's allocation from 304.14 KB to 303.42 KB. The timing intervals overlap across the three methods.
+
 ## Individual column defaults
 
 Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter '*SqlDefaultBenchmarks*' --job short --inProcess`. Each operation creates an in-memory table and inserts 100 rows in one transaction. The two statements supply the same quantity using either a literal or the declared default. SQL text construction happens outside the timed region.
