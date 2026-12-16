@@ -21,7 +21,8 @@ internal static class SqlDateDifference
         ["week"] = Unit.Week, ["weeks"] = Unit.Week, ["w"] = Unit.Week, ["yearweek"] = Unit.Week,
         ["day"] = Unit.Day, ["days"] = Unit.Day, ["d"] = Unit.Day, ["dayofmonth"] = Unit.Day,
         ["dayofweek"] = Unit.Day, ["dow"] = Unit.Day, ["weekday"] = Unit.Day, ["isodow"] = Unit.Day, ["doy"] = Unit.Day, ["dayofyear"] = Unit.Day,
-        ["julian"] = Unit.Day,
+        ["julian"] = Unit.Day, ["jd"] = Unit.Day,
+        ["weekofyear"] = Unit.Week, ["isoyear"] = Unit.IsoYear,
         ["hour"] = Unit.Hour, ["hours"] = Unit.Hour, ["hr"] = Unit.Hour, ["hrs"] = Unit.Hour, ["h"] = Unit.Hour,
         ["minute"] = Unit.Minute, ["minutes"] = Unit.Minute, ["min"] = Unit.Minute, ["mins"] = Unit.Minute, ["m"] = Unit.Minute,
         ["second"] = Unit.Second, ["seconds"] = Unit.Second, ["sec"] = Unit.Second, ["secs"] = Unit.Second, ["s"] = Unit.Second, ["epoch"] = Unit.Second,
@@ -34,6 +35,8 @@ internal static class SqlDateDifference
     /// <summary>Supported parts.</summary>
     private enum Unit
     {
+        /// <summary>ISO week-numbering year.</summary>
+        IsoYear = -1,
         /// <summary>Calendar millennium.</summary>
         Millennium = 0,
         /// <summary>Calendar century.</summary>
@@ -171,7 +174,7 @@ internal static class SqlDateDifference
 
             return sign * (unit switch
             {
-                Unit.Year => months / monthsPerYear,
+                Unit.Year or Unit.IsoYear => months / monthsPerYear,
                 Unit.Decade => months / (monthsPerYear * yearsPerDecade),
                 Unit.Century => months / (monthsPerYear * yearsPerCentury),
                 Unit.Millennium => months / (monthsPerYear * yearsPerMillennium),
@@ -185,6 +188,7 @@ internal static class SqlDateDifference
         return unit switch
         {
             Unit.Year => b.Year - a.Year,
+            Unit.IsoYear => System.Globalization.ISOWeek.GetYear(b) - System.Globalization.ISOWeek.GetYear(a),
             Unit.Decade => (b.Year / yearsPerDecade) - (a.Year / yearsPerDecade),
             Unit.Century => (b.Year / yearsPerCentury) - (a.Year / yearsPerCentury),
             Unit.Millennium => (b.Year / yearsPerMillennium) - (a.Year / yearsPerMillennium),

@@ -44,6 +44,20 @@ public sealed class DateDifferenceTests
         await GroupingAssertions.CheckAsync(sql, [[1L, 1L, 1L, 1L, 1L, 1L, 1L, 1L]]);
     }
 
+    /// <summary>Distinguishes ISO week-year crossings from whole elapsed years.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IsoYears()
+    {
+        const string sql = "SELECT datediff('isoyear', DATE '2020-12-31', DATE '2021-01-01'), "
+            + "date_diff('isoyear', DATE '2021-01-03', DATE '2021-01-04'), "
+            + "date_sub('isoyear', DATE '2021-01-03', DATE '2021-01-04'), "
+            + "date_diff('yearweek', DATE '2021-01-03', DATE '2021-01-10'), "
+            + "date_sub('weekofyear', DATE '2021-01-10', DATE '2021-01-03'), "
+            + "date_diff('jd', DATE '2021-01-03', DATE '2021-01-04')";
+        await GroupingAssertions.CheckAsync(sql, [[0L, 1L, 0L, 1L, -1L, 1L]]);
+    }
+
     /// <summary>Truncates input timestamps to microsecond precision.</summary>
     /// <returns>Test completion.</returns>
     [Test]

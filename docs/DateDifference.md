@@ -9,3 +9,16 @@ SELECT date_diff('month', DATE '1992-09-15', DATE '1992-11-14'),
        date_sub('month', DATE '1992-09-15', DATE '1992-11-14');
 -- 2, 1
 ```
+
+Use `isoyear` to count changes in the ISO week-numbering year. For example,
+1 January 2021 still belonged to ISO year 2020. The first Monday of ISO year
+2021 was 4 January. For `date_sub`, this unit counts complete elapsed years.
+
+```sql
+SELECT date_diff('isoyear', DATE '2020-12-31', DATE '2021-01-01'),
+       date_diff('isoyear', DATE '2021-01-03', DATE '2021-01-04');
+-- 0, 1
+```
+
+Inputs use the ranges of .NET `DateOnly`, `TimeOnly` and `DateTime`.
+Timezone-aware timestamps and interval operands are outside this implementation.
