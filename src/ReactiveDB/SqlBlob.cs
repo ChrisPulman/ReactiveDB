@@ -16,12 +16,12 @@ internal static class SqlBlob
     /// <summary>Single-argument binary functions.</summary>
     private static readonly FrozenDictionary<string, Func<object, object>> Functions = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
-        ["ENCODE"] = static value => Utf8.GetBytes(Text(value)),
+        ["ENCODE"] = static value => new Blob(Utf8.GetBytes(Text(value))),
         ["DECODE"] = static value => Utf8.GetString(Bytes(value)),
         ["OCTET_LENGTH"] = static value => (long)Bytes(value).Length,
         ["BASE64"] = static value => Convert.ToBase64String(Bytes(value)),
         ["TO_BASE64"] = static value => Convert.ToBase64String(Bytes(value)),
-        ["FROM_BASE64"] = static value => Convert.FromBase64String(Text(value)),
+        ["FROM_BASE64"] = static value => new Blob(Convert.FromBase64String(Text(value))),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Binds a binary conversion once per expression.</summary>
@@ -49,7 +49,12 @@ internal static class SqlBlob
     /// <param name="value">Input.</param>
     /// <returns>Bytes.</returns>
     /// <exception cref="FormatException">Wrong input kind.</exception>
-    private static byte[] Bytes(object value) => value as byte[] ?? throw new FormatException("Expected a binary value.");
+    internal static ReadOnlySpan<byte> Bytes(object value) => value switch
+    {
+        Blob binary => binary.Bytes,
+        byte[] bytes => bytes,
+        _ => throw new FormatException("Expected a binary value."),
+    };
 
     /// <summary>Validates a text operand.</summary>
     /// <param name="value">Input.</param>

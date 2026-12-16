@@ -42,12 +42,14 @@ internal static class SqlListConcat
             return Array.AsReadOnly(result);
         }
 
-        if (left is byte[] aBytes && right is byte[] bBytes)
+        if (left is Blob or byte[] || right is Blob or byte[])
         {
-            var bytes = new byte[checked(aBytes.Length + bBytes.Length)];
-            aBytes.CopyTo(bytes, 0);
-            bBytes.CopyTo(bytes, aBytes.Length);
-            return bytes;
+            var prefix = SqlBlob.Bytes(left);
+            var suffix = SqlBlob.Bytes(right);
+            var bytes = new byte[checked(prefix.Length + suffix.Length)];
+            prefix.CopyTo(bytes);
+            suffix.CopyTo(bytes.AsSpan(prefix.Length));
+            return new Blob(bytes);
         }
 
         return string.Concat(SqlMath.Text(left), SqlMath.Text(right));

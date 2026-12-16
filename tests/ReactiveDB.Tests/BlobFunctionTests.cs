@@ -43,9 +43,9 @@ public sealed class BlobFunctionTests
         byte[][] inputs = [[1]];
         var columns = new Dictionary<string, Func<byte[], object?>> { ["v"] = static row => row };
         var row = await inputs.ToAsyncEnumerable().QuerySql("SELECT v || v AS b FROM inputs", columns).SingleAsync();
-        var output = (byte[])row["b"]!;
+        var output = (Blob)row["b"]!;
         inputs[0][0] = 0;
-        await Assert.That(output[0]).IsEqualTo((byte)1);
-        await Assert.That(output[1]).IsEqualTo((byte)1);
+        await Assert.That(output.Bytes[0]).IsEqualTo((byte)1);
+        await Assert.That(output.Bytes[1]).IsEqualTo((byte)1);
     }
 }

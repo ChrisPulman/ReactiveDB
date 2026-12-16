@@ -12,6 +12,8 @@ public sealed class BlobStorageTests
     [Test]
     public async Task Literal()
     {
+        await GroupingAssertions.CheckAsync("SELECT BLOB 'a' = encode('a'), decode(BLOB 'b' || from_base64('YQ=='))", [[true, "ba"]]);
+        await Assert.That(static async () => await new Database().Current.QuerySql("SELECT 1 || BLOB 'b'", CancellationToken.None).SingleAsync()).Throws<FormatException>();
         const string sql = """SELECT BLOB 'A\x00\xff\x5C\x27\x22' AS payload, ''::BYTEA AS empty_value, CAST('hello'::VARBINARY AS VARCHAR) AS greeting""";
         var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
         var blob = (Blob)row["payload"]!;
@@ -80,11 +82,12 @@ public sealed class BlobStorageTests
     /// <returns>Completion.</returns>
     private static async Task CheckAsync(DatabaseFile database)
     {
-        const string sql = @"SELECT parts[1] AS first_part, parts[2] AS missing, parts[3] AS last_part FROM chunks WHERE id = BLOB '\x01'";
+        const string sql = @"SELECT parts[1] AS first_part, parts[2] AS missing, parts[3] AS last_part, base64(parts[3]) AS encoded FROM chunks WHERE id = BLOB '\x01'";
         var row = await database.Current.QuerySql(sql, CancellationToken.None).SingleAsync();
         await Assert.That(row["first_part"]!.ToString()).IsEqualTo(@"a\x00");
         await Assert.That(row["missing"]).IsNull();
         await Assert.That(row["last_part"]!.ToString()).IsEqualTo(@"\xFF");
+        await Assert.That(row["encoded"]).IsEqualTo("/w==");
         var meta = await database.Current.QuerySql("DESCRIBE duplicate", CancellationToken.None).SingleAsync();
         await Assert.That(meta["column_type"]).IsEqualTo("BLOB");
         const string insert = @"INSERT INTO chunks VALUES ('\x01',NULL)";

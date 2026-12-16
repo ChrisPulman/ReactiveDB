@@ -18,7 +18,7 @@ public sealed class Blob : IEquatable<Blob>
 
     /// <summary>Initializes a new instance of the <see cref="Blob"/> class.</summary>
     /// <param name="bytes">Owned binary payload.</param>
-    private Blob(byte[] bytes) => _bytes = bytes;
+    internal Blob(byte[] bytes) => _bytes = bytes;
 
     /// <summary>Gets the bytes without allocating a copy.</summary>
     public ReadOnlySpan<byte> Bytes => _bytes;
