@@ -237,6 +237,7 @@ internal sealed class SqlAggregate<T>
         TextOperation when item.Separator is null => null,
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
         ModeOperation => ((SqlMode)state.Selected!).Value,
+        _ when item.Terms is not null && OrderedNumber(item.Operation) => ((SqlOrderedValues<T>)state.Selected!).Number(item.Operation),
         ProductOperation => ((SqlProduct)state.Selected!).Value,
         MedianOperation => ((SqlMedian)state.Selected!).Result(),
         _ when item.Quantile is { } quantile => quantile.Result((SqlQuantile.Sample)state.Selected!),
@@ -250,6 +251,11 @@ internal sealed class SqlAggregate<T>
         ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
         _ => state.Selected,
     };
+
+    /// <summary>Identifies numerical reductions that depend on evaluation order.</summary>
+    /// <param name="operation">Normalized name.</param>
+    /// <returns>Whether to preserve an explicit local ordering.</returns>
+    private static bool OrderedNumber(string operation) => operation == ProductOperation || SqlPreciseTotal.Supports(operation);
 
     /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
     /// <param name="expression">Unaliased projection.</param>
@@ -840,6 +846,12 @@ internal sealed class SqlAggregate<T>
             }
 
             var terms = SqlOrderedValues<T>.Bind(order, columns, argument, item.Distinct);
+            if (OrderedNumber(item.Operation))
+            {
+                RequiresScan = true;
+                return item with { Terms = terms };
+            }
+
             if (item.Operation is FirstOperation or LastOperation or "ANY_VALUE" or ModeOperation or ListOperation or TextOperation)
             {
                 RequiresScan |= terms is not [{ Read: null }];
@@ -992,7 +1004,7 @@ internal sealed class SqlAggregate<T>
             if (item.Terms is not null)
             {
                 var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, operation == ModeOperation));
-                ordered.Add(row, value, operation is ListOperation or TextOperation or ModeOperation, operation == LastOperation);
+                ordered.Add(row, value, operation is not (FirstOperation or LastOperation or "ANY_VALUE"), operation == LastOperation);
             }
             else if (item.IsDispersion)
             {

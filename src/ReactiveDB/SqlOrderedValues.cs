@@ -88,6 +88,32 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
         _keys.RemoveRange(slot, terms.Length);
     }
 
+    /// <summary>Evaluates a floating-point reduction in the specified argument order.</summary>
+    /// <param name="operation">Normalized reduction name.</param>
+    /// <returns>Numerical result for a nonempty group.</returns>
+    internal double Number(string operation)
+    {
+        _rows.Sort((left, right) => Compare(left.Slot, right.Slot));
+        if (operation == "PRODUCT")
+        {
+            var product = new SqlProduct();
+            foreach (var entry in _rows)
+            {
+                product.Multiply(entry.Value!);
+            }
+
+            return product.Value;
+        }
+
+        var total = new SqlPreciseTotal();
+        foreach (var entry in _rows)
+        {
+            total.Add(entry.Value!, operation);
+        }
+
+        return total.Result(operation, _rows.Count);
+    }
+
     /// <summary>Visits values in stable aggregate order so ties follow the requested ordering.</summary>
     /// <returns>Most frequent value.</returns>
     internal object? Mode()

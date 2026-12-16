@@ -51,6 +51,19 @@ public sealed class PreciseTotalsTests
         await GroupingAssertions.CheckAsync("SELECT geometric_mean(v) FROM (VALUES (1),(NULL),(4)) t(v)", [[Two]]);
     }
 
+    /// <summary>Local ordering controls cancellation and the position of zero relative to overflow.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task Ordered()
+    {
+        const string ordered = "SELECT fsum(v ORDER BY k), fsum(v ORDER BY p), favg(v ORDER BY p) "
+            + "FROM (VALUES (1e16,1,1),(1e0,2,3),(-1e16,3,2)) t(v,k,p)";
+        await GroupingAssertions.CheckAsync(ordered, [[0D, 1D, 1D / Three]]);
+        const string product = "SELECT product(v ORDER BY k DESC) FROM (VALUES (1e308,1),(1e308,2),(0e0,3)) t(v,k)";
+        await GroupingAssertions.CheckAsync(product, [[0D]]);
+        await GroupingAssertions.CheckAsync("SELECT fsum(i ORDER BY i DESC), product(i ORDER BY i DESC) FROM range(1,4) r(i)", [[Six, Six]]);
+    }
+
     /// <summary>Checks bounded and excluded window frames.</summary>
     /// <returns>Completion.</returns>
     [Test]
