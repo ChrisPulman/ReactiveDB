@@ -8,8 +8,6 @@ This file contains open work only. Each task gets its own worktree, agent and re
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R01 | Automate backup restoration | TUnit copies both a closed checkpoint and a closed checkpoint with its WAL into independent directories, restores schema, rows and versions, then verifies independent writes and reopening on both frameworks. |
-| R02 | Verify concurrent file-backed access | Deterministic gates overlap multiple readers and writers on one shared database. Tests prove snapshot consistency, committed outcomes and checkpoint recovery without sleeps or unbounded waits. |
 | R03 | Verify abrupt process exit recovery | A child process exits without disposal after an acknowledged commit and during a staged mutation. Reopening retains acknowledged data, excludes the uncommitted mutation and permits further writes. Run on each supported operating system. |
 | R04 | Harden coverage evidence | CI rejects missing, malformed, empty or mismatched library reports. Exact covered and total line and branch counts agree with 100% coverage on both frameworks. Regression checks exercise the rejection cases. |
 | R05 | Test a packaged Native AOT consumer | Pack the library, restore it into an independent consumer using the package feed, compile both target frameworks with warnings as errors, publish Native AOT and execute database persistence and reactive examples on each supported operating system. |
