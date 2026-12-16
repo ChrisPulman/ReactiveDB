@@ -1,0 +1,53 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Retains the target declaration when a projection directly returns a cast.</summary>
+/// <typeparam name="T">Input row type.</typeparam>
+/// <param name="input">Source expression.</param>
+/// <param name="convert">Bound conversion.</param>
+/// <param name="declaration">Validated target type.</param>
+/// <param name="tolerant">Return null on conversion failure.</param>
+internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, object?> convert, string declaration, bool tolerant)
+{
+    /// <summary>Gets the declared type of the projection.</summary>
+    private string Declaration { get; } = declaration;
+
+    /// <summary>Finds outermost array casts without evaluating any input rows.</summary>
+    /// <param name="names">Ordered projection labels.</param>
+    /// <param name="mapping">Final bindings by label.</param>
+    /// <returns>Positional array declarations or null when none are present.</returns>
+    internal static string?[]? Declarations(string[] names, Dictionary<string, Func<T, object?>> mapping)
+    {
+        string?[]? types = null;
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (mapping[names[i]].Target is not SqlCastReader<T> reader || !reader.Declaration.EndsWith(']'))
+            {
+                continue;
+            }
+
+            types ??= new string?[names.Length];
+            types[i] = reader.Declaration;
+        }
+
+        return types;
+    }
+
+    /// <summary>Converts a non-null input.</summary>
+    /// <param name="row">Source row.</param>
+    /// <returns>Converted value or null.</returns>
+    /// <exception cref="FormatException">A strict conversion failed.</exception>
+    internal object? Read(T row)
+    {
+        if (input(row) is not { } value)
+        {
+            return null;
+        }
+
+        var result = convert(value);
+        return result is null && !tolerant ? throw new FormatException($"Cannot convert value to {Declaration}.") : result;
+    }
+}

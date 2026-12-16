@@ -42,6 +42,9 @@ internal record struct SqlInferredType
     /// <summary>Number of dimensions, including empty lists.</summary>
     private int _depth;
 
+    /// <summary>Observed fixed widths, or zero for variable dimensions.</summary>
+    private int[]? _widths;
+
     /// <summary>Combines one value with previously observed elements.</summary>
     /// <param name="value">Scalar or list cell.</param>
     /// <param name="depth">Enclosing list count.</param>
@@ -60,7 +63,7 @@ internal record struct SqlInferredType
                 throw new FormatException("Invalid list nesting in query result.");
             }
 
-            _depth = Math.Max(_depth, depth + 1);
+            ObserveWidth(depth, list);
             for (var i = 0; i < list.Count; i++)
             {
                 Observe(list[i], depth + 1);
@@ -97,7 +100,19 @@ internal record struct SqlInferredType
             throw new FormatException("Unsupported stored result type.");
         }
 
-        return _depth == 0 ? scalar : scalar + string.Concat(Enumerable.Repeat("[]", _depth));
+        if (_depth == 0)
+        {
+            return scalar;
+        }
+
+        var declaration = new System.Text.StringBuilder(scalar);
+        for (var depth = _depth - 1; depth >= 0; depth--)
+        {
+            var width = _widths![depth];
+            _ = declaration.Append(width == 0 ? "[]" : $"[{width}]");
+        }
+
+        return declaration.ToString();
     }
 
     /// <summary>Widens integral inputs and decimals without narrowing a later row.</summary>
@@ -117,13 +132,43 @@ internal record struct SqlInferredType
             return typeof(long);
         }
 
-        if ((prior == typeof(decimal) || Integral(prior)) && (next == typeof(decimal) || Integral(next)))
+        if (Numeric(prior) && Numeric(next))
         {
-            return typeof(decimal);
+            return Widen(prior, next);
         }
 
         throw new FormatException("Use an explicit CAST to unify incompatible query types.");
 
         static bool Integral(Type type) => type == typeof(int) || type == typeof(long);
+
+        static bool Numeric(Type type) => Integral(type) || type == typeof(decimal) || type == typeof(float) || type == typeof(double);
+
+        static Type Widen(Type first, Type second)
+        {
+            if (first == typeof(double) || second == typeof(double))
+            {
+                return typeof(double);
+            }
+
+            return first == typeof(float) || second == typeof(float) ? typeof(float) : typeof(decimal);
+        }
+    }
+
+    /// <summary>Retains only dimensions with a consistent fixed width.</summary>
+    /// <param name="depth">Dimension from the outside.</param>
+    /// <param name="list">Observed value.</param>
+    private void ObserveWidth(int depth, ReadOnlyCollection<object?> list)
+    {
+        _widths ??= new int[SqlListType.MaximumDepth];
+        var width = list is SqlFixedArray ? list.Count : 0;
+        if (depth >= _depth)
+        {
+            _widths[depth] = width;
+            _depth = depth + 1;
+        }
+        else if (_widths[depth] != width)
+        {
+            _widths[depth] = 0;
+        }
     }
 }

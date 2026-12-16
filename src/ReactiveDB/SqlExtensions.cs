@@ -58,6 +58,7 @@ public static class SqlExtensions
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <param name="visible">Optional join wildcard projection.</param>
     /// <param name="queries">Bound subquery values.</param>
+    /// <param name="layout">Direct source table layout.</param>
     /// <returns>Executable stream.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static SqlResult Bind<T>(
@@ -66,7 +67,8 @@ public static class SqlExtensions
         IReadOnlyDictionary<string, Func<T, object?>> columns,
         CancellationToken cancellationToken,
         string[]? visible = null,
-        SqlSubqueries? queries = null)
+        SqlSubqueries? queries = null,
+        SqlLayout? layout = null)
     {
         if (queries?.RequiresApply(statement) == true)
         {
@@ -79,11 +81,13 @@ public static class SqlExtensions
             var operands = new SqlDependent<SqlApplied<T>>();
             var rows = queries.Apply(source, statement, columns, operands, cancellationToken);
             var applied = new SqlPlan<SqlApplied<T>>(rows, statement, mapped, visible, queries, operands);
-            return new(applied.Names, applied.Core(cancellationToken));
+            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.ArrayTypes));
         }
 
         var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null);
-        return new(plan.Names, plan.Core(cancellationToken));
+        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.ArrayTypes));
+
+        SqlOrigin? Origin(string?[]? types) => layout is null && types is null ? null : new(layout, statement, types);
     }
 
     /// <summary>Parsed query state.</summary>
@@ -183,6 +187,7 @@ public static class SqlExtensions
             {
                 (_mapping, _order, _orderedProjection) = BindScalar(order, queries);
                 ValidateProjection();
+                ArrayTypes = SqlCastReader<T>.Declarations(_names, _mapping);
                 _projector = new(_names, _mapping);
             }
 
@@ -196,6 +201,9 @@ public static class SqlExtensions
 
         /// <summary>Gets projected column names, including aggregate aliases.</summary>
         internal string[] Names => _names;
+
+        /// <summary>Gets explicit array casts retained independently of materialized rows.</summary>
+        internal string?[]? ArrayTypes { get; }
 
         /// <summary>Gets a value indicating whether results require a buffered projection.</summary>
         private bool RequiresMaterialization => _window is not null || _aggregate is not null;
