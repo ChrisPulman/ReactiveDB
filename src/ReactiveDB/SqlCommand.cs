@@ -17,14 +17,18 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <summary>Quoted literals remain intact when recognizing assignments and predicates.</summary>
     private const string Expression = "(?:[^';]|'(?:[^']|'')*')";
 
+    /// <summary>Writable relation with an optional correlation name.</summary>
+    private const string Destination = @"(?<table>\w+)(?:\s+(?:AS\s+)?(?<alias>\w+))??";
+
     /// <summary>Statements that can project the affected rows.</summary>
     private const string Mutation =
         @"(?:INSERT(?:\s+OR\s+(?<conflict>REPLACE|IGNORE))?\s+INTO\s+(?<table>\w+)"
         + @"(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\)|\s+BY\s+(?<mode>NAME|POSITION))?\s+(?<input>(?<defaultRow>DEFAULT\s+VALUES)|" + Expression + "+?)"
         + @"(?:\s+ON\s+CONFLICT(?:\s*\((?<target>\s*\w+(?:\s*,\s*\w+)*\s*)\))?\s+DO\s+"
         + @"(?:(?<skip>NOTHING)|UPDATE\s+SET\s+(?<change>" + Expression + @"+?)(?:\s+WHERE\s+(?<condition>" + Expression + "+?))?))?"
-        + @"|(?:UPDATE\s+(?<table>\w+)\s+SET\s+(?<set>" + Expression + @"+?)|DELETE\s+FROM\s+(?<table>\w+))"
-        + @"(?:\s+WHERE\s+(?<filter>" + Expression + "+?))?)";
+        + @"|UPDATE\s+" + Destination + @"\s+SET\s+(?<set>" + Expression + "+?)"
+        + @"|DELETE\s+FROM\s+(?:" + Destination + @"(?:\s+USING\s+(?<using>" + Expression + @"+?)|\s+WHERE\s+(?<filter>" + Expression + "+?))"
+        + @"|(?<table>\w+)(?:\s+AS\s+(?<alias>\w+))?))";
 
     /// <summary>Creation from an explicit declaration or a query.</summary>
     private const string Creation =
@@ -76,6 +80,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     {
         ArgumentNullException.ThrowIfNull(text);
         var match = (returning ? Projected : Statement).Match(text);
+        SqlNesting.ValidateAliases(match);
         return match.Success ? match : throw new FormatException("Expected one table, sequence, view, index or row mutation statement.");
     }
 

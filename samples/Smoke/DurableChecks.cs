@@ -1,0 +1,38 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using ReactiveDB;
+
+namespace Smoke;
+
+/// <summary>Checks mutations against recovered data.</summary>
+internal static class DurableChecks
+{
+    /// <summary>Checks sequence allocation and joined writes.</summary>
+    /// <param name="recovered">Reopened database.</param>
+    /// <param name="expected">Expected change count.</param>
+    /// <returns>Whether all checks passed.</returns>
+    internal static async Task<bool> VerifyWritesAsync(DatabaseFile recovered, int expected)
+    {
+        var eventRows = await recovered.ExecuteReturningAsync("INSERT INTO events VALUES (DEFAULT) RETURNING id", CancellationToken.None).ConfigureAwait(false);
+        const long secondKey = 2;
+        if (eventRows[0]["id"] is not secondKey)
+        {
+            return false;
+        }
+
+        var allocations = await recovered.ExecuteReturningAsync("SELECT nextval('ids') AS id, i FROM range(2) t(i) ORDER BY id DESC", CancellationToken.None).ConfigureAwait(false);
+        const long fourthKey = 4;
+        if (allocations[0]["id"] is not fourthKey)
+        {
+            return false;
+        }
+
+        const string adjust = "UPDATE details d SET quantity = d.quantity + 1 FROM (VALUES (1)) AS s(code) WHERE d.code = s.code";
+        const string remove = "DELETE FROM details d USING (VALUES (1)) AS s(code) WHERE d.code = s.code";
+        var changed = await recovered.ExecuteSqlAsync(adjust, CancellationToken.None).ConfigureAwait(false);
+        var deleted = await recovered.ExecuteSqlAsync(remove, CancellationToken.None).ConfigureAwait(false);
+        return changed == expected && deleted == expected;
+    }
+}

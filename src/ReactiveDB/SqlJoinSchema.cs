@@ -10,7 +10,7 @@ namespace ReactiveDB;
 internal sealed class SqlJoinSchema
 {
     /// <summary>Equality between two source columns.</summary>
-    private static readonly Regex Equality = new(
+    internal static readonly Regex Equality = new(
         @"\A(?:(?<a>\w+)\.)?(?<x>\w+)\s*(?:=|(?<safe>IS\s+NOT\s+DISTINCT\s+FROM)\s+)\s*(?:(?<b>\w+)\.)?(?<y>\w+)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));

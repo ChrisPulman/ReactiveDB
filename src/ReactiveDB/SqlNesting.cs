@@ -38,7 +38,7 @@ internal static class SqlNesting
     private static readonly FrozenSet<string> Clauses = new[]
     {
         "WHERE", "ORDER", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ON", "CROSS", "NATURAL", "OUTER", "LIMIT", "OFFSET", "JOIN", "USING",
-        "INNER", "LEFT", "RIGHT", "FULL", "SEMI", "ANTI", "UNION", "INTERSECT", "EXCEPT", "AS",
+        "INNER", "LEFT", "RIGHT", "FULL", "SEMI", "ANTI", "RETURNING", "UNION", "INTERSECT", "EXCEPT", "AS",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Skips literals while locating a derived table source.</summary>

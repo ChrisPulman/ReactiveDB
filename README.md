@@ -207,6 +207,15 @@ Console.WriteLine(changed);
 
 ### Get the rows changed by a write
 
+Use [`UPDATE … FROM` and `DELETE … USING`](docs/Queries.md#joining-a-write-to-another-source) to change rows using another table or query. For example, apply a set of adjustments and collect the revised amounts in one subscription.
+
+```csharp
+var revised = await db.ExecuteReturningSignal(
+    "UPDATE sales AS t SET amount = t.amount + s.delta " +
+    "FROM (VALUES (1, 2), (2, 5)) AS s(id, delta) " +
+    "WHERE t.id = s.id RETURNING id, amount").CollectArrayAsync();
+```
+
 Use `RETURNING` to read values from the same operation. This example updates order 4 and then subscribes to a delete that emits the removed order.
 
 ```csharp

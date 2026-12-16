@@ -192,3 +192,14 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Table names, direct accessors | 27.82 µs | 33.23 KB |
 
 Exact name lookups still evaluate the SQL predicate against the original spelling. Direct table accessors reduced allocations for the listing. The listing time intervals overlap in this short run.
+
+## Joined writes
+
+Run `dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter "*SqlMutationJoinBenchmarks*" --job short --inProcess`. Each update matches all 256 target keys to 256 source rows. The scan includes a redundant nonnegative key test to force general predicate evaluation.
+
+| Predicate | Mean per statement | Allocated |
+| --- | ---: | ---: |
+| Equality plus nonnegative key test | 841.5 µs | 140.36 KiB |
+| Direct equality with a lookup | 100.8 µs | 156.63 KiB |
+
+On Windows x64 with .NET 10.0.14 the lookup used about 16 KiB more per statement and took about one eighth of the time. This three-iteration run includes predicate evaluation, row reconstruction and commit. The results depend on source size and key distribution.

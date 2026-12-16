@@ -192,22 +192,8 @@ try
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
     var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
-    var eventRows = await recovered.ExecuteReturningAsync("INSERT INTO events VALUES (DEFAULT) RETURNING id", CancellationToken.None).ConfigureAwait(false);
-    const long secondKey = 2;
-    if (eventRows[0]["id"] is not secondKey)
-    {
-        return 1;
-    }
-
-    var allocations = await recovered.ExecuteReturningAsync("SELECT nextval('ids') AS id, i FROM range(2) t(i) ORDER BY id DESC", CancellationToken.None).ConfigureAwait(false);
-    const long fourthKey = 4;
-    if (allocations[0]["id"] is not fourthKey)
-    {
-        return 1;
-    }
-
     const int expectedDetails = 2;
-    if (matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
+    if (!await Smoke.DurableChecks.VerifyWritesAsync(recovered, expectedDetails).ConfigureAwait(false) || matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
     {
         return 1;
     }

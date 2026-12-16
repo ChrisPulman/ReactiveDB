@@ -238,8 +238,26 @@ DROP TABLE sales;
 - SQL-created tables already have column mappings. For a typed table created with `tx.Create`, use `WithColumn` for each readable column and `WithRowFactory` to construct rows for inserts and updates. Include the key and all fields you want to preserve. Register the same mapping when reopening a file.
 - An insert takes a finite query such as `VALUES`, `SELECT` or `WITH`. By default or with `BY POSITION`, supply values in column registration order. An explicit list maps positions to the listed names. `BY NAME` matches query labels to columns. Names are case-insensitive. Missing columns are passed as null. Check the CLR types in your factory, particularly for 64-bit series values and decimal arithmetic.
 - A plain insert rejects the batch on a duplicate key. `OR IGNORE` skips existing keys and later duplicates. `OR REPLACE` replaces complete rows. The result counts accepted input rows, including replacements. The engine buffers the input before writing.
-- Assignments in one update read the original row. Updates and deletes return the number of matching rows. Omitting `WHERE` affects every row. Truncation removes all rows and retains the table. Dropping removes the table and returns zero.
+- Assignments in one update read the original row. Updates and deletes return the number of matching rows. For a single table, omitting `WHERE` affects every row. Truncation removes all rows and retains the table. Dropping removes the table and returns zero.
 - `ExecuteSqlSignal` is cold. Complete any subscription on a transaction before leaving its callback. A successful transaction-local signal reports staged changes.
+
+### Joining a write to another source
+
+Use a table, view, table function or parenthesized query as the source. Give the inputs different aliases and qualify any column names they share. For example, apply price adjustments and then remove cancelled orders. Run each statement separately with `ExecuteReturningAsync` or `ExecuteReturningSignal`.
+
+```sql
+UPDATE sales AS t SET amount = t.amount + s.delta
+FROM (VALUES (1, 2), (2, 5)) AS s(id, delta)
+WHERE t.id = s.id RETURNING id, amount;
+
+DELETE FROM sales AS t
+USING (VALUES (2), (4)) AS cancelled(id)
+WHERE t.id = cancelled.id RETURNING t.id, t.amount;
+```
+
+The engine reads the source before changing the target. Each target row changes at most once. An update uses the first matching source row, so make the key unique or order the source query to break ties. `RETURNING` projects the updated or deleted target rows. **Without a WHERE clause, any nonempty source matches every target row.** An empty source changes nothing.
+
+A direct equality predicate builds a lookup on the source. Use `IS NOT DISTINCT FROM` to match two null keys. Other predicates scan the buffered source for each target row. To combine multiple sources, put their join inside a derived query.
 
 ### Insert conflicts
 

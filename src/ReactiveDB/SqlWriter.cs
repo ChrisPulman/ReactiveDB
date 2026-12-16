@@ -46,32 +46,27 @@ internal sealed class SqlWriter<TKey, TRow>(
         }
 
         var bindings = new Dictionary<string, Func<TRow, object?>>(columns, StringComparer.OrdinalIgnoreCase);
-        var name = groups[nameof(table)].Value;
+        var name = SqlProjection.Source(command, false);
         foreach (var column in columns)
         {
             bindings.Add($"{name}.{column.Key}", column.Value);
         }
 
-        var filter = Filter(groups["filter"].Value, bindings);
-        if (groups["set"].Success)
+        var input = SqlMutationInput.Parse(groups);
+        var join = input.Source.Length == 0 ? null : new SqlMutationJoin<TRow>(name, input.Bind(transaction, token), bindings);
+        var filter = Filter(input.Condition, bindings);
+        if (join is not null)
         {
-            return await UpdateAsync(groups["set"].Value, bindings, filter, token).ConfigureAwait(false);
+            filter = await join.MatchAsync(input.Condition, columns, filter, token).ConfigureAwait(false);
         }
 
-        var before = table.Current.Rows.Count;
-        _ = await table.DeleteAsync(returning is null ? filter : Capture, token).ConfigureAwait(false);
-        return before - table.Current.Rows.Count;
-
-        bool Capture(TRow row)
+        if (input.Assignments.Length != 0)
         {
-            if (!filter(row))
-            {
-                return false;
-            }
-
-            returning.Add(row);
-            return true;
+            var replace = Replacement(input.Assignments, bindings, name);
+            return await UpdateAsync(replace, filter, token).ConfigureAwait(false);
         }
+
+        return await DeleteAsync(filter, token).ConfigureAwait(false);
     }
 
     /// <summary>Binds a SQL WHERE predicate against original rows.</summary>
@@ -88,6 +83,28 @@ internal sealed class SqlWriter<TKey, TRow>(
 
         var evaluate = new SqlPredicate<T>(text, bindings, SqlComparison.Values).Bind();
         return row => evaluate(row) == true;
+    }
+
+    /// <summary>Deletes selected rows and captures original values.</summary>
+    /// <param name="filter">Bound predicate.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Deleted row count.</returns>
+    private async ValueTask<long> DeleteAsync(Func<TRow, bool> filter, CancellationToken token)
+    {
+        var before = table.Current.Rows.Count;
+        _ = await table.DeleteAsync(returning is null ? filter : Capture, token).ConfigureAwait(false);
+        return before - table.Current.Rows.Count;
+
+        bool Capture(TRow row)
+        {
+            if (!filter(row))
+            {
+                return false;
+            }
+
+            returning.Add(row);
+            return true;
+        }
     }
 
     /// <summary>Chooses a target-aware VALUES parser for SQL-defined tables.</summary>
@@ -274,15 +291,13 @@ internal sealed class SqlWriter<TKey, TRow>(
     }
 
     /// <summary>Compiles assignments against the old row before applying them together.</summary>
-    /// <param name="text">SET clause.</param>
-    /// <param name="bindings">Input columns.</param>
+    /// <param name="replace">Bound transformation.</param>
     /// <param name="filter">Bound WHERE predicate.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Number of rows matched.</returns>
     /// <exception cref="FormatException">Missing, unknown or duplicate assignment.</exception>
-    private async ValueTask<long> UpdateAsync(string text, Dictionary<string, Func<TRow, object?>> bindings, Func<TRow, bool> filter, CancellationToken token)
+    private async ValueTask<long> UpdateAsync(Func<TRow, TRow> replace, Func<TRow, bool> filter, CancellationToken token)
     {
-        var replace = Replacement(text, bindings);
         long count = 0;
         _ = await table.UpdateAsync(filter, Replace, token).ConfigureAwait(false);
         return count;
@@ -336,7 +351,7 @@ internal sealed class SqlWriter<TKey, TRow>(
         }
 
         var filter = Filter(groups["condition"].Value, bindings);
-        var replace = Replacement(groups[Change].Value, bindings);
+        var replace = Replacement(groups[Change].Value, bindings, target);
         return table.Merge(batch, options.Secondary is null ? keySelector : options.Secondary.Resolve, filter, replace, returning, token);
     }
 
@@ -344,9 +359,10 @@ internal sealed class SqlWriter<TKey, TRow>(
     /// <typeparam name="T">Original row or conflict pair.</typeparam>
     /// <param name="text">SET expressions.</param>
     /// <param name="bindings">Input selectors.</param>
+    /// <param name="target">Target correlation name for fields shared by both sources.</param>
     /// <returns>Row constructor with bound expressions.</returns>
     /// <exception cref="FormatException">Invalid assignment.</exception>
-    private Func<T, TRow> Replacement<T>(string text, Dictionary<string, Func<T, object?>> bindings)
+    private Func<T, TRow> Replacement<T>(string text, Dictionary<string, Func<T, object?>> bindings, string target)
     {
         var create = RequireFactory();
         var assignments = new Dictionary<string, Func<T, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -369,7 +385,8 @@ internal sealed class SqlWriter<TKey, TRow>(
         var position = 0;
         foreach (var name in columns.Keys)
         {
-            projection[position] = (name, assignments.GetValueOrDefault(name, bindings[name]));
+            var original = bindings.TryGetValue(name, out var read) ? read : bindings[$"{target}.{name}"];
+            projection[position] = (name, assignments.GetValueOrDefault(name, original));
             position++;
         }
 

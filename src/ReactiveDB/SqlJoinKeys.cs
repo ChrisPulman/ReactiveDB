@@ -22,7 +22,7 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
     {
         if (shared.Length <= 1)
         {
-            return SqlJoinLink.Read(row, column) ?? (nullSafe ? NullKey : null!);
+            return Scalar(SqlJoinLink.Read(row, column))!;
         }
 
         foreach (var name in shared)
@@ -35,6 +35,11 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
 
         return row;
     }
+
+    /// <summary>Maps a scalar null to a comparable key only for null-safe joins.</summary>
+    /// <param name="value">Column value.</param>
+    /// <returns>Comparable key or null to skip the row.</returns>
+    internal object? Scalar(object? value) => value ?? (nullSafe ? NullKey : null);
 
     /// <inheritdoc/>
     bool IEqualityComparer<object>.Equals(object? x, object? y)
