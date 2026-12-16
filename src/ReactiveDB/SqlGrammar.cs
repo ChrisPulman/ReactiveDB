@@ -302,6 +302,43 @@ internal static class SqlGrammar
         return null;
     }
 
+    /// <summary>Finds the end of a row field without splitting nested expressions or strings.</summary>
+    /// <param name="text">Input beginning at a field.</param>
+    /// <returns>Offset of the enclosing delimiter or end of input.</returns>
+    internal static int FieldLength(ReadOnlySpan<char> text)
+    {
+        var depth = 0;
+        foreach (var match in Delimiters.EnumerateMatches(text))
+        {
+            switch (text[match.Index])
+            {
+                case '(' or '[':
+                {
+                    depth++;
+                    break;
+                }
+
+                case ')' or ']':
+                {
+                    if (depth == 0)
+                    {
+                        return match.Index;
+                    }
+
+                    depth--;
+                    break;
+                }
+
+                case ',' when depth == 0:
+                {
+                    return match.Index;
+                }
+            }
+        }
+
+        return text.Length;
+    }
+
     /// <summary>Separates projections without splitting nested function arguments.</summary>
     /// <param name="text">Select list.</param>
     /// <returns>Expressions in projection order.</returns>

@@ -299,6 +299,34 @@ internal ref struct SqlConstants
     /// <exception cref="FormatException">Invalid list nesting or delimiter.</exception>
     private object? ReadValue(int depth)
     {
+        var start = _rest;
+        if (start.StartsWith("CAST", StringComparison.OrdinalIgnoreCase) || start.StartsWith("TRY_CAST", StringComparison.OrdinalIgnoreCase))
+        {
+            return ReadCast(start);
+        }
+
+        var value = ReadLiteralValue(depth);
+        return _rest.StartsWith("::") ? ReadCast(start) : value;
+    }
+
+    /// <summary>Parses and evaluates one constant cast through the scalar binder.</summary>
+    /// <param name="start">Input beginning at the expression.</param>
+    /// <returns>Converted value.</returns>
+    private object? ReadCast(ReadOnlySpan<char> start)
+    {
+        var length = SqlGrammar.FieldLength(start);
+        var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), new Dictionary<string, Func<int, object?>>(), predicate: true);
+        var read = parser.Bind();
+        _rest = start[length..].TrimStart();
+        return read(0);
+    }
+
+    /// <summary>Reads a scalar, list, or struct without a trailing cast.</summary>
+    /// <param name="depth">Current bracket depth.</param>
+    /// <returns>A literal or read-only collection.</returns>
+    /// <exception cref="FormatException">Invalid list nesting or delimiter.</exception>
+    private object? ReadLiteralValue(int depth)
+    {
         const int maximumDepth = 128;
         if (_rest.StartsWith("struct_pack", StringComparison.OrdinalIgnoreCase))
         {
