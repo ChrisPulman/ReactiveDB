@@ -26,6 +26,12 @@ internal sealed class SqlAggregate<T>
     /// <summary>Counts accepted rows.</summary>
     private const string CountOperation = "COUNT";
 
+    /// <summary>Most frequent non-null input.</summary>
+    private const string ModeOperation = "MODE";
+
+    /// <summary>Central non-null input.</summary>
+    private const string MedianOperation = "MEDIAN";
+
     /// <summary>Unique reductions shared by the select list and group filter.</summary>
     private readonly List<Projection> _items = [];
 
@@ -225,6 +231,9 @@ internal sealed class SqlAggregate<T>
         CountOperation => state.Count,
         _ when state.Count == 0 => null,
         TextOperation when item.Separator is null => null,
+        ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
+        ModeOperation => ((SqlMode)state.Selected!).Value,
+        MedianOperation => ((SqlMedian)state.Selected!).Result(),
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
         TextOperation => state.Selected!.ToString(),
         "SUM" => state.Sum,
@@ -663,7 +672,7 @@ internal sealed class SqlAggregate<T>
             }
 
             var terms = SqlOrderedValues<T>.Bind(order, columns, argument, distinct);
-            if (item.Operation is FirstOperation or LastOperation or "ANY_VALUE" or ListOperation or TextOperation)
+            if (item.Operation is FirstOperation or LastOperation or "ANY_VALUE" or ModeOperation or ListOperation or TextOperation)
             {
                 RequiresScan |= terms is not [{ Read: null }];
                 return item with { Terms = terms };
@@ -828,7 +837,7 @@ internal sealed class SqlAggregate<T>
             if (item.Terms is not null)
             {
                 var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms));
-                ordered.Add(row, value, operation is ListOperation or TextOperation, operation == LastOperation);
+                ordered.Add(row, value, operation is ListOperation or TextOperation or ModeOperation, operation == LastOperation);
             }
             else
             {
@@ -878,6 +887,26 @@ internal sealed class SqlAggregate<T>
             else if (operation == ListOperation)
             {
                 ((List<object?>)(Selected ??= new List<object?>())).Add(value);
+            }
+            else
+            {
+                AddStatistic(operation, value, compare);
+            }
+        }
+
+        /// <summary>Updates median, mode or a selected endpoint.</summary>
+        /// <param name="operation">Normalized function name.</param>
+        /// <param name="value">Accepted input.</param>
+        /// <param name="compare">SQL comparator.</param>
+        private void AddStatistic(string operation, object? value, Comparison<object?> compare)
+        {
+            if (operation == MedianOperation)
+            {
+                ((SqlMedian)(Selected ??= new SqlMedian())).Add(value!);
+            }
+            else if (operation == ModeOperation)
+            {
+                ((SqlMode)(Selected ??= new SqlMode())).Add(value!);
             }
             else if (Selects(operation, value, compare))
             {

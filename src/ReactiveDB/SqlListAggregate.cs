@@ -24,6 +24,8 @@ internal static class SqlListAggregate
         ["AVG"] = "AVG",
         ["MEAN"] = "AVG",
         ["MIN"] = "MIN",
+        ["MEDIAN"] = "MEDIAN",
+        ["MODE"] = "MODE",
         ["MAX"] = "MAX",
         ["FIRST"] = "FIRST",
         ["ARBITRARY"] = "FIRST",
