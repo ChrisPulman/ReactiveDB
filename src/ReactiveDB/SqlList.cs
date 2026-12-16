@@ -57,6 +57,11 @@ internal static class SqlList
             return row => Concat(args, row);
         }
 
+        if (SqlListAggregate.Bind(name, args) is { } aggregate)
+        {
+            return aggregate;
+        }
+
         if (args.Count == Pair && Binary.TryGetValue(name, out var binary))
         {
             return row => binary(args[0](row), args[1](row));
