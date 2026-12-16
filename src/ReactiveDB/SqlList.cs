@@ -73,7 +73,7 @@ internal static class SqlList
             return SqlListSlices.Bind(name, args);
         }
 
-        return name == "LIST_CONCAT" ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
+        return name is "LIST_CONCAT" or "LIST_CAT" or "ARRAY_CONCAT" or "ARRAY_CAT" ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
     }
 
     /// <summary>Validates a list operand, treating blobs as scalars.</summary>

@@ -1,0 +1,52 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections;
+
+namespace ReactiveDB;
+
+/// <summary>Combines list and scalar values without changing source lists.</summary>
+internal static class SqlListConcat
+{
+    /// <summary>Rejects mixing scalar and list values.</summary>
+    /// <param name="mixed">Whether the previous kind differs.</param>
+    /// <exception cref="FormatException">Kinds cannot be combined.</exception>
+    internal static void Validate(bool mixed)
+    {
+        if (mixed)
+        {
+            throw new FormatException("Cannot concatenate lists and scalar values.");
+        }
+    }
+
+    /// <summary>Concatenates two values using SQL operator semantics.</summary>
+    /// <param name="left">First non-null value.</param>
+    /// <param name="right">Second non-null value.</param>
+    /// <returns>Combined list or text.</returns>
+    internal static object Operator(object left, object right)
+    {
+        if (left is IList and not byte[] || right is IList and not byte[])
+        {
+            var a = SqlList.List(left);
+            var b = SqlList.List(right);
+            var result = new object?[checked(a.Count + b.Count)];
+            a.CopyTo(result, 0);
+            b.CopyTo(result, a.Count);
+            return Array.AsReadOnly(result);
+        }
+
+        return string.Concat(SqlMath.Text(left), SqlMath.Text(right));
+    }
+
+    /// <summary>Appends list elements to a mutable result.</summary>
+    /// <param name="result">Destination.</param>
+    /// <param name="source">Source list.</param>
+    internal static void Append(List<object?> result, IList source)
+    {
+        for (var index = 0; index < source.Count; index++)
+        {
+            result.Add(source[index]);
+        }
+    }
+}
