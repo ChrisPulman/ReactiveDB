@@ -202,6 +202,19 @@ internal static class SqlTableStorage
     /// <param name="value">Converted cell or element.</param>
     private static void WriteCell(Utf8JsonWriter writer, object? value)
     {
+        if (value is SqlStructValue fields)
+        {
+            writer.WriteStartObject();
+            foreach (var field in fields)
+            {
+                writer.WritePropertyName(field.Key);
+                WriteCell(writer, field.Value);
+            }
+
+            writer.WriteEndObject();
+            return;
+        }
+
         if (value is not ReadOnlyCollection<object?> items)
         {
             writer.WriteStringValue(value is null ? null : SqlTemporal.Format(value));
@@ -222,6 +235,17 @@ internal static class SqlTableStorage
     /// <returns>Scalar text, null or a list of unconverted values.</returns>
     private static object? ReadCell(JsonElement cell)
     {
+        if (cell.ValueKind == JsonValueKind.Object)
+        {
+            var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var field in cell.EnumerateObject())
+            {
+                fields.Add(field.Name, ReadCell(field.Value));
+            }
+
+            return fields;
+        }
+
         if (cell.ValueKind != JsonValueKind.Array)
         {
             return cell.GetString();

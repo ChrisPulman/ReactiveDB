@@ -176,6 +176,8 @@ try
             {
                 _ = await transaction.Open(numbers).InsertAsync([int.MaxValue], token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE TABLE details (code INT REFERENCES amounts(code))", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("CREATE TABLE places (location STRUCT(city VARCHAR, point INT[2]))", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("INSERT INTO places VALUES (struct_pack(city := 'York', point := [1,2]))", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE INDEX detail_code ON details(code)", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE UNIQUE INDEX copied_id ON copied(id)", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("INSERT INTO details SELECT code FROM amounts", token).ConfigureAwait(false);

@@ -46,7 +46,7 @@ internal static class SqlStruct
             values.Add(names[i], readers[i](row));
         }
 
-        return new(values);
+        return new SqlStructValue(values);
     }
 
     /// <summary>Binds extraction functions or returns null for other names.</summary>

@@ -21,7 +21,7 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
         for (var i = 0; i < names.Count; i++)
         {
             var key = names[i];
-            object? Field(Row row) => ((Row)readColumn(row)!)[key];
+            object? Field(Row row) => ((Row?)readColumn(row))?[key];
             bound.Add(readers[i].Target is ISqlStruct nested ? nested.Rebind(Field) : Field);
         }
 
