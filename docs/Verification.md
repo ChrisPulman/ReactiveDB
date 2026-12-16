@@ -356,3 +356,11 @@ Run `--filter "*.ListStorageBenchmarks.*" --job short --inProcess` to compare st
 | Declared list column | 221.4 µs | 514.59 KiB |
 
 These are three-iteration samples on Windows x64 with .NET 10. The list cases allocated about 104 KiB more per operation. The timing intervals overlap, so these measurements do not establish a speed advantage. File I/O is outside this benchmark.
+
+The CI coverage gate reads exact class line hits and branch counts, including every condition. Rounded summary rates cannot satisfy it. Run it locally after TUnit produces the report.
+
+```powershell
+./scripts/VerifyCoverage.ps1 -ReportPath tests/ReactiveDB.Tests/bin/Release/net10.0/TestResults/coverage.xml
+```
+
+Missing reports, missing library instrumentation and incomplete branch details fail verification.
