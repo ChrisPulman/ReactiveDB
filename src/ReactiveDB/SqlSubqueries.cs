@@ -127,7 +127,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <param name="correlation">Outer references discovered in this operand.</param>
     /// <returns>Rewritten text.</returns>
     /// <exception cref="FormatException">Invalid projection width.</exception>
-    internal string Add(string text, Match expression, int close, SqlResult input, SqlCorrelation? correlation)
+    internal string Add(string text, Match expression, int close, SqlResult input, SqlCorrelation correlation)
     {
         var mode = expression.Groups["mode"].Value.ToUpperInvariant();
         if (mode != Exists && input.Names.Length != 1)
@@ -147,8 +147,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
 
         var op = expression.Groups["op"].Value;
         var indexed = NeedsIndex(mode, op);
-        var required = correlation?.Required == true;
-        _slots.Add(new(name, mode, input, indexed, required ? correlation : null));
+        _slots.Add(new(name, mode, input, indexed, correlation.Required ? correlation : null));
         var replacement = single ? name : $"{op}{mode} ({name})";
         _labels.Add(replacement, text[expression.Index..(close + 1)]);
         return string.Concat(text.AsSpan(0, expression.Index), replacement, text.AsSpan(close + 1));
