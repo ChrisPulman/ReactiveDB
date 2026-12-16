@@ -10,6 +10,12 @@ namespace ReactiveDB;
 /// <summary>Parses table value constructors and standalone literal projections.</summary>
 internal ref struct SqlConstants
 {
+    /// <summary>Maximum nesting of VALUES list literals.</summary>
+    internal const int MaximumListDepth = 128;
+
+    /// <summary>Named struct constructor.</summary>
+    private const string StructPack = "struct_pack";
+
     /// <summary>One input row for projections without a FROM clause.</summary>
     private static readonly int[] Singleton = [0];
 
@@ -161,7 +167,7 @@ internal ref struct SqlConstants
     internal static object? ReadList(ReadOnlySpan<char> source, out string literal)
     {
         var parser = new SqlConstants { _rest = source };
-        var value = parser.ReadValue(0);
+        var value = parser.ReadContainer(0);
         literal = source[..(source.Length - parser._rest.Length)].TrimEnd().ToString();
         return value;
     }
@@ -300,45 +306,52 @@ internal ref struct SqlConstants
     private object? ReadValue(int depth)
     {
         var start = _rest;
-        if (start.StartsWith("CAST", StringComparison.OrdinalIgnoreCase) || start.StartsWith("TRY_CAST", StringComparison.OrdinalIgnoreCase))
+        var matches = Literal.EnumerateMatches(start);
+        object? value;
+        if (matches.MoveNext())
         {
-            return ReadCast(start);
+            var length = matches.Current.Length;
+            _rest = start[length..].TrimStart();
+            value = ConvertLiteral(start[..length]);
+        }
+        else if (start.StartsWith('[') || start.StartsWith(StructPack, StringComparison.OrdinalIgnoreCase))
+        {
+            value = ReadContainer(depth);
+        }
+        else
+        {
+            return ReadExpression(start, depth);
         }
 
-        var value = ReadLiteralValue(depth);
-        return _rest.StartsWith("::") ? ReadCast(start) : value;
+        return _rest.IsEmpty || _rest[0] is ',' or ')' or ']' ? value : ReadExpression(start, depth);
     }
 
-    /// <summary>Parses and evaluates one constant cast through the scalar binder.</summary>
+    /// <summary>Parses and evaluates one constant expression through the scalar binder.</summary>
     /// <param name="start">Input beginning at the expression.</param>
-    /// <returns>Converted value.</returns>
-    private object? ReadCast(ReadOnlySpan<char> start)
+    /// <param name="depth">Enclosing list depth.</param>
+    /// <returns>Evaluated value.</returns>
+    private object? ReadExpression(ReadOnlySpan<char> start, int depth)
     {
-        var length = SqlGrammar.FieldLength(start);
+        var length = SqlGrammar.FieldLength(start, depth);
         var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), new Dictionary<string, Func<int, object?>>(), predicate: true);
         var read = parser.Bind();
         _rest = start[length..].TrimStart();
         return read(0);
     }
 
-    /// <summary>Reads a scalar, list, or struct without a trailing cast.</summary>
+    /// <summary>Reads a list or struct literal without a trailing expression.</summary>
     /// <param name="depth">Current bracket depth.</param>
     /// <returns>A literal or read-only collection.</returns>
     /// <exception cref="FormatException">Invalid list nesting or delimiter.</exception>
-    private object? ReadLiteralValue(int depth)
+    private object? ReadContainer(int depth)
     {
-        const int maximumDepth = 128;
-        if (_rest.StartsWith("struct_pack", StringComparison.OrdinalIgnoreCase))
+        if (_rest.StartsWith(StructPack, StringComparison.OrdinalIgnoreCase))
         {
             return ReadStruct(depth);
         }
 
-        if (!Take('['))
-        {
-            return ConvertLiteral(Read(Literal));
-        }
-
-        if (depth == maximumDepth)
+        _rest = _rest[1..].TrimStart();
+        if (depth == MaximumListDepth)
         {
             throw new FormatException("List nesting limit exceeded.");
         }
@@ -368,7 +381,7 @@ internal ref struct SqlConstants
     private SqlStructValue ReadStruct(int depth)
     {
         SqlKeyComparer.CheckDepth(depth);
-        if (!Read(Word).Equals("struct_pack", StringComparison.OrdinalIgnoreCase) || !Take('('))
+        if (!Read(Word).Equals(StructPack, StringComparison.OrdinalIgnoreCase) || !Take('('))
         {
             throw new FormatException("Expected STRUCT_PACK followed by an opening parenthesis.");
         }

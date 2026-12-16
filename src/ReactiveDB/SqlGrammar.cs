@@ -304,16 +304,30 @@ internal static class SqlGrammar
 
     /// <summary>Finds the end of a row field without splitting nested expressions or strings.</summary>
     /// <param name="text">Input beginning at a field.</param>
+    /// <param name="listDepth">Number of enclosing list literals.</param>
     /// <returns>Offset of the enclosing delimiter or end of input.</returns>
-    internal static int FieldLength(ReadOnlySpan<char> text)
+    /// <exception cref="FormatException">List nesting is too deep.</exception>
+    internal static int FieldLength(ReadOnlySpan<char> text, int listDepth)
     {
         var depth = 0;
         foreach (var match in Delimiters.EnumerateMatches(text))
         {
             switch (text[match.Index])
             {
-                case '(' or '[':
+                case '(':
                 {
+                    depth++;
+                    break;
+                }
+
+                case '[':
+                {
+                    listDepth++;
+                    if (listDepth > SqlConstants.MaximumListDepth)
+                    {
+                        throw new FormatException("List nesting limit exceeded.");
+                    }
+
                     depth++;
                     break;
                 }
@@ -326,6 +340,11 @@ internal static class SqlGrammar
                     }
 
                     depth--;
+                    if (text[match.Index] == ']')
+                    {
+                        listDepth--;
+                    }
+
                     break;
                 }
 
