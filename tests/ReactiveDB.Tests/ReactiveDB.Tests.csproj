@@ -7,5 +7,6 @@
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
+    <ProjectReference Include="../ReactiveDB.RecoveryProbe/ReactiveDB.RecoveryProbe.csproj" />
   </ItemGroup>
 </Project>

@@ -3,4 +3,5 @@
   <Project Path="tests/ReactiveDB.Tests/ReactiveDB.Tests.csproj" />
   <Project Path="benchmarks/ReactiveDB.Benchmarks/ReactiveDB.Benchmarks.csproj" />
   <Project Path="samples/Smoke/Smoke.csproj" />
+  <Project Path="tests/ReactiveDB.RecoveryProbe/ReactiveDB.RecoveryProbe.csproj" />
 </Solution>
