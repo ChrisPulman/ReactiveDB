@@ -30,6 +30,7 @@ public sealed class ConcurrentFileDrillTests
         var schema = new DatabaseSchema().Register(Rows, StorageJsonContext.Default.Int32Array);
         try
         {
+            int winner;
             await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
             {
                 _ = await database.WriteAsync(
@@ -56,6 +57,8 @@ public sealed class ConcurrentFileDrillTests
                 release.SetResult();
                 var outcomes = await Task.WhenAll(tasks).WaitAsync(Limit);
                 await Assert.That(Array.FindAll(outcomes, static committed => committed).Length).IsEqualTo(1);
+                winner = Array.IndexOf(outcomes, true) + 1;
+                await Assert.That(database.Current.Open(Rows).Current.Rows.ContainsKey(winner)).IsTrue();
                 await Assert.That(database.Current.Open(Rows).Current.Rows.Count).IsEqualTo(ExpectedRows);
                 await Assert.That(snapshot.Open(Rows).Current.Rows.Count).IsEqualTo(1);
                 await database.CheckpointAsync(CancellationToken.None);
@@ -63,6 +66,7 @@ public sealed class ConcurrentFileDrillTests
 
             await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
             await Assert.That(recovered.Current.Open(Rows).Current.Rows.Count).IsEqualTo(ExpectedRows);
+            await Assert.That(recovered.Current.Open(Rows).Current.Rows.ContainsKey(winner)).IsTrue();
             await Assert.That(recovered.Current.Open(Rows).Current.Rows.ContainsKey(0)).IsTrue();
         }
         finally
@@ -96,7 +100,7 @@ public sealed class ConcurrentFileDrillTests
                 CancellationToken.None);
             return true;
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException error) when (error.Message.StartsWith("Transaction conflict.", StringComparison.Ordinal))
         {
             return false;
         }
