@@ -1,0 +1,52 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.InteropServices;
+
+namespace ReactiveDB;
+
+/// <summary>Tracks frequencies and first appearances to resolve mode ties.</summary>
+internal sealed class SqlMode
+{
+    /// <summary>Numeric and nested list equality shared by all groups.</summary>
+    private static readonly SqlJoinKeys Comparer = new([], false);
+
+    /// <summary>One entry per distinct non-null SQL value.</summary>
+    private readonly Dictionary<object, (long Count, int First)> _counts =
+#if NET11_0_OR_GREATER
+        [with(Comparer)];
+#else
+        new(Comparer);
+#endif
+
+    /// <summary>Current winning frequency.</summary>
+    private long _maximum;
+
+    /// <summary>First appearance of the winning value.</summary>
+    private int _first;
+
+    /// <summary>Gets the most frequent input, breaking ties by first appearance.</summary>
+    internal object? Value { get; private set; }
+
+    /// <summary>Records one non-null input.</summary>
+    /// <param name="value">Accepted cell.</param>
+    internal void Add(object value)
+    {
+        ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_counts, value, out var exists);
+        if (!exists)
+        {
+            entry.First = _counts.Count;
+        }
+
+        entry.Count++;
+        if (entry.Count < _maximum || (entry.Count == _maximum && entry.First >= _first))
+        {
+            return;
+        }
+
+        Value = value;
+        _first = entry.First;
+        _maximum = entry.Count;
+    }
+}

@@ -84,6 +84,20 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms)
         _keys.RemoveRange(slot, terms.Length);
     }
 
+    /// <summary>Visits values in stable aggregate order so ties follow the requested ordering.</summary>
+    /// <returns>Most frequent value.</returns>
+    internal object? Mode()
+    {
+        _rows.Sort((left, right) => Compare(left.Slot, right.Slot));
+        var mode = new SqlMode();
+        foreach (var entry in _rows)
+        {
+            mode.Add(entry.Value!);
+        }
+
+        return mode.Value;
+    }
+
     /// <summary>Finishes a stable collection or returns the selected endpoint.</summary>
     /// <param name="list">Whether the output is a list.</param>
     /// <param name="separator">Delimiter for string aggregation or null for other operations.</param>
