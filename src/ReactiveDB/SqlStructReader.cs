@@ -68,7 +68,7 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
     /// <param name="columns">Input bindings.</param>
     /// <param name="symbol">Qualified field name.</param>
     /// <returns>Field selector when the struct schema is known.</returns>
-    internal static Func<T, object?>? Resolve(Dictionary<string, Func<T, object?>> columns, string symbol)
+    internal static Func<T, object?>? Resolve(IReadOnlyDictionary<string, Func<T, object?>> columns, string symbol)
     {
         if (columns.TryGetValue(symbol, out var read))
         {

@@ -13,7 +13,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
 {
     /// <summary>Qualified identifiers outside string literals and numeric constants.</summary>
     private static readonly Regex References = new(
-        @"'(?:[^']|'')*'|\b[\p{L}_]\w*\.\w+",
+        @"'(?:[^']|'')*'|\b[\p{L}_]\w*(?:\.\w+)+",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -47,6 +47,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     /// <typeparam name="T">Inner row type.</typeparam>
     /// <param name="statement">Inner selection.</param>
     /// <param name="columns">Local column bindings.</param>
+    /// <exception cref="ArgumentException">A local struct has no matching field.</exception>
     internal void Discover<T>(Match statement, Dictionary<string, Func<T, object?>> columns)
     {
         var left = SqlProjection.Source(statement, false);
@@ -66,6 +67,11 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
             }
 
             var name = token.ToString();
+            if (IsStructField(columns, owner, name))
+            {
+                continue;
+            }
+
             var parameter = new Parameter(name);
             if (columns.TryAdd(name, _ => parameter.Value))
             {
@@ -146,7 +152,8 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
             var key = dot >= 0 && !statement.Groups["mutation"].Success && !statement.Groups["right"].Success && name.AsSpan(0, dot).Equals(source, StringComparison.OrdinalIgnoreCase)
                 ? name[(dot + 1)..]
                 : name;
-            if (!columns.TryGetValue(key, out var read))
+            var read = SqlStructReader<T>.Resolve(columns, key);
+            if (read is null)
             {
                 if (parent is not null && !IsLocal(statement, columns, name, dot))
                 {
@@ -159,6 +166,24 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
 
             assignments.Add(row => parameter.Value = read(row));
         }
+    }
+
+    /// <summary>Checks a local struct before treating a path as an outer parameter.</summary>
+    /// <typeparam name="T">Inner row type.</typeparam>
+    /// <param name="columns">Local input bindings.</param>
+    /// <param name="owner">First path component.</param>
+    /// <param name="name">Complete path.</param>
+    /// <returns>Whether the path refers to a local struct.</returns>
+    /// <exception cref="ArgumentException">Unknown field on the nearest struct.</exception>
+    private static bool IsStructField<T>(Dictionary<string, Func<T, object?>> columns, ReadOnlySpan<char> owner, string name)
+    {
+        if (columns.GetValueOrDefault(owner.ToString())?.Target is not SqlStructReader<T>)
+        {
+            return false;
+        }
+
+        _ = SqlStructReader<T>.Resolve(columns, name) ?? throw new ArgumentException($"Unknown local struct field '{name}'.", nameof(name));
+        return true;
     }
 
     /// <summary>Prevents a missing column on a nearer alias from falling through to an outer row.</summary>
@@ -176,7 +201,8 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
         }
 
         var owner = name.AsSpan(0, dot);
-        if (owner.Equals(SqlProjection.Source(statement, false), StringComparison.OrdinalIgnoreCase)
+        if (columns.GetValueOrDefault(name[..dot])?.Target is SqlStructReader<T>
+            || owner.Equals(SqlProjection.Source(statement, false), StringComparison.OrdinalIgnoreCase)
             || owner.Equals(SqlProjection.Source(statement, true), StringComparison.OrdinalIgnoreCase))
         {
             return true;
