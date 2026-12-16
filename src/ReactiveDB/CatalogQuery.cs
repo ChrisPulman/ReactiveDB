@@ -60,6 +60,16 @@ internal static class CatalogQuery
         var condition = statement.Groups["condition"].Value;
         var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous);
         queries?.Map(schema.Scope);
+        if (kind == "POSITIONAL")
+        {
+            return (left.PositionalJoin(right.Rows, (static (x, y) => new Pair(x, y), static x => new Pair(x, null), static y => new Pair(null, y)), token), schema);
+        }
+
+        if (statement.Groups["asof"].Success)
+        {
+            return (SqlAsOfJoin.Bind(left, right.Rows, schema, (shared, condition, kind), token), schema);
+        }
+
         var test = Predicate(condition, schema);
         var keys = shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
         if (keys is not { } names)

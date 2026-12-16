@@ -73,7 +73,7 @@ internal sealed class SqlJoinSchema
     internal static string[] Shared(Match statement, string[] left, string[] right)
     {
         var natural = statement.Groups["natural"].Success;
-        var cross = statement.Groups["kind"].Value.Equals("CROSS", StringComparison.OrdinalIgnoreCase);
+        var cross = Unconstrained(statement);
         var key = statement.Groups["key"].Value;
         var constrained = key.Length != 0 || statement.Groups["condition"].Success;
         if ((natural || cross) == constrained || (natural && cross))
@@ -95,6 +95,15 @@ internal sealed class SqlJoinSchema
         }
 
         return names;
+    }
+
+    /// <summary>Resolves a validated scalar column to its input side.</summary>
+    /// <param name="symbol">Qualified or unambiguous column.</param>
+    /// <returns>Whether the right input owns the column.</returns>
+    internal bool Right(string symbol)
+    {
+        var dot = symbol.IndexOf('.');
+        return dot < 0 ? Scope.ContainsKey($"{_right}.{symbol}") : symbol.AsSpan(0, dot).Equals(_right, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Recognizes a direct equality between distinct sides in either operand order.</summary>
@@ -119,6 +128,17 @@ internal sealed class SqlJoinSchema
         }
 
         return first.Equals(_right, StringComparison.OrdinalIgnoreCase) && IsLeft(second) ? (LeftKey(match.Groups["b"].Value, y), x, safe) : null;
+    }
+
+    /// <summary>Checks for join modifiers that preclude a predicate.</summary>
+    /// <param name="statement">Parsed selection.</param>
+    /// <returns>Whether the join has no condition.</returns>
+    /// <exception cref="FormatException">An ordered join needs an inequality.</exception>
+    private static bool Unconstrained(Match statement)
+    {
+        var kind = statement.Groups["kind"].Value.ToUpperInvariant();
+        var cross = kind is "CROSS" or "POSITIONAL";
+        return cross && statement.Groups["asof"].Success ? throw new FormatException("ASOF requires an ordered comparison.") : cross;
     }
 
     /// <summary>Adds right-hand columns and coalesces shared keys.</summary>

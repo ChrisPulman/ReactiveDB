@@ -537,6 +537,50 @@ JOIN range(2) c(id) USING (id)
 ORDER BY id
 ```
 
+### Ordered joins
+
+Use `ASOF JOIN` to select one right row for each matching left row. For example, match each reading to the latest calibration of the same sensor.
+
+```sql
+SELECT r.sensor, r.tick, c.offset_value
+FROM (VALUES ('a', 4), ('a', 9), ('b', 3)) r(sensor, tick)
+ASOF LEFT JOIN (VALUES ('a', 2, 10), ('a', 7, 12)) c(sensor, tick, offset_value)
+ON r.sensor = c.sensor AND r.tick >= c.tick
+ORDER BY r.sensor, r.tick;
+```
+
+This returns offsets of 10 and 12 for sensor a and a null for sensor b. With matching column names, `USING (sensor, tick)` compares the last column with `>=` and preceding columns with `=`.
+
+| Condition | Right value selected | C# match |
+| --- | --- | --- |
+| `l.t >= r.t` | Latest at or before | `AtOrBefore` |
+| `l.t > r.t` | Latest before | `Before` |
+| `l.t <= r.t` | Earliest at or after | `AtOrAfter` |
+| `l.t < r.t` | Earliest after | `After` |
+
+The right input is indexed once per enumeration. Equal times select the first eligible right row in input order. Null times never match. Use `IS NOT DISTINCT FROM` on a partition key to match two null keys. Use `LEFT`, `RIGHT` or `FULL` after `ASOF` to keep unmatched rows on the specified sides. `ASOF SEMI JOIN` and `ASOF ANTI JOIN` select left rows with and without a match, respectively.
+
+`POSITIONAL JOIN` streams both inputs and fills missing columns with nulls until the longer input ends. Specify the order inside each input when pairing depends on a particular sort order.
+
+```sql
+SELECT x, y FROM range(3) a(x) POSITIONAL JOIN range(2) b(y);
+```
+
+For async sequences, pass projections for a pair, an unmatched left item and an unmatched right item. An omitted side projection (`null`) in `AsOfJoin` drops those unmatched items. Here the constant partition key places all values in one group and `default` selects the standard comparers.
+
+```csharp
+var left = new[] { 1, 2 }.ToAsyncEnumerable();
+var right = new[] { 2 }.ToAsyncEnumerable();
+var token = CancellationToken.None;
+var nearest = left.AsOfJoin(
+    right, static x => (0, x), static y => (0, y), AsOfMatch.AtOrBefore,
+    (static (x, y) => x + y, static x => x, null), default, token);
+var pairs = left.PositionalJoin(
+    right, (static (x, y) => x + y, static x => x, static y => y), token);
+var byTime = await nearest.ToArrayAsync(token); // [1, 4]
+var byPosition = await pairs.ToArrayAsync(token); // [3, 2]
+```
+
 ### Fluent joins and set operations
 
 - Fluent `InnerHashJoin` and `OuterHashJoin` buffer right rows. The outer projection tuple specifies the matched projection and optional left-only and right-only projections. Supply both for full outer joins. `SemiJoin` and `AntiJoin` index right keys and preserve left multiplicity. Null keys never match.

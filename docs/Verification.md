@@ -236,3 +236,16 @@ Use `--filter "*SqlMutationJoinBenchmarks.Cte*"` with the joined write command. 
 | Joined update | 114.3 µs | 159.84 KiB |
 
 The three-iteration .NET 10.0.14 Windows x64 run showed similar timings for both subquery strategies. Reusing the bound relation directly in the joined update reduced allocations from 185.35 KiB to 159.84 KiB compared with projecting its rows again. These forms differ for duplicate source keys. A scalar assignment rejects multiple matches and a joined update uses the first match.
+
+## Ordered joins
+
+Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*OrderedJoinBenchmarks*" --job short --inProcess`. The queries project two columns and count 1,024 pairs. Both inputs have unique integer keys. Positional and equality joins give the same pairs here because the two ascending sequences are identical.
+
+| Join | Mean per query | Allocated |
+| --- | ---: | ---: |
+| ASOF, ascending right input | 380.7 µs | 329.05 KiB |
+| ASOF, descending right input | 398.1 µs | 329.54 KiB |
+| Positional | 170.0 µs | 271.77 KiB |
+| Equality | 332.6 µs | 468.57 KiB |
+
+The original full sort averaged 511.0 µs and 490.2 µs for ascending and descending ASOF inputs on Windows x64. Checking the order first allows a linear scan and, when needed, a reversal. Mixed partitions still use a comparison sort. These three-iteration measurements had wide confidence intervals. Rerun with representative data before estimating production latency.

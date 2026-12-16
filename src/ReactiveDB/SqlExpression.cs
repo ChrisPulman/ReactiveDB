@@ -41,6 +41,9 @@ internal sealed class SqlExpression<T>(
     /// <summary>Bound on nesting and generated delegate depth.</summary>
     private int _remaining = MaximumOperands;
 
+    /// <summary>Gets an optional hook for tracking column ownership while binding an operand.</summary>
+    internal Action<string>? Reference { get; init; }
+
     /// <summary>Gets the current token shared with the predicate parser.</summary>
     internal string Current => _current;
 
@@ -280,6 +283,7 @@ internal sealed class SqlExpression<T>(
     {
         if (columns.TryGetValue(symbol, out var column))
         {
+            Reference?.Invoke(symbol);
             return column;
         }
 

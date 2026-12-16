@@ -464,6 +464,20 @@ SELECT node, distance FROM paths ORDER BY node;
 
 Node 2 ends up at distance 2 because the route through node 3 costs less than the direct route.
 
+### Find the most recent price
+
+An `ASOF LEFT JOIN` keeps every trade and looks up the latest price at or before its tick.
+
+```sql
+SELECT t.tick, p.price
+FROM (VALUES (1), (4), (7)) t(tick)
+ASOF LEFT JOIN (VALUES (2, 10), (5, 12)) p(tick, price)
+ON t.tick >= p.tick
+ORDER BY t.tick;
+```
+
+The prices are `NULL`, `10` and `12`. To pair two streams by row number, use `POSITIONAL JOIN`. See [ordered joins](docs/Queries.md#ordered-joins) for partitioning, tie handling and fluent C# examples.
+
 ## Branding and license
 
 The [branding pack](branding/README.md) contains package, application and database file icons, wordmarks and the README infographic. ReactiveDB is distributed under the [MIT license](LICENSE).

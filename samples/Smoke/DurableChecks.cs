@@ -15,6 +15,15 @@ internal static class DurableChecks
     /// <returns>Whether all checks passed.</returns>
     internal static async Task<bool> VerifyWritesAsync(DatabaseFile recovered, int expected)
     {
+        const string ordered = "SELECT a.x, b.y, c.z FROM range(2) a(x) POSITIONAL JOIN range(1) b(y) "
+            + "ASOF LEFT JOIN range(4) c(z) ON c.z > a.x ORDER BY a.x";
+        var joined = await recovered.Current.QuerySql(ordered, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        const long nextValue = 2;
+        if (joined[1]["z"] is not nextValue || joined[1]["y"] is not null)
+        {
+            return false;
+        }
+
         const string walk = "WITH RECURSIVE t(id, n) USING KEY (id, max(n)) AS (SELECT 1, 1 UNION "
             + "SELECT d.id, h.n + 1 FROM t d JOIN recurring.t h ON d.id = h.id WHERE d.n < 3) TABLE t";
         var resultRow = await recovered.Current.QuerySql(walk, CancellationToken.None).SingleAsync().ConfigureAwait(false);
