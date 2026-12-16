@@ -71,4 +71,4 @@ jobs:
             packages/ReactiveDB.${{ inputs.releaseVersion }}.snupkg
           if-no-files-found: error
       - name: Publish and run an isolated Native AOT package consumer
-        run: ./scripts/TestPackageConsumer.ps1 -Framework $env:TFM
+        run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}

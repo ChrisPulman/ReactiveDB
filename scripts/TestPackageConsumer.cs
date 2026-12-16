@@ -1,0 +1,129 @@
+#!/usr/bin/env dotnet
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+if (args is not [("net10.0" or "net11.0")])
+{
+    throw new ArgumentException("Specify net10.0 or net11.0.");
+}
+
+var framework = args[0];
+
+var repository = GetRepository();
+
+var root = Directory.CreateTempSubdirectory("reactivedb-consumer-");
+
+if (root.Parent?.FullName != Path.TrimEndingDirectorySeparator(Path.GetTempPath()) || !root.Name.StartsWith("reactivedb-consumer-", StringComparison.Ordinal))
+{
+    throw new InvalidOperationException("Unexpected temporary directory.");
+}
+
+try
+{
+    var feed = Path.Combine(root.FullName, "feed");
+    var cache = Path.Combine(root.FullName, "packages");
+    var output = Path.Combine(root.FullName, "native");
+    var project = Path.Combine(root.FullName, "Smoke.csproj");
+    var config = Path.Combine(root.FullName, "NuGet.Config");
+    var library = Path.Combine(repository, "src", "ReactiveDB", "ReactiveDB.csproj");
+    const string host = "dotnet";
+    const string strict = "-warnaserror";
+    const string runtime = "--use-current-runtime";
+    const string configuration = "Release";
+
+    await RunAsync(host, "pack", library, "-c", configuration, "--no-build", strict, "-o", feed);
+    if (Directory.GetFiles(feed, "ReactiveDB.*.nupkg") is not [var package])
+    {
+        throw new InvalidDataException("Expected one locally built package.");
+    }
+
+    var version = Path.GetFileNameWithoutExtension(package)["ReactiveDB.".Length..];
+    var pattern = new Regex(@"\A[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?\z", RegexOptions.NonBacktracking);
+    if (!pattern.IsMatch(version))
+    {
+        throw new InvalidDataException("Invalid package version.");
+    }
+
+    foreach (var file in Directory.EnumerateFiles(Path.Combine(repository, "samples", "Smoke"), "*.cs"))
+    {
+        File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
+    }
+
+    await File.WriteAllTextAsync(project, $"""
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <TargetFramework>{framework}</TargetFramework>
+            <OutputType>Exe</OutputType>
+            <PublishAot>true</PublishAot>
+            <ImplicitUsings>enable</ImplicitUsings>
+            <Nullable>enable</Nullable>
+            <Features Condition="'{framework}' == 'net11.0'">runtime-async=on</Features>
+          </PropertyGroup>
+          <ItemGroup>
+            <PackageReference Include="ReactiveDB" Version="[{version}]" />
+          </ItemGroup>
+        </Project>
+        """);
+    await File.WriteAllTextAsync(config, """
+        <configuration>
+          <packageSources>
+            <clear />
+            <add key="local" value="./feed" />
+            <add key="nuget" value="https://api.nuget.org/v3/index.json" />
+          </packageSources>
+          <packageSourceMapping>
+            <packageSource key="local"><package pattern="ReactiveDB" /></packageSource>
+            <packageSource key="nuget"><package pattern="*" /></packageSource>
+          </packageSourceMapping>
+        </configuration>
+        """);
+
+    await RunAsync(host, "restore", project, "--configfile", config, "--packages", cache, runtime, strict);
+    var installed = Path.Combine(cache, "reactivedb", version.ToLowerInvariant(), Path.GetFileName(package).ToLowerInvariant());
+    var localHash = await HashAsync(package);
+    var installedHash = await HashAsync(installed);
+    if (!CryptographicOperations.FixedTimeEquals(localHash, installedHash))
+    {
+        throw new InvalidDataException($"Restored SHA256 {Convert.ToHexString(installedHash)} differs from local SHA256 {Convert.ToHexString(localHash)}.");
+    }
+
+    await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", configuration, runtime, strict, "-o", output);
+    await RunAsync(Path.Combine(output, OperatingSystem.IsWindows() ? "Smoke.exe" : "Smoke"));
+    await Console.Out.WriteLineAsync($"Verified ReactiveDB {version} on {framework} from the local package.");
+}
+finally
+{
+    root.Delete(recursive: true);
+}
+
+static string GetRepository([CallerFilePath] string path = "") =>
+    Directory.GetParent(path)!.Parent!.FullName;
+
+static async Task<byte[]> HashAsync(string path)
+{
+    await using var stream = File.OpenRead(path);
+    return await SHA256.HashDataAsync(stream);
+}
+
+static async Task RunAsync(string executable, params string[] arguments)
+{
+    var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+    start.Environment["MSBUILDDISABLENODEREUSE"] = "1";
+    foreach (var argument in arguments)
+    {
+        start.ArgumentList.Add(argument);
+    }
+
+    using var process = Process.Start(start) ?? throw new InvalidOperationException($"Unable to start {executable}.");
+    var status = await process.WaitForExitStatusAsync();
+    if (status.Signal is not null || status.Canceled || status.ExitCode != 0)
+    {
+        throw new InvalidOperationException($"{executable} failed with status {status}.");
+    }
+}
