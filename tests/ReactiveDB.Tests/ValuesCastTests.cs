@@ -63,7 +63,7 @@ public sealed class ValuesCastTests
     public async Task Invalid()
     {
         var snapshot = new Database().Current;
-        foreach (var sql in new[] { "VALUES (CAST('bad' AS INTEGER))", "VALUES ('bad'::HUGEINT)", "VALUES (1 + 2)", "VALUES (CAST(1 AS INT)" })
+        foreach (var sql in new[] { "VALUES (CAST('bad' AS INTEGER))", "VALUES ('bad'::HUGEINT)", "VALUES (1 +)", "VALUES (CAST(1 AS INT)" })
         {
             await Assert.That(async () => await snapshot.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
         }
