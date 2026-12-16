@@ -8,11 +8,6 @@ This file contains open work only. Each task gets its own worktree, agent and re
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R01 | Automate backup restoration | TUnit copies both a closed checkpoint and a closed checkpoint with its WAL into independent directories, restores schema, rows and versions, then verifies independent writes and reopening on both frameworks. |
-| R02 | Verify concurrent file-backed access | Deterministic gates overlap multiple readers and writers on one shared database. Tests prove snapshot consistency, committed outcomes and checkpoint recovery without sleeps or unbounded waits. |
-| R03 | Verify abrupt process exit recovery | A child process exits without disposal after an acknowledged commit and during a staged mutation. Reopening retains acknowledged data, excludes the uncommitted mutation and permits further writes. Run on each supported operating system. |
-| R04 | Harden coverage evidence | CI rejects missing, malformed, empty or mismatched library reports. Exact covered and total line and branch counts agree with 100% coverage on both frameworks. Regression checks exercise the rejection cases. |
-| R05 | Test a packaged Native AOT consumer | Pack the library, restore it into an independent consumer using the package feed, compile both target frameworks with warnings as errors, publish Native AOT and execute database persistence and reactive examples on each supported operating system. |
 | R06 | Exercise interrupted persistent writes | Fault injection covers truncated and corrupted segments, incomplete checkpoint replacement, disk-full and permission failures. Reopening has a documented, tested outcome and never silently accepts partial committed state. |
 | R07 | Establish power-loss durability | Define when a write is durably acknowledged, audit flush and replacement behavior, and verify the contract with filesystem and machine interruption experiments. Publish platform-specific guarantees and limitations with reproducible evidence. |
 | R08 | Stabilize the storage format and upgrades | Version the checkpoint and journal formats. Keep fixtures from released versions and verify forward rejection, supported migration, rollback protection and recovery of interrupted migrations. |
