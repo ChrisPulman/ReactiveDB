@@ -68,7 +68,12 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     private int Position(Entry candidate)
     {
         const int halves = 2;
-        var lower = 0;
+        if (_best.Count == 0 || Compare(_best[0], candidate) > 0)
+        {
+            return 0;
+        }
+
+        var lower = 1;
         var upper = _best.Count;
         while (lower < upper)
         {

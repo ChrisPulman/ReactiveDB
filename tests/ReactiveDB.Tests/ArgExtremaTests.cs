@@ -35,6 +35,8 @@ public sealed class ArgExtremaTests
         const string ranked = "SELECT arg_max(label,n,3 ORDER BY label)[1], arg_max(label,n,3 ORDER BY label)[2], "
             + "arg_max(label,n,3 ORDER BY label)[3] FROM (VALUES ('b',2),('a',2),('c',1),('d',4),('e',0)) t(label,n)";
         await GroupingAssertions.CheckAsync(ranked, [["d", "a", "b"]]);
+        const string middle = "SELECT arg_min(v,v,4)[3], arg_min(v,v,4)[4] FROM (VALUES ('a'),('d'),('c'),('b')) t(v)";
+        await GroupingAssertions.CheckAsync(middle, [["c", "d"]]);
     }
 
     /// <summary>Checks a sliding frame and an excluded current row.</summary>
