@@ -29,6 +29,15 @@ public sealed class RegexFunctionTests
             [[null, null, null]]);
     }
 
+    /// <summary>Checks reuse across rows and changes to either cache key.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task MatchesChangingPatterns() =>
+        GroupingAssertions.CheckAsync(
+            "SELECT regexp_matches(v,p,f) AS hit FROM (VALUES ('A','a','c'),('a','a','c'),('A','a','i'),('B','b','i')) t(v,p,f)",
+            [[false], [true], [true], [true]]);
+
     /// <summary>Rejects invalid patterns, options and signatures.</summary>
     /// <returns>Completion.</returns>
     [Test]

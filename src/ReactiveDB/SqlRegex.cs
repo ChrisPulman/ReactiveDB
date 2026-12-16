@@ -5,8 +5,12 @@
 namespace ReactiveDB;
 
 /// <summary>Executes bounded managed pattern searches.</summary>
-internal static class SqlRegex
+/// <param name="whole">Require entire input.</param>
+internal sealed class SqlRegex(bool whole)
 {
+    /// <summary>Most recently parsed expression for this binding.</summary>
+    private SqlNamePattern? _pattern;
+
     /// <summary>Binds match and whole-match predicates.</summary>
     /// <typeparam name="T">Input row.</typeparam>
     /// <param name="name">Function.</param>
@@ -26,18 +30,17 @@ internal static class SqlRegex
             throw new FormatException("Regex predicates require text, pattern and optional flags.");
         }
 
-        var whole = name == "REGEXP_FULL_MATCH";
-        return row => Evaluate(args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty, whole);
+        var matcher = new SqlRegex(name == "REGEXP_FULL_MATCH");
+        return row => matcher.Evaluate(args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty);
     }
 
     /// <summary>Evaluates one bounded match.</summary>
     /// <param name="input">Text.</param>
     /// <param name="pattern">Pattern.</param>
     /// <param name="flags">Matching options.</param>
-    /// <param name="whole">Require entire input.</param>
     /// <returns>SQL Boolean or null.</returns>
     /// <exception cref="FormatException">Unsupported option.</exception>
-    private static object? Evaluate(object? input, object? pattern, object? flags, bool whole)
+    private object? Evaluate(object? input, object? pattern, object? flags)
     {
         if (input is null || pattern is null || flags is null)
         {
@@ -81,6 +84,22 @@ internal static class SqlRegex
             return SqlComparison.Box(whole ? string.Equals(text, expression, comparison) : text.Contains(expression, comparison));
         }
 
-        return SqlComparison.Box(new SqlNamePattern(expression, whole, false, ignoreCase).Match(text) is not null);
+        return SqlComparison.Box(Resolve(expression, ignoreCase).Match(text) is not null);
+    }
+
+    /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
+    /// <param name="expression">Pattern text.</param>
+    /// <param name="ignoreCase">Ignore character case.</param>
+    /// <returns>Parsed pattern.</returns>
+    private SqlNamePattern Resolve(string expression, bool ignoreCase)
+    {
+        var parsed = Volatile.Read(ref _pattern);
+        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase))
+        {
+            parsed = new(expression, whole, false, ignoreCase);
+            Volatile.Write(ref _pattern, parsed);
+        }
+
+        return parsed;
     }
 }

@@ -114,6 +114,13 @@ internal sealed class SqlNamePattern
         return MatchExpression(_root, name);
     }
 
+    /// <summary>Checks the pattern and case option for a repeated match.</summary>
+    /// <param name="pattern">Pattern text.</param>
+    /// <param name="ignoreCase">Ignore character case.</param>
+    /// <returns>Whether this parsed expression can be reused.</returns>
+    internal bool MatchesPattern(string pattern, bool ignoreCase) =>
+        _pattern == pattern && _comparison == (ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     /// <summary>Creates a deterministic pattern validation error.</summary>
     /// <returns>A validation exception.</returns>
     private static FormatException InvalidPattern() => new("Invalid or excessively complex column-name pattern.");
