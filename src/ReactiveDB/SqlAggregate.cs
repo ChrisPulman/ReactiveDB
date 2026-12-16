@@ -31,6 +31,9 @@ internal sealed class SqlAggregate<T>
     /// <summary>Central non-null input.</summary>
     private const string MedianOperation = "MEDIAN";
 
+    /// <summary>Product of non-null numeric inputs.</summary>
+    private const string ProductOperation = "PRODUCT";
+
     /// <summary>Unique reductions shared by the select list and group filter.</summary>
     private readonly List<Projection> _items = [];
 
@@ -234,6 +237,7 @@ internal sealed class SqlAggregate<T>
         TextOperation when item.Separator is null => null,
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
         ModeOperation => ((SqlMode)state.Selected!).Value,
+        ProductOperation => ((SqlProduct)state.Selected!).Value,
         MedianOperation => ((SqlMedian)state.Selected!).Result(),
         _ when item.Quantile is { } quantile => quantile.Result((SqlQuantile.Sample)state.Selected!),
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
@@ -751,6 +755,11 @@ internal sealed class SqlAggregate<T>
             return new(operation, new SqlExpression<T>(parts[0], columns).Bind(), distinct, filter, Second: new SqlExpression<T>(parts[1], columns).Bind());
         }
 
+        /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
+        /// <param name="operation">Normalized aggregate name.</param>
+        /// <returns>Whether every input must be visited.</returns>
+        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation || SqlBitAggregate.Supports(operation);
+
         /// <summary>Separates a constant string delimiter from the input expression.</summary>
         /// <param name="operation">Aggregate function.</param>
         /// <param name="argument">Argument list replaced by the input expression.</param>
@@ -874,7 +883,7 @@ internal sealed class SqlAggregate<T>
                 _ => operation,
             };
 
-            RequiresScan |= SqlBitAggregate.RequiresScan(operation);
+            RequiresScan |= NeedsRows(operation);
 
             return new(operation, Argument(argument, columns), distinct, filter);
         }
@@ -1079,6 +1088,10 @@ internal sealed class SqlAggregate<T>
             if (item.Quantile is not null)
             {
                 ((SqlQuantile.Sample)(Selected ??= new SqlQuantile.Sample())).Add(value!);
+            }
+            else if (operation == ProductOperation)
+            {
+                ((SqlProduct)(Selected ??= new SqlProduct())).Multiply(value!);
             }
             else if (operation == MedianOperation)
             {
