@@ -19,6 +19,11 @@ internal static class SqlListAggregate
     /// <summary>Case-insensitive SQL names mapped to their canonical operations.</summary>
     private static readonly FrozenDictionary<string, string> Operations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
+        ["FSUM"] = "FSUM",
+        ["SUMKAHAN"] = "SUMKAHAN",
+        ["FAVG"] = "FAVG",
+        ["GEOMEAN"] = "GEOMEAN",
+        ["GEOMETRIC_MEAN"] = "GEOMETRIC_MEAN",
         ["SUM"] = "SUM",
         ["AVG"] = "AVG",
         ["MEAN"] = "AVG",
