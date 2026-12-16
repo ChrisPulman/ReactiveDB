@@ -9,6 +9,12 @@ namespace ReactiveDB;
 /// <summary>Combines list and scalar values without changing source lists.</summary>
 internal static class SqlListConcat
 {
+    /// <summary>Identifies the list concatenation aliases.</summary>
+    /// <param name="name">Uppercase SQL name.</param>
+    /// <returns>Whether the name binds to list concatenation.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool Supports(string name) => name is "LIST_CONCAT" or "LIST_CAT" or "ARRAY_CONCAT" or "ARRAY_CAT";
+
     /// <summary>Rejects mixing scalar and list values.</summary>
     /// <param name="mixed">Whether the previous kind differs.</param>
     /// <exception cref="FormatException">Kinds cannot be combined.</exception>

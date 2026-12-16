@@ -73,7 +73,7 @@ internal static class SqlList
             return SqlListSlices.Bind(name, args);
         }
 
-        return name is "LIST_CONCAT" or "LIST_CAT" or "ARRAY_CONCAT" or "ARRAY_CAT" ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
+        return SqlListConcat.Supports(name) ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
     }
 
     /// <summary>Validates a list operand, treating blobs as scalars.</summary>
@@ -134,7 +134,9 @@ internal static class SqlList
     /// <returns>Read-only result.</returns>
     private static ReadOnlyCollection<object?> Concat<T>(List<Func<T, object?>> args, T row)
     {
-        var result = new List<object?>();
+        var parts = new IList[args.Count];
+        var count = 0;
+        var length = 0;
         foreach (var read in args)
         {
             if (read(row) is not { } part)
@@ -143,13 +145,20 @@ internal static class SqlList
             }
 
             var list = List(part);
-            for (var i = 0; i < list.Count; i++)
-            {
-                result.Add(list[i]);
-            }
+            parts[count] = list;
+            count++;
+            length = checked(length + list.Count);
         }
 
-        return result.AsReadOnly();
+        var result = new object?[length];
+        var offset = 0;
+        for (var i = 0; i < count; i++)
+        {
+            parts[i].CopyTo(result, offset);
+            offset += parts[i].Count;
+        }
+
+        return Array.AsReadOnly(result);
     }
 
     /// <summary>Counts non-null elements.</summary>

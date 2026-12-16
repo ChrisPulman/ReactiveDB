@@ -155,12 +155,11 @@ internal sealed class SqlExpression<T>(
     /// <summary>Concatenates non-null operands.</summary>
     /// <param name="args">Bound arguments.</param>
     /// <param name="row">Current row.</param>
-    /// <returns>Combined text.</returns>
+    /// <returns>Combined text or a read-only list.</returns>
     private static object Concatenate(List<Func<T, object?>> args, T row)
     {
         StringBuilder? builder = null;
         List<object?>? list = null;
-        var text = false;
         foreach (var argument in args)
         {
             var value = argument(row);
@@ -171,14 +170,13 @@ internal sealed class SqlExpression<T>(
 
             if (value is System.Collections.IList and not byte[])
             {
-                SqlListConcat.Validate(text);
+                SqlListConcat.Validate(builder is not null);
                 list ??= [];
                 SqlListConcat.Append(list, SqlList.List(value));
             }
             else
             {
                 SqlListConcat.Validate(list is not null);
-                text = true;
                 _ = (builder ??= new StringBuilder()).Append(SqlMath.Text(value));
             }
         }
