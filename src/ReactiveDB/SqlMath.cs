@@ -21,6 +21,9 @@ internal static class SqlMath
             "||" => string.Concat(Text(left), Text(right)),
             "<->" => SqlVector.Evaluate(left, right, SqlVector.Distance),
             "<=>" => SqlVector.Evaluate(left, right, static (a, b) => 1 - SqlVector.Similarity(a, b)),
+            "&&" => SqlListSets.Has(left, right, false),
+            "@>" => SqlListSets.Has(left, right, true),
+            "<@" => SqlListSets.Has(right, left, true),
             _ => Numeric(left, right, operation),
         };
 

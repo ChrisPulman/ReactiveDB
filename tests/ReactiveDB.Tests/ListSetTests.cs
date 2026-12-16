@@ -9,6 +9,20 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks SQL list overlap, containment and intersection.</summary>
 public sealed class ListSetTests
 {
+    /// <summary>Checks both containment directions, overlap and SQL null semantics.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task SetOperators()
+    {
+        const int second = 2;
+        await GroupingAssertions.CheckAsync("SELECT list_position([1,NULL,NULL],NULL), array_position([1],9), list_has([1],9)", [[second, null, false]]);
+        await GroupingAssertions.CheckAsync("SELECT [1,2] @> [2], [1,2] <@ [2], [2] <@ [1,2], [2] @> [1,2]", [[true, false, true, false]]);
+        await GroupingAssertions.CheckAsync("SELECT [1,NULL] && [NULL,2], [2]&&[2], [1] @> [], [] <@ [2]", [[false, true, true, true]]);
+        await GroupingAssertions.CheckAsync("SELECT NULL && [1], NULL @> [2], [3] <@ NULL", [[null, null, null]]);
+        await GroupingAssertions.CheckAsync("SELECT 1 WHERE [1] <@ [1,2] AND [2,3] && [3] AND NOT ([2] @> [1])", [[1]]);
+        await GroupingAssertions.CheckAsync("SELECT [[1],[2]] @> [[1]], [1,2] @> [1,1], '[a]&&[b]'", [[true, true, "[a]&&[b]"]]);
+    }
+
     /// <summary>Checks predicates including nested and numeric equality.</summary>
     /// <param name="expression">Expression.</param>
     /// <param name="expected">Expected Boolean.</param>
@@ -20,6 +34,9 @@ public sealed class ListSetTests
     [Arguments("list_has_any([],[])", false)]
     [Arguments("list_has_any([],[1])", false)]
     [Arguments("list_has_all([],[])", true)]
+    [Arguments("list_has_all([NULL,1,2],[1,3])", false)]
+    [Arguments("list_has_any([NULL,1,2],[3])", false)]
+    [Arguments("list_has_all([1,1,2],[2,2])", true)]
     [Arguments("list_has_all([],[NULL])", true)]
     [Arguments("list_has_all([],[1])", false)]
     [Arguments("array_has_all([1,2,NULL],[NULL,2,2])", true)]

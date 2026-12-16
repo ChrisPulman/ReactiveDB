@@ -259,15 +259,16 @@ internal static class SqlList
     /// <param name="list">Input list.</param>
     /// <param name="item">Value to find.</param>
     /// <returns>Three-valued membership result.</returns>
-    private static object? Contains(object? list, object? item) => Position(list, item) is int index ? index != 0 : null;
+    private static object? Contains(object? list, object? item) =>
+        list is null || item is null ? null : SqlComparison.Box(Position(list, item).HasValue);
 
     /// <summary>Locates the first occurrence of an element.</summary>
     /// <param name="source">Input list.</param>
     /// <param name="needle">Value to find.</param>
-    /// <returns>One-based position, zero if missing or null for unknown input.</returns>
+    /// <returns>One-based position or null for a missing list or element.</returns>
     private static int? Position(object? source, object? needle)
     {
-        if (source is null || needle is null)
+        if (source is null)
         {
             return null;
         }
@@ -275,12 +276,12 @@ internal static class SqlList
         var list = List(source);
         for (var i = 0; i < list.Count; i++)
         {
-            if (list[i] is { } item && SqlComparison.Compare(item, needle) == 0)
+            if (SqlComparison.Compare(list[i], needle) == 0)
             {
                 return i + 1;
             }
         }
 
-        return 0;
+        return null;
     }
 }
