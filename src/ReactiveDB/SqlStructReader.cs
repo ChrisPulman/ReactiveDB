@@ -14,6 +14,9 @@ namespace ReactiveDB;
 /// <param name="read">Complete struct expression.</param>
 internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object?>> readers, Func<T, object?> read) : ISqlStruct
 {
+    /// <summary>Gets the conditional source for a field that is itself a struct.</summary>
+    internal ChoiceField? Conditional => read.Target as ChoiceField;
+
     /// <summary>Preserves field schemas across lazy conditional alternatives.</summary>
     /// <param name="alternatives">Possible branch readers.</param>
     /// <param name="select">Lazy branch selection.</param>
@@ -55,10 +58,10 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
         foreach (var field in fields)
         {
             var name = field.Key;
-            object? ReadField(T row) => select(row) is { } value ? ReadConditionalField(value, name) : null;
+            var selector = new ChoiceField(select, name);
 
             names.Add(name);
-            readers.Add(Choice(field.Value, ReadField));
+            readers.Add(Choice(field.Value, selector.Read));
         }
 
         return new SqlStructReader<T>(names, readers, select).Read;
@@ -177,5 +180,33 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
         }
 
         return null;
+    }
+
+    /// <summary>Describes a path in a single selected conditional value.</summary>
+    /// <param name="select">Enclosing selector.</param>
+    /// <param name="key">Field label.</param>
+    internal sealed class ChoiceField(Func<T, object?> select, string key)
+    {
+        /// <summary>Gets the root branch selector shared by sibling fields.</summary>
+        internal Func<T, object?> Root { get; } = select.Target is ChoiceField parent ? parent.Root : select;
+
+        /// <summary>Reads the field as a standalone projection.</summary>
+        /// <param name="row">Input row.</param>
+        /// <returns>Selected field.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal object? Read(T row) => Extract(Root(row));
+
+        /// <summary>Reads the field from an already selected root.</summary>
+        /// <param name="value">Conditional result.</param>
+        /// <returns>Selected field.</returns>
+        internal object? Extract(object? value)
+        {
+            if (select.Target is ChoiceField parent)
+            {
+                value = parent.Extract(value);
+            }
+
+            return value is null ? null : ReadConditionalField(value, key);
+        }
     }
 }

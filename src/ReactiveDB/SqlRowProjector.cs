@@ -8,6 +8,9 @@ namespace ReactiveDB;
 /// <typeparam name="T">Source row type.</typeparam>
 internal readonly record struct SqlRowProjector<T>
 {
+    /// <summary>Paths into conditional results, allocated only for conditional expansion.</summary>
+    private readonly SqlStructReader<T>.ChoiceField?[]? _choices;
+
     /// <summary>Output names and selectors bound once per statement.</summary>
     private readonly Func<T, object?>[] _fields;
 
@@ -30,7 +33,16 @@ internal readonly record struct SqlRowProjector<T>
                 throw new FormatException("Duplicate projection column.");
             }
 
-            _fields[index] = aliases[name];
+            var read = aliases[name];
+            _fields[index] = read;
+            var choice = read.Target as SqlStructReader<T>.ChoiceField ?? (read.Target as SqlStructReader<T>)?.Conditional;
+            if (choice is null)
+            {
+                continue;
+            }
+
+            _choices ??= new SqlStructReader<T>.ChoiceField?[names.Length];
+            _choices[index] = choice;
         }
 
         _ordinals = ordinals;
@@ -41,10 +53,44 @@ internal readonly record struct SqlRowProjector<T>
     /// <returns>Projected fields.</returns>
     internal SqlOutputRow Project(T row)
     {
+        if (_choices is not null)
+        {
+            return ProjectChoices(row, _choices);
+        }
+
         var values = new object?[_fields.Length];
         for (var index = 0; index < values.Length; index++)
         {
             values[index] = _fields[index](row);
+        }
+
+        return new(_ordinals, values);
+    }
+
+    /// <summary>Evaluates each conditional once per input row, sharing only the selected value.</summary>
+    /// <param name="row">Input row.</param>
+    /// <param name="choices">Field paths by output position.</param>
+    /// <returns>Projected fields.</returns>
+    private SqlOutputRow ProjectChoices(T row, SqlStructReader<T>.ChoiceField?[] choices)
+    {
+        var values = new object?[_fields.Length];
+        Func<T, object?>? previous = null;
+        object? selected = null;
+        for (var index = 0; index < values.Length; index++)
+        {
+            if (choices[index] is not { } choice)
+            {
+                values[index] = _fields[index](row);
+                continue;
+            }
+
+            if (!ReferenceEquals(previous, choice.Root))
+            {
+                previous = choice.Root;
+                selected = previous(row);
+            }
+
+            values[index] = choice.Extract(selected);
         }
 
         return new(_ordinals, values);

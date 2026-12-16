@@ -17,4 +17,15 @@ FROM (
 
 The planner matches field names without regard to case and keeps them in the order they first appear across branches. Missing fields and null structs produce nulls. Use `unnest(s, recursive := true)` for nested structs.
 
-The inner projection evaluates the selected struct once per row. The outer query reads that result. Use this two-step form for conditional expressions. A selected scalar value cannot expand into struct fields and raises `FormatException`.
+The inner projection evaluates the selected struct once per row. The outer query reads that result. A selected scalar value cannot expand into struct fields and raises `FormatException`.
+
+## Direct expansion
+
+Pass a conditional expression directly to `unnest` when you only need its fields.
+
+```sql
+SELECT i, unnest(IF(i = 0, struct_pack(city := 'York', code := 7), NULL))
+FROM range(2) t(i);
+```
+
+The first row contains York and 7. The second row retains its input value of 1 with nulls in both fields. In a scalar projection, sibling fields share one selected struct for that row. Use `recursive := true` or `max_depth := 2` to expand nested structs. Conditional lists retain the usual list behavior, so a null or empty list produces no rows.

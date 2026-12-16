@@ -65,6 +65,28 @@ internal static class SqlStructProjection
         }
     }
 
+    /// <summary>Recognizes expressions that may produce a struct schema.</summary>
+    /// <param name="operand">First argument of UNNEST.</param>
+    /// <returns>Whether the expression needs scalar binding to discover its type.</returns>
+    private static bool Computed(string operand)
+    {
+        if (operand.StartsWith("struct_", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var length = operand.AsSpan().IndexOfAny("( \t\r\n");
+        if (length < 0)
+        {
+            return false;
+        }
+
+        var name = operand.AsSpan(0, length);
+        return name.Equals("IF", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("CASE", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("COALESCE", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Identifies a complete struct wildcard or top-level UNNEST.</summary>
     /// <typeparam name="T">Source row.</typeparam>
     /// <param name="expression">Projection term.</param>
@@ -101,7 +123,7 @@ internal static class SqlStructProjection
 
         var args = SqlGrammar.Split(input[(start + 1)..end]);
         var operand = args[0];
-        var read = operand.StartsWith("struct_", StringComparison.OrdinalIgnoreCase)
+        var read = Computed(operand)
             ? new SqlExpression<T>(operand, mapping).Bind()
             : SqlStructReader<T>.Resolve(mapping, operand);
 
