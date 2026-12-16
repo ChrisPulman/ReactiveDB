@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Checked integral arithmetic functions.</summary>
 internal static class SqlIntegerMath
 {
+    /// <summary>All factorials representable by the signed 128-bit result type.</summary>
+    private static readonly object[] Factorials = CreateFactorials();
+
     /// <summary>Binds number-theoretic functions.</summary>
     /// <typeparam name="T">Row.</typeparam>
     /// <param name="name">Function.</param>
@@ -50,19 +53,29 @@ internal static class SqlIntegerMath
         }
 
         var number = Integer(value);
-        const int maximum = 33;
-        if (number < 0 || number > maximum)
+        if (number < 0 || number >= Factorials.Length)
         {
             throw new OverflowException("Factorial exceeds signed 128-bit range.");
         }
 
+        return Factorials[(int)number];
+    }
+
+    /// <summary>Boxes each immutable factorial once for reuse across rows.</summary>
+    /// <returns>Values from zero factorial through 33 factorial.</returns>
+    private static object[] CreateFactorials()
+    {
+        const int maximum = 33;
+        var values = new object[maximum + 1];
         Int128 result = 1;
-        for (var i = 2; i <= number; i++)
+        values[0] = result;
+        for (var i = 1; i <= maximum; i++)
         {
             result = checked(result * i);
+            values[i] = result;
         }
 
-        return result;
+        return values;
     }
 
     /// <summary>Computes positive gcd or lcm with checked result width.</summary>

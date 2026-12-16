@@ -15,7 +15,7 @@ public class IntegerMathBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> Factorials() => new Database().ExecuteSqlAsync(
-        "CREATE TABLE t AS SELECT CAST((i % 10)! AS BIGINT) AS f FROM range(1024) r(i)",
+        "CREATE TABLE t AS SELECT (i % 34)! AS f FROM range(1024) r(i)",
         CancellationToken.None);
 
     /// <summary>Computes divisors over a thousand rows.</summary>

@@ -73,6 +73,7 @@ internal static class SqlCast
     private static FrozenDictionary<string, (SqlTypeInfo Type, Func<object, object?> Convert)> CreateConversions()
     {
         const int binary = 2;
+        const int wideBytes = 16;
         const int singlePrecision = 24;
         const int doublePrecision = 53;
         const int fractionalSeconds = 7;
@@ -81,6 +82,7 @@ internal static class SqlCast
         Register(Integer<short>, SqlTypeInfo.Integer("SMALLINT", sizeof(short)), "INT2", "INT16", "SHORT");
         Register(Integer<int>, SqlTypeInfo.Integer("INTEGER", sizeof(int)), "INT", "INT4", "INT32", "SIGNED");
         Register(Integer<long>, SqlTypeInfo.Integer("BIGINT", sizeof(long)), "INT8", "INT64", "LONG");
+        Register(Integer<Int128>, SqlTypeInfo.Integer("HUGEINT", wideBytes), "INT128");
         Register(Integer<byte>, SqlTypeInfo.Integer("UTINYINT", sizeof(byte)), "UINT8");
         Register(Integer<ushort>, SqlTypeInfo.Integer("USMALLINT", sizeof(short)), "UINT16");
         Register(Integer<uint>, SqlTypeInfo.Integer("UINTEGER", sizeof(int)), "UINT32");
@@ -164,6 +166,11 @@ internal static class SqlCast
             return value;
         }
 
+        if (value is Int128 wide)
+        {
+            return Narrow<TNumber>(wide);
+        }
+
         if (value is string text && TNumber.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
         {
             return parsed;
@@ -180,10 +187,20 @@ internal static class SqlCast
         }
 
         var rounded = decimal.Round(number, MidpointRounding.AwayFromZero);
-        return rounded < decimal.CreateChecked(TNumber.MinValue) || rounded > decimal.CreateChecked(TNumber.MaxValue)
+        return rounded < decimal.CreateSaturating(TNumber.MinValue) || rounded > decimal.CreateSaturating(TNumber.MaxValue)
             ? null
             : TNumber.CreateChecked(rounded);
     }
+
+    /// <summary>Checks both target bounds before narrowing a signed 128-bit value.</summary>
+    /// <typeparam name="TNumber">Integral target.</typeparam>
+    /// <param name="value">Exact integer.</param>
+    /// <returns>Converted value or null on overflow.</returns>
+    private static object? Narrow<TNumber>(Int128 value)
+        where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber> =>
+        value < Int128.CreateChecked(TNumber.MinValue) || value > Int128.CreateChecked(TNumber.MaxValue)
+            ? null
+            : TNumber.CreateChecked(value);
 
     /// <summary>Rounds floating-point inputs without losing significant integer bits to decimal conversion.</summary>
     /// <typeparam name="TNumber">Integral target.</typeparam>
@@ -192,10 +209,14 @@ internal static class SqlCast
     private static object? RoundFloating<TNumber>(double value)
         where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber>
     {
-        var whole = Int128.CreateSaturating(Math.Round(value));
-        return double.IsNaN(value) || whole < Int128.CreateChecked(TNumber.MinValue) || whole > Int128.CreateChecked(TNumber.MaxValue)
-            ? null
-            : TNumber.CreateChecked(whole);
+        const int magnitudeBits = 127;
+        var limit = Math.ScaleB(1, magnitudeBits);
+        if (value >= limit || value < -limit)
+        {
+            return null;
+        }
+
+        return double.IsNaN(value) ? null : Narrow<TNumber>(Int128.CreateChecked(Math.Round(value)));
     }
 
     /// <summary>Parses a floating point value with an optional exponent.</summary>
