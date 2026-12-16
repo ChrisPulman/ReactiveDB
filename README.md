@@ -464,6 +464,35 @@ SELECT node, distance FROM paths ORDER BY node;
 
 Node 2 ends up at distance 2 because the route through node 3 costs less than the direct route.
 
+### Turn columns into rows
+
+Use `UNPIVOT` to turn a wide report into a stream of named measurements. The query below returns two rows for store 7, one for January and one for February.
+
+```sql
+UNPIVOT (VALUES (7, 120, 135)) t(store, jan, feb)
+ON jan, feb
+INTO NAME month VALUE sales;
+```
+
+A typed stream can do the same without SQL. With `using ReactiveDB;` and `using ReactiveUI.Primitives;`, the following example collects both measurements from a cold signal.
+
+```csharp
+(int Store, int Jan, int Feb)[] stores = [(7, 120, 135)];
+(string Name, Func<(int Store, int Jan, int Feb), int> Read)[] months =
+    [("jan", static s => s.Jan), ("feb", static s => s.Feb)];
+
+var sales = stores.ToAsyncEnumerable()
+    .Unpivot(static s => s.Store, months, false, CancellationToken.None)
+    .ToSignal();
+
+foreach (var (store, month, amount) in await sales.CollectArrayAsync())
+{
+    Console.WriteLine($"{store} {month} {amount}");
+}
+```
+
+See [unpivoting columns](docs/Queries.md#unpivoting-columns) for automatic column selection, grouped values, and null handling.
+
 ### Pick one row per key
 
 Use `DISTINCT ON` to get the latest price for each symbol. The example uses the higher price to break ties at the same tick.

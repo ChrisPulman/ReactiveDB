@@ -11,7 +11,7 @@ internal static class SqlDescribe
 {
     /// <summary>One catalog object or a query after the description keyword.</summary>
     private static readonly Regex Command = new(
-        @"\A\s*(?:(?<list>SHOW\s+TABLES)|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
+        @"\A\s*(?:(?<list>SHOW\s+TABLES)|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

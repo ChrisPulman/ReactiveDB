@@ -152,7 +152,30 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             text = Definitions(text["WITH".Length..], tables, depth);
         }
 
-        return BindBody(text, tables, depth, parameters);
+        var reshape = SqlUnpivotSyntax.Parse(text);
+        if (reshape is null)
+        {
+            return BindBody(text, tables, depth, parameters);
+        }
+
+        var source = Build($"SELECT * FROM {reshape.Source}", new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, parameters);
+        var result = new SqlUnpivot(reshape, source).Bind(cancellationToken);
+        if (reshape.Projection.Length == 0 && reshape.Tail.Length == 0)
+        {
+            return result;
+        }
+
+        var suffix = tables.Count;
+        var name = $"__unpivot_{suffix}";
+        while (Conflicts(name, tables, text))
+        {
+            suffix++;
+            name = $"__unpivot_{suffix}";
+        }
+
+        tables.Add(name, result);
+        var projection = reshape.Projection.Length == 0 ? "SELECT *" : reshape.Projection;
+        return Build($"{projection} FROM {name} {reshape.Tail}", tables, depth + 1, parameters);
     }
 
     /// <summary>Binds nested inputs and operand queries in lexical order.</summary>

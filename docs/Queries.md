@@ -818,6 +818,40 @@ TABLE t;
 
 The final row has `id = 1`, `v = 10` and `previous = 6`. A keyed definition shares its completed result by default. Specify `AS NOT MATERIALIZED` to evaluate independent scans. You can feed the final rows into [a write](#named-queries-in-writes) by replacing `TABLE t` with `INSERT INTO totals SELECT * FROM t` for a compatible destination.
 
+## Unpivoting columns
+
+`UNPIVOT` keeps unselected fields on each output row. Each input row produces one result per selected column or group in declaration order. When no destination is specified, the output columns are `name` and `value`.
+
+To include new months automatically, select all columns except the identifiers. A CTE lets you filter, aggregate, or sort the resulting rows.
+
+```sql
+WITH sales AS (
+    UNPIVOT (VALUES (7, 120, 135), (8, NULL, 90)) t(store, jan, feb)
+    ON COLUMNS(* EXCLUDE (store))
+    INTO NAME month VALUE amount
+)
+SELECT month, SUM(amount) AS total
+FROM sales GROUP BY month ORDER BY month;
+```
+
+February totals 225 and January totals 120. A single-column expression such as `jan * 100 AS jan_cents` can transform a value and label the result. Use explicit casts when you need a common output type across measurements.
+
+For related measurements, group the source columns into tuples of equal width. The following SQL keeps the incomplete second pair.
+
+```sql
+FROM (VALUES (7, 10, 15, NULL, 18)) t(store, jan_low, jan_high, feb_low, feb_high)
+UNPIVOT INCLUDE NULLS (
+    (low, high) FOR month IN (
+        (jan_low, jan_high) AS jan,
+        (feb_low, feb_high) AS feb
+    )
+);
+```
+
+Without `INCLUDE NULLS`, a null in any selected position skips that tuple. In the simplified syntax, use `ON (jan_low, jan_high) AS jan, (feb_low, feb_high) AS feb INTO NAME month VALUE low, high`.
+
+For typed rows, `source.Unpivot(keySelector, columns, includeNulls, cancellationToken)` returns an async stream of `(Key, Name, Value)` tuples. The method copies the ordered list of named accessors at binding time and evaluates the key once per input row. Each subscription reads a fresh stream. Use `FirstAsync` or `Take` to stop before later measurements are evaluated.
+
 ## Distinct results
 
 `SELECT DISTINCT` removes duplicate output rows after grouping, `HAVING` and window filtering. For example, this query returns the different sizes of the groups, once each.

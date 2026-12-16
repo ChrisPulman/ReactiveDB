@@ -9,7 +9,7 @@ dotnet publish samples/Smoke -c Release -f net10.0 --use-current-runtime -o nati
 dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*" --job short
 ```
 
-Run the published Smoke executable. Exit code zero means reactive insertion, SQL table creation, query-derived tables, mixed-schema recovery, transactional SQL inserts, updates and deletes with RETURNING, mapped SELECT, ordered DISTINCT ON, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
+Run the published Smoke executable. Exit code zero means reactive insertion, SQL table creation, query-derived tables, mixed-schema recovery, transactional SQL inserts, updates and deletes with RETURNING, mapped SELECT, ordered DISTINCT ON, typed and SQL UNPIVOT, aggregation, joins, CSV, signal collection, common table expressions, derived tables, generated series, scalar arithmetic and functions, pattern matching, computed aggregate filters, window ranking, named windows, non-null offsets, frame exclusions, moving sums, literal queries, journal recovery and compaction succeeded. The [CI workflow](../.github/workflows/verify.yml) checks both frameworks on Windows, Linux and macOS. Coverage measures the ReactiveDB library.
 
 The BenchmarkDotNet comparison builds 1,000 integer entries. A preliminary .NET 10 Windows x64 ShortRun allocated 54.73 KB with the builder and 584.68 KB with repeated immutable additions. The timing intervals overlapped. Rerun on target hardware for throughput decisions.
 
@@ -309,3 +309,14 @@ The last two queries read each input once and keep one accumulator per group per
 | DISTINCT ON | 534.3 µs | 616.54 KiB |
 
 The three measured iterations on Windows x64 with .NET 10.0.14 used about 66% less managed memory per operation for `DISTINCT ON`. This plan sorts the 32 retained rows. The advantage depends on how many distinct keys survive the scan.
+
+## Turning columns into rows
+
+`UnpivotBenchmarks` emits two named measurements per record from 4,096 generated records. Run the benchmark with `--filter "*UnpivotBenchmarks*" --job short --inProcess`.
+
+| Query | Mean | Allocated per operation |
+| --- | ---: | ---: |
+| UNION ALL over two scans | 1,478.3 µs | 3.10 MiB |
+| UNPIVOT over one scan | 860.3 µs | 1.75 MiB |
+
+On Windows x64 with .NET 10.0.14, the single scan allocated about 44% less memory. These three measured iterations compare full enumeration of 8,192 rows. The queries emit rows in different orders. Neither requests a sort.

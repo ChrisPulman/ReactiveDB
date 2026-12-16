@@ -72,12 +72,30 @@ internal static class DurableChecks
         return best["v"] is (int)grand && row["gid"] is grand && row["n"] is long count && count == total.Value;
     }
 
+    /// <summary>Verifies named measurements in SQL and on a typed stream.</summary>
+    /// <param name="snapshot">Recovered catalog.</param>
+    /// <returns>Whether both projections agree.</returns>
+    private static async Task<bool> CheckUnpivotAsync(DatabaseSnapshot snapshot)
+    {
+        const string sql = "UNPIVOT (VALUES (1,2)) t(a,b) ON COLUMNS(*)";
+        var last = await snapshot.QuerySql(sql, CancellationToken.None).LastAsync().ConfigureAwait(false);
+        (string Name, Func<int, int> Read)[] columns = [("a", static n => n), ("b", static n => n + 1)];
+        var stream = Enumerable.Range(1, 1).ToAsyncEnumerable().Unpivot(static n => n, columns, false, CancellationToken.None);
+        var item = await stream.LastAsync().ConfigureAwait(false);
+        return last["name"] is string name && name == item.Name && last["value"] is int value && value == item.Value;
+    }
+
     /// <summary>Checks nested lookups and ordered joins on a reopened snapshot.</summary>
     /// <param name="recovered">Reopened database.</param>
     /// <returns>Whether query results matched.</returns>
     private static async Task<bool> CheckQueriesAsync(DatabaseFile recovered)
     {
         if (!await CheckGroupsAsync(recovered.Current).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        if (!await CheckUnpivotAsync(recovered.Current).ConfigureAwait(false))
         {
             return false;
         }
