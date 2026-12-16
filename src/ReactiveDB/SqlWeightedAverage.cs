@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-
 namespace ReactiveDB;
 
 /// <summary>Accumulates a weighted mean with compensated sums.</summary>
@@ -56,7 +54,7 @@ internal sealed class SqlWeightedAverage
             throw new FormatException("Weighted averages require numeric values.");
         }
 
-        return value is Int128 wide ? (double)wide : Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        return SqlWideMath.ToDouble(value);
     }
 
     /// <summary>Adds a term using compensated summation for finite values.</summary>

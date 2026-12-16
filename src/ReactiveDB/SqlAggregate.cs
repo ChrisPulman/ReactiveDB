@@ -74,7 +74,7 @@ internal sealed class SqlAggregate<T>
         var keys = ResolveKeys(group, names, out _sets);
         var bindings = BindKeys(keys, columns);
         queries?.Map(bindings);
-        Dictionary<(string Arguments, string? Filter), int>? pairs = null;
+        Dictionary<(string Arguments, string? Filter, bool Weighted), int>? pairs = null;
         var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
         _outputs = new (string, Func<object?[], object?>)[names.Length];
         var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -450,9 +450,9 @@ internal sealed class SqlAggregate<T>
         in Projection item,
         string expression,
         string? filter,
-        Dictionary<(string Arguments, string? Filter), int> pairs)
+        Dictionary<(string Arguments, string? Filter, bool Weighted), int> pairs)
     {
-        var key = ((SqlPairedStats.IsWeighted(item.Operation) ? "W" : string.Empty) + expression[expression.IndexOf('(')..], filter);
+        var key = (expression[expression.IndexOf('(')..], filter, SqlPairedStats.IsWeighted(item.Operation));
         if (!pairs.TryGetValue(key, out var slot))
         {
             slot = _keys.Count + _items.Count;
