@@ -15,11 +15,7 @@ internal static class DurableChecks
     /// <returns>Whether all checks passed.</returns>
     internal static async Task<bool> VerifyWritesAsync(DatabaseFile recovered, int expected)
     {
-        const string ordered = "SELECT a.x, b.y, c.z FROM range(2) a(x) POSITIONAL JOIN range(1) b(y) "
-            + "ASOF LEFT JOIN range(4) c(z) ON c.z > a.x ORDER BY a.x";
-        var joined = await recovered.Current.QuerySql(ordered, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
-        const long nextValue = 2;
-        if (joined[1]["z"] is not nextValue || joined[1]["y"] is not null)
+        if (!await CheckQueriesAsync(recovered).ConfigureAwait(false))
         {
             return false;
         }
@@ -58,5 +54,24 @@ internal static class DurableChecks
         var amended = await recovered.ExecuteReturningAsync(amend, CancellationToken.None).ConfigureAwait(false);
         const int units = 7;
         return changed == expected && deleted == expected && result[0]["merge_action"] is "INSERT" && result[0]["quantity"] is 1 && amended[0]["quantity"] is units;
+    }
+
+    /// <summary>Checks nested lookups and ordered joins on a reopened snapshot.</summary>
+    /// <param name="recovered">Reopened database.</param>
+    /// <returns>Whether query results matched.</returns>
+    private static async Task<bool> CheckQueriesAsync(DatabaseFile recovered)
+    {
+        const string nested = "SELECT (SELECT (SELECT c.k FROM range(4) c(k) WHERE c.k = a.i) FROM range(4) b(j) WHERE b.j = a.i) AS item FROM range(2) a(i)";
+        var items = await recovered.Current.QuerySql(nested, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        if (items[0]["item"] is not 0L || items[1]["item"] is not 1L)
+        {
+            return false;
+        }
+
+        const string ordered = "SELECT a.x, b.y, c.z FROM range(2) a(x) POSITIONAL JOIN range(1) b(y) "
+            + "ASOF LEFT JOIN range(4) c(z) ON c.z > a.x ORDER BY a.x";
+        var joined = await recovered.Current.QuerySql(ordered, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        const long nextValue = 2;
+        return joined[1]["z"] is nextValue && joined[1]["y"] is null;
     }
 }

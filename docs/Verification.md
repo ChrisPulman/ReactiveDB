@@ -249,3 +249,14 @@ Run `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
 | Equality | 332.6 µs | 468.57 KiB |
 
 The original full sort averaged 511.0 µs and 490.2 µs for ascending and descending ASOF inputs on Windows x64. Checking the order first allows a linear scan and, when needed, a reversal. Mixed partitions still use a comparison sort. These three-iteration measurements had wide confidence intervals. Rerun with representative data before estimating production latency.
+
+## Nested subquery lookups
+
+Use `dotnet run --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --filter "*CorrelationBenchmarks.Nested*" --job short --inProcess`. Both methods enumerate 500 scalar results. A middle series of 250 integers matches the outer row, and its scalar expression looks up the same outer key in a third series.
+
+| Middle predicate | Mean per query | Allocated |
+| --- | ---: | ---: |
+| `b.j = a.i` | 299.5 µs | 207.80 KiB |
+| `b.j + 0 = a.i` | 6,027.9 µs | 6,127.49 KiB |
+
+The direct equality lets the engine seek to the candidate before computing the inner expression. Adding zero to the key forces a scan in this implementation. These three-iteration results are from .NET 10.0.14 on Windows x64.

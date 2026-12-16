@@ -32,14 +32,24 @@ internal static class SqlProjection
     {
         if (visible is null && statement.ValueSpan.Contains('.'))
         {
-            var source = Source(statement, false);
-            foreach (var column in columns)
-            {
-                mapping.Add($"{source}.{column.Key}", column.Value);
-            }
+            Qualify(statement, columns, mapping);
         }
 
         return selected == "*" && visible is null ? [.. columns.Keys] : Project(selected, columns.Keys, mapping, visible);
+    }
+
+    /// <summary>Registers qualified accessors for a single input.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="statement">Current selection.</param>
+    /// <param name="columns">Unqualified input columns.</param>
+    /// <param name="mapping">Binding scope.</param>
+    internal static void Qualify<T>(Match statement, IReadOnlyDictionary<string, Func<T, object?>> columns, Dictionary<string, Func<T, object?>> mapping)
+    {
+        var source = Source(statement, false);
+        foreach (var column in columns)
+        {
+            mapping.Add($"{source}.{column.Key}", column.Value);
+        }
     }
 
     /// <summary>Resolves aliases against the original input so aliases cannot shadow later inputs.</summary>

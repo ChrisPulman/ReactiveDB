@@ -29,6 +29,24 @@ public class CorrelationBenchmarks
     public ValueTask<int> Existence() =>
         Snapshot.QuerySql("SELECT i FROM range(500) a(i) WHERE EXISTS (SELECT 1 FROM range(250) b(j) WHERE b.j = a.i)", CancellationToken.None).CountAsync();
 
+    /// <summary>Probes the middle series before resolving the child expression.</summary>
+    /// <returns>Projected row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<int> NestedSeek() =>
+        Snapshot.QuerySql(
+            "SELECT (SELECT (SELECT c.k FROM range(250) c(k) WHERE c.k = a.i) FROM range(250) b(j) WHERE b.j = a.i) AS item FROM range(500) a(i)",
+            CancellationToken.None).CountAsync();
+
+    /// <summary>Scans the middle series with an equivalent computed predicate.</summary>
+    /// <returns>Projected row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<int> NestedScan() =>
+        Snapshot.QuerySql(
+            "SELECT (SELECT (SELECT c.k FROM range(250) c(k) WHERE c.k = a.i) FROM range(250) b(j) WHERE b.j + 0 = a.i) AS item FROM range(500) a(i)",
+            CancellationToken.None).CountAsync();
+
     /// <summary>Returns the matching value or null for each probe.</summary>
     /// <returns>Projected row count.</returns>
     [Benchmark]

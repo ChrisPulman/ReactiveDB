@@ -632,7 +632,19 @@ Each row supplies its own parameters. A local alias hides an outer alias of the 
 
 A direct equality such as `WHERE b.j = a.i` can use an index built once per enumeration. The index preserves duplicate inner rows and excludes null keys. Integer series check bounds and stride directly. Other predicates can scan the inner input for each outer row. Use a replayable input for those queries.
 
-Use qualified references to the immediately enclosing row in `SELECT` or `WHERE`. Multi-level outer references, lateral derived tables and correlated operands in join conditions are outside the supported scope.
+A nested `SELECT` or `WHERE` can read several enclosing rows at once. In this example the innermost query adds the current order's quantity to a fee from the intermediate row.
+
+```sql
+SELECT (SELECT (SELECT a.v + b.n)
+        FROM (VALUES (1, 2)) b(k, n)
+        WHERE b.k = a.k) AS total
+FROM (VALUES (1, 10), (1, 20), (2, 30)) a(k, v)
+ORDER BY v;
+```
+
+The totals are 12, 22 and `NULL`. The first two rows share a lookup key and each supplies its own quantity. Key 2 has no matching fee. Nested subqueries in an update assignment or a write filter can also reference the target alias. A closer alias hides all columns of the more distant alias, even when a requested column is missing locally.
+
+Lateral derived tables and correlated operands in join conditions remain unsupported.
 
 ## Recursive queries
 

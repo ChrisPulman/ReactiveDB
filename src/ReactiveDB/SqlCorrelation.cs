@@ -103,8 +103,9 @@ internal sealed class SqlCorrelation(CancellationToken token)
     /// <param name="statement">Enclosing statement.</param>
     /// <param name="columns">Enclosing schema.</param>
     /// <param name="assignments">Assignments made before executing the inner cursor.</param>
+    /// <param name="parent">Next enclosing scope for nonlocal references.</param>
     /// <exception cref="ArgumentException">Unresolved outer reference.</exception>
-    internal void Bind<T>(Match statement, IReadOnlyDictionary<string, Func<T, object?>> columns, List<Action<T>> assignments)
+    internal void Bind<T>(Match statement, IReadOnlyDictionary<string, Func<T, object?>> columns, List<Action<T>> assignments, SqlCorrelation? parent = null)
     {
         var source = SqlProjection.Source(statement, false);
         foreach (var parameter in _parameters)
@@ -116,11 +117,45 @@ internal sealed class SqlCorrelation(CancellationToken token)
                 : name;
             if (!columns.TryGetValue(key, out var read))
             {
+                if (parent is not null && !IsLocal(statement, columns, name, dot))
+                {
+                    parent._parameters.Add(parameter);
+                    continue;
+                }
+
                 throw new ArgumentException($"Unknown outer column '{name}'.", nameof(statement));
             }
 
             assignments.Add(row => parameter.Value = read(row));
         }
+    }
+
+    /// <summary>Prevents a missing column on a nearer alias from falling through to an outer row.</summary>
+    /// <typeparam name="T">Current row type.</typeparam>
+    /// <param name="statement">Current selection.</param>
+    /// <param name="columns">Includes qualified columns of earlier joins.</param>
+    /// <param name="name">Requested reference.</param>
+    /// <param name="dot">End of the qualifier.</param>
+    /// <returns>Whether this scope declares the alias.</returns>
+    private static bool IsLocal<T>(Match statement, IReadOnlyDictionary<string, Func<T, object?>> columns, string name, int dot)
+    {
+        var owner = name.AsSpan(0, dot);
+        if (owner.Equals(SqlProjection.Source(statement, false), StringComparison.OrdinalIgnoreCase)
+            || owner.Equals(SqlProjection.Source(statement, true), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var prefix = name.AsSpan(0, dot + 1);
+        foreach (var key in columns.Keys)
+        {
+            if (key.AsSpan().StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>One value in a query-local parameter frame.</summary>

@@ -122,7 +122,12 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         Dictionary<string, Func<T, object?>> columns,
         SqlDependent<T>? operands)
     {
-        parameters?.Discover(statement, columns);
+        if (operands is null)
+        {
+            parameters?.Discover(statement, columns);
+            source = parameters?.Optimize(source, statement.Groups["filter"].Value, columns) ?? source;
+        }
+
         Map(columns);
         if (operands is not null)
         {
@@ -132,7 +137,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             }
         }
 
-        return parameters?.Optimize(source, statement.Groups["filter"].Value, columns) ?? source;
+        return source;
     }
 
     /// <summary>Registers operands after wildcard expansion.</summary>
@@ -167,9 +172,21 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         CancellationToken token)
     {
         var assignments = new List<Action<T>>();
+        var filter = statement.Groups["filter"].Value;
+        if (parameters is not null)
+        {
+            var local = new Dictionary<string, Func<T, object?>>(columns, StringComparer.OrdinalIgnoreCase);
+            if (!statement.Groups["right"].Success)
+            {
+                SqlProjection.Qualify(statement, columns, local);
+            }
+
+            parameters.Discover(statement, local);
+            source = parameters.Optimize(source, filter, local);
+        }
+
         var tests = new List<(Slot Slot, int Index)>();
         var projections = new List<(Slot Slot, int Index)>();
-        var filter = statement.Groups["filter"].Value;
         foreach (var slot in _slots)
         {
             if (slot.Correlation is null || !statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
@@ -177,7 +194,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
                 continue;
             }
 
-            slot.Correlation.Bind(statement, columns, assignments);
+            slot.Correlation.Bind(statement, columns, assignments, parameters);
             var index = bindings.Bindings.Count;
             bindings.Bindings.Add(slot.Name, row => row[index]);
             var phase = filter.Contains(slot.Name, StringComparison.Ordinal) ? tests : projections;
