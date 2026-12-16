@@ -232,7 +232,7 @@ internal sealed class SqlAggregate<T>
     private static object? Finish(in Projection item, State state) => item.Operation switch
     {
         CountOperation => state.Count,
-        _ when item.Second is not null => SqlPairedStats.Read((SqlPairedStats?)state.Selected, item.Operation),
+        _ when item.Second is not null => SqlPairedStats.Read(state.Selected, item.Operation),
         _ when state.Count == 0 => null,
         TextOperation when item.Separator is null => null,
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
@@ -451,7 +451,7 @@ internal sealed class SqlAggregate<T>
         string? filter,
         Dictionary<(string Arguments, string? Filter), int> pairs)
     {
-        var key = (expression[expression.IndexOf('(')..], filter);
+        var key = ((SqlPairedStats.IsWeighted(item.Operation) ? "W" : string.Empty) + expression[expression.IndexOf('(')..], filter);
         if (!pairs.TryGetValue(key, out var slot))
         {
             slot = _keys.Count + _items.Count;
@@ -460,7 +460,7 @@ internal sealed class SqlAggregate<T>
         }
 
         var operation = item.Operation;
-        return values => SqlPairedStats.Read((SqlPairedStats?)values[slot], operation);
+        return values => SqlPairedStats.Read(values[slot], operation);
     }
 
     /// <summary>Evaluates the select list over the finished key and reduction slots.</summary>
@@ -1029,6 +1029,12 @@ internal sealed class SqlAggregate<T>
         {
             if (y is null || x is null)
             {
+                return;
+            }
+
+            if (SqlPairedStats.IsWeighted(item.Operation))
+            {
+                ((SqlWeightedAverage)(Selected ??= new SqlWeightedAverage())).Add(y, x, item.Distinct);
                 return;
             }
 

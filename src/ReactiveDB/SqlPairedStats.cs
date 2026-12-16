@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal sealed class SqlPairedStats
 {
     /// <summary>Function names shared with the reduction grammar.</summary>
-    internal const string Names = "corr|covar_pop|covar_samp|regr_count|regr_avgx|regr_avgy|regr_sxx|regr_syy|regr_sxy|regr_r2|regr_slope|regr_intercept";
+    internal const string Names = "corr|covar_pop|covar_samp|regr_count|regr_avgx|regr_avgy|regr_sxx|regr_syy|regr_sxy|regr_r2|regr_slope|regr_intercept|weighted_avg|wavg";
 
     /// <summary>Lookup used once when binding each reduction.</summary>
     private static readonly FrozenSet<string> Operations = Names.Split('|').ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -47,8 +47,21 @@ internal sealed class SqlPairedStats
     /// <param name="state">Accumulator, or null for no complete pairs.</param>
     /// <param name="operation">Bound statistic.</param>
     /// <returns>Count, statistic or null.</returns>
-    internal static object? Read(SqlPairedStats? state, string operation) =>
-        operation == "REGR_COUNT" ? (object)checked((uint)(state?._count ?? 0)) : state?.Result(operation);
+    internal static object? Read(object? state, string operation)
+    {
+        if (IsWeighted(operation))
+        {
+            return ((SqlWeightedAverage?)state)?.Result;
+        }
+
+        var paired = (SqlPairedStats?)state;
+        return operation == "REGR_COUNT" ? (object)checked((uint)(paired?._count ?? 0)) : paired?.Result(operation);
+    }
+
+    /// <summary>Identifies weighted averages and their alias.</summary>
+    /// <param name="operation">Aggregate name.</param>
+    /// <returns>Whether it uses a weighted state.</returns>
+    internal static bool IsWeighted(string operation) => operation is "WEIGHTED_AVG" or "WAVG";
 
     /// <summary>Updates means and second moments for a complete input pair.</summary>
     /// <param name="dependent">Dependent variable.</param>
