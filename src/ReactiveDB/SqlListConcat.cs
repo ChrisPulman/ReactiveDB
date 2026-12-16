@@ -42,6 +42,14 @@ internal static class SqlListConcat
             return Array.AsReadOnly(result);
         }
 
+        if (left is byte[] aBytes && right is byte[] bBytes)
+        {
+            var bytes = new byte[checked(aBytes.Length + bBytes.Length)];
+            aBytes.CopyTo(bytes, 0);
+            bBytes.CopyTo(bytes, aBytes.Length);
+            return bytes;
+        }
+
         return string.Concat(SqlMath.Text(left), SqlMath.Text(right));
     }
 
