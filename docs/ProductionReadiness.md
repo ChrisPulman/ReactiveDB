@@ -16,7 +16,6 @@ This file contains open work only. Each task gets its own worktree, agent and re
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
 | R10 | Audit asynchronous execution | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
-| R11 | Verify reactive stream contracts | Test subscription races, ordering, snapshots, slow subscribers, cancellation, disposal and observer failures. Prove bounded resource behavior and document delivery and buffering guarantees. |
 | R12 | Establish the supported platform matrix | Publish supported operating systems and CPU architectures. Execute build, TUnit, persistence recovery and Native AOT checks for every claimed combination on .NET 10 and .NET 11 with analyzer versions 5.6.2 and zero warnings. |
 | R13 | Stabilize the public API | Review ownership, thread safety, exceptions, nullability, source-generated serialization and disposal. Add API compatibility checks and compile all documented examples against packaged assemblies. |
 
