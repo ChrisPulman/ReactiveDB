@@ -6,7 +6,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace ReactiveDB.Benchmarks;
 
-/// <summary>Measures SQL integer conversion over mixed text without timing input formatting.</summary>
+/// <summary>Measures ordinal matching and Unicode slicing without timing input formatting.</summary>
 [MemoryDiagnoser]
 public class TextBenchmarks
 {
@@ -19,12 +19,26 @@ public class TextBenchmarks
     /// <summary>Reusable rows including one malformed field per ten inputs.</summary>
     private static readonly IAsyncEnumerable<string> Rows = CreateRows();
 
-    /// <summary>Converts each field and sums the valid results.</summary>
+    /// <summary>Counts matching prefixes using an ordinal comparison.</summary>
+    /// <returns>Aggregate result.</returns>
+    [Benchmark(Baseline = true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public ValueTask<IReadOnlyDictionary<string, object?>> StartsWith() =>
+        Rows.QuerySql("SELECT COUNT(*) AS total FROM inputs WHERE starts_with(value, '1')", Columns).SingleAsync();
+
+    /// <summary>Counts matching prefixes using scalar offsets.</summary>
     /// <returns>Aggregate result.</returns>
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public ValueTask<IReadOnlyDictionary<string, object?>> MixedText() =>
-        Rows.QuerySql("SELECT COUNT(*) AS total FROM inputs WHERE contains(value, '1')", Columns).SingleAsync();
+    public ValueTask<IReadOnlyDictionary<string, object?>> ScalarPrefix() =>
+        Rows.QuerySql("SELECT COUNT(*) AS total FROM inputs WHERE left(value, 1) = '1'", Columns).SingleAsync();
+
+    /// <summary>Counts matching prefixes using grapheme segmentation.</summary>
+    /// <returns>Aggregate result.</returns>
+    [Benchmark]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public ValueTask<IReadOnlyDictionary<string, object?>> GraphemePrefix() =>
+        Rows.QuerySql("SELECT COUNT(*) AS total FROM inputs WHERE left_grapheme(value, 1) = '1'", Columns).SingleAsync();
 
     /// <summary>Prepares the same text for each benchmark.</summary>
     /// <returns>Repeatable asynchronous input.</returns>

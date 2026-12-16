@@ -22,6 +22,15 @@ var rows = await query.ToSignal().CollectArrayAsync().ConfigureAwait(false);
 
 var database = new Database();
 
+const string textQuery = "SELECT reverse('a😀') AS r, substring_grapheme('AéB', 2, 1) AS g, contains('abc','b') AS found";
+
+var sliced = await database.Current.QuerySql(textQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+if (sliced["r"] is not "😀a" || sliced["g"] is not "é" || sliced["found"] is not true)
+{
+    return 1;
+}
+
 var numbers = new TableDefinition<int, int>("numbers", static id => id)
     .WithKeyColumn("id", static id => id)
     .WithRowFactory(static values => (int)values["id"]!);

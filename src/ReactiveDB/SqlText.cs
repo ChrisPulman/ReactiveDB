@@ -15,7 +15,7 @@ internal static class SqlText
     /// <exception cref="FormatException">Invalid argument count.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
-        Func<string, string, object>? operation = name switch
+        Func<string, string, bool>? operation = name switch
         {
             "STARTS_WITH" => static (text, part) => text.StartsWith(part, StringComparison.Ordinal),
             "ENDS_WITH" => static (text, part) => text.EndsWith(part, StringComparison.Ordinal),
@@ -24,7 +24,7 @@ internal static class SqlText
         };
         if (operation is null)
         {
-            return null;
+            return SqlTextSlice.Bind(name, args);
         }
 
         if (args.Count != 2)
@@ -33,7 +33,7 @@ internal static class SqlText
         }
 
         return row => args[0](row) is { } text && args[1](row) is { } part
-            ? operation(SqlMath.Text(text)!, SqlMath.Text(part)!)
+            ? SqlComparison.Box(operation(SqlMath.Text(text)!, SqlMath.Text(part)!))
             : null;
     }
 }
