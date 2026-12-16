@@ -146,7 +146,7 @@ The parser streams records, but `InsertFromAsync` buffers the batch until parsin
 
 `TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history.
 
-Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multiple joins in a single query block, recursive CTEs, correlated and scalar subqueries, full type and function libraries, Parquet and extensions.
+Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, recursive CTEs, correlated and scalar subqueries, full type and function libraries, Parquet and extensions.
 
 ## API guide
 

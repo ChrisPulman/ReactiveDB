@@ -21,14 +21,19 @@ internal sealed class SqlJoinSchema
     /// <summary>Right binding name.</summary>
     private readonly string _right;
 
+    /// <summary>Whether the left input has already been joined.</summary>
+    private readonly bool _chained;
+
     /// <summary>Initializes a new instance of the <see cref="SqlJoinSchema"/> class.</summary>
     /// <param name="statement">Parsed query.</param>
     /// <param name="left">Left output names.</param>
     /// <param name="right">Right output names.</param>
     /// <param name="shared">Keys coalesced by USING or NATURAL.</param>
+    /// <param name="previous">Prior joined schema, if present.</param>
     /// <exception cref="ArgumentException">Duplicate source or unknown shared key.</exception>
-    internal SqlJoinSchema(Match statement, string[] left, string[] right, string[] shared)
+    internal SqlJoinSchema(Match statement, string[] left, string[] right, string[] shared, SqlJoinSchema? previous)
     {
+        _chained = previous is not null;
         _left = SqlProjection.Source(statement, false);
         _right = SqlProjection.Source(statement, true);
         if (_left.Equals(_right, StringComparison.OrdinalIgnoreCase))
@@ -36,50 +41,24 @@ internal sealed class SqlJoinSchema
             throw new ArgumentException("Give each join input a distinct alias.", nameof(statement));
         }
 
-        var columns = new Dictionary<string, Func<SqlJoinPair, object?>>(left.Length + right.Length, StringComparer.OrdinalIgnoreCase);
-        var names = new List<string>(left.Length + right.Length);
-        foreach (var name in left)
+        var kind = statement.Groups["kind"].Value;
+        var existence = kind.Equals("SEMI", StringComparison.OrdinalIgnoreCase) || kind.Equals("ANTI", StringComparison.OrdinalIgnoreCase);
+        var columns = BindLeft(left, previous);
+        var names = LeftNames(left, previous, existence ? [] : shared);
+        Columns = existence ? new(columns, StringComparer.OrdinalIgnoreCase) : columns;
+        Visible = existence ? [.. names] : [];
+        BindRight(left, right, shared, columns, names);
+        Scope = columns;
+        if (!existence)
         {
-            var qualified = $"{_left}.{name}";
-            Func<SqlJoinPair, object?> read = pair => pair.Left?[name];
-            columns.Add(qualified, read);
-            columns.Add(name, read);
-            names.Add(Array.Exists(shared, key => name.Equals(key, StringComparison.OrdinalIgnoreCase)) ? name : qualified);
+            Visible = [.. names];
         }
-
-        foreach (var name in right)
-        {
-            var qualified = $"{_right}.{name}";
-            Func<SqlJoinPair, object?> read = pair => pair.Right?[name];
-            columns.Add(qualified, read);
-            if (Array.Exists(shared, key => name.Equals(key, StringComparison.OrdinalIgnoreCase)))
-            {
-                continue;
-            }
-
-            if (!columns.TryAdd(name, read))
-            {
-                _ = columns.Remove(name);
-            }
-
-            names.Add(qualified);
-        }
-
-        foreach (var key in shared)
-        {
-            if (!columns.ContainsKey(key) || !columns.ContainsKey($"{_right}.{key}"))
-            {
-                throw new ArgumentException("USING requires a column present on both sides.", nameof(statement));
-            }
-
-            columns[key] = pair => (pair.Left ?? pair.Right!)[key];
-        }
-
-        Columns = columns;
-        Visible = [.. names];
     }
 
-    /// <summary>Gets the full predicate scope.</summary>
+    /// <summary>Gets all bindings available within the join condition.</summary>
+    internal Dictionary<string, Func<SqlJoinPair, object?>> Scope { get; }
+
+    /// <summary>Gets the output bindings.</summary>
     internal Dictionary<string, Func<SqlJoinPair, object?>> Columns { get; }
 
     /// <summary>Gets the wildcard projection.</summary>
@@ -118,23 +97,6 @@ internal sealed class SqlJoinSchema
         return names;
     }
 
-    /// <summary>Restricts semi and anti projections to the left input.</summary>
-    /// <param name="names">Left schema.</param>
-    /// <returns>Left-only bindings.</returns>
-    internal Dictionary<string, Func<SqlJoinPair, object?>> LeftOnly(string[] names)
-    {
-        var columns = new Dictionary<string, Func<SqlJoinPair, object?>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in names)
-        {
-            var qualified = $"{_left}.{name}";
-            var read = Columns[qualified];
-            columns[name] = read;
-            columns[qualified] = read;
-        }
-
-        return columns;
-    }
-
     /// <summary>Recognizes a direct equality between distinct sides in either operand order.</summary>
     /// <param name="condition">ON expression.</param>
     /// <returns>Column names in source order or null for a general predicate.</returns>
@@ -151,13 +113,111 @@ internal sealed class SqlJoinSchema
         var y = match.Groups["y"].Value;
         var first = Owner(match.Groups["a"].Value, x);
         var second = Owner(match.Groups["b"].Value, y);
-        if (first.Equals(_left, StringComparison.OrdinalIgnoreCase) && second.Equals(_right, StringComparison.OrdinalIgnoreCase))
+        if (IsLeft(first) && second.Equals(_right, StringComparison.OrdinalIgnoreCase))
         {
-            return (x, y, safe);
+            return (LeftKey(match.Groups["a"].Value, x), y, safe);
         }
 
-        return first.Equals(_right, StringComparison.OrdinalIgnoreCase) && second.Equals(_left, StringComparison.OrdinalIgnoreCase) ? (y, x, safe) : null;
+        return first.Equals(_right, StringComparison.OrdinalIgnoreCase) && IsLeft(second) ? (LeftKey(match.Groups["b"].Value, y), x, safe) : null;
     }
+
+    /// <summary>Adds right-hand columns and coalesces shared keys.</summary>
+    /// <param name="left">Prior labels.</param>
+    /// <param name="right">Right columns.</param>
+    /// <param name="shared">Shared keys.</param>
+    /// <param name="columns">Join condition bindings.</param>
+    /// <param name="names">Wildcard labels.</param>
+    /// <exception cref="ArgumentException">A key is missing or ambiguous.</exception>
+    private void BindRight(string[] left, string[] right, string[] shared, Dictionary<string, Func<SqlJoinPair, object?>> columns, List<string> names)
+    {
+        foreach (var name in right)
+        {
+            var qualified = $"{_right}.{name}";
+            Func<SqlJoinPair, object?> read = pair => pair.Right?[name];
+            columns.Add(qualified, read);
+            if (Array.Exists(shared, key => name.Equals(key, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (Array.Exists(left, item => name.Equals(item, StringComparison.OrdinalIgnoreCase)))
+            {
+                _ = columns.Remove(name);
+            }
+            else
+            {
+                columns.Add(name, read);
+            }
+
+            names.Add(qualified);
+        }
+
+        foreach (var key in shared)
+        {
+            if (!columns.ContainsKey(key) || !columns.ContainsKey($"{_right}.{key}"))
+            {
+                throw new ArgumentException("USING requires a column present on both sides.", nameof(shared));
+            }
+
+            columns[key] = pair => SqlJoinLink.Read(pair.Left ?? pair.Right, key);
+        }
+    }
+
+    /// <summary>Builds accessors for all previously visible sources.</summary>
+    /// <param name="left">Source names.</param>
+    /// <param name="previous">Previous stage.</param>
+    /// <returns>Left binding scope.</returns>
+    private Dictionary<string, Func<SqlJoinPair, object?>> BindLeft(string[] left, SqlJoinSchema? previous)
+    {
+        var columns = new Dictionary<string, Func<SqlJoinPair, object?>>(StringComparer.OrdinalIgnoreCase);
+        if (previous is not null)
+        {
+            foreach (var name in previous.Columns.Keys)
+            {
+                columns.Add(name, pair => SqlJoinLink.Read(pair.Left, name));
+            }
+
+            return columns;
+        }
+
+        foreach (var name in left)
+        {
+            Func<SqlJoinPair, object?> read = pair => SqlJoinLink.Read(pair.Left, name);
+            columns.Add($"{_left}.{name}", read);
+            columns.Add(name, read);
+        }
+
+        return columns;
+    }
+
+    /// <summary>Preserves existing wildcard order and coalesces shared keys.</summary>
+    /// <param name="left">Bare left labels.</param>
+    /// <param name="previous">Prior stage.</param>
+    /// <param name="shared">Coalesced keys.</param>
+    /// <returns>Left wildcard names.</returns>
+    private List<string> LeftNames(string[] left, SqlJoinSchema? previous, string[] shared)
+    {
+        var names = new List<string>(left.Length);
+        for (var index = 0; index < left.Length; index++)
+        {
+            var name = left[index];
+            var qualified = previous is null ? $"{_left}.{name}" : previous.Visible[index];
+            names.Add(Array.Exists(shared, key => name.Equals(key, StringComparison.OrdinalIgnoreCase)) ? name : qualified);
+        }
+
+        return names;
+    }
+
+    /// <summary>Checks whether a validated source belongs to the left side.</summary>
+    /// <param name="source">Qualifier or empty literal marker.</param>
+    /// <returns>Whether the key is from a prior input.</returns>
+    private bool IsLeft(string source) => source.Length != 0 && !source.Equals(_right, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Retains qualification for a linked input.</summary>
+    /// <param name="alias">Explicit qualifier.</param>
+    /// <param name="name">Bare key.</param>
+    /// <returns>Key in the left row.</returns>
+    private string LeftKey(string alias, string name) => _chained && alias.Length != 0 ? $"{alias}.{name}" : name;
 
     /// <summary>Resolves unambiguous unqualified key references after predicate validation.</summary>
     /// <param name="source">Optional qualifier.</param>
@@ -165,11 +225,11 @@ internal sealed class SqlJoinSchema
     /// <returns>Source name, or an empty string for a literal.</returns>
     private string Owner(string source, string name)
     {
-        if (source.Length != 0 || !Columns.ContainsKey(name))
+        if (source.Length != 0 || !Scope.ContainsKey(name))
         {
             return source;
         }
 
-        return Columns.ContainsKey($"{_left}.{name}") ? _left : _right;
+        return Scope.ContainsKey($"{_right}.{name}") ? _right : _left;
     }
 }

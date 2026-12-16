@@ -18,7 +18,7 @@ internal static class SqlPredicateJoin
     /// <param name="token">Query cancellation.</param>
     /// <returns>Joined pairs.</returns>
     internal static async IAsyncEnumerable<SqlJoinPair> Execute(
-        IAsyncEnumerable<Row> left,
+        IAsyncEnumerable<object> left,
         IAsyncEnumerable<Row> right,
         Func<SqlJoinPair, bool?> condition,
         string kind,
@@ -68,7 +68,7 @@ internal static class SqlPredicateJoin
     /// <param name="start">First candidate.</param>
     /// <param name="token">Cancellation.</param>
     /// <returns>Match position or input length.</returns>
-    private static int Next(Row left, Row[] rows, Func<SqlJoinPair, bool?> test, int start, CancellationToken token)
+    private static int Next(object left, Row[] rows, Func<SqlJoinPair, bool?> test, int start, CancellationToken token)
     {
         for (var index = start; index < rows.Length; index++)
         {

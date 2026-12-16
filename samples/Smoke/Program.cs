@@ -37,7 +37,7 @@ const string combined = "WITH t AS (SELECT id FROM numbers) SELECT id FROM t SEM
 
 var matchCount = await database.Current.QuerySql(combined, CancellationToken.None).CountAsync().ConfigureAwait(false);
 
-const string joinQuery = "SELECT a.id FROM numbers AS a JOIN range(2) b(id) ON b.id IS NOT DISTINCT FROM a.id WHERE a.id > 0";
+const string joinQuery = "SELECT a.id FROM numbers AS a JOIN range(2) b(id) ON b.id IS NOT DISTINCT FROM a.id JOIN numbers c ON c.id = a.id WHERE c.id > 0";
 
 var matched = await database.Current.QuerySql(joinQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
 

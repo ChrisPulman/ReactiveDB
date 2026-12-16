@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
-using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
 namespace ReactiveDB;
 
@@ -19,16 +18,16 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
     /// <param name="row">Source row.</param>
     /// <param name="column">Scalar key name.</param>
     /// <returns>Key or null for unmatchable rows.</returns>
-    internal object Read(Row row, string column)
+    internal object Read(object row, string column)
     {
         if (shared.Length <= 1)
         {
-            return row[column] ?? (nullSafe ? NullKey : null!);
+            return SqlJoinLink.Read(row, column) ?? (nullSafe ? NullKey : null!);
         }
 
         foreach (var name in shared)
         {
-            if (row[name] is null)
+            if (SqlJoinLink.Read(row, name) is null)
             {
                 return null!;
             }
@@ -45,11 +44,9 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
             return Equal(x!, y!);
         }
 
-        var left = (Row)x!;
-        var right = (Row)y!;
         foreach (var name in shared)
         {
-            if (!Equal(left[name]!, right[name]!))
+            if (!Equal(SqlJoinLink.Read(x, name)!, SqlJoinLink.Read(y, name)!))
             {
                 return false;
             }
@@ -67,10 +64,9 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
         }
 
         var hash = default(HashCode);
-        var row = (Row)obj;
         foreach (var name in shared)
         {
-            hash.Add(Hash(row[name]!));
+            hash.Add(Hash(SqlJoinLink.Read(obj, name)!));
         }
 
         return hash.ToHashCode();

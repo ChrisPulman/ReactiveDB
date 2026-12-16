@@ -99,6 +99,11 @@ internal static class SqlCompound
     /// <returns>Bound query operand.</returns>
     private static SqlResult Leaf(string sql, Func<Match, SqlResult> bind, CancellationToken cancellationToken)
     {
+        if (SqlJoinChain.Locate(sql) is { } joins)
+        {
+            return SqlJoinChain.Bind(sql, joins, bind, cancellationToken);
+        }
+
         var statement = SqlGrammar.Statement.Match(sql);
         if (!statement.Success || SqlGrammar.IsDistinctPrefix(statement.Groups["select"].ValueSpan))
         {

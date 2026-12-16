@@ -1,6 +1,6 @@
 # ReactiveDB query guide
 
-- Catalog and transaction queries resolve unquoted names from `FROM`. Use a source alias to qualify columns. Each query block supports one join. Nest a query to join its results to another input. A stream's `QuerySql` overload uses the supplied stream and dictionary of column selectors.
+- Catalog and transaction queries resolve unquoted names from `FROM`. Use a source alias to qualify columns. Chain joins from left to right using a unique alias for each source. A stream's `QuerySql` overload uses the supplied stream and dictionary of column selectors.
 - Query literal rows without creating a table. `SELECT 42 AS answer, 'it''s ready' AS message` returns a single row. `VALUES (1, 'a'), (2, NULL)` assigns names `col0` and `col1`. Rename them with `SELECT id, label FROM (VALUES (1, 'a'), (2, NULL)) AS items(id, label)`. Supported literals are signed integers, decimal fractions, strings, booleans and null. Each literal keeps its own CLR type.
 - Generate signed 64-bit integers with `range(stop)`, `range(start, stop)` or `range(start, stop, step)`. The default start is zero and the default step is one. `range` excludes the stop value. `generate_series` includes it when reached. Both accept negative steps and reject zero. For example, `SELECT i FROM generate_series(5, 1, -2) AS t(i)` returns 5, 3 and 1.
 - Global aggregates over an unfiltered integer series use the endpoints and step when the input is the series column or `COUNT(*)`. Arithmetic over completed reductions retains this optimization. Ordered `FIRST`, `LAST` and `ANY_VALUE` also use the bounds when the series column is the sole sort key. Computed arguments and order keys, `FILTER`, list, text and Boolean aggregates, grouping, `WHERE` and `HAVING` use the ordinary scan path. The count must fit in a signed 64-bit integer and sums must fit in a decimal.
@@ -168,6 +168,16 @@ This query returns `(1, 100, 10)` and `(2, 15, NULL)`. Moving the rate condition
 - Use `a.*` to expand one input or `a.id AS left_id, b.id AS right_id` to name both copies. Aliases hide original table names. Qualify ambiguous inputs. When a join wildcard includes the same label twice, the second label gets a numeric suffix such as `id_1`.
 - Direct column equality, `IS NOT DISTINCT FROM`, `NATURAL JOIN` and `USING` build a hash index on the right input. Ordinary keys containing null never match. Use `ON a.id IS NOT DISTINCT FROM b.id` to match two nulls. Numeric keys use decimal comparison across supported numeric types.
 - Other `ON` expressions buffer the right input and may compare every pair. This includes compound conditions and inequalities. Use explicit aliases when joining a source to itself.
+
+In a chain, each join uses the result of the preceding joins. Place filtering, grouping and ordering after the last join. This example finds the two IDs shared by all three inputs, 0 and 1.
+
+```sql
+SELECT id
+FROM range(4) a(id)
+JOIN range(3) b(id) USING (id)
+JOIN range(2) c(id) USING (id)
+ORDER BY id
+```
 
 ### Fluent joins and set operations
 

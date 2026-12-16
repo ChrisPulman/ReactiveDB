@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text.RegularExpressions;
 using Pair = ReactiveDB.SqlJoinPair;
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
@@ -27,47 +28,51 @@ internal static class CatalogQuery
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Joined projection.</returns>
     /// <exception cref="ArgumentException">A shared key is unavailable.</exception>
-    internal static SqlResult BindJoin(System.Text.RegularExpressions.Match statement, SqlResult left, SqlResult right, CancellationToken cancellationToken)
+    internal static SqlResult BindJoin(Match statement, SqlResult left, SqlResult right, CancellationToken cancellationToken)
     {
-        var shared = SqlJoinSchema.Shared(statement, left.Names, right.Names);
+        var (pairs, schema) = Stage(statement, left.Rows, left.Names, right, null, cancellationToken);
+        return SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible);
+    }
+
+    /// <summary>Joins an input or prior chain without applying final SELECT clauses.</summary>
+    /// <param name="statement">Current join specification.</param>
+    /// <param name="left">Left stream.</param>
+    /// <param name="labels">Left column labels.</param>
+    /// <param name="right">Right input.</param>
+    /// <param name="previous">Prior joined schema.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Pair stream and bindings.</returns>
+    internal static (IAsyncEnumerable<Pair> Rows, SqlJoinSchema Schema) Stage(
+        Match statement,
+        IAsyncEnumerable<object> left,
+        string[] labels,
+        SqlResult right,
+        SqlJoinSchema? previous,
+        CancellationToken token)
+    {
+        var shared = SqlJoinSchema.Shared(statement, labels, right.Names);
         var kind = statement.Groups["kind"].Value.ToUpperInvariant();
         var condition = statement.Groups["condition"].Value;
-        var schema = new SqlJoinSchema(statement, left.Names, right.Names, shared);
-        var existence = kind is "SEMI" or "ANTI";
+        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous);
         var test = Predicate(condition, schema);
         var keys = shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
-        IAsyncEnumerable<Pair> pairs;
-        if (keys is { } names)
+        if (keys is not { } names)
         {
-            var comparer = new SqlJoinKeys(shared, names.NullSafe);
-            object LeftKey(Row row) => comparer.Read(row, names.Left);
-            object RightKey(Row row) => comparer.Read(row, names.Right);
-            if (existence)
-            {
-                var filtered = kind == "SEMI"
-                    ? left.Rows.SemiJoin(right.Rows, LeftKey, RightKey, comparer, cancellationToken)
-                    : left.Rows.AntiJoin(right.Rows, LeftKey, RightKey, comparer, cancellationToken);
-                var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
-                foreach (var name in left.Names)
-                {
-                    columns.Add(name, row => row[name]);
-                }
-
-                return SqlExtensions.Bind(filtered, statement, columns, cancellationToken);
-            }
-
-            pairs = Join(left.Rows, right.Rows, LeftKey, RightKey, kind, comparer, cancellationToken);
-        }
-        else
-        {
-            pairs = SqlPredicateJoin.Execute(left.Rows, right.Rows, test, kind, cancellationToken);
-            if (existence)
-            {
-                return SqlExtensions.Bind(pairs, statement, schema.LeftOnly(left.Names), cancellationToken, left.Names);
-            }
+            return (SqlPredicateJoin.Execute(left, right.Rows, test, kind, token), schema);
         }
 
-        return SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible);
+        var comparer = new SqlJoinKeys(shared, names.NullSafe);
+        object LeftKey(object row) => comparer.Read(row, names.Left);
+        object RightKey(Row row) => comparer.Read(row, names.Right);
+        if (kind is "SEMI" or "ANTI")
+        {
+            var filtered = kind == "SEMI"
+                ? left.SemiJoin(right.Rows, LeftKey, RightKey, comparer, token)
+                : left.AntiJoin(right.Rows, LeftKey, RightKey, comparer, token);
+            return (filtered.Select(static row => new Pair(row, null)), schema);
+        }
+
+        return (Join(left, right.Rows, LeftKey, RightKey, kind, comparer, token), schema);
     }
 
     /// <summary>Validates every condition before enumerating either source.</summary>
@@ -75,7 +80,7 @@ internal static class CatalogQuery
     /// <param name="schema">Joined bindings.</param>
     /// <returns>Predicate or the Cartesian product condition.</returns>
     private static Func<Pair, bool?> Predicate(string condition, SqlJoinSchema schema) =>
-        condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Columns, SqlComparison.Compare).Bind();
+        condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Scope, SqlComparison.Compare).Bind();
 
     /// <summary>Binds one query operand against the captured catalog.</summary>
     /// <param name="statement">Parsed selection.</param>
@@ -83,7 +88,7 @@ internal static class CatalogQuery
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Bound selection.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
-    private static SqlResult Bind(System.Text.RegularExpressions.Match statement, Func<string, ITableState> resolve, CancellationToken cancellationToken)
+    private static SqlResult Bind(Match statement, Func<string, ITableState> resolve, CancellationToken cancellationToken)
     {
         var left = resolve(statement.Groups["table"].Value);
         if (!statement.Groups["right"].Success)
@@ -106,15 +111,15 @@ internal static class CatalogQuery
     /// <param name="cancellationToken">Cancels the join.</param>
     /// <returns>Matching and preserved pairs.</returns>
     private static IAsyncEnumerable<Pair> Join(
-        IAsyncEnumerable<Row> left,
+        IAsyncEnumerable<object> left,
         IAsyncEnumerable<Row> right,
-        Func<Row, object> leftKey,
+        Func<object, object> leftKey,
         Func<Row, object> rightKey,
         string kind,
         SqlJoinKeys comparer,
         CancellationToken cancellationToken)
     {
-        Func<Row, Pair>? leftOnly = kind is "LEFT" or "FULL" ? static row => new(row, null) : null;
+        Func<object, Pair>? leftOnly = kind is "LEFT" or "FULL" ? static row => new(row, null) : null;
         Func<Row, Pair>? rightOnly = kind is "RIGHT" or "FULL" ? static row => new(null, row) : null;
         return left.OuterHashJoin(right, leftKey, rightKey, (static (x, y) => new Pair(x, y), leftOnly, rightOnly), comparer, cancellationToken);
     }
