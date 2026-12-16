@@ -25,4 +25,11 @@ public class TextLengthBenchmarks
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Task<IReadOnlyDictionary<string, object?>[]> Bytes() =>
         new Database().Current.QuerySql("SELECT strlen('aé😀') AS value FROM range(1000)", CancellationToken.None).ToArrayAsync().AsTask();
+
+    /// <summary>Counts bits without boxing the intermediate byte count.</summary>
+    /// <returns>Query result.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task<IReadOnlyDictionary<string, object?>[]> Bits() =>
+        new Database().Current.QuerySql("SELECT bit_length('aé😀') AS value FROM range(1000)", CancellationToken.None).ToArrayAsync().AsTask();
 }

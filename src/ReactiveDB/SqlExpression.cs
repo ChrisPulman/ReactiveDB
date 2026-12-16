@@ -33,7 +33,7 @@ internal sealed class SqlExpression<T>(
         ["CHAR_LENGTH"] = static value => LengthValue(value),
         ["CHARACTER_LENGTH"] = static value => LengthValue(value),
         ["LEN"] = static value => LengthValue(value),
-        ["STRLEN"] = SqlByteLength.Text,
+        ["STRLEN"] = static value => SqlByteLength.Text(value),
         ["BIT_LENGTH"] = SqlByteLength.Bits,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 

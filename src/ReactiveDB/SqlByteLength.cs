@@ -13,7 +13,7 @@ internal static class SqlByteLength
     /// <param name="value">Text value.</param>
     /// <returns>UTF-8 byte count as a 64-bit integer.</returns>
     /// <exception cref="FormatException">The value is not text.</exception>
-    internal static object Text(object value) =>
+    internal static long Text(object value) =>
         value is string text ? (long)Encoding.UTF8.GetByteCount(text) : throw new FormatException("Expected a text value.");
 
     /// <summary>Counts the bits in UTF-8 text.</summary>
@@ -22,6 +22,6 @@ internal static class SqlByteLength
     internal static object Bits(object value)
     {
         const int bitsPerByte = 8;
-        return (long)Text(value) * bitsPerByte;
+        return Text(value) * bitsPerByte;
     }
 }
