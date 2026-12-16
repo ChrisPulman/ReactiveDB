@@ -17,9 +17,10 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
     /// <param name="function">Function identifier.</param>
     /// <param name="arguments">Argument text.</param>
     /// <param name="columns">Source accessors.</param>
+    /// <param name="outer">Enclosing lexical scope.</param>
     /// <returns>Bound projection.</returns>
     /// <exception cref="FormatException">Invalid call.</exception>
-    internal static SqlWindowCall<T> Bind(string name, string function, string arguments, Dictionary<string, Func<T, object?>> columns)
+    internal static SqlWindowCall<T> Bind(string name, string function, string arguments, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
     {
         var args = arguments.Length == 0 ? [] : SqlGrammar.Split(arguments);
         var kind = function.ToUpperInvariant();
@@ -42,7 +43,7 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
             return new(name, f => f.Tile(buckets));
         }
 
-        return BindValue(name, kind, args, columns);
+        return BindValue(name, kind, args, columns, outer);
     }
 
     /// <summary>Resolves value and offset expressions.</summary>
@@ -50,17 +51,18 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
     /// <param name="kind">Normalized identifier.</param>
     /// <param name="args">Arguments.</param>
     /// <param name="columns">Source accessors.</param>
+    /// <param name="outer">Enclosing lexical scope.</param>
     /// <returns>Bound value function.</returns>
     /// <exception cref="FormatException">Invalid value function.</exception>
-    private static SqlWindowCall<T> BindValue(string name, string kind, string[] args, Dictionary<string, Func<T, object?>> columns)
+    private static SqlWindowCall<T> BindValue(string name, string kind, string[] args, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
     {
         const int maxArguments = 3;
-        var read = new SqlExpression<T>(args[0], columns).Bind();
+        var read = new SqlExpression<T>(args[0], columns) { Outer = outer }.Bind();
         if (kind is "LAG" or "LEAD" && args.Length <= maxArguments)
         {
             var offset = args.Length == 1 ? 1 : SqlGrammar.WindowNumber(args[1], 0);
             var distance = kind == "LAG" ? -offset : offset;
-            var fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns).Bind() : null;
+            var fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns) { Outer = outer }.Bind() : null;
             return new(name, f =>
             {
                 var target = (long)f.Position + distance;

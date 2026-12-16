@@ -33,20 +33,21 @@ internal sealed class SqlWindowSkip<T>
     /// <param name="kind">Normalized function.</param>
     /// <param name="arguments">Arguments before the modifier.</param>
     /// <param name="columns">Input bindings.</param>
+    /// <param name="outer">Enclosing lexical scope.</param>
     /// <exception cref="FormatException">Wrong arity.</exception>
-    internal SqlWindowSkip(string name, string kind, string arguments, Dictionary<string, Func<T, object?>> columns)
+    internal SqlWindowSkip(string name, string kind, string arguments, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
     {
         const int ordinalArguments = 2;
         const int maxArguments = 3;
         var args = SqlGrammar.Split(arguments);
         _name = name;
         _argument = args[0];
-        _read = new SqlExpression<T>(_argument, columns).Bind();
+        _read = new SqlExpression<T>(_argument, columns) { Outer = outer }.Bind();
         if (kind is "LAG" or "LEAD" && args.Length <= maxArguments)
         {
             var offset = args.Length == 1 ? 1 : SqlGrammar.WindowNumber(args[1], 0);
             _distance = kind == "LAG" ? -offset : offset;
-            _fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns).Bind() : null;
+            _fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns) { Outer = outer }.Bind() : null;
             return;
         }
 

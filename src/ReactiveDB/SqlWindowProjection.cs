@@ -32,6 +32,7 @@ internal sealed class SqlWindowProjection<T>
     /// <exception cref="FormatException">Invalid output name or ordering.</exception>
     internal SqlWindowProjection(string[] names, Dictionary<string, Func<T, object?>> columns, string qualify, string order, Dictionary<string, string>? definitions, SqlSubqueries? queries)
     {
+        var outer = Scope(queries);
         order = SqlProjection.OutputOrder(order, names);
         _names = names;
         _readers = new Func<T, object?>?[names.Length];
@@ -50,13 +51,13 @@ internal sealed class SqlWindowProjection<T>
             var call = SqlGrammar.WindowCall.Match(input);
             if (!call.Success)
             {
-                _readers[index] = new SqlExpression<T>(input, columns).Bind();
+                _readers[index] = new SqlExpression<T>(input, columns) { Outer = outer }.Bind();
                 continue;
             }
 
             var spec = SqlWindowNames.Resolve(call, definitions);
             ref var window = ref CollectionsMarshal.GetValueRefOrAddDefault(_windows, spec, out _);
-            window ??= new(spec, columns);
+            window ??= new(spec, columns, outer);
             var predicate = call.Groups["predicate"];
             window.Bind(name, call.Groups["function"].Value, call.Groups["args"].Value.Trim(), predicate.Success ? predicate.Value : null, columns);
         }
@@ -69,7 +70,10 @@ internal sealed class SqlWindowProjection<T>
         }
 
         queries?.Map(outputs);
-        _qualify = new SqlPredicate<Dictionary<string, object?>>(qualify, outputs, SqlComparison.Values).Bind();
+        _qualify = new SqlPredicate<Dictionary<string, object?>>(
+            new SqlExpression<Dictionary<string, object?>>(qualify, outputs, true) { Outer = outer },
+            SqlComparison.Values,
+            false).Bind();
     }
 
     /// <summary>Gets final output ordering.</summary>
@@ -116,6 +120,12 @@ internal sealed class SqlWindowProjection<T>
 
         return results;
     }
+
+    /// <summary>Gets the lexical scope for the query, when available.</summary>
+    /// <param name="queries">Query bindings.</param>
+    /// <returns>Enclosing scope.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static SqlCorrelation? Scope(SqlSubqueries? queries) => queries?.Outer;
 
     /// <summary>Validates ordering against visible columns before binding hidden inputs.</summary>
     /// <param name="order">Ordering terms.</param>
