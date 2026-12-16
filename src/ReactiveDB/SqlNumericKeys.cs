@@ -1,0 +1,142 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+
+namespace ReactiveDB;
+
+/// <summary>Numeric ordering and cross-width key hashing.</summary>
+internal static class SqlNumericKeys
+{
+    /// <summary>Orders NaN above infinities and compares finite numbers.</summary>
+    /// <param name="left">First number.</param>
+    /// <param name="right">Second number.</param>
+    /// <returns>Relative order.</returns>
+    internal static int Compare(object left, object right)
+    {
+        if (left is not (float or double) && right is not (float or double))
+        {
+            return left is Int128 || right is Int128
+                ? SqlWideMath.Compare(left, right)
+                : Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+        }
+
+        return Floating(left, right);
+    }
+
+    /// <summary>Hashes numeric values through their shared equality domain.</summary>
+    /// <param name="value">Number.</param>
+    /// <returns>Hash.</returns>
+    internal static int Hash(object value)
+    {
+        if (value is Int128 wide)
+        {
+            return WideHash(wide);
+        }
+
+        return value is float or double ? FloatingHash(value) : Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode();
+    }
+
+    /// <summary>Hashes finite and nonfinite floating operands.</summary>
+    /// <param name="value">Floating value.</param>
+    /// <returns>Normalized hash.</returns>
+    private static int FloatingHash(object value)
+    {
+        var number = SqlWideMath.ToDouble(value);
+        if (OutsideDecimal(number) || double.IsNaN(number))
+        {
+            return number >= (double)Int128.MinValue && number < (double)Int128.MaxValue
+                ? WideHash((Int128)number)
+                : number.GetHashCode();
+        }
+
+        return Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode();
+    }
+
+    /// <summary>Hashes wide integers compatibly with ordinary decimal keys.</summary>
+    /// <param name="value">Integer.</param>
+    /// <returns>Hash.</returns>
+    private static int WideHash(Int128 value) =>
+        value >= (Int128)decimal.MinValue && value <= (Int128)decimal.MaxValue ? ((decimal)value).GetHashCode() : value.GetHashCode();
+
+    /// <summary>Compares operands including at least one floating value.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <returns>Relative order.</returns>
+    private static int Floating(object left, object right)
+    {
+        var a = SqlWideMath.ToDouble(left);
+        var b = SqlWideMath.ToDouble(right);
+        if (double.IsNaN(a) || double.IsNaN(b))
+        {
+            return double.IsNaN(a).CompareTo(double.IsNaN(b));
+        }
+
+        if (FloatingOutside(left, a) || FloatingOutside(right, b))
+        {
+            if (left is Int128 wide)
+            {
+                return -FloatingWide(b, wide);
+            }
+
+            return right is Int128 other ? FloatingWide(a, other) : CompareExtreme(left, right, a, b);
+        }
+
+        return left is Int128 || right is Int128
+            ? SqlWideMath.Compare(Normalize(left), Normalize(right))
+            : Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Distinguishes decimal boundary values from rounded floating endpoints.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <param name="a">First promoted value.</param>
+    /// <param name="b">Second promoted value.</param>
+    /// <returns>Relative order.</returns>
+    private static int CompareExtreme(object left, object right, double a, double b)
+    {
+        var order = a.CompareTo(b);
+        if (order != 0)
+        {
+            return order;
+        }
+
+        if (left is decimal)
+        {
+            return -Math.Sign(b);
+        }
+
+        return right is decimal ? Math.Sign(a) : 0;
+    }
+
+    /// <summary>Compares a large floating value against an exact wide integer.</summary>
+    /// <param name="number">Floating operand.</param>
+    /// <param name="integer">Wide operand.</param>
+    /// <returns>Relative order.</returns>
+    private static int FloatingWide(double number, Int128 integer)
+    {
+        if (number >= (double)Int128.MaxValue)
+        {
+            return 1;
+        }
+
+        return number < (double)Int128.MinValue ? -1 : ((Int128)number).CompareTo(integer);
+    }
+
+    /// <summary>Normalizes ordinary floating precision before wide comparison.</summary>
+    /// <param name="value">Number.</param>
+    /// <returns>Decimal or existing integer.</returns>
+    private static object Normalize(object value) => value is float or double ? Convert.ToDecimal(value, CultureInfo.InvariantCulture) : value;
+
+    /// <summary>Detects floating values requiring a wider comparison domain.</summary>
+    /// <param name="value">Original number.</param>
+    /// <param name="promoted">Promoted value.</param>
+    /// <returns>Whether floating and outside decimal range.</returns>
+    private static bool FloatingOutside(object value, double promoted) => value is float or double && OutsideDecimal(promoted);
+
+    /// <summary>Checks the range in which decimal conversion is unavailable.</summary>
+    /// <param name="value">Promoted value.</param>
+    /// <returns>Whether outside decimal bounds.</returns>
+    private static bool OutsideDecimal(double value) => value <= (double)decimal.MinValue || value >= (double)decimal.MaxValue;
+}

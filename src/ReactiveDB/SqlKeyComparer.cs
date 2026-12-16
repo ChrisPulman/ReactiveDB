@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections;
-using System.Globalization;
 
 namespace ReactiveDB;
 
@@ -87,7 +86,7 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     {
         if (value is not IList list || value is byte[])
         {
-            return value is Int128 wide ? SqlWideMath.Hash(wide) : NumericHash(value);
+            return NumericHash(value);
         }
 
         CheckDepth(depth);
@@ -104,5 +103,5 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     /// <param name="value">Scalar.</param>
     /// <returns>Hash.</returns>
     private static int NumericHash(object? value) =>
-        SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value?.GetHashCode() ?? 0;
+        SqlComparison.IsNumber(value) ? SqlNumericKeys.Hash(value!) : value?.GetHashCode() ?? 0;
 }

@@ -51,12 +51,6 @@ internal static class SqlWideMath
     internal static int Compare(object left, object right) =>
         left is Int128 wide ? CompareWide(wide, right) : -CompareWide((Int128)right, left);
 
-    /// <summary>Hashes wide numbers compatibly with decimal integral keys.</summary>
-    /// <param name="value">Number.</param>
-    /// <returns>Hash.</returns>
-    internal static int Hash(Int128 value) =>
-        value >= (Int128)decimal.MinValue && value <= (Int128)decimal.MaxValue ? ((decimal)value).GetHashCode() : value.GetHashCode();
-
     /// <summary>Reads an exact integral operand.</summary>
     /// <param name="value">Operand.</param>
     /// <returns>Signed integer.</returns>
@@ -81,11 +75,6 @@ internal static class SqlWideMath
         if (other is Int128 integer)
         {
             return wide.CompareTo(integer);
-        }
-
-        if (other is float or double)
-        {
-            return ((double)wide).CompareTo(ToDouble(other));
         }
 
         var number = Convert.ToDecimal(other, CultureInfo.InvariantCulture);
