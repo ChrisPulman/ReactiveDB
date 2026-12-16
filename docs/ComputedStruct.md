@@ -28,4 +28,4 @@ SELECT i, unnest(IF(i = 0, struct_pack(city := 'York', code := 7), NULL))
 FROM range(2) t(i);
 ```
 
-The first row contains York and 7. The second row retains its input value of 1 with nulls in both fields. In a scalar projection, sibling fields share one selected struct for that row. Use `recursive := true` or `max_depth := 2` to expand nested structs. Conditional lists retain the usual list behavior, so a null or empty list produces no rows.
+The first row contains York and 7. The second row retains its input value of 1 with nulls in both fields. Sibling fields share one selected struct per input row. If a list expands alongside it, the list's output rows reuse that selection. Use `recursive := true` or `max_depth := 2` to expand nested structs. Conditional lists retain the usual list behavior, so a null or empty list produces no rows.

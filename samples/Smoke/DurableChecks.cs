@@ -147,7 +147,10 @@ internal static class DurableChecks
         const string nested = "SELECT s.address.* EXCLUDE point FROM (SELECT struct_pack(address := location) AS s FROM places) t";
         var place = await snapshot.QuerySql("SELECT unnest(location) FROM places", CancellationToken.None).SingleAsync().ConfigureAwait(false);
         var address = await snapshot.QuerySql(nested, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-        return place["city"] is "York" && address["city"] is "York" && address.Count == 1;
+        const string conditional = "SELECT unnest(IF(location.city = 'York', location, NULL)) FROM places";
+        var selected = await snapshot.QuerySql(conditional, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        return place["city"] is "York" && address["city"] is "York" && address.Count == 1
+            && selected["city"] is "York" && selected.Count == place.Count;
     }
 
     /// <summary>Checks nested lookups and ordered joins on a reopened snapshot.</summary>
