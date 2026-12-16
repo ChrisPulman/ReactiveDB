@@ -19,7 +19,7 @@ internal static class SqlListOperations
     /// <summary>Supported SQL names.</summary>
     private static readonly string[] Names =
     [
-        "LIST_SORT", "ARRAY_SORT", "LIST_REVERSE_SORT", "ARRAY_REVERSE_SORT",
+        "LIST_GRADE_UP", "ARRAY_GRADE_UP", "GRADE_UP", "LIST_SORT", "ARRAY_SORT", "LIST_REVERSE_SORT", "ARRAY_REVERSE_SORT",
         "LIST_DISTINCT", "ARRAY_DISTINCT", "LIST_UNIQUE", "ARRAY_UNIQUE",
     ];
 
@@ -40,7 +40,8 @@ internal static class SqlListOperations
     internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
     {
         var reverse = name.EndsWith("REVERSE_SORT", StringComparison.Ordinal);
-        var sort = name.EndsWith("SORT", StringComparison.Ordinal);
+        var grade = name.EndsWith("GRADE_UP", StringComparison.Ordinal);
+        var sort = grade || name.EndsWith("SORT", StringComparison.Ordinal);
 
         if (args.Count < 1 || args.Count > Maximum(sort, reverse))
         {
@@ -49,7 +50,7 @@ internal static class SqlListOperations
 
         if (sort)
         {
-            return row => Sort(args, row, reverse);
+            return row => Sort(args, row, reverse, grade);
         }
 
         var countOnly = name.EndsWith("UNIQUE", StringComparison.Ordinal);
@@ -123,8 +124,9 @@ internal static class SqlListOperations
     /// <param name="args">List and ordering expressions.</param>
     /// <param name="row">Current input.</param>
     /// <param name="reverse">Use descending order with an optional null placement.</param>
+    /// <param name="grade">Return one-based positions.</param>
     /// <returns>Sorted list or SQL null.</returns>
-    private static ReadOnlyCollection<object?>? Sort<T>(List<Func<T, object?>> args, T row, bool reverse)
+    private static ReadOnlyCollection<object?>? Sort<T>(List<Func<T, object?>> args, T row, bool reverse, bool grade)
     {
         if (args[0](row) is not { } input)
         {
@@ -142,9 +144,44 @@ internal static class SqlListOperations
 
         var descending = reverse || Option(direction, "ASC", "DESC");
         var first = Option(nulls, "NULLS LAST", "NULLS FIRST");
+        if (grade)
+        {
+            return Grade(source, first, descending);
+        }
+
         var values = new object?[source.Count];
         source.CopyTo(values, 0);
         Array.Sort(values, (left, right) => Compare(left, right, first, descending));
+        return Array.AsReadOnly(values);
+    }
+
+    /// <summary>Sorts original positions with stable tie ordering.</summary>
+    /// <param name="source">Input list.</param>
+    /// <param name="first">Nulls first.</param>
+    /// <param name="descending">Descending values.</param>
+    /// <returns>One-based indices.</returns>
+    private static ReadOnlyCollection<object?> Grade(IList source, bool first, bool descending)
+    {
+        if (source is Array and not object?[])
+        {
+            var copy = new object?[source.Count];
+            source.CopyTo(copy, 0);
+            source = copy;
+        }
+
+        var values = new object?[source.Count];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = (long)i + 1;
+        }
+
+        Array.Sort(values, (left, right) =>
+        {
+            var a = (long)left!;
+            var b = (long)right!;
+            var order = Compare(source[(int)a - 1], source[(int)b - 1], first, descending);
+            return order == 0 ? a.CompareTo(b) : order;
+        });
         return Array.AsReadOnly(values);
     }
 
