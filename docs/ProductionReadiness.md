@@ -23,7 +23,7 @@ This file contains open work only. Each task gets its own worktree, agent and re
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R14 | Build and close the SQL conformance inventory | Inventory statements, expressions, transactions, catalog behavior, joins, aggregates, windows and recursion. Implement missing grammar, mutual recursion and multi-level correlation. Each inventory entry has executable semantic and error tests. |
+| R14 | Build and close the SQL conformance inventory | Inventory statements, expressions, transactions, catalog behavior, joins, aggregates, windows and recursion. Implement missing grammar and multi-level correlation. Check keyed cycles against the [mutual recursion limits](MutualRecursion.md). Each inventory entry has executable semantic and error tests. |
 | R15 | Complete types and scalar and aggregate functions | Inventory type conversion, precision, overflow, null semantics, collations, temporal behavior and nested types. Implement missing functions and struct expansion. Verify edge cases and persisted round trips. |
 | R16 | Implement page-based storage | Define and implement page layout, allocation, reclamation and integrity validation. Verify large data, crash recovery and compatibility with the documented file contract. |
 | R17 | Implement and validate query optimization | Add plan inspection and correctness-preserving optimization with statistics and indexes. Test equivalent results across optimized and reference execution paths and representative data distributions. |
