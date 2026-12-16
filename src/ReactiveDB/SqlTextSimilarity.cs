@@ -67,8 +67,15 @@ internal static class SqlTextSimilarity
             throw new FormatException("Jaccard requires nonempty strings.");
         }
 
-        var left = new HashSet<Rune>(Runes(a));
-        var right = new HashSet<Rune>(Runes(b));
+        if (Ascii.IsValid(a) && Ascii.IsValid(b))
+        {
+            var first = Characters(a);
+            var second = Characters(b);
+            return (double)UInt128.PopCount(first & second) / (double)UInt128.PopCount(first | second);
+        }
+
+        var left = Distinct(a);
+        var right = Distinct(b);
         var intersection = 0;
         foreach (var item in left)
         {
@@ -93,10 +100,15 @@ internal static class SqlTextSimilarity
             return 1;
         }
 
-        var left = Runes(a);
-        var right = Runes(b);
-        var lmatch = new bool[left.Length];
-        var rmatch = new bool[right.Length];
+        const int stackLimit = 256;
+        var size = checked(a.Length + b.Length);
+        Span<Rune> symbols = size <= stackLimit ? stackalloc Rune[size] : new Rune[size];
+        Span<bool> matches = size <= stackLimit ? stackalloc bool[size] : new bool[size];
+        matches.Clear();
+        var left = Runes(a, symbols[..a.Length]);
+        var right = Runes(b, symbols[a.Length..]);
+        var lmatch = matches[..a.Length];
+        var rmatch = matches[a.Length..];
         var count = Match(left, right, lmatch, rmatch);
         if (count == 0)
         {
@@ -126,8 +138,8 @@ internal static class SqlTextSimilarity
         }
 
         const double components = 3;
-        const double half = 2;
-        var score = (((double)count / left.Length) + ((double)count / right.Length) + ((count - (transposed / half)) / count)) / components;
+        const int half = 2;
+        var score = (((double)count / left.Length) + ((double)count / right.Length) + ((double)(count - (transposed / half)) / count)) / components;
         return winkler ? Prefix(left, right, score) : score;
     }
 
@@ -137,7 +149,7 @@ internal static class SqlTextSimilarity
     /// <param name="am">First marks.</param>
     /// <param name="bm">Second marks.</param>
     /// <returns>Number matched.</returns>
-    private static int Match(Rune[] a, Rune[] b, bool[] am, bool[] bm)
+    private static int Match(ReadOnlySpan<Rune> a, ReadOnlySpan<Rune> b, Span<bool> am, Span<bool> bm)
     {
         const int divisor = 2;
         var window = Math.Max(0, (Math.Max(a.Length, b.Length) / divisor) - 1);
@@ -161,18 +173,48 @@ internal static class SqlTextSimilarity
         return count;
     }
 
-    /// <summary>Materializes Unicode scalar values.</summary>
-    /// <param name="text">Text.</param>
-    /// <returns>Characters.</returns>
-    private static Rune[] Runes(string text)
+    /// <summary>Builds a bitmap for an ASCII character set.</summary>
+    /// <param name="text">ASCII text.</param>
+    /// <returns>One bit per distinct character.</returns>
+    private static UInt128 Characters(string text)
     {
-        var result = new List<Rune>(text.Length);
-        foreach (var rune in text.EnumerateRunes())
+        UInt128 bits = 0;
+        foreach (var symbol in text)
         {
-            result.Add(rune);
+            bits |= UInt128.One << symbol;
         }
 
-        return result.ToArray();
+        return bits;
+    }
+
+    /// <summary>Collects distinct Unicode scalar values.</summary>
+    /// <param name="text">Text.</param>
+    /// <returns>Unique characters.</returns>
+    private static HashSet<Rune> Distinct(string text)
+    {
+        var result = new HashSet<Rune>();
+        foreach (var rune in text.EnumerateRunes())
+        {
+            _ = result.Add(rune);
+        }
+
+        return result;
+    }
+
+    /// <summary>Decodes Unicode scalar values.</summary>
+    /// <param name="text">Text.</param>
+    /// <param name="buffer">Space for one scalar per code unit.</param>
+    /// <returns>Decoded characters.</returns>
+    private static ReadOnlySpan<Rune> Runes(string text, Span<Rune> buffer)
+    {
+        var count = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            buffer[count] = rune;
+            count++;
+        }
+
+        return buffer[..count];
     }
 
     /// <summary>Applies the Winkler prefix adjustment above its threshold.</summary>
@@ -180,7 +222,7 @@ internal static class SqlTextSimilarity
     /// <param name="b">Second text.</param>
     /// <param name="score">Jaro score.</param>
     /// <returns>Adjusted score.</returns>
-    private static double Prefix(Rune[] a, Rune[] b, double score)
+    private static double Prefix(ReadOnlySpan<Rune> a, ReadOnlySpan<Rune> b, double score)
     {
         const double threshold = 0.7;
         const double scale = 0.1;

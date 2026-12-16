@@ -15,6 +15,7 @@ public class TextSimilarityBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> Similarity() => new Database().ExecuteSqlAsync(
-        "CREATE TABLE t AS SELECT jaro_similarity('martha','marhta'), jaro_winkler_similarity('martha','marhta'), jaccard('martha','marhta') FROM range(1024) r(i)",
+        "CREATE TABLE t AS SELECT jaro_similarity('martha','marhta') AS j, jaro_winkler_similarity('martha','marhta') AS w, "
+        + "jaccard('martha','marhta') AS overlap FROM range(1024) r(i)",
         CancellationToken.None);
 }

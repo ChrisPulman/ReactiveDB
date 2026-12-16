@@ -34,6 +34,20 @@ public sealed class TextSimilarityTests
             [[two / three, bonus, 0D, 0D]]);
     }
 
+    /// <summary>Checks odd mismatch counts, mixed alphabets and long inputs.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task Alignment()
+    {
+        const int length = 256;
+        const double expected = 0.9444444444444445;
+        const double half = 0.5;
+        var text = new string('x', length);
+        await GroupingAssertions.CheckAsync(
+            $"SELECT jaro_similarity('abcdef','bcadef'), jaccard('a','a😀'), jaro_similarity('{text}','y')",
+            [[expected, half, 0D]]);
+    }
+
     /// <summary>Rejects invalid arity and empty Jaccard operands.</summary>
     /// <returns>Completion.</returns>
     [Test]
