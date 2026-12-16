@@ -89,7 +89,7 @@ internal sealed class SqlAggregate<T>
             }
 
             names[index] = name;
-            _outputs[index] = (name, Select(expression, keys, bindings, BindReduction));
+            _outputs[index] = (name, Select(expression, keys, bindings, BindReduction, _binder.Outer, columns));
         }
 
         Order = SqlOrder.Bind(order, names);
@@ -100,7 +100,7 @@ internal sealed class SqlAggregate<T>
                 bindings[output.Name] = output.Read;
             }
 
-            _having = new SqlPredicate<object?[]>(having, bindings, compare, BindReduction).Bind();
+            _having = BindHaving(having, bindings, compare, BindReduction, _binder.Outer, columns);
         }
 
         foreach (var key in Order)
@@ -289,12 +289,16 @@ internal sealed class SqlAggregate<T>
     /// <param name="keys">Grouping expressions in slot order.</param>
     /// <param name="bindings">Column references.</param>
     /// <param name="reduce">Reduction binder.</param>
+    /// <param name="outer">Enclosing lexical scope.</param>
+    /// <param name="columns">Names belonging to the local input.</param>
     /// <returns>Completed group selector.</returns>
     private static Func<object?[], object?> Select(
         string expression,
         List<string> keys,
         Dictionary<string, Func<object?[], object?>> bindings,
-        Func<string, string?, Func<object?[], object?>> reduce)
+        Func<string, string?, Func<object?[], object?>> reduce,
+        SqlCorrelation? outer,
+        Dictionary<string, Func<T, object?>> columns)
     {
         var position = keys.IndexOf(expression);
         if (position >= 0)
@@ -304,8 +308,57 @@ internal sealed class SqlAggregate<T>
 
         return expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression)
             ? reduce(expression, null)
-            : new SqlExpression<object?[]>(expression, bindings, true, reduce).Bind();
+            : new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = outer, LocalName = Local(columns) }.Bind();
     }
+
+    /// <summary>Binds a grouped filter with lexical and local-name rules.</summary>
+    /// <param name="having">Predicate text.</param>
+    /// <param name="bindings">Grouped output bindings.</param>
+    /// <param name="compare">SQL comparison.</param>
+    /// <param name="reduce">Aggregate binder.</param>
+    /// <param name="outer">Enclosing lexical scope.</param>
+    /// <param name="columns">Local input bindings.</param>
+    /// <returns>Bound predicate.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Func<object?[], bool?> BindHaving(
+        string having,
+        Dictionary<string, Func<object?[], object?>> bindings,
+        Comparison<object?> compare,
+        Func<string, string?, Func<object?[], object?>> reduce,
+        SqlCorrelation? outer,
+        Dictionary<string, Func<T, object?>> columns) =>
+        new SqlPredicate<object?[]>(new SqlExpression<object?[]>(having, bindings, true, reduce) { Outer = outer, LocalName = Local(columns) }, compare, false).Bind();
+
+    /// <summary>Recognizes names belonging to this query before searching enclosing scopes.</summary>
+    /// <param name="columns">Local input bindings.</param>
+    /// <returns>Local name predicate.</returns>
+    private static Func<string, bool> Local(Dictionary<string, Func<T, object?>> columns) => name =>
+    {
+        if (columns.ContainsKey(name))
+        {
+            return true;
+        }
+
+        var dot = name.IndexOf('.');
+        if (dot < 0)
+        {
+            return false;
+        }
+
+        if (columns.TryGetValue(name[..dot], out var owner) && owner.Target is SqlStructReader<T>)
+        {
+            return true;
+        }
+
+        var prefix = name[..(dot + 1)];
+        var found = false;
+        foreach (var column in columns.Keys)
+        {
+            found |= column.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return found;
+    };
 
     /// <summary>Resolves input keys and maps their positions in the completed group.</summary>
     /// <param name="keys">Grouping expressions.</param>

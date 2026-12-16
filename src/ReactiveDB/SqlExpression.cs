@@ -50,6 +50,9 @@ internal sealed class SqlExpression<T>(
     /// <summary>Gets the enclosing lateral scope for otherwise unresolved names.</summary>
     internal SqlCorrelation? Outer { get; init; }
 
+    /// <summary>Gets an optional check that rejects references owned by a nearer scope.</summary>
+    internal Func<string, bool>? LocalName { get; init; }
+
     /// <summary>Gets an optional hook for tracking column ownership while binding an operand.</summary>
     internal Action<string>? Reference { get; init; }
 
@@ -359,9 +362,9 @@ internal sealed class SqlExpression<T>(
         if (!SqlGrammar.ScalarLiteral.IsMatch(symbol))
         {
             var identifier = symbol.Length != 0 && (char.IsLetter(symbol[0]) || symbol[0] == '_');
-            if (Outer is not null && identifier)
+            if (CaptureScope(identifier, symbol) is { } outer)
             {
-                return Outer.Capture<T>(symbol);
+                return outer.Capture<T>(symbol);
             }
 
             if (!predicate && identifier)
@@ -375,6 +378,12 @@ internal sealed class SqlExpression<T>(
         var literal = SqlConstants.ConvertLiteral(symbol);
         return _ => literal;
     }
+
+    /// <summary>Checks whether a missing name can be captured from an enclosing scope.</summary>
+    /// <param name="identifier">Whether the token is an identifier.</param>
+    /// <param name="symbol">Identifier text.</param>
+    /// <returns>Whether capture is allowed.</returns>
+    private SqlCorrelation? CaptureScope(bool identifier, string symbol) => identifier && LocalName?.Invoke(symbol) != true ? Outer : null;
 
     /// <summary>Reads a comma-separated function call.</summary>
     /// <param name="name">Function name.</param>
@@ -491,6 +500,7 @@ internal sealed class SqlExpression<T>(
             _offset = start + header.Length,
             _remaining = _remaining,
             Outer = Outer,
+            LocalName = LocalName,
             Reference = Reference is null ? null : symbol =>
             {
                 if (!names.Contains(symbol, StringComparer.OrdinalIgnoreCase))

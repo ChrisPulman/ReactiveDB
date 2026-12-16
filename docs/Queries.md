@@ -662,7 +662,7 @@ This returns `(3, 4)` and `(4, 4)`. A scalar subquery must project one column. A
 
 ### Correlated subqueries
 
-Use a source alias to make an outer reference explicit. An [unqualified column in a nested query](OuterLevels.md) resolves to the nearest scope that defines it. The following query looks up the greatest value below each outer value.
+Use a source alias to make an outer reference explicit. An [unqualified column in a nested query](OuterLevels.md) resolves to the nearest scope that defines it. See examples for [join predicates](JoinOuter.md), [grouped projections and HAVING](GroupOuter.md), and [VALUES in set operations](SetOuter.md). The following query looks up the greatest value below each outer value.
 
 ```sql
 SELECT a.i, (SELECT MAX(b.j) FROM range(5) b(j) WHERE b.j < a.i) AS peak
