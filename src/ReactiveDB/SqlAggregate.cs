@@ -243,6 +243,7 @@ internal sealed class SqlAggregate<T>
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
         TextOperation => state.Selected!.ToString(),
         _ when state.Selected is SqlBitAggregate bits => bits.Result,
+        _ when state.Selected is SqlPreciseTotal precise => precise.Result(item.Operation, state.Count),
         _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
         "SUM" => state.Sum.Value,
         "AVG" => state.Sum.Average(state.Count),
@@ -883,7 +884,7 @@ internal sealed class SqlAggregate<T>
                 _ => operation,
             };
 
-            RequiresScan |= NeedsRows(operation);
+            RequiresScan |= SqlPreciseTotal.Supports(operation) || NeedsRows(operation);
 
             return new(operation, Argument(argument, columns), distinct, filter);
         }
@@ -1078,11 +1079,27 @@ internal sealed class SqlAggregate<T>
             }
         }
 
+        /// <summary>Accumulates numeric or order statistics.</summary>
+        /// <param name="item">Projection.</param>
+        /// <param name="value">Input.</param>
+        /// <param name="compare">Comparator.</param>
+        private void AddStatistic(in Projection item, object? value, Comparison<object?> compare)
+        {
+            if (SqlPreciseTotal.Supports(item.Operation))
+            {
+                ((SqlPreciseTotal)(Selected ??= new SqlPreciseTotal())).Add(value!, item.Operation);
+            }
+            else
+            {
+                AddOrderStatistic(item, value, compare);
+            }
+        }
+
         /// <summary>Updates order statistics or a selected endpoint.</summary>
         /// <param name="item">Bound projection.</param>
         /// <param name="value">Accepted input.</param>
         /// <param name="compare">SQL comparator.</param>
-        private void AddStatistic(in Projection item, object? value, Comparison<object?> compare)
+        private void AddOrderStatistic(in Projection item, object? value, Comparison<object?> compare)
         {
             var operation = item.Operation;
             if (item.Quantile is not null)
