@@ -4,7 +4,6 @@
 
 using System.Collections;
 using System.Collections.Frozen;
-using System.Globalization;
 
 namespace ReactiveDB;
 
@@ -174,7 +173,7 @@ internal static class SqlListAggregate
         {
             if (list[i] is { } value)
             {
-                product = (product ?? 1) * Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                product = (product ?? 1) * SqlWideMath.ToDouble(value);
             }
         }
 

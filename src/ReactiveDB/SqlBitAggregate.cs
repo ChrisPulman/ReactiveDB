@@ -41,11 +41,6 @@ internal sealed class SqlBitAggregate
     /// <returns>Whether the operation is a bit reduction.</returns>
     internal static bool Supports(string operation) => operation is "BIT_AND" or "BIT_OR" or "BIT_XOR";
 
-    /// <summary>Identifies operations that require visiting series rows.</summary>
-    /// <param name="operation">Uppercase operation.</param>
-    /// <returns>Whether a scan is needed.</returns>
-    internal static bool RequiresScan(string operation) => operation is "LIST" or "STRING_AGG" || Supports(operation);
-
     /// <summary>Adds a non-null integer to the current aggregate.</summary>
     /// <param name="value">New integer.</param>
     /// <param name="operation">Requested bit operation.</param>

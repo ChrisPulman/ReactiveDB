@@ -95,7 +95,6 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
     /// <returns>Scalar in the same representation as a streamed reduction.</returns>
     internal object? Reduce(string operation, SqlQuantile? quantile)
     {
-        const int divisor = 2;
         var width = (bound - start) * Math.Sign(step);
         var stride = Int128.Abs(step);
         var count = Int128.Max(0, (width + stride - 1) / stride);
@@ -119,23 +118,7 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             return quantile.Series(start, step, (decimal)count);
         }
 
-        // Every element has frequency one, so the first value wins ties.
-        if (operation == "MODE")
-        {
-            return start;
-        }
-
-        var last = (long)(start + ((count - 1) * step));
-        var endpoints = (Int128)start + last;
-        return operation == "MEDIAN" ? (double)endpoints / divisor : operation switch
-        {
-            "FIRST" or "ANY_VALUE" => (object)start,
-            "LAST" => (object)last,
-            "MIN" => (object)Math.Min(start, last),
-            "MAX" => (object)Math.Max(start, last),
-            "AVG" => (decimal)endpoints / divisor,
-            _ => (decimal)(endpoints * count / divisor),
-        };
+        return operation == "PRODUCT" ? SqlProduct.Series(start, step, count) : ReduceEndpoints(operation, count);
     }
 
     /// <summary>Parses signed 64-bit bounds and a nonzero step.</summary>
@@ -165,5 +148,32 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
 
         var step = count == maximum ? bounds[stepIndex] : 1;
         return step != 0 ? (bounds[0], bounds[1], step) : throw new FormatException("Series step cannot be zero.");
+    }
+
+    /// <summary>Evaluates a nonempty progression from its first and last terms.</summary>
+    /// <param name="operation">Normalized aggregate name.</param>
+    /// <param name="count">Number of terms.</param>
+    /// <returns>Aggregate result.</returns>
+    private object ReduceEndpoints(string operation, Int128 count)
+    {
+        const int divisor = 2;
+
+        // Every element has frequency one, so the first value wins ties.
+        if (operation == "MODE")
+        {
+            return start;
+        }
+
+        var last = (long)(start + ((count - 1) * step));
+        var endpoints = (Int128)start + last;
+        return operation == "MEDIAN" ? (double)endpoints / divisor : operation switch
+        {
+            "FIRST" or "ANY_VALUE" => (object)start,
+            "LAST" => (object)last,
+            "MIN" => (object)Math.Min(start, last),
+            "MAX" => (object)Math.Max(start, last),
+            "AVG" => (decimal)endpoints / divisor,
+            _ => (decimal)(endpoints * count / divisor),
+        };
     }
 }

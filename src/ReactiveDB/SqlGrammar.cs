@@ -18,7 +18,8 @@ internal static class SqlGrammar
     internal const int Multiplicative = 3;
 
     /// <summary>Supported functions shared by the projection detector and aggregate binder.</summary>
-    internal const string ReductionNames = "count|sum|avg|min|max|median|mode|first|arbitrary|last|any_value|list|array_agg|bool_and|bool_or|bit_and|bit_or|bit_xor|string_agg|group_concat|listagg";
+    internal const string ReductionNames = "count|sum|avg|product|min|max|median|mode|first|arbitrary|last|any_value|"
+        + "list|array_agg|bool_and|bool_or|bit_and|bit_or|bit_xor|string_agg|group_concat|listagg";
 
     /// <summary>All reductions, including sample and population statistics.</summary>
     internal const string AggregateNames = $"{ReductionNames}|var_pop|var_samp|variance|stddev_pop|stddev_samp|stddev|{SqlPairedStats.Names}|quantile|quantile_cont|quantile_disc";
