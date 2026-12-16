@@ -6,6 +6,8 @@ ReactiveDB is a pure C# database library for SQL and typed tables, asynchronous 
 
 ReactiveDB is under active development. Review the query boundaries and persistence limits below before choosing it for an application.
 
+Track the remaining release blockers in the [production readiness checklist](docs/ProductionReadiness.md). Tasks are removed as their acceptance evidence is verified in individual PRs.
+
 ![ReactiveDB workflow](branding/ReactiveDB-overview.svg)
 
 [Install](#installation) · [Quick start](#getting-started) · [Database files](#file-backed-databases) · [API guide](#api-guide) · [SQL examples](#more-sql-examples)
