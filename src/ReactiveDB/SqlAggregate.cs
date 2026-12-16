@@ -71,7 +71,7 @@ internal sealed class SqlAggregate<T>
         SqlSubqueries? queries)
     {
         order = InitializeBinder(order, names, queries, out _binder);
-        var keys = ResolveKeys(group, names, out _sets);
+        var keys = ResolveKeys(group, names, columns, out _sets);
         var bindings = BindKeys(keys, columns);
         queries?.Map(bindings);
         Dictionary<(string Arguments, string? Filter, bool Weighted), int>? pairs = null;
@@ -204,14 +204,22 @@ internal sealed class SqlAggregate<T>
     /// <summary>Infers grouping columns from plain projections for GROUP BY ALL.</summary>
     /// <param name="group">Grouping clause.</param>
     /// <param name="names">Projected expressions.</param>
+    /// <param name="columns">Input bindings, which take precedence over aliases.</param>
     /// <param name="sets">Expanded grouping sets, if any.</param>
     /// <returns>Ordered grouping identifiers.</returns>
-    private static List<string> ResolveKeys(string group, string[] names, out int[][]? sets)
+    private static List<string> ResolveKeys(string group, string[] names, Dictionary<string, Func<T, object?>> columns, out int[][]? sets)
     {
+        if (group.Length == 0)
+        {
+            sets = null;
+            return [];
+        }
+
+        var aliases = group.Equals("ALL", StringComparison.OrdinalIgnoreCase) ? null : new SqlGroupAlias(names, columns.ContainsKey);
         if (group.Contains('('))
         {
-            var positions = new Dictionary<string, int>(names.Length, StringComparer.OrdinalIgnoreCase);
-            var grouping = new SqlGrouping(positions);
+            var positions = new Dictionary<string, int>(names.Length, StringComparer.Ordinal);
+            var grouping = new SqlGrouping(positions, aliases!.Resolve);
             sets = grouping.Expand(group);
             return grouping.Keys;
         }
@@ -219,7 +227,13 @@ internal sealed class SqlAggregate<T>
         sets = null;
         if (!group.Equals("ALL", StringComparison.OrdinalIgnoreCase))
         {
-            return [.. group.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+            var terms = group.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (var index = 0; index < terms.Length; index++)
+            {
+                terms[index] = aliases!.Resolve(terms[index]);
+            }
+
+            return [.. terms];
         }
 
         var keys = new List<string>();
