@@ -478,7 +478,13 @@ await foreach (var item in readings.ToAsyncEnumerable().Unnest(static row => row
 }
 ```
 
-SQL queries can also [expand lists](docs/Queries.md#lists-and-unnest) with `SELECT unnest([12, 15, 18]) AS reading`.
+SQL tables can store lists, including nested lists, in a `.dbrx` file. The following statements save three measurements and then [expand the list](docs/Queries.md#lists-and-unnest) into one row per reading.
+
+```sql
+CREATE TABLE sensors (id INTEGER PRIMARY KEY, readings INTEGER[] DEFAULT []);
+INSERT INTO sensors VALUES (1, [12, 15, 18]);
+SELECT id, unnest(readings) AS reading FROM sensors;
+```
 
 ### Select columns by name
 

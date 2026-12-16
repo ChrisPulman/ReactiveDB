@@ -10,15 +10,15 @@ namespace ReactiveDB;
 /// <summary>Converts SQL column values and enforces nullability before publication.</summary>
 internal sealed class SqlColumn
 {
-    /// <summary>One identifier, a scalar type, and optional column constraints.</summary>
+    /// <summary>One identifier, a scalar or list type, and optional column constraints.</summary>
     private static readonly Regex Declaration = new(
-        @"\A(?<name>\w+)\s+(?<type>\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<rest>(?:\s+[\s\S]*)?)\z",
+        @"\A(?<name>\w+)\s+(?<type>\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Consumes a single constraint without splitting inside a quoted literal.</summary>
     private static readonly Regex Constraint = new(
-        @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|(?<unique>UNIQUE)|DEFAULT\s+(?<literal>NEXTVAL\s*\(\s*'(?<sequence>\w+)'\s*\)|'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
+        @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|(?<unique>UNIQUE)|DEFAULT\s+(?<literal>\[|NEXTVAL\s*\(\s*'(?<sequence>\w+)'\s*\)|'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -40,7 +40,7 @@ internal sealed class SqlColumn
 
         Name = match.Groups["name"].Value;
         TypeName = text[match.Groups["type"].Index..match.Groups["rest"].Index];
-        _convert = Converter(match.Groups);
+        _convert = SqlListType.Bind(Converter(match.Groups), match.Groups["lists"].Length / "[]".Length, false);
         var rest = match.Groups["rest"].Value;
         var hasDefault = false;
         while (rest.Length != 0)
@@ -51,6 +51,7 @@ internal sealed class SqlColumn
             }
 
             var part = Constraint.Match(rest);
+            var length = part.Length;
             if (First(part.Groups["key"], Primary))
             {
                 Primary = true;
@@ -65,10 +66,7 @@ internal sealed class SqlColumn
             }
             else if (First(part.Groups["literal"], hasDefault))
             {
-                DefaultLiteral = part.Groups["literal"].Value;
-                DefaultValue = part.Groups["sequence"].Success
-                    ? new SqlSequenceCall(part.Groups["sequence"].Value)
-                    : ConvertValue(SqlConstants.ConvertLiteral(DefaultLiteral));
+                (DefaultLiteral, DefaultValue) = ReadDefault(rest, part, ref length);
                 hasDefault = true;
             }
             else
@@ -76,7 +74,7 @@ internal sealed class SqlColumn
                 throw new FormatException($"Unsupported or repeated constraint on '{Name}'.");
             }
 
-            rest = rest[part.Length..];
+            rest = rest[length..];
         }
     }
 
@@ -154,5 +152,24 @@ internal sealed class SqlColumn
 
         var scale = groups["scale"];
         return SqlCast.FixedPoint(int.Parse(width.ValueSpan, CultureInfo.InvariantCulture), scale.Success ? int.Parse(scale.ValueSpan, CultureInfo.InvariantCulture) : 0);
+    }
+
+    /// <summary>Preserves the complete default expression for later schema edits.</summary>
+    /// <param name="rest">Remaining declaration.</param>
+    /// <param name="part">Matched constraint prefix.</param>
+    /// <param name="length">Consumed characters including nested list contents.</param>
+    /// <returns>Source spelling and converted default.</returns>
+    private (string Literal, object? Value) ReadDefault(string rest, Match part, ref int length)
+    {
+        var literal = part.Groups["literal"];
+        if (literal.ValueSpan[0] == '[')
+        {
+            var value = SqlConstants.ReadList(rest.AsSpan(literal.Index), out var text);
+            length = literal.Index + text.Length;
+            return (text, ConvertValue(value));
+        }
+
+        var sequence = part.Groups["sequence"];
+        return (literal.Value, sequence.Success ? new SqlSequenceCall(sequence.Value) : ConvertValue(SqlConstants.ConvertLiteral(literal.ValueSpan)));
     }
 }

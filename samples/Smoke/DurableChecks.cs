@@ -80,7 +80,7 @@ internal static class DurableChecks
         const string sql = @"SELECT MIN(COLUMNS('^v_(\w+)$')) AS 'low_\1' FROM (VALUES (1,2,3),(2,3,1)) t(id,v_a,v_b) WHERE COLUMNS(* EXCLUDE id) > 0";
         var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
         const int expected = 2;
-        const string lists = "SELECT unnest(l) AS n, generate_subscripts(l,1) AS i FROM (VALUES ([1,2])) t(l)";
+        const string lists = "SELECT unnest(l) AS n, generate_subscripts(l,1) AS i FROM (SELECT samples[1] AS l FROM readings) t";
         var last = await snapshot.QuerySql(lists, CancellationToken.None).LastAsync().ConfigureAwait(false);
         int[][] input = [[1, expected]];
         var typed = await input.ToAsyncEnumerable().Unnest(static values => values, CancellationToken.None).LastAsync().ConfigureAwait(false);

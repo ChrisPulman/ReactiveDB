@@ -414,7 +414,16 @@ internal sealed class SqlExpression<T>(
         var name = _current;
         var numeric = Is("DECIMAL") || Is("NUMERIC");
         Advance();
-        var convert = numeric ? DecimalType() : SqlCast.Resolve(name);
+        var scalar = numeric ? DecimalType() : SqlCast.Resolve(name);
+        var depth = 0;
+        while (_current == "[" && text.AsSpan(_offset).TrimStart().StartsWith(']'))
+        {
+            Advance();
+            Advance();
+            depth++;
+        }
+
+        var convert = SqlListType.Bind(scalar, depth, tolerant);
         return row =>
         {
             if (input(row) is not { } value)

@@ -15,19 +15,20 @@ internal sealed class SqlUniqueIndex
 
     /// <summary>Initializes a new instance of the <see cref="SqlUniqueIndex"/> class.</summary>
     /// <param name="names">Unique key columns.</param>
-    /// <param name="columns">Storage schema.</param>
+    /// <param name="layout">Storage schema.</param>
     /// <param name="name">Standalone index identifier, absent for constraints.</param>
     /// <exception cref="FormatException">An unknown or repeated column was declared.</exception>
-    internal SqlUniqueIndex(string[] names, OrderedDictionary<string, Func<SqlRecord, object?>> columns, string? name = null)
+    internal SqlUniqueIndex(string[] names, SqlLayout layout, string? name = null)
     {
         Name = name;
         Names = ImmutableHashSet.CreateRange(StringComparer.OrdinalIgnoreCase, names);
-        _positions = Array.ConvertAll(names, columns.IndexOf);
+        _positions = Array.ConvertAll(names, layout.Selectors.IndexOf);
         if (Names.Count != names.Length || Array.IndexOf(_positions, -1) >= 0)
         {
             throw new FormatException("A key requires distinct, existing columns.");
         }
 
+        layout.ValidateIndex(_positions);
         Entries = ImmutableDictionary<object, object>.Empty;
     }
 
@@ -60,7 +61,7 @@ internal sealed class SqlUniqueIndex
     internal SqlUniqueIndex Rebind(SqlLayout layout)
     {
         var names = Array.ConvertAll(_positions, position => layout.Columns[position].Name);
-        return new(new(names, layout.Selectors, Name), Entries);
+        return new(new(names, layout, Name), Entries);
     }
 
     /// <summary>Checks a conflict target regardless of declaration order.</summary>

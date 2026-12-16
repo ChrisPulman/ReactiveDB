@@ -20,8 +20,8 @@ internal sealed class SqlAlter
 
     /// <summary>Supported changes to the attributes of an existing column.</summary>
     private const string Attribute =
-        @"ALTER\s+(?:COLUMN\s+)?(?<column>\w+)\s+(?:(?:SET\s+(?:DATA\s+)?)?TYPE\s+(?<type>\w+(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?)(?:\s+USING\s+(?<using>[\s\S]+))?"
-        + @"|SET\s+DEFAULT\s+(?<literal>NEXTVAL\s*\(\s*'\w+'\s*\)|'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE)|(?<clear>DROP\s+DEFAULT)|(?<required>SET|DROP)\s+NOT\s+NULL)";
+        @"ALTER\s+(?:COLUMN\s+)?(?<column>\w+)\s+(?:(?:SET\s+(?:DATA\s+)?)?TYPE\s+(?<type>\w+(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?(?:\[\])*)(?:\s+USING\s+(?<using>[\s\S]+))?"
+        + @"|SET\s+DEFAULT\s+(?<literal>\[[\s\S]*\]|NEXTVAL\s*\(\s*'\w+'\s*\)|'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE)|(?<clear>DROP\s+DEFAULT)|(?<required>SET|DROP)\s+NOT\s+NULL)";
 
     /// <summary>Column, key and table operations.</summary>
     private static readonly Regex Action = new(

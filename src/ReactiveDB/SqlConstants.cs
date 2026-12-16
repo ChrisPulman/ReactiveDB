@@ -154,6 +154,18 @@ internal ref struct SqlConstants
         return parser._rest.IsEmpty ? new(labels, new[] { new SqlOutputRow(positions, values) }.ToAsyncEnumerable()) : null;
     }
 
+    /// <summary>Reads a list default and leaves any trailing constraints for the column parser.</summary>
+    /// <param name="source">Declaration starting at an opening bracket.</param>
+    /// <param name="literal">List spelling including brackets.</param>
+    /// <returns>Parsed list.</returns>
+    internal static object? ReadList(ReadOnlySpan<char> source, out string literal)
+    {
+        var parser = new SqlConstants { _rest = source };
+        var value = parser.ReadValue(0);
+        literal = source[..(source.Length - parser._rest.Length)].TrimEnd().ToString();
+        return value;
+    }
+
     /// <summary>Converts a recognized literal using invariant SQL syntax.</summary>
     /// <param name="token">Literal spelling.</param>
     /// <returns>Typed scalar value.</returns>

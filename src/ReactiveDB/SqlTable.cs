@@ -104,7 +104,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     /// <param name="token">Build cancellation.</param>
     internal void AddIndex(string name, string[] columns, bool unique, CancellationToken token)
     {
-        var projection = new SqlUniqueIndex(columns, Layout.Selectors, name);
+        var projection = new SqlUniqueIndex(columns, Layout, name);
         var rows = Data.Current.Rows;
         var keys = ((IDictionary<object, SqlRecord>)rows).Keys;
         if (unique)

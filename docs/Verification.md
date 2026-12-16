@@ -344,3 +344,15 @@ Run `--filter "*.ColumnSelectionBenchmarks.*" --job short --inProcess` to compar
 | `COLUMNS('^metric_')` | 10.18 µs | 5.83 KiB | 295.97 µs | 613.68 KiB |
 
 On Windows x64 with .NET 10.0.14, direct prefix comparison reduced one-row allocations from 20.87 KiB to 5.83 KiB compared with evaluating the same selector through the general pattern matcher. The three measured iterations per case were insufficient to rank the 4,096-row timings reliably.
+
+## List storage
+
+Run `--filter "*.ListStorageBenchmarks.*" --job short --inProcess` to compare storing four repeated numbers per row in 1,024 rows. Each operation creates a fresh in-memory database and table. The declared case includes the extra statement to create the table before inserting.
+
+| Layout | Mean | Allocated per operation |
+| --- | ---: | ---: |
+| Four scalar columns | 219.9 µs | 411.15 KiB |
+| Inferred list column | 255.0 µs | 515.06 KiB |
+| Declared list column | 221.4 µs | 514.59 KiB |
+
+These are three-iteration samples on Windows x64 with .NET 10. The list cases allocated about 104 KiB more per operation. The timing intervals overlap, so these measurements do not establish a speed advantage. File I/O is outside this benchmark.

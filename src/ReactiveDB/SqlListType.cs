@@ -1,0 +1,67 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections;
+
+namespace ReactiveDB;
+
+/// <summary>Converts nested list elements to their declared leaf type before storage.</summary>
+internal static class SqlListType
+{
+    /// <summary>Bounds nesting below the JSON reader limit, including journal envelopes.</summary>
+    internal const int MaximumDepth = 32;
+
+    /// <summary>Creates a converter for a scalar or list declaration.</summary>
+    /// <param name="scalar">Conversion for non-null leaf values.</param>
+    /// <param name="depth">Number of list dimensions.</param>
+    /// <param name="tolerant">Whether failed conversions produce null elements.</param>
+    /// <returns>Converter that owns a read-only copy of each list level.</returns>
+    /// <exception cref="FormatException">Too many nested lists.</exception>
+    internal static Func<object, object?> Bind(Func<object, object?> scalar, int depth, bool tolerant)
+    {
+        if (depth > MaximumDepth)
+        {
+            throw new FormatException("List type exceeds the supported nesting depth.");
+        }
+
+        return depth == 0 ? scalar : value => ConvertList(value, scalar, depth, tolerant);
+    }
+
+    /// <summary>Copies elements in order without retaining caller-owned buffers.</summary>
+    /// <param name="value">Input at this depth.</param>
+    /// <param name="scalar">Bound leaf conversion.</param>
+    /// <param name="depth">Remaining list levels.</param>
+    /// <param name="tolerant">Whether individual conversions may fail.</param>
+    /// <returns>A list, or null if strict conversion fails.</returns>
+    private static System.Collections.ObjectModel.ReadOnlyCollection<object?>? ConvertList(object value, Func<object, object?> scalar, int depth, bool tolerant)
+    {
+        if (value is not IList list || value is byte[])
+        {
+            return null;
+        }
+
+        var result = new object?[list.Count];
+        for (var i = 0; i < result.Length; i++)
+        {
+            if (list[i] is not { } item)
+            {
+                continue;
+            }
+
+            result[i] = depth == 1 ? ConvertLeaf(item, scalar) : ConvertList(item, scalar, depth - 1, tolerant);
+            if (result[i] is null && !tolerant)
+            {
+                return null;
+            }
+        }
+
+        return Array.AsReadOnly(result);
+    }
+
+    /// <summary>Rejects a nested collection where a scalar was declared.</summary>
+    /// <param name="item">Source element.</param>
+    /// <param name="scalar">Leaf converter.</param>
+    /// <returns>Converted element or null on failure.</returns>
+    private static object? ConvertLeaf(object item, Func<object, object?> scalar) => item is IList ? null : scalar(item);
+}

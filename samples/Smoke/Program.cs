@@ -151,6 +151,8 @@ try
             async (transaction, token) =>
             {
                 _ = await transaction.Create(numbers).InsertFromAsync(current, token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("CREATE TABLE readings (samples INTEGER[][])", token).ConfigureAwait(false);
+                _ = await transaction.ExecuteSqlAsync("INSERT INTO readings VALUES ([[1,2],[]])", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE TABLE copied AS SELECT id FROM numbers", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE SEQUENCE ids", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("CREATE TABLE events (id BIGINT PRIMARY KEY DEFAULT nextval('ids'))", token).ConfigureAwait(false);
