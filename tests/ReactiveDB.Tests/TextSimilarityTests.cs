@@ -21,6 +21,7 @@ public sealed class TextSimilarityTests
             + "jaccard('ab','bc'), jaccard('😀a','😀b'), jaro_similarity('😀','😃')",
             [[1D, 1D, 0D, 0D, null, null, null, 1D / three, 1D / three, 0D]]);
         await GroupingAssertions.CheckAsync("SELECT jaro_similarity('xabc','abc')", [[((three / (two + two)) + 1 + 1) / three]]);
+        await GroupingAssertions.CheckAsync("SELECT jaro_similarity('abc','xabc')", [[((three / (two + two)) + 1 + 1) / three]]);
         foreach (var name in new[] { "jaro_similarity", "jaro_winkler_similarity" })
         {
             var row = await new Database().Current.QuerySql($"SELECT {name}('MARTHA','MARHTA') AS v", CancellationToken.None).SingleAsync();
