@@ -16,9 +16,21 @@ internal static class SqlNesting
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Identifies the recursive modifier after WITH.</summary>
+    internal static readonly Regex Recursive = new(
+        @"\A\s*RECURSIVE\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>CTE name, optional column names, materialization mode and opening parenthesis.</summary>
     internal static readonly Regex Header = new(
         @"\A\s*(?<name>\w+)(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\))?\s+AS\s*(?:(?<mode>(?:NOT\s+)?MATERIALIZED)\s*)?\(",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Finds relation references outside string literals.</summary>
+    private static readonly Regex References = new(
+        @"'(?:[^']|'')*'|\b(?:FROM|JOIN)\s+(?<source>\w+)",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -46,6 +58,24 @@ internal static class SqlNesting
         @"\A\s+(?:(?<explicit>AS)\s+)?(?<name>\w+)(?:\s*\((?<aliases>\s*\w+(?:\s*,\s*\w+)*\s*)\))?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Checks whether a definition reads from its own name.</summary>
+    /// <param name="text">Definition body.</param>
+    /// <param name="name">Local name.</param>
+    /// <returns>Whether the definition has a recursive input.</returns>
+    internal static bool Reads(string text, string name)
+    {
+        var matches = References.Matches(text);
+        for (var index = 0; index < matches.Count; index++)
+        {
+            if (matches[index].Groups["source"].ValueSpan.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Rejects incomplete clauses parsed as correlation names.</summary>
     /// <param name="statement">Parsed statement.</param>

@@ -39,6 +39,49 @@ internal static class SqlCompound
         return Parse(text.EndsWith(';') ? text[..^1].TrimEnd() : text, bind, 0, cancellationToken);
     }
 
+    /// <summary>Finds the expression root and first outer modifier.</summary>
+    /// <param name="text">SQL expression.</param>
+    /// <returns>Operator position, width and start of modifiers.</returns>
+    /// <exception cref="FormatException">Invalid modifier order or unmatched parentheses.</exception>
+    internal static (int Start, int Length, int Tail) Locate(string text)
+    {
+        var depth = 0;
+        var start = -1;
+        var length = 0;
+        var tail = text.Length;
+        var intersection = true;
+        foreach (var match in Tokens.EnumerateMatches(text))
+        {
+            var initial = char.ToUpperInvariant(text[match.Index]);
+            if (Skip(initial, ref depth))
+            {
+                continue;
+            }
+
+            if (initial is 'O' or 'L')
+            {
+                tail = Math.Min(tail, match.Index);
+                continue;
+            }
+
+            if (tail != text.Length)
+            {
+                throw new FormatException("Parenthesize ordered or paged set operands.");
+            }
+
+            if (initial == 'I' && !intersection)
+            {
+                continue;
+            }
+
+            start = match.Index;
+            length = match.Length;
+            intersection = initial == 'I';
+        }
+
+        return depth == 0 ? (start, length, tail) : throw new FormatException("Unclosed parenthesis.");
+    }
+
     /// <summary>Binds the rightmost operator of lowest precedence, then applies outer modifiers.</summary>
     /// <param name="text">Trimmed expression.</param>
     /// <param name="bind">Leaf binder.</param>
@@ -127,49 +170,6 @@ internal static class SqlCompound
         var first = left ? SqlSeries.Bind(statement, false, all, cancellationToken) : bind(SqlGrammar.Parse($"SELECT * FROM {statement.Groups["table"].Value}"));
         var second = rightGenerated ? SqlSeries.Bind(statement, true, all, cancellationToken) : bind(SqlGrammar.Parse($"SELECT * FROM {statement.Groups["right"].Value}"));
         return CatalogQuery.BindJoin(statement, first, second, cancellationToken);
-    }
-
-    /// <summary>Finds the expression root and first outer modifier.</summary>
-    /// <param name="text">SQL expression.</param>
-    /// <returns>Operator position, width and start of modifiers.</returns>
-    /// <exception cref="FormatException">Invalid modifier order or unmatched parentheses.</exception>
-    private static (int Start, int Length, int Tail) Locate(string text)
-    {
-        var depth = 0;
-        var start = -1;
-        var length = 0;
-        var tail = text.Length;
-        var intersection = true;
-        foreach (var match in Tokens.EnumerateMatches(text))
-        {
-            var initial = char.ToUpperInvariant(text[match.Index]);
-            if (Skip(initial, ref depth))
-            {
-                continue;
-            }
-
-            if (initial is 'O' or 'L')
-            {
-                tail = Math.Min(tail, match.Index);
-                continue;
-            }
-
-            if (tail != text.Length)
-            {
-                throw new FormatException("Parenthesize ordered or paged set operands.");
-            }
-
-            if (initial == 'I' && !intersection)
-            {
-                continue;
-            }
-
-            start = match.Index;
-            length = match.Length;
-            intersection = initial == 'I';
-        }
-
-        return depth == 0 ? (start, length, tail) : throw new FormatException("Unclosed parenthesis.");
     }
 
     /// <summary>Skips literals and nested tokens while checking the nesting level.</summary>

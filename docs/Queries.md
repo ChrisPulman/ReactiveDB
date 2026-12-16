@@ -184,11 +184,33 @@ ORDER BY id
 - Fluent `InnerHashJoin` and `OuterHashJoin` buffer right rows. The outer projection tuple specifies the matched projection and optional left-only and right-only projections. Supply both for full outer joins. `SemiJoin` and `AntiJoin` index right keys and preserve left multiplicity. Null keys never match.
 - `IntersectAll` and `ExceptAll` preserve multiplicities using row equality. Supply a structural comparer for reference types without value equality.
 - Use a nonrecursive `WITH` clause to define local tables in dependency order. For example, `WITH totals(region, revenue) AS (SELECT region, SUM(amount) FROM sales GROUP BY region) SELECT region FROM totals WHERE revenue > 100`. The optional column list must name every output. Names are case-insensitive and local names take precedence over catalog entries.
-- By default, each common table expression buffers its rows on first use within an enumeration. `AS MATERIALIZED` makes that behavior explicit. `AS NOT MATERIALIZED` streams the definition for each reference. Repeated references to a streamed definition need a reusable input. Concurrent enumerations have separate caches and share the captured catalog view.
+- By default, each nonrecursive common table expression buffers its rows on first use within an enumeration. `AS MATERIALIZED` makes that behavior explicit. `AS NOT MATERIALIZED` streams the definition for each reference. Repeated references to a streamed definition need a reusable input. Concurrent enumerations have separate caches and share the captured catalog view.
 - A parenthesized query can supply either side of a `JOIN` or the source of a `SELECT`. For example, `SELECT recent.id FROM (SELECT id FROM sales ORDER BY id DESC LIMIT 10) AS recent ORDER BY recent.id` returns the ten highest identifiers in ascending order. Source nesting is limited to 64 scopes.
 - Compound queries support `UNION`, `INTERSECT` and `EXCEPT`, each with optional `ALL`. Without `ALL`, duplicates are removed and nulls compare equal. Ordinary set operators align columns by position using the first projection’s names. Wildcards on catalog tables follow `WithColumn` declaration order. Use `AS` to rename a column. `UNION [ALL] BY NAME` matches names case-insensitively, appends new columns in encounter order and fills absent fields with nulls.
 - `INTERSECT` binds more tightly than `UNION` and `EXCEPT`. Parenthesize an operand to give it its own ordering or page. A trailing `ORDER BY`, `LIMIT` or `OFFSET` applies to the combined result. For example, `SELECT id, amount AS total FROM sales UNION ALL BY NAME SELECT id FROM pending ORDER BY id LIMIT 20` gives pending rows a null total.
 - Set comparisons use CLR value equality. Supply matching types because automatic SQL type coercion is still missing. A mapped stream is enumerated separately for each operand and must be reusable. Catalog queries bind all operands against one captured view. Set-expression nesting is limited to 128 levels.
+
+## Recursive queries
+
+Use `WITH RECURSIVE` to traverse a hierarchy or graph. The seed produces the first generation. Each evaluation of the step reads only the preceding generation. Execution stops when a generation contributes no rows.
+
+```sql
+WITH RECURSIVE reachable(n) AS (
+    SELECT 1
+    UNION
+    SELECT e.destination
+    FROM reachable r
+    JOIN (VALUES (1, 2), (2, 3), (3, 1), (2, 4)) e(source, destination)
+        ON r.n = e.source
+)
+SELECT n FROM reachable ORDER BY n
+```
+
+The result is 1, 2, 3 and 4. The edge from 3 back to 1 cannot restart the cycle because `UNION` remembers every distinct output row. Adding a changing depth column makes revisits distinct. Use a depth bound in that case.
+
+`UNION ALL` preserves duplicates and skips the visited set. Include a stopping condition or use a streaming outer `LIMIT`. Sorting and aggregation can require all rows before the limit takes effect. Recursive definitions stream by default. Use `AS MATERIALIZED` to buffer a finite result for reuse.
+
+The two operands must have the same width. Columns match by position. Put the self-reference in the final operand and place ordering and paging in the outer query. Mutual recursion and keyed recursion are unsupported.
 
 ## Ordering and filtering
 

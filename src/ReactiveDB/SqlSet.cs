@@ -88,12 +88,12 @@ internal static class SqlSet
     /// <param name="byName">Fill missing fields with null.</param>
     /// <param name="cancellationToken">Scan cancellation.</param>
     /// <returns>Aligned rows.</returns>
-    private static IAsyncEnumerable<Row> Align(SqlResult source, string[] names, bool byName, CancellationToken cancellationToken) =>
+    internal static IAsyncEnumerable<Row> Align(SqlResult source, string[] names, bool byName, CancellationToken cancellationToken) =>
         source.Names.AsSpan().SequenceEqual(names) ? source.Rows : Remap(source.Rows, names, byName ? names : source.Names, cancellationToken);
 
     /// <summary>Compares projected values, treating two nulls as equal for set operations.</summary>
     /// <param name="names">Shared row layout.</param>
-    private sealed class RowComparer(string[] names) : IEqualityComparer<Row>
+    internal sealed class RowComparer(string[] names) : IEqualityComparer<Row>
     {
         /// <inheritdoc/>
         public bool Equals(Row? x, Row? y)

@@ -120,6 +120,8 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
     /// <exception cref="FormatException">Malformed or duplicate definition.</exception>
     private string Definitions(string text, Dictionary<string, SqlResult> tables, int depth)
     {
+        var modifier = SqlNesting.Recursive.Match(text);
+        text = text[modifier.Length..];
         var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         while (true)
         {
@@ -131,9 +133,15 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
             }
 
             var close = SqlNesting.Close(text, header.Length);
-            var inner = Build(text[header.Length..close], new(tables, StringComparer.OrdinalIgnoreCase), depth + 1);
-            var input = Rename(inner, header.Groups["names"].Value);
-            tables[name] = header.Groups["mode"].Value.StartsWith("NOT", StringComparison.OrdinalIgnoreCase) ? input : Materialize(input);
+            var definition = text[header.Length..close];
+            var columns = header.Groups["names"].Value;
+            var recursive = modifier.Success && SqlNesting.Reads(definition, name);
+            var inherited = new Dictionary<string, SqlResult>(tables, StringComparer.OrdinalIgnoreCase);
+            var input = recursive ? Recursive(definition, name, columns, inherited, depth + 1) : Rename(Build(definition, inherited, depth + 1), columns);
+            var mode = header.Groups["mode"];
+            var stream = mode.Success ? mode.ValueSpan.StartsWith("NOT", StringComparison.OrdinalIgnoreCase) : recursive;
+            tables[name] = stream ? input : Materialize(input);
+
             text = text[(close + 1)..].TrimStart();
             if (!text.StartsWith(','))
             {
@@ -141,6 +149,39 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
             }
 
             text = text[1..];
+        }
+    }
+
+    /// <summary>Binds the seed outside the recursive scope and the step against each working table.</summary>
+    /// <param name="text">Definition body.</param>
+    /// <param name="name">Recursive relation.</param>
+    /// <param name="columns">Optional output names.</param>
+    /// <param name="tables">Enclosing relations.</param>
+    /// <param name="depth">Scope depth.</param>
+    /// <returns>Rows in generation order.</returns>
+    /// <exception cref="FormatException">Invalid recursive operator or modifiers.</exception>
+    private SqlResult Recursive(string text, string name, string columns, Dictionary<string, SqlResult> tables, int depth)
+    {
+        var (start, length, tail) = SqlCompound.Locate(text);
+        if (start < 0 || tail != text.Length || !text.AsSpan(start, length).StartsWith("UNION", StringComparison.OrdinalIgnoreCase)
+            || text.AsSpan(start, length).EndsWith("NAME", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new FormatException("A recursive definition requires a seed and a step separated by UNION or UNION ALL.");
+        }
+
+        var step = text[(start + length)..];
+        if (!SqlNesting.Reads(step, name))
+        {
+            throw new FormatException("The final UNION operand must reference the recursive table.");
+        }
+
+        var seed = Rename(Build(text[..start], new(tables, StringComparer.OrdinalIgnoreCase), depth), columns);
+        return SqlRecursion.Bind(seed, length > "UNION".Length, BindStep, cancellationToken);
+
+        SqlResult BindStep(SqlResult working)
+        {
+            var scope = new Dictionary<string, SqlResult>(tables, StringComparer.OrdinalIgnoreCase) { [name] = working };
+            return Build(step, scope, depth);
         }
     }
 

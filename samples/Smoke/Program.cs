@@ -37,6 +37,17 @@ const string combined = "WITH t AS (SELECT id FROM numbers) SELECT id FROM t SEM
 
 var matchCount = await database.Current.QuerySql(combined, CancellationToken.None).CountAsync().ConfigureAwait(false);
 
+const string recursion = "WITH RECURSIVE t(n) AS (SELECT 1 UNION SELECT n + 1 FROM t WHERE n < 5) SELECT MAX(n) AS peak FROM t";
+
+var last = await database.Current.QuerySql(recursion, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+const int expectedPeak = 5;
+
+if (last["peak"] is not expectedPeak)
+{
+    return 1;
+}
+
 const string joinQuery = "SELECT a.id FROM numbers AS a JOIN range(2) b(id) ON b.id IS NOT DISTINCT FROM a.id JOIN numbers c ON c.id = a.id WHERE c.id > 0";
 
 var matched = await database.Current.QuerySql(joinQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);

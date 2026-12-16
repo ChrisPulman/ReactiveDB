@@ -146,7 +146,7 @@ The parser streams records, but `InsertFromAsync` buffers the batch until parsin
 
 `TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history.
 
-Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, recursive CTEs, correlated and scalar subqueries, full type and function libraries, Parquet and extensions.
+Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, mutually recursive CTEs, correlated and scalar subqueries, full type and function libraries, Parquet and extensions.
 
 ## API guide
 
@@ -180,6 +180,17 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 Table and database write methods return the committed version. Pass cancellation tokens through queries, watchers and file operations. Use `await using` for an open `DatabaseFile`.
 
 ## More SQL examples
+
+Generate a sequence with a recursive common table expression. This query returns 1 through 5. See the [query guide](docs/Queries.md#recursive-queries) for cycle handling and materialization.
+
+```sql
+WITH RECURSIVE t(n) AS (
+    SELECT 1
+    UNION ALL
+    SELECT n + 1 FROM t WHERE n < 5
+)
+SELECT n FROM t ORDER BY n
+```
 
 Pass these query strings to `db.Current.QuerySql(sql, CancellationToken.None)`. The first example uses the sales catalog defined above.
 
