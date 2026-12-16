@@ -61,9 +61,10 @@ internal static class DurableChecks
     /// <returns>Whether all list operations produced the expected values.</returns>
     private static async Task<bool> CheckListsAsync(DatabaseSnapshot snapshot)
     {
-        const string sql = "SELECT list_sort([3,1,NULL])[1] AS low, list_unique([1,1,NULL]) AS n, list_distinct([1,1])[1] AS v";
+        const string sql = "SELECT list_sort([3,1,NULL])[1] AS low, list_unique([1,1,NULL]) AS n, list_distinct([1,1])[1] AS v, "
+            + "list_reduce(list_filter(list_transform([0,1], lambda x: x + 1), lambda x: x > 1), lambda a, x: a - x, 3) AS folded";
         var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-        return row["low"] is 1 && row["n"] is 1 && row["v"] is 1;
+        return row["low"] is 1 && row["n"] is 1 && row["v"] is 1 && row["folded"] is 1;
     }
 
     /// <summary>Exercises grouping sets on SQL and typed inputs.</summary>
