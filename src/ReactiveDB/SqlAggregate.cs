@@ -239,6 +239,7 @@ internal sealed class SqlAggregate<T>
         _ when item.Quantile is { } quantile => quantile.Result((SqlQuantile.Sample)state.Selected!),
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
         TextOperation => state.Selected!.ToString(),
+        _ when state.Selected is SqlBitAggregate bits => bits.Result,
         _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
         "SUM" => state.Sum,
         "AVG" => state.Sum / state.Count,
@@ -874,7 +875,7 @@ internal sealed class SqlAggregate<T>
                 _ => operation,
             };
 
-            RequiresScan |= operation is ListOperation or TextOperation;
+            RequiresScan |= SqlBitAggregate.RequiresScan(operation);
 
             return new(operation, Argument(argument, columns), distinct, filter);
         }
@@ -1048,6 +1049,17 @@ internal sealed class SqlAggregate<T>
             else if (operation == ListOperation)
             {
                 ((List<object?>)(Selected ??= new List<object?>())).Add(value);
+            }
+            else if (SqlBitAggregate.Supports(operation))
+            {
+                if (Selected is SqlBitAggregate bits)
+                {
+                    bits.Add(value!, operation);
+                }
+                else
+                {
+                    Selected = new SqlBitAggregate(value!);
+                }
             }
             else
             {
