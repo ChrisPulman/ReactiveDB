@@ -29,7 +29,12 @@ internal sealed class SqlExpression<T>(
         ["UPPER"] = static value => SqlMath.Text(value)!.ToUpperInvariant(),
         ["LOWER"] = static value => SqlMath.Text(value)!.ToLowerInvariant(),
         ["TRIM"] = static value => SqlMath.Text(value)!.Trim(),
-        ["LENGTH"] = static value => value is System.Collections.IList list and not byte[] ? (long)list.Count : Length(SqlMath.Text(value)!),
+        ["LENGTH"] = static value => LengthValue(value),
+        ["CHAR_LENGTH"] = static value => LengthValue(value),
+        ["CHARACTER_LENGTH"] = static value => LengthValue(value),
+        ["LEN"] = static value => LengthValue(value),
+        ["STRLEN"] = SqlByteLength.Text,
+        ["BIT_LENGTH"] = SqlByteLength.Bits,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Current lexical element.</summary>
@@ -110,6 +115,17 @@ internal sealed class SqlExpression<T>(
         long number => Math.Abs(number),
         decimal number => Math.Abs(number),
         _ => Math.Abs(Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture)),
+    };
+
+    /// <summary>Counts elements or Unicode scalar values.</summary>
+    /// <param name="value">List or text value.</param>
+    /// <returns>Length as a 64-bit integer.</returns>
+    /// <exception cref="FormatException">Binary values have no character length.</exception>
+    private static long LengthValue(object value) => value switch
+    {
+        byte[] or Blob => throw new FormatException("Expected text or a list."),
+        System.Collections.IList list => (long)list.Count,
+        _ => Length(SqlMath.Text(value)!),
     };
 
     /// <summary>Counts Unicode scalar values, including supplementary characters.</summary>
