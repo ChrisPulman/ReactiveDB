@@ -24,7 +24,7 @@ internal static class SqlText
         };
         if (operation is null)
         {
-            return SqlTextSlice.Bind(name, args);
+            return SqlTextSplit.Bind(name, args) ?? SqlTextSlice.Bind(name, args);
         }
 
         if (args.Count != 2)
