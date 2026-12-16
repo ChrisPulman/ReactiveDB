@@ -10,6 +10,21 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks positional and Boolean list selection.</summary>
 public sealed class ListPickTests
 {
+    /// <summary>Checks a mapped Boolean array and an extra true position.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task TypedMask()
+    {
+        var columns = new Dictionary<string, Func<int, object?>> { ["mask"] = static _ => new[] { false, true, true } };
+        var row = await Enumerable.Range(0, 1).ToAsyncEnumerable().QuerySql(
+            "SELECT list_where(['a','b'],mask) AS picked FROM data",
+            columns,
+            CancellationToken.None).SingleAsync();
+        var actual = (IList)row["picked"]!;
+        await Assert.That(actual[0]).IsEqualTo("b");
+        await Assert.That(actual[1]).IsNull();
+    }
+
     /// <summary>Checks order, duplicates, missing values and mask lengths.</summary>
     /// <param name="expression">SQL expression.</param>
     /// <param name="expected">Comma separated expected values.</param>

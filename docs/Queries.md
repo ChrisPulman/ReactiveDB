@@ -858,9 +858,9 @@ Use `CAST(['1', '2'] AS INTEGER[])` or `['1', '2']::INTEGER[]` to convert each e
 | Search | `list_contains`, `array_contains`, `list_position` |
 | Build a new list | `list_append`, `list_prepend`, `list_concat`, `list_reverse` |
 
-`list_select(values, indices)` returns elements in index order, preserving repeated indices. Indices are one-based; zero, negative and out-of-range indices produce null elements. Null elements in the index list are rejected.
+`list_select(values, indices)` returns elements in index order, preserving repeated indices. Indices are one-based. Zero, negative and out-of-range indices produce null elements. Null elements in the index list are rejected.
 
-`list_where(values, mask)` copies positions whose Boolean mask is true. A shorter mask omits remaining values; true positions beyond the values list produce null elements. Null or non-Boolean mask elements are rejected, including positions beyond the values list. Either function returns null for a null list operand and otherwise returns a read-only list. `array_select` and `array_where` are aliases.
+`list_where(values, mask)` copies positions whose Boolean mask is true. A shorter mask omits remaining values. True positions beyond the values list produce null elements. Null or non-Boolean mask elements are rejected, including positions beyond the values list. Either function returns null for a null list operand and otherwise returns a read-only list. `array_select` and `array_where` are aliases.
 
 ```sql
 SELECT list_select([10,20,30], [3,1,1,-1]); -- [30,10,10,NULL]

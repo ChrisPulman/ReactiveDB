@@ -49,14 +49,11 @@ internal static class SqlListPick
 
         var list = SqlList.List(source);
         var mask = SqlList.List(selection);
+        var typed = mask as bool[];
         var result = new List<object?>();
         for (var i = 0; i < mask.Count; i++)
         {
-            if (mask[i] is not bool include)
-            {
-                throw new FormatException("Mask elements must be non-null Boolean values.");
-            }
-
+            var include = typed is not null ? typed[i] : mask[i] as bool? ?? throw new FormatException("Mask elements must be non-null Boolean values.");
             if (include)
             {
                 result.Add(i < list.Count ? list[i] : null);
