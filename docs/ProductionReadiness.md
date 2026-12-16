@@ -8,7 +8,6 @@ This file contains open work only. Each task gets its own worktree, agent and re
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R06 | Exercise interrupted persistent writes | Fault injection covers truncated and corrupted segments, incomplete checkpoint replacement, disk-full and permission failures. Reopening has a documented, tested outcome and never silently accepts partial committed state. |
 | R07 | Establish power-loss durability | Define when a write is durably acknowledged, audit flush and replacement behavior, and verify the contract with filesystem and machine interruption experiments. Publish platform-specific guarantees and limitations with reproducible evidence. |
 | R08 | Stabilize the storage format and upgrades | Version the checkpoint and journal formats. Keep fixtures from released versions and verify forward rejection, supported migration, rollback protection and recovery of interrupted migrations. |
 
@@ -17,7 +16,6 @@ This file contains open work only. Each task gets its own worktree, agent and re
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
 | R10 | Audit asynchronous execution | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
-| R11 | Verify reactive stream contracts | Test subscription races, ordering, snapshots, slow subscribers, cancellation, disposal and observer failures. Prove bounded resource behavior and document delivery and buffering guarantees. |
 | R12 | Establish the supported platform matrix | Publish supported operating systems and CPU architectures. Execute build, TUnit, persistence recovery and Native AOT checks for every claimed combination on .NET 10 and .NET 11 with analyzer versions 5.6.2 and zero warnings. |
 | R13 | Stabilize the public API | Review ownership, thread safety, exceptions, nullability, source-generated serialization and disposal. Add API compatibility checks and compile all documented examples against packaged assemblies. |
 
