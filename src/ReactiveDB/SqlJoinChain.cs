@@ -60,11 +60,12 @@ internal static class SqlJoinChain
     /// <param name="sql">Complete selection.</param>
     /// <param name="joins">Join offsets.</param>
     /// <param name="bind">Source resolver in the current scope.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Final projected rows.</returns>
     /// <exception cref="ArgumentException">Reused correlation name.</exception>
     /// <exception cref="FormatException">Invalid intermediate clause.</exception>
-    internal static SqlResult Bind(string sql, List<int> joins, Func<Match, SqlResult> bind, CancellationToken token)
+    internal static SqlResult Bind(string sql, List<int> joins, Func<Match, SqlResult> bind, SqlSubqueries? queries, CancellationToken token)
     {
         var first = SqlGrammar.Parse(sql[..joins[1]]);
         var all = SqlGrammar.Parse("SELECT * FROM input");
@@ -91,10 +92,10 @@ internal static class SqlJoinChain
             }
 
             var right = Resolve(statement, true, all, bind, token);
-            var (pairs, schema) = CatalogQuery.Stage(statement, rows, labels, right, previous, token);
+            var (pairs, schema) = CatalogQuery.Stage(statement, rows, labels, right, previous, queries, token);
             if (last)
             {
-                return SqlExtensions.Bind(pairs, statement, schema.Columns, token, schema.Visible);
+                return SqlExtensions.Bind(pairs, statement, schema.Columns, token, schema.Visible, queries);
             }
 
             rows = pairs.Select(pair => new SqlJoinLink(pair, schema));

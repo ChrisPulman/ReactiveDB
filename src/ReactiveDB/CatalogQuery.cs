@@ -26,12 +26,13 @@ internal static class CatalogQuery
     /// <param name="left">Left relation.</param>
     /// <param name="right">Right relation.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <returns>Joined projection.</returns>
     /// <exception cref="ArgumentException">A shared key is unavailable.</exception>
-    internal static SqlResult BindJoin(Match statement, SqlResult left, SqlResult right, CancellationToken cancellationToken)
+    internal static SqlResult BindJoin(Match statement, SqlResult left, SqlResult right, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
-        var (pairs, schema) = Stage(statement, left.Rows, left.Names, right, null, cancellationToken);
-        return SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible);
+        var (pairs, schema) = Stage(statement, left.Rows, left.Names, right, null, queries, cancellationToken);
+        return SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible, queries);
     }
 
     /// <summary>Joins an input or prior chain without applying final SELECT clauses.</summary>
@@ -40,6 +41,7 @@ internal static class CatalogQuery
     /// <param name="labels">Left column labels.</param>
     /// <param name="right">Right input.</param>
     /// <param name="previous">Prior joined schema.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Pair stream and bindings.</returns>
     internal static (IAsyncEnumerable<Pair> Rows, SqlJoinSchema Schema) Stage(
@@ -48,12 +50,14 @@ internal static class CatalogQuery
         string[] labels,
         SqlResult right,
         SqlJoinSchema? previous,
+        SqlSubqueries? queries,
         CancellationToken token)
     {
         var shared = SqlJoinSchema.Shared(statement, labels, right.Names);
         var kind = statement.Groups["kind"].Value.ToUpperInvariant();
         var condition = statement.Groups["condition"].Value;
         var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous);
+        queries?.Map(schema.Scope);
         var test = Predicate(condition, schema);
         var keys = shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
         if (keys is not { } names)

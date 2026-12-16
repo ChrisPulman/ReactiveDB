@@ -178,6 +178,13 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         {
             Require("IN");
             Require("(");
+            if (scalar.Current.StartsWith('@'))
+            {
+                var set = scalar.Operand(embedded);
+                Require(")");
+                return row => ((SqlMembership)set(row)!).Contains(left(row)) ^ negate;
+            }
+
             var list = new List<Func<T, object?>>();
             do
             {
@@ -208,6 +215,20 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         }
 
         scalar.Advance();
+        var all = Take("ALL");
+        if (all || Take("ANY") || Take("SOME"))
+        {
+            Require("(");
+            if (!scalar.Current.StartsWith('@'))
+            {
+                throw new FormatException("Expected a subquery after a comparison quantifier.");
+            }
+
+            var values = scalar.Operand(embedded);
+            Require(")");
+            return row => ((SqlMembership)values(row)!).Test(left(row), operation, all);
+        }
+
         var right = scalar.Operand(embedded);
         return row => Test(left(row), right(row), operation);
     }

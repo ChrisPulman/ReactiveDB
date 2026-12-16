@@ -37,6 +37,15 @@ const string combined = "WITH t AS (SELECT id FROM numbers) SELECT id FROM t SEM
 
 var matchCount = await database.Current.QuerySql(combined, CancellationToken.None).CountAsync().ConfigureAwait(false);
 
+const string nested = "SELECT (SELECT MAX(id) FROM numbers) AS peak WHERE 1 IN (SELECT id FROM numbers) AND 1 >= ALL (SELECT id FROM numbers)";
+
+var nestedRow = await database.Current.QuerySql(nested, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+if (nestedRow["peak"] is not 1)
+{
+    return 1;
+}
+
 const string recursion = "WITH RECURSIVE t(n) AS (SELECT 1 UNION SELECT n + 1 FROM t WHERE n < 5) SELECT MAX(n) AS peak FROM t";
 
 var last = await database.Current.QuerySql(recursion, CancellationToken.None).SingleAsync().ConfigureAwait(false);

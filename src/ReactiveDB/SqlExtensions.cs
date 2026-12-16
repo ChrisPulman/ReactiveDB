@@ -55,6 +55,7 @@ public static class SqlExtensions
     /// <param name="columns">Schema accessors.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <param name="visible">Optional join wildcard projection.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <returns>Executable stream.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static SqlResult Bind<T>(
@@ -62,9 +63,10 @@ public static class SqlExtensions
         Match statement,
         IReadOnlyDictionary<string, Func<T, object?>> columns,
         CancellationToken cancellationToken,
-        string[]? visible = null)
+        string[]? visible = null,
+        SqlSubqueries? queries = null)
     {
-        var plan = new SqlPlan<T>(source, statement, columns, visible);
+        var plan = new SqlPlan<T>(source, statement, columns, visible, queries);
         return new(plan.Names, plan.Core(cancellationToken));
     }
 
@@ -107,8 +109,9 @@ public static class SqlExtensions
         /// <param name="match">Parsed query.</param>
         /// <param name="columns">Column accessors.</param>
         /// <param name="visible">Optional join wildcard projection.</param>
+        /// <param name="queries">Bound subquery values.</param>
         /// <exception cref="FormatException">Unsupported syntax or duplicate projection.</exception>
-        public SqlPlan(IAsyncEnumerable<T> source, Match match, IReadOnlyDictionary<string, Func<T, object?>> columns, string[]? visible)
+        public SqlPlan(IAsyncEnumerable<T> source, Match match, IReadOnlyDictionary<string, Func<T, object?>> columns, string[]? visible, SqlSubqueries? queries)
         {
             _source = source;
             ArgumentNullException.ThrowIfNull(columns);
@@ -120,6 +123,7 @@ public static class SqlExtensions
 
             var selected = match.Groups["select"].Value.Trim();
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
+            queries?.Map(_mapping);
             if (match.Groups["filter"].Success)
             {
                 _filter = new SqlPredicate<T>(match.Groups["filter"].Value, _mapping, CompareValues).Bind();
@@ -134,7 +138,7 @@ public static class SqlExtensions
             var qualify = match.Groups["qualify"].Value;
             if (Array.Exists(_names, SqlGrammar.WindowCall.IsMatch))
             {
-                _window = BindWindow(grouped, qualify, order, definitions);
+                _window = BindWindow(grouped, qualify, order, definitions, queries);
                 _order = _window.Order;
             }
             else if (qualify.Length != 0)
@@ -143,7 +147,7 @@ public static class SqlExtensions
             }
             else if (grouped)
             {
-                _aggregate = new(_names, group, _mapping, order, having, CompareValues);
+                _aggregate = new(_names, group, _mapping, order, having, CompareValues, queries);
                 _order = _aggregate.Order;
             }
             else
@@ -288,16 +292,17 @@ public static class SqlExtensions
         /// <param name="qualify">Post-window predicate.</param>
         /// <param name="order">Final ordering.</param>
         /// <param name="definitions">Named window specifications.</param>
+        /// <param name="queries">Bound subquery values.</param>
         /// <returns>Projection and expanded labels.</returns>
         /// <exception cref="FormatException">Conflicting grouping.</exception>
-        private SqlWindowProjection<T> BindWindow(bool grouped, string qualify, string order, Dictionary<string, string>? definitions)
+        private SqlWindowProjection<T> BindWindow(bool grouped, string qualify, string order, Dictionary<string, string>? definitions, SqlSubqueries? queries)
         {
             if (grouped)
             {
                 throw new FormatException("Apply windows to grouped results through a derived table.");
             }
 
-            return new(_names, _mapping, qualify, order, definitions);
+            return new(_names, _mapping, qualify, order, definitions, queries);
         }
 
         /// <summary>Orders grouped outputs and applies the requested page bounds.</summary>

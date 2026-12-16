@@ -190,6 +190,25 @@ ORDER BY id
 - `INTERSECT` binds more tightly than `UNION` and `EXCEPT`. Parenthesize an operand to give it its own ordering or page. A trailing `ORDER BY`, `LIMIT` or `OFFSET` applies to the combined result. For example, `SELECT id, amount AS total FROM sales UNION ALL BY NAME SELECT id FROM pending ORDER BY id LIMIT 20` gives pending rows a null total.
 - Set comparisons use CLR value equality. Supply matching types because automatic SQL type coercion is still missing. A mapped stream is enumerated separately for each operand and must be reusable. Catalog queries bind all operands against one captured view. Set-expression nesting is limited to 128 levels.
 
+## Subqueries
+
+An uncorrelated subquery reads from its own sources and can use earlier common table expressions. It cannot refer to a column of the enclosing row. ReactiveDB evaluates these operands before scanning the parent and binds their typed values for that enumeration. Use an alias for a stable result column name.
+
+```sql
+WITH scores AS (SELECT i FROM range(5) t(i))
+SELECT i, (SELECT MAX(i) FROM scores) AS best
+FROM scores
+WHERE i > (SELECT AVG(i) FROM scores)
+  AND i IN (VALUES (1), (3), (4))
+ORDER BY i
+```
+
+This returns `(3, 4)` and `(4, 4)`. A scalar subquery must project one column. An empty result yields `NULL` and multiple rows raise `InvalidOperationException`. Use `EXISTS` or `NOT EXISTS` to check whether a query returns any rows, regardless of the values or number of columns.
+
+- `IN` and `= ANY` check for a match. `NOT IN` and `<> ALL` check for its absence. A nonmatching probe against an input containing null yields unknown in both cases.
+- `ANY` and `SOME` require one true comparison. `ALL` requires every comparison to be true. For empty input, `ANY` is false and `ALL` is true even when the probe is null.
+- Membership uses a hash index. Ordered comparisons retain only the smallest and largest non-null values and whether a null was present. Use comparable values on both sides.
+
 ## Recursive queries
 
 Use `WITH RECURSIVE` to traverse a hierarchy or graph. The seed produces the first generation. Each evaluation of the step reads only the preceding generation. Execution stops when a generation contributes no rows.

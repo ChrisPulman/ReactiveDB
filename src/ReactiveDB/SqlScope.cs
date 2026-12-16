@@ -90,11 +90,36 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
             text = Definitions(text["WITH".Length..], tables, depth);
         }
 
-        var open = SqlNesting.FindSource(text);
-        while (open >= 0)
+        return BindBody(text, tables, depth);
+    }
+
+    /// <summary>Binds nested inputs and operand queries in lexical order.</summary>
+    /// <param name="text">Statement body.</param>
+    /// <param name="tables">Visible sources.</param>
+    /// <param name="depth">Nesting depth.</param>
+    /// <returns>Executable selection.</returns>
+    private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth)
+    {
+        SqlSubqueries? queries = null;
+        while (true)
         {
+            var source = SqlNesting.FindSource(text);
+            var expression = SqlSubqueries.Find(text, source);
+            var open = expression?.Groups["open"].Index ?? source;
+            if (open < 0)
+            {
+                break;
+            }
+
             var close = SqlNesting.Close(text, open + 1);
             var result = Build(text[(open + 1)..close], new(tables, StringComparer.OrdinalIgnoreCase), depth + 1);
+            if (expression is not null)
+            {
+                queries ??= new();
+                text = queries.Add(text, expression, close, result);
+                continue;
+            }
+
             var index = tables.Count;
             var name = $"__derived_{index}";
             while (text.Contains(name, StringComparison.OrdinalIgnoreCase) || tables.ContainsKey(name))
@@ -106,10 +131,10 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
             var remaining = SqlNesting.SkipAlias(text[(close + 1)..], out var columns);
             tables.Add(name, Rename(result, columns));
             text = $"{text[..open]} {name}{remaining}";
-            open = SqlNesting.FindSource(text);
         }
 
-        return SqlCompound.Execute(text, statement => Select(statement, tables), cancellationToken);
+        var outer = SqlCompound.Execute(text, statement => Select(statement, tables, queries), cancellationToken, queries);
+        return queries is null ? outer : queries.Wrap(outer, cancellationToken);
     }
 
     /// <summary>Processes comma-separated WITH definitions in dependency order.</summary>
@@ -209,20 +234,26 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
     /// <summary>Resolves a leaf projection or a join over physical and local relations.</summary>
     /// <param name="statement">Parsed statement.</param>
     /// <param name="tables">Local relations.</param>
+    /// <param name="queries">Bound subquery operands.</param>
     /// <returns>Bound projection.</returns>
-    private SqlResult Select(Match statement, Dictionary<string, SqlResult> tables)
+    private SqlResult Select(Match statement, Dictionary<string, SqlResult> tables, SqlSubqueries? queries)
     {
         var name = statement.Groups["table"].Value;
         if (statement.Groups["right"].Success)
         {
             var left = Resolve(name);
             var right = Resolve(statement.Groups["right"].Value);
-            return CatalogQuery.BindJoin(statement, left, right, cancellationToken);
+            return CatalogQuery.BindJoin(statement, left, right, cancellationToken, queries);
         }
 
         if (!tables.TryGetValue(name, out var relation))
         {
-            return Physical(statement);
+            if (queries is null)
+            {
+                return Physical(statement);
+            }
+
+            relation = Resolve(name);
         }
 
         var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -231,7 +262,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
             columns.Add(column, row => row[column]);
         }
 
-        return SqlExtensions.Bind(relation.Rows, statement, columns, cancellationToken);
+        return SqlExtensions.Bind(relation.Rows, statement, columns, cancellationToken, queries: queries);
 
         SqlResult Resolve(string table) => tables.TryGetValue(table, out var local) ? local : Physical(SqlGrammar.Parse($"SELECT * FROM {table}"));
     }

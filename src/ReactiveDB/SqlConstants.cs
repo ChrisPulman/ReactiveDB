@@ -36,10 +36,11 @@ internal ref struct SqlConstants
 
     /// <summary>Parses and validates row widths before creating an asynchronous source.</summary>
     /// <param name="sql">Statement or set operand.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <param name="cancellationToken">Scan cancellation.</param>
     /// <returns>Bound constant rows.</returns>
     /// <exception cref="FormatException">Malformed SQL.</exception>
-    internal static SqlResult Parse(string sql, CancellationToken cancellationToken)
+    internal static SqlResult Parse(string sql, SqlSubqueries? queries, CancellationToken cancellationToken)
     {
         var parser = new SqlConstants { _rest = sql.AsSpan().TrimStart() };
         var verb = parser.Read(Word);
@@ -52,7 +53,7 @@ internal ref struct SqlConstants
             }
 
             var statement = Standalone(projection);
-            return SqlExtensions.Bind(Singleton.ToAsyncEnumerable(), statement, new Dictionary<string, Func<int, object?>>(), cancellationToken);
+            return SqlExtensions.Bind(Singleton.ToAsyncEnumerable(), statement, new Dictionary<string, Func<int, object?>>(), cancellationToken, queries: queries);
         }
 
         if (!verb.Equals("VALUES", StringComparison.OrdinalIgnoreCase))

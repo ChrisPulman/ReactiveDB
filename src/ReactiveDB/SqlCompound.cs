@@ -26,17 +26,18 @@ internal static class SqlCompound
     /// <param name="sql">SQL text.</param>
     /// <param name="bind">Leaf query binder.</param>
     /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <returns>Executable query.</returns>
-    internal static SqlResult Execute(string sql, Func<Match, SqlResult> bind, CancellationToken cancellationToken)
+    internal static SqlResult Execute(string sql, Func<Match, SqlResult> bind, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
         ArgumentNullException.ThrowIfNull(sql);
         if (!Compound.IsMatch(sql))
         {
-            return Leaf(sql, bind, cancellationToken);
+            return Leaf(sql, bind, cancellationToken, queries);
         }
 
         var text = sql.Trim();
-        return Parse(text.EndsWith(';') ? text[..^1].TrimEnd() : text, bind, 0, cancellationToken);
+        return Parse(text.EndsWith(';') ? text[..^1].TrimEnd() : text, bind, 0, cancellationToken, queries);
     }
 
     /// <summary>Finds the expression root and first outer modifier.</summary>
@@ -87,9 +88,10 @@ internal static class SqlCompound
     /// <param name="bind">Leaf binder.</param>
     /// <param name="depth">Current expression depth.</param>
     /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <returns>Bound result.</returns>
     /// <exception cref="FormatException">Invalid set operation or excessive nesting.</exception>
-    private static SqlResult Parse(string text, Func<Match, SqlResult> bind, int depth, CancellationToken cancellationToken)
+    private static SqlResult Parse(string text, Func<Match, SqlResult> bind, int depth, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
         const int maximumDepth = 128;
         if (depth >= maximumDepth)
@@ -100,7 +102,7 @@ internal static class SqlCompound
         var (start, length, tail) = Locate(text);
         if (start < 0 && !text.StartsWith('('))
         {
-            return Leaf(text, bind, cancellationToken);
+            return Leaf(text, bind, cancellationToken, queries);
         }
 
         var body = text[..tail].TrimEnd();
@@ -112,12 +114,12 @@ internal static class SqlCompound
                 throw new FormatException("Expected a parenthesized query.");
             }
 
-            result = Parse(body[1..^1].Trim(), bind, depth + 1, cancellationToken);
+            result = Parse(body[1..^1].Trim(), bind, depth + 1, cancellationToken, queries);
         }
         else
         {
-            var left = Parse(body[..start].TrimEnd(), bind, depth + 1, cancellationToken);
-            var right = Parse(body[(start + length)..].TrimStart(), bind, depth + 1, cancellationToken);
+            var left = Parse(body[..start].TrimEnd(), bind, depth + 1, cancellationToken, queries);
+            var right = Parse(body[(start + length)..].TrimStart(), bind, depth + 1, cancellationToken, queries);
             result = SqlSet.Combine(left, right, text[start..(start + length)], cancellationToken);
         }
 
@@ -139,18 +141,19 @@ internal static class SqlCompound
     /// <param name="sql">Operand text.</param>
     /// <param name="bind">Physical source binder.</param>
     /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <returns>Bound query operand.</returns>
-    private static SqlResult Leaf(string sql, Func<Match, SqlResult> bind, CancellationToken cancellationToken)
+    private static SqlResult Leaf(string sql, Func<Match, SqlResult> bind, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
         if (SqlJoinChain.Locate(sql) is { } joins)
         {
-            return SqlJoinChain.Bind(sql, joins, bind, cancellationToken);
+            return SqlJoinChain.Bind(sql, joins, bind, queries, cancellationToken);
         }
 
         var statement = SqlGrammar.Statement.Match(sql);
         if (!statement.Success || SqlGrammar.IsDistinctPrefix(statement.Groups["select"].ValueSpan))
         {
-            return SqlConstants.Parse(sql, cancellationToken);
+            return SqlConstants.Parse(sql, queries, cancellationToken);
         }
 
         SqlNesting.ValidateAliases(statement);
@@ -163,13 +166,13 @@ internal static class SqlCompound
 
         if (!statement.Groups["right"].Success)
         {
-            return SqlSeries.Bind(statement, false, statement, cancellationToken);
+            return SqlSeries.Bind(statement, false, statement, cancellationToken, queries);
         }
 
         var all = SqlGrammar.Parse("SELECT * FROM input");
         var first = left ? SqlSeries.Bind(statement, false, all, cancellationToken) : bind(SqlGrammar.Parse($"SELECT * FROM {statement.Groups["table"].Value}"));
         var second = rightGenerated ? SqlSeries.Bind(statement, true, all, cancellationToken) : bind(SqlGrammar.Parse($"SELECT * FROM {statement.Groups["right"].Value}"));
-        return CatalogQuery.BindJoin(statement, first, second, cancellationToken);
+        return CatalogQuery.BindJoin(statement, first, second, cancellationToken, queries);
     }
 
     /// <summary>Skips literals and nested tokens while checking the nesting level.</summary>

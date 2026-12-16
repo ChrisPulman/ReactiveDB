@@ -28,8 +28,9 @@ internal sealed class SqlWindowProjection<T>
     /// <param name="qualify">Predicate on projected columns.</param>
     /// <param name="order">Final ordering.</param>
     /// <param name="definitions">Named windows in scope.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <exception cref="FormatException">Invalid output name or ordering.</exception>
-    internal SqlWindowProjection(string[] names, Dictionary<string, Func<T, object?>> columns, string qualify, string order, Dictionary<string, string>? definitions)
+    internal SqlWindowProjection(string[] names, Dictionary<string, Func<T, object?>> columns, string qualify, string order, Dictionary<string, string>? definitions, SqlSubqueries? queries)
     {
         order = SqlProjection.OutputOrder(order, names);
         _names = names;
@@ -60,16 +61,15 @@ internal sealed class SqlWindowProjection<T>
             window.Bind(name, call.Groups["function"].Value, call.Groups["args"].Value.Trim(), predicate.Success ? predicate.Value : null, columns);
         }
 
-        Order = SqlOrder.Bind(order, names);
-        if (Array.Exists(Order, term => !outputs.ContainsKey(term.Name)))
+        Order = BindOrder(order, names, outputs);
+
+        if (qualify.Length == 0)
         {
-            throw new FormatException("Order window results by a projected column.");
+            return;
         }
 
-        if (qualify.Length != 0)
-        {
-            _qualify = new SqlPredicate<Dictionary<string, object?>>(qualify, outputs, SqlComparison.Compare).Bind();
-        }
+        queries?.Map(outputs);
+        _qualify = new SqlPredicate<Dictionary<string, object?>>(qualify, outputs, SqlComparison.Compare).Bind();
     }
 
     /// <summary>Gets final output ordering.</summary>
@@ -115,5 +115,22 @@ internal sealed class SqlWindowProjection<T>
         }
 
         return results;
+    }
+
+    /// <summary>Validates ordering against visible columns before binding hidden inputs.</summary>
+    /// <param name="order">Ordering terms.</param>
+    /// <param name="names">Projected names.</param>
+    /// <param name="outputs">Visible columns.</param>
+    /// <returns>Bound ordering.</returns>
+    /// <exception cref="FormatException">Unknown column.</exception>
+    private static SqlOrder[] BindOrder(string order, string[] names, Dictionary<string, Func<Dictionary<string, object?>, object?>> outputs)
+    {
+        var terms = SqlOrder.Bind(order, names);
+        if (Array.Exists(terms, term => !outputs.ContainsKey(term.Name)))
+        {
+            throw new FormatException("Order window results by a projected column.");
+        }
+
+        return terms;
     }
 }

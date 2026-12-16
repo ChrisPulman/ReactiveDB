@@ -48,6 +48,7 @@ internal sealed class SqlAggregate<T>
     /// <param name="order">Requested output ordering.</param>
     /// <param name="having">Group predicate.</param>
     /// <param name="compare">Compares SQL values.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <exception cref="FormatException">Invalid expression or duplicate output name.</exception>
     internal SqlAggregate(
         string[] names,
@@ -55,11 +56,13 @@ internal sealed class SqlAggregate<T>
         Dictionary<string, Func<T, object?>> columns,
         string order,
         string having,
-        Comparison<object?> compare)
+        Comparison<object?> compare,
+        SqlSubqueries? queries)
     {
         order = SqlProjection.OutputOrder(order, names);
         var keys = ResolveKeys(group, names);
         var bindings = BindKeys(keys, columns);
+        queries?.Map(bindings);
         var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
         _outputs = new (string, Func<object?[], object?>)[names.Length];
         var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

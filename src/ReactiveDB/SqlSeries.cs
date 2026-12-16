@@ -29,9 +29,10 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
     /// <param name="right">Use the right source.</param>
     /// <param name="projection">Projection to apply to the generated values.</param>
     /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <param name="queries">Bound subquery values.</param>
     /// <returns>Lazy sequence and output names.</returns>
     /// <exception cref="FormatException">Invalid argument list or unsupported function.</exception>
-    internal static SqlResult Bind(Match statement, bool right, Match projection, CancellationToken cancellationToken)
+    internal static SqlResult Bind(Match statement, bool right, Match projection, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
         var groups = statement.Groups;
         var name = groups[right ? "right" : "table"].Value.ToLowerInvariant();
@@ -51,7 +52,7 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
 
         var values = new SqlSeries(bounds.Start, bounds.Step, exclusive);
         var columns = new Dictionary<string, Func<long, object?>> { [alias.Length == 0 ? name : alias] = static value => value };
-        return SqlExtensions.Bind(values, projection, columns, cancellationToken);
+        return SqlExtensions.Bind(values, projection, columns, cancellationToken, queries: queries);
     }
 
     /// <summary>Computes exact aggregates from the two endpoints, including for descending progressions.</summary>
