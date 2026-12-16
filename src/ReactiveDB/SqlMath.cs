@@ -40,6 +40,11 @@ internal static class SqlMath
     /// <returns>Numeric result.</returns>
     private static object Numeric(object left, object right, string operation)
     {
+        if (left is Int128 || right is Int128)
+        {
+            return SqlWideMath.Binary(left, right, operation);
+        }
+
         var culture = CultureInfo.InvariantCulture;
         if (operation == "/" || Floating(left) || Floating(right))
         {

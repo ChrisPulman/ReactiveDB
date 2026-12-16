@@ -87,7 +87,7 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     {
         if (value is not IList list || value is byte[])
         {
-            return SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value?.GetHashCode() ?? 0;
+            return value is Int128 wide ? SqlWideMath.Hash(wide) : NumericHash(value);
         }
 
         CheckDepth(depth);
@@ -99,4 +99,10 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
 
         return hash.ToHashCode();
     }
+
+    /// <summary>Hashes ordinary numeric and scalar values.</summary>
+    /// <param name="value">Scalar.</param>
+    /// <returns>Hash.</returns>
+    private static int NumericHash(object? value) =>
+        SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value?.GetHashCode() ?? 0;
 }

@@ -13,7 +13,13 @@ internal static class SqlBitCount
     /// <param name="value">Non-null integer.</param>
     /// <returns>A signed byte containing the population count.</returns>
     /// <exception cref="FormatException">The input is not an integer.</exception>
-    internal static object Count(object value) => (sbyte)(value switch
+    internal static object Count(object value) => value is Int128 wide ? (object)(short)Int128.PopCount(wide) : CountNarrow(value);
+
+    /// <summary>Counts supported narrow integer widths.</summary>
+    /// <param name="value">Integer.</param>
+    /// <returns>Population count.</returns>
+    /// <exception cref="FormatException">Not an integer.</exception>
+    private static sbyte CountNarrow(object value) => (sbyte)(value switch
     {
         sbyte number => BitOperations.PopCount(unchecked((byte)number)),
         byte number => BitOperations.PopCount((uint)number),

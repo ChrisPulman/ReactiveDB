@@ -112,6 +112,7 @@ internal sealed class SqlExpression<T>(
     /// <returns>Absolute value.</returns>
     private static object Absolute(object value) => value switch
     {
+        Int128 number => Int128.Abs(number),
         int number => (object)Math.Abs(number),
         long number => Math.Abs(number),
         decimal number => Math.Abs(number),
