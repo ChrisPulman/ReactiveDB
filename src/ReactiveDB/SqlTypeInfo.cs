@@ -25,10 +25,11 @@ internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null,
     /// <summary>Normalizes type aliases without evaluating stored rows.</summary>
     /// <param name="declaration">Validated SQL type.</param>
     /// <returns>Catalog description.</returns>
-    internal static SqlTypeInfo Describe(string declaration) =>
-        declaration.StartsWith("DECIMAL", StringComparison.OrdinalIgnoreCase) || declaration.StartsWith("NUMERIC", StringComparison.OrdinalIgnoreCase)
-            ? DecimalInfo(declaration)
-            : SqlCast.Canonical(declaration);
+    internal static SqlTypeInfo Describe(string declaration)
+    {
+        var start = declaration.IndexOf('[');
+        return start < 0 ? Scalar(declaration) : new($"{Scalar(declaration[..start]).Name}{declaration[start..]}");
+    }
 
     /// <summary>Describes an integral field.</summary>
     /// <param name="name">Canonical type.</param>
@@ -40,6 +41,14 @@ internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null,
         const int binary = 2;
         return new(name, bytes * bits, binary, 0);
     }
+
+    /// <summary>Describes the scalar or list element type.</summary>
+    /// <param name="declaration">Declaration without list dimensions.</param>
+    /// <returns>Canonical scalar metadata.</returns>
+    private static SqlTypeInfo Scalar(string declaration) =>
+        declaration.StartsWith("DECIMAL", StringComparison.OrdinalIgnoreCase) || declaration.StartsWith("NUMERIC", StringComparison.OrdinalIgnoreCase)
+            ? DecimalInfo(declaration)
+            : SqlCast.Canonical(declaration);
 
     /// <summary>Reads validated fixed-point dimensions.</summary>
     /// <param name="declaration">Decimal type with optional parameters.</param>

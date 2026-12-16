@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 using System.Text.Json;
 
 namespace ReactiveDB;
@@ -196,7 +197,48 @@ internal static class SqlTableStorage
         writer.WriteEndArray();
     }
 
-    /// <summary>Encodes invariant scalar text and preserves SQL nulls.</summary>
+    /// <summary>Preserves the original scalar encoding inside nested JSON arrays.</summary>
+    /// <param name="writer">Journal or checkpoint writer.</param>
+    /// <param name="value">Converted cell or element.</param>
+    private static void WriteCell(Utf8JsonWriter writer, object? value)
+    {
+        if (value is not ReadOnlyCollection<object?> items)
+        {
+            writer.WriteStringValue(value is null ? null : SqlTemporal.Format(value));
+            return;
+        }
+
+        writer.WriteStartArray();
+        for (var i = 0; i < items.Count; i++)
+        {
+            WriteCell(writer, items[i]);
+        }
+
+        writer.WriteEndArray();
+    }
+
+    /// <summary>Reads scalar text or nested elements for validation by the stored schema.</summary>
+    /// <param name="cell">Serialized value.</param>
+    /// <returns>Scalar text, null or a list of unconverted values.</returns>
+    private static object? ReadCell(JsonElement cell)
+    {
+        if (cell.ValueKind != JsonValueKind.Array)
+        {
+            return cell.GetString();
+        }
+
+        var items = new object?[cell.GetArrayLength()];
+        var i = 0;
+        foreach (var item in cell.EnumerateArray())
+        {
+            items[i] = ReadCell(item);
+            i++;
+        }
+
+        return items;
+    }
+
+    /// <summary>Encodes the identity and all cells of a single row.</summary>
     /// <param name="writer">Destination.</param>
     /// <param name="row">Record to persist.</param>
     /// <param name="hidden">Include the identity for a keyless row.</param>
@@ -210,7 +252,7 @@ internal static class SqlTableStorage
 
         foreach (var value in row.Values)
         {
-            writer.WriteStringValue(value is null ? null : SqlTemporal.Format(value));
+            WriteCell(writer, value);
         }
 
         writer.WriteEndArray();
@@ -241,7 +283,7 @@ internal static class SqlTableStorage
         for (var index = 0; index < values.Length; index++)
         {
             _ = cells.MoveNext();
-            values[index] = cells.Current.GetString();
+            values[index] = ReadCell(cells.Current);
         }
 
         return layout.Build(values, identity);

@@ -57,7 +57,7 @@ internal sealed record SqlRelation(string Child, string Parent, SqlUniqueIndex P
             }
         }
 
-        return new(name, reference.Parent, new(names, layout.Selectors), index);
+        return new(name, reference.Parent, new(names, layout), index);
     }
 
     /// <summary>Builds the reverse index once after journal recovery.</summary>

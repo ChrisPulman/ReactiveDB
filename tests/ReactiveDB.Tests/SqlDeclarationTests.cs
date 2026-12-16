@@ -27,9 +27,12 @@ public sealed class SqlDeclarationTests
     [Arguments("CREATE TABLE bad (a INTEGER DEFAULT 'bad')")]
     [Arguments("CREATE OR REPLACE TABLE IF NOT EXISTS bad (a INTEGER)")]
     [Arguments("CREATE TABLE bad AS SELECT 1 + 1")]
-    [Arguments("CREATE TABLE bad AS SELECT LIST(i) AS numbers FROM range(2) t(i)")]
+    [Arguments("CREATE TABLE bad AS SELECT [1,[2]] AS mixed")]
     [Arguments("CREATE TABLE bad AS VALUES ('a'), (1)")]
     [Arguments("CREATE TABLE bad AS VALUES (1), ('a')")]
+    [Arguments("CREATE TABLE bad AS SELECT [[2],1] AS mixed")]
+    [Arguments("CREATE TABLE bad (k INT[] PRIMARY KEY)")]
+    [Arguments("CREATE TABLE bad (k VARCHAR[] UNIQUE)")]
     public async Task InvalidDefinition(string sql)
     {
         var db = new Database();

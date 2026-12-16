@@ -73,7 +73,7 @@ internal sealed class SqlLayout
         }
 
         _keys = Bind(keys);
-        EmptyIndexes = unique.ConvertAll(names => new SqlUniqueIndex(names, Selectors)).ToArray();
+        EmptyIndexes = unique.ConvertAll(names => new SqlUniqueIndex(names, this)).ToArray();
         CheckExpressions = checks.ToArray();
         _checks = BindChecks(checks);
     }
@@ -124,6 +124,20 @@ internal sealed class SqlLayout
         checks.Add(text[start.Length..close]);
         text = text[(close + 1)..];
         return true;
+    }
+
+    /// <summary>Restricts physical indexes to columns with scalar key semantics.</summary>
+    /// <param name="positions">Resolved key ordinals.</param>
+    /// <exception cref="FormatException">A key includes a list.</exception>
+    internal void ValidateIndex(int[] positions)
+    {
+        foreach (var position in positions)
+        {
+            if (Columns[position].TypeName.EndsWith(']'))
+            {
+                throw new FormatException("List columns cannot be indexed.");
+            }
+        }
     }
 
     /// <summary>Preserves the identity sequence when sharing unchanged rows.</summary>
@@ -312,6 +326,7 @@ internal sealed class SqlLayout
             throw new FormatException("Expected table columns and a valid primary key.");
         }
 
+        ValidateIndex(positions);
         return positions;
     }
 }

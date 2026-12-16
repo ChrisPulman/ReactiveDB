@@ -31,7 +31,7 @@ DROP TABLE IF EXISTS reorder;
 - Use `sku VARCHAR UNIQUE` for a globally unique SKU or `UNIQUE (warehouse, sku)` for one SKU per warehouse. Rows with a null in any component can repeat. An update can swap unique values between rows. Duplicate values in the final result reject the whole statement.
 - A column or table `CHECK` rejects a row when its expression evaluates to false. A null result passes. Add `NOT NULL` when the value is required. Checks run on converted values including defaults.
 - An omitted column uses its [declared default](#using-column-defaults). Explicit `NULL` remains null unless rejected by a constraint. `INSERT INTO table_name DEFAULT VALUES` inserts one row using all defaults.
-- `CREATE TABLE ... AS` materializes a finite query and returns its row count. It copies values without copying constraints. Direct references to SQL table columns retain their declared types, including for empty selections. Other expressions infer scalar types from non-null results. Empty or all-null expressions without a declared type use `INTEGER`. Use `AS` to give computed expressions simple names. Nested collection values cannot be stored in these tables.
+- `CREATE TABLE ... AS` materializes a finite query and returns its row count. It copies values without copying constraints. Direct references to SQL table columns retain their declared types, including for empty selections. Other expressions infer scalar or list types from observed values, including lists built by `LIST` and `ARRAY_AGG`. Empty or all-null expressions without a declared type use `INTEGER`. An observed empty list defaults to `INTEGER[]` if no element type can be inferred. Use `AS` to give computed expressions simple names.
 
 SQL-created tables persist their declarations and values in `.dbrx` files. Pass an empty `DatabaseSchema` when all tables are SQL-created. For a mixed catalog, register the C# tables. The checkpoint includes each SQL declaration, and subsequent journal records store changed rows.
 
@@ -830,7 +830,25 @@ ORDER BY id, position
 
 The output is `(1,12,1)`, `(1,15,2)` and `(3,18,1)`. A null or empty list contributes no elements. Multiple calls in a projection advance together and pad shorter inputs with nulls. Use `recursive := true` for nested lists or `max_depth := 2` to expand two levels. Positions currently support dimension one.
 
-Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query. These list values are query results and mapped inputs. Persistent list columns and struct expansion are not supported yet.
+Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query. Struct expansion is not supported yet.
+
+### Store typed lists
+
+Append `[]` to a scalar type for each level. You can store up to 32 levels. List columns support defaults, nullability and check constraints. Use scalar columns for primary keys, unique constraints and indexes.
+
+```sql
+CREATE TABLE batches (
+    id INTEGER PRIMARY KEY,
+    tags VARCHAR[] DEFAULT [] NOT NULL,
+    samples DECIMAL(8,2)[][]
+);
+INSERT INTO batches VALUES (1, ['active'], [[1.25, NULL], []]);
+SELECT tags[1] AS tag, samples[1][1] AS first_sample FROM batches;
+```
+
+This returns `active` and `1.25`. The journal and checkpoints preserve the difference between a null list, an empty list and a list containing null elements. `NOT NULL` applies to the list itself. Invalid elements abort the whole write.
+
+Use `CAST(['1', '2'] AS INTEGER[])` or `['1', '2']::INTEGER[]` to convert each element. `TRY_CAST(['1', 'bad'] AS INTEGER[])` returns `[1, NULL]`. SQL list results are read-only.
 
 | Operation | SQL functions |
 | --- | --- |
