@@ -69,7 +69,7 @@ internal sealed class SqlWindowProjection<T>
         }
 
         queries?.Map(outputs);
-        _qualify = new SqlPredicate<Dictionary<string, object?>>(qualify, outputs, SqlComparison.Compare).Bind();
+        _qualify = new SqlPredicate<Dictionary<string, object?>>(qualify, outputs, SqlComparison.Values).Bind();
     }
 
     /// <summary>Gets final output ordering.</summary>

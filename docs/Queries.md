@@ -209,6 +209,29 @@ This returns `(3, 4)` and `(4, 4)`. A scalar subquery must project one column. A
 - `ANY` and `SOME` require one true comparison. `ALL` requires every comparison to be true. For empty input, `ANY` is false and `ALL` is true even when the probe is null.
 - Membership uses a hash index. Ordered comparisons retain only the smallest and largest non-null values and whether a null was present. Use comparable values on both sides.
 
+### Correlated subqueries
+
+Qualify the outer column with its source alias. The following query looks up the greatest value below each outer value.
+
+```sql
+SELECT a.i, (SELECT MAX(b.j) FROM range(5) b(j) WHERE b.j < a.i) AS peak
+FROM range(4) a(i)
+ORDER BY i
+```
+
+| i | peak |
+|---|---|
+| 0 | NULL |
+| 1 | 0 |
+| 2 | 1 |
+| 3 | 2 |
+
+Each row supplies its own parameters. A local alias hides an outer alias of the same name. Correlated scalar queries support aggregates, inner ordering and limits. A scalar query returning multiple rows raises `InvalidOperationException`. Use `EXISTS`, `IN`, `ANY`, `SOME` or `ALL` when several rows can match.
+
+A direct equality such as `WHERE b.j = a.i` can use an index built once per enumeration. The index preserves duplicate inner rows and excludes null keys. Integer series check bounds and stride directly. Other predicates can scan the inner input for each outer row. Use a replayable input for those queries.
+
+Use qualified references to the immediately enclosing row in `SELECT` or `WHERE`. Multi-level outer references, lateral derived tables and correlated operands in join conditions are outside the supported scope.
+
 ## Recursive queries
 
 Use `WITH RECURSIVE` to traverse a hierarchy or graph. The seed produces the first generation. Each evaluation of the step reads only the preceding generation. Execution stops when a generation contributes no rows.

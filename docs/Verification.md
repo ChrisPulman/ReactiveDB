@@ -44,3 +44,12 @@ The [three-way join benchmark](../benchmarks/ReactiveDB.Benchmarks/JoinChainBenc
 The [recursion benchmark](../benchmarks/ReactiveDB.Benchmarks/RecursionBenchmarks.cs) counts 1,000 successive integers on Windows x64 with .NET 10. An in-process ShortRun measured 476.44 KB and 251.7 µs for `UNION ALL`, and 547.88 KB and 289.8 µs for `UNION`. The timing intervals overlap. The latter query retains a set of visited rows to remove duplicates. Use `UNION ALL` when duplicate paths are intentional or the sequence is known to be unique and finite.
 
 The [subquery benchmark](../benchmarks/ReactiveDB.Benchmarks/SubqueryBenchmarks.cs) compares 500 outer integers with 250 inner integers. In two Windows x64 .NET 10 in-process ShortRuns, replacing per-row scans with a hash index reduced the mean for `= ANY` from 1,192 µs to 66.87 µs and raised allocations from 161.16 KB to 168.52 KB. Tracking the extrema reduced `> ALL` from 1,217 µs to 74.75 µs and allocations from 161.16 KB to 152.81 KB. The optimized `IN` and `= ANY` timing intervals overlapped. These measurements cover a single input size and distribution.
+
+The [correlation benchmark](../benchmarks/ReactiveDB.Benchmarks/CorrelationBenchmarks.cs) probes a 250-value series from 500 outer rows. Windows x64 .NET 10 in-process ShortRuns measured the following per query. The scalar query emits 500 rows, while each predicate emits 250.
+
+| Query | Repeated scan mean | Direct lookup mean | Repeated scan allocation | Direct lookup allocation |
+|---|---:|---:|---:|---:|
+| Correlated `EXISTS` | 3,103 µs | 225.8 µs | 2,431.08 KB | 159.52 KB |
+| Correlated scalar | 4,209 µs | 262.3 µs | 3,212.44 KB | 211.35 KB |
+
+The independent `IN` baseline varied from 71.29 µs to 115.4 µs across these runs. Timing ratios are workload-specific. Keeping a single result inline reduced allocations by another 15.62 KB per 500 probes compared with the intermediate direct lookup implementation. These figures cover integer series, not the cost of building a hash index for stored rows.

@@ -9,7 +9,8 @@ using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 namespace ReactiveDB;
 
 /// <summary>Typed subquery results for one enumeration of one SQL scope.</summary>
-internal sealed class SqlSubqueries
+/// <param name="parameters">Qualified references to the enclosing row.</param>
+internal sealed class SqlSubqueries(SqlCorrelation? parameters = null)
 {
     /// <summary>Existence predicate.</summary>
     private const string Exists = "EXISTS";
@@ -45,14 +46,31 @@ internal sealed class SqlSubqueries
         return null;
     }
 
+    /// <summary>Checks one set operand for dependent references.</summary>
+    /// <param name="statement">Current operand.</param>
+    /// <returns>Whether any subquery depends on this operand.</returns>
+    internal bool RequiresApply(Match statement)
+    {
+        foreach (var slot in _slots)
+        {
+            if (slot.Correlation is not null && statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Replaces a nested query with a hidden operand.</summary>
     /// <param name="text">Enclosing query.</param>
     /// <param name="expression">Nested expression.</param>
     /// <param name="close">Closing parenthesis.</param>
     /// <param name="input">Bound query.</param>
+    /// <param name="correlation">Outer references discovered in this operand.</param>
     /// <returns>Rewritten text.</returns>
     /// <exception cref="FormatException">Invalid projection width.</exception>
-    internal string Add(string text, Match expression, int close, SqlResult input)
+    internal string Add(string text, Match expression, int close, SqlResult input, SqlCorrelation? correlation)
     {
         var mode = expression.Groups["mode"].Value.ToUpperInvariant();
         if (mode != Exists && input.Names.Length != 1)
@@ -71,11 +89,38 @@ internal sealed class SqlSubqueries
         }
 
         var op = expression.Groups["op"].Value;
-        var indexed = mode == "IN" || (mode == "ALL" ? op is "<>" or "!=" : op == "=");
-        _slots.Add(new(name, mode, input, indexed));
+        var indexed = NeedsIndex(mode, op);
+        var required = correlation?.Required == true;
+        _slots.Add(new(name, mode, input, indexed, required ? correlation : null));
         var replacement = single ? name : $"{op}{mode} ({name})";
         _labels.Add(replacement, text[expression.Index..(close + 1)]);
         return string.Concat(text.AsSpan(0, expression.Index), replacement, text.AsSpan(close + 1));
+    }
+
+    /// <summary>Registers parameters and per-row operands against the input schema.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="source">Input stream.</param>
+    /// <param name="statement">Bound statement.</param>
+    /// <param name="columns">Input mappings.</param>
+    /// <param name="operands">Hidden per-row results.</param>
+    /// <returns>Bound input with an optional equality lookup.</returns>
+    internal IAsyncEnumerable<T> BindInputs<T>(
+        IAsyncEnumerable<T> source,
+        Match statement,
+        Dictionary<string, Func<T, object?>> columns,
+        SqlDependent<T>? operands)
+    {
+        parameters?.Discover(statement, columns);
+        Map(columns);
+        if (operands is not null)
+        {
+            foreach (var (name, read) in operands.Bindings)
+            {
+                columns.Add(name, read);
+            }
+        }
+
+        return parameters?.Optimize(source, statement.Groups["filter"].Value, columns) ?? source;
     }
 
     /// <summary>Registers operands after wildcard expansion.</summary>
@@ -83,9 +128,79 @@ internal sealed class SqlSubqueries
     /// <param name="columns">Expression bindings.</param>
     internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
     {
+        parameters?.Map(columns);
         foreach (var slot in _slots)
         {
-            columns[slot.Name] = _ => slot.Value;
+            if (slot.Correlation is null)
+            {
+                columns[slot.Name] = _ => slot.Value;
+            }
+        }
+    }
+
+    /// <summary>Binds dependent operands and keeps their results with each row through sorting.</summary>
+    /// <typeparam name="T">Outer row type.</typeparam>
+    /// <param name="source">Outer scan.</param>
+    /// <param name="statement">Enclosing query.</param>
+    /// <param name="columns">Input accessors.</param>
+    /// <param name="bindings">Hidden accessors for completed results.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Outer rows with captured operands.</returns>
+    internal IAsyncEnumerable<SqlApplied<T>> Apply<T>(
+        IAsyncEnumerable<T> source,
+        Match statement,
+        IReadOnlyDictionary<string, Func<T, object?>> columns,
+        SqlDependent<SqlApplied<T>> bindings,
+        CancellationToken token)
+    {
+        var assignments = new List<Action<T>>();
+        var tests = new List<(Slot Slot, int Index)>();
+        var projections = new List<(Slot Slot, int Index)>();
+        var filter = statement.Groups["filter"].Value;
+        foreach (var slot in _slots)
+        {
+            if (slot.Correlation is null || !statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            slot.Correlation.Bind(statement, columns, assignments);
+            var index = bindings.Bindings.Count;
+            bindings.Bindings.Add(slot.Name, row => row[index]);
+            var phase = filter.Contains(slot.Name, StringComparison.Ordinal) ? tests : projections;
+            phase.Add((slot, index));
+        }
+
+        return Scan(token);
+
+        async IAsyncEnumerable<SqlApplied<T>> Scan([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await foreach (var row in source.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var assign in assignments)
+                {
+                    assign(row);
+                }
+
+                var applied = new SqlApplied<T>(row, bindings.Bindings.Count);
+                foreach (var (slot, index) in tests)
+                {
+                    applied[index] = await slot.ReadAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                if (bindings.Filter is { } predicate && predicate(applied) != true)
+                {
+                    continue;
+                }
+
+                foreach (var (slot, index) in projections)
+                {
+                    applied[index] = await slot.ReadAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                yield return applied;
+            }
         }
     }
 
@@ -96,6 +211,11 @@ internal sealed class SqlSubqueries
     /// <exception cref="FormatException">Duplicate output name.</exception>
     internal SqlResult Wrap(SqlResult outer, CancellationToken token)
     {
+        if (_slots.Count == 0)
+        {
+            return outer;
+        }
+
         var rows = Execute(outer.Rows, token);
         if (!Array.Exists(outer.Names, static name => name.Contains('$')))
         {
@@ -119,6 +239,13 @@ internal sealed class SqlSubqueries
         return new(names, SqlSet.Remap(rows, names, outer.Names, token));
     }
 
+    /// <summary>Determines whether comparisons need the full membership index.</summary>
+    /// <param name="mode">Quantifier.</param>
+    /// <param name="op">Comparison.</param>
+    /// <returns>Whether all distinct keys are required.</returns>
+    private static bool NeedsIndex(string mode, string op) =>
+        mode == "IN" || (mode == "ALL" ? op is "<>" or "!=" : op == "=");
+
     /// <summary>Resolves operands before scanning the parent.</summary>
     /// <param name="rows">Parent query.</param>
     /// <param name="token">Query cancellation.</param>
@@ -127,7 +254,10 @@ internal sealed class SqlSubqueries
     {
         foreach (var slot in _slots)
         {
-            slot.Value = await slot.ReadAsync(token).ConfigureAwait(false);
+            if (slot.Correlation is null)
+            {
+                slot.Value = await slot.ReadAsync(token).ConfigureAwait(false);
+            }
         }
 
         await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
@@ -141,8 +271,12 @@ internal sealed class SqlSubqueries
     /// <param name="mode">Comparison kind.</param>
     /// <param name="input">Bound inner query.</param>
     /// <param name="indexed">Whether membership needs all distinct keys.</param>
-    private sealed class Slot(string name, string mode, SqlResult input, bool indexed)
+    /// <param name="correlation">Row-dependent parameters.</param>
+    private sealed class Slot(string name, string mode, SqlResult input, bool indexed, SqlCorrelation? correlation)
     {
+        /// <summary>Gets the parameters supplied for each row.</summary>
+        internal SqlCorrelation? Correlation => correlation;
+
         /// <summary>Gets the hidden operand.</summary>
         internal string Name => name;
 

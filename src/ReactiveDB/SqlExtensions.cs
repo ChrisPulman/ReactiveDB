@@ -66,7 +66,21 @@ public static class SqlExtensions
         string[]? visible = null,
         SqlSubqueries? queries = null)
     {
-        var plan = new SqlPlan<T>(source, statement, columns, visible, queries);
+        if (queries?.RequiresApply(statement) == true)
+        {
+            var mapped = new Dictionary<string, Func<SqlApplied<T>, object?>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, read) in columns)
+            {
+                mapped.Add(name, pair => read(pair.Row));
+            }
+
+            var operands = new SqlDependent<SqlApplied<T>>();
+            var rows = queries.Apply(source, statement, columns, operands, cancellationToken);
+            var applied = new SqlPlan<SqlApplied<T>>(rows, statement, mapped, visible, queries, operands);
+            return new(applied.Names, applied.Core(cancellationToken));
+        }
+
+        var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null);
         return new(plan.Names, plan.Core(cancellationToken));
     }
 
@@ -74,9 +88,6 @@ public static class SqlExtensions
     /// <typeparam name="T">The row type.</typeparam>
     private sealed class SqlPlan<T>
     {
-        /// <summary>Shared comparison delegate for filters and reductions.</summary>
-        private static readonly Comparison<object?> CompareValues = SqlComparison.Compare;
-
         /// <summary>Optional grouped projection.</summary>
         private readonly SqlAggregate<T>? _aggregate;
 
@@ -110,10 +121,16 @@ public static class SqlExtensions
         /// <param name="columns">Column accessors.</param>
         /// <param name="visible">Optional join wildcard projection.</param>
         /// <param name="queries">Bound subquery values.</param>
+        /// <param name="operands">Dependent results attached to each input row.</param>
         /// <exception cref="FormatException">Unsupported syntax or duplicate projection.</exception>
-        public SqlPlan(IAsyncEnumerable<T> source, Match match, IReadOnlyDictionary<string, Func<T, object?>> columns, string[]? visible, SqlSubqueries? queries)
+        public SqlPlan(
+            IAsyncEnumerable<T> source,
+            Match match,
+            IReadOnlyDictionary<string, Func<T, object?>> columns,
+            string[]? visible,
+            SqlSubqueries? queries,
+            SqlDependent<T>? operands)
         {
-            _source = source;
             ArgumentNullException.ThrowIfNull(columns);
             _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
             foreach (var column in _mapping)
@@ -123,11 +140,8 @@ public static class SqlExtensions
 
             var selected = match.Groups["select"].Value.Trim();
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
-            queries?.Map(_mapping);
-            if (match.Groups["filter"].Success)
-            {
-                _filter = new SqlPredicate<T>(match.Groups["filter"].Value, _mapping, CompareValues).Bind();
-            }
+            _source = queries is null ? source : queries.BindInputs(source, match, _mapping, operands);
+            _filter = BindFilter(match.Groups["filter"], operands);
 
             var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlGrammar.WindowCall.IsMatch(name));
             var order = match.Groups["order"].Value;
@@ -147,7 +161,7 @@ public static class SqlExtensions
             }
             else if (grouped)
             {
-                _aggregate = new(_names, group, _mapping, order, having, CompareValues, queries);
+                _aggregate = new(_names, group, _mapping, order, having, SqlComparison.Values, queries);
                 _order = _aggregate.Order;
             }
             else
@@ -285,7 +299,7 @@ public static class SqlExtensions
         private ValueTask<List<Dictionary<string, object?>>> MaterializeAsync(CancellationToken token) =>
             _window is not null
                 ? _window.EvaluateAsync(_source, _filter, token)
-                : _aggregate!.ReduceAsync(_source, _filter, CompareValues, token);
+                : _aggregate!.ReduceAsync(_source, _filter, SqlComparison.Values, token);
 
         /// <summary>Binds window projections.</summary>
         /// <param name="grouped">Whether grouping was requested.</param>
@@ -331,6 +345,27 @@ public static class SqlExtensions
             {
                 yield return results[index];
             }
+        }
+
+        /// <summary>Transfers filtering to the dependent scan when a query has correlated expressions.</summary>
+        /// <param name="filter">Optional WHERE clause.</param>
+        /// <param name="operands">Per-row operand bindings.</param>
+        /// <returns>Predicate for the ordinary scan, if needed.</returns>
+        private Func<T, bool?>? BindFilter(Group filter, SqlDependent<T>? operands)
+        {
+            if (!filter.Success)
+            {
+                return null;
+            }
+
+            var test = new SqlPredicate<T>(filter.Value, _mapping, SqlComparison.Values).Bind();
+            if (operands is null)
+            {
+                return test;
+            }
+
+            operands.Filter = test;
+            return null;
         }
 
         /// <summary>Resolves aliases against the original input so aliases cannot shadow later inputs.</summary>

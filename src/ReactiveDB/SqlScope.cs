@@ -43,6 +43,22 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
     IAsyncEnumerator<Row> IAsyncEnumerable<Row>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
         (Interlocked.Exchange(ref _first, null) ?? CreateStream()).GetAsyncEnumerator(cancellationToken);
 
+    /// <summary>Checks a generated name against both visible sources and statement text.</summary>
+    /// <param name="name">Candidate alias.</param>
+    /// <param name="tables">Visible names.</param>
+    /// <param name="text">Query block.</param>
+    /// <returns>Whether the name is in use.</returns>
+    private static bool Conflicts(string name, Dictionary<string, SqlResult> tables, string text) =>
+        text.Contains(name, StringComparison.OrdinalIgnoreCase) || tables.ContainsKey(name);
+
+    /// <summary>Creates parameter storage only for operands with potentially qualified names.</summary>
+    /// <param name="expression">Expression marker, absent for derived tables.</param>
+    /// <param name="body">Nested SQL text.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Optional correlation state.</returns>
+    private static SqlCorrelation? Capture(Match? expression, string body, CancellationToken token) =>
+        expression is not null && body.Contains('.') ? new SqlCorrelation(token) : null;
+
     /// <summary>Creates independent materialization buffers for one consumer.</summary>
     /// <returns>Bound query stream.</returns>
     private IAsyncEnumerable<Row> CreateStream()
@@ -74,9 +90,10 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
     /// <param name="sql">SQL text for this scope.</param>
     /// <param name="tables">Inherited names.</param>
     /// <param name="depth">Nested source depth.</param>
+    /// <param name="parameters">Optional bindings from the enclosing query.</param>
     /// <returns>Resolved query.</returns>
     /// <exception cref="FormatException">Nesting limit exceeded.</exception>
-    private SqlResult Build(string sql, Dictionary<string, SqlResult> tables, int depth)
+    private SqlResult Build(string sql, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null)
     {
         const int maximumDepth = 64;
         if (depth >= maximumDepth)
@@ -90,17 +107,18 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
             text = Definitions(text["WITH".Length..], tables, depth);
         }
 
-        return BindBody(text, tables, depth);
+        return BindBody(text, tables, depth, parameters);
     }
 
     /// <summary>Binds nested inputs and operand queries in lexical order.</summary>
     /// <param name="text">Statement body.</param>
     /// <param name="tables">Visible sources.</param>
     /// <param name="depth">Nesting depth.</param>
+    /// <param name="parameters">Optional bindings from the enclosing query.</param>
     /// <returns>Executable selection.</returns>
-    private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth)
+    private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
-        SqlSubqueries? queries = null;
+        SqlSubqueries? queries = parameters is null ? null : new(parameters);
         while (true)
         {
             var source = SqlNesting.FindSource(text);
@@ -112,17 +130,19 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, Cancella
             }
 
             var close = SqlNesting.Close(text, open + 1);
-            var result = Build(text[(open + 1)..close], new(tables, StringComparer.OrdinalIgnoreCase), depth + 1);
+            var body = text[(open + 1)..close];
+            var correlation = Capture(expression, body, cancellationToken);
+            var result = Build(body, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, correlation);
             if (expression is not null)
             {
                 queries ??= new();
-                text = queries.Add(text, expression, close, result);
+                text = queries.Add(text, expression, close, result, correlation);
                 continue;
             }
 
             var index = tables.Count;
             var name = $"__derived_{index}";
-            while (text.Contains(name, StringComparison.OrdinalIgnoreCase) || tables.ContainsKey(name))
+            while (Conflicts(name, tables, text))
             {
                 index++;
                 name = $"__derived_{index}";

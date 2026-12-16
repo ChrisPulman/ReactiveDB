@@ -497,7 +497,7 @@ internal sealed class SqlAggregate<T>
             if (filter is not null)
             {
                 RequiresScan = true;
-                predicate = new SqlPredicate<T>(filter, columns, SqlComparison.Compare).Bind();
+                predicate = new SqlPredicate<T>(filter, columns, SqlComparison.Values).Bind();
             }
 
             var operation = match.Groups["function"].Value.ToUpperInvariant();
@@ -573,7 +573,7 @@ internal sealed class SqlAggregate<T>
             if (operation is "BOOL_AND" or "BOOL_OR")
             {
                 RequiresScan = true;
-                var evaluate = new SqlPredicate<T>(argument, columns, SqlComparison.Compare).Bind();
+                var evaluate = new SqlPredicate<T>(argument, columns, SqlComparison.Values).Bind();
                 return new(operation == "BOOL_AND" ? "MIN" : "MAX", row => SqlComparison.Box(evaluate(row)), distinct, filter);
             }
 
@@ -656,7 +656,7 @@ internal sealed class SqlAggregate<T>
         {
             if (item.Filter is null || item.Filter(row) == true)
             {
-                Add(item, row, SqlComparison.Compare);
+                Add(item, row, SqlComparison.Values);
             }
         }
 

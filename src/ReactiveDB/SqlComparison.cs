@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Shared SQL ordering and equality semantics for projections, predicates and sort keys.</summary>
 internal static class SqlComparison
 {
+    /// <summary>Shared comparison delegate for SQL predicates, ordering and reductions.</summary>
+    internal static readonly Comparison<object?> Values = Compare;
+
     /// <summary>Shared boxed predicate results indexed by truth value.</summary>
     private static readonly object[] BooleanValues = [false, true];
 

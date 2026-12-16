@@ -1,0 +1,136 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Captures qualified references to enclosing rows while binding a subquery.</summary>
+/// <param name="token">Query cancellation.</param>
+internal sealed class SqlCorrelation(CancellationToken token)
+{
+    /// <summary>Qualified identifiers outside string literals and numeric constants.</summary>
+    private static readonly Regex References = new(
+        @"'(?:[^']|'')*'|\b[\p{L}_]\w*\.\w+",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>An equality that can use an indexed lookup.</summary>
+    private static readonly Regex Equality = new(
+        @"\A\s*(?<first>\w+(?:\.\w+)?)\s*=\s*(?<second>\w+(?:\.\w+)?)\s*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Parameter cells shared by input predicates and result projections.</summary>
+    private readonly List<Parameter> _parameters = [];
+
+    /// <summary>Gets a value indicating whether the query depends on an enclosing row.</summary>
+    internal bool Required => _parameters.Count != 0;
+
+    /// <summary>Discovers qualified names after local aliases and nested operands have been resolved.</summary>
+    /// <typeparam name="T">Inner row type.</typeparam>
+    /// <param name="statement">Inner selection.</param>
+    /// <param name="columns">Local column bindings.</param>
+    internal void Discover<T>(Match statement, Dictionary<string, Func<T, object?>> columns)
+    {
+        var left = SqlProjection.Source(statement, false);
+        var right = SqlProjection.Source(statement, true);
+        foreach (var match in References.EnumerateMatches(statement.ValueSpan))
+        {
+            var token = statement.ValueSpan.Slice(match.Index, match.Length);
+            if (token[0] == '\'')
+            {
+                continue;
+            }
+
+            var owner = token[..token.IndexOf('.')];
+            if (owner.Equals(left, StringComparison.OrdinalIgnoreCase) || owner.Equals(right, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var name = token.ToString();
+            var parameter = new Parameter(name);
+            if (columns.TryAdd(name, _ => parameter.Value))
+            {
+                _parameters.Add(parameter);
+            }
+        }
+    }
+
+    /// <summary>Replaces a repeated equality scan with an arithmetic or hash lookup.</summary>
+    /// <typeparam name="T">Inner row type.</typeparam>
+    /// <param name="source">Bound input.</param>
+    /// <param name="filter">Inner predicate.</param>
+    /// <param name="columns">Resolved references.</param>
+    /// <returns>Candidate rows for the original predicate.</returns>
+    internal IAsyncEnumerable<T> Optimize<T>(IAsyncEnumerable<T> source, string filter, Dictionary<string, Func<T, object?>> columns)
+    {
+        if (_parameters.Count != 1 || Equality.Match(filter) is not { Success: true } equality)
+        {
+            return source;
+        }
+
+        var parameter = _parameters[0];
+        var first = equality.Groups["first"].Value;
+        var second = equality.Groups["second"].Value;
+        var left = first.Equals(parameter.Name, StringComparison.OrdinalIgnoreCase);
+        var right = second.Equals(parameter.Name, StringComparison.OrdinalIgnoreCase);
+        if (left == right || !columns.TryGetValue(left ? second : first, out var key))
+        {
+            return source;
+        }
+
+        return source is SqlSeries series
+            ? (IAsyncEnumerable<T>)series.Seek(() => parameter.Value, token)
+            : new SqlCorrelationIndex<T>(source, key, () => parameter.Value);
+    }
+
+    /// <summary>Registers parameter reads without exposing them through wildcard expansion.</summary>
+    /// <typeparam name="T">Inner row type.</typeparam>
+    /// <param name="columns">Expression bindings.</param>
+    internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
+    {
+        foreach (var parameter in _parameters)
+        {
+            _ = columns.TryAdd(parameter.Name, _ => parameter.Value);
+        }
+    }
+
+    /// <summary>Binds each parameter to a validated outer selector.</summary>
+    /// <typeparam name="T">Outer row type.</typeparam>
+    /// <param name="statement">Enclosing statement.</param>
+    /// <param name="columns">Enclosing schema.</param>
+    /// <param name="assignments">Assignments made before executing the inner cursor.</param>
+    /// <exception cref="ArgumentException">Unresolved outer reference.</exception>
+    internal void Bind<T>(Match statement, IReadOnlyDictionary<string, Func<T, object?>> columns, List<Action<T>> assignments)
+    {
+        var source = SqlProjection.Source(statement, false);
+        foreach (var parameter in _parameters)
+        {
+            var name = parameter.Name;
+            var dot = name.IndexOf('.');
+            var key = !statement.Groups["right"].Success && name.AsSpan(0, dot).Equals(source, StringComparison.OrdinalIgnoreCase)
+                ? name[(dot + 1)..]
+                : name;
+            if (!columns.TryGetValue(key, out var read))
+            {
+                throw new ArgumentException($"Unknown outer column '{name}'.", nameof(statement));
+            }
+
+            assignments.Add(row => parameter.Value = read(row));
+        }
+    }
+
+    /// <summary>One value in a query-local parameter frame.</summary>
+    /// <param name="name">Qualified outer name.</param>
+    private sealed class Parameter(string name)
+    {
+        /// <summary>Gets the qualified reference.</summary>
+        internal string Name => name;
+
+        /// <summary>Gets or sets the captured value for the current outer row.</summary>
+        internal object? Value { get; set; }
+    }
+}

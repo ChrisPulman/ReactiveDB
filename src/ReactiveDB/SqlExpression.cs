@@ -192,7 +192,7 @@ internal sealed class SqlExpression<T>(
             }
         }
 
-        var test = new SqlPredicate<T>(this, SqlComparison.Compare, true).Disjunction(first);
+        var test = new SqlPredicate<T>(this, SqlComparison.Values, true).Disjunction(first);
         return row => SqlComparison.Box(test(row));
     }
 
@@ -473,7 +473,7 @@ internal sealed class SqlExpression<T>(
     {
         if (searched)
         {
-            var condition = new SqlPredicate<T>(this, SqlComparison.Compare, true).Disjunction();
+            var condition = new SqlPredicate<T>(this, SqlComparison.Values, true).Disjunction();
             return (row, _) => condition(row) == true;
         }
 
@@ -486,7 +486,7 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Conditional()
     {
         Advance();
-        var condition = new SqlPredicate<T>(this, SqlComparison.Compare, true).Disjunction();
+        var condition = new SqlPredicate<T>(this, SqlComparison.Values, true).Disjunction();
         Require(",");
         var positive = Value();
         Require(",");

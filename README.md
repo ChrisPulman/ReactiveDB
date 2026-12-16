@@ -146,7 +146,7 @@ The parser streams records, but `InsertFromAsync` buffers the batch until parsin
 
 `TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history.
 
-Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, mutually recursive CTEs, correlated subqueries, full type and function libraries, Parquet and extensions.
+Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, mutually recursive CTEs, multi-level correlation, full type and function libraries, Parquet and extensions.
 
 ## API guide
 
@@ -187,6 +187,14 @@ Use an [uncorrelated subquery](docs/Queries.md#subqueries) to compare rows with 
 WITH sample AS (SELECT i FROM range(5) t(i))
 SELECT i FROM sample
 WHERE i > (SELECT AVG(i) FROM sample)
+ORDER BY i
+```
+
+A [correlated subquery](docs/Queries.md#correlated-subqueries) can use a qualified column from the current outer row. This query returns the two IDs that have a match.
+
+```sql
+SELECT i FROM range(4) a(i)
+WHERE EXISTS (SELECT 1 FROM range(2) b(j) WHERE b.j = a.i)
 ORDER BY i
 ```
 

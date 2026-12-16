@@ -46,6 +46,15 @@ if (nestedRow["peak"] is not 1)
     return 1;
 }
 
+const string correlated = "SELECT (SELECT MAX(b.id) FROM numbers b WHERE b.id = a.id) AS peak FROM numbers a WHERE EXISTS (SELECT 1 FROM range(1, 2) t(i) WHERE t.i = a.id)";
+
+var correlatedRow = await database.Current.QuerySql(correlated, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+if (correlatedRow["peak"] is not 1)
+{
+    return 1;
+}
+
 const string recursion = "WITH RECURSIVE t(n) AS (SELECT 1 UNION SELECT n + 1 FROM t WHERE n < 5) SELECT MAX(n) AS peak FROM t";
 
 var last = await database.Current.QuerySql(recursion, CancellationToken.None).SingleAsync().ConfigureAwait(false);

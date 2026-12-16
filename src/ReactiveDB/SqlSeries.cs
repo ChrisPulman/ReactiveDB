@@ -55,6 +55,40 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
         return SqlExtensions.Bind(values, projection, columns, cancellationToken, queries: queries);
     }
 
+    /// <summary>Looks up an integer by testing the bounds and stride without enumerating the series.</summary>
+    /// <param name="probe">Key from the current outer row.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>At most one matching integer.</returns>
+    /// <exception cref="InvalidOperationException">Incompatible key type.</exception>
+    internal async IAsyncEnumerable<long> Seek(Func<object?> probe, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
+    {
+        await Task.CompletedTask.ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (probe() is not { } value || (bound - start) * Math.Sign(step) <= 0)
+        {
+            yield break;
+        }
+
+        if (!SqlComparison.IsNumber(value))
+        {
+            throw new InvalidOperationException("A series key must be numeric.");
+        }
+
+        var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+        if (number is < long.MinValue or > long.MaxValue || decimal.Truncate(number) != number)
+        {
+            yield break;
+        }
+
+        var candidate = (long)number;
+        var distance = (Int128)candidate - start;
+        var direction = Math.Sign(step);
+        if (distance * direction >= 0 && (bound - candidate) * direction > 0 && distance % step == 0)
+        {
+            yield return candidate;
+        }
+    }
+
     /// <summary>Computes exact aggregates from the two endpoints, including for descending progressions.</summary>
     /// <param name="operation">Validated aggregate name.</param>
     /// <returns>Scalar in the same representation as a streamed reduction.</returns>

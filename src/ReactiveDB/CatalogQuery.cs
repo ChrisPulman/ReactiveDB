@@ -84,7 +84,7 @@ internal static class CatalogQuery
     /// <param name="schema">Joined bindings.</param>
     /// <returns>Predicate or the Cartesian product condition.</returns>
     private static Func<Pair, bool?> Predicate(string condition, SqlJoinSchema schema) =>
-        condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Scope, SqlComparison.Compare).Bind();
+        condition.Length == 0 ? static _ => true : new SqlPredicate<Pair>(condition, schema.Scope, SqlComparison.Values).Bind();
 
     /// <summary>Binds one query operand against the captured catalog.</summary>
     /// <param name="statement">Parsed selection.</param>
