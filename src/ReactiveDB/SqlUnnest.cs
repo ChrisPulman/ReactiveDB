@@ -1,0 +1,142 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+using System.Text;
+
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Streams lists side by side for each qualifying input row.</summary>
+/// <typeparam name="T">Source row type.</typeparam>
+internal sealed class SqlUnnest<T>
+{
+    /// <summary>Bound list readers and requested depths.</summary>
+    private readonly List<(Func<T, object?> Read, int Depth)> _inputs = [];
+
+    /// <summary>Projection over the source and current elements.</summary>
+    private readonly SqlRowProjector<(T Source, object?[] Cells)> _projector;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlUnnest{T}"/> class.</summary>
+    /// <param name="names">Expressions replaced by their final labels.</param>
+    /// <param name="columns">Source bindings.</param>
+    internal SqlUnnest(string[] names, Dictionary<string, Func<T, object?>> columns)
+    {
+        var bindings = new Dictionary<string, Func<(T Source, object?[] Cells), object?>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, read) in columns)
+        {
+            bindings.Add(name, row => read(row.Source));
+        }
+
+        var expressions = new string[names.Length];
+        for (var i = 0; i < names.Length; i++)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(names[i]);
+            var input = alias.Success ? alias.Groups["input"].Value : names[i];
+            var rewritten = Rewrite(input, columns, bindings);
+            names[i] = alias.Success ? alias.Groups["output"].Value : input;
+            expressions[i] = rewritten;
+        }
+
+        var readers = SqlProjection.BindAliases(expressions, bindings);
+        var output = new Dictionary<string, Func<(T Source, object?[] Cells), object?>>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < names.Length; i++)
+        {
+            output[names[i]] = readers[expressions[i]];
+        }
+
+        _projector = new(names, output);
+    }
+
+    /// <summary>Expands rows lazily with per-enumerator cursor storage.</summary>
+    /// <param name="source">Input stream.</param>
+    /// <param name="filter">Predicate applied before list evaluation.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Projected rows with exhausted inputs padded by null.</returns>
+    internal async IAsyncEnumerable<Row> Read(IAsyncEnumerable<T> source, Func<T, bool?>? filter, [EnumeratorCancellation] CancellationToken token)
+    {
+        var cursors = new SqlListCursor[_inputs.Count];
+        var cells = new object?[_inputs.Count];
+        await using var cursor = source.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            var row = cursor.Current;
+            if (filter is not null && filter(row) != true)
+            {
+                continue;
+            }
+
+            for (var i = 0; i < cursors.Length; i++)
+            {
+                cursors[i].Reset(_inputs[i].Read(row));
+            }
+
+            for (long position = 1; Advance(cursors, cells, position, token); position++)
+            {
+                yield return _projector.Project((row, cells));
+            }
+        }
+    }
+
+    /// <summary>Advances all inputs even when earlier cursors yielded a value.</summary>
+    /// <param name="cursors">Active list positions.</param>
+    /// <param name="cells">Current projected elements.</param>
+    /// <param name="position">One-based row position.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Whether at least one list produced a value.</returns>
+    private bool Advance(SqlListCursor[] cursors, object?[] cells, long position, CancellationToken token)
+    {
+        var any = false;
+        for (var i = 0; i < cursors.Length; i++)
+        {
+            var depth = _inputs[i].Depth;
+            if (!cursors[i].Move(depth, token, out cells[i]))
+            {
+                continue;
+            }
+
+            any = true;
+            if (depth == 0)
+            {
+                cells[i] = position;
+            }
+        }
+
+        return any;
+    }
+
+    /// <summary>Substitutes bound element slots for expanding calls inside scalar expressions.</summary>
+    /// <param name="text">Input expression.</param>
+    /// <param name="columns">Source accessors.</param>
+    /// <param name="bindings">Expanded row accessors.</param>
+    /// <returns>Scalar expression using element slots.</returns>
+    private string Rewrite(string text, Dictionary<string, Func<T, object?>> columns, Dictionary<string, Func<(T Source, object?[] Cells), object?>> bindings)
+    {
+        var offset = 0;
+        StringBuilder? result = null;
+        foreach (var token in SqlUnnestSyntax.Calls.EnumerateMatches(text))
+        {
+            if (text[token.Index] == '\'')
+            {
+                continue;
+            }
+
+            var start = token.Index + token.Length;
+            var end = SqlNesting.Close(text, start);
+            var args = SqlGrammar.Split(text[start..end]);
+            var depth = SqlUnnestSyntax.Depth(args, char.ToUpperInvariant(text[token.Index]) == 'G');
+            var slot = _inputs.Count;
+            _inputs.Add((new SqlExpression<T>(args[0], columns).Bind(), depth));
+            var symbol = $"@{slot}$";
+            bindings.Add(symbol, row => row.Cells[slot]);
+            result ??= new();
+            _ = result.Append(text, offset, token.Index - offset).Append(symbol);
+            offset = end + 1;
+        }
+
+        return result is null ? text : result.Append(text.AsSpan(offset)).ToString();
+    }
+}

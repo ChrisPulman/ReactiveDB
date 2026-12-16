@@ -818,6 +818,27 @@ TABLE t;
 
 The final row has `id = 1`, `v = 10` and `previous = 6`. A keyed definition shares its completed result by default. Specify `AS NOT MATERIALIZED` to evaluate independent scans. You can feed the final rows into [a write](#named-queries-in-writes) by replacing `TABLE t` with `INSERT INTO totals SELECT * FROM t` for a compatible destination.
 
+## Lists and UNNEST
+
+Construct read-only lists with brackets, `list_value(...)` or `list_pack(...)`. Indexing starts at one. Negative indices count from the end, so `[10,20][-1]` returns 20. Missing positions return null.
+
+```sql
+SELECT id, unnest(samples) AS reading, generate_subscripts(samples, 1) AS position
+FROM (VALUES (1, [12,15]), (2, []), (3, [18])) t(id, samples)
+ORDER BY id, position
+```
+
+The output is `(1,12,1)`, `(1,15,2)` and `(3,18,1)`. A null or empty list contributes no elements. Multiple calls in a projection advance together and pad shorter inputs with nulls. Use `recursive := true` for nested lists or `max_depth := 2` to expand two levels. Positions currently support dimension one.
+
+Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query. These list values are query results and mapped inputs. Persistent list columns and struct expansion are not supported yet.
+
+| Operation | SQL functions |
+| --- | --- |
+| Size, non-null count | `length`, `array_length`, `list_count` |
+| Element access | `list_extract`, `list_element`, `array_extract` |
+| Search | `list_contains`, `array_contains`, `list_position` |
+| Build a new list | `list_append`, `list_prepend`, `list_concat`, `list_reverse` |
+
 ## Column selection
 
 A star selects fields in schema order. Qualify it with a table alias such as `l.*` to select one side of a join. Chain modifiers to remove fields with `EXCLUDE` or `EXCEPT`, update expressions with `REPLACE` and change labels with `RENAME`.

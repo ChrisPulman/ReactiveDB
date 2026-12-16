@@ -466,6 +466,20 @@ SELECT node, distance FROM paths ORDER BY node;
 
 Node 2 ends up at distance 2 because the route through node 3 costs less than the direct route.
 
+### Expand lists into rows
+
+Use `Unnest` on a typed stream to retain each source row and the one-based position of each element. Null and empty lists produce no rows.
+
+```csharp
+int[][] readings = [[12, 15], [], [18]];
+await foreach (var item in readings.ToAsyncEnumerable().Unnest(static row => row, CancellationToken.None))
+{
+    Console.WriteLine($"{item.Position} -> {item.Value}");
+}
+```
+
+SQL queries can also [expand lists](docs/Queries.md#lists-and-unnest) with `SELECT unnest([12, 15, 18]) AS reading`.
+
 ### Select columns by name
 
 Use `COLUMNS` to apply the same calculation to each matching field. This query returns one row with `low_a = 2` and `low_b = 1`. The filter keeps a row only when both measurements are positive.

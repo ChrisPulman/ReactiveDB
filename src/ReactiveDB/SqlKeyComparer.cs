@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.ObjectModel;
+using System.Globalization;
 
 namespace ReactiveDB;
 
@@ -45,7 +46,7 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     /// <summary>Rejects cyclic or excessively nested list keys.</summary>
     /// <param name="depth">Nesting depth.</param>
     /// <exception cref="InvalidOperationException">List nesting exceeded the supported depth.</exception>
-    private static void CheckDepth(int depth)
+    internal static void CheckDepth(int depth)
     {
         if (depth >= MaximumDepth)
         {
@@ -58,11 +59,11 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     /// <param name="right">Second value.</param>
     /// <param name="depth">Current list nesting.</param>
     /// <returns>Whether both values belong to the same group.</returns>
-    private static bool Equal(object? left, object? right, int depth)
+    internal static bool Equal(object? left, object? right, int depth)
     {
         if (left is not ReadOnlyCollection<object?> first || right is not ReadOnlyCollection<object?> second)
         {
-            return SqlJoinKeys.Equal(left, right);
+            return SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right) ? SqlComparison.Compare(left, right) == 0 : object.Equals(left, right);
         }
 
         CheckDepth(depth);
@@ -82,11 +83,11 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     /// <param name="value">Group component.</param>
     /// <param name="depth">Current list nesting.</param>
     /// <returns>Content hash.</returns>
-    private static int Hash(object? value, int depth)
+    internal static int Hash(object? value, int depth)
     {
         if (value is not ReadOnlyCollection<object?> list)
         {
-            return SqlJoinKeys.Hash(value);
+            return SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value?.GetHashCode() ?? 0;
         }
 
         CheckDepth(depth);

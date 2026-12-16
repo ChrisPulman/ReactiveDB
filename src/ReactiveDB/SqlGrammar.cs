@@ -139,7 +139,7 @@ internal static class SqlGrammar
 
     /// <summary>Finds list punctuation and skips SQL strings.</summary>
     private static readonly Regex Delimiters = new(
-        "'(?:[^']|'')*'|[(),]",
+        "'(?:[^']|'')*'|[(),\\[\\]]",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -294,13 +294,13 @@ internal static class SqlGrammar
         {
             switch (text[match.Index])
             {
-                case '(':
+                case '(' or '[':
                 {
                     depth++;
                     break;
                 }
 
-                case ')':
+                case ')' or ']':
                 {
                     depth--;
                     break;

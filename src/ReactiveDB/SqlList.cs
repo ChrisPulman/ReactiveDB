@@ -1,0 +1,207 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections;
+using System.Collections.Frozen;
+using System.Collections.ObjectModel;
+using System.Globalization;
+
+namespace ReactiveDB;
+
+/// <summary>Binds list operations once per statement and returns read-only SQL lists.</summary>
+internal static class SqlList
+{
+    /// <summary>Number of arguments in a binary function.</summary>
+    private const int Pair = 2;
+
+    /// <summary>Two-argument operations indexed by SQL function name.</summary>
+    private static readonly FrozenDictionary<string, Func<object?, object?, object?>> Binary = new Dictionary<string, Func<object?, object?, object?>>(StringComparer.Ordinal)
+    {
+        ["LIST_APPEND"] = static (list, item) => Extend(list, item, false),
+        ["LIST_PREPEND"] = static (item, list) => Extend(list, item, true),
+        ["ARRAY_LENGTH"] = static (list, dimension) => list is not null && Convert.ToInt32(dimension, CultureInfo.InvariantCulture) == 1 ? List(list).Count : null,
+        ["LIST_EXTRACT"] = Extract,
+        ["LIST_ELEMENT"] = Extract,
+        ["ARRAY_EXTRACT"] = Extract,
+        ["LIST_CONTAINS"] = Contains,
+        ["ARRAY_CONTAINS"] = Contains,
+        ["LIST_POSITION"] = static (list, item) => Position(list, item),
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>Binds a list scalar function.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Uppercase function name.</param>
+    /// <param name="args">Bound arguments.</param>
+    /// <returns>Value reader.</returns>
+    /// <exception cref="FormatException">Unknown function or invalid arity.</exception>
+    internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
+    {
+        if (name is "LIST_VALUE" or "LIST_PACK")
+        {
+            return row => Pack(args, row);
+        }
+
+        if (name == "LIST_CONCAT")
+        {
+            return row => Concat(args, row);
+        }
+
+        if (args.Count == Pair && Binary.TryGetValue(name, out var binary))
+        {
+            return row => binary(args[0](row), args[1](row));
+        }
+
+        if (args.Count != 1)
+        {
+            throw new FormatException($"Invalid arguments for {name}.");
+        }
+
+        var read = args[0];
+        return name switch
+        {
+            "ARRAY_LENGTH" => row => read(row) is { } value ? List(value).Count : null,
+            "LIST_COUNT" => row => read(row) is { } value ? Count(List(value)) : null,
+            "LIST_REVERSE" => row => read(row) is { } value ? Reverse(List(value)) : null,
+            _ => throw new FormatException($"Unknown unary function {name}."),
+        };
+    }
+
+    /// <summary>Validates a list operand, treating blobs as scalars.</summary>
+    /// <param name="value">Operand.</param>
+    /// <returns>List view.</returns>
+    /// <exception cref="FormatException">Unsupported scalar.</exception>
+    internal static IList List(object value) => value is IList list and not byte[] ? list : throw new FormatException("Expected a list value.");
+
+    /// <summary>Evaluates the elements into a single backing array.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="args">Element readers.</param>
+    /// <param name="row">Current row.</param>
+    /// <returns>Read-only list.</returns>
+    private static ReadOnlyCollection<object?> Pack<T>(List<Func<T, object?>> args, T row)
+    {
+        var packed = new object?[args.Count];
+        for (var i = 0; i < packed.Length; i++)
+        {
+            packed[i] = args[i](row);
+        }
+
+        return Array.AsReadOnly(packed);
+    }
+
+    /// <summary>Joins non-null list operands in input order.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="args">Operand readers.</param>
+    /// <param name="row">Current row.</param>
+    /// <returns>Read-only result.</returns>
+    private static ReadOnlyCollection<object?> Concat<T>(List<Func<T, object?>> args, T row)
+    {
+        var result = new List<object?>();
+        foreach (var read in args)
+        {
+            if (read(row) is not { } part)
+            {
+                continue;
+            }
+
+            var list = List(part);
+            for (var i = 0; i < list.Count; i++)
+            {
+                result.Add(list[i]);
+            }
+        }
+
+        return result.AsReadOnly();
+    }
+
+    /// <summary>Counts non-null elements.</summary>
+    /// <param name="list">Input list.</param>
+    /// <returns>Number of present elements.</returns>
+    private static int Count(IList list)
+    {
+        var count = 0;
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] is not null)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>Copies a list in reverse order.</summary>
+    /// <param name="list">Input list.</param>
+    /// <returns>Reversed copy.</returns>
+    private static ReadOnlyCollection<object?> Reverse(IList list)
+    {
+        var result = new object?[list.Count];
+        for (var i = 0; i < result.Length; i++)
+        {
+            result[i] = list[result.Length - i - 1];
+        }
+
+        return Array.AsReadOnly(result);
+    }
+
+    /// <summary>Adds an element without mutating the source.</summary>
+    /// <param name="source">Input list.</param>
+    /// <param name="item">New element.</param>
+    /// <param name="prepend">Insert before the first element.</param>
+    /// <returns>Extended list.</returns>
+    private static ReadOnlyCollection<object?> Extend(object? source, object? item, bool prepend)
+    {
+        var list = source is null ? null : List(source);
+        var result = new object?[(list?.Count ?? 0) + 1];
+        list?.CopyTo(result, prepend ? 1 : 0);
+        result[prepend ? 0 : result.Length - 1] = item;
+        return Array.AsReadOnly(result);
+    }
+
+    /// <summary>Uses one-based indices with negative positions measured from the end.</summary>
+    /// <param name="source">Input list.</param>
+    /// <param name="position">Requested index.</param>
+    /// <returns>The element or null for a missing index.</returns>
+    private static object? Extract(object? source, object? position)
+    {
+        if (source is null || position is null)
+        {
+            return null;
+        }
+
+        var list = List(source);
+        var index = Convert.ToInt64(position, CultureInfo.InvariantCulture);
+        index = index < 0 ? list.Count + index : index - 1;
+        return index >= 0 && index < list.Count ? list[(int)index] : null;
+    }
+
+    /// <summary>Checks for a present value without treating unknown as false.</summary>
+    /// <param name="list">Input list.</param>
+    /// <param name="item">Value to find.</param>
+    /// <returns>Three-valued membership result.</returns>
+    private static object? Contains(object? list, object? item) => Position(list, item) is int index ? index != 0 : null;
+
+    /// <summary>Locates the first occurrence of an element.</summary>
+    /// <param name="source">Input list.</param>
+    /// <param name="needle">Value to find.</param>
+    /// <returns>One-based position, zero if missing or null for unknown input.</returns>
+    private static int? Position(object? source, object? needle)
+    {
+        if (source is null || needle is null)
+        {
+            return null;
+        }
+
+        var list = List(source);
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] is { } item && SqlComparison.Compare(item, needle) == 0)
+            {
+                return i + 1;
+            }
+        }
+
+        return 0;
+    }
+}

@@ -36,6 +36,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token, SqlSequenceBindings? sequences = null)
     {
         ArgumentNullException.ThrowIfNull(sql);
+        sql = SqlUnnestSyntax.Tables(sql);
         if (sequences is null && !SqlNesting.Nested.IsMatch(sql))
         {
             return SqlCompound.Execute(sql, binder, token);

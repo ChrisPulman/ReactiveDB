@@ -248,7 +248,7 @@ internal ref struct SqlConstants
             do
             {
                 var deferred = write ? SqlWriteValue.Read(ref _rest) : null;
-                fields.Add(deferred ?? ConvertLiteral(Read(Literal)));
+                fields.Add(deferred ?? ReadValue(0));
             }
             while (Take(','));
 
@@ -267,6 +267,41 @@ internal ref struct SqlConstants
         while (Take(','));
 
         return rows;
+    }
+
+    /// <summary>Reads a scalar or nested list in a VALUES row.</summary>
+    /// <param name="depth">Current bracket depth.</param>
+    /// <returns>A scalar or a read-only list.</returns>
+    /// <exception cref="FormatException">Invalid list nesting or delimiter.</exception>
+    private object? ReadValue(int depth)
+    {
+        const int maximumDepth = 128;
+        if (!Take('['))
+        {
+            return ConvertLiteral(Read(Literal));
+        }
+
+        if (depth == maximumDepth)
+        {
+            throw new FormatException("List nesting limit exceeded.");
+        }
+
+        var values = new List<object?>();
+        if (!Take(']'))
+        {
+            do
+            {
+                values.Add(ReadValue(depth + 1));
+            }
+            while (Take(','));
+
+            if (!Take(']'))
+            {
+                throw new FormatException("Expected a closing bracket.");
+            }
+        }
+
+        return values.AsReadOnly();
     }
 
     /// <summary>Consumes one required lexical element.</summary>

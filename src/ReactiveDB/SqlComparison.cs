@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.ObjectModel;
 using System.Globalization;
 
 namespace ReactiveDB;
@@ -30,7 +31,20 @@ internal static class SqlComparison
     /// <param name="right">The right value.</param>
     /// <returns>The comparison result.</returns>
     /// <exception cref="InvalidOperationException">Incompatible values.</exception>
-    internal static int Compare(object? left, object? right)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static int Compare(object? left, object? right) => CompareValue(left, right, 0);
+
+    /// <summary>Identifies supported numeric values.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns>The query operation result.</returns>
+    internal static bool IsNumber(object? value) => value is byte or sbyte or short or ushort or int or uint || IsWideNumber(value);
+
+    /// <summary>Compares scalar and nested values using SQL null ordering.</summary>
+    /// <param name="left">First value.</param>
+    /// <param name="right">Second value.</param>
+    /// <param name="depth">Active list depth.</param>
+    /// <returns>Relative order.</returns>
+    private static int CompareValue(object? left, object? right, int depth)
     {
         if (left is null)
         {
@@ -47,9 +61,33 @@ internal static class SqlComparison
             return CompareText(text, other);
         }
 
-        if (IsNumber(left) && IsNumber(right))
+        return IsNumber(left) && IsNumber(right)
+            ? Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture))
+            : CompareStructured(left, right, depth);
+    }
+
+    /// <summary>Compares list elements lexicographically, with shorter prefixes first.</summary>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="depth">Active list depth.</param>
+    /// <returns>Relative order.</returns>
+    /// <exception cref="InvalidOperationException">Incompatible values.</exception>
+    private static int CompareStructured(object left, object right, int depth)
+    {
+        if (left is ReadOnlyCollection<object?> first && right is ReadOnlyCollection<object?> second)
         {
-            return Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+            SqlKeyComparer.CheckDepth(depth);
+            var common = Math.Min(first.Count, second.Count);
+            for (var i = 0; i < common; i++)
+            {
+                var result = CompareValue(first[i], second[i], depth + 1);
+                if (result != 0)
+                {
+                    return result;
+                }
+            }
+
+            return first.Count.CompareTo(second.Count);
         }
 
         if (left is IComparable comparable && left.GetType() == right.GetType())
@@ -59,11 +97,6 @@ internal static class SqlComparison
 
         throw new InvalidOperationException("SQL values must have compatible comparable types.");
     }
-
-    /// <summary>Identifies supported numeric values.</summary>
-    /// <param name="value">The value.</param>
-    /// <returns>The query operation result.</returns>
-    internal static bool IsNumber(object? value) => value is byte or sbyte or short or ushort or int or uint || IsWideNumber(value);
 
     /// <summary>Compares text in binary UTF-8 order without allocating encoded buffers.</summary>
     /// <param name="text">Left value.</param>

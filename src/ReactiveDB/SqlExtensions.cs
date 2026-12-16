@@ -93,8 +93,8 @@ public static class SqlExtensions
         /// <summary>Shared scalar result layout.</summary>
         private readonly SqlRowProjector<T> _projector;
 
-        /// <summary>Duplicate elimination bound to the appropriate stage.</summary>
-        private readonly Func<CancellationToken, IAsyncEnumerable<Row>>? _unique;
+        /// <summary>Optional expansion or duplicate elimination stage.</summary>
+        private readonly Func<CancellationToken, IAsyncEnumerable<Row>>? _pipeline;
 
         /// <summary>Optional grouped projection.</summary>
         private readonly SqlAggregate<T>? _aggregate;
@@ -144,15 +144,19 @@ public static class SqlExtensions
         {
             ArgumentNullException.ThrowIfNull(columns);
             _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
-            foreach (var column in _mapping)
-            {
-                ArgumentNullException.ThrowIfNull(column.Value);
-            }
+            ValidateColumns(_mapping);
 
             var selected = SqlGrammar.Projection(match, out var distinct);
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
             (_source, _filter) = BindScan(source, match, queries, operands, expansion);
+
+            if (SqlUnnestSyntax.Required(selected))
+            {
+                _pipeline = ExpandLists(match, distinct);
+                _order = [];
+                return;
+            }
 
             var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlGrammar.WindowCall.IsMatch(name));
             var order = match.Groups["order"].Value;
@@ -186,7 +190,7 @@ public static class SqlExtensions
             _offset = match.Groups["offset"].Success ? int.Parse(match.Groups["offset"].Value, CultureInfo.InvariantCulture) : 0;
             if (distinct is not null)
             {
-                _unique = BindDistinct(distinct, expansion, queries);
+                _pipeline = BindDistinct(distinct, expansion, queries);
             }
         }
 
@@ -200,7 +204,7 @@ public static class SqlExtensions
         /// <param name="cancellationToken">The cancellationToken value.</param>
         /// <returns>The query operation result.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken) => _unique is null ? Scan(cancellationToken) : _unique(cancellationToken);
+        public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken) => _pipeline is null ? Scan(cancellationToken) : _pipeline(cancellationToken);
 
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="aggregate">Aggregate projection.</param>
@@ -208,6 +212,45 @@ public static class SqlExtensions
         /// <param name="having">Group predicate.</param>
         /// <returns>Whether to group.</returns>
         private static bool IsGrouped(bool aggregate, string group, string having) => aggregate || group.Length > 0 || having.Length > 0;
+
+        /// <summary>Checks source accessors before binding expressions.</summary>
+        /// <param name="columns">Source schema.</param>
+        private static void ValidateColumns(Dictionary<string, Func<T, object?>> columns)
+        {
+            foreach (var column in columns)
+            {
+                ArgumentNullException.ThrowIfNull(column.Value);
+            }
+        }
+
+        /// <summary>Applies distinctness, ordering and paging to the expanded output.</summary>
+        /// <param name="match">Original statement.</param>
+        /// <param name="distinct">Optional distinct keys.</param>
+        /// <returns>Executable list projection.</returns>
+        /// <exception cref="FormatException">Conflicting projection stages.</exception>
+        private Func<CancellationToken, IAsyncEnumerable<Row>> ExpandLists(Match match, string[]? distinct)
+        {
+            var groups = match.Groups;
+            if (groups["group"].Success || groups["having"].Success || groups["qualify"].Success || groups["windows"].Success)
+            {
+                throw new FormatException("Use a derived table to group or window expanded rows.");
+            }
+
+            var unnest = new SqlUnnest<T>(_names, _mapping);
+            if (SqlUnnestSyntax.Streaming(groups, distinct))
+            {
+                return token => unnest.Read(_source, _filter, token);
+            }
+
+            var query = SqlUnnestSyntax.Tail(groups, distinct);
+            var fields = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in _names)
+            {
+                fields.Add(name, row => row[name]);
+            }
+
+            return new SqlPlan<Row>(unnest.Read(_source, _filter, CancellationToken.None), query, fields, null, null, null).Core;
+        }
 
         /// <summary>Binds keys against the source or the completed aggregate and window output.</summary>
         /// <param name="distinct">Distinct keys.</param>

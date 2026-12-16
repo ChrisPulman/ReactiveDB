@@ -17,11 +17,17 @@ jobs:
       TFM: ${{ matrix.framework }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: |
             10.0.x
             11.0.x
+          cache: true
+          cache-dependency-path: |
+            **/Directory.Packages.props
+            **/*.csproj
+            **/global.json
+            **/nuget.config
       - name: Build
         run: dotnet build ReactiveDB.slnx -c Release -warnaserror
       - name: Run TUnit and check library coverage

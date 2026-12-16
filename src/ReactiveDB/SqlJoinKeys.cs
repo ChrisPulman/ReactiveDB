@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-
 namespace ReactiveDB;
 
 /// <summary>Hashes SQL join keys without allocating composite tuples or boxed numeric conversions.</summary>
@@ -14,17 +12,19 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
     /// <summary>Represents an indexable SQL null for null-safe equality.</summary>
     private static readonly object NullKey = new();
 
-    /// <summary>Compares numeric values across compatible CLR types.</summary>
+    /// <summary>Compares lists by content and numbers across compatible CLR types.</summary>
     /// <param name="left">First key.</param>
     /// <param name="right">Second key.</param>
     /// <returns>Whether both keys compare equal.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static bool Equal(object? left, object? right) =>
-        SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right) ? SqlComparison.Compare(left, right) == 0 : object.Equals(left, right);
+        SqlKeyComparer.Equal(left, right, 0);
 
-    /// <summary>Hashes numbers using a shared decimal domain.</summary>
+    /// <summary>Hashes list contents and normalizes numeric values.</summary>
     /// <param name="value">Key value.</param>
     /// <returns>Hash code.</returns>
-    internal static int Hash(object? value) => SqlComparison.IsNumber(value) ? Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode() : value?.GetHashCode() ?? 0;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static int Hash(object? value) => SqlKeyComparer.Hash(value, 0);
 
     /// <summary>Reads a scalar key or reuses a source row as a composite key.</summary>
     /// <param name="row">Source row.</param>

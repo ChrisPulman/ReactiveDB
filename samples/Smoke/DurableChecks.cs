@@ -80,7 +80,11 @@ internal static class DurableChecks
         const string sql = @"SELECT MIN(COLUMNS('^v_(\w+)$')) AS 'low_\1' FROM (VALUES (1,2,3),(2,3,1)) t(id,v_a,v_b) WHERE COLUMNS(* EXCLUDE id) > 0";
         var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
         const int expected = 2;
-        return row["low_a"] is expected && row["low_b"] is 1;
+        const string lists = "SELECT unnest(l) AS n, generate_subscripts(l,1) AS i FROM (VALUES ([1,2])) t(l)";
+        var last = await snapshot.QuerySql(lists, CancellationToken.None).LastAsync().ConfigureAwait(false);
+        int[][] input = [[1, expected]];
+        var typed = await input.ToAsyncEnumerable().Unnest(static values => values, CancellationToken.None).LastAsync().ConfigureAwait(false);
+        return row["low_a"] is expected && row["low_b"] is 1 && Equals(last["n"], typed.Value) && Equals(last["i"], (long)typed.Position);
     }
 
     /// <summary>Checks fixed, discovered and typed pivot columns.</summary>

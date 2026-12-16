@@ -29,7 +29,7 @@ internal sealed class SqlExpression<T>(
         ["UPPER"] = static value => SqlMath.Text(value)!.ToUpperInvariant(),
         ["LOWER"] = static value => SqlMath.Text(value)!.ToLowerInvariant(),
         ["TRIM"] = static value => SqlMath.Text(value)!.Trim(),
-        ["LENGTH"] = static value => Length(SqlMath.Text(value)!),
+        ["LENGTH"] = static value => value is System.Collections.IList list and not byte[] ? (long)list.Count : Length(SqlMath.Text(value)!),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Current lexical element.</summary>
@@ -141,14 +141,14 @@ internal sealed class SqlExpression<T>(
 
         return name switch
         {
-            "CONCAT" => row => Concatenate(args, row),
-            "COALESCE" => row => Coalesce(args, row),
+            "CONCAT" when args.Count > 0 => row => Concatenate(args, row),
+            "COALESCE" when args.Count > 0 => row => Coalesce(args, row),
             "NULLIF" when args.Count == pair => row =>
             {
                 var first = args[0](row);
                 return SqlComparison.Compare(first, args[1](row)) == 0 ? null : first;
             },
-            _ => throw new FormatException($"Unsupported function or argument count for '{name}'."),
+            _ => SqlList.Bind(name, args),
         };
     }
 
@@ -234,10 +234,18 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Factor()
     {
         var value = Primary();
-        while (_current == "::")
+        while (_current is "::" or "[")
         {
             ConsumeTerm();
+            var index = _current == "[";
             Advance();
+            if (index)
+            {
+                value = SqlList.Bind("LIST_EXTRACT", [value, Value()]);
+                Require("]");
+                continue;
+            }
+
             value = Cast(value, false);
         }
 
@@ -257,6 +265,11 @@ internal sealed class SqlExpression<T>(
         {
             var value = Factor();
             return symbol == "+" ? value : row => SqlMath.Binary(0, value(row), "-");
+        }
+
+        if (symbol == "[")
+        {
+            return Function("LIST_VALUE", Arguments("]"));
         }
 
         if (symbol == "(")
@@ -354,16 +367,28 @@ internal sealed class SqlExpression<T>(
             return aggregate(expression, ReadFilter());
         }
 
-        var args = new List<Func<T, object?>>();
-        do
-        {
-            Advance();
-            args.Add(Value());
-        }
-        while (_current == ",");
+        Advance();
+        return Function(name.ToUpperInvariant(), Arguments(")"));
+    }
 
-        Require(")");
-        return Function(name.ToUpperInvariant(), args);
+    /// <summary>Reads list elements or scalar function operands.</summary>
+    /// <param name="close">Closing bracket or parenthesis.</param>
+    /// <returns>Bound readers in source order.</returns>
+    private List<Func<T, object?>> Arguments(string close)
+    {
+        var args = new List<Func<T, object?>>();
+        if (_current != close)
+        {
+            args.Add(Value());
+            while (_current == ",")
+            {
+                Advance();
+                args.Add(Value());
+            }
+        }
+
+        Require(close);
+        return args;
     }
 
     /// <summary>Resolves a sequence accessor bound to this statement.</summary>
