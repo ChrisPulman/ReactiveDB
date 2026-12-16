@@ -5,7 +5,7 @@
 namespace ReactiveDB;
 
 /// <summary>Reduces integral SQL values using bitwise operations.</summary>
-internal static class SqlBitAggregate
+internal sealed class SqlBitAggregate
 {
     /// <summary>Short integer width.</summary>
     private const int ShortBits = 16;
@@ -19,6 +19,23 @@ internal static class SqlBitAggregate
     /// <summary>Factor needed to widen equal signed and unsigned widths.</summary>
     private const int WidenFactor = 2;
 
+    /// <summary>Current reduced value.</summary>
+    private Int128 _value;
+
+    /// <summary>Original or promoted numeric type.</summary>
+    private object _sample;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlBitAggregate"/> class.</summary>
+    /// <param name="value">First accepted integer.</param>
+    internal SqlBitAggregate(object value)
+    {
+        _value = Integer(value);
+        _sample = value;
+    }
+
+    /// <summary>Gets the final value in its promoted type.</summary>
+    internal object Result => Box(_value, _sample);
+
     /// <summary>Recognizes supported operations.</summary>
     /// <param name="operation">Uppercase operation.</param>
     /// <returns>Whether the operation is a bit reduction.</returns>
@@ -30,27 +47,22 @@ internal static class SqlBitAggregate
     internal static bool RequiresScan(string operation) => operation is "LIST" or "STRING_AGG" || Supports(operation);
 
     /// <summary>Adds a non-null integer to the current aggregate.</summary>
-    /// <param name="current">Previous value or null for the first value.</param>
     /// <param name="value">New integer.</param>
     /// <param name="operation">Requested bit operation.</param>
-    /// <returns>Reduced value in the input integer type.</returns>
     /// <exception cref="FormatException">An input is not integral.</exception>
-    internal static object Add(object? current, object value, string operation)
+    internal void Add(object value, string operation)
     {
         var right = Integer(value);
-        if (current is null)
+        _value = operation switch
         {
-            return value;
-        }
-
-        var left = Integer(current);
-        var result = operation switch
-        {
-            "BIT_AND" => left & right,
-            "BIT_OR" => left | right,
-            _ => left ^ right,
+            "BIT_AND" => _value & right,
+            "BIT_OR" => _value | right,
+            _ => _value ^ right,
         };
-        return current.GetType() == value.GetType() ? Box(result, current) : Promote(result, current, value);
+        if (_sample.GetType() != value.GetType())
+        {
+            _sample = Promote(_value, _sample, value);
+        }
     }
 
     /// <summary>Reads supported signed and unsigned integral values.</summary>
