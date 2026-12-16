@@ -61,14 +61,24 @@ internal static class SqlComparison
             return CompareText(text, other);
         }
 
-        if (left is Blob binary && right is Blob payload)
+        return left is Blob binary && right is Blob payload ? binary.Bytes.SequenceCompareTo(payload.Bytes) : CompareNumeric(left, right, depth);
+    }
+
+    /// <summary>Routes numeric or structured ordering.</summary>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="depth">Nesting depth.</param>
+    /// <returns>Relative order.</returns>
+    private static int CompareNumeric(object left, object right, int depth)
+    {
+        if (!IsNumber(left) || !IsNumber(right))
         {
-            return binary.Bytes.SequenceCompareTo(payload.Bytes);
+            return CompareStructured(left, right, depth);
         }
 
-        return IsNumber(left) && IsNumber(right)
-            ? Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture))
-            : CompareStructured(left, right, depth);
+        return left is Int128 || right is Int128
+            ? SqlWideMath.Compare(left, right)
+            : Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
     }
 
     /// <summary>Compares list elements lexicographically, with shorter prefixes first.</summary>
@@ -138,5 +148,5 @@ internal static class SqlComparison
     /// <summary>Identifies wide integral and floating-point values.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The query operation result.</returns>
-    private static bool IsWideNumber(object? value) => value is long or ulong or float or double or decimal;
+    private static bool IsWideNumber(object? value) => value is Int128 or long or ulong or float or double or decimal;
 }

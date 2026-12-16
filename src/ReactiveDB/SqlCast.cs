@@ -129,6 +129,13 @@ internal static class SqlCast
     /// <returns>Whether the value fits.</returns>
     private static bool Number(object value, out decimal number)
     {
+        if (value is Int128 wide)
+        {
+            var fits = wide >= (Int128)decimal.MinValue && wide <= (Int128)decimal.MaxValue;
+            number = fits ? (decimal)wide : default;
+            return fits;
+        }
+
         if (value is string text)
         {
             return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number);
@@ -231,6 +238,11 @@ internal static class SqlCast
             return TNumber.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
         }
 
+        if (value is Int128 wide)
+        {
+            return TNumber.CreateTruncating(wide);
+        }
+
         return Convertible(value) ? TNumber.CreateTruncating(Convert.ToDouble(value, CultureInfo.InvariantCulture)) : null;
     }
 
@@ -239,6 +251,11 @@ internal static class SqlCast
     /// <returns>Shared Boolean result or null.</returns>
     private static object? Truth(object value)
     {
+        if (value is Int128 wide)
+        {
+            return SqlComparison.Box(wide != 0);
+        }
+
         if (value is not string text)
         {
             return Convertible(value) ? SqlComparison.Box(Convert.ToBoolean(value, CultureInfo.InvariantCulture)) : null;

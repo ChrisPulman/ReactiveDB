@@ -74,7 +74,7 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             throw new InvalidOperationException("A series key must be numeric.");
         }
 
-        var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+        var number = SqlWideMath.ToDecimal(value);
         if (number is < long.MinValue or > long.MaxValue || decimal.Truncate(number) != number)
         {
             yield break;
