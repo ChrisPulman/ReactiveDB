@@ -27,7 +27,7 @@ internal static class CoverageGate
             }
         }
 
-        Require(projects.Count == 1, "Expected one ReactiveDB project.");
+        Require(projects.Count == 1, $"Expected one {projectName} project.");
         var lines = projects[0]!.SelectNodes("classes/class/lines/line")!;
         Require(lines.Count > 0, "Missing line instrumentation.");
         long branches = 0;
@@ -36,7 +36,7 @@ internal static class CoverageGate
             Require(long.TryParse(line.GetAttribute("hits"), out var hits) && hits > 0, "Uncovered line.");
             if (string.Equals(line.GetAttribute("branch"), "true", StringComparison.OrdinalIgnoreCase))
             {
-                branches += Branches(line);
+                branches = checked(branches + Branches(line));
             }
             else
             {
@@ -69,14 +69,15 @@ internal static class CoverageGate
     /// <returns>Covered branch count.</returns>
     private static long Counts(string detail)
     {
-        var opening = detail.IndexOf('(');
-        Require(opening >= 0, "Missing branch counts.");
-        Require(Full(detail[..opening].Trim()), "Incomplete branch percentage.");
-        var counts = detail[(opening + 1)..].TrimEnd(')').Split('/');
+        const string separator = " (";
+        var opening = detail.IndexOf(separator, StringComparison.Ordinal);
+        Require(opening >= 0 && detail.EndsWith(')'), "Missing branch counts.");
+        Require(Full(detail[..opening]), "Incomplete branch percentage.");
+        var counts = detail[(opening + separator.Length)..^1].Split('/');
         const int pair = 2;
         Require(counts.Length == pair, "Invalid branch counts.");
-        Require(long.TryParse(counts[0], out var covered), "Invalid covered count.");
-        Require(long.TryParse(counts[1], out var total) && total > 0, "Invalid branch denominator.");
+        Require(long.TryParse(counts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var covered), "Invalid covered count.");
+        Require(long.TryParse(counts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var total) && total > 0, "Invalid branch denominator.");
         Require(covered == total, "Incomplete branch counts.");
         return total;
     }
@@ -86,10 +87,11 @@ internal static class CoverageGate
     /// <returns>Whether the value equals one hundred percent.</returns>
     private static bool Full(string value)
     {
-        const decimal complete = 100;
-        return value.EndsWith('%')
-            && decimal.TryParse(value.AsSpan(0, value.Length - 1), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var percent)
-            && percent == complete;
+        const string prefix = "100.";
+        return value == "100%" || (value.Length > prefix.Length + 1
+            && value.StartsWith(prefix, StringComparison.Ordinal)
+            && value.EndsWith('%')
+            && !value.AsSpan(prefix.Length, value.Length - prefix.Length - 1).ContainsAnyExcept('0'));
     }
 
     /// <summary>Rejects invalid instrumentation.</summary>

@@ -14,14 +14,19 @@ const string valid = """
 </lines></class></classes></package></packages></coverage>
 """;
 
+const string fullCounts = "(2/2)";
+
 var cases = new string?[]
 {
     null, string.Empty, "<coverage>", valid.Replace("ReactiveDB", "Other", StringComparison.Ordinal),
     valid.Replace("lines>", "unknown>", StringComparison.Ordinal),
     valid.Replace("hits=\"1\"", "hits=\"0\"", StringComparison.Ordinal),
     valid.Replace("branch=\"true\"", "branch=\"false\"", StringComparison.Ordinal),
-    valid.Replace("(2/2)", "(0/0)", StringComparison.Ordinal),
-    valid.Replace("(2/2)", "(99999/100000)", StringComparison.Ordinal),
+    valid.Replace(fullCounts, "(0/0)", StringComparison.Ordinal),
+    valid.Replace(fullCounts, "(2/2", StringComparison.Ordinal),
+    valid.Replace(fullCounts, "(+2/2)", StringComparison.Ordinal),
+    valid.Replace("100%", "99.99999999999999999999999999999999%", StringComparison.Ordinal),
+    valid.Replace(fullCounts, "(99999/100000)", StringComparison.Ordinal),
     valid.Replace("coverage=\"100%\"", "coverage=\"50%\"", StringComparison.Ordinal),
     valid.Replace("conditions>", "unknown>", StringComparison.Ordinal),
 };
