@@ -149,7 +149,7 @@ internal sealed class SqlExpression<T>(
                 var first = args[0](row);
                 return SqlComparison.Compare(first, args[1](row)) == 0 ? null : first;
             },
-            _ => SqlStruct.Bind(name, args) ?? SqlDateParts.Bind(name, args) ?? SqlText.Bind(name, args) ?? SqlList.Bind(name, args),
+            _ => SqlMap.Bind(name, args) ?? SqlStruct.Bind(name, args) ?? SqlDateParts.Bind(name, args) ?? SqlText.Bind(name, args) ?? SqlList.Bind(name, args),
         };
     }
 
@@ -261,7 +261,7 @@ internal sealed class SqlExpression<T>(
             {
                 var source = value;
                 var key = Value();
-                value = row => SqlStruct.Index(source(row), key(row));
+                value = row => SqlMap.Index(source(row), key(row));
                 Require("]");
                 continue;
             }

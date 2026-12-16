@@ -95,6 +95,21 @@ internal static class SqlComparison
             return first.Count.CompareTo(second.Count);
         }
 
+        return CompareObjects(left, right);
+    }
+
+    /// <summary>Compares maps or compatible CLR values after list handling.</summary>
+    /// <param name="left">First value.</param>
+    /// <param name="right">Second value.</param>
+    /// <returns>Relative order.</returns>
+    /// <exception cref="InvalidOperationException">Incompatible operands.</exception>
+    private static int CompareObjects(object left, object right)
+    {
+        if (left is SqlMap map && right is SqlMap entries)
+        {
+            return map.Compare(entries);
+        }
+
         if (left is IComparable comparable && left.GetType() == right.GetType())
         {
             return comparable.CompareTo(right);
