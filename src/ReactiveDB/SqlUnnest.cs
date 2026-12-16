@@ -19,6 +19,9 @@ internal sealed class SqlUnnest<T>
     /// <summary>Projection over the source and current elements.</summary>
     private readonly SqlRowProjector<(T Source, object?[] Cells)> _projector;
 
+    /// <summary>Conditional roots evaluated once for a nonempty input expansion.</summary>
+    private List<Func<T, object?>>? _choices;
+
     /// <summary>Initializes a new instance of the <see cref="SqlUnnest{T}"/> class.</summary>
     /// <param name="names">Expressions replaced by their final labels.</param>
     /// <param name="columns">Source bindings.</param>
@@ -27,7 +30,7 @@ internal sealed class SqlUnnest<T>
         var bindings = new Dictionary<string, Func<(T Source, object?[] Cells), object?>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, read) in columns)
         {
-            bindings.Add(name, row => read(row.Source));
+            bindings.Add(name, BindInput(read));
         }
 
         var expressions = new string[names.Length];
@@ -58,7 +61,7 @@ internal sealed class SqlUnnest<T>
     internal async IAsyncEnumerable<Row> Read(IAsyncEnumerable<T> source, Func<T, bool?>? filter, [EnumeratorCancellation] CancellationToken token)
     {
         var cursors = new SqlListCursor[_inputs.Count];
-        var cells = new object?[_inputs.Count];
+        var cells = new object?[_inputs.Count + (_choices?.Count ?? 0)];
         await using var cursor = source.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
@@ -76,9 +79,50 @@ internal sealed class SqlUnnest<T>
 
             for (long position = 1; Advance(cursors, cells, position, token); position++)
             {
+                FillChoices(row, cells, position);
                 yield return _projector.Project((row, cells));
             }
         }
+    }
+
+    /// <summary>Selects each conditional once, on the first emitted row of an expansion.</summary>
+    /// <param name="row">Source row.</param>
+    /// <param name="cells">Enumerator-local values.</param>
+    /// <param name="position">One-based output position.</param>
+    private void FillChoices(T row, object?[] cells, long position)
+    {
+        if (_choices is null || position != 1)
+        {
+            return;
+        }
+
+        for (var i = 0; i < _choices.Count; i++)
+        {
+            cells[cells.Length - 1 - i] = _choices[i](row);
+        }
+    }
+
+    /// <summary>Reserves one shared cell for sibling fields of the same conditional expression.</summary>
+    /// <param name="read">Source projection.</param>
+    /// <returns>Accessor over the current input and expansion cells.</returns>
+    private Func<(T Source, object?[] Cells), object?> BindInput(Func<T, object?> read)
+    {
+        var choice = read.Target as SqlStructReader<T>.ChoiceField ?? (read.Target as SqlStructReader<T>)?.Conditional;
+        if (choice is null)
+        {
+            return row => read(row.Source);
+        }
+
+        _choices ??= [];
+        var index = _choices.IndexOf(choice.Root);
+        if (index < 0)
+        {
+            index = _choices.Count;
+            _choices.Add(choice.Root);
+        }
+
+        var offset = index + 1;
+        return row => choice.Extract(row.Cells[^offset]);
     }
 
     /// <summary>Advances all inputs even when earlier cursors yielded a value.</summary>
