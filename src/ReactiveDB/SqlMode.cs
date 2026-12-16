@@ -7,7 +7,8 @@ using System.Runtime.InteropServices;
 namespace ReactiveDB;
 
 /// <summary>Tracks frequencies and first appearances to resolve mode ties.</summary>
-internal sealed class SqlMode
+/// <param name="order">Optional ordering of the input value for tied frequencies.</param>
+internal sealed class SqlMode(SqlOrder? order = null)
 {
     /// <summary>Numeric and nested list equality shared by all groups.</summary>
     private static readonly SqlJoinKeys Comparer = new([], false);
@@ -26,7 +27,7 @@ internal sealed class SqlMode
     /// <summary>First appearance of the winning value.</summary>
     private int _first;
 
-    /// <summary>Gets the most frequent input, breaking ties by first appearance.</summary>
+    /// <summary>Gets the most frequent input, using first appearance unless ordered.</summary>
     internal object? Value { get; private set; }
 
     /// <summary>Records one non-null input.</summary>
@@ -40,7 +41,8 @@ internal sealed class SqlMode
         }
 
         entry.Count++;
-        if (entry.Count < _maximum || (entry.Count == _maximum && entry.First >= _first))
+        if (entry.Count < _maximum || (entry.Count == _maximum
+            && (order is { } key ? key.Compare(value, Value) >= 0 : entry.First >= _first)))
         {
             return;
         }
