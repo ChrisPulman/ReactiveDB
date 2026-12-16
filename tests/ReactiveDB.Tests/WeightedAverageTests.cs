@@ -40,9 +40,9 @@ public sealed class WeightedAverageTests
     public async Task Grouped()
     {
         const double weighted = 2.5;
-        const string sql = "SELECT weighted_avg(v,w), wavg(v,w), regr_count(v,w), weighted_avg(DISTINCT v,w), "
+        const string sql = "SELECT weighted_avg(v,w), wavg(v,w), regr_count(v,w), arg_min(v,w), weighted_avg(DISTINCT v,w), "
             + "weighted_avg(v,w) FILTER (WHERE v > 1) FROM (VALUES (1,1),(3,3),(3,3),(NULL,5),(6,NULL)) t(v,w)";
-        await GroupingAssertions.CheckAsync(sql, [[Nineteen / Seven, Nineteen / Seven, ThreePairs, weighted, Three]]);
+        await GroupingAssertions.CheckAsync(sql, [[Nineteen / Seven, Nineteen / Seven, ThreePairs, 1, weighted, Three]]);
         await GroupingAssertions.CheckAsync("SELECT weighted_avg(v,w) FROM (VALUES (NULL,1),(1,NULL)) t(v,w)", [[null]]);
         await GroupingAssertions.CheckAsync("SELECT weighted_avg(i,i) FROM range(0) t(i)", [[null]]);
     }
