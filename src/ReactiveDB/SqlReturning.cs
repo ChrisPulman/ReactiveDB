@@ -24,8 +24,9 @@ internal sealed class SqlReturning<T>
     /// <param name="command">Parsed mutation.</param>
     /// <param name="columns">Table schema.</param>
     /// <param name="rows">Destination for projected values.</param>
+    /// <param name="started">Transaction start.</param>
     /// <exception cref="InvalidOperationException">A wildcard requires mapped columns.</exception>
-    internal SqlReturning(Match command, IReadOnlyDictionary<string, Func<T, object?>> columns, List<Row> rows)
+    internal SqlReturning(Match command, IReadOnlyDictionary<string, Func<T, object?>> columns, List<Row> rows, DateTime started)
     {
         var bindings = new Dictionary<string, Func<T, object?>>(columns, StringComparer.OrdinalIgnoreCase);
         if (command.Groups["merge"].Success)
@@ -39,6 +40,7 @@ internal sealed class SqlReturning<T>
             throw new InvalidOperationException("Register SQL columns before requesting RETURNING *.");
         }
 
+        SqlClock.MapWrite(command.Groups["output"].Value, started, bindings);
         var aliases = SqlProjection.BindAliases(names, bindings);
         _projector = new(names, aliases);
         _rows = rows;

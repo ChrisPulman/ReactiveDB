@@ -43,6 +43,9 @@ internal ref struct SqlConstants
     /// <summary>Enclosing bindings for expressions inside a dependent VALUES operand.</summary>
     private SqlCorrelation? _outer;
 
+    /// <summary>Clock for expressions in VALUES rows.</summary>
+    private SqlClock? _clock;
+
     /// <summary>Whether any field must run at enumeration time.</summary>
     private bool _deferred;
 
@@ -77,6 +80,7 @@ internal ref struct SqlConstants
         }
 
         parser._outer = queries?.Outer;
+        parser._clock = queries?.Clock;
         var rows = parser.ReadRows(false, cancellationToken);
         var columns = new Dictionary<string, Func<object?[], object?>>(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < rows[0].Length; index++)
@@ -92,9 +96,10 @@ internal ref struct SqlConstants
 
     /// <summary>Reads a direct VALUES insert without building a SELECT pipeline.</summary>
     /// <param name="sql">Input after the insertion target.</param>
+    /// <param name="started">Transaction start.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Bound positional rows or null for a general query.</returns>
-    internal static SqlResult? Insert(string sql, CancellationToken token)
+    internal static SqlResult? Insert(string sql, DateTime started, CancellationToken token)
     {
         const string verb = "VALUES";
         var input = sql.AsSpan().TrimStart();
@@ -103,7 +108,7 @@ internal ref struct SqlConstants
             return null;
         }
 
-        var parser = new SqlConstants { _rest = input[verb.Length..].TrimStart() };
+        var parser = new SqlConstants { _clock = SqlClock.Bind(sql, started), _rest = input[verb.Length..].TrimStart() };
         var rows = parser.ReadRows(true, token);
         if (!parser._rest.IsEmpty)
         {
@@ -355,7 +360,9 @@ internal ref struct SqlConstants
     private object? ReadExpression(ReadOnlySpan<char> start, int depth)
     {
         var length = SqlGrammar.FieldLength(start, depth);
-        var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), new Dictionary<string, Func<int, object?>>(), predicate: true) { Outer = _outer };
+        var columns = new Dictionary<string, Func<int, object?>>();
+        _clock?.Map(columns);
+        var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), columns, predicate: true) { Outer = _outer };
         var read = parser.Bind();
         _rest = start[length..].TrimStart();
         if (_outer is null)

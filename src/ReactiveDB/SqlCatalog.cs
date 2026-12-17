@@ -7,4 +7,5 @@ namespace ReactiveDB;
 /// <summary>Supplies one consistent set of bindings while expanding nested views.</summary>
 /// <param name="Resolve">Reads a table or view in the captured catalog.</param>
 /// <param name="Depth">Enclosing view count.</param>
-internal readonly record struct SqlCatalog(Func<string, ISqlSource> Resolve, int Depth);
+/// <param name="Started">Transaction start when available.</param>
+internal readonly record struct SqlCatalog(Func<string, ISqlSource> Resolve, int Depth, DateTime Started = default);

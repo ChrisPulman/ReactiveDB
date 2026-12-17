@@ -17,11 +17,22 @@ internal static class CatalogQuery
     /// <param name="cancellationToken">Cancels enumeration.</param>
     /// <param name="depth">Number of enclosing view definitions.</param>
     /// <param name="sequences">Optional transaction or snapshot counter bindings.</param>
+    /// <param name="started">Transaction start when available.</param>
     /// <returns>Projected rows.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlResult Execute(string sql, Func<string, ISqlSource> resolve, CancellationToken cancellationToken, int depth = 0, SqlSequenceBindings? sequences = null) =>
-        SqlDescribe.Bind(sql, resolve, cancellationToken) ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth), cancellationToken), cancellationToken, sequences);
+    internal static SqlResult Execute(
+        string sql,
+        Func<string, ISqlSource> resolve,
+        CancellationToken cancellationToken,
+        int depth = 0,
+        SqlSequenceBindings? sequences = null,
+        DateTime started = default)
+    {
+        var instant = started == default ? TimeProvider.System.GetUtcNow().UtcDateTime : started;
+        return SqlDescribe.Bind(sql, resolve, cancellationToken)
+            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant);
+    }
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>
     /// <param name="statement">Parsed selection.</param>

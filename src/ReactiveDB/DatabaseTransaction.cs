@@ -45,6 +45,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <summary>Gets the immutable state preceding all staged operations.</summary>
     public DatabaseSnapshot Basis { get; }
 
+    /// <summary>Gets the UTC instant shared by all SQL statements in this transaction.</summary>
+    internal DateTime Started { get; } = TimeProvider.System.GetUtcNow().UtcDateTime;
+
     /// <summary>Gets the staging handles with their transaction-local change sets.</summary>
     internal IReadOnlyDictionary<string, ITableState> Writes => _writes;
 
@@ -238,14 +241,14 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal SqlResult BindSql(string sql, CancellationToken token) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
-            : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this));
+            : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this), started: Started);
 
     /// <summary>Creates a query binder for one mutation.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Statement-local bindings.</returns>
     internal SqlScope WriteScope(string sql, CancellationToken token) =>
-        new(sql, statement => CatalogQuery.Bind(statement, new(ResolveSource, 0), token), SqlSequenceBindings.Bind(sql, Sequences, this), token);
+        new(sql, statement => CatalogQuery.Bind(statement, new(ResolveSource, 0, Started), token), SqlSequenceBindings.Bind(sql, Sequences, this), SqlClock.Bind(sql, Started), token);
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>

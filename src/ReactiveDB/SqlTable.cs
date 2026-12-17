@@ -62,7 +62,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     /// <inheritdoc/>
     ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<Row>? output, CancellationToken token)
     {
-        var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output);
+        var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output, context.Transaction.Started);
         return Indexes.Length == 0 && Lookups.Length == 0 && !context.Transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
             ? Writer(context.Transaction, Data, projection).ExecuteAsync(command, context, token)
             : ExecuteIndexedAsync(command, context, projection, token);

@@ -1,0 +1,102 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Immutable UTC values shared by all consumers of one SQL clock.</summary>
+/// <param name="instant">Transaction or statement start.</param>
+internal sealed class SqlClock(DateTime instant)
+{
+    /// <summary>Hidden date binding.</summary>
+    private const string DateKey = "\0date";
+
+    /// <summary>Hidden time binding.</summary>
+    private const string TimeKey = "\0time";
+
+    /// <summary>Hidden timestamp binding.</summary>
+    private const string StampKey = "\0timestamp";
+
+    /// <summary>Fast rejection for ordinary queries.</summary>
+    private static readonly SearchValues<string> Candidates = SearchValues.Create(
+        ["current_", "localtime", "today", "now", "transaction_timestamp"],
+        StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Skips quoted literals and matches whole clock expressions.</summary>
+    private static readonly Regex Expressions = new(
+        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Box once for all rows.</summary>
+    private readonly object _timestamp = instant;
+
+    /// <summary>UTC calendar date.</summary>
+    private readonly object _date = DateOnly.FromDateTime(instant);
+
+    /// <summary>UTC time of day.</summary>
+    private readonly object _time = TimeOnly.FromDateTime(instant);
+
+    /// <summary>Captures a clock only when the SQL contains an unquoted clock expression.</summary>
+    /// <param name="sql">Source text.</param>
+    /// <param name="started">Transaction start, if available.</param>
+    /// <returns>Shared clock or null.</returns>
+    internal static SqlClock? Bind(string sql, DateTime started)
+    {
+        if (sql.AsSpan().ContainsAny(Candidates))
+        {
+            foreach (var match in Expressions.EnumerateMatches(sql))
+            {
+                if (sql[match.Index] != '\'')
+                {
+                    return new(started == default ? TimeProvider.System.GetUtcNow().UtcDateTime : started);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Resolves bare clock keywords after real columns.</summary>
+    /// <param name="symbol">Input token.</param>
+    /// <returns>Internal binding name.</returns>
+    internal static string? Keyword(string symbol) => symbol.ToUpperInvariant() switch
+    {
+        "CURRENT_DATE" => DateKey,
+        "CURRENT_TIME" or "LOCALTIME" => TimeKey,
+        "CURRENT_TIMESTAMP" or "LOCALTIMESTAMP" => StampKey,
+        _ => null,
+    };
+
+    /// <summary>Resolves zero-argument time functions.</summary>
+    /// <param name="name">Uppercase function name.</param>
+    /// <returns>Internal binding name.</returns>
+    internal static string? Function(string name) => name switch
+    {
+        "TODAY" => DateKey,
+        "GET_CURRENT_TIME" => TimeKey,
+        "NOW" or "TRANSACTION_TIMESTAMP" or "GET_CURRENT_TIMESTAMP" => StampKey,
+        _ => null,
+    };
+
+    /// <summary>Binds a mutation clock when needed.</summary>
+    /// <typeparam name="T">Target row.</typeparam>
+    /// <param name="sql">Command text.</param>
+    /// <param name="started">Transaction start.</param>
+    /// <param name="columns">Expression bindings.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void MapWrite<T>(string sql, DateTime started, Dictionary<string, Func<T, object?>> columns) => Bind(sql, started)?.Map(columns);
+
+    /// <summary>Exposes hidden readers after column expansion.</summary>
+    /// <typeparam name="T">Input row.</typeparam>
+    /// <param name="columns">Expression bindings.</param>
+    internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
+    {
+        columns[DateKey] = _ => _date;
+        columns[TimeKey] = _ => _time;
+        columns[StampKey] = _ => _timestamp;
+    }
+}

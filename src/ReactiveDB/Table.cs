@@ -219,7 +219,7 @@ public sealed class Table<TKey, TRow> : ITableState
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
     {
-        var projection = output is null ? null : new SqlReturning<TRow>(command, _columns, output);
+        var projection = output is null ? null : new SqlReturning<TRow>(command, _columns, output, context.Transaction.Started);
         return new SqlWriter<TKey, TRow>(this, _columns, _keySelector, _factory, _keyColumns, projection).ExecuteAsync(command, context, token);
     }
 
