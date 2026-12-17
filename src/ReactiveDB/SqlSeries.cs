@@ -103,7 +103,7 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             return SqlEntropy.Uniform((double)count);
         }
 
-        if (operation == "COUNT")
+        if (operation is "COUNT" or SqlApproxDistinct.Name)
         {
             return checked((long)count);
         }

@@ -258,6 +258,7 @@ internal sealed class SqlAggregate<T>
     private static object? Finish(in Projection item, State state) => item.Operation switch
     {
         CountOperation => state.Count,
+        SqlApproxDistinct.Name => ((SqlApproxDistinct?)state.Selected)?.Result() ?? 0L,
         SqlEntropy.Name => ((SqlEntropy?)state.Selected)?.Result(state.Count, item.Distinct) ?? 0D,
         _ when SqlPairedStats.Supports(item.Operation) => SqlPairedStats.Read(state.Selected, item.Operation),
         _ when SqlArgExtrema.Supports(item.Operation) => ((SqlArgExtremaState<T>?)state.Selected)?.Result(),
@@ -1262,7 +1263,11 @@ internal sealed class SqlAggregate<T>
         /// <param name="compare">Comparator.</param>
         private void AddStatistic(in Projection item, object? value, Comparison<object?> compare)
         {
-            if (item.Operation == SqlEntropy.Name)
+            if (item.Operation == SqlApproxDistinct.Name)
+            {
+                ((SqlApproxDistinct)(Selected ??= new SqlApproxDistinct())).Add(value!);
+            }
+            else if (item.Operation == SqlEntropy.Name)
             {
                 ((SqlEntropy)(Selected ??= new SqlEntropy())).Add(value!);
             }
@@ -1345,7 +1350,7 @@ internal sealed class SqlAggregate<T>
         /// <returns>Whether to accumulate the input.</returns>
         private bool Accept(in Projection item, object? value) =>
             (value is not null || item.Operation is FirstOperation or LastOperation or ListOperation)
-            && (!item.Distinct || item.Operation == SqlEntropy.Name || (_seen ??= []).Add(value));
+            && (!item.Distinct || item.Operation is SqlEntropy.Name or SqlApproxDistinct.Name || (_seen ??= []).Add(value));
     }
 
     /// <summary>Per-enumeration state for one grouping alternative.</summary>
