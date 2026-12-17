@@ -836,6 +836,7 @@ internal sealed class SqlExpression<T>(
         {
             _offset = start,
             _remaining = _remaining,
+            _tryDepth = _tryDepth,
             Outer = Outer,
             LocalName = LocalName,
             Reference = Reference is null ? null : symbol =>
