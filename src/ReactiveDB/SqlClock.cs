@@ -22,12 +22,12 @@ internal sealed class SqlClock(DateTime instant)
 
     /// <summary>Fast rejection for ordinary queries.</summary>
     private static readonly SearchValues<string> Candidates = SearchValues.Create(
-        ["current_", "localtime", "today", "now", "transaction_timestamp"],
+        ["current_", "localtime", "today", "now", "transaction_timestamp", "age"],
         StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Skips quoted literals and matches whole clock expressions.</summary>
     private static readonly Regex Expressions = new(
-        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
+        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
