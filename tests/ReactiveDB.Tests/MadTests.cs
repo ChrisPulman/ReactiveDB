@@ -28,6 +28,8 @@ public sealed class MadTests
     public async Task DecimalAndEmpty()
     {
         await GroupingAssertions.CheckAsync("SELECT list_mad([1.0,2.0,3.0]), list_mad([NULL]), list_mad([7])", [[1M, null, 0D]]);
+        await GroupingAssertions.CheckAsync("SELECT list_mad([9007199254740992,9007199254740993,9007199254740994])", [[1D]]);
+        await GroupingAssertions.CheckAsync("SELECT list_mad([(-1)::DOUBLE,1::DOUBLE]), list_mad([-1,1])", [[1D, 1D]]);
         await GroupingAssertions.CheckAsync("SELECT mad(i) FROM range(0) t(i)", [[null]]);
         await Assert.That(static async () => await new Database().Current.QuerySql("SELECT list_mad(['x'])", CancellationToken.None).SingleAsync()).Throws<FormatException>();
     }

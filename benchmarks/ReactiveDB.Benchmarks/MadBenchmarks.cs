@@ -16,4 +16,11 @@ public class MadBenchmarks
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyDictionary<string, object?>> Aggregate() =>
         new Database().Current.QuerySql("SELECT mad(i) AS v FROM range(1024) t(i)", CancellationToken.None).SingleAsync();
+
+    /// <summary>Aggregates a computed progression with the same deviations.</summary>
+    /// <returns>Result row.</returns>
+    [Benchmark]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public ValueTask<IReadOnlyDictionary<string, object?>> Computed() =>
+        new Database().Current.QuerySql("SELECT mad(i + 1) AS v FROM range(1024) t(i)", CancellationToken.None).SingleAsync();
 }
