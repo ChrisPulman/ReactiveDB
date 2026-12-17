@@ -43,6 +43,30 @@ public static class AnalyticsExtensions
     /// <param name="source">The source rows.</param>
     extension<T>(IAsyncEnumerable<T> source)
     {
+        /// <summary>Estimates the most frequent non-null values in a single pass.</summary>
+        /// <param name="k">Maximum result size from one through 999,999.</param>
+        /// <param name="cancellationToken">Cancels enumeration.</param>
+        /// <returns>Ranked values, or null if the stream has no non-null observations.</returns>
+        public async ValueTask<IReadOnlyList<T>?> ApproxTopKAsync(int k, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(k);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(k, SqlTopK.Limit);
+            cancellationToken.ThrowIfCancellationRequested();
+            var monitor = new TopK<T>(k, null);
+            await using var cursor = source.GetAsyncEnumerator(cancellationToken);
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (cursor.Current is { } value)
+                {
+                    monitor.Add(value);
+                }
+            }
+
+            return monitor.Result();
+        }
+
         /// <summary>Estimates the number of distinct non-null SQL values.</summary>
         /// <returns>The estimated cardinality.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

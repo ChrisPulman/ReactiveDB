@@ -19,6 +19,7 @@ internal static class SqlListAggregate
     /// <summary>Case-insensitive SQL names mapped to their canonical operations.</summary>
     private static readonly FrozenDictionary<string, string> Operations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
+        [SqlTopK.Name] = SqlTopK.Name,
         [SqlApproxDistinct.Name] = SqlApproxDistinct.Name,
         [SqlEntropy.Name] = SqlEntropy.Name,
         ["FSUM"] = "FSUM",
@@ -92,6 +93,11 @@ internal static class SqlListAggregate
             return null;
         }
 
+        if (operation == SqlTopK.Name)
+        {
+            return row => SqlTopK.Reduce(args, row, Pair);
+        }
+
         if (SqlQuantile.Supports(operation))
         {
             return row => Quantile(args, row, operation, Pair);
@@ -116,6 +122,11 @@ internal static class SqlListAggregate
         if (args[1](row) is not string name || !Operations.TryGetValue(name, out var operation))
         {
             throw new FormatException("Unknown list aggregate.");
+        }
+
+        if (operation == SqlTopK.Name)
+        {
+            return SqlTopK.Reduce(args, row, Pair + 1);
         }
 
         if (SqlQuantile.Supports(operation))
