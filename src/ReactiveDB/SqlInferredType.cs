@@ -10,6 +10,12 @@ namespace ReactiveDB;
 /// <summary>Tracks the common leaf type and deepest observed list for one output column.</summary>
 internal record struct SqlInferredType
 {
+    /// <summary>Validates schema field identifiers.</summary>
+    private static readonly System.Text.RegularExpressions.Regex FieldName = new(
+        @"\A\w+\z",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>SQL type names for scalar query results.</summary>
     private static readonly FrozenDictionary<Type, string> Types = new Dictionary<Type, string>
     {
@@ -98,47 +104,8 @@ internal record struct SqlInferredType
     /// <param name="value">Scalar or list cell.</param>
     /// <param name="depth">Enclosing list count.</param>
     /// <exception cref="FormatException">Inconsistent or excessive nesting.</exception>
-    internal void Observe(object? value, int depth)
-    {
-        if (value is null)
-        {
-            return;
-        }
-
-        if (value is ReadOnlyCollection<object?> list)
-        {
-            if (depth == SqlListType.MaximumDepth || (_type is not null && depth >= _depth))
-            {
-                throw new FormatException("Invalid list nesting in query result.");
-            }
-
-            ObserveWidth(depth, list);
-            for (var i = 0; i < list.Count; i++)
-            {
-                Observe(list[i], depth + 1);
-            }
-
-            return;
-        }
-
-        if (depth != _depth)
-        {
-            throw new FormatException("Inconsistent list dimensions in query result.");
-        }
-
-        if (value is SqlStructValue structure)
-        {
-            ObserveStructure(structure);
-
-            return;
-        }
-
-        _type = CommonType(_type, value.GetType());
-        if (value is decimal number)
-        {
-            _scale = Math.Max(_scale, number.Scale);
-        }
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Observe(object? value, int depth) => Observe(value, depth, depth);
 
     /// <summary>Formats the persisted type using integer leaves for untyped nulls.</summary>
     /// <returns>SQL type declaration.</returns>
@@ -175,11 +142,64 @@ internal record struct SqlInferredType
         return declaration.ToString();
     }
 
+    /// <summary>Observes a cell with a shared nesting budget.</summary>
+    /// <param name="value">Cell value.</param>
+    /// <param name="depth">Local list depth.</param>
+    /// <param name="nesting">Composite depth.</param>
+    /// <exception cref="FormatException">Invalid composite nesting.</exception>
+    private void Observe(object? value, int depth, int nesting)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        if (value is ReadOnlyCollection<object?> list)
+        {
+            if (nesting >= SqlListType.MaximumDepth || (_type is not null && depth >= _depth))
+            {
+                throw new FormatException("Invalid list nesting in query result.");
+            }
+
+            ObserveWidth(depth, list);
+            for (var i = 0; i < list.Count; i++)
+            {
+                Observe(list[i], depth + 1, nesting + 1);
+            }
+
+            return;
+        }
+
+        if (depth != _depth)
+        {
+            throw new FormatException("Inconsistent list dimensions in query result.");
+        }
+
+        if (value is SqlStructValue structure)
+        {
+            ObserveStructure(structure, nesting);
+
+            return;
+        }
+
+        _type = CommonType(_type, value.GetType());
+        if (value is decimal number)
+        {
+            _scale = Math.Max(_scale, number.Scale);
+        }
+    }
+
     /// <summary>Combines observed structure fields.</summary>
     /// <param name="structure">Observed structure.</param>
+    /// <param name="nesting">Total composite depth.</param>
     /// <exception cref="FormatException">Incompatible structure fields.</exception>
-    private void ObserveStructure(SqlStructValue structure)
+    private void ObserveStructure(SqlStructValue structure, int nesting)
     {
+        if (nesting >= SqlListType.MaximumDepth)
+        {
+            throw new FormatException("Composite nesting exceeds the supported depth.");
+        }
+
         _type = CommonType(_type, typeof(SqlStructValue));
         if (_fields is null)
         {
@@ -187,6 +207,11 @@ internal record struct SqlInferredType
             _fields = new(_fields, StringComparer.OrdinalIgnoreCase);
             foreach (var key in structure.Keys)
             {
+                if (string.IsNullOrEmpty(key) || !FieldName.IsMatch(key))
+                {
+                    throw new FormatException("Invalid structure field identifier.");
+                }
+
                 _fields.Add(key, default);
             }
         }
@@ -203,7 +228,7 @@ internal record struct SqlInferredType
                 throw new FormatException("Inconsistent structure fields in query result.");
             }
 
-            field.Observe(pair.Value, 0);
+            field.Observe(pair.Value, 0, nesting + 1);
             _fields[pair.Key] = field;
         }
     }
