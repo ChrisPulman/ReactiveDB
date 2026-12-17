@@ -56,12 +56,7 @@ internal static class SqlJsonTransform
     {
         if (schema.ValueKind == JsonValueKind.Object)
         {
-            var fields = new List<(string Name, Func<JsonElement, object?> Convert)>();
-            foreach (var field in schema.EnumerateObject())
-            {
-                fields.Add((field.Name, Compile(field.Value, strict)));
-            }
-
+            var fields = CompileFields(schema, strict);
             return value =>
             {
                 if (value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
@@ -74,13 +69,13 @@ internal static class SqlJsonTransform
                     return Failure(strict);
                 }
 
-                var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+                var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
                 foreach (var field in fields)
                 {
                     result.Add(field.Name, field.Convert(value.TryGetProperty(field.Name, out var item) ? item : default));
                 }
 
-                return result;
+                return new SqlStructValue(result);
             };
         }
 
@@ -119,6 +114,28 @@ internal static class SqlJsonTransform
                 return null;
             }
         };
+    }
+
+    /// <summary>Validates and compiles target fields.</summary>
+    /// <param name="schema">Target object.</param>
+    /// <param name="strict">Strict conversion.</param>
+    /// <returns>Compiled fields.</returns>
+    /// <exception cref="FormatException">Duplicate or invalid target fields.</exception>
+    private static List<(string Name, Func<JsonElement, object?> Convert)> CompileFields(JsonElement schema, bool strict)
+    {
+        var fields = new List<(string Name, Func<JsonElement, object?> Convert)>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in schema.EnumerateObject())
+        {
+            if (!names.Add(field.Name))
+            {
+                throw new FormatException("Duplicate JSON target field.");
+            }
+
+            fields.Add((field.Name, Compile(field.Value, strict)));
+        }
+
+        return fields;
     }
 
     /// <summary>Resolves a target scalar conversion.</summary>
