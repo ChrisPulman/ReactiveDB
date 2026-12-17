@@ -44,7 +44,27 @@ internal static class SqlMath
     /// <param name="right">Right operand.</param>
     /// <param name="operation">Operator.</param>
     /// <returns>Numeric result.</returns>
-    private static object Numeric(object left, object right, string operation)
+    private static object? Numeric(object left, object right, string operation)
+    {
+        if (operation is not ("//" or "%"))
+        {
+            return Promoted(left, right, operation);
+        }
+
+        if (SqlQuotient.SameWidth(left, right))
+        {
+            return SqlQuotient.Exact(left, right, operation);
+        }
+
+        return SqlQuotient.IsNull(left, right) ? null : Promoted(left, right, operation);
+    }
+
+    /// <summary>Applies arithmetic after handling exact integer division and null divisors.</summary>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="operation">Bound operator.</param>
+    /// <returns>Numeric result.</returns>
+    private static object Promoted(object left, object right, string operation)
     {
         if (left is Int128 || right is Int128)
         {
