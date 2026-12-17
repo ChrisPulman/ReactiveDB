@@ -19,6 +19,11 @@ internal sealed class SqlRegex(bool whole)
     /// <exception cref="FormatException">Invalid arity or option.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "REGEXP_EXTRACT")
+        {
+            return SqlRegexExtract.Bind(args);
+        }
+
         if (name == "REGEXP_EXTRACT_ALL")
         {
             return SqlRegexAll.Bind(args);

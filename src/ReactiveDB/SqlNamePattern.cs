@@ -96,6 +96,9 @@ internal sealed class SqlNamePattern
         Character = 7,
     }
 
+    /// <summary>Gets the parsed number of capture groups.</summary>
+    internal int GroupCount => _groups;
+
     /// <summary>Matches a column name and returns its captures.</summary>
     /// <param name="name">Input column label.</param>
     /// <returns>The name and numbered captures, or null for no match.</returns>
