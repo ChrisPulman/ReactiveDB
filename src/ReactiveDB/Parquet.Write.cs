@@ -187,7 +187,7 @@ public static partial class Parquet
                 throw new ArgumentException("Value does not match schema.", nameof(row));
             }
 
-            values[i] = value is byte[] binary ? binary.AsSpan().ToArray() : value;
+            values[i] = WritePhysicalValue(value);
         }
 
         return values;
@@ -206,12 +206,12 @@ public static partial class Parquet
             return (0, "BOOLEAN");
         }
 
-        if (type == typeof(int))
+        if (Array.IndexOf(WriteInt32Types, type) >= 0)
         {
             return (1, "INT32");
         }
 
-        if (type == typeof(long))
+        if (type == typeof(long) || type == typeof(ulong))
         {
             return (WriteValue2, "INT64");
         }
@@ -413,6 +413,7 @@ public static partial class Parquet
                     element.Int(WriteValue6, 0);
                 }
 
+                WriteLogicalAnnotation(element, c.Value);
                 elements.Add(element.Finish());
             }
 
