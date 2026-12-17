@@ -63,10 +63,28 @@ public static partial class Parquet
     /// <returns>The number of rows written.</returns>
     /// <exception cref="ArgumentException">Invalid schema, stream or values.</exception>
     /// <exception cref="ArgumentNullException">An argument or row is null.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static ValueTask<long> WriteAsync(
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
+        IReadOnlyDictionary<string, Type> schema,
+        Stream destination,
+        CancellationToken cancellationToken) => WriteAsync(rows, schema, destination, ParquetCompression.Uncompressed, cancellationToken);
+
+    /// <summary>Writes optional flat columns using a selected page codec.</summary>
+    /// <param name="rows">Input rows.</param>
+    /// <param name="schema">Column schema.</param>
+    /// <param name="destination">Output stream.</param>
+    /// <param name="compression">Page codec.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Written row count.</returns>
+    /// <exception cref="ArgumentException">Invalid stream, schema or values.</exception>
+    /// <exception cref="ArgumentNullException">Null arguments.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Unknown codec.</exception>
     public static async ValueTask<long> WriteAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyDictionary<string, Type> schema,
         Stream destination,
+        ParquetCompression compression,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(rows);
@@ -76,6 +94,11 @@ public static partial class Parquet
         if (!destination.CanWrite)
         {
             throw new ArgumentException("Stream must be writable.", nameof(destination));
+        }
+
+        if (!Enum.IsDefined(compression))
+        {
+            throw new ArgumentOutOfRangeException(nameof(compression));
         }
 
         var columnList = new List<KeyValuePair<string, Type>>();
@@ -96,7 +119,7 @@ public static partial class Parquet
             _ = WriteType(c.Value);
         }
 
-        var writer = new WriteOutput(columns, destination, cancellationToken);
+        var writer = new WriteOutput(columns, destination, compression, cancellationToken);
         return await writer.Run(rows).ConfigureAwait(false);
     }
 
@@ -230,8 +253,9 @@ public static partial class Parquet
     /// <summary>Owns state for one output file.</summary>
     /// <param name="columns">Validated schema.</param>
     /// <param name="destination">Output stream.</param>
+    /// <param name="compression">Page codec.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
-    private sealed class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, CancellationToken cancellationToken)
+    private sealed class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, ParquetCompression compression, CancellationToken cancellationToken)
     {
         /// <summary>Accumulated row group metadata.</summary>
         private readonly List<byte[]> _groups = [];
@@ -294,10 +318,16 @@ public static partial class Parquet
                 var c = columns[i];
                 var type = WriteType(c.Value);
                 var body = WriteBody(_batch, i, type.Name);
+                var encoded = compression switch
+                {
+                    ParquetCompression.Gzip => ParquetGzip.Compress(body),
+                    ParquetCompression.Snappy => ParquetSnappyEncoder.Compress(body),
+                    _ => body,
+                };
                 var page = new WriteCompact();
                 page.Int(1, 0);
                 page.Int(WriteValue2, body.Length);
-                page.Int(WriteValue3, body.Length);
+                page.Int(WriteValue3, encoded.Length);
                 var data = new WriteCompact();
                 data.Int(1, _batch.Count);
                 data.Int(WriteValue2, 0);
@@ -306,17 +336,17 @@ public static partial class Parquet
                 page.Struct(WriteValue5, data.Finish());
                 var header = page.Finish();
                 var offset = _position;
-                var length = header.Length + body.Length;
+                var length = header.Length + encoded.Length;
                 await Emit(header);
-                await Emit(body);
-                size += length;
+                await Emit(encoded);
+                size += header.Length + body.Length;
                 var meta = new WriteCompact();
                 meta.Int(1, type.Id);
                 meta.List(WriteValue2, WriteValue5, [WriteNumber(0), WriteNumber(WriteValue3)]);
                 meta.List(WriteValue3, WriteValue8, [WriteString(c.Key)]);
-                meta.Int(WriteValue4, 0);
+                meta.Int(WriteValue4, (int)compression);
                 meta.Int(WriteValue5, _batch.Count, true);
-                meta.Int(WriteValue6, length, true);
+                meta.Int(WriteValue6, header.Length + body.Length, true);
                 meta.Int(WriteValue7, length, true);
                 meta.Int(WriteValue9, offset, true);
                 var chunk = new WriteCompact();

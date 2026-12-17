@@ -8,10 +8,15 @@ namespace ReactiveDB.Benchmarks;
 
 /// <summary>Measures flat Parquet output materialization.</summary>
 [MemoryDiagnoser]
+[System.Diagnostics.DebuggerDisplay("{Compression}")]
 public class ParquetWriteBenchmarks
 {
     /// <summary>Benchmark row count.</summary>
     private const int RowCount = 1024;
+
+    /// <summary>Gets or sets the page codec.</summary>
+    [Params(ParquetCompression.Uncompressed, ParquetCompression.Snappy, ParquetCompression.Gzip)]
+    public ParquetCompression Compression { get; set; }
 
     /// <summary>Writes a complete file to memory.</summary>
     /// <returns>Materialized file bytes.</returns>
@@ -19,7 +24,7 @@ public class ParquetWriteBenchmarks
     public async Task<byte[]> Write()
     {
         await using var output = new MemoryStream();
-        await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(int) }, output, CancellationToken.None);
+        await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(int) }, output, Compression, CancellationToken.None);
         return output.ToArray();
     }
 

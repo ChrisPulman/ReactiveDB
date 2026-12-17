@@ -28,6 +28,64 @@ public sealed class ParquetWriteTests
     /// <summary>Fixture value 1025.</summary>
     private const int Fixture1025 = 1025;
 
+    /// <summary>Checks raw encoder boundaries and distant random sequences.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SnappyEncoder()
+    {
+        var random = new byte[ushort.MaxValue + Fixture1025];
+        System.Security.Cryptography.RandomNumberGenerator.Fill(random);
+        var distant = new byte[ushort.MaxValue + Fixture1025];
+        Convert.FromHexString("01020304").CopyTo(distant, 0);
+        Convert.FromHexString("01020304").CopyTo(distant, distant.Length - Fixture4);
+        foreach (var bytes in new[] { Array.Empty<byte>(), new byte[] { 1 }, new byte[Fixture1025], random, distant })
+        {
+            var compressed = ParquetSnappyEncoder.Compress(bytes);
+            await Assert.That(ParquetSnappy.Decompress(compressed, bytes.Length)).IsEquivalentTo(bytes);
+        }
+
+        await Assert.ThrowsAsync<ArgumentNullException>(static () =>
+        {
+            _ = ParquetSnappyEncoder.Compress(null!);
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>Reads every selectable page codec through the actual reader.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CompressionRoundTrip()
+    {
+        foreach (var codec in Enum.GetValues<ParquetCompression>())
+        {
+            await using var output = new MemoryStream();
+            await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(int) }, output, codec, CancellationToken.None);
+            output.Position = 0;
+            var count = 0;
+            await foreach (var row in Parquet.ReadAsync(output, CancellationToken.None))
+            {
+                await Assert.That(row["x"]).IsEqualTo(Fixture42);
+                count++;
+            }
+
+            await Assert.That(count).IsEqualTo(1);
+            await using var large = new MemoryStream();
+            await Parquet.WriteAsync(ManyRows(), new Dictionary<string, Type> { ["Int32"] = typeof(int) }, large, codec, CancellationToken.None);
+            large.Position = 0;
+            var total = 0;
+            await foreach (var row in Parquet.ReadAsync(large, CancellationToken.None))
+            {
+                total++;
+            }
+
+            await Assert.That(total).IsEqualTo(Fixture1025);
+        }
+
+        await using var invalid = new MemoryStream();
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(int) }, invalid, (ParquetCompression)(-1), CancellationToken.None).AsTask());
+    }
+
     /// <summary>Checks the exact single optional integer page bytes.</summary>
     /// <returns>Test completion.</returns>
     [Test]
