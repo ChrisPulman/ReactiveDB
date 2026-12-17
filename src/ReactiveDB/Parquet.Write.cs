@@ -186,7 +186,7 @@ public static partial class Parquet
             return (0, "BOOLEAN");
         }
 
-        if (Array.IndexOf(new[] { typeof(int), typeof(sbyte), typeof(byte), typeof(short), typeof(ushort), typeof(uint), typeof(DateOnly) }, type) >= 0)
+        if (Array.IndexOf(WriteInt32Types, type) >= 0)
         {
             return (1, "INT32");
         }

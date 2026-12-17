@@ -37,6 +37,20 @@ public static partial class Parquet
     /// <summary>Logical wire constant.</summary>
     private const int LogicalHex13 = 0x13;
 
+    /// <summary>Supported physical INT32 CLR types.</summary>
+    private static readonly Type[] WriteInt32Types = [typeof(int), typeof(sbyte), typeof(byte), typeof(short), typeof(ushort), typeof(uint), typeof(DateOnly)];
+
+    /// <summary>Reusable integer annotations, kept private.</summary>
+    private static readonly Dictionary<Type, (int Converted, byte[] Parameters)> WriteLogicalAnnotations = new()
+    {
+        [typeof(sbyte)] = (WriteValue15, [LogicalHex13, WriteValue8, LogicalHex11, 0]),
+        [typeof(short)] = (WriteValue15 + 1, [LogicalHex13, Logical16, LogicalHex11, 0]),
+        [typeof(byte)] = (Logical11, [LogicalHex13, WriteValue8, LogicalHex12, 0]),
+        [typeof(ushort)] = (WriteValue12, [LogicalHex13, Logical16, LogicalHex12, 0]),
+        [typeof(uint)] = (Logical13, [LogicalHex13, Logical32, LogicalHex12, 0]),
+        [typeof(ulong)] = (Logical14, [LogicalHex13, Logical64, LogicalHex12, 0]),
+    };
+
     /// <summary>Converts exact CLR values to their physical representation.</summary>
     /// <param name="value">Validated value.</param>
     /// <returns>Physical value.</returns>
@@ -58,29 +72,22 @@ public static partial class Parquet
     /// <param name="type">CLR type.</param>
     private static void WriteLogicalAnnotation(WriteCompact element, Type type)
     {
-        var annotations = new Dictionary<Type, (int Converted, byte[] Parameters)>
+        if (type != typeof(DateOnly) && !WriteLogicalAnnotations.ContainsKey(type))
         {
-            [typeof(sbyte)] = (WriteValue15, [LogicalHex13, WriteValue8, LogicalHex11, 0]),
-            [typeof(short)] = (WriteValue15 + 1, [LogicalHex13, Logical16, LogicalHex11, 0]),
-            [typeof(byte)] = (Logical11, [LogicalHex13, WriteValue8, LogicalHex12, 0]),
-            [typeof(ushort)] = (WriteValue12, [LogicalHex13, Logical16, LogicalHex12, 0]),
-            [typeof(uint)] = (Logical13, [LogicalHex13, Logical32, LogicalHex12, 0]),
-            [typeof(ulong)] = (Logical14, [LogicalHex13, Logical64, LogicalHex12, 0]),
-        };
+            return;
+        }
+
         var logical = new WriteCompact();
         if (type == typeof(DateOnly))
         {
             element.Int(WriteValue6, WriteValue6);
             logical.Struct(WriteValue6, [0]);
         }
-        else if (annotations.TryGetValue(type, out var annotation))
-        {
-            element.Int(WriteValue6, annotation.Converted);
-            logical.Struct(Logical10, annotation.Parameters);
-        }
         else
         {
-            return;
+            var annotation = WriteLogicalAnnotations[type];
+            element.Int(WriteValue6, annotation.Converted);
+            logical.Struct(Logical10, annotation.Parameters);
         }
 
         element.Struct(Logical10, logical.Finish());
