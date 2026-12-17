@@ -38,13 +38,13 @@ public sealed class CsvDifferentialTests
                 var encoded = $"{string.Join(delimiter, fields)}\r\n";
                 using var reader = new FragmentedReader(encoded, 1 + Next(ref state, maximumFragment));
                 var actual = await Csv.ReadAsync(reader, options, CancellationToken.None).SingleAsync();
-                await Assert.That(actual).IsEquivalentTo(expected);
+                await Assert.That(actual).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
                 var table = new Table<int, string?[]>(static _ => 0);
                 _ = await table.InsertAsync([expected]);
                 await using var writer = new StringWriter(CultureInfo.InvariantCulture);
                 await Assert.That(await Csv.WriteAsync(table.ReadAsync(), writer, options, CancellationToken.None)).IsEqualTo(1L);
                 using var written = new FragmentedReader(writer.ToString(), 1);
-                await Assert.That(await Csv.ReadAsync(written, options, CancellationToken.None).SingleAsync()).IsEquivalentTo(expected);
+                await Assert.That(await Csv.ReadAsync(written, options, CancellationToken.None).SingleAsync()).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
             }
         }
     }
