@@ -125,7 +125,7 @@ internal sealed class SqlAggregate<T>
 
             var item = _binder.Bind(expression, columns, filter);
             var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
-            return reductions[(expression, filter)] = read;
+            return reductions[(expression, filter)] = SqlJsonAggregate.Wrap(expression, read);
         }
     }
 
@@ -771,6 +771,9 @@ internal sealed class SqlAggregate<T>
     /// <summary>Resolves a reduction and records whether input scanning is necessary.</summary>
     private struct Binder
     {
+        /// <summary>JSON array aggregate name.</summary>
+        private const string JsonArrayOperation = "JSON_GROUP_ARRAY";
+
         /// <summary>Shared non-null sentinel for COUNT(*).</summary>
         private static readonly object Wildcard = new();
 
@@ -822,10 +825,60 @@ internal sealed class SqlAggregate<T>
                 return BindPair(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
+            if (operation is JsonArrayOperation or "JSON_GROUP_OBJECT")
+            {
+                RequiresScan = true;
+                return BindJson(operation, argument, columns, distinct, predicate, order, Outer);
+            }
+
             var quantile = SqlQuantile.Bind(operation, ref argument);
             var separator = Delimiter(operation, ref argument);
             var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator, Quantile = quantile };
             return BindOrdering(item, argument, order, columns);
+        }
+
+        /// <summary>Binds JSON aggregation through the text accumulator.</summary>
+        /// <param name="operation">Aggregate name.</param>
+        /// <param name="argument">Arguments.</param>
+        /// <param name="columns">Input bindings.</param>
+        /// <param name="distinct">Distinct modifier.</param>
+        /// <param name="filter">Filter modifier.</param>
+        /// <param name="order">Ordering modifier.</param>
+        /// <param name="outer">Enclosing scope.</param>
+        /// <returns>Text accumulation projection.</returns>
+        /// <exception cref="FormatException">Invalid arguments.</exception>
+        private static Projection BindJson(string operation, string argument, Dictionary<string, Func<T, object?>> columns, bool distinct, Func<T, bool?>? filter, string? order, SqlCorrelation? outer)
+        {
+            const int pair = 2;
+            var parts = SqlGrammar.Split(argument);
+            var array = operation == JsonArrayOperation;
+            if (parts.Length != (array ? 1 : pair) || distinct || order is not null || filter is not null)
+            {
+                throw new FormatException("Invalid JSON aggregate arguments or modifiers.");
+            }
+
+            var readers = new List<Func<T, object?>>();
+            foreach (var part in parts)
+            {
+                readers.Add(new SqlExpression<T>(part, columns) { Outer = outer }.Bind());
+            }
+
+            var json = SqlJsonWrite.Bind(array ? "TO_JSON" : "JSON_OBJECT", readers)!;
+            return new(
+                TextOperation,
+                row =>
+                {
+                    if (!array && readers[0](row) is null)
+                    {
+                        throw new FormatException("JSON aggregate keys cannot be null.");
+                    }
+
+                    var text = (string?)json(row);
+                    return array ? text ?? "null" : text![1..^1];
+                },
+                false,
+                null,
+                ",");
         }
 
         /// <summary>Binds value-associated extrema and optional tie ordering.</summary>
