@@ -46,6 +46,33 @@ internal static class SqlEpoch
         return row => read(row) is { } value ? Evaluate(name, value) : null;
     }
 
+    /// <summary>Recognizes the Julian day field and its short spelling.</summary>
+    /// <param name="unit">Field name.</param>
+    /// <returns>Whether this is a Julian day.</returns>
+    internal static bool IsJulian(string unit) => unit.Equals("julian", StringComparison.OrdinalIgnoreCase) || unit.Equals("jd", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Reads a midnight-based Julian day, retaining fractional days for timestamps.</summary>
+    /// <param name="value">Date or timestamp.</param>
+    /// <returns>Julian day number.</returns>
+    /// <exception cref="FormatException">A date component is required.</exception>
+    internal static object Julian(object value)
+    {
+        const int firstDay = 1_721_426;
+        return value switch
+        {
+            DateOnly day => (double)(day.DayNumber + firstDay),
+            DateTime timestamp => DateOnly.FromDateTime(timestamp).DayNumber + firstDay + ((double)TimeOnly.FromDateTime(timestamp).Ticks / TimeSpan.TicksPerDay),
+            _ => throw new FormatException("Julian day requires a DATE or TIMESTAMP."),
+        };
+    }
+
+    /// <summary>Returns fractional seconds for a temporal value.</summary>
+    /// <param name="value">Temporal value.</param>
+    /// <returns>Elapsed seconds.</returns>
+    internal static object Seconds(object value) => value is Interval interval
+        ? SqlIntervalFields.Reader(EpochName)(interval)
+        : (double)Ticks(value) / TimeSpan.TicksPerSecond;
+
     /// <summary>Converts a scalar value according to the requested unit.</summary>
     /// <param name="name">Function name.</param>
     /// <param name="value">Non-null input.</param>
@@ -64,13 +91,6 @@ internal static class SqlEpoch
 
         return name == EpochName ? Seconds(value) : Units(name, value);
     }
-
-    /// <summary>Returns fractional seconds for a temporal value.</summary>
-    /// <param name="value">Temporal value.</param>
-    /// <returns>Elapsed seconds.</returns>
-    private static object Seconds(object value) => value is Interval interval
-        ? SqlIntervalFields.Reader(EpochName)(interval)
-        : (double)Ticks(value) / TimeSpan.TicksPerSecond;
 
     /// <summary>Returns integer units, with checked range.</summary>
     /// <param name="name">Requested unit.</param>

@@ -26,6 +26,7 @@ internal sealed class SqlExpression<T>(
     private static readonly FrozenDictionary<string, Func<object, object>> Unary = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
         ["ABS"] = Absolute,
+        ["JULIAN"] = SqlEpoch.Julian,
         ["BIT_COUNT"] = SqlBitCount.Count,
         ["DAYNAME"] = SqlCalendarLabels.DayName,
         ["MONTHNAME"] = SqlCalendarLabels.MonthName,
