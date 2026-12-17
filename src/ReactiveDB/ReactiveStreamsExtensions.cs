@@ -11,6 +11,38 @@ namespace ReactiveDB;
 /// <summary>Bridges asynchronous rows to the ReactiveUI.Primitives signal APIs.</summary>
 public static class ReactiveStreamsExtensions
 {
+    /// <summary>Observes materialized SQL results from committed in-memory snapshots.</summary>
+    /// <param name="database">Database to observe.</param>
+    extension(Database database)
+    {
+        /// <summary>Observes a query at each committed snapshot.</summary>
+        /// <param name="sql">SQL query.</param>
+        /// <param name="cancellationToken">Observation cancellation.</param>
+        /// <returns>A cold stream of versioned results.</returns>
+        public IObservable<QueryObservation> ObserveQuery(string sql, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+            return QueryObservationMaterializer.ObserveSnapshots(database.WatchAsync(cancellationToken), sql, cancellationToken).ToSignal(cancellationToken);
+        }
+    }
+
+    /// <summary>Observes materialized SQL results from committed file snapshots.</summary>
+    /// <param name="database">Database to observe.</param>
+    extension(DatabaseFile database)
+    {
+        /// <summary>Observes a query at each committed snapshot.</summary>
+        /// <param name="sql">SQL query.</param>
+        /// <param name="cancellationToken">Observation cancellation.</param>
+        /// <returns>A cold stream of versioned results.</returns>
+        public IObservable<QueryObservation> ObserveQuery(string sql, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+            return QueryObservationMaterializer.ObserveSnapshots(database.WatchAsync(cancellationToken), sql, cancellationToken).ToSignal(cancellationToken);
+        }
+    }
+
     /// <summary>Reactive bridges for asynchronous rows.</summary>
     /// <typeparam name="T">The row type.</typeparam>
     /// <param name="source">The rows.</param>

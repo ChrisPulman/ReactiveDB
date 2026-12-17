@@ -1,0 +1,3 @@
+# Query observation
+
+ObserveQuery(sql, cancellationToken) creates a cold signal for Database and DatabaseFile. Each subscription evaluates its initial snapshot and subsequent observed commits once, materializing immutable row maps with the commit Version. Slow consumers may coalesce commits according to WatchAsync. SQL errors reach the error channel. Cancellation and subscription disposal stop observation using the signal primitive conventions; cancellation does not send a terminal notification. Retained row maps and their outer result array cannot be modified. Values retain the SQL runtime representation.
