@@ -36,7 +36,8 @@ internal static class SqlScalarExtrema
     /// <param name="name">Function.</param>
     /// <param name="args">Readers.</param>
     /// <returns>Bound selector or null.</returns>
-    internal static Func<T, object?>? OrInteger<T>(string name, List<Func<T, object?>> args) => Bind(name, args) ?? SqlIntegerMath.Bind(name, args) ?? SqlLogarithms.Bind(name, args);
+    internal static Func<T, object?>? OrInteger<T>(string name, List<Func<T, object?>> args) =>
+        SqlImplicitCast.Bind(name, args) ?? Bind(name, args) ?? SqlIntegerMath.Bind(name, args) ?? SqlLogarithms.Bind(name, args);
 
     /// <summary>Reads each operand once and ignores nulls.</summary>
     /// <typeparam name="T">Row type.</typeparam>
