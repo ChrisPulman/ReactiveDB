@@ -13,4 +13,8 @@ public enum ParquetCompression
     Snappy = 1,
     /// <summary>Gzip members.</summary>
     Gzip = 2,
+    /// <summary>Brotli compressed pages.</summary>
+    Brotli = 3,
+    /// <summary>Raw LZ4 blocks.</summary>
+    Lz4Raw = 4,
 }

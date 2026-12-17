@@ -320,6 +320,8 @@ public static partial class Parquet
                 var body = WriteBody(_batch, i, type.Name);
                 var encoded = compression switch
                 {
+                    ParquetCompression.Brotli => ParquetBrotli.Compress(body),
+                    ParquetCompression.Lz4Raw => ParquetLz4.Compress(body),
                     ParquetCompression.Gzip => ParquetGzip.Compress(body),
                     ParquetCompression.Snappy => ParquetSnappyEncoder.Compress(body),
                     _ => body,
@@ -344,7 +346,8 @@ public static partial class Parquet
                 meta.Int(1, type.Id);
                 meta.List(WriteValue2, WriteValue5, [WriteNumber(0), WriteNumber(WriteValue3)]);
                 meta.List(WriteValue3, WriteValue8, [WriteString(c.Key)]);
-                meta.Int(WriteValue4, (int)compression);
+                const int Lz4RawWireCodec = 7;
+                meta.Int(WriteValue4, compression switch { ParquetCompression.Brotli => WriteValue4, ParquetCompression.Lz4Raw => Lz4RawWireCodec, _ => (int)compression });
                 meta.Int(WriteValue5, _batch.Count, true);
                 meta.Int(WriteValue6, header.Length + body.Length, true);
                 meta.Int(WriteValue7, length, true);
