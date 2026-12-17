@@ -22,6 +22,11 @@ internal static class SqlTextPadding
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "TO_BASE")
+        {
+            return SqlToBase.Bind(args);
+        }
+
         if (name == "BAR")
         {
             return SqlBar.Bind(args);
