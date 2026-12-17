@@ -34,4 +34,38 @@ public sealed class QuotientTests
             await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
         }
     }
+
+    /// <summary>Retains single precision and exercises exact decimal and binary divisors.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task Fractional()
+    {
+        const float quotient = 3.5F;
+        const double half = 0.5;
+        await GroupingAssertions.CheckAsync(
+            "SELECT a // b, a % b, fmod(a,b), fmod(a,2) FROM (SELECT CAST(7 AS FLOAT) AS a, CAST(2 AS FLOAT) AS b) AS data",
+            [[quotient, 1F, 1F, 1D]]);
+        await GroupingAssertions.CheckAsync("SELECT 1.0 % 2.0, 1.0 // 2.0, 1e0 % 2e0, 1e0 // 2e0", [[1M, half, 1D, half]]);
+    }
+
+    /// <summary>Ensures exact widths survive division, including values beyond double precision.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task IntegerWidths()
+    {
+        object[] values = [(sbyte)1, (byte)1, (short)1, (ushort)1, 1, 1U, 1L, 1UL, (Int128)1];
+        var columns = new Dictionary<string, Func<object, object?>> { ["n"] = static value => value };
+        var rows = await values.ToAsyncEnumerable().QuerySql("SELECT divide(n,n) AS q FROM inputs", columns).ToArrayAsync();
+        for (var index = 0; index < values.Length; index++)
+        {
+            await Assert.That(rows[index]["q"]).IsEqualTo(values[index]);
+        }
+
+        const ulong two = 2;
+        await GroupingAssertions.CheckAsync(
+            "SELECT CAST('18446744073709551615' AS UBIGINT) // CAST(2 AS UBIGINT), CAST('-2147483648' AS INTEGER) % -1, 1 % CAST(2 AS BIGINT)",
+            [[ulong.MaxValue / two, 0, 1L]]);
+        await GroupingAssertions.CheckAsync("SELECT 1 % CAST(0 AS BIGINT), CAST(7 AS DOUBLE) % 2, mod(7,CAST(2 AS DOUBLE)), fmod(1e20,3), fmod(7,-2)", [[null, 1D, 1D, 1D, -1D]]);
+        await Assert.That(static async () => await new Database().Current.QuerySql("SELECT TRUE // TRUE", CancellationToken.None).SingleAsync()).Throws<FormatException>();
+    }
 }
