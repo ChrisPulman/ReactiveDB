@@ -47,17 +47,69 @@ internal sealed class SqlRegex(bool whole)
     /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
     /// <param name="expression">Pattern text.</param>
     /// <param name="ignoreCase">Ignore character case.</param>
+    /// <param name="dotNewline">Allow dots to consume newlines.</param>
     /// <returns>Parsed pattern.</returns>
-    internal SqlNamePattern Resolve(string expression, bool ignoreCase)
+    internal SqlNamePattern Resolve(string expression, bool ignoreCase, bool dotNewline = false)
     {
         var parsed = Volatile.Read(ref _pattern);
-        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase))
+        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase, dotNewline))
         {
-            parsed = new(expression, whole, false, ignoreCase);
+            parsed = new(expression, whole, false, ignoreCase, dotNewline);
             Volatile.Write(ref _pattern, parsed);
         }
 
         return parsed;
+    }
+
+    /// <summary>Parses ordered predicate options.</summary>
+    /// <param name="flags">Option text.</param>
+    /// <returns>Literal, case and newline modes.</returns>
+    /// <exception cref="FormatException">Unsupported option.</exception>
+    private static (bool Literal, bool IgnoreCase, bool DotNewline) ParseFlags(string flags)
+    {
+        var dotNewline = false;
+        var literal = false;
+        var ignoreCase = false;
+        foreach (var flag in flags)
+        {
+            switch (flag)
+            {
+                case 'c':
+                {
+                    ignoreCase = false;
+                    break;
+                }
+
+                case 'i':
+                {
+                    ignoreCase = true;
+                    break;
+                }
+
+                case 's':
+                {
+                    dotNewline = true;
+                    break;
+                }
+
+                case 'm' or 'n' or 'p':
+                {
+                    dotNewline = false;
+                    break;
+                }
+
+                case 'l':
+                {
+                    literal = true;
+                    break;
+                }
+
+                default:
+                    throw new FormatException("Unsupported regex option.");
+            }
+        }
+
+        return (literal, ignoreCase, dotNewline);
     }
 
     /// <summary>Evaluates one bounded match.</summary>
@@ -75,34 +127,7 @@ internal sealed class SqlRegex(bool whole)
 
         var text = SqlMath.Text(input)!;
         var expression = SqlMath.Text(pattern)!;
-        var literal = false;
-        var ignoreCase = false;
-        foreach (var flag in SqlMath.Text(flags)!)
-        {
-            switch (flag)
-            {
-                case 'c':
-                {
-                    ignoreCase = false;
-                    break;
-                }
-
-                case 'i':
-                {
-                    ignoreCase = true;
-                    break;
-                }
-
-                case 'l':
-                {
-                    literal = true;
-                    break;
-                }
-
-                default:
-                    throw new FormatException("Unsupported regex option.");
-            }
-        }
+        var (literal, ignoreCase, dotNewline) = ParseFlags(SqlMath.Text(flags)!);
 
         if (literal)
         {
@@ -110,6 +135,6 @@ internal sealed class SqlRegex(bool whole)
             return SqlComparison.Box(whole ? string.Equals(text, expression, comparison) : text.Contains(expression, comparison));
         }
 
-        return SqlComparison.Box(Resolve(expression, ignoreCase).Match(text) is not null);
+        return SqlComparison.Box(Resolve(expression, ignoreCase, dotNewline).Match(text) is not null);
     }
 }
