@@ -15,6 +15,9 @@ internal static class SqlByteSize
     /// <summary>Precision used for the fractional digit.</summary>
     private const int Tenths = 10;
 
+    /// <summary>Binary unit suffixes in ascending order.</summary>
+    private static readonly string[] Units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+
     /// <summary>Binds the byte-size functions.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="name">Uppercase function name.</param>
@@ -47,16 +50,15 @@ internal static class SqlByteSize
             return string.Create(CultureInfo.InvariantCulture, $"{value} {(magnitude == 1 ? "byte" : "bytes")}");
         }
 
-        string[] units = ["KiB", "MiB", "GiB", "TiB", "PiB"];
         var unit = 0;
         magnitude /= UnitSize;
-        while (magnitude >= UnitSize && unit < units.Length - 1)
+        while (magnitude >= UnitSize && unit < Units.Length - 1)
         {
             magnitude /= UnitSize;
             unit++;
         }
 
         var tenths = decimal.Truncate(magnitude * Tenths) / Tenths;
-        return string.Create(CultureInfo.InvariantCulture, $"{(value < 0 ? "-" : string.Empty)}{tenths:F1} {units[unit]}");
+        return string.Create(CultureInfo.InvariantCulture, $"{(value < 0 ? "-" : string.Empty)}{tenths:F1} {Units[unit]}");
     }
 }
