@@ -41,7 +41,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token, SqlSequenceBindings? sequences = null, DateTime started = default)
     {
         ArgumentNullException.ThrowIfNull(sql);
-        sql = SqlUnnestSyntax.Tables(sql);
+        sql = SqlUnnestSyntax.Tables(SqlRegexRows.Rewrite(sql));
         var time = SqlClock.Bind(sql, started);
         if (time is null && sequences is null && !SqlNesting.Nested.IsMatch(sql))
         {
