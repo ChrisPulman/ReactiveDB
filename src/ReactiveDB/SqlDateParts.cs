@@ -24,6 +24,12 @@ internal static class SqlDateParts
         ["MINUTES"] = DateField.Minute,
         ["SECOND"] = DateField.Second,
         ["SECONDS"] = DateField.Second,
+        ["MILLISECOND"] = DateField.Millisecond,
+        ["MILLISECONDS"] = DateField.Millisecond,
+        ["MS"] = DateField.Millisecond,
+        ["MICROSECOND"] = DateField.Microsecond,
+        ["MICROSECONDS"] = DateField.Microsecond,
+        ["US"] = DateField.Microsecond,
     };
 
     /// <summary>Supported calendar field identifiers.</summary>
@@ -43,6 +49,10 @@ internal static class SqlDateParts
         Minute = 5,
         /// <summary>The Second field.</summary>
         Second = 6,
+        /// <summary>Second plus fractional milliseconds.</summary>
+        Millisecond = 7,
+        /// <summary>Second plus fractional microseconds.</summary>
+        Microsecond = 8,
     }
 
     /// <summary>Binds a date function.</summary>
@@ -120,6 +130,11 @@ internal static class SqlDateParts
             return SqlIntervalFields.Evaluate(unit, duration, truncate);
         }
 
+        if (value is TimeOnly clock)
+        {
+            return Clock(unit, clock, truncate);
+        }
+
         var date = value switch
         {
             DateOnly day => day.ToDateTime(TimeOnly.MinValue),
@@ -141,7 +156,9 @@ internal static class SqlDateParts
                 DateField.Day => date.Ticks / TimeSpan.TicksPerDay * TimeSpan.TicksPerDay,
                 DateField.Hour => date.Ticks / TimeSpan.TicksPerHour * TimeSpan.TicksPerHour,
                 DateField.Minute => date.Ticks / TimeSpan.TicksPerMinute * TimeSpan.TicksPerMinute,
-                _ => date.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond,
+                DateField.Second => date.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond,
+                DateField.Millisecond => date.Ticks / TimeSpan.TicksPerMillisecond * TimeSpan.TicksPerMillisecond,
+                _ => date.Ticks / TimeSpan.TicksPerMicrosecond * TimeSpan.TicksPerMicrosecond,
             };
             var result = new DateTime(ticks, date.Kind);
             return value is DateOnly ? (object)DateOnly.FromDateTime(result) : result;
@@ -155,7 +172,39 @@ internal static class SqlDateParts
             DateField.Day => date.Day,
             DateField.Hour => date.Hour,
             DateField.Minute => date.Minute,
-            _ => date.Second,
+            DateField.Second => date.Second,
+            DateField.Millisecond => (int)((date.Ticks % TimeSpan.TicksPerMinute) / TimeSpan.TicksPerMillisecond),
+            _ => (int)((date.Ticks % TimeSpan.TicksPerMinute) / TimeSpan.TicksPerMicrosecond),
+        };
+    }
+
+    /// <summary>Extracts or truncates a clock-only value.</summary>
+    /// <param name="unit">Requested field.</param>
+    /// <param name="clock">Clock.</param>
+    /// <param name="truncate">Discard smaller fields.</param>
+    /// <returns>Number or truncated clock.</returns>
+    /// <exception cref="FormatException">Unsupported clock field.</exception>
+    private static object Clock(string unit, TimeOnly clock, bool truncate)
+    {
+        if (!Units.TryGetValue(unit, out var field) || field < DateField.Hour)
+        {
+            throw new FormatException("Unsupported time field.");
+        }
+
+        var ticks = field switch
+        {
+            DateField.Hour => TimeSpan.TicksPerHour,
+            DateField.Minute => TimeSpan.TicksPerMinute,
+            DateField.Second => TimeSpan.TicksPerSecond,
+            DateField.Millisecond => TimeSpan.TicksPerMillisecond,
+            _ => TimeSpan.TicksPerMicrosecond,
+        };
+        return truncate ? new TimeOnly(clock.Ticks / ticks * ticks) : field switch
+        {
+            DateField.Hour => clock.Hour,
+            DateField.Minute => clock.Minute,
+            DateField.Second => clock.Second,
+            _ => (int)((clock.Ticks % TimeSpan.TicksPerMinute) / ticks),
         };
     }
 }
