@@ -33,20 +33,20 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
                 structs[i] = fields;
             }
 
-            if (target is SqlDeclaredReader<T> declared)
+            var type = target switch
             {
-                types ??= new string?[names.Length];
-                types[i] = declared.Declaration;
-                continue;
-            }
-
-            if (target is not SqlCastReader<T> reader)
+                SqlLiteralReader<T> literal => literal.Declaration(),
+                SqlDeclaredReader<T> declared => declared.Declaration,
+                SqlCastReader<T> reader => reader.Declaration,
+                _ => null,
+            };
+            if (type is null)
             {
                 continue;
             }
 
             types ??= new string?[names.Length];
-            types[i] = reader.Declaration;
+            types[i] = type;
         }
 
         return types;

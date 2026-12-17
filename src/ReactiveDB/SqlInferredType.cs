@@ -47,6 +47,11 @@ internal record struct SqlInferredType
     /// <summary>Observed fixed widths, or zero for variable dimensions.</summary>
     private int[]? _widths;
 
+    /// <summary>Identifies supported scalar constants without invoking deferred expressions.</summary>
+    /// <param name="value">Non-null cell.</param>
+    /// <returns>Whether the value has a scalar declaration.</returns>
+    internal static bool IsScalar(object value) => value is decimal || Types.ContainsKey(value.GetType());
+
     /// <summary>Widens integral inputs and decimals without narrowing a later row.</summary>
     /// <param name="prior">Existing type or null.</param>
     /// <param name="next">New non-null type.</param>

@@ -365,6 +365,11 @@ internal sealed class SqlExpression<T>(
         if (symbol is "+" or "-")
         {
             var value = Factor();
+            if (symbol == "-" && value.Target is SqlLiteralReader<T> { Value: { } number } && SqlComparison.IsNumber(number))
+            {
+                return new SqlLiteralReader<T>(SqlMath.Negate(number)).Read;
+            }
+
             return symbol == "+" ? value : row => SqlMath.Negate(value(row));
         }
 
@@ -406,7 +411,7 @@ internal sealed class SqlExpression<T>(
             var literal = SqlConstants.ConvertLiteral(_current);
             Advance();
             var value = convert(literal!) ?? throw new FormatException($"Invalid literal for {symbol}.");
-            return _ => value;
+            return new SqlLiteralReader<T>(value).Read;
         }
 
         return _current == "(" ? Call(symbol) : Atom(symbol);
@@ -424,13 +429,12 @@ internal sealed class SqlExpression<T>(
             if (!SqlIntervalUnit.Supports(_current))
             {
                 var value = SqlInterval.Convert(literal!) ?? throw new FormatException("Invalid interval literal.");
-                return _ => value;
+                return new SqlLiteralReader<T>(value).Read;
             }
 
             var convert = SqlIntervalUnit.Bind(_current);
             Advance();
-            var converted = convert(literal);
-            return _ => converted;
+            return new SqlLiteralReader<T>(convert(literal)).Read;
         }
 
         var operand = Factor();
@@ -474,8 +478,7 @@ internal sealed class SqlExpression<T>(
             throw new FormatException($"Expected a column or literal, found '{symbol}'.");
         }
 
-        var literal = SqlConstants.ConvertLiteral(symbol);
-        return _ => literal;
+        return new SqlLiteralReader<T>(SqlConstants.ConvertLiteral(symbol)).Read;
     }
 
     /// <summary>Checks whether a missing name can be captured from an enclosing scope.</summary>

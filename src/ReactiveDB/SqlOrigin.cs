@@ -11,4 +11,10 @@ namespace ReactiveDB;
 /// <param name="Statement">Parsed projection.</param>
 /// <param name="CastTypes">Explicit cast declarations indexed by projection position.</param>
 /// <param name="Structs">Ordered field readers for struct-valued columns.</param>
-internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? CastTypes = null, ISqlStruct?[]? Structs = null);
+internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? CastTypes = null, ISqlStruct?[]? Structs = null)
+{
+    /// <summary>Resolves a remaining untyped null only at an external schema boundary.</summary>
+    /// <param name="index">Projection ordinal.</param>
+    /// <returns>Column declaration when known.</returns>
+    internal string? Declaration(int index) => CastTypes?[index] is "NULL" ? "INTEGER" : CastTypes?[index];
+}
