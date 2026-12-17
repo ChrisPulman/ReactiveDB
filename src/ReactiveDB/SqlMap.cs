@@ -128,36 +128,12 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         return index < 0 ? null : map.OrderedValues[index];
     }
 
-    /// <summary>Compares ordered key and value pairs lexicographically.</summary>
-    /// <param name="other">Right operand.</param>
-    /// <returns>Relative order.</returns>
-    internal int Compare(SqlMap other)
-    {
-        var length = Math.Min(Count, other.Count);
-        for (var i = 0; i < length; i++)
-        {
-            var order = SqlComparison.Compare(OrderedKeys[i], other.OrderedKeys[i]);
-            if (order != 0)
-            {
-                return order;
-            }
-
-            order = SqlComparison.Compare(OrderedValues[i], other.OrderedValues[i]);
-            if (order != 0)
-            {
-                return order;
-            }
-        }
-
-        return Count.CompareTo(other.Count);
-    }
-
     /// <summary>Creates a map with detached ordered lists.</summary>
     /// <param name="keys">Keys list.</param>
     /// <param name="values">Values list.</param>
     /// <returns>Map or null.</returns>
     /// <exception cref="FormatException">Invalid keys or dimensions.</exception>
-    private static SqlMap? Create(object? keys, object? values)
+    internal static SqlMap? Create(object? keys, object? values)
     {
         if (keys is null || values is null)
         {
@@ -186,6 +162,30 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         }
 
         return new(Array.AsReadOnly(k), Array.AsReadOnly(v), seen);
+    }
+
+    /// <summary>Compares ordered key and value pairs lexicographically.</summary>
+    /// <param name="other">Right operand.</param>
+    /// <returns>Relative order.</returns>
+    internal int Compare(SqlMap other)
+    {
+        var length = Math.Min(Count, other.Count);
+        for (var i = 0; i < length; i++)
+        {
+            var order = SqlComparison.Compare(OrderedKeys[i], other.OrderedKeys[i]);
+            if (order != 0)
+            {
+                return order;
+            }
+
+            order = SqlComparison.Compare(OrderedValues[i], other.OrderedValues[i]);
+            if (order != 0)
+            {
+                return order;
+            }
+        }
+
+        return Count.CompareTo(other.Count);
     }
 
     /// <summary>Returns an empty or singleton value list.</summary>

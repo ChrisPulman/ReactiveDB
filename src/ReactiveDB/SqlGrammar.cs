@@ -24,7 +24,7 @@ internal static class SqlGrammar
     internal const int Exponentiation = Multiplicative + 1;
 
     /// <summary>Supported functions shared by the projection detector and aggregate binder.</summary>
-    internal const string ReductionNames = "approx_top_k|approx_count_distinct|"
+    internal const string ReductionNames = "histogram_exact|histogram|approx_top_k|approx_count_distinct|"
         + "entropy|fsum|sumkahan|favg|geomean|geometric_mean|count|sum|avg|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
         + "list|array_agg|bool_and|bool_or|bit_and|bit_or|bit_xor|string_agg|group_concat|listagg";
 

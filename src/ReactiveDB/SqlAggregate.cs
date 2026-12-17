@@ -266,6 +266,7 @@ internal sealed class SqlAggregate<T>
         TextOperation when item.Separator is null => null,
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
         SqlTopK.Name => ((TopK<object>)state.Selected!).Result(),
+        SqlHistogram.Name or SqlHistogram.Exact => ((SqlHistogram)state.Selected!).Result(),
         ModeOperation => ((SqlMode)state.Selected!).Value,
         _ when item.Terms is not null && OrderedNumber(item.Operation) => ((SqlOrderedValues<T>)state.Selected!).Number(item.Operation),
         ProductOperation => ((SqlProduct)state.Selected!).Value,
@@ -815,7 +816,7 @@ internal sealed class SqlAggregate<T>
                 return BindArgExtrema(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
-            if (operation == SqlTopK.Name || SqlPairedStats.Supports(operation))
+            if (Paired(operation, argument))
             {
                 RequiresScan = true;
                 return BindPair(operation, argument, columns, distinct, predicate, order, Outer);
@@ -871,6 +872,14 @@ internal sealed class SqlAggregate<T>
                 ArgLimit: limit);
         }
 
+        /// <summary>Recognizes paired statistics and optional histogram bounds.</summary>
+        /// <param name="operation">Aggregate name.</param>
+        /// <param name="argument">Bound argument text.</param>
+        /// <returns>Whether two arguments are required.</returns>
+        private static bool Paired(string operation, string argument) =>
+            operation is SqlTopK.Name or SqlHistogram.Exact || SqlPairedStats.Supports(operation)
+            || (operation == SqlHistogram.Name && SqlGrammar.Split(argument).Length > 1);
+
         /// <summary>Binds paired statistics without creating a tuple per input row.</summary>
         /// <param name="operation">Reduction name.</param>
         /// <param name="argument">Dependent and independent expressions.</param>
@@ -898,19 +907,21 @@ internal sealed class SqlAggregate<T>
 
             var ordered = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1], outer);
             var terms = SqlPairedStats.IsWeighted(operation) ? ordered : null;
-            return new(
-                operation,
-                new SqlExpression<T>(parts[0], columns) { Outer = outer }.Bind(),
-                distinct,
-                filter,
-                Terms: terms,
-                Second: new SqlExpression<T>(parts[1], columns) { Outer = outer }.Bind());
+            var first = new SqlExpression<T>(parts[0], columns) { Outer = outer }.Bind();
+            var second = new SqlExpression<T>(parts[1], columns) { Outer = outer }.Bind();
+            if (SqlHistogram.Supports(operation))
+            {
+                SqlHistogram.Align(ref first, ref second);
+            }
+
+            return new(operation, first, distinct, filter, Terms: terms, Second: second);
         }
 
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
         /// <param name="operation">Normalized aggregate name.</param>
         /// <returns>Whether every input must be visited.</returns>
-        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation or SqlQuantile.ReservoirName or SqlDigest.Name || SqlBitAggregate.Supports(operation);
+        private static bool NeedsRows(string operation) =>
+            operation is ListOperation or TextOperation or SqlQuantile.ReservoirName or SqlDigest.Name or SqlHistogram.Name || SqlBitAggregate.Supports(operation);
 
         /// <summary>Separates a constant string delimiter from the input expression.</summary>
         /// <param name="operation">Aggregate function.</param>
@@ -1135,6 +1146,12 @@ internal sealed class SqlAggregate<T>
         public void Add(in Projection item, T row, Comparison<object?> compare)
         {
             var value = item.Read(row);
+            if (SqlHistogram.Supports(item.Operation))
+            {
+                AddHistogram(item, value, row);
+                return;
+            }
+
             if (item.Second is { } second)
             {
                 AddPair(item, value, second(row), row);
@@ -1179,6 +1196,22 @@ internal sealed class SqlAggregate<T>
             {
                 _sum.Add(value, true);
             }
+        }
+
+        /// <summary>Resolves boundaries once per group at the first accepted observation.</summary>
+        /// <param name="item">Bound histogram.</param>
+        /// <param name="value">Current key.</param>
+        /// <param name="row">Source row.</param>
+        private void AddHistogram(in Projection item, object? value, T row)
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            Count++;
+            Selected ??= new SqlHistogram(value, item.Second is { } bins ? SqlList.List(bins(row)!) : null, item.Operation == SqlHistogram.Exact);
+            ((SqlHistogram)Selected).Add(value, item.Distinct);
         }
 
         /// <summary>Updates a statistic only for complete pairs.</summary>

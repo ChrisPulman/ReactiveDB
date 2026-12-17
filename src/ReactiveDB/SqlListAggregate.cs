@@ -19,6 +19,8 @@ internal static class SqlListAggregate
     /// <summary>Case-insensitive SQL names mapped to their canonical operations.</summary>
     private static readonly FrozenDictionary<string, string> Operations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
+        [SqlHistogram.Name] = SqlHistogram.Name,
+        [SqlHistogram.Exact] = SqlHistogram.Exact,
         [SqlTopK.Name] = SqlTopK.Name,
         [SqlApproxDistinct.Name] = SqlApproxDistinct.Name,
         [SqlEntropy.Name] = SqlEntropy.Name,
@@ -89,9 +91,22 @@ internal static class SqlListAggregate
         }
 
         const string prefix = "LIST_";
-        if (name == "LIST_COUNT" || !name.StartsWith(prefix, StringComparison.Ordinal) || !Operations.TryGetValue(name[prefix.Length..], out var operation))
+        return name == "LIST_COUNT" || !name.StartsWith(prefix, StringComparison.Ordinal) || !Operations.TryGetValue(name[prefix.Length..], out var operation)
+            ? null
+            : Direct(args, operation);
+    }
+
+    /// <summary>Binds an aggregate named by a list function.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Operand readers.</param>
+    /// <param name="operation">Canonical reduction.</param>
+    /// <returns>Bound list reducer.</returns>
+    /// <exception cref="FormatException">Invalid argument count.</exception>
+    private static Func<T, object?> Direct<T>(List<Func<T, object?>> args, string operation)
+    {
+        if (operation == SqlHistogram.Exact)
         {
-            return null;
+            return row => SqlHistogram.Reduce(args, row, operation, 1);
         }
 
         if (operation == SqlTopK.Name)
@@ -106,7 +121,7 @@ internal static class SqlListAggregate
 
         if (args.Count != 1)
         {
-            throw new FormatException($"{name} expects one list.");
+            throw new FormatException($"LIST_{operation} expects one list.");
         }
 
         return row => args[0](row) is { } value ? Evaluate(SqlList.List(value), operation, ",") : null;
@@ -125,16 +140,28 @@ internal static class SqlListAggregate
             throw new FormatException("Unknown list aggregate.");
         }
 
+        if (SqlHistogram.Supports(operation))
+        {
+            return SqlHistogram.Reduce(args, row, operation, Pair);
+        }
+
         if (operation == SqlTopK.Name)
         {
             return SqlTopK.Reduce(args, row, Pair + 1);
         }
 
-        if (SqlQuantile.Supports(operation))
-        {
-            return Quantile(args, row, operation, Pair + 1);
-        }
+        return SqlQuantile.Supports(operation) ? Quantile(args, row, operation, Pair + 1) : Ordinary(args, row, operation);
+    }
 
+    /// <summary>Applies an ordinary aggregate with an optional delimiter.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Operand readers.</param>
+    /// <param name="row">Current input row.</param>
+    /// <param name="operation">Canonical reduction.</param>
+    /// <returns>Reduced value.</returns>
+    /// <exception cref="FormatException">Invalid separator.</exception>
+    private static object? Ordinary<T>(List<Func<T, object?>> args, T row, string operation)
+    {
         var separator = ",";
         if (args.Count > Pair)
         {
