@@ -38,6 +38,9 @@ internal record struct SqlInferredType
     /// <summary>Scalar element type across all input rows.</summary>
     private Type? _type;
 
+    /// <summary>Recursively inferred structure fields.</summary>
+    private Dictionary<string, SqlInferredType>? _fields;
+
     /// <summary>Maximum decimal scale.</summary>
     private int _scale;
 
@@ -123,6 +126,13 @@ internal record struct SqlInferredType
             throw new FormatException("Inconsistent list dimensions in query result.");
         }
 
+        if (value is SqlStructValue structure)
+        {
+            ObserveStructure(structure);
+
+            return;
+        }
+
         _type = CommonType(_type, value.GetType());
         if (value is decimal number)
         {
@@ -137,7 +147,11 @@ internal record struct SqlInferredType
     {
         var type = _type ?? typeof(int);
         string scalar;
-        if (type == typeof(decimal))
+        if (type == typeof(SqlStructValue))
+        {
+            scalar = StructureDeclaration();
+        }
+        else if (type == typeof(decimal))
         {
             scalar = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL(28,{_scale})");
         }
@@ -159,6 +173,52 @@ internal record struct SqlInferredType
         }
 
         return declaration.ToString();
+    }
+
+    /// <summary>Combines observed structure fields.</summary>
+    /// <param name="structure">Observed structure.</param>
+    /// <exception cref="FormatException">Incompatible structure fields.</exception>
+    private void ObserveStructure(SqlStructValue structure)
+    {
+        _type = CommonType(_type, typeof(SqlStructValue));
+        if (_fields is null)
+        {
+            _fields = [];
+            _fields = new(_fields, StringComparer.OrdinalIgnoreCase);
+            foreach (var key in structure.Keys)
+            {
+                _fields.Add(key, default);
+            }
+        }
+
+        if (_fields.Count != structure.Count)
+        {
+            throw new FormatException("Inconsistent structure fields in query result.");
+        }
+
+        foreach (var pair in structure)
+        {
+            if (!_fields.TryGetValue(pair.Key, out var field))
+            {
+                throw new FormatException("Inconsistent structure fields in query result.");
+            }
+
+            field.Observe(pair.Value, 0);
+            _fields[pair.Key] = field;
+        }
+    }
+
+    /// <summary>Formats structure field declarations.</summary>
+    /// <returns>Structural declaration.</returns>
+    private readonly string StructureDeclaration()
+    {
+        var fields = new List<string>(_fields!.Count);
+        foreach (var pair in _fields)
+        {
+            fields.Add($"{pair.Key} {pair.Value.Declaration()}");
+        }
+
+        return $"STRUCT({string.Join(", ", fields)})";
     }
 
     /// <summary>Retains only dimensions with a consistent fixed width.</summary>
