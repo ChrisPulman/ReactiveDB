@@ -23,7 +23,7 @@ internal static class SqlIntegerMath
         var factorial = name == "FACTORIAL";
         if (!factorial && name is not ("GCD" or "LCM" or "GREATEST_COMMON_DIVISOR" or "LEAST_COMMON_MULTIPLE"))
         {
-            return null;
+            return SqlBitStrings.Bind(name, args);
         }
 
         const int pair = 2;
