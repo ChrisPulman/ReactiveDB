@@ -77,17 +77,32 @@ internal static class JournalFiles
     {
         cancellationToken.ThrowIfCancellationRequested();
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, useAsync: true);
-        var bytes = new byte[ValidateLength(stream.Length)];
-        await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-        const int size = SHA256.HashSizeInBytes;
-        if (!SHA256.HashData(bytes.AsSpan(size)).AsSpan().SequenceEqual(bytes.AsSpan(0, size)))
+        _ = ValidateLength(stream.Length);
+        var prefix = new byte[sizeof(long)];
+        await stream.ReadExactlyAsync(prefix, cancellationToken).ConfigureAwait(false);
+        stream.Position = 0;
+        var paged = CheckpointPages.IsPaged(prefix);
+        ReadOnlyMemory<byte> payload;
+        if (paged)
         {
-            throw new InvalidDataException("Incomplete or corrupt ReactiveDB checkpoint or journal segment.");
+            payload = await CheckpointPages.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var bytes = new byte[ValidateLength(stream.Length)];
+            await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+            const int size = SHA256.HashSizeInBytes;
+            if (!SHA256.HashData(bytes.AsSpan(size)).AsSpan().SequenceEqual(bytes.AsSpan(0, size)))
+            {
+                throw new InvalidDataException("Incomplete or corrupt ReactiveDB checkpoint or journal segment.");
+            }
+
+            payload = bytes.AsMemory(size);
         }
 
         try
         {
-            return JsonDocument.Parse(bytes.AsMemory(size));
+            return JsonDocument.Parse(payload);
         }
         catch (JsonException exception)
         {

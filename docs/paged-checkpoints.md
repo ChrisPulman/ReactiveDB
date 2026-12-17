@@ -1,0 +1,7 @@
+# Paged checkpoints
+
+Call `await database.CheckpointPagedAsync(cancellationToken)` to publish an opt-in paged checkpoint. Existing `CheckpointAsync` and commit writers retain their representation. Opening detects either representation and replays later journal segments. Publication uses the checkpoint gate, atomic sibling-file replacement and existing WAL pruning rules.
+
+Version 1 pages contain 4096 bytes. Little-endian framing contains eight magic bytes `RDBPAGE1`, a 32-bit version, zero-based page number and page count, a 64-bit total payload length and a 32-bit chunk length. The 32-byte header precedes up to 4032 payload bytes with zero padding. A trailing 32-byte SHA-256 digest authenticates the first 4064 bytes, including framing and padding. The reconstructed payload begins with the SHA-256 digest of the complete JSON image, preventing splicing individually valid pages from different checkpoints. Pages must be ordered and complete; declared lengths and counts must agree with the physical file and runtime array bounds.
+
+This is chunked checkpoint storage, not an incremental page engine: serialization and recovery still materialize the complete JSON payload in memory. There is no random-access query path, compression, encryption, or automatic format migration. SHA-256 detects accidental corruption and does not authenticate untrusted writers. Older versions cannot open paged files; publish a normal checkpoint before moving a database back to them.
