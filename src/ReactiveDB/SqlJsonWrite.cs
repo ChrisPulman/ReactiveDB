@@ -31,12 +31,17 @@ internal static class SqlJsonWrite
     /// <exception cref="FormatException">Invalid arguments.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (SqlJsonTransform.Recognizes(name))
+        {
+            return SqlJsonTransform.Bind(name, args);
+        }
+
         if (name is not ("TO_JSON" or "JSON_QUOTE" or "ROW_TO_JSON" or "ARRAY_TO_JSON" or ObjectFunction or ArrayFunction))
         {
             return null;
         }
 
-        if (name == ObjectFunction ? args.Count % PairSize != 0 : name != ArrayFunction && args.Count != 1)
+        if (InvalidCount(name, args.Count))
         {
             throw new FormatException("Invalid JSON constructor argument count.");
         }
@@ -52,6 +57,12 @@ internal static class SqlJsonWrite
             return Create(name, values);
         };
     }
+
+    /// <summary>Validates constructor arity.</summary>
+    /// <param name="name">Constructor.</param>
+    /// <param name="count">Argument count.</param>
+    /// <returns>Whether invalid.</returns>
+    private static bool InvalidCount(string name, int count) => name == ObjectFunction ? count % PairSize != 0 : name != ArrayFunction && count != 1;
 
     /// <summary>Creates a JSON result.</summary>
     /// <param name="name">Constructor.</param>
