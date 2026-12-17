@@ -13,6 +13,12 @@ internal sealed class SqlWindowProjection<T>
     /// <summary>Output labels.</summary>
     private readonly string[] _names;
 
+    /// <summary>Scalar expressions evaluated after window operands.</summary>
+    private readonly Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>> _expressions = [];
+
+    /// <summary>Private window operand labels.</summary>
+    private readonly List<string> _hidden = [];
+
     /// <summary>Non-window accessors.</summary>
     private readonly Func<T, object?>?[] _readers;
 
@@ -59,18 +65,12 @@ internal sealed class SqlWindowProjection<T>
                 throw new FormatException("Duplicate window projection column.");
             }
 
-            var call = SqlGrammar.WindowCall.Match(input);
-            if (!call.Success)
+            if (BindScalar(input, name, columns, outer, definitions))
             {
-                _readers[index] = new SqlExpression<T>(input, columns) { Outer = outer }.Bind();
                 continue;
             }
 
-            var spec = SqlWindowNames.Resolve(call, definitions);
-            ref var window = ref CollectionsMarshal.GetValueRefOrAddDefault(_windows, spec, out _);
-            window ??= new(spec, columns, outer);
-            var predicate = call.Groups["predicate"];
-            window.Bind(name, call.Groups["function"].Value, call.Groups["args"].Value.Trim(), predicate.Success ? predicate.Value : null, columns);
+            _readers[index] = new SqlExpression<T>(input, columns) { Outer = outer }.Bind();
         }
 
         (Order, _sort) = BindOrder(order, names, outputs, columns, outer, distinct);
@@ -110,7 +110,7 @@ internal sealed class SqlWindowProjection<T>
             }
 
             rows.Add(row);
-            var result = new Dictionary<string, object?>(_names.Length, StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, object?>(_names.Length + _hidden.Count, StringComparer.OrdinalIgnoreCase);
             for (var index = 0; index < _names.Length; index++)
             {
                 result.Add(_names[index], _readers[index]?.Invoke(row));
@@ -124,6 +124,8 @@ internal sealed class SqlWindowProjection<T>
             window.Apply(rows, results, token);
         }
 
+        Project(rows, results, token);
+
         results = _sort?.Apply(rows, results) ?? results;
 
         if (_qualify is not null)
@@ -132,6 +134,38 @@ internal sealed class SqlWindowProjection<T>
         }
 
         return results;
+    }
+
+    /// <summary>Allocates a private operand without colliding with lexical inputs.</summary>
+    /// <param name="input">Original expression.</param>
+    /// <param name="bindings">Source bindings.</param>
+    /// <param name="hidden">Allocated private labels.</param>
+    /// <returns>Private operand label.</returns>
+    private static string HiddenName(string input, Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>> bindings, List<string> hidden)
+    {
+        var index = int.MaxValue - hidden.Count;
+        var name = $"${index}$";
+        while (bindings.ContainsKey(name) || input.Contains(name, StringComparison.Ordinal) || hidden.Contains(name))
+        {
+            index--;
+            name = $"${index}$";
+        }
+
+        return name;
+    }
+
+    /// <summary>Creates source accessors for window expression contexts.</summary>
+    /// <param name="columns">Source columns.</param>
+    /// <returns>Context bindings.</returns>
+    private static Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>> SourceBindings(Dictionary<string, Func<T, object?>> columns)
+    {
+        var bindings = new Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in columns)
+        {
+            bindings.Add(pair.Key, row => pair.Value(row.Source));
+        }
+
+        return bindings;
     }
 
     /// <summary>Binds visible or hidden final ordering.</summary>
@@ -170,4 +204,82 @@ internal sealed class SqlWindowProjection<T>
     /// <returns>Enclosing scope.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static SqlCorrelation? Scope(SqlSubqueries? queries) => queries?.Outer;
+
+    /// <summary>Binds composed scalar outputs.</summary>
+    /// <param name="input">Expression.</param>
+    /// <param name="name">Output.</param>
+    /// <param name="columns">Source columns.</param>
+    /// <param name="outer">Outer scope.</param>
+    /// <param name="definitions">Named windows.</param>
+    /// <returns>Whether composition was bound.</returns>
+    private bool BindScalar(string input, string name, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer, Dictionary<string, string>? definitions)
+    {
+        var operands = SqlWindowExpressions.Find(input);
+        if (operands.Count == 0)
+        {
+            return false;
+        }
+
+        if (operands.Count == 1 && operands[0].Start == 0 && operands[0].Length == input.Length)
+        {
+            BindOperand(input, name, columns, outer, definitions);
+            return true;
+        }
+
+        var bindings = SourceBindings(columns);
+        for (var operand = operands.Count - 1; operand >= 0; operand--)
+        {
+            var (start, length) = operands[operand];
+            var hidden = HiddenName(input, bindings, _hidden);
+            _hidden.Add(hidden);
+            BindOperand(input[start..(start + length)], hidden, columns, outer, definitions);
+            bindings.Add(hidden, row => row.Result[hidden]);
+            input = string.Concat(input.AsSpan(0, start), hidden, input.AsSpan(start + length));
+        }
+
+        _expressions.Add(name, new SqlExpression<(T Source, Dictionary<string, object?> Result)>(input, bindings) { Outer = outer }.Bind());
+        return true;
+    }
+
+    /// <summary>Binds one complete window operand.</summary>
+    /// <param name="input">Window call.</param>
+    /// <param name="name">Result label.</param>
+    /// <param name="columns">Source scope.</param>
+    /// <param name="outer">Enclosing scope.</param>
+    /// <param name="definitions">Named windows.</param>
+    private void BindOperand(string input, string name, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer, Dictionary<string, string>? definitions)
+    {
+        var call = SqlGrammar.WindowCall.Match(input);
+        var specification = SqlWindowNames.Resolve(call, definitions);
+        ref var bound = ref CollectionsMarshal.GetValueRefOrAddDefault(_windows, specification, out _);
+        bound ??= new(specification, columns, outer);
+        var condition = call.Groups["predicate"];
+        bound.Bind(name, call.Groups["function"].Value, call.Groups["args"].Value.Trim(), condition.Success ? condition.Value : null, columns);
+    }
+
+    /// <summary>Evaluates scalar outputs after window evaluation.</summary>
+    /// <param name="rows">Source rows.</param>
+    /// <param name="results">Window results.</param>
+    /// <param name="token">Query cancellation.</param>
+    private void Project(List<T> rows, List<Dictionary<string, object?>> results, CancellationToken token)
+    {
+        if (_expressions.Count == 0)
+        {
+            return;
+        }
+
+        for (var index = 0; index < results.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var expression in _expressions)
+            {
+                results[index][expression.Key] = expression.Value((rows[index], results[index]));
+            }
+
+            foreach (var hidden in _hidden)
+            {
+                _ = results[index].Remove(hidden);
+            }
+        }
+    }
 }

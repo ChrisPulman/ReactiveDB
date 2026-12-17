@@ -168,14 +168,14 @@ public static class SqlExtensions
                 return;
             }
 
-            var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlGrammar.WindowCall.IsMatch(name));
+            var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlWindowExpressions.Contains(name));
             var order = match.Groups["order"].Value;
             var group = match.Groups["group"].Value;
             var having = match.Groups["having"].Value;
             var grouped = IsGrouped(aggregate, group, having);
             var definitions = SqlWindowNames.Parse(match.Groups["windows"].Value);
             var qualify = match.Groups["qualify"].Value;
-            if (Array.Exists(_names, SqlGrammar.WindowCall.IsMatch))
+            if (Array.Exists(_names, SqlWindowExpressions.Contains))
             {
                 _window = BindWindow(grouped, qualify, order, definitions, queries, distinct is not null);
                 _order = _window.Order;
