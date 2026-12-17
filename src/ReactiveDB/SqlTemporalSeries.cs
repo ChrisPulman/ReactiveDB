@@ -61,6 +61,62 @@ internal static class SqlTemporalSeries
         return SqlExtensions.Bind(source, projection, columns, token, queries: queries);
     }
 
+    /// <summary>Materializes a scalar calendar progression.</summary>
+    /// <param name="values">Endpoints and interval.</param>
+    /// <param name="inclusive">Whether the endpoint is included.</param>
+    /// <returns>Timestamp list.</returns>
+    /// <exception cref="FormatException">Invalid temporal arguments.</exception>
+    internal static System.Collections.ObjectModel.ReadOnlyCollection<object?> Materialize(object?[] values, bool inclusive)
+    {
+        if (values.Length != 3 || values[2] is not Interval step)
+        {
+            throw new FormatException("Temporal series require start, stop and interval step.");
+        }
+
+        var current = Timestamp(values[0]!);
+        var stop = Timestamp(values[1]!);
+        var positive = Direction(step);
+
+        var result = new List<object?>();
+        while (Within(current, stop, positive, inclusive))
+        {
+            result.Add(current);
+            if (current == stop || Next(current, step) is not { } next)
+            {
+                break;
+            }
+
+            current = next;
+        }
+
+        return result.AsReadOnly();
+    }
+
+    /// <summary>Validates interval direction.</summary>
+    /// <param name="step">Interval.</param>
+    /// <returns>Ascending flag.</returns>
+    /// <exception cref="FormatException">Invalid direction.</exception>
+    private static bool Direction(Interval step)
+    {
+        var positive = step.Months > 0 || step.Days > 0 || step.Microseconds > 0;
+        var negative = step.Months < 0 || step.Days < 0 || step.Microseconds < 0;
+        if (positive == negative)
+        {
+            throw new FormatException("Temporal series steps must be nonzero with consistent component signs.");
+        }
+
+        return positive;
+    }
+
+    /// <summary>Checks temporal bounds.</summary>
+    /// <param name="current">Candidate.</param>
+    /// <param name="stop">Endpoint.</param>
+    /// <param name="positive">Ascending.</param>
+    /// <param name="inclusive">Include endpoint.</param>
+    /// <returns>Whether to emit.</returns>
+    private static bool Within(DateTime current, DateTime stop, bool positive, bool inclusive) =>
+        positive ? current < stop || (inclusive && current == stop) : current > stop || (inclusive && current == stop);
+
     /// <summary>Promotes dates to midnight timestamps.</summary>
     /// <param name="value">Bound endpoint.</param>
     /// <returns>Timestamp.</returns>
@@ -90,7 +146,7 @@ internal static class SqlTemporalSeries
     {
         await Task.CompletedTask.ConfigureAwait(false);
         var current = start;
-        while (positive ? current < stop || (inclusive && current == stop) : current > stop || (inclusive && current == stop))
+        while (Within(current, stop, positive, inclusive))
         {
             token.ThrowIfCancellationRequested();
             yield return current;

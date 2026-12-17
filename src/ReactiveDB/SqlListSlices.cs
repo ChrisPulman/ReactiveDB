@@ -11,6 +11,9 @@ namespace ReactiveDB;
 /// <summary>Evaluates bounded slices and integer sequences.</summary>
 internal static class SqlListSlices
 {
+    /// <summary>Inclusive sequence function.</summary>
+    private const string GenerateSeries = "GENERATE_SERIES";
+
     /// <summary>Three argument count.</summary>
     private const int Three = 3;
 
@@ -20,7 +23,7 @@ internal static class SqlListSlices
     /// <summary>Recognizes functions.</summary>
     /// <param name="name">Function.</param>
     /// <returns>Support.</returns>
-    internal static bool Supports(string name) => name is "LIST_SLICE" or "ARRAY_SLICE" or "RANGE" or "GENERATE_SERIES";
+    internal static bool Supports(string name) => name is "LIST_SLICE" or "ARRAY_SLICE" or "RANGE" or GenerateSeries;
 
     /// <summary>Binds a slice or sequence.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -67,6 +70,11 @@ internal static class SqlListSlices
         }
 
         var slice = IsSlice(name);
+        if (IsTemporal(slice, args[0]))
+        {
+            return SqlTemporalSeries.Materialize(args, name == GenerateSeries);
+        }
+
         var stepIndex = slice ? Three : Two;
         var step = args.Length > stepIndex ? Convert.ToInt64(args[stepIndex], CultureInfo.InvariantCulture) : 1L;
         if (step == 0)
@@ -81,8 +89,14 @@ internal static class SqlListSlices
 
         var first = args.Length == 1 ? 0L : Convert.ToInt64(args[0], CultureInfo.InvariantCulture);
         var last = Convert.ToInt64(args[args.Length == 1 ? 0 : 1], CultureInfo.InvariantCulture);
-        return Materialize(first, last, step, name == "GENERATE_SERIES", null);
+        return Materialize(first, last, step, name == GenerateSeries, null);
     }
+
+    /// <summary>Identifies scalar temporal sequences.</summary>
+    /// <param name="slice">Slice flag.</param>
+    /// <param name="value">First endpoint.</param>
+    /// <returns>Whether temporal binding applies.</returns>
+    private static bool IsTemporal(bool slice, object? value) => !slice && value is DateOnly or DateTime;
 
     /// <summary>Normalizes slice bounds.</summary>
     /// <param name="args">Values.</param>
