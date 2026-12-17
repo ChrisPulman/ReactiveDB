@@ -29,8 +29,8 @@ internal sealed class SqlSetPlan
         {
             var x = byName ? Lookup(left.Names, first, names[index]) : first[index];
             var y = byName ? Lookup(right.Names, second, names[index]) : second[index];
-            var common = SqlSetNumeric.Common(x, y);
-            if (common is null or "NULL")
+            var common = SqlSetType.Common(x, y);
+            if (common is null)
             {
                 continue;
             }
@@ -76,7 +76,7 @@ internal sealed class SqlSetPlan
         }
 
         slots ??= new Func<object, object?>?[width];
-        slots[index] = SqlSetNumeric.Converter(target);
+        slots[index] = SqlSetType.Converter(target);
     }
 
     /// <summary>Collects declarations from explicit casts and table projections.</summary>
@@ -93,41 +93,7 @@ internal sealed class SqlSetPlan
             }
         }
 
-        if (source.Origin is { Layout: null, Statement.Success: true } origin && origin.Statement.Groups["table"].Value == "constants")
-        {
-            Literals(origin.Statement, types);
-        }
-
         return types;
-    }
-
-    /// <summary>Recognizes standalone literal projections without evaluating expressions.</summary>
-    /// <param name="statement">Parsed constant query.</param>
-    /// <param name="types">Output declarations in projection order.</param>
-    private static void Literals(Match statement, string?[] types)
-    {
-        var expressions = SqlGrammar.Split(SqlGrammar.Projection(statement, out _));
-        for (var index = 0; index < Math.Min(types.Length, expressions.Length); index++)
-        {
-            var alias = SqlGrammar.ColumnAlias.Match(expressions[index]);
-            var token = alias.Success ? alias.Groups["input"].Value : expressions[index];
-            var magnitude = token.AsSpan().TrimStart('-');
-            if (!SqlGrammar.ScalarLiteral.IsMatch(magnitude))
-            {
-                continue;
-            }
-
-            var value = SqlConstants.ConvertLiteral(token);
-            if (value is null)
-            {
-                types[index] = "NULL";
-                continue;
-            }
-
-            SqlInferredType inferred = default;
-            inferred.Observe(value, 0);
-            types[index] = inferred.Declaration();
-        }
     }
 
     /// <summary>Finds the declaration for a named column, including null padding.</summary>

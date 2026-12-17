@@ -18,7 +18,11 @@ public sealed class SqlSetNumericTests
     [Arguments("NULL", "INTEGER", "INTEGER")]
     [Arguments("INTEGER", "NULL", "INTEGER")]
     [Arguments("VARCHAR", "VARCHAR", "VARCHAR")]
-    [Arguments("VARCHAR", "INTEGER", null)]
+    [Arguments("VARCHAR", "INTEGER", "VARCHAR")]
+    [Arguments("INTEGER[]", "INTEGER", null)]
+    [Arguments("INTEGER", "INTEGER[]", null)]
+    [Arguments("UUID", "VARCHAR", "UUID")]
+    [Arguments("VARCHAR", "BLOB", "BLOB")]
     [Arguments("INT1", "TINYINT", "TINYINT")]
     [Arguments("INT2", "SMALLINT", "SMALLINT")]
     [Arguments("INT4", "INTEGER", "INTEGER")]
@@ -43,5 +47,5 @@ public sealed class SqlSetNumericTests
     [Arguments("REAL", "INTEGER", "REAL")]
     [Arguments("DOUBLE", "BIGINT", "DOUBLE")]
     public async Task CommonDomains(string? left, string? right, string? expected) =>
-        await Assert.That(SqlSetNumeric.Common(left, right)).IsEqualTo(expected);
+        await Assert.That(SqlSetType.Common(left, right)).IsEqualTo(expected);
 }

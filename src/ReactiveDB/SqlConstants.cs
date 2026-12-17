@@ -71,8 +71,7 @@ internal ref struct SqlConstants
             }
 
             var statement = Standalone(projection);
-            var result = SqlExtensions.Bind(Singleton.ToAsyncEnumerable(), statement, new Dictionary<string, Func<int, object?>>(), cancellationToken, queries: queries);
-            return result.Origin is null ? result with { Origin = new(null, statement) } : result;
+            return SqlExtensions.Bind(Singleton.ToAsyncEnumerable(), statement, new Dictionary<string, Func<int, object?>>(), cancellationToken, queries: queries);
         }
 
         if (!verb.Equals("VALUES", StringComparison.OrdinalIgnoreCase))
@@ -87,7 +86,7 @@ internal ref struct SqlConstants
         for (var index = 0; index < rows[0].Length; index++)
         {
             var ordinal = index;
-            columns.Add($"col{index}", SqlDeclaredReader<object?[]>.Bind(row => row[ordinal], NumericColumn(rows, ordinal)));
+            columns.Add($"col{index}", SqlDeclaredReader<object?[]>.Bind(row => row[ordinal], ScalarColumn(rows, ordinal)));
         }
 
         var query = SqlGrammar.Parse($"SELECT * FROM constants {parser._rest}");
@@ -228,13 +227,13 @@ internal ref struct SqlConstants
             : decimal.Parse(token, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Preserves numeric column declarations from literal values without executing deferred readers.</summary>
+    /// <summary>Preserves scalar column declarations from literal values without executing deferred readers.</summary>
     /// <param name="rows">Private literal rows.</param>
     /// <param name="index">Column position.</param>
-    /// <returns>Inferred declaration for a numeric column.</returns>
-    private static string? NumericColumn(List<object?[]> rows, int index)
+    /// <returns>Inferred declaration for a scalar column.</returns>
+    private static string? ScalarColumn(List<object?[]> rows, int index)
     {
-        Type? previous = null;
+        object? previous = null;
         string? declaration = null;
         var mixed = false;
         foreach (var row in rows)
@@ -245,30 +244,38 @@ internal ref struct SqlConstants
                 continue;
             }
 
-            if (!SqlComparison.IsNumber(value))
+            if (!SqlInferredType.IsScalar(value))
             {
                 return null;
             }
 
-            var current = value.GetType();
-            if (previous == current && value is not decimal)
+            if (Unchanged(previous, value))
             {
                 continue;
             }
 
+            if (!Compatible(previous, value))
+            {
+                return null;
+            }
+
             mixed |= previous is not null;
-            previous = current;
+            previous = value;
             SqlInferredType inferred = default;
             inferred.Observe(value, 0);
-            declaration = declaration is null ? inferred.Declaration() : SqlSetNumeric.Common(declaration, inferred.Declaration());
+            declaration = declaration is null ? inferred.Declaration() : SqlSetType.Common(declaration, inferred.Declaration());
         }
 
         if (mixed)
         {
-            PromoteColumn(rows, index, SqlSetNumeric.Converter(declaration!));
+            PromoteColumn(rows, index, SqlSetType.Converter(declaration!));
         }
 
-        return declaration;
+        return declaration ?? "NULL";
+
+        static bool Unchanged(object? left, object right) => left?.GetType() == right.GetType() && right is not decimal;
+
+        static bool Compatible(object? left, object right) => left is null || (SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right));
     }
 
     /// <summary>Widens mixed literal cells before exposing the row constructor.</summary>

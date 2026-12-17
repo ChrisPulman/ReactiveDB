@@ -7,8 +7,8 @@ using System.Numerics;
 
 namespace ReactiveDB;
 
-/// <summary>Reconciles known numeric domains before combining rows.</summary>
-internal static class SqlSetNumeric
+/// <summary>Reconciles known scalar domains before combining rows.</summary>
+internal static class SqlSetType
 {
     /// <summary>Bits per byte.</summary>
     private const int BitsPerByte = 8;
@@ -21,6 +21,9 @@ internal static class SqlSetNumeric
 
     /// <summary>Fixed point radix in catalog declarations.</summary>
     private const int DecimalRadix = 10;
+
+    /// <summary>Scalar precedence with a shared slot for numbers.</summary>
+    private static readonly string[] Precedence = ["BOOLEAN", "NUMERIC", "TIME", "DATE", "TIMESTAMP", "INTERVAL", "VARCHAR", "BLOB", "UUID"];
 
     /// <summary>Signed types ordered by increasing register width.</summary>
     private static readonly string[] Signed = ["TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT"];
@@ -54,16 +57,40 @@ internal static class SqlSetNumeric
 
         var a = SqlTypeInfo.Describe(left);
         var b = SqlTypeInfo.Describe(right);
-        return a.Radix is null || b.Radix is null ? null : Numeric(a, b);
+        return a.Radix is null || b.Radix is null ? Scalar(a, b) : Numeric(a, b);
     }
 
     /// <summary>Returns a prebound conversion for one changed column.</summary>
-    /// <param name="target">Common numeric type.</param>
+    /// <param name="target">Common scalar type.</param>
     /// <returns>Conversion to the shared representation.</returns>
     internal static Func<object, object?> Converter(string target)
     {
         var type = SqlTypeInfo.Describe(target);
+        if (type.Radix is null)
+        {
+            var cast = SqlCast.Resolve(target);
+            return value => cast(value) ?? throw new FormatException($"Cannot convert set value to {target}.");
+        }
+
         return type.Radix == DecimalRadix ? SqlCast.FixedPoint(type.Precision!.Value, type.Scale!.Value) : SqlCast.Resolve(target);
+    }
+
+    /// <summary>Chooses the higher priority scalar while leaving nested types unresolved.</summary>
+    /// <param name="a">First declaration.</param>
+    /// <param name="b">Second declaration.</param>
+    /// <returns>Shared scalar name or null for unsupported types.</returns>
+    private static string? Scalar(in SqlTypeInfo a, in SqlTypeInfo b)
+    {
+        var left = Priority(a);
+        var right = Priority(b);
+        if (left < 0 || right < 0)
+        {
+            return null;
+        }
+
+        return left > right ? a.Name : b.Name;
+
+        static int Priority(in SqlTypeInfo type) => type.Radix is not null ? 1 : Array.IndexOf(Precedence, type.Name);
     }
 
     /// <summary>Chooses a floating, decimal or integral result.</summary>
