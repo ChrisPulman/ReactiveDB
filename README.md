@@ -121,6 +121,8 @@ await foreach (var column in catalog.QuerySql("DESCRIBE inventory", token))
 
 Query [`information_schema`](docs/Queries.md#catalog-metadata) to filter by table, inspect keys and relationships, or read sequence state without advancing the counter.
 
+Use [`SUMMARIZE inventory`](docs/Summarize.md) to inspect each column’s range, estimated distinct count, quartiles and percentage of missing values. You can also profile a filtered query.
+
 ### Read and write typed rows
 
 The next two C# blocks form a separate program. Paste them into `Program.cs` in order. The later file and CSV examples are independent.

@@ -171,6 +171,12 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             text = Definitions(text["WITH".Length..], tables, depth);
         }
 
+        if (text.StartsWith("SUMMARIZE", StringComparison.OrdinalIgnoreCase))
+        {
+            var input = Build(SqlSummary.Source(text), tables, depth + 1, parameters);
+            return SqlSummary.Bind(input, cancellationToken);
+        }
+
         var pivot = SqlPivotSyntax.Parse(text);
         var reshape = SqlUnpivotSyntax.Parse(text);
         return pivot is null && reshape is null
