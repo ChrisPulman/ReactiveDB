@@ -1,0 +1,164 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB.Tests;
+
+/// <summary>Wire fixtures for the portable writer.</summary>
+public sealed class ParquetWriteTests
+{
+    /// <summary>Fixture value 4.</summary>
+    private const int Fixture4 = 4;
+
+    /// <summary>Fixture value 17.</summary>
+    private const int Fixture17 = 17;
+
+    /// <summary>Fixture value 21.</summary>
+    private const int Fixture21 = 21;
+
+    /// <summary>Fixture value 10.</summary>
+    private const int Fixture10 = 10;
+
+    /// <summary>Fixture value 42.</summary>
+    private const int Fixture42 = 42;
+
+    /// <summary>Fixture value 130.</summary>
+    private const int Fixture130 = 130;
+
+    /// <summary>Fixture value 1025.</summary>
+    private const int Fixture1025 = 1025;
+
+    /// <summary>Checks the exact single optional integer page bytes.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IntegerWire()
+    {
+        await using var output = new MemoryStream();
+        var count = await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(int) }, output, CancellationToken.None);
+        await Assert.That(count).IsEqualTo(1);
+        var bytes = output.ToArray();
+        await Assert.That(Convert.ToHexString(bytes.AsSpan(0, Fixture4))).IsEqualTo("50415231");
+        await Assert.That(Convert.ToHexString(bytes.AsSpan(Fixture4, Fixture17))).IsEqualTo("1500151415142C15021500150615060000");
+        await Assert.That(Convert.ToHexString(bytes.AsSpan(Fixture21, Fixture10))).IsEqualTo("0200000003012A000000");
+    }
+
+    /// <summary>Checks multiple groups, all primitive types, nulls and large metadata lists.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task Groups()
+    {
+        var schema = new Dictionary<string, Type>();
+        var types = new[] { typeof(bool), typeof(int), typeof(long), typeof(float), typeof(double), typeof(string), typeof(byte[]) };
+        foreach (var type in types)
+        {
+            schema.Add(type.Name, type);
+        }
+
+        for (var i = 0; i < Fixture130; i++)
+        {
+            schema.Add(new string('a', Fixture130) + i, typeof(int));
+        }
+
+        await using var output = new MemoryStream();
+        var count = await Parquet.WriteAsync(ManyRows(), schema, output, CancellationToken.None);
+        await Assert.That(count).IsEqualTo(Fixture1025);
+        await Assert.That(Convert.ToHexString(output.ToArray().AsSpan((int)output.Length - Fixture4))).IsEqualTo("50415231");
+        await using var empty = new MemoryStream();
+        await Assert.That(await Parquet.WriteAsync(Empty(), schema, empty, CancellationToken.None)).IsEqualTo(0);
+        await using var asynchronous = new MemoryStream();
+        await Assert.That(await Parquet.WriteAsync(AsynchronousRows(false), schema, asynchronous, CancellationToken.None)).IsEqualTo(1);
+    }
+
+    /// <summary>Rejects invalid arguments and mismatched values.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task Invalid()
+    {
+        var schema = new Dictionary<string, Type> { ["x"] = typeof(int) };
+        await using var output = new MemoryStream();
+        await using var readOnly = new MemoryStream([], false);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Parquet.WriteAsync(null!, schema, output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Parquet.WriteAsync(Rows(), null!, output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Parquet.WriteAsync(Rows(), schema, null!, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentException>(() => Parquet.WriteAsync(Rows(), schema, readOnly, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentException>(() => Parquet.WriteAsync(Rows(), new Dictionary<string, Type>(), output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentException>(() => Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { [string.Empty] = typeof(int) }, output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentException>(() => Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(decimal) }, output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = null! }, output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentException>(() => Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(string) }, output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Parquet.WriteAsync(NullRows(), schema, output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<ArgumentNullException>(() => Parquet.WriteAsync(AsynchronousRows(true), schema, output, CancellationToken.None).AsTask());
+        await Assert.ThrowsAsync<NullReferenceException>(() => Parquet.WriteAsync(new NullEnumeratorRows(), schema, output, CancellationToken.None).AsTask());
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Parquet.WriteAsync(Rows(), schema, output, cancellation.Token).AsTask());
+    }
+
+    /// <summary>Produces a single integer row.</summary>
+    /// <returns>Input rows.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Rows()
+    {
+        await Task.CompletedTask;
+        yield return new Dictionary<string, object?> { ["x"] = Fixture42 };
+    }
+
+    /// <summary>Produces mixed primitive rows.</summary>
+    /// <returns>Input rows.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ManyRows()
+    {
+        await Task.CompletedTask;
+        for (var i = 0; i < Fixture1025; i++)
+        {
+            var row = new Dictionary<string, object?>();
+            row["Boolean"] = true;
+            row["Int32"] = i;
+            row["Int64"] = (long)i;
+            row["Single"] = 1F;
+            row["Double"] = 1D;
+            row["String"] = i == 0 ? null : "é";
+            row["Byte[]"] = new[] { (byte)i };
+            yield return row;
+        }
+    }
+
+    /// <summary>Produces no rows.</summary>
+    /// <returns>Input rows.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Empty()
+    {
+        await Task.CompletedTask;
+        yield break;
+    }
+
+    /// <summary>Produces an invalid row.</summary>
+    /// <returns>Input rows.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> NullRows()
+    {
+        await Task.CompletedTask;
+        yield return null!;
+    }
+
+    /// <summary>Suspends during movement and disposal.</summary>
+    /// <param name="invalid">Whether to produce an invalid row.</param>
+    /// <returns>Asynchronous input rows.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> AsynchronousRows(bool invalid)
+    {
+        try
+        {
+            await Task.Yield();
+            yield return invalid ? null! : new Dictionary<string, object?>();
+        }
+        finally
+        {
+            await Task.Yield();
+        }
+    }
+
+    /// <summary>Exercises defensive disposal when an invalid source returns no enumerator.</summary>
+    private sealed class NullEnumeratorRows : IAsyncEnumerable<IReadOnlyDictionary<string, object?>>
+    {
+        /// <summary>Returns an invalid enumerator.</summary>
+        /// <param name="cancellationToken">Cancellation signal.</param>
+        /// <returns>A null enumerator.</returns>
+        public IAsyncEnumerator<IReadOnlyDictionary<string, object?>> GetAsyncEnumerator(CancellationToken cancellationToken) => null!;
+    }
+}
