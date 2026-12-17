@@ -786,6 +786,9 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>JSON array aggregate name.</summary>
         private const string JsonArrayOperation = "JSON_GROUP_ARRAY";
 
+        /// <summary>Combined JSON schema aggregate.</summary>
+        private const string JsonStructureOperation = "JSON_GROUP_STRUCTURE";
+
         /// <summary>Shared non-null sentinel for COUNT(*).</summary>
         private static readonly object Wildcard = new();
 
@@ -837,7 +840,7 @@ internal sealed partial class SqlAggregate<T>
                 return BindPair(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
-            if (operation is JsonArrayOperation or "JSON_GROUP_OBJECT")
+            if (IsJson(operation))
             {
                 RequiresScan = true;
                 return BindJson(operation, argument, columns, distinct, predicate, order, Outer);
@@ -857,6 +860,11 @@ internal sealed partial class SqlAggregate<T>
             return BindOrdering(item, argument, order, columns);
         }
 
+        /// <summary>Checks JSON aggregate names.</summary>
+        /// <param name="operation">Aggregate name.</param>
+        /// <returns>Whether JSON aggregation applies.</returns>
+        private static bool IsJson(string operation) => operation is JsonArrayOperation or "JSON_GROUP_OBJECT" or JsonStructureOperation;
+
         /// <summary>Binds JSON aggregation through the text accumulator.</summary>
         /// <param name="operation">Aggregate name.</param>
         /// <param name="argument">Arguments.</param>
@@ -871,8 +879,8 @@ internal sealed partial class SqlAggregate<T>
         {
             const int pair = 2;
             var parts = SqlGrammar.Split(argument);
-            var array = operation == JsonArrayOperation;
-            if (parts.Length != (array ? 1 : pair) || distinct || order is not null || filter is not null)
+            var array = operation != "JSON_GROUP_OBJECT";
+            if (parts.Length != (array ? 1 : pair) || distinct || order is not null || (filter is not null && operation != JsonStructureOperation))
             {
                 throw new FormatException("Invalid JSON aggregate arguments or modifiers.");
             }
@@ -883,7 +891,7 @@ internal sealed partial class SqlAggregate<T>
                 readers.Add(new SqlExpression<T>(part, columns) { Outer = outer }.Bind());
             }
 
-            return new(TextOperation, SqlJsonAggregate.Reader(array, readers), false, null, ",");
+            return new(TextOperation, operation == JsonStructureOperation ? row => readers[0](row) : SqlJsonAggregate.Reader(array, readers), false, filter, ",");
         }
 
         /// <summary>Binds value-associated extrema and optional tie ordering.</summary>
