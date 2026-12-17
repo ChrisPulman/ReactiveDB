@@ -616,8 +616,8 @@ LEFT JOIN LATERAL (
 ORDER BY tick;
 ```
 
-## Branding and license
+## License
 
-The [branding pack](branding/README.md) contains package, application and database file icons, wordmarks and the README infographic. ReactiveDB is distributed under the [MIT license](LICENSE).
+ReactiveDB is distributed under the [MIT license](LICENSE).
 
 See [building, testing and benchmarks](docs/Verification.md) for contributor instructions.
