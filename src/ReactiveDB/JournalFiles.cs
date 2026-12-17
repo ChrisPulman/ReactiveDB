@@ -30,7 +30,8 @@ internal static class JournalFiles
     /// <exception cref="InvalidDataException">The journal has a gap or its checkpoint is missing.</exception>
     internal static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
-        foreach (var (version, file) in Segments(path))
+        cancellationToken.ThrowIfCancellationRequested();
+        foreach (var (version, file) in Segments(path, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (version <= snapshot.Version)
@@ -47,6 +48,7 @@ internal static class JournalFiles
             snapshot = schema.Replay(document.RootElement, snapshot, cancellationToken);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return snapshot;
     }
 
@@ -55,7 +57,7 @@ internal static class JournalFiles
     /// <param name="version">Highest checkpointed transaction.</param>
     internal static void Prune(string path, long version)
     {
-        foreach (var (number, file) in Segments(path))
+        foreach (var (number, file) in Segments(path, CancellationToken.None))
         {
             if (number > version)
             {
@@ -109,9 +111,10 @@ internal static class JournalFiles
 
     /// <summary>Enumerates only published segments in commit order. Staging files end in .tmp.</summary>
     /// <param name="path">Database checkpoint.</param>
+    /// <param name="cancellationToken">Cancels discovery during recovery.</param>
     /// <returns>Version and full path of each segment.</returns>
     /// <exception cref="InvalidDataException">Malformed segment name.</exception>
-    private static SortedDictionary<long, string> Segments(string path)
+    private static SortedDictionary<long, string> Segments(string path, CancellationToken cancellationToken)
     {
         var directory = $"{path}.wal";
         var files = new SortedDictionary<long, string>();
@@ -122,6 +125,7 @@ internal static class JournalFiles
 
         foreach (var file in Directory.EnumerateFiles(directory, "*.wal"))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var name = Path.GetFileNameWithoutExtension(file);
             const int digits = 20;
             if (name.Length != digits || !long.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var version))

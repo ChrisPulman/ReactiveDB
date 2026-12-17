@@ -28,6 +28,7 @@ internal static class TableJournal<TKey, TRow>
         JsonTypeInfo<TRow[]> metadata,
         CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var after = ((Table<TKey, TRow>)frozen).Current;
         writer.WriteNumberValue(after.Version);
         var changes = ((Table<TKey, TRow>)staged).ChangedKeys;
@@ -54,7 +55,9 @@ internal static class TableJournal<TKey, TRow>
         }
 
         JsonSerializer.Serialize(writer, upserts.ToArray(), metadata);
+        token.ThrowIfCancellationRequested();
         JsonSerializer.Serialize(writer, deletes.ToArray(), metadata);
+        token.ThrowIfCancellationRequested();
     }
 
     /// <summary>Rebuilds only changed branches of the primary index.</summary>
@@ -86,6 +89,7 @@ internal static class TableJournal<TKey, TRow>
         try
         {
             removedRows = entry[deletions].Deserialize(metadata)!;
+            token.ThrowIfCancellationRequested();
             insertedRows = entry[upserts].Deserialize(metadata)!;
         }
         catch (JsonException exception)
@@ -93,6 +97,7 @@ internal static class TableJournal<TKey, TRow>
             throw new InvalidDataException("Malformed table journal rows.", exception);
         }
 
+        token.ThrowIfCancellationRequested();
         var rows = ((Table<TKey, TRow>)previous).Current.Rows.ToBuilder();
         foreach (var deleted in removedRows)
         {
@@ -106,6 +111,7 @@ internal static class TableJournal<TKey, TRow>
             rows[definition.KeySelector(row)] = row;
         }
 
+        token.ThrowIfCancellationRequested();
         return new Table<TKey, TRow>(definition, new(version, rows.ToImmutable()));
     }
 }
