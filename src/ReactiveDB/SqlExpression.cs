@@ -26,6 +26,7 @@ internal sealed class SqlExpression<T>(
     private static readonly FrozenDictionary<string, Func<object, object>> Unary = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
         ["ABS"] = Absolute,
+        ["IS_HISTOGRAM_OTHER_BIN"] = SqlOtherBin.IsOther,
         ["SINH"] = static value => Math.Sinh(SqlTrigonometry.Number(value)),
         ["COSH"] = static value => Math.Cosh(SqlTrigonometry.Number(value)),
         ["TANH"] = static value => Math.Tanh(SqlTrigonometry.Number(value)),

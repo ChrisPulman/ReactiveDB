@@ -10,6 +10,9 @@ namespace ReactiveDB;
 /// <summary>Reconciles known scalar domains before combining rows.</summary>
 internal static class SqlSetType
 {
+    /// <summary>Distinguishes untyped text from an explicitly declared character value.</summary>
+    internal const string TextLiteral = "STRING_LITERAL";
+
     /// <summary>Bits per byte.</summary>
     private const int BitsPerByte = 8;
 
@@ -76,6 +79,57 @@ internal static class SqlSetType
         }
 
         return type.Radix == DecimalRadix ? SqlCast.FixedPoint(type.Precision!.Value, type.Scale!.Value) : SqlCast.Resolve(target);
+    }
+
+    /// <summary>Combines known declarations using implicit conditional conversions.</summary>
+    /// <param name="left">Current result declaration.</param>
+    /// <param name="right">Next result declaration.</param>
+    /// <returns>Common result type.</returns>
+    /// <exception cref="FormatException">An explicit cast is required.</exception>
+    internal static string Implicit(string left, string right)
+    {
+        if (left == right || right == "NULL")
+        {
+            return left;
+        }
+
+        if (left is "NULL" or TextLiteral)
+        {
+            return right;
+        }
+
+        if (right == TextLiteral)
+        {
+            return left;
+        }
+
+        var common = SqlSetType.Common(left, right);
+        if (common is null || !Compatible(left, right))
+        {
+            throw new FormatException($"Expressions of type {left} and {right} require an explicit cast.");
+        }
+
+        return common;
+    }
+
+    /// <summary>Checks compatible families after common type resolution.</summary>
+    /// <param name="left">First typed value.</param>
+    /// <param name="right">Second typed value.</param>
+    /// <returns>Whether implicit promotion is permitted.</returns>
+    private static bool Compatible(string left, string right)
+    {
+        if (left.EndsWith(']') || SqlSetStruct.IsStruct(left))
+        {
+            return true;
+        }
+
+        var a = SqlTypeInfo.Describe(left);
+        var b = SqlTypeInfo.Describe(right);
+        return a.Name == b.Name || (Numeric(a) && Numeric(b)) || (Temporal(a) && Temporal(b));
+
+        static bool Numeric(in SqlTypeInfo type) => type.Radix is not null || type.Name == "BOOLEAN";
+
+        static bool Temporal(in SqlTypeInfo type) => type.Name is "DATE" or "TIMESTAMP";
     }
 
     /// <summary>Combines scalar or named record fields after resolving collection dimensions.</summary>

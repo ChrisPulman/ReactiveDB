@@ -500,6 +500,23 @@ FROM (VALUES (DATE '2024-02-28'), (DATE '2024-03-01')) t(observed_at);
 
 The result is an interval of one day. The middle of these dates is February 29 and each observation is one day away.
 
+## Histograms
+
+`histogram(value)` returns an ordered map with one unsigned 64-bit count per distinct non-null value. Use `map_keys`, `map_values` or bracket access to read the result. An empty group or a group with only null observations returns null.
+
+```sql
+SELECT histogram(v) AS frequencies,
+       histogram(v, [2,4,8]) AS ranges,
+       histogram_exact(v, [2,4,8]) AS matches
+FROM (VALUES (1),(2),(2),(4),(7),(NULL)) t(v);
+```
+
+The range counts are `[3,1,1]`. Each observation goes into the first bin whose upper bound is greater than or equal to it. Exact matching gives `[2,1,0,2]`. The final bucket contains 1 and 7 because neither matches a requested key.
+
+Boundaries are sorted and deduplicated. Use one boundary list per group. The first qualifying non-null observation supplies that list. Null lists and null boundaries are invalid. The result includes empty bins and appends a catch-all key only when needed. For integers this key is the type maximum, for floating-point numbers it is positive infinity, and for text it is the empty string. `is_histogram_other_bin(key)` recognizes the reserved value. Decimals use an inferred 28-digit domain, and date and time keys use their .NET maxima. Boolean, UUID and interval values have no catch-all key and cause an error if one is needed. A requested key that collides with a populated catch-all bucket causes an error.
+
+For a single list, use `list_histogram(items)`, `list_aggregate(items, 'histogram', boundaries)` or `list_aggregate(items, 'histogram_exact', keys)`. Grouped queries support `DISTINCT`, `FILTER` and window frames.
+
 ## Ordered aggregates and text summaries
 
 Place `ORDER BY` after the final argument inside an aggregate. Each call can use its own keys, direction, null placement and filter. The outer `ORDER BY` controls the order of the result groups.
