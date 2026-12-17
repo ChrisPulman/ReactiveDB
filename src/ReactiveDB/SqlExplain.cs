@@ -1,0 +1,85 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Captures physical decisions made while binding a query without reading its rows.</summary>
+internal static class SqlExplain
+{
+    /// <summary>Binding-local diagnostics, isolated between concurrent callers.</summary>
+    private static readonly AsyncLocal<List<object?[]>?> Capture = new();
+
+    /// <summary>Records a planner decision when diagnostics are requested.</summary>
+    /// <param name="key">Operator category.</param>
+    /// <param name="value">Actual bound decision.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void Record(string key, string value) => Capture.Value?.Add([key, value]);
+
+    /// <summary>Captures already bound pipeline fields without formatting ordinary queries.</summary>
+    /// <param name="names">Projection labels.</param>
+    /// <param name="filter">Whether a predicate is bound.</param>
+    /// <param name="order">Bound ordering key count.</param>
+    /// <param name="limit">Bound row limit.</param>
+    /// <param name="offset">Bound skipped rows.</param>
+    /// <param name="aggregate">Whether reduction is bound.</param>
+    /// <param name="window">Whether window processing is bound.</param>
+    internal static void Plan(string[] names, bool filter, int order, int limit, int offset, bool aggregate, bool window)
+    {
+        if (Capture.Value is null)
+        {
+            return;
+        }
+
+        Record("projection", string.Join(", ", names));
+        Record("filter", filter.ToString());
+        Record("order", order.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Record("limit", limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Record("offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Record("aggregate", aggregate.ToString());
+        Record("window", window.ToString());
+    }
+
+    /// <summary>Binds a SELECT and returns its recorded decisions.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="resolve">Captured source resolver.</param>
+    /// <param name="depth">View nesting depth.</param>
+    /// <param name="sequences">Sequence bindings.</param>
+    /// <param name="instant">Transaction time.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Explain rows, or null for ordinary statements.</returns>
+    /// <exception cref="FormatException">The input is not an EXPLAIN SELECT.</exception>
+    internal static SqlResult? Bind(string sql, Func<string, ISqlSource> resolve, int depth, SqlSequenceBindings? sequences, DateTime instant, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        ArgumentNullException.ThrowIfNull(resolve);
+        var text = sql.AsSpan().TrimStart();
+        if (!text.StartsWith("EXPLAIN", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        const int keywordLength = 7;
+        text = text[keywordLength..];
+        if (text.IsEmpty || !char.IsWhiteSpace(text[0]) || !text.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new FormatException("Expected EXPLAIN SELECT.");
+        }
+
+        token.ThrowIfCancellationRequested();
+        var previous = Capture.Value;
+        List<object?[]> rows = [];
+        Capture.Value = rows;
+        try
+        {
+            var result = CatalogQuery.Execute(text.ToString(), resolve, token, depth, sequences, instant);
+            Record("result", string.Join(", ", result.Names));
+        }
+        finally
+        {
+            Capture.Value = previous;
+        }
+
+        return new SqlMetadata("explain_key explain_value").Bind(rows, SqlGrammar.Parse("SELECT * FROM explanation"), token);
+    }
+}

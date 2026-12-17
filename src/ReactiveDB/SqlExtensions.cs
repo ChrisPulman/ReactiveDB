@@ -230,6 +230,7 @@ public static class SqlExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
         {
+            SqlExplain.Plan(_names, _filter is not null, _order.Length, _limit, _offset, _aggregate is not null, _window is not null);
             if (_pipeline is null && _percent == 0 && _order.Length == 0 && !RequiresMaterialization)
             {
                 _token = cancellationToken;
