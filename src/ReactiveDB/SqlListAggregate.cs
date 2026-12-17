@@ -19,6 +19,7 @@ internal static class SqlListAggregate
     /// <summary>Case-insensitive SQL names mapped to their canonical operations.</summary>
     private static readonly FrozenDictionary<string, string> Operations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
+        [SqlBitStringAggregate.Name] = SqlBitStringAggregate.Name,
         [SqlHistogram.Name] = SqlHistogram.Name,
         [SqlHistogram.Exact] = SqlHistogram.Exact,
         [SqlTopK.Name] = SqlTopK.Name,
@@ -104,6 +105,11 @@ internal static class SqlListAggregate
     /// <exception cref="FormatException">Invalid argument count.</exception>
     private static Func<T, object?> Direct<T>(List<Func<T, object?>> args, string operation)
     {
+        if (operation == SqlBitStringAggregate.Name)
+        {
+            return row => BitString(args, row, 1);
+        }
+
         if (operation == SqlHistogram.Exact)
         {
             return row => SqlHistogram.Reduce(args, row, operation, 1);
@@ -140,6 +146,11 @@ internal static class SqlListAggregate
             throw new FormatException("Unknown list aggregate.");
         }
 
+        if (operation == SqlBitStringAggregate.Name)
+        {
+            return BitString(args, row, Pair);
+        }
+
         if (SqlHistogram.Supports(operation))
         {
             return SqlHistogram.Reduce(args, row, operation, Pair);
@@ -151,6 +162,42 @@ internal static class SqlListAggregate
         }
 
         return SqlQuantile.Supports(operation) ? Quantile(args, row, operation, Pair + 1) : Ordinary(args, row, operation);
+    }
+
+    /// <summary>Collects occupied positions with optional inclusive bounds.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Operand readers.</param>
+    /// <param name="row">Input row.</param>
+    /// <param name="offset">First optional operand.</param>
+    /// <returns>Bit string or null for no observations.</returns>
+    /// <exception cref="FormatException">Invalid operand count or bounds.</exception>
+    private static string? BitString<T>(List<Func<T, object?>> args, T row, int offset)
+    {
+        if (args.Count != offset && args.Count != offset + Pair)
+        {
+            throw new FormatException("Expected a list and optional minimum and maximum.");
+        }
+
+        var bounds = args.Count == offset ? null : SqlBitStringAggregate.Bounds(args[offset](row), args[offset + 1](row));
+        if (args[0](row) is not { } input)
+        {
+            return null;
+        }
+
+        var aggregate = new SqlBitStringAggregate(bounds);
+        var populated = false;
+        foreach (var value in SqlList.List(input))
+        {
+            if (value is null)
+            {
+                continue;
+            }
+
+            aggregate.Add(value);
+            populated = true;
+        }
+
+        return populated ? aggregate.Result() : null;
     }
 
     /// <summary>Applies an ordinary aggregate with an optional delimiter.</summary>
