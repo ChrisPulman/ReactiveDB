@@ -16,6 +16,10 @@ internal static class SqlBlob
     /// <summary>Single-argument binary functions.</summary>
     private static readonly FrozenDictionary<string, Func<object, object>> Functions = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
+        ["HEX"] = SqlHexCodec.Format,
+        ["TO_HEX"] = SqlHexCodec.Format,
+        ["UNHEX"] = SqlHexCodec.Parse,
+        ["FROM_HEX"] = SqlHexCodec.Parse,
         ["BIN"] = BinaryDigits,
         ["TO_BINARY"] = BinaryDigits,
         ["ENCODE"] = static value => new Blob(Utf8.GetBytes(Text(value))),
