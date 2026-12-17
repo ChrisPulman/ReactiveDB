@@ -43,7 +43,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         ArgumentNullException.ThrowIfNull(sql);
         sql = SqlComments.Normalize(sql);
         var time = SqlClock.Bind(sql, started);
-        sql = SqlUnnestSyntax.Tables(SqlRegexRows.Rewrite(sql));
+        sql = SqlUnnestSyntax.Tables(SqlRegexRows.Rewrite(SqlRepeatRow.Rewrite(sql)));
         if (time is null && sequences is null && !SqlNesting.Nested.IsMatch(sql))
         {
             return SqlCompound.Execute(sql, binder, token);
