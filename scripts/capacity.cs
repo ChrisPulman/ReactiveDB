@@ -28,7 +28,7 @@ var path = Path.Combine(Path.GetTempPath(), $"reactivedb-capacity-{Guid.NewGuid(
 
 _ = Directory.CreateDirectory(path);
 
-var databasePath = Path.Combine(path, "workload.rdb");
+var databasePath = Path.Combine(path, "workload.dbrx");
 
 long committed = 0;
 

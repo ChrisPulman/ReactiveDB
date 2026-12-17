@@ -13,3 +13,5 @@ Optimistic transaction conflicts abandon the attempted key and continue with the
 `conflicts` counts abandoned attempts. Mean and maximum latency cover successful attempts only. `commitsPerSecond` divides committed rows by the reported elapsed duration, including setup, draining and recovery.
 
 A one-second, two-writer local trial on 2026-12-17 committed and recovered 338 rows, performed 59 snapshot reads and four checkpoints, and emitted 333 watch notifications. This short trial validates operation rather than sustained capacity.
+
+A subsequent 30-second, four-writer trial using the `.dbrx` database filename committed and recovered 4,860 rows, counted 9,063 transaction conflicts, completed 1,661 snapshot reads and 120 checkpoints, and consumed 4,846 watch notifications. Reported elapsed time including recovery was 30.58 seconds, throughput was 158.88 commits/second, and final database size was 45,102 bytes.
