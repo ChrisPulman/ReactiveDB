@@ -369,6 +369,7 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `AggregateBy`, `InsertInto` | Compose grouping and writes over streams. |
 | [`ApproxCountDistinctAsync`](docs/ApproxDistinct.md) | Estimate the number of distinct non-null values in an async stream with bounded memory. |
 | [`ReservoirQuantileAsync`](docs/ReservoirQuantiles.md) | Estimate a quantile from a bounded sample of a numeric stream. |
+| [`ApproxTopKAsync`](docs/ApproxTopK.md) | Estimate the most frequent non-null values in an async stream. |
 | `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
 | `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |

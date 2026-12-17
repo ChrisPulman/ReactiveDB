@@ -265,6 +265,7 @@ internal sealed class SqlAggregate<T>
         _ when state.Count == 0 => null,
         TextOperation when item.Separator is null => null,
         ModeOperation when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Mode(),
+        SqlTopK.Name => ((TopK<object>)state.Selected!).Result(),
         ModeOperation => ((SqlMode)state.Selected!).Value,
         _ when item.Terms is not null && OrderedNumber(item.Operation) => ((SqlOrderedValues<T>)state.Selected!).Number(item.Operation),
         ProductOperation => ((SqlProduct)state.Selected!).Value,
@@ -813,7 +814,7 @@ internal sealed class SqlAggregate<T>
                 return BindArgExtrema(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
-            if (SqlPairedStats.Supports(operation))
+            if (operation == SqlTopK.Name || SqlPairedStats.Supports(operation))
             {
                 RequiresScan = true;
                 return BindPair(operation, argument, columns, distinct, predicate, order, Outer);
@@ -1185,6 +1186,27 @@ internal sealed class SqlAggregate<T>
         /// <param name="x">Independent value.</param>
         /// <param name="row">Current input row.</param>
         private void AddPair(in Projection item, object? y, object? x, T row)
+        {
+            if (item.Operation == SqlTopK.Name)
+            {
+                if (Accept(item, y))
+                {
+                    Count++;
+                    ((TopK<object>)(Selected ??= SqlTopK.Create(x))).Add(y!);
+                }
+
+                return;
+            }
+
+            AddStatisticPair(item, y, x, row);
+        }
+
+        /// <summary>Accumulates paired statistics and value-associated extrema.</summary>
+        /// <param name="item">Bound reduction.</param>
+        /// <param name="y">Dependent value.</param>
+        /// <param name="x">Independent value.</param>
+        /// <param name="row">Current input row.</param>
+        private void AddStatisticPair(in Projection item, object? y, object? x, T row)
         {
             if (SqlArgExtrema.Supports(item.Operation))
             {
