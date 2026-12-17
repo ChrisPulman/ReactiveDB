@@ -76,8 +76,8 @@ internal static class SqlStringFormat
                 continue;
             }
 
-            var end = template.IndexOf('}', position + 1);
-            if (current == '}' || end < 0)
+            var end = FindEnd(template, position + 1);
+            if (current == '}' || end >= template.Length)
             {
                 throw new FormatException("Unmatched format brace.");
             }
@@ -122,7 +122,10 @@ internal static class SqlStringFormat
             throw new FormatException("Format argument index is out of range.");
         }
 
-        return Render(values[index + 1]!, colon < 0 ? string.Empty : field[(colon + 1)..]);
+        var specification = colon < 0 ? string.Empty : field[(colon + 1)..];
+        specification = ExpandSpecification(specification, values, ref automatic, ref mode);
+
+        return Render(values[index + 1]!, specification);
     }
 
     /// <summary>Renders one value using SQL width and precision syntax.</summary>
@@ -130,7 +133,15 @@ internal static class SqlStringFormat
     /// <param name="specification">Format specification.</param>
     /// <returns>Rendered field.</returns>
     /// <exception cref="FormatException">Specification is invalid.</exception>
-    private static string Render(object value, string specification)
+    private static string Render(object value, string specification) =>
+        specification.StartsWith('t') ? Group(value, specification) : RenderCore(value, specification);
+
+    /// <summary>Renders width and precision.</summary>
+    /// <param name="value">Value.</param>
+    /// <param name="specification">Specification.</param>
+    /// <returns>Rendered value.</returns>
+    /// <exception cref="FormatException">Invalid specification.</exception>
+    private static string RenderCore(object value, string specification)
     {
         var spec = specification.AsSpan();
         var (alignment, fill) = ReadAlignment(ref spec, value is string);
@@ -154,6 +165,78 @@ internal static class SqlStringFormat
         }
 
         return Pad(ValueText(value, type, precision), width, fill, alignment, zero && value is not string);
+    }
+
+    /// <summary>Finds the matching field terminator.</summary>
+    /// <param name="template">Template.</param>
+    /// <param name="start">Start offset.</param>
+    /// <returns>Closing offset.</returns>
+    private static int FindEnd(string template, int start)
+    {
+        var depth = 1;
+        for (var end = start; end < template.Length; end++)
+        {
+            if (template[end] == '{')
+            {
+                depth++;
+            }
+            else if (template[end] == '}')
+            {
+                depth--;
+            }
+
+            if (depth == 0)
+            {
+                return end;
+            }
+        }
+
+        return template.Length;
+    }
+
+    /// <summary>Resolves nested width and precision fields.</summary>
+    /// <param name="specification">Specification.</param>
+    /// <param name="values">Arguments.</param>
+    /// <param name="automatic">Automatic index.</param>
+    /// <param name="mode">Index mode.</param>
+    /// <returns>Expanded specification.</returns>
+    /// <exception cref="FormatException">Dynamic input is invalid.</exception>
+    private static string ExpandSpecification(string specification, object?[] values, ref int automatic, ref int mode)
+    {
+        while (specification.Contains('{', StringComparison.Ordinal))
+        {
+            var start = specification.IndexOf('{');
+            var end = specification.IndexOf('}', start);
+            var dynamicText = Field(specification[(start + 1)..end], values, ref automatic, ref mode);
+            if (!int.TryParse(dynamicText, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            {
+                throw new FormatException("Dynamic width and precision require nonnegative integers.");
+            }
+
+            specification = specification[..start] + dynamicText + specification[(end + 1)..];
+        }
+
+        return specification;
+    }
+
+    /// <summary>Groups integral digits with the selected separator.</summary>
+    /// <param name="value">Integral value.</param>
+    /// <param name="specification">Grouping specification.</param>
+    /// <returns>Grouped digits.</returns>
+    /// <exception cref="FormatException">Grouping input is invalid.</exception>
+    private static string Group(object value, string specification)
+    {
+        if (specification.Length != 2)
+        {
+            throw new FormatException("Grouping requires one separator.");
+        }
+
+        if (value is not (sbyte or byte or short or ushort or int or uint or long or ulong))
+        {
+            throw new FormatException("Grouping requires an integer.");
+        }
+
+        return ((IFormattable)value).ToString("N0", CultureInfo.InvariantCulture).Replace(',', specification[1]);
     }
 
     /// <summary>Reads optional fill and alignment.</summary>
