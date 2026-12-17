@@ -19,6 +19,11 @@ internal sealed class SqlRegex(bool whole)
     /// <exception cref="FormatException">Invalid arity or option.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "REGEXP_EXTRACT_ALL")
+        {
+            return SqlRegexAll.Bind(args);
+        }
+
         if (name is not ("REGEXP_MATCHES" or "REGEXP_FULL_MATCH"))
         {
             return null;
@@ -32,6 +37,22 @@ internal sealed class SqlRegex(bool whole)
 
         var matcher = new SqlRegex(name == "REGEXP_FULL_MATCH");
         return row => matcher.Evaluate(args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty);
+    }
+
+    /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
+    /// <param name="expression">Pattern text.</param>
+    /// <param name="ignoreCase">Ignore character case.</param>
+    /// <returns>Parsed pattern.</returns>
+    internal SqlNamePattern Resolve(string expression, bool ignoreCase)
+    {
+        var parsed = Volatile.Read(ref _pattern);
+        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase))
+        {
+            parsed = new(expression, whole, false, ignoreCase);
+            Volatile.Write(ref _pattern, parsed);
+        }
+
+        return parsed;
     }
 
     /// <summary>Evaluates one bounded match.</summary>
@@ -85,21 +106,5 @@ internal sealed class SqlRegex(bool whole)
         }
 
         return SqlComparison.Box(Resolve(expression, ignoreCase).Match(text) is not null);
-    }
-
-    /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
-    /// <param name="expression">Pattern text.</param>
-    /// <param name="ignoreCase">Ignore character case.</param>
-    /// <returns>Parsed pattern.</returns>
-    private SqlNamePattern Resolve(string expression, bool ignoreCase)
-    {
-        var parsed = Volatile.Read(ref _pattern);
-        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase))
-        {
-            parsed = new(expression, whole, false, ignoreCase);
-            Volatile.Write(ref _pattern, parsed);
-        }
-
-        return parsed;
     }
 }

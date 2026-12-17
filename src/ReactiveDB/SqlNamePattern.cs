@@ -114,6 +114,45 @@ internal sealed class SqlNamePattern
         return MatchExpression(_root, name);
     }
 
+    /// <summary>Finds the next match with absolute input bounds.</summary>
+    /// <param name="name">Input text.</param>
+    /// <param name="offset">First search position.</param>
+    /// <returns>Bounds and captures, or null.</returns>
+    /// <exception cref="FormatException">Input exceeds the supported bound.</exception>
+    internal (int Start, int End, string[] Captures)? Find(string name, int offset)
+    {
+        if (name.Length > MaximumNameLength)
+        {
+            throw InvalidPattern();
+        }
+
+        var root = _root;
+        if (root is null)
+        {
+            var literal = LiteralText();
+            var index = FindLiteral(name, offset, literal);
+            return index < 0 ? null : (index, index + literal.Length, [name.Substring(index, literal.Length)]);
+        }
+
+        var remaining = MaximumOperations;
+        for (var start = offset; start <= name.Length; start++)
+        {
+            var initial = new State(start, new string[_groups + 1]);
+            var matches = Evaluate(root, initial, name, ref remaining);
+            if (matches.Count == 0)
+            {
+                continue;
+            }
+
+            var state = matches[0];
+            var captures = state.Captures;
+            captures[0] = name[start..state.Position];
+            return (start, state.Position, captures);
+        }
+
+        return null;
+    }
+
     /// <summary>Checks the pattern and case option for a repeated match.</summary>
     /// <param name="pattern">Pattern text.</param>
     /// <param name="ignoreCase">Ignore character case.</param>
@@ -382,6 +421,26 @@ internal sealed class SqlNamePattern
         var text = _pattern.AsSpan();
         text = text.StartsWith('^') ? text[1..] : text;
         return text.EndsWith('$') ? text[..^1] : text;
+    }
+
+    /// <summary>Locates a literal relative to the original input anchors.</summary>
+    /// <param name="name">Input text.</param>
+    /// <param name="offset">First permitted match position.</param>
+    /// <param name="literal">Unanchored text.</param>
+    /// <returns>Absolute match position or minus one.</returns>
+    private int FindLiteral(string name, int offset, ReadOnlySpan<char> literal)
+    {
+        if (_pattern.StartsWith('^'))
+        {
+            return offset == 0 && MatchesLiteral(name) ? 0 : -1;
+        }
+
+        if (_pattern.EndsWith('$'))
+        {
+            return name.AsSpan(offset).EndsWith(literal, _comparison) ? name.Length - literal.Length : -1;
+        }
+
+        return name.IndexOf(_pattern, offset, _comparison);
     }
 
     /// <summary>Compares a literal directly without allocating matcher states.</summary>
