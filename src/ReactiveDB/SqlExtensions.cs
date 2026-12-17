@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
@@ -131,6 +130,12 @@ public static class SqlExtensions
         /// <summary>Number of qualifying rows to skip.</summary>
         private readonly int _offset;
 
+        /// <summary>Fractional page applied after the complete projection.</summary>
+        private readonly decimal _percent;
+
+        /// <summary>First row of a percentage page.</summary>
+        private readonly int _percentOffset;
+
         /// <summary>Initializes a new instance of the <see cref="SqlPlan{T}"/> class.</summary>
         /// <param name="source">Source rows.</param>
         /// <param name="match">Parsed query.</param>
@@ -193,8 +198,7 @@ public static class SqlExtensions
                 _projector = new(_names, _mapping);
             }
 
-            _limit = match.Groups["limit"].Success ? int.Parse(match.Groups["limit"].Value, CultureInfo.InvariantCulture) : int.MaxValue;
-            _offset = match.Groups["offset"].Success ? int.Parse(match.Groups["offset"].Value, CultureInfo.InvariantCulture) : 0;
+            (_limit, _offset, _percent, _percentOffset) = SqlPercentLimit.Resolve(match);
             if (distinct is not null)
             {
                 _pipeline = BindDistinct(distinct, expansion, queries);
@@ -217,7 +221,11 @@ public static class SqlExtensions
         /// <param name="cancellationToken">The cancellationToken value.</param>
         /// <returns>The query operation result.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken) => _pipeline is null ? Scan(cancellationToken) : _pipeline(cancellationToken);
+        public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
+        {
+            var rows = _pipeline is null ? Scan(cancellationToken) : _pipeline(cancellationToken);
+            return _percent == 0 ? rows : SqlPercentLimit.Read(rows, _percent, _percentOffset, cancellationToken);
+        }
 
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="aggregate">Aggregate projection.</param>
