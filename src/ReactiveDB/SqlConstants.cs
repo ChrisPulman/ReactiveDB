@@ -71,7 +71,8 @@ internal ref struct SqlConstants
             }
 
             var statement = Standalone(projection);
-            return SqlExtensions.Bind(Singleton.ToAsyncEnumerable(), statement, new Dictionary<string, Func<int, object?>>(), cancellationToken, queries: queries);
+            var result = SqlExtensions.Bind(Singleton.ToAsyncEnumerable(), statement, new Dictionary<string, Func<int, object?>>(), cancellationToken, queries: queries);
+            return result.Origin is null ? result with { Origin = new(null, statement) } : result;
         }
 
         if (!verb.Equals("VALUES", StringComparison.OrdinalIgnoreCase))
@@ -86,7 +87,7 @@ internal ref struct SqlConstants
         for (var index = 0; index < rows[0].Length; index++)
         {
             var ordinal = index;
-            columns.Add($"col{index}", row => row[ordinal]);
+            columns.Add($"col{index}", SqlDeclaredReader<object?[]>.Bind(row => row[ordinal], NumericColumn(rows, ordinal)));
         }
 
         var query = SqlGrammar.Parse($"SELECT * FROM constants {parser._rest}");
@@ -225,6 +226,61 @@ internal ref struct SqlConstants
         return long.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var wide)
             ? (object)wide
             : decimal.Parse(token, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Preserves numeric column declarations from literal values without executing deferred readers.</summary>
+    /// <param name="rows">Private literal rows.</param>
+    /// <param name="index">Column position.</param>
+    /// <returns>Inferred declaration for a numeric column.</returns>
+    private static string? NumericColumn(List<object?[]> rows, int index)
+    {
+        Type? previous = null;
+        string? declaration = null;
+        var mixed = false;
+        foreach (var row in rows)
+        {
+            var value = row[index];
+            if (value is null)
+            {
+                continue;
+            }
+
+            if (!SqlComparison.IsNumber(value))
+            {
+                return null;
+            }
+
+            var current = value.GetType();
+            if (previous == current && value is not decimal)
+            {
+                continue;
+            }
+
+            mixed |= previous is not null;
+            previous = current;
+            SqlInferredType inferred = default;
+            inferred.Observe(value, 0);
+            declaration = declaration is null ? inferred.Declaration() : SqlSetNumeric.Common(declaration, inferred.Declaration());
+        }
+
+        if (mixed)
+        {
+            PromoteColumn(rows, index, SqlSetNumeric.Converter(declaration!));
+        }
+
+        return declaration;
+    }
+
+    /// <summary>Widens mixed literal cells before exposing the row constructor.</summary>
+    /// <param name="rows">Private literal rows.</param>
+    /// <param name="index">Target position.</param>
+    /// <param name="convert">Bound conversion.</param>
+    private static void PromoteColumn(List<object?[]> rows, int index, Func<object, object?> convert)
+    {
+        foreach (var row in rows)
+        {
+            row[index] = SqlSetPlan.ConvertCell(row[index], convert);
+        }
     }
 
     /// <summary>Evaluates dependent cells in a private row without modifying the bound template.</summary>

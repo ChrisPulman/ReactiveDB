@@ -92,7 +92,7 @@ public static class SqlExtensions
 
     /// <summary>Parsed query state.</summary>
     /// <typeparam name="T">The row type.</typeparam>
-    private sealed class SqlPlan<T>
+    private sealed class SqlPlan<T> : ISqlSetProjection
     {
         /// <summary>Shared scalar result layout.</summary>
         private readonly SqlRowProjector<T> _projector;
@@ -135,6 +135,9 @@ public static class SqlExtensions
 
         /// <summary>First row of a percentage page.</summary>
         private readonly int _percentOffset;
+
+        /// <summary>Original statement cancellation for independently enumerated scalar projections.</summary>
+        private CancellationToken _token;
 
         /// <summary>Initializes a new instance of the <see cref="SqlPlan{T}"/> class.</summary>
         /// <param name="source">Source rows.</param>
@@ -223,9 +226,24 @@ public static class SqlExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
         {
+            if (_pipeline is null && _percent == 0 && _order.Length == 0 && !RequiresMaterialization)
+            {
+                _token = cancellationToken;
+                return this;
+            }
+
             var rows = _pipeline is null ? Scan(cancellationToken) : _pipeline(cancellationToken);
             return _percent == 0 ? rows : SqlPercentLimit.Read(rows, _percent, _percentOffset, cancellationToken);
         }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
+            Scan(_token).GetAsyncEnumerator(cancellationToken);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<Row> Promote(Func<object, object?>?[] conversions) => Scan(_token, conversions);
 
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="aggregate">Aggregate projection.</param>
@@ -311,8 +329,9 @@ public static class SqlExtensions
 
         /// <summary>Streams ordinary SELECT queries.</summary>
         /// <param name="cancellationToken">Cancellation.</param>
+        /// <param name="conversions">Set conversions applied before publishing each row.</param>
         /// <returns>Projected results.</returns>
-        private async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Scan([EnumeratorCancellation] CancellationToken cancellationToken = default)
+        private async IAsyncEnumerable<Row> Scan([EnumeratorCancellation] CancellationToken cancellationToken, Func<object, object?>?[]? conversions = null)
         {
             if (_limit == 0)
             {
@@ -364,7 +383,7 @@ public static class SqlExtensions
                     continue;
                 }
 
-                yield return _projector.Project(row);
+                yield return _projector.Project(row, conversions);
                 remaining--;
                 if (remaining == 0)
                 {

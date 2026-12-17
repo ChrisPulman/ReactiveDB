@@ -1,0 +1,123 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using System.Numerics;
+
+namespace ReactiveDB;
+
+/// <summary>Reconciles known numeric domains before combining rows.</summary>
+internal static class SqlSetNumeric
+{
+    /// <summary>Bits per byte.</summary>
+    private const int BitsPerByte = 8;
+
+    /// <summary>Double precision declaration.</summary>
+    private const string DoubleName = "DOUBLE";
+
+    /// <summary>Single precision declaration.</summary>
+    private const string RealName = "REAL";
+
+    /// <summary>Fixed point radix in catalog declarations.</summary>
+    private const int DecimalRadix = 10;
+
+    /// <summary>Signed types ordered by increasing register width.</summary>
+    private static readonly string[] Signed = ["TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT"];
+
+    /// <summary>Unsigned types ordered by increasing register width.</summary>
+    private static readonly string[] Unsigned = ["UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"];
+
+    /// <summary>Integral decimal digits for signed widths.</summary>
+    private static readonly int[] Digits = [3, 5, 10, 19, 39];
+
+    /// <summary>Finds the shared declaration of two bound columns.</summary>
+    /// <param name="left">Left declaration or unknown.</param>
+    /// <param name="right">Right declaration or unknown.</param>
+    /// <returns>Common declaration, if known.</returns>
+    internal static string? Common(string? left, string? right)
+    {
+        if (left is null || right is null)
+        {
+            return null;
+        }
+
+        if (left == "NULL")
+        {
+            return right;
+        }
+
+        if (right == "NULL" || left == right)
+        {
+            return left;
+        }
+
+        var a = SqlTypeInfo.Describe(left);
+        var b = SqlTypeInfo.Describe(right);
+        return a.Radix is null || b.Radix is null ? null : Numeric(a, b);
+    }
+
+    /// <summary>Returns a prebound conversion for one changed column.</summary>
+    /// <param name="target">Common numeric type.</param>
+    /// <returns>Conversion to the shared representation.</returns>
+    internal static Func<object, object?> Converter(string target)
+    {
+        var type = SqlTypeInfo.Describe(target);
+        return type.Radix == DecimalRadix ? SqlCast.FixedPoint(type.Precision!.Value, type.Scale!.Value) : SqlCast.Resolve(target);
+    }
+
+    /// <summary>Chooses a floating, decimal or integral result.</summary>
+    /// <param name="a">First numeric type.</param>
+    /// <param name="b">Second numeric type.</param>
+    /// <returns>Common type.</returns>
+    private static string Numeric(in SqlTypeInfo a, in SqlTypeInfo b)
+    {
+        if (a.Name == DoubleName || b.Name == DoubleName)
+        {
+            return DoubleName;
+        }
+
+        if (a.Name == RealName || b.Name == RealName)
+        {
+            return RealName;
+        }
+
+        if (a.Radix == DecimalRadix || b.Radix == DecimalRadix)
+        {
+            var scale = Math.Max(a.Scale!.Value, b.Scale!.Value);
+            var width = Math.Min(SqlCast.MaximumWidth, Math.Max(Whole(a), Whole(b)) + scale);
+            return string.Create(CultureInfo.InvariantCulture, $"DECIMAL({width},{scale})");
+        }
+
+        var x = Rank(a);
+        var y = Rank(b);
+        var first = a.Name![0] == 'U';
+        var second = b.Name![0] == 'U';
+        if (first == second)
+        {
+            return (first ? Unsigned : Signed)[Math.Max(x, y)];
+        }
+
+        return Signed[first ? Math.Max(x + 1, y) : Math.Max(x, y + 1)];
+    }
+
+    /// <summary>Reserves enough digits to the left of the decimal point.</summary>
+    /// <param name="type">Fixed point or integral declaration.</param>
+    /// <returns>Whole decimal digits.</returns>
+    private static int Whole(in SqlTypeInfo type)
+    {
+        const int unsignedDigits = 20;
+        if (type.Radix == DecimalRadix)
+        {
+            return type.Precision!.Value - type.Scale!.Value;
+        }
+
+        return type.Name == "UBIGINT" ? unsignedDigits : Digits[Rank(type)];
+    }
+
+    /// <summary>Maps the bit width to the corresponding entry in the integer type tables.</summary>
+    /// <param name="type">Integral SQL type.</param>
+    /// <returns>Zero-based width index.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static int Rank(in SqlTypeInfo type) => BitOperations.Log2((uint)type.Precision!.Value / BitsPerByte);
+}

@@ -28,9 +28,6 @@ public sealed class ValuesExpressionTests
     /// <summary>Expected value seven.</summary>
     private const int Seven = 7;
 
-    /// <summary>Expected value nine.</summary>
-    private const int Nine = 9;
-
     /// <summary>Expected division result.</summary>
     private const double NineDouble = 9.0;
 
@@ -45,7 +42,7 @@ public sealed class ValuesExpressionTests
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task Arithmetic() =>
-        GroupingAssertions.CheckAsync("VALUES (1 + 2 * 3, (1 + 2) * 3), (10 - 3, 18 / 2)", [[Seven, Nine], [Seven, NineDouble]]);
+        GroupingAssertions.CheckAsync("VALUES (1 + 2 * 3, (1 + 2) * 3), (10 - 3, 18 / 2)", [[Seven, NineDouble], [Seven, NineDouble]]);
 
     /// <summary>Evaluates scalar functions and nested calls.</summary>
     /// <returns>Test completion.</returns>
