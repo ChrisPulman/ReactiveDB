@@ -403,6 +403,11 @@ internal sealed class SqlExpression<T>(
 
         if (!SqlGrammar.ScalarLiteral.IsMatch(symbol))
         {
+            if (SqlClock.Keyword(symbol) is { } key)
+            {
+                return columns[key];
+            }
+
             var identifier = symbol.Length != 0 && (char.IsLetter(symbol[0]) || symbol[0] == '_');
             if (CaptureScope(identifier, symbol) is { } outer)
             {
@@ -432,6 +437,11 @@ internal sealed class SqlExpression<T>(
     /// <returns>Function selector.</returns>
     private Func<T, object?> Call(string name)
     {
+        if (name.Equals("IF", StringComparison.OrdinalIgnoreCase))
+        {
+            return Conditional();
+        }
+
         if (name.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase))
         {
             return ExtractPart();
@@ -466,6 +476,13 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> OrdinaryCall(string name)
     {
         var upper = name.ToUpperInvariant();
+        if (SqlClock.Function(upper) is { } key)
+        {
+            Advance();
+            Require(")");
+            return columns[key];
+        }
+
         if (SqlLambda.Supports(upper))
         {
             return Lambda(upper);
@@ -476,20 +493,14 @@ internal sealed class SqlExpression<T>(
             return Counter(name);
         }
 
-        var tolerant = name.Equals("TRY_CAST", StringComparison.OrdinalIgnoreCase);
-        if (tolerant || name.Equals("CAST", StringComparison.OrdinalIgnoreCase))
+        if (upper is "TRY_CAST" or "CAST")
         {
             Advance();
             var input = Value();
             Require("AS");
-            var converted = Cast(input, tolerant);
+            var converted = Cast(input, upper == "TRY_CAST");
             Require(")");
             return converted;
-        }
-
-        if (name.Equals("IF", StringComparison.OrdinalIgnoreCase))
-        {
-            return Conditional();
         }
 
         if (aggregate is not null && (IsReduction(name) || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC"))

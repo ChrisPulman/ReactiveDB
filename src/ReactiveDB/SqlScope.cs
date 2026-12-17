@@ -12,8 +12,9 @@ namespace ReactiveDB;
 /// <param name="sql">Nested query text.</param>
 /// <param name="bind">Binds physical inputs at query creation.</param>
 /// <param name="sequences">Statement-local sequence functions.</param>
+/// <param name="clock">Optional shared temporal values.</param>
 /// <param name="cancellationToken">Query cancellation.</param>
-internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSequenceBindings? sequences, CancellationToken cancellationToken) : IAsyncEnumerable<Row>
+internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSequenceBindings? sequences, SqlClock? clock, CancellationToken cancellationToken) : IAsyncEnumerable<Row>
 {
     /// <summary>Optional column aliases in a local heading.</summary>
     private const string Labels = "names";
@@ -35,17 +36,19 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <param name="binder">Physical table binder.</param>
     /// <param name="token">Query cancellation.</param>
     /// <param name="sequences">Optional sequence bindings.</param>
+    /// <param name="started">Transaction start when available.</param>
     /// <returns>Reusable result stream.</returns>
-    internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token, SqlSequenceBindings? sequences = null)
+    internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token, SqlSequenceBindings? sequences = null, DateTime started = default)
     {
         ArgumentNullException.ThrowIfNull(sql);
         sql = SqlUnnestSyntax.Tables(sql);
-        if (sequences is null && !SqlNesting.Nested.IsMatch(sql))
+        var time = SqlClock.Bind(sql, started);
+        if (time is null && sequences is null && !SqlNesting.Nested.IsMatch(sql))
         {
             return SqlCompound.Execute(sql, binder, token);
         }
 
-        var scope = new SqlScope(sql, binder, sequences, token);
+        var scope = new SqlScope(sql, binder, sequences, time, token);
         var first = scope.CreateStream();
         scope._first = first.Rows;
         return first.Rows is SqlDeferred ? new SqlDeferred(scope.DiscoverAsync, token).Result : first with { Rows = scope };
@@ -120,7 +123,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <returns>Complete relation.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ValueTask<SqlResult> DiscoverAsync(CancellationToken token) =>
-        ((SqlDeferred)(Interlocked.Exchange(ref _first, null) ?? new SqlScope(sql, bind, sequences, cancellationToken).CreateStream().Rows)).ResolveAsync(token);
+        ((SqlDeferred)(Interlocked.Exchange(ref _first, null) ?? new SqlScope(sql, bind, sequences, clock, cancellationToken).CreateStream().Rows)).ResolveAsync(token);
 
     /// <summary>Materializes only when first used, sharing one result among references within this execution.</summary>
     /// <param name="input">Bound definition.</param>
@@ -242,7 +245,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <returns>Executable selection.</returns>
     private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
-        var queries = SqlSubqueries.Create(parameters, sequences);
+        var queries = SqlSubqueries.Create(parameters, sequences, clock);
         while (true)
         {
             var (open, start, join, expression) = SqlNesting.NextInput(text);

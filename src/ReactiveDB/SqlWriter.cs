@@ -42,10 +42,11 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         if (groups["input"].Success)
         {
             var source = Source(groups, context, token);
-            return await InsertAsync(groups, source, token).ConfigureAwait(false);
+            return await InsertAsync(groups, source, context.Transaction.Started, token).ConfigureAwait(false);
         }
 
         var bindings = new Dictionary<string, Func<TRow, object?>>(columns, StringComparer.OrdinalIgnoreCase);
+        SqlClock.MapWrite(command.Value, context.Transaction.Started, bindings);
         var name = SqlProjection.Source(command, false);
         foreach (var column in columns)
         {
@@ -131,7 +132,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         }
 
         var input = groups["input"].Value;
-        return options.Defaults is not null && SqlConstants.Insert(input, token) is { } values
+        return options.Defaults is not null && SqlConstants.Insert(input, context.Transaction.Started, token) is { } values
             ? values
             : context.BindSql(input, token);
     }
@@ -213,9 +214,10 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <summary>Buffers a finite input so conversion or constraint errors cannot partially insert rows.</summary>
     /// <param name="groups">Parsed statement.</param>
     /// <param name="source">Bound VALUES or SELECT input.</param>
+    /// <param name="started">Transaction start.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Number of accepted input rows.</returns>
-    private async ValueTask<long> InsertAsync(GroupCollection groups, SqlResult source, CancellationToken token)
+    private async ValueTask<long> InsertAsync(GroupCollection groups, SqlResult source, DateTime started, CancellationToken token)
     {
         var conflict = groups["conflict"].Value;
         var skip = groups["skip"].Success;
@@ -229,7 +231,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         var batch = await BufferAsync(groups, source, ignore, token).ConfigureAwait(false);
         if (update)
         {
-            return Merge(groups, batch, token);
+            return Merge(groups, batch, started, token);
         }
 
         var replace = conflict.Equals("REPLACE", StringComparison.OrdinalIgnoreCase);
@@ -353,9 +355,10 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <summary>Binds the original and excluded namespaces once per statement.</summary>
     /// <param name="groups">Conflict action.</param>
     /// <param name="batch">Converted input rows.</param>
+    /// <param name="started">Transaction start.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Inserted and updated row count.</returns>
-    private long Merge(GroupCollection groups, List<TRow> batch, CancellationToken token)
+    private long Merge(GroupCollection groups, List<TRow> batch, DateTime started, CancellationToken token)
     {
         var bindings = new Dictionary<string, Func<(TRow Stored, TRow Proposed), object?>>(StringComparer.OrdinalIgnoreCase);
         var target = groups[nameof(table)].Value;
@@ -366,6 +369,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
             bindings[$"excluded.{name}"] = pair => read(pair.Proposed);
         }
 
+        SqlClock.MapWrite(groups[0].Value, started, bindings);
         var filter = Filter(groups["condition"].Value, bindings);
         var replace = Replacement(groups[Change].Value, bindings, target);
         return table.Merge(batch, options.Secondary is null ? keySelector : options.Secondary.Resolve, filter, replace, returning, token);

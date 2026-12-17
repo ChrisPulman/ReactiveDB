@@ -12,7 +12,8 @@ namespace ReactiveDB;
 /// <summary>Typed subquery results for one enumeration of one SQL scope.</summary>
 /// <param name="parameters">Qualified references to the enclosing row.</param>
 /// <param name="sequences">Counter bindings visible in this query scope.</param>
-internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequenceBindings? sequences = null)
+/// <param name="time">Temporal values for this query.</param>
+internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequenceBindings? sequences = null, SqlClock? time = null)
 {
     /// <summary>Existence predicate.</summary>
     private const string Exists = "EXISTS";
@@ -33,6 +34,9 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Dependent sources by generated relation name.</summary>
     private Dictionary<string, SqlLateral>? _lateral;
 
+    /// <summary>Gets the shared temporal values.</summary>
+    internal SqlClock? Clock { get; } = time;
+
     /// <summary>Gets a value indicating whether projections may advance counters.</summary>
     internal bool HasSequences => sequences is not null;
 
@@ -42,9 +46,10 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Allocates hidden bindings only when a scope needs them.</summary>
     /// <param name="parameters">Correlated operands.</param>
     /// <param name="sequences">Counter functions.</param>
+    /// <param name="clock">Temporal bindings.</param>
     /// <returns>Optional scope data.</returns>
-    internal static SqlSubqueries? Create(SqlCorrelation? parameters, SqlSequenceBindings? sequences) =>
-        parameters is null && sequences is null ? null : new(parameters, sequences);
+    internal static SqlSubqueries? Create(SqlCorrelation? parameters, SqlSequenceBindings? sequences, SqlClock? clock) =>
+        parameters is null && sequences is null && clock is null ? null : new(parameters, sequences, clock);
 
     /// <summary>Finds an expression preceding the first derived input.</summary>
     /// <param name="text">Query block.</param>
@@ -196,6 +201,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     {
         parameters?.Map(columns);
         sequences?.Map(columns);
+        Clock?.Map(columns);
         foreach (var slot in _slots)
         {
             if (slot.Correlation is null)
