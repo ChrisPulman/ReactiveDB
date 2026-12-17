@@ -51,17 +51,34 @@ internal readonly record struct SqlRowProjector<T>
     /// <summary>Evaluates each expression once in output order.</summary>
     /// <param name="row">Source row.</param>
     /// <returns>Projected fields.</returns>
-    internal SqlOutputRow Project(T row)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal SqlOutputRow Project(T row) => Project(row, null);
+
+    /// <summary>Converts the new result buffer before exposing it to readers.</summary>
+    /// <param name="row">Source row.</param>
+    /// <param name="conversions">Optional set operand conversions.</param>
+    /// <returns>Projected fields.</returns>
+    internal SqlOutputRow Project(T row, Func<object, object?>?[]? conversions)
     {
+        var values = new object?[_fields.Length];
         if (_choices is not null)
         {
-            return ProjectChoices(row, _choices);
+            ProjectChoices(row, _choices, values);
+        }
+        else
+        {
+            for (var index = 0; index < values.Length; index++)
+            {
+                values[index] = _fields[index](row);
+            }
         }
 
-        var values = new object?[_fields.Length];
-        for (var index = 0; index < values.Length; index++)
+        if (conversions is not null)
         {
-            values[index] = _fields[index](row);
+            for (var index = 0; index < values.Length; index++)
+            {
+                values[index] = SqlSetPlan.ConvertCell(values[index], conversions[index]);
+            }
         }
 
         return new(_ordinals, values);
@@ -70,10 +87,9 @@ internal readonly record struct SqlRowProjector<T>
     /// <summary>Evaluates each conditional once per input row, sharing only the selected value.</summary>
     /// <param name="row">Input row.</param>
     /// <param name="choices">Field paths by output position.</param>
-    /// <returns>Projected fields.</returns>
-    private SqlOutputRow ProjectChoices(T row, SqlStructReader<T>.ChoiceField?[] choices)
+    /// <param name="values">Destination buffer.</param>
+    private void ProjectChoices(T row, SqlStructReader<T>.ChoiceField?[] choices, object?[] values)
     {
-        var values = new object?[_fields.Length];
         Func<T, object?>? previous = null;
         object? selected = null;
         for (var index = 0; index < values.Length; index++)
@@ -92,7 +108,5 @@ internal readonly record struct SqlRowProjector<T>
 
             values[index] = choice.Extract(selected);
         }
-
-        return new(_ordinals, values);
     }
 }

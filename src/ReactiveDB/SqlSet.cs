@@ -41,20 +41,21 @@ internal static class SqlSet
             throw new FormatException("Set operands must project the same number of columns.");
         }
 
-        var first = Align(left, names, byName, cancellationToken);
-        var second = Align(right, names, byName, cancellationToken);
+        var plan = new SqlSetPlan(left, right, names, byName, cancellationToken);
+        var first = plan.First;
+        var second = plan.Second;
         var comparer = new RowComparer(names);
         if (operation.StartsWith("UNION", StringComparison.OrdinalIgnoreCase))
         {
-            return new(names, all ? first.Concat(second) : first.Union(second, comparer));
+            return new(names, all ? first.Concat(second) : first.Union(second, comparer), plan.Origin);
         }
 
         if (operation.StartsWith("INTERSECT", StringComparison.OrdinalIgnoreCase))
         {
-            return new(names, all ? first.IntersectAll(second, comparer, cancellationToken) : first.Intersect(second, comparer));
+            return new(names, all ? first.IntersectAll(second, comparer, cancellationToken) : first.Intersect(second, comparer), plan.Origin);
         }
 
-        return new(names, all ? first.ExceptAll(second, comparer, cancellationToken) : first.Except(second, comparer));
+        return new(names, all ? first.ExceptAll(second, comparer, cancellationToken) : first.Except(second, comparer), plan.Origin);
     }
 
     /// <summary>Renames or pads one input stream.</summary>

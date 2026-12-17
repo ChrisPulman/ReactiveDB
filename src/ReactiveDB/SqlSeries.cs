@@ -51,7 +51,7 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
         }
 
         var values = new SqlSeries(bounds.Start, bounds.Step, exclusive);
-        var columns = new Dictionary<string, Func<long, object?>> { [alias.Length == 0 ? name : alias] = static value => value };
+        var columns = new Dictionary<string, Func<long, object?>> { [alias.Length == 0 ? name : alias] = SqlDeclaredReader<long>.Bind(static value => value, "BIGINT") };
         return SqlExtensions.Bind(values, projection, columns, cancellationToken, queries: queries);
     }
 

@@ -18,7 +18,7 @@ internal static class SqlCast
     internal const int DefaultScale = 3;
 
     /// <summary>Largest precision whose entire domain fits in System.Decimal.</summary>
-    private const int MaximumWidth = 28;
+    internal const int MaximumWidth = 28;
 
     /// <summary>Static conversion delegates and SQL aliases.</summary>
     private static readonly FrozenDictionary<string, (SqlTypeInfo Type, Func<object, object?> Convert)> Conversions = CreateConversions();
