@@ -1,6 +1,6 @@
 <p align="center"><img src="branding/ReactiveDB.png" width="96" alt="ReactiveDB icon"></p>
 
-# ReactiveDB
+---
 
 ReactiveDB is a pure C# database library for SQL and typed tables, asynchronous queries and reactive subscriptions on .NET 10 and .NET 11. Store data in memory or persist it in a `.dbrx` database file. Explicit column selectors and source-generated JSON metadata support Native AOT applications.
 
