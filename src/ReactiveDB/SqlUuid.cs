@@ -1,0 +1,66 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+
+namespace ReactiveDB;
+
+/// <summary>UUID version and timestamp operations.</summary>
+internal static class SqlUuid
+{
+    /// <summary>Binds UUID scalar operations.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Bound operation or null.</returns>
+    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
+    {
+        if (name == "UUIDV7" && args.Count == 0)
+        {
+            return static _ => Guid.CreateVersion7();
+        }
+
+        return name == "UUID_EXTRACT_TIMESTAMP" && args.Count == 1 ? row => Timestamp(args[0](row)) : null;
+    }
+
+    /// <summary>Reads the UUID version nibble.</summary>
+    /// <param name="value">UUID value.</param>
+    /// <returns>Version nibble.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static object Version(object value) => Parse(value).Version;
+
+    /// <summary>Reads the millisecond timestamp of a version seven UUID.</summary>
+    /// <param name="value">UUID value.</param>
+    /// <returns>UTC timestamp or null.</returns>
+    internal static object? Timestamp(object? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        const int versionSeven = 7;
+        const int timestampBytes = 6;
+        var uuid = Parse(value);
+        if (uuid.Version != versionSeven)
+        {
+            return null;
+        }
+
+        Span<byte> bytes = stackalloc byte[16];
+        _ = uuid.TryWriteBytes(bytes, bigEndian: true, out _);
+        long milliseconds = 0;
+        foreach (var item in bytes[..timestampBytes])
+        {
+            milliseconds = (milliseconds << 8) | item;
+        }
+
+        return DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
+    }
+
+    /// <summary>Converts a SQL value to a UUID.</summary>
+    /// <param name="value">UUID value.</param>
+    /// <returns>Parsed identifier.</returns>
+    private static Guid Parse(object value) => value is Guid uuid ? uuid : Guid.Parse(SqlMath.Text(value)!);
+}

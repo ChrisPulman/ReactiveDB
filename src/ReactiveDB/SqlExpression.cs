@@ -26,6 +26,7 @@ internal sealed class SqlExpression<T>(
     private static readonly FrozenDictionary<string, Func<object, object>> Unary = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
         ["ABS"] = Absolute,
+        ["UUID_EXTRACT_VERSION"] = SqlUuid.Version,
         ["IS_HISTOGRAM_OTHER_BIN"] = SqlOtherBin.IsOther,
         ["SINH"] = static value => Math.Sinh(SqlTrigonometry.Number(value)),
         ["COSH"] = static value => Math.Cosh(SqlTrigonometry.Number(value)),
@@ -191,7 +192,7 @@ internal sealed class SqlExpression<T>(
 
         return name == "NEXTAFTER" && args.Count == pair
             ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
-            : SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args) ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
+            : SqlUuid.Bind(name, args) ?? SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args) ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
     }
 
     /// <summary>Binds the core scalar function vocabulary.</summary>
