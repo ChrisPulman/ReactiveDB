@@ -43,6 +43,11 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
 
         var arguments = groups[right ? "rightArgs" : "args"].Value;
         var alias = groups[right ? "rightColumn" : "column"].Value;
+        if (SqlTemporalSeries.Applies(arguments))
+        {
+            return SqlTemporalSeries.Bind(arguments, name, alias, projection, queries, cancellationToken);
+        }
+
         var bounds = Bounds(arguments);
         var exclusive = (Int128)bounds.Stop;
         if (name == "generate_series" && !bounds.IsNull)
