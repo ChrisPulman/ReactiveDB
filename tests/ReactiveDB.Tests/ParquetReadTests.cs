@@ -325,6 +325,7 @@ public sealed class ParquetReadTests
     /// <param name="valid">Whether metadata is valid.</param>
     /// <returns>The assertion task.</returns>
     [Test]
+    [Arguments(3, -1, -1, true)]
     [Arguments(7, -1, -1, true)]
     [Arguments(2, 18, 64, true)]
     [Arguments(6, -1, 0, true)]
@@ -352,6 +353,7 @@ public sealed class ParquetReadTests
         var payload = physical switch
         {
             Wire2 => new byte[Wire8],
+            Wire3 => Convert.FromHexString("00000000000000008C3D2500"),
             Wire6 => new byte[] { 1, 0, 0, 0, 0 },
             _ => new byte[Wire4],
         };

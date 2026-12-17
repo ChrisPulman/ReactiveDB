@@ -9,6 +9,21 @@ namespace ReactiveDB;
 /// <summary>Managed Parquet PLAIN physical value codec, excluding levels and page framing.</summary>
 internal static class ParquetPlain
 {
+    /// <summary>Legacy timestamp payload width.</summary>
+    private const int Int96Bytes = 12;
+
+    /// <summary>Julian day of the first supported Gregorian date.</summary>
+    private const uint FirstJulianDay = 1_721_426;
+
+    /// <summary>Julian day of the last supported Gregorian date.</summary>
+    private const uint LastJulianDay = 5_373_484;
+
+    /// <summary>Nanoseconds in a day.</summary>
+    private const ulong NanosecondsPerDay = 86_400_000_000_000;
+
+    /// <summary>Nanoseconds in one DateTime tick.</summary>
+    private const ulong NanosecondsPerTick = 100;
+
     /// <summary>Boolean physical name.</summary>
     private const string BooleanType = "BOOLEAN";
 
@@ -105,7 +120,7 @@ internal static class ParquetPlain
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentOutOfRangeException.ThrowIfNegative(count);
-        var width = Width(type, fixedLength);
+        var width = type == "INT96" ? Int96Bytes : Width(type, fixedLength);
         var minimum = type == BooleanType ? ((long)count + Octet - 1) / Octet : (long)count * width;
         if (minimum > data.Length)
         {
@@ -136,6 +151,7 @@ internal static class ParquetPlain
             {
                 "INT32" => BinaryPrimitives.ReadInt32LittleEndian(span),
                 "INT64" => BinaryPrimitives.ReadInt64LittleEndian(span),
+                "INT96" => DecodeInt96(span),
                 "FLOAT" => BinaryPrimitives.ReadSingleLittleEndian(span),
                 "DOUBLE" => BinaryPrimitives.ReadDoubleLittleEndian(span),
                 _ => (object)span.ToArray(),
@@ -149,6 +165,23 @@ internal static class ParquetPlain
         }
 
         return result;
+    }
+
+    /// <summary>Reads a legacy timestamp, truncating sub-tick nanoseconds within its day.</summary>
+    /// <param name="value">Exactly twelve little-endian bytes.</param>
+    /// <returns>A timestamp with unspecified time zone.</returns>
+    /// <exception cref="FormatException">The Julian day or time of day is outside the supported range.</exception>
+    private static DateTime DecodeInt96(ReadOnlySpan<byte> value)
+    {
+        var nanoseconds = BinaryPrimitives.ReadUInt64LittleEndian(value);
+        var day = BinaryPrimitives.ReadUInt32LittleEndian(value[Octet..]);
+        if (day is < FirstJulianDay or > LastJulianDay || nanoseconds >= NanosecondsPerDay)
+        {
+            throw new FormatException("Invalid INT96 timestamp.");
+        }
+
+        var ticks = (((long)day - FirstJulianDay) * TimeSpan.TicksPerDay) + (long)(nanoseconds / NanosecondsPerTick);
+        return new(ticks, DateTimeKind.Unspecified);
     }
 
     /// <summary>Packs boolean values without stream seeks.</summary>

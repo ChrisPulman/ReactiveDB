@@ -349,14 +349,14 @@ public static partial class Parquet
     /// <exception cref="FormatException">The physical type is unsupported.</exception>
     private static string ReadPhysicalType(long physical)
     {
-        ReadOnlySpan<string> names = ["BOOLEAN", "INT32", "INT64", string.Empty, "FLOAT", "DOUBLE", "BYTE_ARRAY", "FIXED_LEN_BYTE_ARRAY"];
+        ReadOnlySpan<string> names = ["BOOLEAN", "INT32", "INT64", "INT96", "FLOAT", "DOUBLE", "BYTE_ARRAY", "FIXED_LEN_BYTE_ARRAY"];
         if (physical < 0 || physical >= names.Length)
         {
             throw new FormatException("Unsupported physical type.");
         }
 
         var name = names[(int)physical];
-        return name.Length == 0 ? throw new FormatException("Unsupported physical type.") : name;
+        return name;
     }
 
     /// <summary>Decodes text values while retaining nulls.</summary>
