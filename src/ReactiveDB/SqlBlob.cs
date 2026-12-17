@@ -72,16 +72,25 @@ internal static class SqlBlob
     {
         const int radix = 2;
         const int bitsPerByte = 8;
-        if (value is string || value is Blob || value is byte[])
+        if (value is string text)
         {
-            var bytes = value is string text ? Utf8.GetBytes(text) : Bytes(value).ToArray();
-            var result = new StringBuilder(bytes.Length * bitsPerByte);
-            foreach (var item in bytes)
+            return string.Create(checked(Utf8.GetByteCount(text) * bitsPerByte), text, static (destination, source) =>
             {
-                _ = result.Append(Convert.ToString(item, radix).PadLeft(bitsPerByte, '0'));
-            }
+                const int maximumSequence = 4;
+                Span<byte> encoded = stackalloc byte[maximumSequence];
+                foreach (var rune in source.EnumerateRunes())
+                {
+                    var count = rune.EncodeToUtf8(encoded);
+                    WriteDigits(destination, encoded[..count]);
+                    destination = destination[(count * bitsPerByte)..];
+                }
+            });
+        }
 
-            return result.ToString();
+        if (value is Blob or byte[])
+        {
+            var bytes = Bytes(value);
+            return string.Create(checked(bytes.Length * bitsPerByte), bytes, WriteDigits);
         }
 
         return value switch
@@ -94,7 +103,26 @@ internal static class SqlBlob
             uint number => Convert.ToString((long)number, radix),
             long number => Convert.ToString(number, radix),
             ulong number => Convert.ToString(unchecked((long)number), radix),
+            Int128 number => number.ToString("B", System.Globalization.CultureInfo.InvariantCulture),
+            UInt128 number => number.ToString("B", System.Globalization.CultureInfo.InvariantCulture),
             _ => throw new FormatException("Expected text, binary data, or an integer."),
         };
+    }
+
+    /// <summary>Writes eight high-to-low digits for each source byte.</summary>
+    /// <param name="destination">Binary character output.</param>
+    /// <param name="source">Bytes to format.</param>
+    private static void WriteDigits(Span<char> destination, ReadOnlySpan<byte> source)
+    {
+        const int highBit = 7;
+        var position = 0;
+        foreach (var item in source)
+        {
+            for (var bit = highBit; bit >= 0; bit--)
+            {
+                destination[position] = (char)('0' + ((item >> bit) & 1));
+                position++;
+            }
+        }
     }
 }

@@ -31,13 +31,14 @@ public sealed class BinaryDigitTests
     [Test]
     public async Task OperandKinds()
     {
-        object[] values = [(sbyte)1, (byte)1, (short)1, (ushort)1, 1, 1U, 1L, 1UL];
+        object[] values = [(sbyte)1, (byte)1, (short)1, (ushort)1, 1, 1U, 1L, 1UL, Int128.One, UInt128.One];
         foreach (var value in values)
         {
             var convert = SqlBlob.Bind<object>("BIN", [static row => row])!;
             await Assert.That(convert(value)).IsEqualTo("1");
         }
 
+        await GroupingAssertions.CheckAsync("SELECT bin('😀')=bin(encode('😀')), bin('😀')", [[true, "11110000100111111001100010000000"]]);
         const int signedWidth = 64;
         var binary = SqlBlob.Bind<object>("BIN", [static row => row])!;
         await Assert.That(binary(Array.Empty<byte>())).IsEqualTo(string.Empty);
