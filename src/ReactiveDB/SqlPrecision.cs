@@ -26,7 +26,7 @@ internal static class SqlPrecision
     {
         if (name is not ("ROUND" or "ROUND_EVEN" or "ROUND_BANKERS" or "TRUNC"))
         {
-            return SqlTypeInspection.Bind(name, args);
+            return SqlTryExpression.Bind(name, args) ?? SqlTypeInspection.Bind(name, args);
         }
 
         var mode = name switch
