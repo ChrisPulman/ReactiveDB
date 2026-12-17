@@ -13,14 +13,56 @@ internal static class SqlJsonAggregate
     /// <returns>Final reader.</returns>
     internal static Func<object?[], object?> Wrap(string expression, Func<object?[], object?> read)
     {
+        var finish = Finalizer(expression);
+        return values => finish(read(values));
+    }
+
+    /// <summary>Builds a scalar JSON aggregate finalizer.</summary>
+    /// <param name="expression">Aggregate expression.</param>
+    /// <returns>Scalar finalizer.</returns>
+    internal static Func<object?, object?> Finalizer(string expression)
+    {
         if (!expression.StartsWith("JSON_GROUP_", StringComparison.OrdinalIgnoreCase))
         {
-            return read;
+            return static value => value;
         }
 
         var array = expression.StartsWith("JSON_GROUP_ARRAY", StringComparison.OrdinalIgnoreCase);
         var open = array ? "[" : "{";
         var close = array ? "]" : "}";
-        return values => read(values) is string text ? $"{open}{text}{close}" : null;
+        return value => value is string text ? $"{open}{text}{close}" : null;
+    }
+
+    /// <summary>Binds serialization with one evaluation per argument.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="array">Whether to produce array elements.</param>
+    /// <param name="readers">Argument readers.</param>
+    /// <returns>Serialized element reader.</returns>
+    /// <exception cref="FormatException">Null object key.</exception>
+    internal static Func<T, object?> Reader<T>(bool array, List<Func<T, object?>> readers)
+    {
+        var selectors = new List<Func<object?[], object?>> { static values => values[0] };
+        if (!array)
+        {
+            selectors.Add(static values => values[1]);
+        }
+
+        var json = SqlJsonWrite.Bind(array ? "TO_JSON" : "JSON_OBJECT", selectors)!;
+        return row =>
+        {
+            var values = new object?[readers.Count];
+            for (var index = 0; index < values.Length; index++)
+            {
+                values[index] = readers[index](row);
+            }
+
+            if (!array && values[0] is null)
+            {
+                throw new FormatException("JSON aggregate keys cannot be null.");
+            }
+
+            var text = (string?)json(values);
+            return array ? text ?? "null" : text![1..^1];
+        };
     }
 }

@@ -33,4 +33,22 @@ public sealed class JsonAggregateTests
     [Arguments("json_group_array(1) FILTER (WHERE TRUE)")]
     public async Task Invalid(string expression) =>
         await Assert.That(async () => await new Database().Current.QuerySql($"SELECT {expression}", CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
+
+    /// <summary>Evaluates volatile keys once and wraps moving frame results.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task WindowsAndVolatileKeys()
+    {
+        var calls = 0;
+        var read = SqlJsonAggregate.Reader<int>(false, [_ => ++calls, static value => value]);
+        await Assert.That(read(1)).IsEqualTo("\"1\":1");
+        await Assert.That(calls).IsEqualTo(1);
+        const string sql = "SELECT json_group_array(v) OVER (ORDER BY v ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS a, "
+            + "json_group_object(v,v) OVER (ORDER BY v ROWS BETWEEN CURRENT ROW AND CURRENT ROW EXCLUDE CURRENT ROW) AS o FROM (VALUES (1),(2)) t(v)";
+        var rows = await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows[0]["a"]).IsEqualTo("[1]");
+        await Assert.That(rows[1]["a"]).IsEqualTo("[1,2]");
+        await Assert.That(rows[0]["o"]).IsNull();
+        await Assert.That(rows[1]["o"]).IsNull();
+    }
 }

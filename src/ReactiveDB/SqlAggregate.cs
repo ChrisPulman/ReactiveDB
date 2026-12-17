@@ -631,6 +631,9 @@ internal sealed class SqlAggregate<T>
     /// <summary>Tracks the active range of one window aggregate per enumeration.</summary>
     internal record struct Window
     {
+        /// <summary>Final JSON result wrapper.</summary>
+        private readonly Func<object?, object?> _json;
+
         /// <summary>Bound aggregate input.</summary>
         private readonly Projection _item;
 
@@ -653,6 +656,7 @@ internal sealed class SqlAggregate<T>
         internal Window(string name, string function, string args, string? filter, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
         {
             Name = name;
+            _json = SqlJsonAggregate.Finalizer(function);
             var expression = args.Length == 0 && function.Equals(CountOperation, StringComparison.OrdinalIgnoreCase)
                 ? "COUNT(*)"
                 : $"{function}({args})";
@@ -668,7 +672,14 @@ internal sealed class SqlAggregate<T>
         /// <param name="frame">Current row and frame bounds.</param>
         /// <param name="token">Query cancellation.</param>
         /// <returns>Value at the current position.</returns>
-        internal object? Evaluate(in SqlWindowCall<T>.Frame frame, CancellationToken token)
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal object? Evaluate(in SqlWindowCall<T>.Frame frame, CancellationToken token) => _json(EvaluateCore(frame, token));
+
+        /// <summary>Computes the current aggregate frame.</summary>
+        /// <param name="frame">Current frame.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <returns>Frame aggregate.</returns>
+        private object? EvaluateCore(in SqlWindowCall<T>.Frame frame, CancellationToken token)
         {
             if (frame.Gap.Count != 0 && !_item.Invertible)
             {
@@ -863,22 +874,7 @@ internal sealed class SqlAggregate<T>
                 readers.Add(new SqlExpression<T>(part, columns) { Outer = outer }.Bind());
             }
 
-            var json = SqlJsonWrite.Bind(array ? "TO_JSON" : "JSON_OBJECT", readers)!;
-            return new(
-                TextOperation,
-                row =>
-                {
-                    if (!array && readers[0](row) is null)
-                    {
-                        throw new FormatException("JSON aggregate keys cannot be null.");
-                    }
-
-                    var text = (string?)json(row);
-                    return array ? text ?? "null" : text![1..^1];
-                },
-                false,
-                null,
-                ",");
+            return new(TextOperation, SqlJsonAggregate.Reader(array, readers), false, null, ",");
         }
 
         /// <summary>Binds value-associated extrema and optional tie ordering.</summary>
