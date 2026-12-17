@@ -26,6 +26,8 @@ public sealed class MomentsTests
         await Assert.That(Math.Abs((double)row["s"]!) < Tolerance).IsTrue();
         await Assert.That(Math.Abs((double)row["k"]! - Sample) < Tolerance).IsTrue();
         await Assert.That(Math.Abs((double)row["p"]! - Population) < Tolerance).IsTrue();
+        await GroupingAssertions.CheckAsync("SELECT skewness(i), kurtosis(i), kurtosis_pop(i) FROM range(1) t(i)", [[null, null, null]]);
+        await GroupingAssertions.CheckAsync("SELECT skewness(i), kurtosis(i) FROM range(10000000000,0,-2) t(i)", [[0D, Sample]]);
         const string lists = "SELECT list_skewness([1,2,3,4]) AS s, list_kurtosis([1,2,3,4]) AS k, list_aggregate([1,2,3,4], 'kurtosis_pop') AS p";
         var listRow = await new Database().Current.QuerySql(lists, CancellationToken.None).SingleAsync();
         await Assert.That(Math.Abs((double)listRow["s"]!) < Tolerance).IsTrue();

@@ -30,6 +30,27 @@ internal sealed class SqlMoments
     /// <returns>Whether supported.</returns>
     internal static bool Supports(string operation) => operation is "SKEWNESS" or "KURTOSIS" or "KURTOSIS_POP";
 
+    /// <summary>Evaluates a discrete uniform progression independently of its offset and stride.</summary>
+    /// <param name="operation">Normalized function name.</param>
+    /// <param name="count">Nonzero cardinality.</param>
+    /// <returns>Standardized moment, or null for insufficient observations.</returns>
+    internal static double? Series(string operation, double count)
+    {
+        const double excess = -1.2;
+        if (count < Minimum(operation))
+        {
+            return null;
+        }
+
+        var square = count * count;
+        return operation switch
+        {
+            "SKEWNESS" => 0,
+            "KURTOSIS" => excess,
+            _ => excess * (square + 1) / (square - 1),
+        };
+    }
+
     /// <summary>Updates the first four central moments.</summary>
     /// <param name="value">Accepted numeric input.</param>
     /// <param name="count">Count including this input.</param>
@@ -61,9 +82,7 @@ internal sealed class SqlMoments
     /// <exception cref="OverflowException">The statistic is nonfinite.</exception>
     internal double? Result(string operation, long count)
     {
-        const int three = 3;
-        var minimum = operation switch { "SKEWNESS" => three, "KURTOSIS" => Four, _ => Two };
-        if (count < minimum || _second <= 0)
+        if (count < Minimum(operation) || _second <= 0)
         {
             return null;
         }
@@ -71,6 +90,15 @@ internal sealed class SqlMoments
         var n = (double)count;
         var value = operation == "SKEWNESS" ? Skew(n) : Kurtosis(n, operation == "KURTOSIS");
         return double.IsFinite(value) ? value : throw new OverflowException("Moment result is not finite.");
+    }
+
+    /// <summary>Returns the minimum sample size for a statistic.</summary>
+    /// <param name="operation">Normalized aggregate name.</param>
+    /// <returns>Required count.</returns>
+    private static int Minimum(string operation)
+    {
+        const int three = 3;
+        return operation switch { "SKEWNESS" => three, "KURTOSIS" => Four, _ => Two };
     }
 
     /// <summary>Applies the sample skewness correction.</summary>

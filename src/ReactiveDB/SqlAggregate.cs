@@ -905,7 +905,7 @@ internal sealed class SqlAggregate<T>
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
         /// <param name="operation">Normalized aggregate name.</param>
         /// <returns>Whether every input must be visited.</returns>
-        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation || SqlBitAggregate.Supports(operation) || SqlMoments.Supports(operation);
+        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation || SqlBitAggregate.Supports(operation);
 
         /// <summary>Separates a constant string delimiter from the input expression.</summary>
         /// <param name="operation">Aggregate function.</param>
