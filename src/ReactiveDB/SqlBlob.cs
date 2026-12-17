@@ -13,6 +13,9 @@ internal static class SqlBlob
     /// <summary>Rejects malformed UTF-8 and unpaired UTF-16 surrogates.</summary>
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
+    /// <summary>Omits malformed UTF-8 sequences.</summary>
+    private static readonly Encoding IgnoringUtf8 = Encoding.GetEncoding(Encoding.UTF8.CodePage, EncoderFallback.ExceptionFallback, new DecoderReplacementFallback(string.Empty));
+
     /// <summary>Single-argument binary functions.</summary>
     private static readonly FrozenDictionary<string, Func<object, object>> Functions = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
@@ -43,6 +46,11 @@ internal static class SqlBlob
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "DECODE" && args.Count == 2)
+        {
+            return row => args[0](row) is { } value && args[1](row) is { } mode ? Decode(value, mode) : null;
+        }
+
         if (!Functions.TryGetValue(name, out var operation))
         {
             return null;
@@ -66,6 +74,93 @@ internal static class SqlBlob
         byte[] bytes => bytes,
         _ => throw new FormatException("Expected a binary value."),
     };
+
+    /// <summary>Decodes UTF-8 with the requested malformed sequence policy.</summary>
+    /// <param name="value">Binary input.</param>
+    /// <param name="mode">Strict, replace, or ignore.</param>
+    /// <returns>The decoded text.</returns>
+    /// <exception cref="FormatException">The policy is unsupported.</exception>
+    private static string Decode(object value, object mode)
+    {
+        var policy = Text(mode).ToUpperInvariant();
+        var encoding = policy switch
+        {
+            "STRICT" => Utf8,
+            "REPLACE" or "IGNORE" => IgnoringUtf8,
+            _ => throw new FormatException("DECODE requires strict, replace, or ignore error handling."),
+        };
+        return policy == "REPLACE" ? ReplaceInvalid(Bytes(value)) : encoding.GetString(Bytes(value));
+    }
+
+    /// <summary>Replaces every byte consumed by a malformed UTF-8 sequence.</summary>
+    /// <param name="source">Input bytes.</param>
+    /// <returns>Valid UTF-8 text.</returns>
+    private static string ReplaceInvalid(ReadOnlySpan<byte> source)
+    {
+        const byte replacement = (byte)'?';
+        var bytes = source.ToArray();
+        for (var index = 0; index < bytes.Length; index++)
+        {
+            var first = bytes[index];
+            if (first < 0x80)
+            {
+                continue;
+            }
+
+            var end = SequenceEnd(bytes, index);
+            var segment = bytes.AsSpan(index, end - index + 1);
+            if (Rune.DecodeFromUtf8(segment, out _, out _) != System.Buffers.OperationStatus.Done)
+            {
+                segment.Fill(replacement);
+            }
+
+            index = end;
+        }
+
+        return Utf8.GetString(bytes);
+    }
+
+    /// <summary>Finds the final byte consumed during UTF-8 validation.</summary>
+    /// <param name="bytes">Input.</param>
+    /// <param name="index">Leading byte position.</param>
+    /// <returns>The final consumed position.</returns>
+    private static int SequenceEnd(byte[] bytes, int index)
+    {
+        const int highNibbleShift = 4;
+        const int twoBytes = 2;
+        const int threeBytes = 3;
+        const int fourBytes = 4;
+        const int twoBytePrefix = 12;
+        const int secondTwoBytePrefix = 13;
+        const int threeBytePrefix = 14;
+        const int fourBytePrefix = 15;
+        const int maximumLeadingByte = 0xF8;
+        const int continuationMask = 0xC0;
+        const int continuationPrefix = 0x80;
+        var count = (bytes[index] >> highNibbleShift) switch
+        {
+            twoBytePrefix or secondTwoBytePrefix => twoBytes,
+            threeBytePrefix => threeBytes,
+            fourBytePrefix when bytes[index] < maximumLeadingByte => fourBytes,
+            _ => 1,
+        };
+        if (bytes.Length - index < count)
+        {
+            return index;
+        }
+
+        var end = index;
+        for (var offset = 1; offset < count; offset++)
+        {
+            end++;
+            if ((bytes[end] & continuationMask) != continuationPrefix)
+            {
+                break;
+            }
+        }
+
+        return end;
+    }
 
     /// <summary>Validates a text operand.</summary>
     /// <param name="value">Input.</param>
