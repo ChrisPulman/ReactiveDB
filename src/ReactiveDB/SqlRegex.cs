@@ -60,24 +60,16 @@ internal sealed class SqlRegex(bool whole)
         return parsed;
     }
 
-    /// <summary>Evaluates one bounded match.</summary>
-    /// <param name="input">Text.</param>
-    /// <param name="pattern">Pattern.</param>
-    /// <param name="flags">Matching options.</param>
-    /// <returns>SQL Boolean or null.</returns>
+    /// <summary>Parses ordered predicate options.</summary>
+    /// <param name="flags">Option text.</param>
+    /// <returns>Literal, case and newline modes.</returns>
     /// <exception cref="FormatException">Unsupported option.</exception>
-    private object? Evaluate(object? input, object? pattern, object? flags)
+    private static (bool Literal, bool IgnoreCase, bool DotNewline) ParseFlags(string flags)
     {
-        if (input is null || pattern is null || flags is null)
-        {
-            return null;
-        }
-
-        var text = SqlMath.Text(input)!;
-        var expression = SqlMath.Text(pattern)!;
+        var dotNewline = false;
         var literal = false;
         var ignoreCase = false;
-        foreach (var flag in SqlMath.Text(flags)!)
+        foreach (var flag in flags)
         {
             switch (flag)
             {
@@ -93,6 +85,18 @@ internal sealed class SqlRegex(bool whole)
                     break;
                 }
 
+                case 's':
+                {
+                    dotNewline = true;
+                    break;
+                }
+
+                case 'm' or 'n' or 'p':
+                {
+                    dotNewline = false;
+                    break;
+                }
+
                 case 'l':
                 {
                     literal = true;
@@ -104,12 +108,32 @@ internal sealed class SqlRegex(bool whole)
             }
         }
 
+        return (literal, ignoreCase, dotNewline);
+    }
+
+    /// <summary>Evaluates one bounded match.</summary>
+    /// <param name="input">Text.</param>
+    /// <param name="pattern">Pattern.</param>
+    /// <param name="flags">Matching options.</param>
+    /// <returns>SQL Boolean or null.</returns>
+    /// <exception cref="FormatException">Unsupported option.</exception>
+    private object? Evaluate(object? input, object? pattern, object? flags)
+    {
+        if (input is null || pattern is null || flags is null)
+        {
+            return null;
+        }
+
+        var text = SqlMath.Text(input)!;
+        var expression = SqlMath.Text(pattern)!;
+        var (literal, ignoreCase, dotNewline) = ParseFlags(SqlMath.Text(flags)!);
+
         if (literal)
         {
             var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             return SqlComparison.Box(whole ? string.Equals(text, expression, comparison) : text.Contains(expression, comparison));
         }
 
-        return SqlComparison.Box(Resolve(expression, ignoreCase).Match(text) is not null);
+        return SqlComparison.Box((dotNewline ? new SqlNamePattern(expression, whole, false, ignoreCase, true) : Resolve(expression, ignoreCase)).Match(text) is not null);
     }
 }
