@@ -44,7 +44,7 @@ internal static class SqlNesting
     /// <summary>Clause starters that cannot serve as implicit table aliases.</summary>
     private static readonly FrozenSet<string> Clauses = new[]
     {
-        "WHERE", "ORDER", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ON", "CROSS", "NATURAL", "OUTER", "LIMIT", "OFFSET", "JOIN", "USING",
+        "WHERE", "ORDER", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ON", "TABLESAMPLE", "CROSS", "NATURAL", "OUTER", "LIMIT", "OFFSET", "JOIN", "USING",
         "INNER", "LEFT", "RIGHT", "FULL", "SEMI", "ANTI", "ASOF", "POSITIONAL", "RETURNING", "UNION", "INTERSECT", "EXCEPT", "AS",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 

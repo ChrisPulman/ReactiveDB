@@ -107,7 +107,7 @@ internal sealed class SqlInformation(string source, ImmutableDictionary<string, 
     private IEnumerable<Entry> Entries(Match statement)
     {
         var filter = statement.Groups["filter"];
-        if (filter.Success && TableFilter.Match(filter.Value).Groups["name"] is { Success: true } name)
+        if (filter.Success && !SqlSampling.Requested(statement) && TableFilter.Match(filter.Value).Groups["name"] is { Success: true } name)
         {
             if (tables.TryGetKey(name.Value, out var stored))
             {

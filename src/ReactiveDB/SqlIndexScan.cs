@@ -26,7 +26,7 @@ internal static class SqlIndexScan
     internal static IAsyncEnumerable<SqlRecord> Read(SqlTable table, Match statement, CancellationToken token)
     {
         var filter = statement.Groups["filter"];
-        if (!filter.Success || !table.HasIndexes || Bind(table.Layout, filter.Value) is not { } terms)
+        if (!filter.Success || SqlSampling.Requested(statement) || !table.HasIndexes || Bind(table.Layout, filter.Value) is not { } terms)
         {
             return table.Data.ReadAsync(token);
         }
