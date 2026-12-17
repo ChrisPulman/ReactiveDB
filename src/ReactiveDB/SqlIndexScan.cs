@@ -18,12 +18,37 @@ internal static class SqlIndexScan
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Cached constant-list syntax.</summary>
+    private static readonly Regex ListPredicate = new(
+        @"\A\s*(?:\w+\.)?(?<column>\w+)\s+IN\s*\(\s*(?<list>(?:(?:'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL)\s*,\s*)*(?:'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL))\s*\)\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Cached constant-list syntax.</summary>
+    private static readonly Regex ListLiteral = new(
+        @"'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Selects a primary, unique or grouped lookup for a fully constrained key.</summary>
     /// <param name="table">Captured table version.</param>
     /// <param name="statement">Query containing the predicate.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Matching candidates or a full scan.</returns>
     internal static IAsyncEnumerable<SqlRecord> Read(SqlTable table, Match statement, CancellationToken token)
+    {
+        var filter = statement.Groups["filter"];
+        return filter.Success && !SqlSampling.Requested(statement) && table.HasIndexes && ReadList(table, filter.Value, token) is { } candidates
+            ? candidates
+            : ReadEquality(table, statement, token);
+    }
+
+    /// <summary>Reads equality index candidates.</summary>
+    /// <param name="table">Captured table.</param>
+    /// <param name="statement">Query statement.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Candidate rows.</returns>
+    private static IAsyncEnumerable<SqlRecord> ReadEquality(SqlTable table, Match statement, CancellationToken token)
     {
         var filter = statement.Groups["filter"];
         if (!filter.Success || SqlSampling.Requested(statement) || !table.HasIndexes || Bind(table.Layout, filter.Value) is not { } terms)
@@ -64,6 +89,101 @@ internal static class SqlIndexScan
 
         SqlExplain.Record("scan", "sequential");
         return table.Data.ReadAsync(token);
+    }
+
+    /// <summary>Reads exact single-column constant-list probes, leaving predicate evaluation intact.</summary>
+    /// <param name="table">Captured table.</param>
+    /// <param name="text">Complete predicate.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Indexed candidates, or null for unsupported predicates.</returns>
+    private static IAsyncEnumerable<SqlRecord>? ReadList(SqlTable table, string text, CancellationToken token)
+    {
+        var match = ListPredicate.Match(text);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        var offset = table.Layout.Selectors.IndexOf(match.Groups["column"].Value);
+        if (offset < 0)
+        {
+            return null;
+        }
+
+        var keys = ListKeys(table.Layout, offset, match.Groups["list"].Value);
+        return keys is null ? null : ListOwners(table, offset, keys, token);
+    }
+
+    /// <summary>Resolves owners of single-column probe keys.</summary>
+    /// <param name="table">Captured table.</param>
+    /// <param name="offset">Column position.</param>
+    /// <param name="keys">Typed probe keys.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Candidate stream or null.</returns>
+    private static IAsyncEnumerable<SqlRecord>? ListOwners(SqlTable table, int offset, HashSet<object> keys, CancellationToken token)
+    {
+        var owners = ImmutableHashSet.CreateBuilder<object>();
+        var rows = table.Data.Current.Rows;
+        if (table.Layout.Positions.Length == 1 && table.Layout.Positions[0] == offset)
+        {
+            owners.UnionWith(keys);
+            SqlExplain.Record("scan", "primary index IN");
+        }
+        else if (Array.Find(table.Indexes, index => index.Positions.Length == 1 && index.Positions[0] == offset) is { } index)
+        {
+            foreach (var key in keys)
+            {
+                if (index.Entries.TryGetValue(key, out var identity))
+                {
+                    _ = owners.Add(identity);
+                }
+            }
+
+            SqlExplain.Record("scan", "unique index IN");
+        }
+        else if (Array.Find(table.Lookups, lookup => lookup.Projection.Positions.Length == 1 && lookup.Projection.Positions[0] == offset) is { } lookup)
+        {
+            foreach (var key in keys)
+            {
+                owners.UnionWith(lookup.Groups.GetValueOrDefault(key, ImmutableHashSet<object>.Empty));
+            }
+
+            SqlExplain.Record("scan", "lookup index IN");
+        }
+        else
+        {
+            return null;
+        }
+
+        return GroupAsync(rows, owners.ToImmutable(), token);
+    }
+
+    /// <summary>Converts non-null list constants to index keys.</summary>
+    /// <param name="layout">Column layout.</param>
+    /// <param name="offset">Column offset.</param>
+    /// <param name="text">Constant list.</param>
+    /// <returns>Keys or null for incompatible constants.</returns>
+    private static HashSet<object>? ListKeys(SqlLayout layout, int offset, string text)
+    {
+        var keys = new HashSet<object>();
+        var literals = ListLiteral.Matches(text);
+        for (var index = 0; index < literals.Count; index++)
+        {
+            var literal = literals[index];
+            if (SqlConstants.ConvertLiteral(literal.ValueSpan) is not { } constant)
+            {
+                continue;
+            }
+
+            if (layout.Columns[offset].Probe(constant) is not { } key)
+            {
+                return null;
+            }
+
+            _ = keys.Add(key);
+        }
+
+        return keys;
     }
 
     /// <summary>Resolves typed constants only for simple conjunctions.</summary>
@@ -149,7 +269,10 @@ internal static class SqlIndexScan
         foreach (var identity in identities)
         {
             token.ThrowIfCancellationRequested();
-            yield return rows[identity];
+            if (rows.TryGetValue(identity, out var row))
+            {
+                yield return row;
+            }
         }
 
         await Task.CompletedTask.ConfigureAwait(false);
