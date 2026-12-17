@@ -74,6 +74,7 @@ public static class LateralJoinExtensions
         (Func<TLeft, TRight, TResult>? Both, Func<TLeft, TResult>? Left, bool FirstOnly) project,
         [EnumeratorCancellation] CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         await using var outer = left.GetAsyncEnumerator(token);
         while (await outer.MoveNextAsync().ConfigureAwait(false))
         {
@@ -86,7 +87,9 @@ public static class LateralJoinExtensions
                 {
                     token.ThrowIfCancellationRequested();
                     var candidate = inner.Current;
-                    if (!await MatchesAsync(row, candidate, condition, token).ConfigureAwait(false))
+                    var matches = await MatchesAsync(row, candidate, condition, token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    if (!matches)
                     {
                         continue;
                     }
@@ -105,6 +108,7 @@ public static class LateralJoinExtensions
                 }
             }
 
+            token.ThrowIfCancellationRequested();
             if (!matched && project.Left is not null)
             {
                 yield return project.Left(row);
