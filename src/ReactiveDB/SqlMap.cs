@@ -81,6 +81,8 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         {
             case "JSON_MERGE_PATCH":
                 return SqlJsonMergePatch.Bind(args);
+            case "MAP_ENTRIES" or "MAP_FROM_ENTRIES":
+                return BindEntries(name, args);
             case "JSON_KEYS":
                 return SqlJsonKeys.Bind(args);
         }
@@ -99,17 +101,7 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
             return row => binary(args[0](row), args[1](row));
         }
 
-        if (name is not ("MAP_KEYS" or "MAP_VALUES" or "CARDINALITY"))
-        {
-            return null;
-        }
-
-        if (args.Count != 1)
-        {
-            throw new FormatException("Map operation requires one argument.");
-        }
-
-        return row => args[0](row) is { } value ? Unary(Require(value), name) : null;
+        return BindUnary(name, args);
     }
 
     /// <summary>Routes bracket access according to the evaluated container type.</summary>
@@ -193,6 +185,88 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         }
 
         return Count.CompareTo(other.Count);
+    }
+
+    /// <summary>Binds map entry conversions.</summary>
+    /// <typeparam name="T">Row.</typeparam>
+    /// <param name="name">Operation.</param>
+    /// <param name="args">Readers.</param>
+    /// <returns>Reader.</returns>
+    /// <exception cref="FormatException">Invalid arity.</exception>
+    private static Func<T, object?> BindEntries<T>(string name, List<Func<T, object?>> args)
+    {
+        if (args.Count != 1)
+        {
+            throw new FormatException("Map entry operation requires one argument.");
+        }
+
+        return row => Entries(args[0](row), name);
+    }
+
+    /// <summary>Binds map metadata.</summary>
+    /// <typeparam name="T">Row.</typeparam>
+    /// <param name="name">Operation.</param>
+    /// <param name="args">Readers.</param>
+    /// <returns>Reader or null.</returns>
+    /// <exception cref="FormatException">Invalid arity.</exception>
+    private static Func<T, object?>? BindUnary<T>(string name, List<Func<T, object?>> args)
+    {
+        if (name is not ("MAP_KEYS" or "MAP_VALUES" or "CARDINALITY"))
+        {
+            return null;
+        }
+
+        if (args.Count != 1)
+        {
+            throw new FormatException("Map operation requires one argument.");
+        }
+
+        return row => args[0](row) is { } value ? Unary(Require(value), name) : null;
+    }
+
+    /// <summary>Converts between ordered maps and entry structs.</summary>
+    /// <param name="value">Map or entry list.</param>
+    /// <param name="name">Operation.</param>
+    /// <returns>Converted value.</returns>
+    /// <exception cref="FormatException">Invalid entries.</exception>
+    private static object? Entries(object? value, string name)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (name == "MAP_ENTRIES")
+        {
+            var map = Require(value);
+            var result = new object?[map.Count];
+            for (var i = 0; i < map.Count; i++)
+            {
+                result[i] = new SqlStructValue(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                { ["key"] = map.OrderedKeys[i], ["value"] = map.OrderedValues[i] });
+            }
+
+            return Array.AsReadOnly(result);
+        }
+
+        const int pairSize = 2;
+        var entries = SqlList.List(value);
+        var entryKeys = new object?[entries.Count];
+        var entryValues = new object?[entries.Count];
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            var count = entry switch { SqlTuple tuple => tuple.Count, IReadOnlyDictionary<string, object?> fields => fields.Count, _ => -1 };
+            if (count != pairSize)
+            {
+                throw new FormatException("Map entries require two-field structs.");
+            }
+
+            entryKeys[i] = SqlStruct.At(entry, 1L);
+            entryValues[i] = SqlStruct.At(entry, pairSize);
+        }
+
+        return Create(entryKeys, entryValues);
     }
 
     /// <summary>Returns an empty or singleton value list.</summary>
