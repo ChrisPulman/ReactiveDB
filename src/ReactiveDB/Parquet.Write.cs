@@ -80,11 +80,31 @@ public static partial class Parquet
     /// <exception cref="ArgumentException">Invalid stream, schema or values.</exception>
     /// <exception cref="ArgumentNullException">Null arguments.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Unknown codec.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static ValueTask<long> WriteAsync(
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
+        IReadOnlyDictionary<string, Type> schema,
+        Stream destination,
+        ParquetCompression compression,
+        CancellationToken cancellationToken) => WriteAsync(rows, schema, destination, compression, false, cancellationToken);
+
+    /// <summary>Writes flat columns with optional checksums over stored page bodies.</summary>
+    /// <param name="rows">Input rows.</param>
+    /// <param name="schema">Column schema.</param>
+    /// <param name="destination">Output stream.</param>
+    /// <param name="compression">Page codec.</param>
+    /// <param name="writePageChecksums">Whether to emit page CRC32 checksums.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Written row count.</returns>
+    /// <exception cref="ArgumentException">Invalid stream, schema or values.</exception>
+    /// <exception cref="ArgumentNullException">Null arguments.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Unknown codec.</exception>
     public static async ValueTask<long> WriteAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyDictionary<string, Type> schema,
         Stream destination,
         ParquetCompression compression,
+        bool writePageChecksums,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(rows);
@@ -119,7 +139,7 @@ public static partial class Parquet
             _ = WriteType(c.Value);
         }
 
-        var writer = new WriteOutput(columns, destination, compression, cancellationToken);
+        var writer = new WriteOutput(columns, destination, compression, writePageChecksums, cancellationToken);
         return await writer.Run(rows).ConfigureAwait(false);
     }
 
@@ -254,8 +274,9 @@ public static partial class Parquet
     /// <param name="columns">Validated schema.</param>
     /// <param name="destination">Output stream.</param>
     /// <param name="compression">Page codec.</param>
+    /// <param name="writePageChecksums">Whether to emit stored page checksums.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
-    private sealed class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, ParquetCompression compression, CancellationToken cancellationToken)
+    private sealed class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, ParquetCompression compression, bool writePageChecksums, CancellationToken cancellationToken)
     {
         /// <summary>Accumulated row group metadata.</summary>
         private readonly List<byte[]> _groups = [];
@@ -328,6 +349,11 @@ public static partial class Parquet
                 page.Int(1, 0);
                 page.Int(WriteValue2, body.Length);
                 page.Int(WriteValue3, encoded.Length);
+                if (writePageChecksums)
+                {
+                    page.Int(WriteValue4, unchecked((int)ParquetGzip.Checksum(encoded)));
+                }
+
                 var data = new WriteCompact();
                 data.Int(1, _batch.Count);
                 data.Int(WriteValue2, 0);
