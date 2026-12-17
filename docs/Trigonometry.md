@@ -1,1 +1,2 @@
 SQL trigonometry: sin, cos, tan, cot, atan, asin, acos, degrees and radians accept one numeric argument; atan2(y,x) accepts two. PI() returns a double constant. Null arguments propagate. Angles are radians except degrees/radians conversion. ASIN and ACOS reject values outside [-1,1]. Results use double precision.
+SINH, COSH, TANH, ASINH, ACOSH and ATANH accept one numeric argument and propagate null. ACOSH returns NaN below 1. ATANH rejects arguments outside [-1,1] and returns signed infinity at the endpoints. Hyperbolic results use double precision.
