@@ -7,7 +7,7 @@ using System.Numerics;
 
 namespace ReactiveDB;
 
-/// <summary>Retains numeric observations for median absolute deviation.</summary>
+/// <summary>Retains numeric or temporal observations for median absolute deviation.</summary>
 internal sealed class SqlMad
 {
     /// <summary>Observations reused by successive window frames.</summary>
@@ -19,14 +19,17 @@ internal sealed class SqlMad
     /// <summary>Whether the input can exceed decimal range.</summary>
     private bool _floating;
 
-    /// <summary>Accepts a non-null numeric value.</summary>
+    /// <summary>Distinguishes calendar dates and timestamps from times of day and numbers.</summary>
+    private Type? _temporal;
+
+    /// <summary>Accepts a non-null numeric or temporal value.</summary>
     /// <param name="value">Observation.</param>
-    /// <exception cref="FormatException">Non-numeric observation.</exception>
+    /// <exception cref="FormatException">Unsupported or incompatible observations.</exception>
     internal void Add(object value)
     {
-        if (!SqlComparison.IsNumber(value))
+        if (!SqlComparison.IsNumber(value) || _temporal is not null)
         {
-            throw new FormatException("MAD requires numeric observations.");
+            CheckTemporal(value);
         }
 
         _decimal |= value is decimal;
@@ -38,6 +41,11 @@ internal sealed class SqlMad
     /// <returns>Median absolute deviation.</returns>
     internal object Result()
     {
+        if (_temporal is not null)
+        {
+            return TemporalDeviation();
+        }
+
         if (_floating)
         {
             return Measure(SqlWideMath.ToDouble);
@@ -60,6 +68,41 @@ internal sealed class SqlMad
         var right = sample[sample.Length / pair];
         var two = T.One + T.One;
         return left < T.Zero && right > T.Zero ? (left + right) / two : left + ((right - left) / two);
+    }
+
+    /// <summary>Checks the temporal domain before accepting a mixed sample.</summary>
+    /// <param name="value">Current observation.</param>
+    /// <exception cref="FormatException">A clock, calendar or numeric observation was mixed with an incompatible kind.</exception>
+    private void CheckTemporal(object value)
+    {
+        var domain = value switch
+        {
+            DateOnly or DateTime => typeof(DateTime),
+            TimeOnly => typeof(TimeOnly),
+            _ => throw new FormatException("MAD expects compatible numeric or temporal observations."),
+        };
+
+        if (_values.Count != 0 && domain != _temporal)
+        {
+            throw new FormatException("MAD cannot mix clock, calendar and numeric observations.");
+        }
+
+        _temporal = domain;
+    }
+
+    /// <summary>Computes elapsed time without introducing calendar months or local time zone adjustments.</summary>
+    /// <returns>Whole days and residual microseconds.</returns>
+    private Interval TemporalDeviation()
+    {
+        const long perDay = TimeSpan.TicksPerDay / TimeSpan.TicksPerMicrosecond;
+        var ticks = Measure<decimal>(static value => value switch
+        {
+            DateOnly date => date.ToDateTime(TimeOnly.MinValue).Ticks,
+            DateTime instant => instant.Ticks,
+            _ => ((TimeOnly)value).Ticks,
+        });
+        var micros = (long)decimal.Round(ticks / TimeSpan.TicksPerMicrosecond, MidpointRounding.AwayFromZero);
+        return new(0, (int)(micros / perDay), micros % perDay);
     }
 
     /// <summary>Reuses the sorted sample buffer for absolute distances.</summary>
