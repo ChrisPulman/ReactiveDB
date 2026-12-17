@@ -106,7 +106,7 @@ public sealed class NestedSetTests
     public async Task ComputedNulls()
     {
         var db = new Database();
-        await db.ExecuteSqlAsync("CREATE TABLE computed AS SELECT [NULLIF(1,1)] AS v", CancellationToken.None);
+        await db.ExecuteSqlAsync("CREATE TABLE computed AS SELECT [NULLIF(1+0,1)] AS v", CancellationToken.None);
         var schema = await db.Current.QuerySql("DESCRIBE computed", CancellationToken.None).SingleAsync();
         await Assert.That(schema[ColumnType]).IsEqualTo("INTEGER[]");
     }

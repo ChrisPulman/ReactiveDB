@@ -130,7 +130,7 @@ public sealed class ApproxTopKTests
     public async Task RangeAndSkew()
     {
         await GroupingAssertions.CheckAsync("SELECT approx_top_k(i,1)[1] FROM range(3) t(i)", [[0L]]);
-        const int winner = 99_999;
+        const long winner = 99_999;
         const string sql = "SELECT approx_top_k(CASE WHEN i < 10000 THEN i ELSE 99999 END,1)[1] FROM range(15000) t(i)";
         await GroupingAssertions.CheckAsync(sql, [[winner]]);
     }

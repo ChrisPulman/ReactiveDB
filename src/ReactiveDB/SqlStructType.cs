@@ -70,8 +70,9 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
     /// <summary>Exposes named fields without enumerating stored rows.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="read">Cell reader.</param>
+    /// <param name="conditional">Whether siblings share a lazy branch selection.</param>
     /// <returns>Expandable cell selector.</returns>
-    internal Func<T, object?> Bind<T>(Func<T, object?> read)
+    internal Func<T, object?> Bind<T>(Func<T, object?> read, bool conditional = false)
     {
         var names = new List<string>(columns.Length);
         var selectors = new List<Func<T, object?>>(columns.Length);
@@ -79,7 +80,10 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
         {
             names.Add(column.Name);
             object? Field(T row) => ((SqlStructValue?)read(row))?[column.Name];
-            selectors.Add(column.Structure is { } nested ? nested.Bind<T>(Field) : SqlDeclaredReader<T>.Bind(Field, column.TypeName));
+            var selector = conditional
+                ? new SqlStructReader<T>.ChoiceField(read, column.Name, column.TypeName).Read
+                : SqlDeclaredReader<T>.Bind(Field, column.TypeName);
+            selectors.Add(column.Structure is { } nested ? nested.Bind(selector, conditional) : selector);
         }
 
         return new SqlStructReader<T>(names, selectors, read).Read;
