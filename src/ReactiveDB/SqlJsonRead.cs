@@ -1,0 +1,118 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using System.Text.Json;
+
+namespace ReactiveDB;
+
+/// <summary>Reads JSON values using inspection paths.</summary>
+internal static class SqlJsonRead
+{
+    /// <summary>Recognizes extraction functions.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Whether supported.</returns>
+    internal static bool IsFunction(string name) => name is
+        "JSON_EXTRACT" or "JSON_EXTRACT_PATH" or "JSON_EXTRACT_STRING" or "JSON_EXTRACT_PATH_TEXT" or "JSON_VALUE" or "JSON_EXISTS";
+
+    /// <summary>Binds extraction.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="name">Function.</param>
+    /// <param name="args">Arguments.</param>
+    /// <returns>Evaluator.</returns>
+    /// <exception cref="FormatException">Invalid argument count.</exception>
+    internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
+    {
+        if (args.Count != 2)
+        {
+            throw new FormatException("JSON extraction requires two arguments.");
+        }
+
+        return row => Read(name, args[0](row), args[1](row));
+    }
+
+    /// <summary>Reads a document.</summary>
+    /// <param name="name">Function.</param>
+    /// <param name="source">Document.</param>
+    /// <param name="path">Path.</param>
+    /// <returns>Result.</returns>
+    /// <exception cref="FormatException">Invalid JSON document.</exception>
+    private static object? Read(string name, object? source, object? path)
+    {
+        if (source is null || path is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(Convert.ToString(source, CultureInfo.InvariantCulture)!);
+            return Select(name, document.RootElement, path);
+        }
+        catch (JsonException error)
+        {
+            throw new FormatException("Invalid JSON document.", error);
+        }
+    }
+
+    /// <summary>Selects paths in order.</summary>
+    /// <param name="name">Function.</param>
+    /// <param name="root">Root.</param>
+    /// <param name="path">Path.</param>
+    /// <returns>Selection.</returns>
+    private static object? Select(string name, JsonElement root, object path)
+    {
+        if (path is System.Collections.IEnumerable paths && path is not string)
+        {
+            var results = new List<object?>();
+            foreach (var item in paths)
+            {
+                results.Add(item is null ? null : Select(name, root, item));
+            }
+
+            return results.ToArray();
+        }
+
+        var value = SqlJsonInspect.ResolvePath(root, Convert.ToString(path, CultureInfo.InvariantCulture)!);
+        if (name == "JSON_EXISTS")
+        {
+            return value is not null;
+        }
+
+        return value is null ? null : ConvertValue(name, value.Value);
+    }
+
+    /// <summary>Converts the selected JSON value.</summary>
+    /// <param name="name">Function.</param>
+    /// <param name="value">Value.</param>
+    /// <returns>SQL value.</returns>
+    private static string? ConvertValue(string name, JsonElement value)
+    {
+        if (name == "JSON_VALUE" && value.ValueKind is JsonValueKind.Object or JsonValueKind.Array or JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (name is "JSON_EXTRACT_STRING" or "JSON_EXTRACT_PATH_TEXT")
+        {
+            if (value.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.String)
+            {
+                return value.GetString();
+            }
+        }
+
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            value.WriteTo(writer);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+}

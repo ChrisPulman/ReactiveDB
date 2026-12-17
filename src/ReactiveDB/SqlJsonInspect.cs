@@ -26,6 +26,11 @@ internal static class SqlJsonInspect
     /// <exception cref="FormatException">Invalid input.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (SqlJsonRead.IsFunction(name))
+        {
+            return SqlJsonRead.Bind(name, args);
+        }
+
         if (name is not (ValidFunction or "JSON_TYPE" or "JSON_ARRAY_LENGTH"))
         {
             return null;
