@@ -228,13 +228,17 @@ internal static class ParquetPages
         {
             decoded = DecodeDelta(type, values, present);
         }
+        else if (encoding is Tag6 or Tag7)
+        {
+            decoded = ParquetDeltaBytes.Decode(type, values, present, width, encoding == Tag7);
+        }
         else if (encoding == ByteStreamSplitEncoding)
         {
             decoded = ParquetByteStreamSplit.Decode(type, values, present, width);
         }
-        else if (encoding is Tag2 or Tag8 && dictionary is not null && values.Length > 0)
+        else if (IsDictionaryEncoding(encoding, dictionary, values))
         {
-            decoded = DecodeDictionary(values, present, dictionary);
+            decoded = DecodeDictionary(values, present, dictionary!);
         }
         else
         {
@@ -243,6 +247,13 @@ internal static class ParquetPages
 
         return decoded;
     }
+
+    /// <summary>Checks dictionary prerequisites.</summary>
+    /// <param name="encoding">The encoding input.</param>
+    /// <param name="dictionary">The dictionary input.</param>
+    /// <param name="values">The values input.</param>
+    /// <returns>Whether dictionary decoding applies.</returns>
+    private static bool IsDictionaryEncoding(int encoding, object[]? dictionary, byte[] values) => encoding is Tag2 or Tag8 && dictionary is not null && values.Length > 0;
 
     /// <summary>Resolves dictionary indices.</summary>
     /// <param name="values">Encoded indices.</param>
