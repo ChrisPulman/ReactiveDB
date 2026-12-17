@@ -18,6 +18,11 @@ internal static class SqlTextSplit
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (SqlPathFunctions.Bind(name, args) is { } pathReader)
+        {
+            return pathReader;
+        }
+
         var part = name == "SPLIT_PART";
         if (!part && name is not ("STRING_SPLIT" or "STR_SPLIT" or "STRING_TO_ARRAY" or "SPLIT"))
         {
