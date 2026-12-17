@@ -8,7 +8,7 @@ namespace ReactiveDB;
 
 /// <summary>Compiles grouped expressions and accumulates one state array per distinct key.</summary>
 /// <typeparam name="T">Input row type.</typeparam>
-internal sealed class SqlAggregate<T>
+internal sealed partial class SqlAggregate<T>
 {
     /// <summary>First value including nulls.</summary>
     private const string FirstOperation = "FIRST";
@@ -258,6 +258,7 @@ internal sealed class SqlAggregate<T>
     private static object? Finish(in Projection item, State state) => item.Operation switch
     {
         CountOperation => state.Count,
+        SqlBitStringAggregate.Name => ((SqlBitStringAggregate?)state.Selected)?.Result(),
         SqlApproxDistinct.Name => ((SqlApproxDistinct?)state.Selected)?.Result() ?? 0L,
         SqlEntropy.Name => ((SqlEntropy?)state.Selected)?.Result(state.Count, item.Distinct) ?? 0D,
         _ when SqlPairedStats.Supports(item.Operation) => SqlPairedStats.Read(state.Selected, item.Operation),
@@ -842,6 +843,14 @@ internal sealed class SqlAggregate<T>
                 return BindJson(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
+            if (operation == SqlBitStringAggregate.Name)
+            {
+                RequiresScan = true;
+                var parts = SqlGrammar.Split(argument);
+                var bounds = SqlBitStringAggregate.Bind<T>(parts);
+                return new(operation, Argument(parts[0], columns), distinct, predicate, bounds);
+            }
+
             var quantile = SqlQuantile.Bind(operation, ref argument);
             var separator = Delimiter(operation, ref argument);
             var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator, Quantile = quantile };
@@ -1151,7 +1160,7 @@ internal sealed class SqlAggregate<T>
     }
 
     /// <summary>Stores a running reduction.</summary>
-    private struct State
+    private partial struct State
     {
         /// <summary>Seen inputs for distinct reductions.</summary>
         private HashSet<object?>? _seen;
@@ -1327,7 +1336,11 @@ internal sealed class SqlAggregate<T>
         private void AddUnordered(in Projection item, object? value, Comparison<object?> compare)
         {
             var operation = item.Operation;
-            if (operation == TextOperation)
+            if (operation == SqlBitStringAggregate.Name)
+            {
+                ((SqlBitStringAggregate)(Selected ??= new SqlBitStringAggregate(item.Separator))).Add(value!);
+            }
+            else if (operation == TextOperation)
             {
                 var builder = (StringBuilder)(Selected ??= new StringBuilder());
                 if (Count > 1)
@@ -1345,20 +1358,9 @@ internal sealed class SqlAggregate<T>
             {
                 ((List<object?>)(Selected ??= new List<object?>())).Add(value);
             }
-            else if (SqlBitAggregate.Supports(operation))
-            {
-                if (Selected is SqlBitAggregate bits)
-                {
-                    bits.Add(value!, operation);
-                }
-                else
-                {
-                    Selected = new SqlBitAggregate(value!);
-                }
-            }
             else
             {
-                AddStatistic(item, value, compare);
+                AddBitwiseOrStatistic(item, value, compare);
             }
         }
 
