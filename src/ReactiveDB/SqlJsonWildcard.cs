@@ -44,6 +44,12 @@ internal static class SqlJsonWildcard
         var quoted = false;
         for (var offset = 0; offset < path.Length; offset++)
         {
+            if (quoted && path[offset] == '\\')
+            {
+                offset++;
+                continue;
+            }
+
             if (path[offset] == '"')
             {
                 quoted = !quoted;
