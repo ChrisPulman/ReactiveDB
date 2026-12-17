@@ -111,8 +111,15 @@ internal static class SqlList
     /// <param name="name">Function name.</param>
     /// <param name="args">Argument readers.</param>
     /// <returns>Bound reader.</returns>
-    private static Func<T, object?> BindRemaining<T>(string name, List<Func<T, object?>> args) =>
-        SqlListConcat.Supports(name) ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
+    private static Func<T, object?> BindRemaining<T>(string name, List<Func<T, object?>> args)
+    {
+        if (SqlArrayJoin.Supports(name))
+        {
+            return SqlArrayJoin.Bind(name, args);
+        }
+
+        return SqlListConcat.Supports(name) ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
+    }
 
     /// <summary>Binds single-list operations and binary element accessors.</summary>
     /// <typeparam name="T">Row type.</typeparam>
