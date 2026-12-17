@@ -91,6 +91,7 @@ internal static class SqlCast
         Register(Floating<double>, new("DOUBLE", doublePrecision, binary), "FLOAT8");
         Register(Truth, new("BOOLEAN"), "BOOL", "LOGICAL");
         Register(Format, new("VARCHAR"), "TEXT", "STRING", "CHAR", "BPCHAR");
+        Register(SqlInterval.Convert, new("INTERVAL"));
         Register(SqlTemporal.Date, new("DATE", TimePrecision: 0));
         Register(SqlTemporal.Time, new("TIME", TimePrecision: fractionalSeconds));
         Register(SqlTemporal.Timestamp, new("TIMESTAMP", TimePrecision: fractionalSeconds), "DATETIME");

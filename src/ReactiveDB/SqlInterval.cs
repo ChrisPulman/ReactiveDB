@@ -1,0 +1,134 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+
+namespace ReactiveDB;
+
+/// <summary>Parses explicit calendar and elapsed interval units.</summary>
+internal static class SqlInterval
+{
+    /// <summary>Microseconds in a second.</summary>
+    private const long Second = 1_000_000;
+
+    /// <summary>Attempts invariant conversion to an interval.</summary>
+    /// <param name="value">Input interval or text.</param>
+    /// <returns>Interval or null for invalid input.</returns>
+    internal static object? Convert(object value)
+    {
+        if (value is Interval)
+        {
+            return value;
+        }
+
+        if (value is not string text)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Parse(text);
+        }
+        catch (Exception error) when (error is FormatException or OverflowException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Reads independent signed unit pairs.</summary>
+    /// <param name="text">Interval text.</param>
+    /// <returns>Calendar interval.</returns>
+    /// <exception cref="FormatException">Invalid units or quantities.</exception>
+    private static Interval Parse(string text)
+    {
+        var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            throw new FormatException("Expected interval units.");
+        }
+
+        var months = 0;
+        var days = 0;
+        var micros = 0L;
+        for (var i = 0; i < words.Length; i++)
+        {
+            var number = words[i];
+            if (number.Contains(':', StringComparison.Ordinal))
+            {
+                micros = checked(micros + Clock(number));
+                continue;
+            }
+
+            if (++i == words.Length)
+            {
+                throw new FormatException("Expected an interval unit.");
+            }
+
+            var quantity = decimal.Parse(number, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+            var unit = words[i].ToUpperInvariant().TrimEnd('S');
+            switch (unit)
+            {
+                case "YEAR":
+                    months = checked(months + (int)(quantity * 12));
+                    break;
+                case "MONTH":
+                    months = checked(months + (int)quantity);
+                    break;
+                case "WEEK":
+                    days = checked(days + (int)(quantity * 7));
+                    break;
+                case "DAY":
+                    days = checked(days + (int)quantity);
+                    break;
+                default:
+                    micros = checked(micros + (long)(quantity * Scale(unit)));
+                    break;
+            }
+        }
+
+        return new(months, days, micros);
+    }
+
+    /// <summary>Resolves elapsed units.</summary>
+    /// <param name="unit">Singular uppercase unit.</param>
+    /// <returns>Microseconds per unit.</returns>
+    /// <exception cref="FormatException">Unknown unit.</exception>
+    private static long Scale(string unit) => unit switch
+    {
+        "HOUR" => Second * 3600,
+        "MINUTE" => Second * 60,
+        "SECOND" => Second,
+        "MILLISECOND" => 1000,
+        "MICROSECOND" => 1,
+        _ => throw new FormatException("Unknown interval unit."),
+    };
+
+    /// <summary>Reads an extended signed hour clock.</summary>
+    /// <param name="text">Hours, minutes and seconds.</param>
+    /// <returns>Elapsed microseconds.</returns>
+    /// <exception cref="FormatException">Invalid clock.</exception>
+    private static long Clock(string text)
+    {
+        var negative = text.StartsWith('-');
+        var parts = text.TrimStart('+', '-').Split(':');
+        const int count = 3;
+        if (parts.Length != count)
+        {
+            throw new FormatException("Expected hours, minutes and seconds.");
+        }
+
+        var hours = decimal.Parse(parts[0], CultureInfo.InvariantCulture);
+        var minutes = decimal.Parse(parts[1], CultureInfo.InvariantCulture);
+        var seconds = decimal.Parse(parts[2], CultureInfo.InvariantCulture);
+        const int radix = 60;
+        if (minutes >= radix || seconds >= radix)
+        {
+            throw new FormatException("Invalid interval clock.");
+        }
+
+        var result = checked((long)((((hours * radix) + minutes) * radix + seconds) * Second));
+        return negative ? checked(-result) : result;
+    }
+}
