@@ -15,6 +15,6 @@ public class JsonTransformBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> Transform() => new Database().ExecuteSqlAsync(
-        "CREATE TABLE t AS SELECT json_transform('{\"a\":[1,2]}', '{\"a\":[\"INTEGER\"]}') AS v FROM range(1024)",
+        "CREATE TABLE t AS SELECT struct_extract(json_transform('{\"a\":[1,2]}', '{\"a\":[\"INTEGER\"]}'), 'a')[1] AS v FROM range(1024)",
         CancellationToken.None);
 }
