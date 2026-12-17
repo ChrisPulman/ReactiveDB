@@ -55,8 +55,8 @@ internal static class SqlRegexExtract
         var names = Names(selection);
         var group = names is null ? GroupIndex(selection) : 0;
         var pattern = SqlMath.Text(expression)!;
-        var options = Options(SqlMath.Text(flags)!);
-        var matcher = cache.Resolve(options.Literal ? SqlRegexEscape.Escape(pattern) : pattern, options.IgnoreCase);
+        var options = SqlRegex.ParseFlags(SqlMath.Text(flags)!);
+        var matcher = cache.Resolve(options.Literal ? SqlRegexEscape.Escape(pattern) : pattern, options.IgnoreCase, options.DotNewline);
         ValidateNames(names, matcher.GroupCount);
 
         var text = SqlMath.Text(input)!;
@@ -131,43 +131,5 @@ internal static class SqlRegexExtract
     {
         var group = Convert.ToInt32(selection, System.Globalization.CultureInfo.InvariantCulture);
         return group is < 0 or > MaximumGroup ? throw new FormatException("Capture group must be between zero and nine.") : group;
-    }
-
-    /// <summary>Reads matching options.</summary>
-    /// <param name="flags">Flags.</param>
-    /// <returns>Case folding flag.</returns>
-    /// <exception cref="FormatException">Unsupported options.</exception>
-    private static (bool IgnoreCase, bool Literal) Options(string flags)
-    {
-        var ignoreCase = false;
-        var literal = false;
-        foreach (var flag in flags)
-        {
-            switch (flag)
-            {
-                case 'i':
-                {
-                    ignoreCase = true;
-                    break;
-                }
-
-                case 'c':
-                {
-                    ignoreCase = false;
-                    break;
-                }
-
-                case 'l':
-                {
-                    literal = true;
-                    break;
-                }
-
-                default:
-                    throw new FormatException("Unsupported regex option.");
-            }
-        }
-
-        return (ignoreCase, literal);
     }
 }

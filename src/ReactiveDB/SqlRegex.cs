@@ -44,28 +44,11 @@ internal sealed class SqlRegex(bool whole)
         return row => matcher.Evaluate(args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty);
     }
 
-    /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
-    /// <param name="expression">Pattern text.</param>
-    /// <param name="ignoreCase">Ignore character case.</param>
-    /// <param name="dotNewline">Allow dots to consume newlines.</param>
-    /// <returns>Parsed pattern.</returns>
-    internal SqlNamePattern Resolve(string expression, bool ignoreCase, bool dotNewline = false)
-    {
-        var parsed = Volatile.Read(ref _pattern);
-        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase, dotNewline))
-        {
-            parsed = new(expression, whole, false, ignoreCase, dotNewline);
-            Volatile.Write(ref _pattern, parsed);
-        }
-
-        return parsed;
-    }
-
     /// <summary>Parses ordered predicate options.</summary>
     /// <param name="flags">Option text.</param>
     /// <returns>Literal, case and newline modes.</returns>
     /// <exception cref="FormatException">Unsupported option.</exception>
-    private static (bool Literal, bool IgnoreCase, bool DotNewline) ParseFlags(string flags)
+    internal static (bool Literal, bool IgnoreCase, bool DotNewline) ParseFlags(string flags)
     {
         var dotNewline = false;
         var literal = false;
@@ -110,6 +93,23 @@ internal sealed class SqlRegex(bool whole)
         }
 
         return (literal, ignoreCase, dotNewline);
+    }
+
+    /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
+    /// <param name="expression">Pattern text.</param>
+    /// <param name="ignoreCase">Ignore character case.</param>
+    /// <param name="dotNewline">Allow dots to consume newlines.</param>
+    /// <returns>Parsed pattern.</returns>
+    internal SqlNamePattern Resolve(string expression, bool ignoreCase, bool dotNewline = false)
+    {
+        var parsed = Volatile.Read(ref _pattern);
+        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase, dotNewline))
+        {
+            parsed = new(expression, whole, false, ignoreCase, dotNewline);
+            Volatile.Write(ref _pattern, parsed);
+        }
+
+        return parsed;
     }
 
     /// <summary>Evaluates one bounded match.</summary>
