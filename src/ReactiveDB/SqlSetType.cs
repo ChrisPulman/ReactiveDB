@@ -55,16 +55,26 @@ internal static class SqlSetType
             return left;
         }
 
+        if (left.EndsWith(']') || right.EndsWith(']'))
+        {
+            return Nested(left, right);
+        }
+
         var a = SqlTypeInfo.Describe(left);
         var b = SqlTypeInfo.Describe(right);
         return a.Radix is null || b.Radix is null ? Scalar(a, b) : Numeric(a, b);
     }
 
     /// <summary>Returns a prebound conversion for one changed column.</summary>
-    /// <param name="target">Common scalar type.</param>
+    /// <param name="target">Common target declaration.</param>
     /// <returns>Conversion to the shared representation.</returns>
     internal static Func<object, object?> Converter(string target)
     {
+        if (target.EndsWith(']'))
+        {
+            return new SqlColumn($"item {SqlOrigin.Resolve(target)}", [], []).ConvertValue;
+        }
+
         var type = SqlTypeInfo.Describe(target);
         if (type.Radix is null)
         {
@@ -75,7 +85,42 @@ internal static class SqlSetType
         return type.Radix == DecimalRadix ? SqlCast.FixedPoint(type.Precision!.Value, type.Scale!.Value) : SqlCast.Resolve(target);
     }
 
-    /// <summary>Chooses the higher priority scalar while leaving nested types unresolved.</summary>
+    /// <summary>Combines element types and retains a fixed dimension when both inputs are arrays.</summary>
+    /// <param name="left">First collection declaration.</param>
+    /// <param name="right">Second collection declaration.</param>
+    /// <returns>Combined collection declaration when the element types are compatible.</returns>
+    private static string? Nested(string left, string right)
+    {
+        if (!left.EndsWith(']') || !right.EndsWith(']'))
+        {
+            return null;
+        }
+
+        var x = left.LastIndexOf('[');
+        var y = right.LastIndexOf('[');
+        var element = Common(left[..x], right[..y]);
+        if (element is null)
+        {
+            return null;
+        }
+
+        var first = left.AsSpan(x);
+        var second = right.AsSpan(y);
+        if (first.SequenceEqual(second))
+        {
+            return string.Concat(element, first);
+        }
+
+        if (first.SequenceEqual("[]") || second.SequenceEqual("[]"))
+        {
+            return $"{element}[]";
+        }
+
+        var width = Math.Max(int.Parse(first[1..^1], CultureInfo.InvariantCulture), int.Parse(second[1..^1], CultureInfo.InvariantCulture));
+        return string.Create(CultureInfo.InvariantCulture, $"{element}[{width}]");
+    }
+
+    /// <summary>Chooses the higher priority scalar while leaving incompatible types unresolved.</summary>
     /// <param name="a">First declaration.</param>
     /// <param name="b">Second declaration.</param>
     /// <returns>Shared scalar name or null for unsupported types.</returns>

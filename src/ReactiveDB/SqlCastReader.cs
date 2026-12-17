@@ -33,13 +33,7 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
                 structs[i] = fields;
             }
 
-            var type = target switch
-            {
-                SqlLiteralReader<T> literal => literal.Declaration(),
-                SqlDeclaredReader<T> declared => declared.Declaration,
-                SqlCastReader<T> reader => reader.Declaration,
-                _ => null,
-            };
+            var type = TypeOf(target);
             if (type is null)
             {
                 continue;
@@ -51,6 +45,17 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
 
         return types;
     }
+
+    /// <summary>Finds the type carried by a bound expression.</summary>
+    /// <param name="target">Reader target.</param>
+    /// <returns>Known declaration, or null for an untyped expression.</returns>
+    internal static string? TypeOf(object? target) => target switch
+    {
+        SqlLiteralReader<T> literal => literal.Declaration(),
+        SqlDeclaredReader<T> declared => declared.Declaration,
+        SqlCastReader<T> reader => reader.Declaration,
+        _ => null,
+    };
 
     /// <summary>Converts a non-null input.</summary>
     /// <param name="row">Source row.</param>

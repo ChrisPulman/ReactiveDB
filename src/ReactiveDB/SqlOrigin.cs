@@ -13,8 +13,15 @@ namespace ReactiveDB;
 /// <param name="Structs">Ordered field readers for struct-valued columns.</param>
 internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? CastTypes = null, ISqlStruct?[]? Structs = null)
 {
+    /// <summary>Applies the default integer type to untyped null elements.</summary>
+    /// <param name="type">Bound declaration.</param>
+    /// <returns>Usable catalog type.</returns>
+    internal static string Resolve(string type) => type.StartsWith("NULL", StringComparison.Ordinal)
+        ? string.Concat("INTEGER", type.AsSpan("NULL".Length))
+        : type;
+
     /// <summary>Resolves a remaining untyped null only at an external schema boundary.</summary>
     /// <param name="index">Projection ordinal.</param>
     /// <returns>Column declaration when known.</returns>
-    internal string? Declaration(int index) => CastTypes?[index] is "NULL" ? "INTEGER" : CastTypes?[index];
+    internal string? Declaration(int index) => CastTypes?[index] is { } type ? Resolve(type) : null;
 }
