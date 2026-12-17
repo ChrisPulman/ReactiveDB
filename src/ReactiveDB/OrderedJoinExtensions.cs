@@ -84,6 +84,7 @@ public static class OrderedJoinExtensions
         (Func<TLeft, TRight, TResult> Both, Func<TLeft, TResult> Left, Func<TRight, TResult> Right) project,
         [EnumeratorCancellation] CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         await using var first = left.GetAsyncEnumerator(token);
         await using var second = right.GetAsyncEnumerator(token);
         var pending = true;
@@ -91,6 +92,7 @@ public static class OrderedJoinExtensions
         {
             token.ThrowIfCancellationRequested();
             pending = pending && await second.MoveNextAsync().ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             yield return pending ? project.Both(first.Current, second.Current) : project.Left(first.Current);
         }
 

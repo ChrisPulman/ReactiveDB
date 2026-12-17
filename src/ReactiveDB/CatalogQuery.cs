@@ -35,7 +35,8 @@ internal static class CatalogQuery
             (sql, resolve) = SqlTableInfo.Prepare(sql, resolve);
         }
 
-        return SqlDescribe.Bind(sql, resolve, cancellationToken)
+        return SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
+            ?? SqlDescribe.Bind(sql, resolve, cancellationToken)
             ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant);
     }
 

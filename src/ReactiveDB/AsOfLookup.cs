@@ -47,6 +47,7 @@ internal sealed class AsOfLookup<TKey, TOrder, TRight>(
         (Func<TLeft, TRight, TResult> Both, Func<TLeft, TResult>? Left, Func<TRight, TResult>? Right) project,
         [EnumeratorCancellation] CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var retained = preserve ? new List<TRight>() : null;
         var index = await BuildAsync(right, rightKey, retained, token).ConfigureAwait(false);
         var seen = retained is null ? null : new bool[retained.Count];
@@ -56,7 +57,7 @@ internal sealed class AsOfLookup<TKey, TOrder, TRight>(
             {
                 token.ThrowIfCancellationRequested();
                 var row = probe.Current;
-                if (Find(index, leftKey(row)) is { } hit)
+                if (Find(index, leftKey(row), token) is { } hit)
                 {
                     if (seen is not null)
                     {
@@ -94,7 +95,9 @@ internal sealed class AsOfLookup<TKey, TOrder, TRight>(
     /// <summary>Handles monotone partitions in linear time, preserving input order for ties.</summary>
     /// <param name="bucket">Non-empty partition.</param>
     /// <param name="compare">Stable comparison in search order.</param>
-    private static void OrderBucket(List<Entry> bucket, Comparison<Entry> compare)
+    /// <param name="token">Scan cancellation.</param>
+    /// <exception cref="OperationCanceledException">The scan was cancelled.</exception>
+    private static void OrderBucket(List<Entry> bucket, Comparison<Entry> compare, CancellationToken token)
     {
         if (bucket.Count == 1)
         {
@@ -105,12 +108,25 @@ internal sealed class AsOfLookup<TKey, TOrder, TRight>(
         const int firstUnchecked = 2;
         for (var index = firstUnchecked; index < bucket.Count; index++)
         {
+            token.ThrowIfCancellationRequested();
             if ((compare(bucket[index - 1], bucket[index]) > 0) == reverse)
             {
                 continue;
             }
 
-            bucket.Sort(compare);
+            try
+            {
+                bucket.Sort((first, second) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return compare(first, second);
+                });
+            }
+            catch (InvalidOperationException) when (token.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(token);
+            }
+
             return;
         }
 
@@ -171,17 +187,20 @@ internal sealed class AsOfLookup<TKey, TOrder, TRight>(
         foreach (var bucket in index.Values)
         {
             token.ThrowIfCancellationRequested();
-            OrderBucket(bucket, compare);
+            OrderBucket(bucket, compare, token);
+            token.ThrowIfCancellationRequested();
         }
 
+        token.ThrowIfCancellationRequested();
         return index;
     }
 
     /// <summary>Locates the first entry satisfying the inequality in sorted order.</summary>
     /// <param name="index">Partition index.</param>
     /// <param name="key">Probe partition and value.</param>
+    /// <param name="token">Scan cancellation.</param>
     /// <returns>Nearest eligible entry, if present.</returns>
-    private Entry? Find(Dictionary<TKey, List<Entry>> index, (TKey Partition, TOrder Order) key)
+    private Entry? Find(Dictionary<TKey, List<Entry>> index, (TKey Partition, TOrder Order) key, CancellationToken token)
     {
         if (key.Partition is null || key.Order is null || !index.TryGetValue(key.Partition, out var bucket))
         {
@@ -194,6 +213,7 @@ internal sealed class AsOfLookup<TKey, TOrder, TRight>(
         {
             var middle = (low + high) >>> 1;
             var comparison = Compare(bucket[middle].Order, key.Order);
+            token.ThrowIfCancellationRequested();
             if (comparison < 0 || (_strict && comparison == 0))
             {
                 low = middle + 1;

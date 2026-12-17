@@ -144,6 +144,139 @@ public sealed class ParquetReadTests
     /// <summary>Fixture wire constant 127.</summary>
     private const int Wire127 = 127;
 
+    /// <summary>Exercises physical widths and both logical annotation generations.</summary>
+    /// <param name="physical">The physical type identifier.</param>
+    /// <param name="converted">Legacy annotation, or a negative value for absence.</param>
+    /// <param name="bits">Logical integer width, zero for string, negative for absence.</param>
+    /// <param name="valid">Whether metadata is valid.</param>
+    /// <param name="signed">Integer signedness.</param>
+    /// <param name="number">Physical integer value.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments(1, 13, 32, true, false, 0)]
+    [Arguments(2, 14, 64, true, false, 0)]
+    [Arguments(1, 11, 8, false, true, 0)]
+    [Arguments(1, 11, -1, true, true, 0)]
+    [Arguments(1, 12, -1, true, true, 0)]
+    [Arguments(1, 13, -1, true, true, 0)]
+    [Arguments(2, 14, -1, true, true, 0)]
+    [Arguments(1, 15, 8, true, true, 0)]
+    [Arguments(1, 16, 16, true, true, 0)]
+    [Arguments(1, -1, 8, true, true, 0)]
+    [Arguments(1, -1, 16, true, true, 0)]
+    [Arguments(1, 15, 16, false, true, 0)]
+    [Arguments(2, 11, -1, false, true, 0)]
+    [Arguments(1, -1, 7, false, true, 0)]
+    [Arguments(1, 14, -1, false, true, 0)]
+    [Arguments(6, 11, -1, false, true, 0)]
+    [Arguments(6, 15, -1, false, true, 0)]
+    [Arguments(2, -1, 8, false, true, 0)]
+    [Arguments(2, -1, 16, false, true, 0)]
+    [Arguments(6, -1, 32, false, true, 0)]
+    [Arguments(6, -1, 64, false, true, 0)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task IntegerAnnotations(int physical, int converted, int bits, bool valid, bool signed, int number) =>
+        CheckAnnotations(physical, converted, bits, valid, signed, number);
+
+    /// <summary>Checks narrow integer boundary annotations.</summary>
+    /// <param name="physical">Storage.</param>
+    /// <param name="converted">Legacy type.</param>
+    /// <param name="bits">Width.</param>
+    /// <param name="valid">Validity.</param>
+    /// <param name="signed">Signedness.</param>
+    /// <param name="number">Value.</param>
+    /// <returns>Assertion task.</returns>
+    [Test]
+    [Arguments(1, -1, 16, true, false, 65_535)]
+    [Arguments(1, -1, 16, false, false, 65_536)]
+    [Arguments(1, -1, 16, true, true, 32_767)]
+    [Arguments(1, -1, 16, true, true, -32_768)]
+    [Arguments(1, -1, 16, false, true, 32_768)]
+    [Arguments(1, -1, 16, false, true, -32_769)]
+    [Arguments(1, -1, 8, true, false, 255)]
+    [Arguments(1, -1, 8, false, false, 256)]
+    [Arguments(1, -1, 8, false, false, -1)]
+    [Arguments(1, -1, 8, true, true, -128)]
+    [Arguments(1, -1, 8, false, true, -129)]
+    [Arguments(1, -1, 8, false, true, 128)]
+    [Arguments(1, -1, 32, true, false, -1)]
+    [Arguments(2, -1, 64, true, false, -1)]
+    [Arguments(1, -1, 8, true, false, 0)]
+    [Arguments(1, -1, 16, true, false, 0)]
+    [Arguments(1, -1, 32, true, false, 0)]
+    [Arguments(2, -1, 64, true, false, 0)]
+    [Arguments(1, 11, 8, true, false, 0)]
+    [Arguments(1, 12, 16, true, false, 0)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task IntegerBoundaries(int physical, int converted, int bits, bool valid, bool signed, int number) =>
+        IntegerAnnotations(physical, converted, bits, valid, signed, number);
+
+    /// <summary>Disposes an enumeration before reaching the end of its row group.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task StopsEarly()
+    {
+        await using var stream = new MemoryStream();
+        await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["i"] = typeof(int) }, stream, default);
+        await using (var enumerator = Parquet.ReadAsync(stream, default).GetAsyncEnumerator())
+        {
+            await Assert.That(await enumerator.MoveNextAsync()).IsTrue();
+            await Assert.That(enumerator.Current["i"]).IsEqualTo(1);
+        }
+
+        await Assert.That(stream.CanRead).IsTrue();
+    }
+
+    /// <summary>Combines distinct method and enumeration cancellation tokens.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task LinkedCancellation()
+    {
+        using var methodToken = new CancellationTokenSource();
+        using var enumerationToken = new CancellationTokenSource();
+        await using var stream = new MemoryStream();
+        await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["i"] = typeof(int) }, stream, default);
+        var count = 0;
+        await foreach (var row in Parquet.ReadAsync(stream, methodToken.Token).WithCancellation(enumerationToken.Token))
+        {
+            count += row.Count;
+        }
+
+        await Assert.That(count).IsEqualTo(MultipleGroupRows);
+    }
+
+    /// <summary>Verifies that legacy INT64 timestamp micros decode with the UTC epoch.</summary>
+    /// <returns>Assertion task.</returns>
+    [Test]
+    public async Task LegacyTimestampEpoch()
+    {
+        await using var stream = AnnotationFile(Wire2, Wire10, -1, true, 0);
+        var row = await Parquet.ReadAsync(stream, default).SingleAsync();
+        await Assert.That(row["x"]).IsEqualTo(DateTime.UnixEpoch);
+    }
+
+    /// <summary>Checks integer annotation boundaries against each physical storage kind.</summary>
+    /// <returns>Assertion task.</returns>
+    [Test]
+    public async Task IntegerAnnotationCombinations()
+    {
+        const int longBits = Wire32 * Wire2;
+        foreach (var physical in new[] { 1, Wire2, Wire6 })
+        {
+            for (var converted = Wire7; converted <= Wire19; converted++)
+            {
+                var valid = ValidConverted(physical, converted);
+                await CheckAnnotations(physical, converted, -1, valid, true, 0);
+            }
+
+            foreach (var bits in new[] { 1, Wire7, Wire8, Wire15, Wire16, Wire31, Wire32, Wire63, longBits, (longBits + 1) })
+            {
+                var valid = (physical, bits) is (1, Wire8 or Wire16 or Wire32) or (Wire2, longBits);
+                await CheckAnnotations(physical, -1, bits, valid, true, 0);
+            }
+        }
+    }
+
     /// <summary>Tests every supported primitive across multiple groups and null rows.</summary>
     /// <returns>The assertion task.</returns>
     [Test]
@@ -325,6 +458,7 @@ public sealed class ParquetReadTests
     /// <param name="valid">Whether metadata is valid.</param>
     /// <returns>The assertion task.</returns>
     [Test]
+    [Arguments(3, -1, -1, true)]
     [Arguments(7, -1, -1, true)]
     [Arguments(2, 18, 64, true)]
     [Arguments(6, -1, 0, true)]
@@ -334,7 +468,18 @@ public sealed class ParquetReadTests
     [Arguments(2, -1, 32, false)]
     [Arguments(-1, -1, -1, false)]
     [Arguments(8, -1, -1, false)]
-    public async Task Annotations(int physical, int converted, int bits, bool valid)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task Annotations(int physical, int converted, int bits, bool valid) =>
+        CheckAnnotations(physical, converted, bits, valid, true, 0);
+
+    /// <summary>Constructs an annotated integer fixture.</summary>
+    /// <param name="physical">Physical storage.</param>
+    /// <param name="converted">Legacy annotation.</param>
+    /// <param name="bits">Width.</param>
+    /// <param name="signed">Signedness.</param>
+    /// <param name="number">Stored value.</param>
+    /// <returns>Fixture stream.</returns>
+    private static MemoryStream AnnotationFile(int physical, int converted, int bits, bool signed, int number)
     {
         var field = new Dictionary<int, object> { [1] = physical, [Wire2] = Wire4, [Wire3] = 0, [Wire4] = "x"u8.ToArray() };
         if (converted >= 0)
@@ -346,25 +491,74 @@ public sealed class ParquetReadTests
         {
             field[Wire10] = bits == 0
                 ? new Dictionary<int, object> { [1] = new Dictionary<int, object>() }
-                : new Dictionary<int, object> { [Wire10] = new Dictionary<int, object> { [1] = bits, [Wire2] = true } };
+                : new Dictionary<int, object> { [Wire10] = new Dictionary<int, object> { [1] = bits, [Wire2] = signed } };
         }
 
         var payload = physical switch
         {
             Wire2 => new byte[Wire8],
+            Wire3 => Convert.FromHexString("00000000000000008C3D2500"),
             Wire6 => new byte[] { 1, 0, 0, 0, 0 },
             _ => new byte[Wire4],
         };
+        if (physical == 1)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(payload, number);
+        }
+        else if (physical == Wire2)
+        {
+            BinaryPrimitives.WriteInt64LittleEndian(payload, number);
+        }
+
         var page = new List<byte> { 0x15, 0, 0x15, (byte)(payload.Length * Wire2), 0x15, (byte)(payload.Length * Wire2) };
         page.AddRange(Convert.FromHexString("2C15021500150615060000"));
         page.AddRange(payload);
         var detail = new Dictionary<int, object> { [1] = physical, [Wire3] = new List<object> { "x"u8.ToArray() }, [Wire4] = 0, [Wire5] = 1L, [Wire7] = (long)page.Count, [Wire9] = Wire4L };
         var group = new Dictionary<int, object> { [1] = new List<object> { new Dictionary<int, object> { [Wire3] = detail } }, [Wire3] = 1L };
         var metadata = new Dictionary<int, object> { [Wire2] = new List<object> { new Dictionary<int, object> { [Wire5] = 1 }, field }, [Wire3] = 1L, [Wire4] = new List<object> { group } };
-        await using var stream = File(metadata, page.ToArray());
+        return File(metadata, page.ToArray());
+    }
+
+    /// <summary>Specifies supported converted annotations.</summary>
+    /// <param name="physical">Storage.</param>
+    /// <param name="converted">Annotation.</param>
+    /// <returns>Validity.</returns>
+    private static bool ValidConverted(int physical, int converted) =>
+        (physical, converted) is (1, >= Wire11 and <= Wire13) or (Wire2, Wire9 or Wire10 or Wire14)
+        or (1, >= Wire15 and <= Wire17) or (Wire2, Wire18);
+
+    /// <summary>Checks annotated fixture values.</summary>
+    /// <param name="physical">Storage.</param>
+    /// <param name="converted">Legacy type.</param>
+    /// <param name="bits">Width.</param>
+    /// <param name="valid">Validity.</param>
+    /// <param name="signed">Signedness.</param>
+    /// <param name="number">Value.</param>
+    /// <returns>Assertion task.</returns>
+    private static async Task CheckAnnotations(int physical, int converted, int bits, bool valid, bool signed, int number)
+    {
+        await using var stream = AnnotationFile(physical, converted, bits, signed, number);
         if (valid)
         {
-            await Assert.That(await Count(stream)).IsEqualTo(1);
+            var count = 0;
+            await foreach (var row in Parquet.ReadAsync(stream, default))
+            {
+                count++;
+                if (bits > 0)
+                {
+                    await Assert.That(row["x"]!.GetType()).IsEqualTo(IntegerType(bits, signed));
+                }
+
+                if (bits <= 0 || signed)
+                {
+                    continue;
+                }
+
+                var expected = physical == Wire2 ? unchecked((ulong)(long)number) : unchecked((uint)number);
+                await Assert.That(Convert.ToUInt64(row["x"], System.Globalization.CultureInfo.InvariantCulture)).IsEqualTo(expected);
+            }
+
+            await Assert.That(count).IsEqualTo(1);
         }
         else
         {
@@ -372,39 +566,21 @@ public sealed class ParquetReadTests
         }
     }
 
-    /// <summary>Disposes an enumeration before reaching the end of its row group.</summary>
-    /// <returns>The assertion task.</returns>
-    [Test]
-    public async Task StopsEarly()
+    /// <summary>Expected integer CLR type.</summary>
+    /// <param name="bits">Width.</param>
+    /// <param name="signed">Signedness.</param>
+    /// <returns>Exact CLR type.</returns>
+    private static Type IntegerType(int bits, bool signed) => (bits, signed) switch
     {
-        await using var stream = new MemoryStream();
-        await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["i"] = typeof(int) }, stream, default);
-        await using (var enumerator = Parquet.ReadAsync(stream, default).GetAsyncEnumerator())
-        {
-            await Assert.That(await enumerator.MoveNextAsync()).IsTrue();
-            await Assert.That(enumerator.Current["i"]).IsEqualTo(1);
-        }
-
-        await Assert.That(stream.CanRead).IsTrue();
-    }
-
-    /// <summary>Combines distinct method and enumeration cancellation tokens.</summary>
-    /// <returns>The assertion task.</returns>
-    [Test]
-    public async Task LinkedCancellation()
-    {
-        using var methodToken = new CancellationTokenSource();
-        using var enumerationToken = new CancellationTokenSource();
-        await using var stream = new MemoryStream();
-        await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["i"] = typeof(int) }, stream, default);
-        var count = 0;
-        await foreach (var row in Parquet.ReadAsync(stream, methodToken.Token).WithCancellation(enumerationToken.Token))
-        {
-            count += row.Count;
-        }
-
-        await Assert.That(count).IsEqualTo(MultipleGroupRows);
-    }
+        (Wire8, true) => typeof(sbyte),
+        (Wire8, false) => typeof(byte),
+        (Wire16, true) => typeof(short),
+        (Wire16, false) => typeof(ushort),
+        (Wire32, true) => typeof(int),
+        (Wire32, false) => typeof(uint),
+        (_, true) => typeof(long),
+        _ => typeof(ulong),
+    };
 
     /// <summary>Applies a single malformed metadata condition.</summary>
     /// <param name="scenario">The mutation identifier.</param>
@@ -453,8 +629,8 @@ public sealed class ParquetReadTests
             () => field[Wire10] = new Dictionary<int, object> { [1] = new Dictionary<int, object>() },
             () => field[Wire6] = 0,
             () => field[Wire6] = Wire99,
-            () => field[Wire10] = new Dictionary<int, object> { [Wire10] = new Dictionary<int, object> { [1] = Wire32, [Wire2] = false } },
-            () => field[Wire10] = new Dictionary<int, object> { [Wire10] = new Dictionary<int, object> { [1] = Wire8, [Wire2] = true } },
+            () => field[Wire10] = new Dictionary<int, object> { [Wire10] = new Dictionary<int, object> { [1] = Wire32, [Wire2] = 0 } },
+            () => field[Wire10] = new Dictionary<int, object> { [Wire10] = new Dictionary<int, object> { [1] = Wire7, [Wire2] = true } },
             () => (field[1], detail[1]) = (Wire3, Wire3),
             () => metadata[Wire2] = LargeSchema(field),
             () => chunk[Wire3] = 0,

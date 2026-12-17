@@ -9,6 +9,13 @@ namespace ReactiveDB;
 /// <summary>Matches whole SQL strings without compiling regular expressions or allocating substrings.</summary>
 internal static class SqlLike
 {
+    /// <summary>Matches a whole string with case-sensitive wildcard syntax.</summary>
+    /// <param name="input">Input value.</param>
+    /// <param name="pattern">Wildcard pattern.</param>
+    /// <returns>Match result, or unknown for null operands.</returns>
+    internal static bool? Glob(object? input, object? pattern) =>
+        input is null || pattern is null ? null : SqlGlob.Match(SqlMath.Text(input)!, SqlMath.Text(pattern)!);
+
     /// <summary>Binds scalar LIKE functions with a custom escape.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="name">Uppercase function name.</param>

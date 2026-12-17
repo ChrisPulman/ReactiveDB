@@ -1,5 +1,13 @@
-# JSON_MERGE_PATCH
+# JSON merge patches
 
-Applies two or more JSON string arguments from left to right using RFC 7396. Object patches merge recursively; null members delete keys. Arrays and scalars replace the target. JSON null produces the JSON string null; SQL NULL propagates. Invalid JSON, non-string arguments and fewer than two arguments raise FormatException.
+`json_merge_patch(document, patch[, ...])` applies patches from left to right. Object members in a patch replace or recursively merge matching members; a JSON `null` member removes its key. Arrays and other non-object patches replace the current value. If the current value is not an object, the next patch replaces it as a whole.
 
-Reference: https://www.rfc-editor.org/rfc/rfc7396
+Invalid JSON, non-string inputs, and fewer than two arguments raise `FormatException`.
+
+SQL `NULL` resets the current value. A subsequent non-NULL patch becomes the current value unchanged; a final SQL `NULL` produces SQL `NULL`. This differs from the JSON text `null`, which is a JSON value.
+
+```sql
+SELECT json_merge_patch('{"user":{"name":"Ada","old":true}}',
+                        '{"user":{"old":null,"active":true}}');
+-- {"user":{"name":"Ada","active":true}}
+```

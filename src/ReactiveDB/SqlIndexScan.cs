@@ -28,12 +28,14 @@ internal static class SqlIndexScan
         var filter = statement.Groups["filter"];
         if (!filter.Success || SqlSampling.Requested(statement) || !table.HasIndexes || Bind(table.Layout, filter.Value) is not { } terms)
         {
+            SqlExplain.Record("scan", "sequential");
             return table.Data.ReadAsync(token);
         }
 
         var rows = table.Data.Current.Rows;
         if (Key(terms, table.Layout.Positions) is { } primary)
         {
+            SqlExplain.Record("scan", "primary index");
             return SingleAsync(rows, primary, token);
         }
 
@@ -45,17 +47,22 @@ internal static class SqlIndexScan
             }
 
             _ = index.Entries.TryGetValue(unique, out var identity);
+            SqlExplain.Record("scan", "unique index");
             return SingleAsync(rows, identity, token);
         }
 
         foreach (var lookup in table.Lookups)
         {
-            if (Key(terms, lookup.Projection.Positions) is { } group)
+            if (Key(terms, lookup.Projection.Positions) is not { } group)
             {
-                return GroupAsync(rows, lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty), token);
+                continue;
             }
+
+            SqlExplain.Record("scan", "lookup index");
+            return GroupAsync(rows, lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty), token);
         }
 
+        SqlExplain.Record("scan", "sequential");
         return table.Data.ReadAsync(token);
     }
 

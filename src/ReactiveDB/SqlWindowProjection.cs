@@ -70,7 +70,7 @@ internal sealed class SqlWindowProjection<T>
                 continue;
             }
 
-            _readers[index] = new SqlExpression<T>(input, columns) { Outer = outer }.Bind();
+            _readers[index] = new SqlExpression<T>(input, columns) { Outer = outer, OutputAlias = alias.Success ? name : null }.Bind();
         }
 
         (Order, _sort) = BindOrder(order, names, outputs, columns, outer, distinct);
@@ -214,6 +214,7 @@ internal sealed class SqlWindowProjection<T>
     /// <returns>Whether composition was bound.</returns>
     private bool BindScalar(string input, string name, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer, Dictionary<string, string>? definitions)
     {
+        var outputAlias = name.Equals(input, StringComparison.Ordinal) ? null : name;
         var operands = SqlWindowExpressions.Find(input);
         if (operands.Count == 0)
         {
@@ -237,7 +238,7 @@ internal sealed class SqlWindowProjection<T>
             input = string.Concat(input.AsSpan(0, start), hidden, input.AsSpan(start + length));
         }
 
-        _expressions.Add(name, new SqlExpression<(T Source, Dictionary<string, object?> Result)>(input, bindings) { Outer = outer }.Bind());
+        _expressions.Add(name, new SqlExpression<(T Source, Dictionary<string, object?> Result)>(input, bindings) { Outer = outer, OutputAlias = outputAlias }.Bind());
         return true;
     }
 

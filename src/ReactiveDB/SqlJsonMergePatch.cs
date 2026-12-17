@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 
 namespace ReactiveDB;
 
-/// <summary>RFC 7396 JSON merge patches.</summary>
+/// <summary>Applies JSON merge patches.</summary>
 internal static class SqlJsonMergePatch
 {
     /// <summary>Binds sequential merge patches.</summary>
@@ -25,12 +25,15 @@ internal static class SqlJsonMergePatch
         return row =>
         {
             JsonNode? result = null;
+            var isSqlNull = true;
             for (var i = 0; i < args.Count; i++)
             {
                 var value = args[i](row);
                 if (value is null)
                 {
-                    return null;
+                    result = null;
+                    isSqlNull = true;
+                    continue;
                 }
 
                 if (value is not string json)
@@ -48,10 +51,11 @@ internal static class SqlJsonMergePatch
                     throw new FormatException("Invalid JSON document.", exception);
                 }
 
-                result = i == 0 ? patch : Merge(result, patch);
+                result = isSqlNull || result is not JsonObject ? patch : Merge(result, patch);
+                isSqlNull = false;
             }
 
-            return result?.ToJsonString() ?? "null";
+            return isSqlNull ? null : result?.ToJsonString() ?? "null";
         };
     }
 

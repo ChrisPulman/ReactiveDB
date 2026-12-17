@@ -251,6 +251,11 @@ public static partial class Parquet
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static void ReadConvert(Dictionary<int, object> field, long physical, object?[] values)
     {
+        if (ReadConvertDate(field, physical, values))
+        {
+            return;
+        }
+
         var utf8 = field.ContainsKey(ReadValue6) && ReadNumber(field, ReadValue6) == 0;
         if (ReadConvertTimestamp(field, physical, values))
         {
@@ -273,6 +278,7 @@ public static partial class Parquet
             throw new FormatException("Unsupported converted type.");
         }
 
+        ReadConvertIntegers(field, values);
         ReadConvertText(values, utf8);
     }
 
@@ -281,7 +287,9 @@ public static partial class Parquet
     /// <param name="physical">The physical type identifier.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
-    private static bool ReadConvertedSupported(long converted, long physical) => (converted, physical) is (0, ReadValue6) or (ReadConvertedInt32, 1) or (ReadConvertedInt64, ReadValue2);
+    private static bool ReadConvertedSupported(long converted, long physical) =>
+        (converted, physical) is (0, ReadValue6) or (>= ReadUnsignedByte and <= ReadUnsignedWord, 1) or (ReadUnsignedLong, ReadValue2)
+        or (>= ReadSignedByte and <= ReadConvertedInt32, 1) or (ReadConvertedInt64, ReadValue2);
 
     /// <summary>Checks supported string and signed integer logical annotations.</summary>
     /// <param name="annotation">The annotation input.</param>
@@ -301,7 +309,7 @@ public static partial class Parquet
         }
 
         var integer = ReadStruct(integerValue);
-        return integer.GetValueOrDefault(ReadValue2) is true && (ReadNumber(integer, 1), physical) is (ReadInt32Bits, 1) or (ReadInt64Bits, ReadValue2);
+        return integer.GetValueOrDefault(ReadValue2) is bool && (ReadNumber(integer, 1), physical) is (ReadValue8 or ReadShortBits or ReadInt32Bits, 1) or (ReadInt64Bits, ReadValue2);
     }
 
     /// <summary>Requires a compact metadata structure.</summary>
@@ -349,14 +357,14 @@ public static partial class Parquet
     /// <exception cref="FormatException">The physical type is unsupported.</exception>
     private static string ReadPhysicalType(long physical)
     {
-        ReadOnlySpan<string> names = ["BOOLEAN", "INT32", "INT64", string.Empty, "FLOAT", "DOUBLE", "BYTE_ARRAY", "FIXED_LEN_BYTE_ARRAY"];
+        ReadOnlySpan<string> names = ["BOOLEAN", "INT32", "INT64", "INT96", "FLOAT", "DOUBLE", "BYTE_ARRAY", "FIXED_LEN_BYTE_ARRAY"];
         if (physical < 0 || physical >= names.Length)
         {
             throw new FormatException("Unsupported physical type.");
         }
 
         var name = names[(int)physical];
-        return name.Length == 0 ? throw new FormatException("Unsupported physical type.") : name;
+        return name;
     }
 
     /// <summary>Decodes text values while retaining nulls.</summary>
