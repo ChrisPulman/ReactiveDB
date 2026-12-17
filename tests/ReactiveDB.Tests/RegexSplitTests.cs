@@ -23,6 +23,17 @@ public sealed class RegexSplitTests
         }
     }
 
+    /// <summary>Evaluates changing row values and defers unused literals.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task RowValues()
+    {
+        await GroupingAssertions.CheckAsync(
+            "SELECT string_split_regex(v,p)[2] FROM (VALUES ('a,b',','),('c.d','[.]')) t(v,p)",
+            [["b"], ["d"]]);
+        await GroupingAssertions.CheckAsync("SELECT IF(false, string_split_regex('x','[')[1], 'unused')", [["unused"]]);
+    }
+
     /// <summary>Rejects invalid patterns, flags, and argument counts.</summary>
     /// <returns>Completion.</returns>
     [Test]

@@ -35,7 +35,16 @@ internal static class SqlRegexSplit
         }
 
         var cache = new SqlRegex(false);
-        return row => Split(cache, args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty) is { } fields ? Array.AsReadOnly(fields) : null;
+        object? Read(T row) => Split(cache, args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty) is { } fields ? Array.AsReadOnly(fields) : null;
+
+        if (!args.TrueForAll(static operand => operand.Target is SqlLiteralReader<T>))
+        {
+            return Read;
+        }
+
+        // Literal readers ignore the row. Defer evaluation so unused branches stay lazy.
+        var constant = new Lazy<object?>(() => Read(default!));
+        return _ => constant.Value;
     }
 
     /// <summary>Splits a value into fields.</summary>
