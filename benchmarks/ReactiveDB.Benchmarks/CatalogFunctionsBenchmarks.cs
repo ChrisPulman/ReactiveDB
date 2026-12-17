@@ -26,4 +26,3 @@ public class CatalogFunctionsBenchmarks
         "CREATE TABLE t AS SELECT current_database() AS db FROM range(1024)",
         CancellationToken.None);
 }
-

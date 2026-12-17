@@ -566,7 +566,11 @@ internal sealed class SqlExpression<T>(
     /// <summary>Reads an ordinary function call.</summary>
     /// <param name="name">Function.</param>
     /// <returns>Reader.</returns>
-    private Func<T, object?> OrdinaryCall(string name) => SqlCatalogFunctions.Supports(name.ToUpperInvariant()) ? CatalogCall(name) : ContextCall(name);
+    private Func<T, object?> OrdinaryCall(string name)
+    {
+        var upper = name.ToUpperInvariant();
+        return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper) : ContextCall(name, upper);
+    }
 
     /// <summary>Resolves mapped columns and catalog keywords.</summary>
     /// <param name="symbol">Operand name.</param>
@@ -579,7 +583,7 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> CatalogCall(string name)
     {
         Advance();
-        if (name.Equals("CURRENT_SCHEMAS", StringComparison.OrdinalIgnoreCase))
+        if (name == "CURRENT_SCHEMAS")
         {
             var include = Value();
             Require(")");
@@ -587,15 +591,15 @@ internal sealed class SqlExpression<T>(
         }
 
         Require(")");
-        return SqlCatalogFunctions.Keyword<T>(name.Equals("CURRENT_DATABASE", StringComparison.OrdinalIgnoreCase) ? "CURRENT_CATALOG" : name)!;
+        return SqlCatalogFunctions.Keyword<T>(name == "CURRENT_DATABASE" ? "CURRENT_CATALOG" : name)!;
     }
 
     /// <summary>Binds context and ordinary scalar calls.</summary>
     /// <param name="name">Function name.</param>
+    /// <param name="upper">Normalized function name.</param>
     /// <returns>Reader.</returns>
-    private Func<T, object?> ContextCall(string name)
+    private Func<T, object?> ContextCall(string name, string upper)
     {
-        var upper = name.ToUpperInvariant();
         if (SqlClock.Function(upper) is { } key)
         {
             Advance();
