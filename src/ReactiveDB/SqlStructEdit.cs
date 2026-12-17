@@ -22,6 +22,11 @@ internal static class SqlStructEdit
     /// <exception cref="FormatException">No operands.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name is "MAP_CONCAT" or "MAP_CONTAINS_ENTRY" or "MAP_CONTAINS_VALUE")
+        {
+            return SqlMapCombine.Bind(name, args);
+        }
+
         if (name == "JSON_CONTAINS")
         {
             return SqlJsonContains.Bind(args);
