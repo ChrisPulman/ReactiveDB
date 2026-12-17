@@ -305,7 +305,7 @@ internal sealed class SqlExpression<T>(
             var operation = _current;
             Advance();
             var right = Expression(precedence + 1);
-            result = row => SqlMath.Binary(left(row), right(row), operation);
+            result = operation is "^" or "**" ? SqlLogarithms.Bind("POWER", [left, right])! : row => SqlMath.Binary(left(row), right(row), operation);
         }
     }
 

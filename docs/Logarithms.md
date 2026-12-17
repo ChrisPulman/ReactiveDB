@@ -7,3 +7,5 @@
 ```sql
 SELECT log(100), log(2,8), sqrt(4), cbrt(-8), power(2,3);
 ```
+
+`^` and `**` are double precision power operators. They associate from left to right, bind more tightly than multiplication, and bind less tightly than unary signs. For example, `2^3^2` is 64 and `-2^2` is 4. Null operands propagate. Numeric conversion and domain checks match `power`.
