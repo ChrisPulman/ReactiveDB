@@ -18,7 +18,8 @@ internal static class SqlTemporalConstructor
     /// <summary>Recognizes constructor names.</summary>
     /// <param name="name">Uppercase SQL name.</param>
     /// <returns>Whether supported.</returns>
-    internal static bool Supports(string name) => SqlIntervalConstructor.Supports(name) || name is "MAKE_DATE" or "MAKE_TIME" or "MAKE_TIMESTAMP" or "MAKE_TIMESTAMP_MS" or "MAKE_TIMESTAMP_NS";
+    internal static bool Supports(string name) => SqlIntervalConstructor.Supports(name)
+        || name is "TIME_BUCKET" or "MAKE_DATE" or "MAKE_TIME" or "MAKE_TIMESTAMP" or "MAKE_TIMESTAMP_MS" or "MAKE_TIMESTAMP_NS";
 
     /// <summary>Validates constructor arity.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
@@ -28,6 +29,11 @@ internal static class SqlTemporalConstructor
     /// <exception cref="FormatException">Unsupported arity.</exception>
     internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "TIME_BUCKET")
+        {
+            return SqlTimeBucket.Bind(args);
+        }
+
         if (SqlIntervalConstructor.Supports(name))
         {
             return SqlIntervalConstructor.Bind(name, args);
