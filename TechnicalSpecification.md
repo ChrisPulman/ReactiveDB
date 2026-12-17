@@ -3760,7 +3760,7 @@ Strict text and bit functions return SQL null for a null required argument. The 
 
 ### 23.3 JSON editing and canonicalization
 
-Use the parsed JSON path grammar from chapter 14. Bind a mutation path to a single location. Reject a wildcard or a multi-location selector before changing anything. Treat the replacement as a JSON value. For example the JSON number `2` and the JSON string `"2"` are different. A JSON null member still exists. SQL null in a required editing argument propagates SQL null. Return a new JSON value and keep the input immutable.
+Use the parsed JSON path grammar from chapter 14. Bind a mutation path to a single location. Reject a wildcard or a multi-location selector before changing anything. Treat the replacement as a JSON value. For example the JSON number `2` and the JSON string `"2"` are different. A JSON null member still exists. For the four path editing functions only, SQL null in any required argument propagates SQL null. Merge functions follow the separate truth table below. Return a new JSON value and keep the input immutable.
 
 | Function | Required behavior |
 | --- | --- |
@@ -3771,45 +3771,46 @@ Use the parsed JSON path grammar from chapter 14. Bind a mutation path to a sing
 | `json_pretty(document)` | Indent nested values consistently. Reparse the output to the same value without losing long integer digits or changing string contents. |
 | `json_normalize(document)` | Compact whitespace and sort object keys recursively by UTF-8 byte order, also inside arrays. Retain duplicate keys in relative order. Keep array positions and scalar values unchanged. |
 | `json_strip_nulls(document)` | Remove JSON-null object members recursively. Retain JSON-null array elements and a null root. |
-| `json_deep_merge(document,patch,...)` | Apply patches in argument order. Merge object children recursively. A JSON-null patch member preserves the old value and is skipped when absent. A JSON-null root patch preserves the document. When an object replaces a non-object, copy it including null members. Arrays replace as units. SQL NULL resets the accumulator; a subsequent patch replaces it. |
-| `json_merge_patch_diff(before,after)` | Recursively emit changed or added values and use null for deleted keys. Omit equal object members. Replace changed arrays as units. Outside the two-object case return after, even for identical scalar or array roots. SQL NULL before returns after; SQL NULL after returns SQL NULL. An object-member assignment of JSON null cannot in general be encoded as a merge-patch operation. Expose that limitation and use an explicit set operation when preservation is required. |
+| `json_deep_merge(document,patch,...)` | Apply patches in argument order. Merge object children recursively. A JSON-null patch member preserves the old value and is skipped when absent. A JSON-null root patch preserves the document. When an object replaces a non-object, copy it including null members. Arrays replace as units. SQL NULL resets the accumulator. a subsequent patch replaces it. |
+| `json_merge_patch_diff(before,after)` | Recursively emit changed or added values and use null for deleted keys. Omit equal object members. Replace changed arrays as units. Outside the two-object case return after, even for identical scalar or array roots. SQL NULL before returns after. SQL NULL after returns SQL NULL. An object-member assignment of JSON null cannot in general be encoded as a merge-patch operation. Expose that limitation and use an explicit set operation when preservation is required. |
 
-**Target compatibility policy.** A root set or replace replaces the entire document; root insert is unchanged. Root removal returns SQL null. Set and insert create missing object and array parents according to the next path leg. Newly created arrays permit index zero or append only. Sparse indexes are no-ops with no partial parents. Traversal through existing scalar, JSON null or incompatible containers is a no-op. Replace and remove never create parents. Set and insert at array length append; replace and remove at length are no-ops. Validate escapes, depth, expanded byte count and element count before returning. The acceptance examples below fix these boundary choices.
+**Target compatibility policy.** A root set or replace replaces the entire document. root insert is unchanged. Root removal returns SQL null. Set and insert create missing object and array parents according to the next path leg. Newly created arrays permit index zero or append only. Sparse indexes are no-ops with no partial parents. Traversal through existing scalar, JSON null or incompatible containers is a no-op. Replace and remove never create parents. Set and insert at array length append. replace and remove at length are no-ops. Validate escapes, depth, expanded byte count and element count before returning. The acceptance examples below fix these boundary choices.
 
 
-**Path and value acceptance.** Editing accepts JSON Pointer escapes ~0 and ~1, JSONPath and bare top-level keys. Empty path and $ denote root; / denotes an empty key, whereas an empty quoted JSONPath key is invalid. Quoted names support escaped quotes and backslashes. [-1] and [#-1] address the last element; [#], [#-0] and /- address append positions. Representable out-of-range indexes are no-ops; malformed paths, unrepresentable offsets and wildcards raise evaluation errors catchable by TRY. An unreachable CASE branch must not raise a constant path error. Malformed document and value JSON raise errors. Values are parsed JSON: '2' is numeric and '"2"' is a string; explicit ::JSON also works.
+**Path and value acceptance.** Editing accepts JSON Pointer escapes `~0` and `~1`, JSONPath and bare top-level keys. Empty path and `$` denote root. `/` denotes an empty key, whereas an empty quoted JSONPath key is invalid. Quoted names support escaped quotes and backslashes. `[-1]` and `[#-1]` address the last element. `[#]`, `[#-0]` and `/-` address append positions. Representable out-of-range indexes are no-ops. malformed paths, unrepresentable offsets and wildcards raise evaluation errors catchable by `TRY`. An unreachable `CASE` branch must not raise a constant path error. Malformed document and value JSON raise errors. Values are parsed JSON: `'2'` is numeric and `'"2"'` is a string. explicit `::JSON` also works.
 
 | Expression | Exact result |
 | --- | --- |
-| json_set('{}','$.a[0].b','1') | {"a":[{"b":1}]} |
-| json_set('{}','$.a[2]','1') | {} |
-| json_set('{"a":1}','$.a.b','2') | {"a":1} |
-| json_insert('[1,2]','$[2]','3') | [1,2,3] |
-| json_replace('[1,2]','$[#]','3') | [1,2] |
-| json_remove('[1,2,3]','$[1]') | [1,3] |
-| json_deep_merge('42','{"a":null}') | {"a":null} |
-| json_merge_patch_diff('42','42') | 42 |
-| json_normalize('{"2":2,"10":10,"1":1}') | {"1":1,"10":10,"2":2} |
-| json_array(json_normalize('[1]')) | [[1]] |
-| json_array('[1]'::VARCHAR) | ["[1]"] |
+| `json_set('{}','$.a[0].b','1')` | `{"a":[{"b":1}]}` |
+| `json_set('{}','$.a[2]','1')` | `{}` |
+| `json_set('{"a":1}','$.a.b','2')` | `{"a":1}` |
+| `json_insert('[1,2]','$[2]','3')` | `[1,2,3]` |
+| `json_replace('[1,2]','$[#]','3')` | `[1,2]` |
+| `json_remove('[1,2,3]','$[1]')` | `[1,3]` |
+| `json_deep_merge('42','{"a":null}')` | `{"a":null}` |
+| `json_merge_patch_diff('42','42')` | `42` |
+| `json_normalize('{"2":2,"10":10,"1":1}')` | `{"1":1,"10":10,"2":2}` |
+| `json_array(json_normalize('[1]'))` | `[[1]]` |
+| `json_array('[1]'::VARCHAR)` | `["[1]"]` |
 
-**SQL NULL and JSON null truth table.** Let D be '{"a":1}' and P be '{"b":2}'. Results shown as null below are JSON null only when explicitly labeled.
+**SQL NULL and JSON null truth table.** Let `D` be `'{"a":1}'` and `P` be `'{"b":2}'`. Results shown as null below are JSON null only when explicitly labeled.
 
 | Expression or condition | Result |
 | --- | --- |
-| set/insert/replace with any SQL NULL argument; remove with either SQL NULL argument | SQL NULL |
-| normalize(NULL); strip_nulls(NULL) | SQL NULL |
-| normalize('null'); strip_nulls('null') | JSON null |
-| json_set(D,'$.a','null') | {"a":null} |
-| json_insert('{"a":null}','$.a','2') | {"a":null} |
-| json_deep_merge(D,'null') | {"a":1} |
-| json_deep_merge(NULL,P) | {"b":2} |
-| json_deep_merge(D,NULL); json_deep_merge(NULL,NULL) | SQL NULL |
-| json_deep_merge(D,NULL,P) | {"b":2} |
-| json_merge_patch_diff(NULL,P) | {"b":2} |
-| json_merge_patch_diff(D,NULL); json_merge_patch_diff(NULL,NULL) | SQL NULL |
+| set/insert/replace with any SQL NULL argument, or remove with either SQL NULL argument | `SQL NULL` |
+| `normalize(NULL)` and `strip_nulls(NULL)` | `SQL NULL` |
+| `normalize('null')` and `strip_nulls('null')` | JSON null |
+| `json_set(D,'$.a','null')` | `{"a":null}` |
+| `json_insert('{"a":null}','$.a','2')` | `{"a":null}` |
+| `json_deep_merge(D,'null')` | `{"a":1}` |
+| `json_deep_merge(NULL,P)` | `{"b":2}` |
+| `json_deep_merge(D,NULL)` and `json_deep_merge(NULL,NULL)` | `SQL NULL` |
+| `json_deep_merge(D,NULL,P)` | `{"b":2}` |
+| `json_merge_patch_diff(NULL,P)` | `{"b":2}` |
+| `json_merge_patch_diff(D,NULL)` and `json_merge_patch_diff(NULL,NULL)` | `SQL NULL` |
 
-Diff is a conditional inverse of merge patch, not deep merge. A new or changed object-member JSON null cannot round-trip: diff('{"a":1}','{"a":null}') emits {"a":null}, whose application deletes a. New objects containing null members have the same limitation; unchanged null members may be omitted and preserved. Root JSON null remains a whole-value replacement. Normalization and stripping retain JSON logical type through materialization; embedding their results in constructors embeds documents rather than quoted text. These are target compatibility contracts, separate from baseline implementation status.
+Diff is a conditional inverse of merge patch, not deep merge. A new or changed object-member JSON null cannot round-trip: `json_merge_patch_diff('{"a":1}','{"a":null}')` emits `{"a":null}`, whose application deletes `a`. New objects containing null members have the same limitation. Unchanged null members may be omitted and preserved. Root JSON null remains a whole-value replacement. Normalization and stripping retain JSON logical type through materialization. Embedding their results in constructors embeds documents rather than quoted text. These are target compatibility contracts, separate from baseline implementation status.
+
 ### 23.4 Catalog utilities and resource lifecycle
 
 | Entry | Semantics |
