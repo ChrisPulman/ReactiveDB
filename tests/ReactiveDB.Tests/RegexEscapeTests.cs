@@ -18,6 +18,19 @@ public sealed class RegexEscapeTests
         await GroupingAssertions.CheckAsync("SELECT regexp_escape('\0' || '1')", [[@"\x001"]]);
     }
 
+    /// <summary>Checks hex literals and escaped null delimiters.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task HexLiterals()
+    {
+        await GroupingAssertions.CheckAsync("SELECT string_split_regex('a\0b',regexp_escape('\0'))[2]", [["b"]]);
+        await GroupingAssertions.CheckAsync(@"SELECT regexp_matches('d','\x64'), regexp_matches('w','[\x77]'), regexp_matches('A','[\x41-\x5a]')", [[true, true, true]]);
+        foreach (var sql in new[] { @"SELECT regexp_matches('a','\x0')", @"SELECT regexp_matches('a','\xGG')" })
+        {
+            await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
+        }
+    }
+
     /// <summary>Checks argument counts.</summary>
     /// <returns>Completion.</returns>
     [Test]

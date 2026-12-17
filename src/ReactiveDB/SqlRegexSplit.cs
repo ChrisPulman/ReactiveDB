@@ -34,16 +34,18 @@ internal static class SqlRegexSplit
             throw new FormatException("Regex split requires text, pattern and optional flags.");
         }
 
-        return row => Split(args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty) is { } fields ? Array.AsReadOnly(fields) : null;
+        var cache = new SqlRegex(false);
+        return row => Split(cache, args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty) is { } fields ? Array.AsReadOnly(fields) : null;
     }
 
     /// <summary>Splits a value into fields.</summary>
+    /// <param name="cache">Reusable matcher for consecutive rows.</param>
     /// <param name="input">Text input.</param>
     /// <param name="pattern">Delimiter pattern.</param>
     /// <param name="flags">Matching options.</param>
     /// <returns>Fields or null for null input or flags.</returns>
     /// <exception cref="FormatException">Unsupported option.</exception>
-    internal static object?[]? Split(object? input, object? pattern, object? flags)
+    private static object?[]? Split(SqlRegex cache, object? input, object? pattern, object? flags)
     {
         if (input is null || flags is null)
         {
@@ -58,7 +60,7 @@ internal static class SqlRegexSplit
 
         var (ignoreCase, literal) = Options(SqlMath.Text(flags)!);
         var expression = SqlMath.Text(pattern)!;
-        var matcher = new SqlNamePattern(literal ? SqlRegexEscape.Escape(expression) : expression, false, false, ignoreCase);
+        var matcher = cache.Resolve(literal ? SqlRegexEscape.Escape(expression) : expression, ignoreCase);
         return Fields(text, matcher);
     }
 
