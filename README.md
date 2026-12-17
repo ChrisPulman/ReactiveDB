@@ -1,4 +1,4 @@
-<p align="center"><img src="branding/ReactiveDB.png" width="96" alt="ReactiveDB icon"></p>
+<p align="center"><img src="branding/ReactiveDB-wordmark.svg" height="96" alt="ReactiveDB icon"></p>
 
 # ReactiveDB
 
