@@ -139,6 +139,7 @@ public static class JoinExtensions
         var index = new Dictionary<TKey, List<TRight>>(comparer);
         var matched = project.Right is null ? null : new HashSet<TKey>(comparer);
         var nulls = await IndexAsync(right, rightKey, index, project.Right is not null, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         await foreach (var row in left.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -158,9 +159,10 @@ public static class JoinExtensions
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (project.Right is not null)
         {
-            foreach (var row in Unmatched(index, matched!, nulls))
+            foreach (var row in Unmatched(index, matched!, nulls, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return project.Right(row);
@@ -201,6 +203,7 @@ public static class JoinExtensions
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return nulls;
     }
 
@@ -224,8 +227,9 @@ public static class JoinExtensions
     /// <param name="index">Buffered right rows.</param>
     /// <param name="matched">Keys observed on both sides.</param>
     /// <param name="nulls">Unmatchable null-key rows.</param>
+    /// <param name="cancellationToken">Scan cancellation.</param>
     /// <returns>Unmatched rows.</returns>
-    private static IEnumerable<TRight> Unmatched<TKey, TRight>(Dictionary<TKey, List<TRight>> index, HashSet<TKey> matched, List<TRight> nulls)
+    private static IEnumerable<TRight> Unmatched<TKey, TRight>(Dictionary<TKey, List<TRight>> index, HashSet<TKey> matched, List<TRight> nulls, CancellationToken cancellationToken)
         where TKey : notnull
     {
         foreach (var item in nulls)
@@ -235,6 +239,7 @@ public static class JoinExtensions
 
         foreach (var pair in index)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!matched.Contains(pair.Key))
             {
                 foreach (var item in pair.Value)
@@ -267,6 +272,7 @@ public static class JoinExtensions
         [EnumeratorCancellation] CancellationToken cancellationToken)
         where TKey : notnull
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var keys = new HashSet<TKey>(comparer);
         await foreach (var row in right.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
@@ -277,6 +283,7 @@ public static class JoinExtensions
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         await foreach (var row in left.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
