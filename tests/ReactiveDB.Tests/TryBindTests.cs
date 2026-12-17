@@ -13,6 +13,7 @@ public sealed class TryBindTests
     [Test]
     [Arguments("TRY(RANDOM())")]
     [Arguments("TRY(LOWER(UUID()))")]
+    [Arguments("TRY(list_transform([1], lambda x: UUID()))")]
     [Arguments("TRY(NEXTVAL('counter'))")]
     [Arguments("TRY(CURRVAL('counter'))")]
     [Arguments("TRY(UUIDV4())")]
@@ -37,10 +38,21 @@ public sealed class TryBindTests
     /// <returns>Completion.</returns>
     [Test]
     [Arguments("TRY(LOWER(UUID()))")]
+    [Arguments("TRY(list_transform([1], lambda x: UUID()))")]
     [Arguments("TRY(RANDOM())")]
     [Arguments("TRY(COALESCE(NULL, TRY(UUID())))")]
     public async Task PublicVolatile(string expression) =>
         await Assert.That(async () => await new Database().Current.QuerySql($"SELECT {expression} AS result", CancellationToken.None).SingleAsync()).Throws<FormatException>();
+
+    /// <summary>Preserves deterministic lambda evaluation in tolerant expressions.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task DeterministicLambda()
+    {
+        var row = await new Database().Current.QuerySql("SELECT TRY(list_transform([1], lambda x: x + 1))[1] AS result", CancellationToken.None).SingleAsync();
+        const int expected = 2;
+        await Assert.That(row["result"]).IsEqualTo(expected);
+    }
 
     /// <summary>Accepts literal function names.</summary>
     /// <returns>Completion.</returns>
