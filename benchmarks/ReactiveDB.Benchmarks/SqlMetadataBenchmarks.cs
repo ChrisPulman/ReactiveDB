@@ -42,4 +42,11 @@ public class SqlMetadataBenchmarks
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyDictionary<string, object?>[]> TableNames() =>
         _database.Current.QuerySql("SELECT table_name FROM information_schema.tables ORDER BY table_name", CancellationToken.None).ToArrayAsync();
+
+    /// <summary>Reads a table's schema directly.</summary>
+    /// <returns>Column metadata.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<IReadOnlyDictionary<string, object?>[]> TableInfo() =>
+        _database.Current.QuerySql("PRAGMA table_info('item42')", CancellationToken.None).ToArrayAsync();
 }
