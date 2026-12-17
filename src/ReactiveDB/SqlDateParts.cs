@@ -80,7 +80,7 @@ internal static class SqlDateParts
 
         if (name is not ("DATE_PART" or "DATEPART" or "DATE_TRUNC" or "DATETRUNC"))
         {
-            return BindField(name, args);
+            return SqlIsoCalendar.Bind(name, args) ?? BindField(name, args);
         }
 
         if (args.Count != 2)
@@ -96,7 +96,7 @@ internal static class SqlDateParts
     /// <summary>Validates calendar and interval field aliases without evaluating data.</summary>
     /// <param name="name">Requested field.</param>
     /// <returns>Whether recognized.</returns>
-    internal static bool IsField(string name) => Units.ContainsKey(name) || SqlIntervalFields.Contains(name);
+    internal static bool IsField(string name) => Units.ContainsKey(name) || SqlIntervalFields.Contains(name) || SqlIsoCalendar.Contains(name);
 
     /// <summary>Evaluates one calendar operation.</summary>
     /// <param name="unit">Singular or plural unit.</param>
@@ -115,6 +115,11 @@ internal static class SqlDateParts
         if (value is TimeOnly clock)
         {
             return Clock(unit, clock, truncate);
+        }
+
+        if (SqlIsoCalendar.Contains(unit))
+        {
+            return SqlIsoCalendar.Evaluate(unit, value, truncate);
         }
 
         var date = value switch
