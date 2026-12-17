@@ -509,7 +509,23 @@ internal sealed class SqlExpression<T>(
         }
 
         Advance();
-        return Function(upper, Arguments(")"));
+        return BindOrdinary(upper, Arguments(")"));
+    }
+
+    /// <summary>Resolves implicit calendar arguments before ordinary scalar dispatch.</summary>
+    /// <param name="name">Function identifier.</param>
+    /// <param name="args">Argument readers.</param>
+    /// <returns>Scalar expression.</returns>
+    private Func<T, object?> BindOrdinary(string name, List<Func<T, object?>> args) =>
+        name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args);
+
+    /// <summary>Computes age from the UTC date captured by the transaction clock.</summary>
+    /// <param name="source">Reference date or timestamp.</param>
+    /// <returns>Symbolic calendar age.</returns>
+    private Func<T, object?> AgeToday(Func<T, object?> source)
+    {
+        var today = columns[SqlClock.Function("TODAY")!];
+        return row => SqlCalendarAge.Calculate(today(row), source(row));
     }
 
     /// <summary>Reads named struct constructor or modification fields.</summary>
