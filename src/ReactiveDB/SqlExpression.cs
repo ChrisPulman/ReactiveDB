@@ -162,6 +162,7 @@ internal sealed class SqlExpression<T>(
 
         return name switch
         {
+            "STRFTIME" when args.Count == pair => row => SqlDateFormat.Format(args[0](row), args[1](row)),
             "CONCAT" when args.Count > 0 => row => Concatenate(args, row),
             "COALESCE" when args.Count > 0 => SqlStructReader<T>.Choice(args, row => Coalesce(args, row)),
             "NULLIF" when args.Count == pair => row =>
