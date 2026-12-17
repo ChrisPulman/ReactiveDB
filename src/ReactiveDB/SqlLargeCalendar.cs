@@ -1,0 +1,70 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Frozen;
+
+namespace ReactiveDB;
+
+/// <summary>Extracts large Gregorian units and truncates to their year multiples.</summary>
+internal static class SqlLargeCalendar
+{
+    /// <summary>Year widths for accepted calendar aliases.</summary>
+    private static readonly FrozenDictionary<string, int> Widths = Create();
+
+    /// <summary>Extracts or truncates a recognized unit.</summary>
+    /// <param name="unit">Requested unit.</param>
+    /// <param name="date">Timestamp.</param>
+    /// <param name="asDate">Preserve date representation.</param>
+    /// <param name="truncate">Whether to return a boundary.</param>
+    /// <returns>Ordinal or temporal boundary.</returns>
+    /// <exception cref="FormatException">Unsupported unit or unrepresentable boundary.</exception>
+    internal static object Evaluate(string unit, DateTime date, bool asDate, bool truncate)
+    {
+        if (!Widths.TryGetValue(unit, out var width))
+        {
+            throw new FormatException($"Unsupported date unit '{unit}'.");
+        }
+
+        const int decade = 10;
+        if (!truncate)
+        {
+            return width == decade ? date.Year / width : ((date.Year - 1) / width) + 1;
+        }
+
+        var year = date.Year / width * width;
+        if (year == 0)
+        {
+            throw new FormatException("Calendar truncation would require year zero.");
+        }
+
+        var result = new DateTime(year, 1, 1, 0, 0, 0, date.Kind);
+        return asDate ? DateOnly.FromDateTime(result) : result;
+    }
+
+    /// <summary>Shares aliases with interval extraction.</summary>
+    /// <returns>Year widths.</returns>
+    private static FrozenDictionary<string, int> Create()
+    {
+        const int decade = 10;
+        const int century = 100;
+        const int millennium = 1000;
+        var widths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in new[] { "millennium", "millenniums", "millennia", "millenium", "mil", "mils" })
+        {
+            widths.Add(name, millennium);
+        }
+
+        foreach (var name in new[] { "century", "centuries", "cent", "c" })
+        {
+            widths.Add(name, century);
+        }
+
+        foreach (var name in new[] { "decade", "decades", "dec", "decs" })
+        {
+            widths.Add(name, decade);
+        }
+
+        return widths.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+}
