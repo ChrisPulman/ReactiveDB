@@ -42,8 +42,7 @@ internal static class SqlSummary
         var table = match.Groups["table"];
         if (!table.Success)
         {
-            var query = match.Groups["query"].Value;
-            return query.StartsWith("FROM", StringComparison.OrdinalIgnoreCase) ? $"SELECT * {query}" : query;
+            return match.Groups["query"].Value;
         }
 
         return table.Value.ToUpperInvariant() is "FROM" or "SELECT" or "WITH" or "VALUES"

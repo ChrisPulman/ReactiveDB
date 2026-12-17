@@ -23,7 +23,9 @@ internal static class SqlSequenceQuery
     {
         ArgumentNullException.ThrowIfNull(sql);
         var text = sql.AsSpan().TrimStart();
-        return text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) || text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase);
+        return text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase)
+            || text.StartsWith("FROM", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Evaluates a scalar query against the supplied version.</summary>

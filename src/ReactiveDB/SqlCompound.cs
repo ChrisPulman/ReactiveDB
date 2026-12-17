@@ -145,13 +145,18 @@ internal static class SqlCompound
         return SqlExtensions.Bind(result.Rows, SqlGrammar.Parse($"SELECT * FROM combined {text[tail..]}"), columns, cancellationToken);
     }
 
-    /// <summary>Expands a TABLE operand to a wildcard selection.</summary>
+    /// <summary>Normalizes TABLE and source-first operands to ordinary projections.</summary>
     /// <param name="sql">Query operand.</param>
     /// <returns>Selection or unchanged operand.</returns>
     private static string ExpandTable(string sql)
     {
         const string keyword = "TABLE";
         var text = sql.AsSpan().TrimStart();
+        if (text.StartsWith("FROM", StringComparison.OrdinalIgnoreCase))
+        {
+            return SqlFromFirst.Expand(text);
+        }
+
         return text.StartsWith(keyword, StringComparison.OrdinalIgnoreCase) && text.Length > keyword.Length && char.IsWhiteSpace(text[keyword.Length])
             ? $"SELECT * FROM {text[keyword.Length..]}"
             : sql;

@@ -12,7 +12,7 @@ internal static class SqlNesting
 {
     /// <summary>Detects a local name scope or a subquery source.</summary>
     internal static readonly Regex Nested = new(
-        @"\A\s*(?:WITH|SUMMARIZE)\b|\b(?:UNPIVOT|PIVOT(?:_WIDER)?)\b|\b(?:FROM|JOIN)\s*\(|\(\s*(?:SELECT|VALUES|WITH)\b",
+        @"\A\s*(?:WITH|SUMMARIZE)\b|\b(?:UNPIVOT|PIVOT(?:_WIDER)?)\b|\b(?:FROM|JOIN)\s*\(|\(\s*(?:SELECT|VALUES|WITH|FROM)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -44,7 +44,7 @@ internal static class SqlNesting
     /// <summary>Clause starters that cannot serve as implicit table aliases.</summary>
     private static readonly FrozenSet<string> Clauses = new[]
     {
-        "WHERE", "ORDER", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ON", "TABLESAMPLE", "CROSS", "NATURAL", "OUTER", "LIMIT", "OFFSET", "JOIN", "USING",
+        "SELECT", "WHERE", "ORDER", "GROUP", "HAVING", "WINDOW", "QUALIFY", "ON", "TABLESAMPLE", "CROSS", "NATURAL", "OUTER", "LIMIT", "OFFSET", "JOIN", "USING",
         "INNER", "LEFT", "RIGHT", "FULL", "SEMI", "ANTI", "ASOF", "POSITIONAL", "RETURNING", "UNION", "INTERSECT", "EXCEPT", "AS",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
@@ -131,10 +131,10 @@ internal static class SqlNesting
     /// <param name="start">First character after the opening parenthesis.</param>
     /// <returns>Index of the closing parenthesis.</returns>
     /// <exception cref="FormatException">Missing closing parenthesis.</exception>
-    internal static int Close(string text, int start)
+    internal static int Close(ReadOnlySpan<char> text, int start)
     {
         var level = 1;
-        foreach (var match in Delimiters.EnumerateMatches(text.AsSpan(start)))
+        foreach (var match in Delimiters.EnumerateMatches(text[start..]))
         {
             var index = start + match.Index;
             switch (text[index])
