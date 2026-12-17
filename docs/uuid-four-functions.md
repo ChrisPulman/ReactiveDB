@@ -1,0 +1,1 @@
+`UUID()`, `UUIDV4()`, and `GEN_RANDOM_UUID()` each generate a random version 4 UUID. They accept no arguments and generate a fresh value for each row and evaluation. Values are represented as UUIDs; their standard text form uses lowercase hexadecimal with hyphens.
