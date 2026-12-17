@@ -727,7 +727,7 @@ internal sealed class SqlExpression<T>(
             return row => SqlBits.Binary(args[0](row), args[1](row), name);
         }
 
-        return name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args);
+        return SqlError.Bind(name, args) ?? (name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args));
     }
 
     /// <summary>Computes age from the UTC date captured by the transaction clock.</summary>
