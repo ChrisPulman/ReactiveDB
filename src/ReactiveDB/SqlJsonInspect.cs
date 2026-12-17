@@ -13,6 +13,9 @@ namespace ReactiveDB;
 internal static class SqlJsonInspect
 {
     /// <summary>Validation function name.</summary>
+    private const string StructureFunction = "JSON_STRUCTURE";
+
+    /// <summary>Validation name.</summary>
     private const string ValidFunction = "JSON_VALID";
 
     /// <summary>Argument count with a path.</summary>
@@ -31,12 +34,12 @@ internal static class SqlJsonInspect
             return SqlJsonRead.Bind(name, args);
         }
 
-        if (name is not (ValidFunction or "JSON_TYPE" or "JSON_ARRAY_LENGTH"))
+        if (name is not (ValidFunction or StructureFunction or "JSON_TYPE" or "JSON_ARRAY_LENGTH"))
         {
             return null;
         }
 
-        if (args.Count < 1 || args.Count > (name == ValidFunction ? 1 : WithPath))
+        if (args.Count < 1 || args.Count > (name is ValidFunction or StructureFunction ? 1 : WithPath))
         {
             throw new FormatException("Invalid JSON inspection argument count.");
         }
@@ -112,7 +115,7 @@ internal static class SqlJsonInspect
                 return true;
             }
 
-            return Read(document.RootElement, path!);
+            return name == StructureFunction ? SqlJsonSchema.Infer(document.RootElement).ToJsonString() : Read(document.RootElement, path!);
         }
 
         object? Read(JsonElement root, object selectedPath)
