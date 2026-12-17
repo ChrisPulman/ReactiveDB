@@ -26,6 +26,11 @@ internal static class SqlByteSize
     /// <exception cref="FormatException">The argument count is invalid.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "PRINTF")
+        {
+            return SqlPrintf.Bind(args);
+        }
+
         if (name == "FORMAT")
         {
             return SqlStringFormat.Bind(args);
