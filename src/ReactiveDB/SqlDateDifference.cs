@@ -68,7 +68,7 @@ internal static class SqlDateDifference
     /// <summary>Recognizes the supported functions.</summary>
     /// <param name="name">Uppercase name.</param>
     /// <returns>Whether the function is supported.</returns>
-    internal static bool Supports(string name) => name is "DATE_DIFF" or "DATEDIFF" or "DATE_SUB" or "DATESUB";
+    internal static bool Supports(string name) => name is "AGE" or "DATE_DIFF" or "DATEDIFF" or "DATE_SUB" or "DATESUB";
 
     /// <summary>Binds three arguments once.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -78,6 +78,17 @@ internal static class SqlDateDifference
     /// <exception cref="FormatException">Wrong arity.</exception>
     internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "AGE")
+        {
+            const int pair = 2;
+            if (args.Count != pair)
+            {
+                throw new FormatException("AGE requires two arguments.");
+            }
+
+            return row => SqlCalendarAge.Calculate(args[0](row), args[1](row));
+        }
+
         const int arity = 3;
         if (args.Count != arity)
         {
