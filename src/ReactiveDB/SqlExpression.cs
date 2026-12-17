@@ -747,7 +747,7 @@ internal sealed class SqlExpression<T>(
     {
         Advance();
         Func<T, object?>? source = null;
-        if (function != "STRUCT_PACK")
+        if (function is not ("STRUCT_PACK" or "UNION_VALUE"))
         {
             source = Value();
             Require(",");
@@ -779,6 +779,11 @@ internal sealed class SqlExpression<T>(
         while (true);
 
         Require(")");
+        if (function == "UNION_VALUE")
+        {
+            return SqlUnion.Pack(names, readers);
+        }
+
         return source is null
             ? SqlStructEdit.Pack(names, readers)
             : SqlStructEdit.Patch(source, names, readers, function == "STRUCT_INSERT");
