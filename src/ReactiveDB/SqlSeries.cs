@@ -45,7 +45,7 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
         var alias = groups[right ? "rightColumn" : "column"].Value;
         var bounds = Bounds(arguments);
         var exclusive = (Int128)bounds.Stop;
-        if (name == "generate_series")
+        if (name == "generate_series" && !bounds.IsNull)
         {
             exclusive += Math.Sign(bounds.Step);
         }
@@ -135,15 +135,19 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
     /// <param name="arguments">Comma-separated integers.</param>
     /// <returns>Start, stop and increment.</returns>
     /// <exception cref="FormatException">Malformed integer or invalid step.</exception>
-    private static (long Start, long Stop, long Step) Bounds(string arguments)
+    private static (long Start, long Stop, long Step, bool IsNull) Bounds(string arguments)
     {
         const int maximum = 3;
         const int stepIndex = 2;
         Span<long> bounds = stackalloc long[maximum];
         var count = 0;
+        var isNull = false;
         foreach (var part in arguments.AsSpan().Split(','))
         {
-            if (count == maximum || !long.TryParse(arguments.AsSpan(part), NumberStyles.Integer, CultureInfo.InvariantCulture, out bounds[count]))
+            var value = arguments.AsSpan(part).Trim();
+            var nullArgument = value.Equals("NULL", StringComparison.OrdinalIgnoreCase);
+            isNull |= nullArgument;
+            if (count == maximum || (!nullArgument && !long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out bounds[count])))
             {
                 throw new FormatException("Expected one to three signed integers.");
             }
@@ -151,13 +155,18 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             count++;
         }
 
+        if (isNull)
+        {
+            return (0, 0, 1, true);
+        }
+
         if (count == 1)
         {
-            return (0, bounds[0], 1);
+            return (0, bounds[0], 1, false);
         }
 
         var step = count == maximum ? bounds[stepIndex] : 1;
-        return step != 0 ? (bounds[0], bounds[1], step) : throw new FormatException("Series step cannot be zero.");
+        return step != 0 ? (bounds[0], bounds[1], step, false) : throw new FormatException("Series step cannot be zero.");
     }
 
     /// <summary>Evaluates a nonempty progression from its first and last terms.</summary>
