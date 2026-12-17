@@ -305,7 +305,12 @@ internal sealed class SqlExpression<T>(
             var operation = _current;
             Advance();
             var right = Expression(precedence + 1);
-            result = operation is "^" or "**" ? SqlLogarithms.Bind("POWER", [left, right])! : row => SqlMath.Binary(left(row), right(row), operation);
+            result = precedence switch
+            {
+                SqlGrammar.Bitwise => row => SqlBits.Binary(left(row), right(row), operation),
+                SqlGrammar.Exponentiation => SqlLogarithms.Bind("POWER", [left, right])!,
+                _ => row => SqlMath.Binary(left(row), right(row), operation),
+            };
         }
     }
 
@@ -351,6 +356,12 @@ internal sealed class SqlExpression<T>(
         ConsumeTerm();
         var symbol = _current;
         Advance();
+        if (symbol == "~")
+        {
+            var operand = Expression(SqlGrammar.Additive);
+            return row => SqlBits.Complement(operand(row));
+        }
+
         if (symbol is "+" or "-")
         {
             var value = Factor();
@@ -594,12 +605,20 @@ internal sealed class SqlExpression<T>(
         return BindOrdinary(upper, Arguments(")"));
     }
 
-    /// <summary>Resolves implicit calendar arguments before ordinary scalar dispatch.</summary>
+    /// <summary>Resolves bitwise and implicit calendar arguments before ordinary scalar dispatch.</summary>
     /// <param name="name">Function identifier.</param>
     /// <param name="args">Argument readers.</param>
     /// <returns>Scalar expression.</returns>
-    private Func<T, object?> BindOrdinary(string name, List<Func<T, object?>> args) =>
-        name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args);
+    private Func<T, object?> BindOrdinary(string name, List<Func<T, object?>> args)
+    {
+        const int pair = 2;
+        if (name == "XOR" && args.Count == pair)
+        {
+            return row => SqlBits.Binary(args[0](row), args[1](row), name);
+        }
+
+        return name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args);
+    }
 
     /// <summary>Computes age from the UTC date captured by the transaction clock.</summary>
     /// <param name="source">Reference date or timestamp.</param>
