@@ -11,6 +11,9 @@ namespace ReactiveDB;
 /// <summary>Binds relation and query sampling before filtering and grouping.</summary>
 internal static class SqlSampling
 {
+    /// <summary>Bounds TABLESAMPLE before join keys or a separate USING SAMPLE clause.</summary>
+    internal const string Relation = @"(?:[\d.]+(?:\s*(?:ROWS|PERCENT|%))?(?:\s*\([\w,\s]+\))?|\w*\s*\([\w.%\s]+\)(?:\s*REPEATABLE\s*\(\s*\d+\s*\))?)";
+
     /// <summary>Percentage denominator.</summary>
     private const int Hundred = 100;
 
