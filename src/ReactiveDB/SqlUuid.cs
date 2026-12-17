@@ -43,6 +43,7 @@ internal static class SqlUuid
     /// <summary>Reads the millisecond timestamp of a version seven UUID.</summary>
     /// <param name="value">UUID value.</param>
     /// <returns>UTC timestamp or null.</returns>
+    /// <exception cref="FormatException">The identifier is malformed or is not version seven.</exception>
     internal static object? Timestamp(object? value)
     {
         if (value is null)
@@ -55,7 +56,7 @@ internal static class SqlUuid
         var uuid = Parse(value);
         if (uuid.Version != versionSeven)
         {
-            return null;
+            throw new FormatException($"Given UUID is with version {uuid.Version}, not version 7.");
         }
 
         Span<byte> bytes = stackalloc byte[16];

@@ -96,7 +96,7 @@ internal static class SqlCast
         Register(SqlTemporal.Time, new("TIME", TimePrecision: fractionalSeconds));
         Register(SqlTemporal.Timestamp, new("TIMESTAMP", TimePrecision: fractionalSeconds), "DATETIME");
         Register(Identifier, new("UUID"));
-        Register(Blob.ConvertValue, new("BLOB"), "BINARY", "VARBINARY", "BYTEA");
+        Register(SqlUuidConversion.Blob, new("BLOB"), "BINARY", "VARBINARY", "BYTEA");
         return types.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
         void Register(Func<object, object?> convert, in SqlTypeInfo type, params ReadOnlySpan<string> aliases)
@@ -115,6 +115,7 @@ internal static class SqlCast
     private static object? Identifier(object value) => value switch
     {
         Guid => value,
+        Blob blob when blob.Bytes.Length == 16 => new Guid(blob.Bytes, bigEndian: true),
         string text when Guid.TryParse(text, out var parsed) => parsed,
         _ => null,
     };
