@@ -44,6 +44,21 @@ public sealed class RegexAllTests
         }
     }
 
+    /// <summary>Checks null operands and persistence of repeated captures.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task StoredCaptures()
+    {
+        await GroupingAssertions.CheckAsync(
+            "SELECT regexp_extract_all('a',NULL), regexp_extract_all('a','a',NULL), regexp_extract_all('a','a',0,NULL)",
+            [[null, null, null]]);
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("CREATE TABLE matches AS SELECT regexp_extract_all('a2b3','([0-9])',1) AS parts FROM range(2) t(i)", CancellationToken.None);
+        var rows = await db.Current.QuerySql("SELECT parts[2] AS part FROM matches", CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo((int)Two);
+        await Assert.That(rows[1]["part"]).IsEqualTo((object)"3");
+    }
+
     /// <summary>Checks literal anchors and bounded input.</summary>
     /// <returns>Completion.</returns>
     [Test]

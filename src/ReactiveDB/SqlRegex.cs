@@ -39,6 +39,22 @@ internal sealed class SqlRegex(bool whole)
         return row => matcher.Evaluate(args[0](row), args[1](row), args.Count == maximum ? args[2](row) : string.Empty);
     }
 
+    /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
+    /// <param name="expression">Pattern text.</param>
+    /// <param name="ignoreCase">Ignore character case.</param>
+    /// <returns>Parsed pattern.</returns>
+    internal SqlNamePattern Resolve(string expression, bool ignoreCase)
+    {
+        var parsed = Volatile.Read(ref _pattern);
+        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase))
+        {
+            parsed = new(expression, whole, false, ignoreCase);
+            Volatile.Write(ref _pattern, parsed);
+        }
+
+        return parsed;
+    }
+
     /// <summary>Evaluates one bounded match.</summary>
     /// <param name="input">Text.</param>
     /// <param name="pattern">Pattern.</param>
@@ -90,21 +106,5 @@ internal sealed class SqlRegex(bool whole)
         }
 
         return SqlComparison.Box(Resolve(expression, ignoreCase).Match(text) is not null);
-    }
-
-    /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
-    /// <param name="expression">Pattern text.</param>
-    /// <param name="ignoreCase">Ignore character case.</param>
-    /// <returns>Parsed pattern.</returns>
-    private SqlNamePattern Resolve(string expression, bool ignoreCase)
-    {
-        var parsed = Volatile.Read(ref _pattern);
-        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase))
-        {
-            parsed = new(expression, whole, false, ignoreCase);
-            Volatile.Write(ref _pattern, parsed);
-        }
-
-        return parsed;
     }
 }

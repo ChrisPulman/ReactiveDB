@@ -28,40 +28,36 @@ internal static class SqlRegexAll
             throw new FormatException("regexp_extract_all requires two to four arguments.");
         }
 
-        return row =>
-        {
-            var values = new object?[args.Count];
-            for (var index = 0; index < args.Count; index++)
-            {
-                values[index] = args[index](row);
-            }
-
-            return Evaluate(values);
-        };
+        var cache = new SqlRegex(false);
+        return row => Evaluate(
+            cache,
+            args[0](row),
+            args[1](row),
+            args.Count > MinimumArguments ? args[MinimumArguments](row) : 0,
+            args.Count == MaximumArguments ? args[^1](row) : string.Empty);
     }
 
     /// <summary>Evaluates one extraction.</summary>
-    /// <param name="args">Values.</param>
+    /// <param name="cache">Last compiled pattern for this expression.</param>
+    /// <param name="input">Text to search.</param>
+    /// <param name="expression">Search pattern.</param>
+    /// <param name="selection">Capture number.</param>
+    /// <param name="flags">Match options.</param>
     /// <returns>Capture list.</returns>
     /// <exception cref="FormatException">Invalid group or options.</exception>
-    private static string?[]? Evaluate(object?[] args)
+    private static System.Collections.ObjectModel.ReadOnlyCollection<object?>? Evaluate(SqlRegex cache, object? input, object? expression, object? selection, object? flags)
     {
-        if (Array.Exists(args, static value => value is null))
+        if (input is null || expression is null || selection is null || flags is null)
         {
             return null;
         }
 
-        var group = args.Length > MinimumArguments ? Convert.ToInt32(args[MinimumArguments], System.Globalization.CultureInfo.InvariantCulture) : 0;
-        if (group is < 0 or > MaximumGroup)
-        {
-            throw new FormatException("Capture group must be between zero and nine.");
-        }
-
-        var pattern = SqlMath.Text(args[1])!;
-        var ignoreCase = Options(args);
-        var matcher = new SqlNamePattern(pattern, false, false, ignoreCase);
-        var text = SqlMath.Text(args[0])!;
-        var result = new List<string?>();
+        var group = GroupIndex(selection);
+        var pattern = SqlMath.Text(expression)!;
+        var ignoreCase = Options(SqlMath.Text(flags)!);
+        var matcher = cache.Resolve(pattern, ignoreCase);
+        var text = SqlMath.Text(input)!;
+        var result = new List<object?>();
         var offset = 0;
         while (offset <= text.Length && matcher.Find(text, offset) is { } match)
         {
@@ -74,17 +70,27 @@ internal static class SqlRegexAll
             offset = match.End > match.Start ? match.End : match.End + 1;
         }
 
-        return result.ToArray();
+        return result.AsReadOnly();
+    }
+
+    /// <summary>Validates capture selection.</summary>
+    /// <param name="selection">Capture index.</param>
+    /// <returns>Index in the supported range.</returns>
+    /// <exception cref="FormatException">Invalid capture index.</exception>
+    private static int GroupIndex(object selection)
+    {
+        var group = Convert.ToInt32(selection, System.Globalization.CultureInfo.InvariantCulture);
+        return group is < 0 or > MaximumGroup ? throw new FormatException("Capture group must be between zero and nine.") : group;
     }
 
     /// <summary>Reads matching options.</summary>
-    /// <param name="args">Arguments.</param>
+    /// <param name="flags">Flags.</param>
     /// <returns>Case folding flag.</returns>
     /// <exception cref="FormatException">Unsupported options.</exception>
-    private static bool Options(object?[] args)
+    private static bool Options(string flags)
     {
         var ignoreCase = false;
-        foreach (var flag in args.Length == MaximumArguments ? SqlMath.Text(args[3])! : string.Empty)
+        foreach (var flag in flags)
         {
             switch (flag)
             {
