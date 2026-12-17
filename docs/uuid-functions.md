@@ -1,0 +1,1 @@
+UUIDV7() produces a random RFC 9562 UUID with the current UTC millisecond timestamp. UUID_EXTRACT_VERSION(uuid) reads the version nibble. UUID_EXTRACT_TIMESTAMP(uuid) returns a UTC DateTimeOffset for version seven identifiers and NULL for other versions. Both extraction functions propagate NULL; malformed identifiers fail parsing.
