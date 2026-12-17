@@ -17,6 +17,16 @@ internal static class SqlBitStrings
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name is "UNBIN" or "FROM_BINARY")
+        {
+            if (args.Count != 1)
+            {
+                throw new FormatException("Invalid binary decoding function arity.");
+            }
+
+            return row => Decode(args[0](row));
+        }
+
         if (name is not ("BITSTRING" or "BIT_POSITION" or "GET_BIT" or "SET_BIT"))
         {
             return null;
@@ -61,6 +71,29 @@ internal static class SqlBitStrings
 
             return name == "GET_BIT" ? (object)(bits[index] - '0') : Replace(bits, index, Convert.ToInt32(values[2], CultureInfo.InvariantCulture));
         };
+    }
+
+    /// <summary>Decodes binary digits into bytes, padding the first byte on the left.</summary>
+    /// <param name="value">Binary text or null.</param>
+    /// <returns>Decoded bytes or null.</returns>
+    private static byte[]? Decode(object? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        const int bitsPerByte = 8;
+        var bits = Validate(value);
+        var bytes = new byte[(bits.Length / bitsPerByte) + (bits.Length % bitsPerByte == 0 ? 0 : 1)];
+        var offset = (bitsPerByte - (bits.Length % bitsPerByte)) % bitsPerByte;
+        for (var i = 0; i < bits.Length; i++)
+        {
+            var position = i + offset;
+            bytes[position / bitsPerByte] = (byte)((bytes[position / bitsPerByte] << 1) | (bits[i] - '0'));
+        }
+
+        return bytes;
     }
 
     /// <summary>Pads a bit sequence.</summary>
