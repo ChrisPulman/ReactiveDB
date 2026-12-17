@@ -126,7 +126,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
         try
         {
-            await StageAsync(temporary, after, initial ? null : transaction, cancellationToken).ConfigureAwait(false);
+            await StageAsync(temporary, after, initial ? null : transaction, false, cancellationToken).ConfigureAwait(false);
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
@@ -153,39 +153,14 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="cancellationToken">Cancels before replacing the checkpoint.</param>
     /// <returns>Completion of checkpoint publication and cleanup.</returns>
     /// <remarks>Concurrent commits remain in the journal for replay over the new checkpoint.</remarks>
-    public async ValueTask CheckpointAsync(CancellationToken cancellationToken)
-    {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
-        cancellationToken.ThrowIfCancellationRequested();
-        var snapshot = Current;
-        if (snapshot.Version == 0)
-        {
-            return;
-        }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask CheckpointAsync(CancellationToken cancellationToken) => CheckpointCoreAsync(false, cancellationToken);
 
-        var temporary = $"{_path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await StageAsync(temporary, snapshot, null, cancellationToken).ConfigureAwait(false);
-            lock (_gate)
-            {
-                ObjectDisposedException.ThrowIf(_closed, this);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (_compactedVersion > snapshot.Version)
-                {
-                    return;
-                }
-
-                File.Move(temporary, _path, overwrite: true);
-                _compactedVersion = snapshot.Version;
-                JournalFiles.Prune(_path, snapshot.Version);
-            }
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
-    }
+    /// <summary>Publishes a versioned 4KiB paged checkpoint and prunes covered journal segments.</summary>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>Completion of publication and cleanup.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask CheckpointPagedAsync(CancellationToken cancellationToken) => CheckpointCoreAsync(true, cancellationToken);
 
     /// <summary>Yields consistent snapshots until cancellation or disposal. Slow readers may skip versions.</summary>
     /// <param name="cancellationToken">Cancels pending waits.</param>
@@ -288,13 +263,52 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return schema.Read(document.RootElement, cancellationToken);
     }
 
+    /// <summary>Publishes the selected checkpoint representation.</summary>
+    /// <param name="paged">Whether to use page framing.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Completion of publication.</returns>
+    private async ValueTask CheckpointCoreAsync(bool paged, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
+        cancellationToken.ThrowIfCancellationRequested();
+        var snapshot = Current;
+        if (snapshot.Version == 0)
+        {
+            return;
+        }
+
+        var temporary = $"{_path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await StageAsync(temporary, snapshot, null, paged, cancellationToken).ConfigureAwait(false);
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_compactedVersion > snapshot.Version)
+                {
+                    return;
+                }
+
+                File.Move(temporary, _path, overwrite: true);
+                _compactedVersion = snapshot.Version;
+                JournalFiles.Prune(_path, snapshot.Version);
+            }
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
     /// <summary>Writes a checksum and complete payload to a unique sibling file.</summary>
     /// <param name="temporary">Unpublished file name.</param>
     /// <param name="snapshot">Proposed state.</param>
     /// <param name="transaction">Change tracker, or null for full checkpoints.</param>
+    /// <param name="paged">Whether to use page framing.</param>
     /// <param name="cancellationToken">Cancels staging.</param>
     /// <returns>Completion of the write-through output.</returns>
-    private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CancellationToken cancellationToken)
+    private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, bool paged, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var payload = new ArrayBufferWriter<byte>();
@@ -311,6 +325,13 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        await _writeFile(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        if (paged)
+        {
+            await CheckpointPages.WriteAsync(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await _writeFile(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        }
     }
 }
