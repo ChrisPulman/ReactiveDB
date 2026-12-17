@@ -220,6 +220,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(writeFile);
         cancellationToken.ThrowIfCancellationRequested();
         var fullPath = Path.GetFullPath(path);
         if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
@@ -234,7 +235,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                 ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
                 : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
-            return new(fullPath, lease, schema, SqlRelations.Restore(recovered, cancellationToken), writeFile);
+            var restored = SqlRelations.Restore(recovered, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(fullPath, lease, schema, restored, writeFile);
         }
         catch
         {
@@ -250,6 +253,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <returns>Completion of the write-through flush.</returns>
     private static async ValueTask WriteFileAsync(string temporary, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var digest = SHA256.HashData(payload.Span);
         const FileOptions options = FileOptions.Asynchronous | FileOptions.WriteThrough;
         await using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, options);
@@ -278,6 +282,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <returns>Completion of the write-through output.</returns>
     private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var payload = new ArrayBufferWriter<byte>();
         await using (var writer = new Utf8JsonWriter(payload))
         {
@@ -291,6 +296,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         await _writeFile(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
     }
 }
