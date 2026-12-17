@@ -369,6 +369,7 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `AggregateBy`, `InsertInto` | Compose grouping and writes over streams. |
 | [`ApproxCountDistinctAsync`](docs/ApproxDistinct.md) | Estimate the number of distinct non-null values in an async stream with bounded memory. |
 | [`ReservoirQuantileAsync`](docs/ReservoirQuantiles.md) | Estimate a quantile from a bounded sample of a numeric stream. |
+| [`ApproxQuantileAsync`](docs/ApproxQuantiles.md) | Estimate a percentile from a numeric stream or use SQL `approx_quantile` for several percentiles in one pass. |
 | [`ApproxTopKAsync`](docs/ApproxTopK.md) | Estimate the most frequent non-null values in an async stream. |
 | `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |

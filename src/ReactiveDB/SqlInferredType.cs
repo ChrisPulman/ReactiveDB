@@ -47,6 +47,45 @@ internal record struct SqlInferredType
     /// <summary>Observed fixed widths, or zero for variable dimensions.</summary>
     private int[]? _widths;
 
+    /// <summary>Widens integral inputs and decimals without narrowing a later row.</summary>
+    /// <param name="prior">Existing type or null.</param>
+    /// <param name="next">New non-null type.</param>
+    /// <returns>Common storage type.</returns>
+    /// <exception cref="FormatException">No implicit common type.</exception>
+    internal static Type CommonType(Type? prior, Type next)
+    {
+        if (prior is null || prior == next)
+        {
+            return next;
+        }
+
+        if (Integral(prior) && Integral(next))
+        {
+            return typeof(long);
+        }
+
+        if (Numeric(prior) && Numeric(next))
+        {
+            return Widen(prior, next);
+        }
+
+        throw new FormatException("Use an explicit CAST to unify incompatible query types.");
+
+        static bool Integral(Type type) => type == typeof(int) || type == typeof(long);
+
+        static bool Numeric(Type type) => Integral(type) || type == typeof(decimal) || type == typeof(float) || type == typeof(double);
+
+        static Type Widen(Type first, Type second)
+        {
+            if (first == typeof(double) || second == typeof(double))
+            {
+                return typeof(double);
+            }
+
+            return first == typeof(float) || second == typeof(float) ? typeof(float) : typeof(decimal);
+        }
+    }
+
     /// <summary>Combines one value with previously observed elements.</summary>
     /// <param name="value">Scalar or list cell.</param>
     /// <param name="depth">Enclosing list count.</param>
@@ -115,45 +154,6 @@ internal record struct SqlInferredType
         }
 
         return declaration.ToString();
-    }
-
-    /// <summary>Widens integral inputs and decimals without narrowing a later row.</summary>
-    /// <param name="prior">Existing type or null.</param>
-    /// <param name="next">New non-null type.</param>
-    /// <returns>Common storage type.</returns>
-    /// <exception cref="FormatException">No implicit common type.</exception>
-    private static Type CommonType(Type? prior, Type next)
-    {
-        if (prior is null || prior == next)
-        {
-            return next;
-        }
-
-        if (Integral(prior) && Integral(next))
-        {
-            return typeof(long);
-        }
-
-        if (Numeric(prior) && Numeric(next))
-        {
-            return Widen(prior, next);
-        }
-
-        throw new FormatException("Use an explicit CAST to unify incompatible query types.");
-
-        static bool Integral(Type type) => type == typeof(int) || type == typeof(long);
-
-        static bool Numeric(Type type) => Integral(type) || type == typeof(decimal) || type == typeof(float) || type == typeof(double);
-
-        static Type Widen(Type first, Type second)
-        {
-            if (first == typeof(double) || second == typeof(double))
-            {
-                return typeof(double);
-            }
-
-            return first == typeof(float) || second == typeof(float) ? typeof(float) : typeof(decimal);
-        }
     }
 
     /// <summary>Retains only dimensions with a consistent fixed width.</summary>
