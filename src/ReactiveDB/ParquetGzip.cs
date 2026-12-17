@@ -43,6 +43,9 @@ internal static class ParquetGzip
     /// <summary>Gzip format constant.</summary>
     private const int CrcBytes = 4;
 
+    /// <summary>Reflected CRC remainders.</summary>
+    private static readonly uint[] CrcTable = BuildTable();
+
     /// <summary>Compresses one page into a gzip member.</summary>
     /// <param name="data">Page bytes.</param>
     /// <returns>Gzip data.</returns>
@@ -82,23 +85,26 @@ internal static class ParquetGzip
             var memberStart = written;
             using (var deflate = new DeflateStream(input, CompressionMode.Decompress, true))
             {
-                int value;
-                while ((value = deflate.ReadByte()) != -1)
+                while (written < result.Length)
                 {
-                    Require(written < result.Length);
-                    result[written] = (byte)value;
-                    written++;
+                    var count = deflate.Read(result.AsSpan(written));
+                    if (count == 0)
+                    {
+                        break;
+                    }
+
+                    written += count;
                 }
+
+                Require(deflate.ReadByte() == -1);
             }
 
-            var trailer = new byte[8];
-            for (var i = 0; i < trailer.Length; i++)
-            {
-                Require(input.Read(trailer, i, 1) == 1);
-            }
-
+            const int trailerSize = 2 * CrcBytes;
+            Require(compressed.Length - input.Position >= trailerSize);
+            var trailer = compressed.AsSpan((int)input.Position, trailerSize);
+            input.Position += trailerSize;
             Require(BinaryPrimitives.ReadUInt32LittleEndian(trailer) == Checksum(result.AsSpan(memberStart, written - memberStart)));
-            Require(BinaryPrimitives.ReadUInt32LittleEndian(trailer.AsSpan(CrcBytes)) == (uint)(written - memberStart));
+            Require(BinaryPrimitives.ReadUInt32LittleEndian(trailer[CrcBytes..]) == (uint)(written - memberStart));
         }
 
         Require(written == expectedLength);
@@ -150,6 +156,26 @@ internal static class ParquetGzip
         Require((ushort)crc == headerCrc);
     }
 
+    /// <summary>Builds the reflected IEEE CRC lookup table.</summary>
+    /// <returns>One remainder per byte.</returns>
+    private static uint[] BuildTable()
+    {
+        const uint polynomial = 0xEDB88320U;
+        var table = new uint[byte.MaxValue + 1];
+        for (var i = 0; i < table.Length; i++)
+        {
+            var crc = (uint)i;
+            for (var bit = 0; bit < ByteBits; bit++)
+            {
+                crc = (crc >> 1) ^ (polynomial & (uint)-(int)(crc & 1));
+            }
+
+            table[i] = crc;
+        }
+
+        return table;
+    }
+
     /// <summary>Computes the gzip CRC32.</summary>
     /// <param name="data">Bytes to checksum.</param>
     /// <returns>CRC32.</returns>
@@ -158,11 +184,7 @@ internal static class ParquetGzip
         var crc = uint.MaxValue;
         foreach (var value in data)
         {
-            crc ^= value;
-            for (var bit = 0; bit < ByteBits; bit++)
-            {
-                crc = (crc >> 1) ^ (0xEDB88320U & (uint)-(int)(crc & 1));
-            }
+            crc = (crc >> ByteBits) ^ CrcTable[(byte)(crc ^ value)];
         }
 
         return ~crc;
