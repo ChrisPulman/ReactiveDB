@@ -162,6 +162,11 @@ internal static class SqlListAggregate
     /// <exception cref="FormatException">Invalid separator.</exception>
     private static object? Ordinary<T>(List<Func<T, object?>> args, T row, string operation)
     {
+        if (operation is "MIN" or "MAX" && args.Count == Pair + 1)
+        {
+            return Extrema(args, row, operation);
+        }
+
         var separator = ",";
         if (args.Count > Pair)
         {
@@ -174,6 +179,57 @@ internal static class SqlListAggregate
         }
 
         return args[0](row) is { } value ? Evaluate(SqlList.List(value), operation, separator) : null;
+    }
+
+    /// <summary>Selects ordered non-null extreme values.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Argument readers.</param>
+    /// <param name="row">Current row.</param>
+    /// <param name="operation">Extreme operation.</param>
+    /// <returns>Selected values or null.</returns>
+    /// <exception cref="FormatException">Invalid limit.</exception>
+    private static object?[]? Extrema<T>(List<Func<T, object?>> args, T row, string operation)
+    {
+        var limit = args[Pair](row);
+        if (!SqlComparison.IsNumber(limit) || SqlWideMath.ToDouble(limit) is not (>= 1 and <= int.MaxValue))
+        {
+            throw new FormatException("Expected a positive integer limit.");
+        }
+
+        var number = SqlWideMath.ToDecimal(limit);
+        if (!decimal.IsInteger(number))
+        {
+            throw new FormatException("Expected a positive integer limit.");
+        }
+
+        if (args[0](row) is not { } input)
+        {
+            return null;
+        }
+
+        var values = new List<object?>();
+        foreach (var value in SqlList.List(input))
+        {
+            if (value is not null)
+            {
+                values.Add(value);
+            }
+        }
+
+        if (values.Count == 0)
+        {
+            return null;
+        }
+
+        values.Sort(SqlComparison.Values);
+        if (operation == "MAX")
+        {
+            values.Reverse();
+        }
+
+        var result = new object?[Math.Min(values.Count, (int)number)];
+        values.CopyTo(0, result, 0, result.Length);
+        return result;
     }
 
     /// <summary>Computes a quantile over non-null list elements.</summary>

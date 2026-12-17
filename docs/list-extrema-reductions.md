@@ -1,0 +1,1 @@
+Named list and array aggregates accept a positive integer third argument for min and max. Results contain up to N non-null elements sorted ascending for min or descending for max. Ties are preserved. Empty, all-null and null lists return NULL. Invalid limits raise FormatException.
