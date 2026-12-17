@@ -1,0 +1,99 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+
+namespace ReactiveDB;
+
+/// <summary>An immutable SQL statement template, validated independently of its execution plan.</summary>
+[System.Diagnostics.DebuggerDisplay("{_sql}")]
+public sealed class SqlParameterTemplate
+{
+    /// <summary>Canonical SQL.</summary>
+    private readonly string _sql;
+
+    /// <summary>Source parameter names in occurrence order.</summary>
+    private readonly string[] _names;
+
+    /// <summary>Whether the template uses names.</summary>
+    private readonly bool _named;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlParameterTemplate"/> class.</summary>
+    /// <param name="sql">Statement template.</param>
+    internal SqlParameterTemplate(string sql)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        var lexer = new SqlParameterLexer(sql);
+        _sql = lexer.Read();
+        _names = lexer.GetNames();
+        _named = lexer.Named;
+    }
+
+    /// <summary>Binds exactly the positional values, retaining their CLR types.</summary>
+    /// <param name="values">Values in one based index order.</param>
+    /// <returns>An immutable execution binding.</returns>
+    /// <exception cref="ArgumentException">Incorrect binding style or count.</exception>
+    public BoundSqlParameters Bind(params object?[] values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        Validate(false, values.Length);
+        var ordered = new object?[_names.Length];
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            ordered[i] = values[int.Parse(_names[i], CultureInfo.InvariantCulture) - 1];
+        }
+
+        return Create(ordered);
+    }
+
+    /// <summary>Binds exactly the case sensitive names, without dollar prefixes.</summary>
+    /// <param name="values">Complete named bindings.</param>
+    /// <returns>An immutable execution binding.</returns>
+    /// <exception cref="ArgumentException">Incorrect binding style, count or missing name.</exception>
+    public BoundSqlParameters BindNamed(IReadOnlyDictionary<string, object?> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        Validate(true, values.Count);
+        var exact = new Dictionary<string, object?>(values, StringComparer.Ordinal);
+        var ordered = new object?[_names.Length];
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            if (!exact.TryGetValue(_names[i], out ordered[i]))
+            {
+                throw new ArgumentException("Missing named parameter.", nameof(values));
+            }
+        }
+
+        return Create(ordered);
+    }
+
+    /// <summary>Checks binding count and style.</summary>
+    /// <param name="named">Requested style.</param>
+    /// <param name="count">Supplied value count.</param>
+    /// <exception cref="ArgumentException">Incorrect binding shape.</exception>
+    private void Validate(bool named, int count)
+    {
+        if (_named != named || count != _names.Length)
+        {
+            throw new ArgumentException("Binding style or value count does not match the template.", nameof(count));
+        }
+    }
+
+    /// <summary>Validates immutable SQL scalar values.</summary>
+    /// <param name="values">Owned scalar array.</param>
+    /// <returns>Bound execution.</returns>
+    /// <exception cref="ArgumentException">A value is mutable or unsupported.</exception>
+    private BoundSqlParameters Create(object?[] values)
+    {
+        foreach (var value in values)
+        {
+            if (value is not null && (value is byte[] || !SqlInferredType.IsScalar(value)))
+            {
+                throw new ArgumentException("Only immutable SQL scalar values can be bound.", nameof(values));
+            }
+        }
+
+        return new(_sql, values);
+    }
+}

@@ -21,7 +21,7 @@ internal ref struct SqlConstants
 
     /// <summary>Recognizes one literal without consuming delimiters inside a quoted string.</summary>
     private static readonly Regex Literal = new(
-        @"\A(?:(?:(?:BLOB|BINARY|VARBINARY|BYTEA)\s*)?'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|(?:NULL|TRUE|FALSE)\b)",
+        @"\A(?:\$[1-9]\d*\b|(?:(?:BLOB|BINARY|VARBINARY|BYTEA)\s*)?'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|(?:NULL|TRUE|FALSE)\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -188,9 +188,14 @@ internal ref struct SqlConstants
     /// <summary>Converts a recognized literal using invariant SQL syntax.</summary>
     /// <param name="token">Literal spelling.</param>
     /// <returns>Typed scalar value.</returns>
-    /// <exception cref="FormatException">A binary literal is malformed.</exception>
+    /// <exception cref="FormatException">A binary literal is malformed or a parameter has no active typed binding.</exception>
     internal static object? ConvertLiteral(ReadOnlySpan<char> token)
     {
+        if (token[0] == '$')
+        {
+            return BoundSqlParameters.Resolve(token);
+        }
+
         if (token[0] == '\'')
         {
             return token[1..^1].ToString().Replace("''", "'", StringComparison.Ordinal);
