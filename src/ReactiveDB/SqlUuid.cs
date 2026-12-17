@@ -16,6 +16,11 @@ internal static class SqlUuid
     /// <returns>Bound operation or null.</returns>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name is "UUID" or "UUIDV4" or "GEN_RANDOM_UUID" && args.Count == 0)
+        {
+            return static _ => Guid.NewGuid();
+        }
+
         if (name == "UUIDV7" && args.Count == 0)
         {
             return static _ => Guid.CreateVersion7();
