@@ -9,7 +9,8 @@ namespace ReactiveDB;
 
 /// <summary>Immutable UTC values shared by all consumers of one SQL clock.</summary>
 /// <param name="instant">Transaction or statement start.</param>
-internal sealed class SqlClock(DateTime instant)
+/// <param name="query">Original statement text.</param>
+internal sealed class SqlClock(DateTime instant, string query)
 {
     /// <summary>Hidden date binding.</summary>
     private const string DateKey = "\0date";
@@ -27,7 +28,7 @@ internal sealed class SqlClock(DateTime instant)
 
     /// <summary>Skips quoted literals and matches whole clock expressions.</summary>
     private static readonly Regex Expressions = new(
-        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
+        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:current_query|age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -52,7 +53,7 @@ internal sealed class SqlClock(DateTime instant)
             {
                 if (sql[match.Index] != '\'')
                 {
-                    return new(started == default ? TimeProvider.System.GetUtcNow().UtcDateTime : started);
+                    return new(started == default ? TimeProvider.System.GetUtcNow().UtcDateTime : started, sql);
                 }
             }
         }
@@ -76,6 +77,7 @@ internal sealed class SqlClock(DateTime instant)
     /// <returns>Internal binding name.</returns>
     internal static string? Function(string name) => name switch
     {
+        "CURRENT_QUERY" => "\0query",
         "TODAY" => DateKey,
         "GET_CURRENT_TIME" => TimeKey,
         "NOW" or "TRANSACTION_TIMESTAMP" or "GET_CURRENT_TIMESTAMP" => StampKey,
@@ -95,6 +97,7 @@ internal sealed class SqlClock(DateTime instant)
     /// <param name="columns">Expression bindings.</param>
     internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
     {
+        columns["\0query"] = _ => query;
         columns[DateKey] = _ => _date;
         columns[TimeKey] = _ => _time;
         columns[StampKey] = _ => _timestamp;
