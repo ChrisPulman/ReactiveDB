@@ -61,30 +61,50 @@ internal static class SqlInterval
                 continue;
             }
 
-            if (++i == words.Length)
+            i++;
+            if (i == words.Length)
             {
                 throw new FormatException("Expected an interval unit.");
             }
 
             var quantity = decimal.Parse(number, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
-            var unit = words[i].ToUpperInvariant().TrimEnd('S');
+            var rawUnit = words[i].ToUpperInvariant();
+            var unit = rawUnit.EndsWith("SS", StringComparison.Ordinal) ? rawUnit : rawUnit.TrimEnd('S');
             switch (unit)
             {
                 case "YEAR":
-                    months = checked(months + (int)(quantity * 12));
+                {
+                    months = checked(months + (int)(quantity * monthsPerYear));
                     break;
+                }
+
                 case "MONTH":
+                {
                     months = checked(months + (int)quantity);
+                    var remainingDays = (quantity - decimal.Truncate(quantity)) * daysPerMonth;
+                    days = checked(days + (int)remainingDays);
+                    micros = checked(micros + (long)((remainingDays - decimal.Truncate(remainingDays)) * TimeSpan.MicrosecondsPerDay));
                     break;
+                }
+
                 case "WEEK":
-                    days = checked(days + (int)(quantity * 7));
+                {
+                    days = checked(days + (int)(quantity * daysPerWeek));
                     break;
+                }
+
                 case "DAY":
+                {
                     days = checked(days + (int)quantity);
+                    micros = checked(micros + (long)((quantity - decimal.Truncate(quantity)) * TimeSpan.MicrosecondsPerDay));
                     break;
+                }
+
                 default:
+                {
                     micros = checked(micros + (long)(quantity * Scale(unit)));
                     break;
+                }
             }
         }
 
@@ -97,10 +117,10 @@ internal static class SqlInterval
     /// <exception cref="FormatException">Unknown unit.</exception>
     private static long Scale(string unit) => unit switch
     {
-        "HOUR" => Second * 3600,
-        "MINUTE" => Second * 60,
+        "HOUR" => Second * TimeSpan.SecondsPerHour,
+        "MINUTE" => Second * TimeSpan.SecondsPerMinute,
         "SECOND" => Second,
-        "MILLISECOND" => 1000,
+        "MILLISECOND" => TimeSpan.MicrosecondsPerMillisecond,
         "MICROSECOND" => 1,
         _ => throw new FormatException("Unknown interval unit."),
     };
@@ -112,7 +132,13 @@ internal static class SqlInterval
     private static long Clock(string text)
     {
         var negative = text.StartsWith('-');
-        var parts = text.TrimStart('+', '-').Split(':');
+        var unsigned = text.StartsWith('-') || text.StartsWith('+') ? text[1..] : text;
+        if (unsigned.AsSpan().ContainsAny('+', '-'))
+        {
+            throw new FormatException("Invalid interval clock sign.");
+        }
+
+        var parts = unsigned.Split(':');
         const int count = 3;
         if (parts.Length != count)
         {
@@ -123,12 +149,12 @@ internal static class SqlInterval
         var minutes = decimal.Parse(parts[1], CultureInfo.InvariantCulture);
         var seconds = decimal.Parse(parts[2], CultureInfo.InvariantCulture);
         const int radix = 60;
-        if (minutes >= radix || seconds >= radix)
+        if (minutes >= radix || seconds >= radix || hours != decimal.Truncate(hours) || minutes != decimal.Truncate(minutes))
         {
             throw new FormatException("Invalid interval clock.");
         }
 
-        var result = checked((long)((((hours * radix) + minutes) * radix + seconds) * Second));
+        var result = checked((long)(((((hours * radix) + minutes) * radix) + seconds) * Second));
         return negative ? checked(-result) : result;
     }
 }
