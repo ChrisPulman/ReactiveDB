@@ -12,7 +12,7 @@ internal static class SqlStructEdit
     /// <summary>Recognizes named field functions.</summary>
     /// <param name="name">Function.</param>
     /// <returns>Whether named arguments are required.</returns>
-    internal static bool Named(string name) => name.ToUpperInvariant() is "STRUCT_PACK" or "STRUCT_UPDATE" or "STRUCT_INSERT";
+    internal static bool Named(string name) => name.ToUpperInvariant() is "UNION_VALUE" or "STRUCT_PACK" or "STRUCT_UPDATE" or "STRUCT_INSERT";
 
     /// <summary>Binds variadic struct concatenation.</summary>
     /// <typeparam name="T">Row.</typeparam>
