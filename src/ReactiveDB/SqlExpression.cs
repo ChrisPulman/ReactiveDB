@@ -329,9 +329,18 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Factor()
     {
         var value = Primary();
-        while (_current is "::" or "[" or "!")
+        while (_current is "::" or "[" or "!" || Is("AT"))
         {
             ConsumeTerm();
+            if (Is("AT"))
+            {
+                Advance();
+                Require("TIME");
+                Require("ZONE");
+                value = SqlTimezone.Bind([Primary(), value]);
+                continue;
+            }
+
             if (_current == "!")
             {
                 var operand = value;
