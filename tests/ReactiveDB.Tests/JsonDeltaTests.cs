@@ -12,20 +12,30 @@ public sealed class JsonDeltaTests
     [Test]
     public async Task Evaluates()
     {
+        const string NullMember = "{\"a\":null}";
         var cases = new (string Sql, string? Expected)[]
         {
             ("json_deep_merge('{\"a\":1}','{\"a\":null,\"b\":2}')", "{\"a\":1,\"b\":2}"),
             ("json_deep_merge(NULL,'{\"a\":1}')", "{\"a\":1}"),
             ("json_deep_merge('{}',NULL)", null),
-            ("json_deep_merge('{}','null')", "null"),
+            ("json_deep_merge('{}','null')", "{}"),
             ("json_deep_merge('[]','{\"a\":{\"b\":1}}','{\"a\":{\"c\":[null,2]}}')", "{\"a\":{\"b\":1,\"c\":[null,2]}}"),
             ("json_merge_patch_diff('{\"a\":1,\"b\":2}','{\"a\":1,\"c\":3}')", "{\"b\":null,\"c\":3}"),
             ("json_merge_patch_diff('{\"a\":{\"x\":1}}','{\"a\":{\"x\":2}}')", "{\"a\":{\"x\":2}}"),
             ("json_merge_patch_diff('[]','[9007199254740993]')", "[9007199254740993]"),
             ("json_merge_patch_diff('{}','{}')", "{}"),
-            ("json_merge_patch_diff(NULL,'{}')", null),
+            ("json_merge_patch_diff(NULL,'{}')", "{}"),
             ("json_merge_patch_diff('{}','null')", "null"),
-            ("json_merge_patch_diff('1','{\"a\":null}')", "{\"a\":null}"),
+            ("json_merge_patch_diff('1','{\"a\":null}')", NullMember),
+            ("json_deep_merge('{\"a\":1}',NULL,'{\"b\":2}')", "{\"b\":2}"),
+            ("json_deep_merge('42','{\"a\":null}')", NullMember),
+            ("json_deep_merge('{\"a\":1}','{\"a\":{\"b\":null},\"c\":null}')", "{\"a\":{\"b\":null}}"),
+            ("json_deep_merge('42','null')", "42"),
+            ("json_deep_merge('null','null')", "null"),
+            ("json_deep_merge('1','true')", "true"),
+            ("json_deep_merge('{\"a\":null}','{\"a\":null}')", NullMember),
+            ("json_deep_merge(NULL,NULL)", null),
+            ("json_merge_patch_diff('{}',NULL)", null),
         };
         foreach (var item in cases)
         {

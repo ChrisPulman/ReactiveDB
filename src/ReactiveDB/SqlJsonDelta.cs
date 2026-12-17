@@ -25,24 +25,35 @@ internal static class SqlJsonDelta
 
         return row =>
         {
-            var values = new object?[args.Count];
+            JsonNode? result = null;
+            var isSqlNull = true;
             for (var index = 0; index < args.Count; index++)
             {
-                values[index] = args[index](row);
-                if (values[index] is null && (diff || index > 0))
+                var value = args[index](row);
+                if (value is null)
                 {
-                    return null;
-                }
-            }
+                    if (diff && index > 0)
+                    {
+                        return null;
+                    }
 
-            var result = Parse(values[0]);
-            for (var index = 1; index < values.Length; index++)
-            {
-                var patch = Parse(values[index]);
+                    result = null;
+                    isSqlNull = true;
+                    continue;
+                }
+
+                var patch = Parse(value);
+                if (index == 0 || isSqlNull)
+                {
+                    result = patch;
+                    isSqlNull = false;
+                    continue;
+                }
+
                 result = diff ? Difference(result, patch) : Merge(result, patch);
             }
 
-            return result?.ToJsonString() ?? "null";
+            return isSqlNull ? null : result?.ToJsonString() ?? "null";
         };
     }
 
@@ -50,13 +61,8 @@ internal static class SqlJsonDelta
     /// <param name="value">SQL value.</param>
     /// <returns>The parsed value.</returns>
     /// <exception cref="FormatException">Invalid JSON argument.</exception>
-    private static JsonNode? Parse(object? value)
+    private static JsonNode? Parse(object value)
     {
-        if (value is null)
-        {
-            return null;
-        }
-
         if (value is not string json)
         {
             throw new FormatException("JSON delta arguments must be JSON strings.");
@@ -78,12 +84,16 @@ internal static class SqlJsonDelta
     /// <returns>The merged value.</returns>
     private static JsonNode? Merge(JsonNode? target, JsonNode? patch)
     {
-        if (patch is not JsonObject members)
+        if (patch is null)
         {
-            return patch?.DeepClone();
+            return target;
         }
 
-        var result = target as JsonObject ?? new JsonObject();
+        if (target is not JsonObject result || patch is not JsonObject members)
+        {
+            return patch.DeepClone();
+        }
+
         foreach (var member in members)
         {
             if (member.Value is null)
