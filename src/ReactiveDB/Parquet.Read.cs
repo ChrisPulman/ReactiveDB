@@ -68,10 +68,13 @@ public static partial class Parquet
     /// <summary>Parquet wire format constant.</summary>
     private const int ReadDataOffsetField = 9;
 
+    /// <summary>Rejects malformed text without allocating a decoder for each value.</summary>
+    private static readonly UTF8Encoding ReadUtf8 = new(false, true);
+
     /// <summary>Reads rows from a caller-owned, seekable Parquet stream.</summary>
     /// <param name="source">The readable, seekable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
-    /// <returns>The processed result.</returns>
+    /// <returns>Rows in file order, keyed by column name.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     /// <exception cref="ArgumentNullException">The source is null.</exception>
     /// <exception cref="ArgumentException">The stream is unreadable or not seekable.</exception>
@@ -138,7 +141,7 @@ public static partial class Parquet
     /// <exception cref="FormatException">Column names are duplicated.</exception>
     private static Dictionary<string, object?> ReadRow(string[] names, object?[][] columns, int row)
     {
-        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var result = new Dictionary<string, object?>(names.Length, StringComparer.Ordinal);
         for (var column = 0; column < columns.Length; column++)
         {
             if (!result.TryAdd(names[column], columns[column][row]))
@@ -333,7 +336,7 @@ public static partial class Parquet
     /// <param name="value">The value input.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
-    private static string ReadTextValue(object? value) => value is byte[] bytes ? new UTF8Encoding(false, true).GetString(bytes) : throw new FormatException("Expected metadata text.");
+    private static string ReadTextValue(object? value) => value is byte[] bytes ? ReadUtf8.GetString(bytes) : throw new FormatException("Expected metadata text.");
 
     /// <summary>Maps a physical type identifier to the page decoder type.</summary>
     /// <param name="physical">The physical type identifier.</param>
