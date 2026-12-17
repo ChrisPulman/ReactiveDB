@@ -30,6 +30,7 @@ internal static class SqlListAggregate
         ["MEAN"] = "AVG",
         ["MIN"] = "MIN",
         ["MEDIAN"] = "MEDIAN",
+        ["MAD"] = "MAD",
         ["QUANTILE"] = "QUANTILE_DISC",
         ["QUANTILE_DISC"] = "QUANTILE_DISC",
         ["QUANTILE_CONT"] = "QUANTILE_CONT",

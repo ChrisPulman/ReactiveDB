@@ -268,6 +268,7 @@ internal sealed class SqlAggregate<T>
         _ when item.Terms is not null && OrderedNumber(item.Operation) => ((SqlOrderedValues<T>)state.Selected!).Number(item.Operation),
         ProductOperation => ((SqlProduct)state.Selected!).Value,
         MedianOperation => ((SqlMedian)state.Selected!).Result(),
+        "MAD" => ((SqlMad)state.Selected!).Result(),
         _ when item.Quantile is { } quantile => quantile.Result((SqlQuantile.Sample)state.Selected!),
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
         TextOperation => state.Selected!.ToString(),
@@ -1293,6 +1294,22 @@ internal sealed class SqlAggregate<T>
             else if (operation == ProductOperation)
             {
                 ((SqlProduct)(Selected ??= new SqlProduct())).Multiply(value!);
+            }
+            else
+            {
+                AddMedianStatistic(operation, value, compare);
+            }
+        }
+
+        /// <summary>Updates median samples or a selected endpoint.</summary>
+        /// <param name="operation">Aggregate name.</param>
+        /// <param name="value">Input observation.</param>
+        /// <param name="compare">Comparator.</param>
+        private void AddMedianStatistic(string operation, object? value, Comparison<object?> compare)
+        {
+            if (operation == "MAD")
+            {
+                ((SqlMad)(Selected ??= new SqlMad())).Add(value!);
             }
             else if (operation == MedianOperation)
             {
