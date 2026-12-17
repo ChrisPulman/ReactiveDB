@@ -12,6 +12,15 @@ internal static class SqlInterval
     /// <summary>Microseconds in a second.</summary>
     private const long Second = 1_000_000;
 
+    /// <summary>Months in one year.</summary>
+    private const int MonthsPerYear = 12;
+
+    /// <summary>Days in one week.</summary>
+    private const int DaysPerWeek = 7;
+
+    /// <summary>Days in a comparison month.</summary>
+    private const int DaysPerMonth = 30;
+
     /// <summary>Attempts invariant conversion to an interval.</summary>
     /// <param name="value">Input interval or text.</param>
     /// <returns>Interval or null for invalid input.</returns>
@@ -68,20 +77,19 @@ internal static class SqlInterval
             }
 
             var quantity = decimal.Parse(number, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
-            var rawUnit = words[i].ToUpperInvariant();
-            var unit = rawUnit.EndsWith("SS", StringComparison.Ordinal) ? rawUnit : rawUnit.TrimEnd('S');
+            var unit = Unit(words[i]);
             switch (unit)
             {
                 case "YEAR":
                 {
-                    months = checked(months + (int)(quantity * monthsPerYear));
+                    months = checked(months + (int)(quantity * MonthsPerYear));
                     break;
                 }
 
                 case "MONTH":
                 {
                     months = checked(months + (int)quantity);
-                    var remainingDays = (quantity - decimal.Truncate(quantity)) * daysPerMonth;
+                    var remainingDays = (quantity - decimal.Truncate(quantity)) * DaysPerMonth;
                     days = checked(days + (int)remainingDays);
                     micros = checked(micros + (long)((remainingDays - decimal.Truncate(remainingDays)) * TimeSpan.MicrosecondsPerDay));
                     break;
@@ -89,7 +97,7 @@ internal static class SqlInterval
 
                 case "WEEK":
                 {
-                    days = checked(days + (int)(quantity * daysPerWeek));
+                    days = checked(days + (int)(quantity * DaysPerWeek));
                     break;
                 }
 
@@ -109,6 +117,15 @@ internal static class SqlInterval
         }
 
         return new(months, days, micros);
+    }
+
+    /// <summary>Removes one valid plural suffix.</summary>
+    /// <param name="text">Unit spelling.</param>
+    /// <returns>Singular uppercase unit.</returns>
+    private static string Unit(string text)
+    {
+        var unit = text.ToUpperInvariant();
+        return unit.EndsWith("SS", StringComparison.Ordinal) ? unit : unit.TrimEnd('S');
     }
 
     /// <summary>Resolves elapsed units.</summary>
