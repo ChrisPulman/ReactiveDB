@@ -383,7 +383,7 @@ internal sealed class SqlExpression<T>(
 
         if (symbol == "[")
         {
-            return Function("LIST_VALUE", Arguments("]"));
+            return ListExpression();
         }
 
         if (symbol == "(")
@@ -716,6 +716,81 @@ internal sealed class SqlExpression<T>(
             : SqlStructEdit.Patch(source, names, readers, function == "STRUCT_INSERT");
     }
 
+    /// <summary>Binds an ordinary list or a projection whose parameters follow its body.</summary>
+    /// <returns>List constructor or comprehension reader.</returns>
+    /// <exception cref="FormatException">Invalid comprehension signature or expression.</exception>
+    private Func<T, object?> ListExpression()
+    {
+        var start = _offset - _current.Length;
+        var offset = SqlComprehension.Find(text.AsSpan(start));
+        if (offset < 0)
+        {
+            return Function("LIST_VALUE", Arguments("]"));
+        }
+
+        var declaration = start + offset;
+        var header = SqlComprehension.Header.Match(text, declaration, text.Length - declaration);
+        if (!header.Success)
+        {
+            throw new FormatException("Expected FOR element [, index] IN list.");
+        }
+
+        var names = header.Groups["args"].Value.Split(',', StringSplitOptions.TrimEntries);
+        var parser = LambdaScope(start, names, false);
+        var projection = parser.Value();
+        parser.Require("FOR");
+        _remaining = parser._remaining;
+        _offset = declaration + header.Length;
+        Advance();
+        var input = Value();
+        Func<SqlLambda, object?>? filter = null;
+        if (Is("IF"))
+        {
+            parser._offset = _offset;
+            parser._remaining = _remaining;
+            parser.Advance();
+            filter = parser.Value();
+            Resume(parser);
+        }
+
+        Require("]");
+        return row => input(row) is { } list ? SqlLambda.Apply(row, SqlList.List(list), filter ?? projection, filter is not null, projection) : null;
+    }
+
+    /// <summary>Creates a nested lambda with the enclosing expression budget and correlation scope.</summary>
+    /// <param name="start">First character of the body.</param>
+    /// <param name="names">Local bindings.</param>
+    /// <param name="reduce">Whether the first local is an accumulator.</param>
+    /// <returns>Parser positioned at the first token.</returns>
+    private SqlExpression<SqlLambda> LambdaScope(int start, string[] names, bool reduce)
+    {
+        var parser = new SqlExpression<SqlLambda>(text, SqlLambda.Scope(columns, names, reduce))
+        {
+            _offset = start,
+            _remaining = _remaining,
+            Outer = Outer,
+            LocalName = LocalName,
+            Reference = Reference is null ? null : symbol =>
+            {
+                if (!names.Contains(symbol, StringComparer.OrdinalIgnoreCase))
+                {
+                    Reference(symbol);
+                }
+            },
+        };
+        parser.Advance();
+        return parser;
+    }
+
+    /// <summary>Continues after a nested lambda with the remaining operand budget.</summary>
+    /// <param name="parser">Completed nested expression.</param>
+    private void Resume(SqlExpression<SqlLambda> parser)
+    {
+        _offset = parser._offset;
+        _remaining = parser._remaining;
+        _current = parser.Current;
+    }
+
     /// <summary>Binds a lambda in the same token stream and operand budget as its caller.</summary>
     /// <param name="name">Uppercase function identifier.</param>
     /// <returns>Bound list function.</returns>
@@ -734,25 +809,9 @@ internal sealed class SqlExpression<T>(
 
         var reduce = name.EndsWith("_REDUCE", StringComparison.Ordinal);
         var names = header.Groups["args"].Value.Split(',', StringSplitOptions.TrimEntries);
-        var parser = new SqlExpression<SqlLambda>(text, SqlLambda.Scope(columns, names, reduce))
-        {
-            _offset = start + header.Length,
-            _remaining = _remaining,
-            Outer = Outer,
-            LocalName = LocalName,
-            Reference = Reference is null ? null : symbol =>
-            {
-                if (!names.Contains(symbol, StringComparer.OrdinalIgnoreCase))
-                {
-                    Reference(symbol);
-                }
-            },
-        };
-        parser.Advance();
+        var parser = LambdaScope(start + header.Length, names, reduce);
         var body = parser.Value();
-        _offset = parser._offset;
-        _remaining = parser._remaining;
-        _current = parser.Current;
+        Resume(parser);
         Func<T, object?>? seed = null;
         if (reduce && _current == ",")
         {

@@ -76,16 +76,18 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
     /// <param name="items">Input list.</param>
     /// <param name="body">Bound expression.</param>
     /// <param name="filter">Whether to retain elements by predicate.</param>
+    /// <param name="projection">Optional transformation for elements retained by a predicate.</param>
     /// <returns>Read-only output list.</returns>
     /// <exception cref="FormatException">Predicate returned a non-Boolean value.</exception>
-    internal static object Apply(object? source, IList items, Func<SqlLambda, object?> body, bool filter)
+    internal static object Apply(object? source, IList items, Func<SqlLambda, object?> body, bool filter, Func<SqlLambda, object?>? projection = null)
     {
         var result = new object?[items.Count];
         var count = 0;
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            var value = body(new(source, item, i + 1, null));
+            var frame = new SqlLambda(source, item, i + 1, null);
+            var value = body(frame);
             if (!filter)
             {
                 result[count] = value;
@@ -93,7 +95,7 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
             }
             else if (value is true)
             {
-                result[count] = item;
+                result[count] = projection is null ? item : projection(frame);
                 count++;
             }
             else if (value is not null && value is not bool)
