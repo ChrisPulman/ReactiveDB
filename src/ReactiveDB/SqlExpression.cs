@@ -172,7 +172,7 @@ internal sealed class SqlExpression<T>(
     private static Func<T, object?> Function(string name, List<Func<T, object?>> args) =>
         name == "NEXTAFTER" && args.Count == 2
             ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
-            : SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
+            : SqlPrecision.Bind(name, args) ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
 
     /// <summary>Binds the core scalar function vocabulary.</summary>
     /// <param name="name">Normalized function.</param>
