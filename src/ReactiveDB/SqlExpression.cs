@@ -22,6 +22,12 @@ internal sealed class SqlExpression<T>(
     /// <summary>Maximum operand count per expression.</summary>
     private const int MaximumOperands = 256;
 
+    /// <summary>Volatile functions prohibited inside tolerant expressions.</summary>
+    private static readonly FrozenSet<string> VolatileFunctions = new[]
+    {
+        "UUID", "UUIDV4", "UUIDV7", "GEN_RANDOM_UUID", "RANDOM", "NEXTVAL", "CURRVAL",
+    }.ToFrozenSet(StringComparer.Ordinal);
+
     /// <summary>Null-propagating single-argument functions.</summary>
     private static readonly FrozenDictionary<string, Func<object, object>> Unary = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
@@ -75,6 +81,9 @@ internal sealed class SqlExpression<T>(
 
     /// <summary>Bound on nesting and generated delegate depth.</summary>
     private int _remaining = MaximumOperands;
+
+    /// <summary>Tracks tolerant expression binding scope.</summary>
+    private int _tryDepth;
 
     /// <summary>Gets the enclosing lateral scope for otherwise unresolved names.</summary>
     internal SqlCorrelation? Outer { get; init; }
@@ -279,6 +288,15 @@ internal sealed class SqlExpression<T>(
     private static bool IsReduction(string name) =>
         SqlGrammar.Reductions.Contains(name) || name.Equals("GROUPING", StringComparison.OrdinalIgnoreCase) || name.Equals("GROUPING_ID", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Recognizes generated scalar query slot names.</summary>
+    /// <param name="symbol">Lexical operand.</param>
+    /// <returns>Whether the operand is an internal scalar slot.</returns>
+    private static bool IsSubqueryOperand(string symbol)
+    {
+        const int delimiters = 2;
+        return symbol.Length > delimiters && symbol[0] == '$' && symbol[^1] == '$' && symbol.AsSpan(1, symbol.Length - delimiters).IndexOfAnyExceptInRange('0', '9') < 0;
+    }
+
     /// <summary>Reads a scalar and continues into a Boolean expression only when required.</summary>
     /// <returns>Bound value preserving SQL unknown as null.</returns>
     private Func<T, object?> Value()
@@ -331,6 +349,7 @@ internal sealed class SqlExpression<T>(
         while (_current is "::" or "[" or "!" || Is("AT"))
         {
             ConsumeTerm();
+
             if (Is("AT"))
             {
                 Advance();
@@ -372,6 +391,8 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Primary()
     {
         ConsumeTerm();
+
+        ValidateTryOperand();
         var symbol = _current;
         Advance();
         if (symbol == "~")
@@ -590,6 +611,8 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> OrdinaryCall(string name)
     {
         var upper = name.ToUpperInvariant();
+        ValidateTryFunction(upper);
+
         return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper) : ContextCall(name, upper);
     }
 
@@ -648,13 +671,48 @@ internal sealed class SqlExpression<T>(
             return converted;
         }
 
-        if (aggregate is not null && (IsReduction(name) || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC"))
-        {
-            return aggregate(ReadReduction(upper), ReadFilter());
-        }
+        return aggregate is not null && (IsReduction(name) || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC")
+            ? aggregate(ReadReduction(upper), ReadFilter())
+            : ReadOrdinary(upper);
+    }
 
+    /// <summary>Binds a normal call in its tolerant scope.</summary>
+    /// <param name="upper">Function name.</param>
+    /// <returns>Bound reader.</returns>
+    private Func<T, object?> ReadOrdinary(string upper)
+    {
         Advance();
-        return BindOrdinary(upper, Arguments(")"));
+        var previous = _tryDepth;
+        _tryDepth += upper == "TRY" ? 1 : 0;
+        try
+        {
+            return BindOrdinary(upper, Arguments(")"));
+        }
+        finally
+        {
+            _tryDepth = previous;
+        }
+    }
+
+    /// <summary>Rejects volatile calls in tolerant scopes.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <exception cref="FormatException">Volatile child.</exception>
+    private void ValidateTryFunction(string name)
+    {
+        if (_tryDepth > 0 && VolatileFunctions.Contains(name))
+        {
+            throw new FormatException("TRY cannot contain a volatile function.");
+        }
+    }
+
+    /// <summary>Rejects scalar queries and their rewritten internal operands.</summary>
+    /// <exception cref="FormatException">Scalar subquery child.</exception>
+    private void ValidateTryOperand()
+    {
+        if (_tryDepth > 0 && (_current.Equals("SELECT", StringComparison.OrdinalIgnoreCase) || IsSubqueryOperand(_current)))
+        {
+            throw new FormatException("TRY cannot contain a scalar subquery.");
+        }
     }
 
     /// <summary>Resolves bitwise and implicit calendar arguments before ordinary scalar dispatch.</summary>

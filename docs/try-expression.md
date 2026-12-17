@@ -4,4 +4,4 @@ TRY(expression) evaluates its child independently for each row. Conversion, argu
 
 Exactly one argument is required. Bind-time errors remain errors.
 
-Current limitation: binding does not reject volatile child expressions or scalar subqueries; these require parser metadata validation.
+Binding rejects nested volatile functions, including UUID generators, RANDOM and sequence access, and scalar subqueries. String literals containing those names are ordinary values.
