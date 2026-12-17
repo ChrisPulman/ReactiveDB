@@ -5,6 +5,25 @@
 - Generate signed 64-bit integers with `range(stop)`, `range(start, stop)` or `range(start, stop, step)`. The default start is zero and the default step is one. `range` excludes the stop value. `generate_series` includes it when reached. Both accept negative steps and reject zero. For example, `SELECT i FROM generate_series(5, 1, -2) AS t(i)` returns 5, 3 and 1.
 - Global aggregates over an unfiltered integer series use the endpoints and step when the input is the series column or `COUNT(*)`. Arithmetic over completed reductions retains this optimization. Ordered `FIRST`, `LAST` and `ANY_VALUE` also use the bounds when the series column is the sole sort key. Computed arguments and order keys, `FILTER`, list, text and Boolean aggregates, grouping, `WHERE` and `HAVING` use the ordinary scan path. The count must fit in a signed 64-bit integer and sums must fit in a decimal.
 
+## Starting with FROM
+
+You can start a query with the input relation. Omit `SELECT` to return every visible column. For a projection, put `SELECT` after the source and its joins, before `WHERE` or `GROUP BY`.
+
+```sql
+FROM range(4) t(n) WHERE n > 1 ORDER BY n
+```
+
+This returns 2 and 3. The next query adds one to each matching value and sorts the results in descending order, returning 4 and 3.
+
+```sql
+FROM range(4) t(n)
+SELECT n + 1 AS value
+WHERE n > 1
+ORDER BY value DESC
+```
+
+The same syntax works with mapped asynchronous streams. In a compound query each operand can use its own clause order. The final `ORDER BY` applies to the combined result.
+
 ## Creating tables
 
 Pass one statement at a time to `ExecuteSqlAsync` on a database, file or transaction. The following example creates a composite key, inserts a row with a default quantity, and copies a query into another table.

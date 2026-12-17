@@ -123,6 +123,8 @@ Query [`information_schema`](docs/Queries.md#catalog-metadata) to filter by tabl
 
 Use [`SUMMARIZE inventory`](docs/Summarize.md) to inspect each column’s range, estimated distinct count, quartiles and percentage of missing values. You can also profile a filtered query.
 
+To browse all columns, start with [`FROM inventory LIMIT 10`](docs/Queries.md#starting-with-from). To pick columns, use `FROM inventory SELECT id, quantity WHERE quantity > 0`.
+
 ### Read and write typed rows
 
 The next two C# blocks form a separate program. Paste them into `Program.cs` in order. The later file and CSV examples are independent.
