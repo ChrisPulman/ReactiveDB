@@ -17,6 +17,11 @@ internal static class SqlRegexSplit
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "REGEXP_REPLACE")
+        {
+            return SqlRegexReplace.Bind(args);
+        }
+
         if (name == "REGEXP_ESCAPE")
         {
             return BindEscape(args);
