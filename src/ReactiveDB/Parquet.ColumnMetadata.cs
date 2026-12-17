@@ -91,7 +91,7 @@ public static partial class Parquet
         var compressed = ReadNumber(detail, ReadValue7);
         var dataOffset = ReadNumber(detail, ReadDataOffsetField);
         long? dictionaryOffset = detail.ContainsKey(ReadDictionaryOffsetField) ? ReadNumber(detail, ReadDictionaryOffsetField) : null;
-        var start = Math.Min(dataOffset, dictionaryOffset ?? dataOffset);
+        var start = dictionaryOffset ?? dataOffset;
         ValidateColumnMetadata(path.Length, encodings.Length, values, uncompressed, compressed, start);
         ValidateColumnMetadataOffsets(compressed, start, dataOffset, dictionaryOffset, footerStart);
 
@@ -137,7 +137,7 @@ public static partial class Parquet
         if (dataOffset >= footerStart
             || compressed > footerStart - start
             || dataOffset - start >= compressed
-            || (dictionaryOffset.HasValue && dictionaryOffset.Value - start >= compressed))
+            || (dictionaryOffset.HasValue && dictionaryOffset.Value >= dataOffset))
         {
             throw new FormatException("Invalid column chunk metadata.");
         }

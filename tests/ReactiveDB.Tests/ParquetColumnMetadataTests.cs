@@ -9,6 +9,12 @@ namespace ReactiveDB.Tests;
 /// <summary>Footer-only column metadata tests.</summary>
 public sealed class ParquetColumnMetadataTests
 {
+    /// <summary>Equal page offset mutation.</summary>
+    private const int Wire17 = 17;
+
+    /// <summary>Reversed page offset mutation.</summary>
+    private const int Wire18 = 18;
+
     /// <summary>Dictionary fixture selector.</summary>
     private const int Wire16 = 16;
 
@@ -83,9 +89,9 @@ public sealed class ParquetColumnMetadataTests
         await Assert.That(columns[0].Path[0]).IsEqualTo("x");
         await Assert.That(columns[0].NumValues).IsEqualTo(1L);
         await Assert.That(columns[0].Codec).IsEqualTo(0L);
-        await Assert.That(columns[0].DataPageOffset).IsEqualTo(Wire4L);
+        await Assert.That(columns[0].DataPageOffset).IsEqualTo(mode == Wire16 ? Wire5 : Wire4L);
         await Assert.That(columns[0].RowGroupIndex).IsEqualTo(0);
-        await Assert.That(columns[0].CompressedSize).IsEqualTo(1L);
+        await Assert.That(columns[0].CompressedSize).IsEqualTo(mode == Wire16 ? Wire2 : 1L);
         await Assert.That(columns[0].UncompressedSize).IsEqualTo(1L);
         await Assert.That(columns[0].Encodings[0]).IsEqualTo(0L);
         await Assert.That(columns[0].DictionaryPageOffset).IsEqualTo(mode == Wire16 ? Wire4L : (long?)null);
@@ -111,6 +117,8 @@ public sealed class ParquetColumnMetadataTests
     [Arguments(13)]
     [Arguments(14)]
     [Arguments(15)]
+    [Arguments(17)]
+    [Arguments(18)]
     public async Task Invalid(int mode)
     {
         await using var stream = Fixture(mode);
@@ -159,7 +167,7 @@ public sealed class ParquetColumnMetadataTests
         var metadata = Groups(chunk, mode);
         var stream = new MemoryStream();
         stream.Write("PAR1"u8);
-        stream.WriteByte(0);
+        stream.Write(new byte[Wire4]);
         var start = stream.Position;
         Struct(stream, metadata);
         var length = new byte[sizeof(int)];
@@ -179,6 +187,20 @@ public sealed class ParquetColumnMetadataTests
             case Wire16:
                 {
                     detail[Wire11] = Wire4L;
+                    detail[Wire9] = (long)Wire5;
+                    detail[Wire7] = (long)Wire2;
+                    break;
+                }
+
+            case Wire17:
+                {
+                    detail[Wire11] = Wire4L;
+                    break;
+                }
+
+            case Wire18:
+                {
+                    detail[Wire11] = (long)Wire5;
                     break;
                 }
 
