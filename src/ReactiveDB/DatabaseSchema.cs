@@ -85,6 +85,7 @@ public sealed class DatabaseSchema
     /// <exception cref="InvalidDataException">Unsupported checkpoint format.</exception>
     internal DatabaseSnapshot Read(JsonElement root, CancellationToken cancellationToken)
     {
+        RecoveryFraming.Validate(root, false, cancellationToken);
         const int identityIndex = 2;
         var firstTable = identityIndex;
         Guid identity;
@@ -93,15 +94,11 @@ public sealed class DatabaseSchema
             identity = root[identityIndex].GetGuid();
             firstTable++;
         }
-        else if (root[0].ValueEquals("ReactiveDB/1"))
+        else
         {
             const int identitySize = 16;
             var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.GetRawText()));
             identity = new(digest.AsSpan(0, identitySize));
-        }
-        else
-        {
-            throw new InvalidDataException("Unsupported ReactiveDB checkpoint format.");
         }
 
         var sequences = SqlSequence.Empty;
@@ -188,6 +185,7 @@ public sealed class DatabaseSchema
     /// <exception cref="InvalidDataException">The segment does not follow the previous version.</exception>
     internal DatabaseSnapshot Replay(JsonElement root, DatabaseSnapshot before, CancellationToken cancellationToken)
     {
+        RecoveryFraming.Validate(root, true, cancellationToken);
         const int parentIndex = 2;
         const int commitIndex = 3;
         if (!root[0].ValueEquals("ReactiveDB/WAL1") || root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)

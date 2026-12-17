@@ -1,0 +1,181 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text.Json;
+
+namespace ReactiveDB;
+
+/// <summary>Validates recovery envelopes before catalog reconstruction.</summary>
+internal static class RecoveryFraming
+{
+    /// <summary>Checks the header and each unique entry.</summary>
+    /// <param name="root">Persisted root.</param>
+    /// <param name="journal">Whether to accept journal deltas.</param>
+    /// <param name="token">Cancels catalog validation.</param>
+    internal static void Validate(JsonElement root, bool journal, CancellationToken token)
+    {
+        const int minimum = 2;
+        Require(root.ValueKind == JsonValueKind.Array);
+        Require(root.GetArrayLength() >= minimum);
+        Require(root[0].ValueKind == JsonValueKind.String);
+        Number(root[1]);
+        var first = Header(root, journal);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var sequences = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var index = 0;
+        foreach (var entry in root.EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            index++;
+            if (index <= first)
+            {
+                continue;
+            }
+
+            Require(entry.ValueKind == JsonValueKind.Array);
+            Require(entry.GetArrayLength() > 0);
+            if (entry[0].ValueKind == JsonValueKind.Null)
+            {
+                Sequence(entry, sequences, journal);
+            }
+            else
+            {
+                Name(entry[0], names);
+                Table(entry, journal);
+            }
+        }
+    }
+
+    /// <summary>Checks the format identifier and commit identifiers.</summary>
+    /// <param name="root">Recovery root value.</param>
+    /// <param name="journal">Recovery journal value.</param>
+    /// <returns>First entry index.</returns>
+    private static int Header(JsonElement root, bool journal)
+    {
+        const int legacy = 2;
+        const int checkpoint = 3;
+        const int segment = 4;
+        if (!journal && root[0].ValueEquals("ReactiveDB/1"))
+        {
+            return legacy;
+        }
+
+        Require(root[0].ValueEquals(journal ? "ReactiveDB/WAL1" : "ReactiveDB/Checkpoint2"));
+        var first = journal ? segment : checkpoint;
+        Require(root.GetArrayLength() >= first);
+        Identity(root[legacy]);
+        if (journal)
+        {
+            Identity(root[checkpoint]);
+        }
+
+        return first;
+    }
+
+    /// <summary>Checks a commit identity.</summary>
+    /// <param name="element">Recovery element value.</param>
+    private static void Identity(JsonElement element)
+    {
+        Require(element.ValueKind == JsonValueKind.String);
+        Require(element.TryGetGuid(out _));
+    }
+
+    /// <summary>Checks a nonnegative version.</summary>
+    /// <param name="element">Recovery element value.</param>
+    private static void Number(JsonElement element)
+    {
+        Require(element.ValueKind == JsonValueKind.Number);
+        Require(element.TryGetInt64(out var value));
+        Require(value >= 0);
+    }
+
+    /// <summary>Checks a unique catalog name.</summary>
+    /// <param name="element">Recovery element value.</param>
+    /// <param name="names">Recovery names value.</param>
+    private static void Name(JsonElement element, HashSet<string> names)
+    {
+        Require(element.ValueKind == JsonValueKind.String);
+        Require(!string.IsNullOrWhiteSpace(element.GetString()));
+        Require(names.Add(element.GetString()!));
+    }
+
+    /// <summary>Checks sequence framing.</summary>
+    /// <param name="entry">Recovery entry value.</param>
+    /// <param name="names">Recovery names value.</param>
+    /// <param name="journal">Recovery journal value.</param>
+    private static void Sequence(JsonElement entry, HashSet<string> names, bool journal)
+    {
+        const int deletion = 2;
+        const int fields = 7;
+        const int current = 8;
+        var size = entry.GetArrayLength();
+        Require(size >= deletion);
+        Name(entry[1], names);
+        if (journal && size == deletion)
+        {
+            return;
+        }
+
+        Require(size is fields or current);
+    }
+
+    /// <summary>Checks the exact outer field count for table records.</summary>
+    /// <param name="entry">Recovery entry value.</param>
+    /// <param name="journal">Recovery journal value.</param>
+    private static void Table(JsonElement entry, bool journal)
+    {
+        const int view = 2;
+        const int typed = 3;
+        const int sql = 4;
+        const int sqlDelta = 5;
+        var size = entry.GetArrayLength();
+        if (journal && size == 1)
+        {
+            return;
+        }
+
+        Require(size >= view);
+        switch (entry[1].ValueKind)
+        {
+            case JsonValueKind.Array:
+            {
+                Require(size == view);
+                break;
+            }
+
+            case JsonValueKind.String:
+            {
+                Require(size is sql or sqlDelta);
+                Number(entry[view]);
+                break;
+            }
+
+            case JsonValueKind.Null:
+            {
+                Require(journal);
+                Require(size is sqlDelta or (sqlDelta + 1));
+                Number(entry[view]);
+                break;
+            }
+
+            default:
+            {
+                Require(size == typed || (journal && size == sql));
+                Number(entry[1]);
+                break;
+            }
+        }
+    }
+
+    /// <summary>Rejects a malformed field.</summary>
+    /// <param name="valid">Recovery valid value.</param>
+    /// <exception cref="InvalidDataException">The field is invalid.</exception>
+    private static void Require(bool valid)
+    {
+        if (!valid)
+        {
+            throw new InvalidDataException("Malformed recovery payload.");
+        }
+    }
+}
