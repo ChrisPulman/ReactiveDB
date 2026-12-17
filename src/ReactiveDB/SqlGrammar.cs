@@ -420,6 +420,7 @@ internal static class SqlGrammar
     internal static Match Parse(string sql)
     {
         ArgumentNullException.ThrowIfNull(sql);
+        sql = SqlComments.Normalize(sql);
         var match = Statement.Match(sql);
         return match.Success ? match : throw new FormatException("Unsupported SELECT syntax.");
     }
