@@ -1,0 +1,373 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers.Binary;
+using System.Text;
+
+namespace ReactiveDB;
+
+/// <summary>Portable flat Parquet serialization.</summary>
+public static partial class Parquet
+{
+    /// <summary>Wire format constant 2.</summary>
+    private const int WriteValue2 = 2;
+
+    /// <summary>Wire format constant 3.</summary>
+    private const int WriteValue3 = 3;
+
+    /// <summary>Wire format constant 4.</summary>
+    private const int WriteValue4 = 4;
+
+    /// <summary>Wire format constant 5.</summary>
+    private const int WriteValue5 = 5;
+
+    /// <summary>Wire format constant 6.</summary>
+    private const int WriteValue6 = 6;
+
+    /// <summary>Wire format constant 7.</summary>
+    private const int WriteValue7 = 7;
+
+    /// <summary>Wire format constant 8.</summary>
+    private const int WriteValue8 = 8;
+
+    /// <summary>Wire format constant 9.</summary>
+    private const int WriteValue9 = 9;
+
+    /// <summary>Wire format constant 12.</summary>
+    private const int WriteValue12 = 12;
+
+    /// <summary>Wire format constant 15.</summary>
+    private const int WriteValue15 = 15;
+
+    /// <summary>Wire format constant 63.</summary>
+    private const int WriteValue63 = 63;
+
+    /// <summary>Wire format constant 127.</summary>
+    private const int WriteValue127 = 127;
+
+    /// <summary>Wire format constant 128.</summary>
+    private const int WriteValue128 = 128;
+
+    /// <summary>Wire format constant 240.</summary>
+    private const int WriteValue240 = 240;
+
+    /// <summary>Wire format constant 1024.</summary>
+    private const int WriteValue1024 = 1024;
+
+    /// <summary>Writes optional flat columns in bounded groups and returns the row count.</summary>
+    /// <param name="rows">Input rows.</param>
+    /// <param name="schema">Ordered column names and exact CLR types.</param>
+    /// <param name="destination">Writable output stream.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>The number of rows written.</returns>
+    /// <exception cref="ArgumentException">Invalid schema, stream or values.</exception>
+    /// <exception cref="ArgumentNullException">An argument or row is null.</exception>
+    public static async ValueTask<long> WriteAsync(
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
+        IReadOnlyDictionary<string, Type> schema,
+        Stream destination,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(destination);
+
+        if (!destination.CanWrite)
+        {
+            throw new ArgumentException("Stream must be writable.", nameof(destination));
+        }
+
+        var columnList = new List<KeyValuePair<string, Type>>();
+        foreach (var column in schema)
+        {
+            columnList.Add(column);
+        }
+
+        var columns = columnList.ToArray();
+        if (columns.Length == 0)
+        {
+            throw new ArgumentException("Schema must contain columns.", nameof(schema));
+        }
+
+        foreach (var c in columns)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(c.Key);
+            _ = WriteType(c.Value);
+        }
+
+        var writer = new WriteOutput(columns, destination, cancellationToken);
+        return await writer.Run(rows).ConfigureAwait(false);
+    }
+
+    /// <summary>Encodes optional levels and plain values.</summary>
+    /// <param name="batch">Buffered rows.</param>
+    /// <param name="index">Column index.</param>
+    /// <param name="type">Physical type name.</param>
+    /// <returns>Data page bytes.</returns>
+    private static byte[] WriteBody(List<object?[]> batch, int index, string type)
+    {
+        var levels = new uint[batch.Count];
+        var nonNull = new List<object>();
+        for (var rowIndex = 0; rowIndex < batch.Count; rowIndex++)
+        {
+            var value = batch[rowIndex][index];
+            if (value is null)
+            {
+                continue;
+            }
+
+            levels[rowIndex] = 1;
+            nonNull.Add(value is string text ? Encoding.UTF8.GetBytes(text) : value);
+        }
+
+        var values = nonNull.ToArray();
+        using var bodyStream = new MemoryStream();
+        bodyStream.Write(ParquetRle.Encode(levels, 1, true));
+        bodyStream.Write(ParquetPlain.Encode(type, values));
+        return bodyStream.ToArray();
+    }
+
+    /// <summary>Validates and snapshots one input row.</summary>
+    /// <param name="row">Input row.</param>
+    /// <param name="columns">Validated schema.</param>
+    /// <returns>Snapshot values.</returns>
+    /// <exception cref="ArgumentException">Value type mismatch.</exception>
+    private static object?[] WriteRow(IReadOnlyDictionary<string, object?> row, KeyValuePair<string, Type>[] columns)
+    {
+        var values = new object?[columns.Length];
+        for (var i = 0; i < columns.Length; i++)
+        {
+            _ = row.TryGetValue(columns[i].Key, out var value);
+            if (value is not null && value.GetType() != columns[i].Value)
+            {
+                throw new ArgumentException("Value does not match schema.", nameof(row));
+            }
+
+            values[i] = value is byte[] binary ? binary.AsSpan().ToArray() : value;
+        }
+
+        return values;
+    }
+
+    /// <summary>Maps supported schema types.</summary>
+    /// <param name="type">CLR type.</param>
+    /// <returns>Physical type.</returns>
+    /// <exception cref="ArgumentException">Unsupported type.</exception>
+    /// <exception cref="ArgumentNullException">Null type.</exception>
+    private static (int Id, string Name) WriteType(Type type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        if (type == typeof(bool))
+        {
+            return (0, "BOOLEAN");
+        }
+
+        if (type == typeof(int))
+        {
+            return (1, "INT32");
+        }
+
+        if (type == typeof(long))
+        {
+            return (WriteValue2, "INT64");
+        }
+
+        if (type == typeof(float))
+        {
+            return (WriteValue4, "FLOAT");
+        }
+
+        if (type == typeof(double))
+        {
+            return (WriteValue5, "DOUBLE");
+        }
+
+        if (type == typeof(string) || type == typeof(byte[]))
+        {
+            return (WriteValue6, "BYTE_ARRAY");
+        }
+
+        throw new ArgumentException("Unsupported schema type.", nameof(type));
+    }
+
+    /// <summary>Serializes a signed compact integer.</summary>
+    /// <param name="value">Value to encode.</param>
+    /// <returns>Compact bytes.</returns>
+    private static byte[] WriteNumber(long value)
+    {
+        var result = new List<byte>();
+        var bits = unchecked((ulong)((value << 1) ^ (value >> WriteValue63)));
+        while (bits >= WriteValue128)
+        {
+            result.Add((byte)((bits & WriteValue127) | WriteValue128));
+            bits >>= WriteValue7;
+        }
+
+        result.Add((byte)bits);
+        return result.ToArray();
+    }
+
+    /// <summary>Serializes a compact binary string.</summary>
+    /// <param name="value">Value to encode.</param>
+    /// <returns>Compact bytes.</returns>
+    private static byte[] WriteString(string value)
+    {
+        var bytes = Encoding.UTF8.GetBytes(value);
+        var length = new List<byte>();
+        var n = (uint)bytes.Length;
+        while (n >= WriteValue128)
+        {
+            length.Add((byte)((n & WriteValue127) | WriteValue128));
+            n >>= WriteValue7;
+        }
+
+        length.Add((byte)n);
+        length.AddRange(bytes);
+        return length.ToArray();
+    }
+
+    /// <summary>Owns state for one output file.</summary>
+    /// <param name="columns">Validated schema.</param>
+    /// <param name="destination">Output stream.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    private sealed class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, CancellationToken cancellationToken)
+    {
+        /// <summary>Accumulated row group metadata.</summary>
+        private readonly List<byte[]> _groups = [];
+
+        /// <summary>Current row group.</summary>
+        private readonly List<object?[]> _batch = [];
+
+        /// <summary>Current file _position.</summary>
+        private long _position;
+
+        /// <summary>Consumes and writes the row source.</summary>
+        /// <param name="rows">Input rows.</param>
+        /// <returns>Written row count.</returns>
+        internal async ValueTask<long> Run(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows)
+        {
+            long count = 0;
+            await Emit("PAR1"u8.ToArray());
+            await using var enumerator = rows.GetAsyncEnumerator(cancellationToken);
+            while (await enumerator.MoveNextAsync().ConfigureAwait(false))
+            {
+                var row = enumerator.Current;
+                cancellationToken.ThrowIfCancellationRequested();
+                ArgumentNullException.ThrowIfNull(row);
+                var values = WriteRow(row, columns);
+                _batch.Add(values);
+                count++;
+                if (_batch.Count == WriteValue1024)
+                {
+                    await Flush();
+                }
+            }
+
+            if (_batch.Count != 0)
+            {
+                await Flush();
+            }
+
+            await Footer(count);
+            return count;
+        }
+
+        /// <summary>Emits bytes and advances the file _position.</summary>
+        /// <param name="bytes">Bytes to emit.</param>
+        /// <returns>Write completion.</returns>
+        private async ValueTask Emit(byte[] bytes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+            _position += bytes.Length;
+        }
+
+        /// <summary>Writes one row group.</summary>
+        /// <returns>Write completion.</returns>
+        private async ValueTask Flush()
+        {
+            var chunks = new List<byte[]>();
+            long size = 0;
+            for (var i = 0; i < columns.Length; i++)
+            {
+                var c = columns[i];
+                var type = WriteType(c.Value);
+                var body = WriteBody(_batch, i, type.Name);
+                var page = new WriteCompact();
+                page.Int(1, 0);
+                page.Int(WriteValue2, body.Length);
+                page.Int(WriteValue3, body.Length);
+                var data = new WriteCompact();
+                data.Int(1, _batch.Count);
+                data.Int(WriteValue2, 0);
+                data.Int(WriteValue3, WriteValue3);
+                data.Int(WriteValue4, WriteValue3);
+                page.Struct(WriteValue5, data.Finish());
+                var header = page.Finish();
+                var offset = _position;
+                var length = header.Length + body.Length;
+                await Emit(header);
+                await Emit(body);
+                size += length;
+                var meta = new WriteCompact();
+                meta.Int(1, type.Id);
+                meta.List(WriteValue2, WriteValue5, [WriteNumber(0), WriteNumber(WriteValue3)]);
+                meta.List(WriteValue3, WriteValue8, [WriteString(c.Key)]);
+                meta.Int(WriteValue4, 0);
+                meta.Int(WriteValue5, _batch.Count, true);
+                meta.Int(WriteValue6, length, true);
+                meta.Int(WriteValue7, length, true);
+                meta.Int(WriteValue9, offset, true);
+                var chunk = new WriteCompact();
+                chunk.Int(WriteValue2, offset, true);
+                chunk.Struct(WriteValue3, meta.Finish());
+                chunks.Add(chunk.Finish());
+            }
+
+            var group = new WriteCompact();
+            group.List(1, WriteValue12, chunks);
+            group.Int(WriteValue2, size, true);
+            group.Int(WriteValue3, _batch.Count, true);
+            _groups.Add(group.Finish());
+            _batch.Clear();
+        }
+
+        /// <summary>Writes final schema and metadata.</summary>
+        /// <param name="count">Total row count.</param>
+        /// <returns>Write completion.</returns>
+        private async ValueTask Footer(long count)
+        {
+            var elements = new List<byte[]>();
+            var root = new WriteCompact();
+            root.Binary(WriteValue4, "schema");
+            root.Int(WriteValue5, columns.Length);
+            elements.Add(root.Finish());
+            foreach (var c in columns)
+            {
+                var element = new WriteCompact();
+                element.Int(1, WriteType(c.Value).Id);
+                element.Int(WriteValue3, 1);
+                element.Binary(WriteValue4, c.Key);
+                if (c.Value == typeof(string))
+                {
+                    element.Int(WriteValue6, 0);
+                }
+
+                elements.Add(element.Finish());
+            }
+
+            var footer = new WriteCompact();
+            footer.Int(1, 1);
+            footer.List(WriteValue2, WriteValue12, elements);
+            footer.Int(WriteValue3, count, true);
+            footer.List(WriteValue4, WriteValue12, _groups);
+            var bytes = footer.Finish();
+            await Emit(bytes);
+            var trailer = new byte[WriteValue8];
+            BinaryPrimitives.WriteInt32LittleEndian(trailer, bytes.Length);
+            "PAR1"u8.CopyTo(trailer.AsSpan(WriteValue4));
+            await Emit(trailer);
+        }
+    }
+}
