@@ -171,7 +171,7 @@ public static class SqlExtensions
             var qualify = match.Groups["qualify"].Value;
             if (Array.Exists(_names, SqlGrammar.WindowCall.IsMatch))
             {
-                _window = BindWindow(grouped, qualify, order, definitions, queries);
+                _window = BindWindow(grouped, qualify, order, definitions, queries, distinct is not null);
                 _order = _window.Order;
             }
             else if (qualify.Length != 0)
@@ -440,16 +440,17 @@ public static class SqlExtensions
         /// <param name="order">Final ordering.</param>
         /// <param name="definitions">Named window specifications.</param>
         /// <param name="queries">Bound subquery values.</param>
+        /// <param name="distinct">Require visible ordering.</param>
         /// <returns>Projection and expanded labels.</returns>
         /// <exception cref="FormatException">Conflicting grouping.</exception>
-        private SqlWindowProjection<T> BindWindow(bool grouped, string qualify, string order, Dictionary<string, string>? definitions, SqlSubqueries? queries)
+        private SqlWindowProjection<T> BindWindow(bool grouped, string qualify, string order, Dictionary<string, string>? definitions, SqlSubqueries? queries, bool distinct)
         {
             if (grouped)
             {
                 throw new FormatException("Apply windows to grouped results through a derived table.");
             }
 
-            return new(_names, _mapping, qualify, order, definitions, queries);
+            return new(_names, _mapping, qualify, order, definitions, queries, distinct);
         }
 
         /// <summary>Orders grouped outputs and applies the requested page bounds.</summary>
