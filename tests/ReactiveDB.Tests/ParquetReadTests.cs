@@ -245,6 +245,16 @@ public sealed class ParquetReadTests
         await Assert.That(count).IsEqualTo(MultipleGroupRows);
     }
 
+    /// <summary>Verifies that legacy INT64 timestamp micros decode with the UTC epoch.</summary>
+    /// <returns>Assertion task.</returns>
+    [Test]
+    public async Task LegacyTimestampEpoch()
+    {
+        await using var stream = AnnotationFile(Wire2, Wire10, -1, true, 0);
+        var row = await Parquet.ReadAsync(stream, default).SingleAsync();
+        await Assert.That(row["x"]).IsEqualTo(DateTime.UnixEpoch);
+    }
+
     /// <summary>Checks integer annotation boundaries against each physical storage kind.</summary>
     /// <returns>Assertion task.</returns>
     [Test]
@@ -253,7 +263,7 @@ public sealed class ParquetReadTests
         const int longBits = Wire32 * Wire2;
         foreach (var physical in new[] { 1, Wire2, Wire6 })
         {
-            for (var converted = Wire10; converted <= Wire19; converted++)
+            for (var converted = Wire7; converted <= Wire19; converted++)
             {
                 var valid = ValidConverted(physical, converted);
                 await CheckAnnotations(physical, converted, -1, valid, true, 0);
@@ -514,7 +524,7 @@ public sealed class ParquetReadTests
     /// <param name="converted">Annotation.</param>
     /// <returns>Validity.</returns>
     private static bool ValidConverted(int physical, int converted) =>
-        (physical, converted) is (1, >= Wire11 and <= Wire13) or (Wire2, Wire14)
+        (physical, converted) is (1, >= Wire11 and <= Wire13) or (Wire2, Wire9 or Wire10 or Wire14)
         or (1, >= Wire15 and <= Wire17) or (Wire2, Wire18);
 
     /// <summary>Checks annotated fixture values.</summary>
