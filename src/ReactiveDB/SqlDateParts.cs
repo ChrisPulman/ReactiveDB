@@ -93,33 +93,10 @@ internal static class SqlDateParts
             : null;
     }
 
-    /// <summary>Binds a named field extractor before evaluating rows.</summary>
-    /// <typeparam name="T">Input row type.</typeparam>
-    /// <param name="name">Uppercase function name.</param>
-    /// <param name="args">Bound arguments.</param>
-    /// <returns>Selector or null for unrelated functions.</returns>
-    /// <exception cref="FormatException">Invalid arity.</exception>
-    private static Func<T, object?>? BindField<T>(string name, List<Func<T, object?>> args)
-    {
-        if (!SqlIntervalFields.Named(name))
-        {
-            return null;
-        }
-
-        if (args.Count != 1)
-        {
-            throw new FormatException($"{name} requires one argument.");
-        }
-
-        var read = args[0];
-        var extract = SqlIntervalFields.Reader(name);
-        return row => read(row) switch
-        {
-            null => null,
-            Interval duration => extract(duration),
-            var value => Evaluate(name, value, false),
-        };
-    }
+    /// <summary>Validates calendar and interval field aliases without evaluating data.</summary>
+    /// <param name="name">Requested field.</param>
+    /// <returns>Whether recognized.</returns>
+    internal static bool IsField(string name) => Units.ContainsKey(name) || SqlIntervalFields.Contains(name);
 
     /// <summary>Evaluates one calendar operation.</summary>
     /// <param name="unit">Singular or plural unit.</param>
@@ -127,7 +104,7 @@ internal static class SqlDateParts
     /// <param name="truncate">Whether to truncate.</param>
     /// <returns>Calendar result.</returns>
     /// <exception cref="FormatException">Invalid unit or operand.</exception>
-    private static object Evaluate(string unit, object value, bool truncate)
+    internal static object Evaluate(string unit, object value, bool truncate)
     {
         const int monthsPerQuarter = 3;
         if (value is Interval duration)
@@ -210,6 +187,34 @@ internal static class SqlDateParts
             DateField.Minute => clock.Minute,
             DateField.Second => clock.Second,
             _ => (int)((clock.Ticks % TimeSpan.TicksPerMinute) / ticks),
+        };
+    }
+
+    /// <summary>Binds a named field extractor before evaluating rows.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Uppercase function name.</param>
+    /// <param name="args">Bound arguments.</param>
+    /// <returns>Selector or null for unrelated functions.</returns>
+    /// <exception cref="FormatException">Invalid arity.</exception>
+    private static Func<T, object?>? BindField<T>(string name, List<Func<T, object?>> args)
+    {
+        if (!SqlIntervalFields.Named(name))
+        {
+            return null;
+        }
+
+        if (args.Count != 1)
+        {
+            throw new FormatException($"{name} requires one argument.");
+        }
+
+        var read = args[0];
+        var extract = SqlIntervalFields.Reader(name);
+        return row => read(row) switch
+        {
+            null => null,
+            Interval duration => extract(duration),
+            var value => Evaluate(name, value, false),
         };
     }
 }

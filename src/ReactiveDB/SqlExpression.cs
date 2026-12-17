@@ -447,7 +447,48 @@ internal sealed class SqlExpression<T>(
             return ExtractPart();
         }
 
+        if ((name.Equals("DATE_PART", StringComparison.OrdinalIgnoreCase) || name.Equals("DATEPART", StringComparison.OrdinalIgnoreCase))
+            && text.AsSpan(_offset).TrimStart().StartsWith('['))
+        {
+            return DatePartFields();
+        }
+
         return SqlStructEdit.Named(name) ? StructPack(name.ToUpperInvariant()) : OrdinaryCall(name);
+    }
+
+    /// <summary>Binds a constant list of calendar field names to a structured result.</summary>
+    /// <returns>Record-valued date extraction.</returns>
+    /// <exception cref="FormatException">Nonconstant or duplicate names.</exception>
+    private Func<T, object?> DatePartFields()
+    {
+        Advance();
+        Require("[");
+        var names = new List<string>();
+        if (_current != "]")
+        {
+            while (true)
+            {
+                if (!_current.StartsWith('\u0027'))
+                {
+                    throw new FormatException("Date part fields must be constant strings.");
+                }
+
+                names.Add((string)SqlConstants.ConvertLiteral(_current)!);
+                Advance();
+                if (_current != ",")
+                {
+                    break;
+                }
+
+                Advance();
+            }
+        }
+
+        Require("]");
+        Require(",");
+        var input = Value();
+        Require(")");
+        return SqlDatePartFields.Bind(names, input);
     }
 
     /// <summary>Reads a calendar field followed by its source expression.</summary>

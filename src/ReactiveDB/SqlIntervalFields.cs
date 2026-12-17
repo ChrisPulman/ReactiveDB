@@ -33,6 +33,12 @@ internal static class SqlIntervalFields
         "MILLENNIUM", "CENTURY", "DECADE", "YEAR", "QUARTER", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MILLISECOND", "MICROSECOND", "EPOCH",
     }.ToFrozenSet(StringComparer.Ordinal);
 
+    /// <summary>Checks whether a unit alias is recognized.</summary>
+    /// <param name="name">Requested unit.</param>
+    /// <returns>Whether supported.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool Contains(string name) => Fields.ContainsKey(name);
+
     /// <summary>Recognizes scalar field names without claiming short aliases such as min.</summary>
     /// <param name="name">Uppercase function identifier.</param>
     /// <returns>Whether to bind a direct extraction.</returns>
