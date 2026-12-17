@@ -77,6 +77,11 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     /// <exception cref="FormatException">Invalid operands.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "JSON_KEYS")
+        {
+            return SqlJsonKeys.Bind(args);
+        }
+
         if (name == "MAP" && args.Count == 0)
         {
             return static _ => Empty;
