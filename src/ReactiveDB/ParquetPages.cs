@@ -76,7 +76,7 @@ internal static class ParquetPages
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(type);
-        if (count is < 0 or > MaximumValues || codec is < 0 or > Tag2)
+        if (count is < 0 or > MaximumValues || !IsSupportedCodec(codec))
         {
             throw new FormatException("Invalid column parameters.");
         }
@@ -145,10 +145,15 @@ internal static class ParquetPages
     /// <exception cref="FormatException">Invalid page data.</exception>
     private static byte[] Expand(byte[] data, int codec, int expected)
     {
-        var compressed = codec == Tag2 ? ParquetGzip.Decompress : (Func<byte[], int, byte[]>)ParquetSnappy.Decompress;
+        var compressed = codec switch { Tag2 => ParquetGzip.Decompress, Tag4 => ParquetBrotli.Decompress, Tag7 => ParquetLz4.Decompress, _ => (Func<byte[], int, byte[]>)ParquetSnappy.Decompress };
         var expanded = codec == 0 || (data.Length == 0 && expected == 0) ? data : compressed(data, expected);
         return expanded.Length == expected ? expanded : throw new FormatException("Page length mismatch.");
     }
+
+    /// <summary>Checks supported compression identifiers.</summary>
+    /// <param name="codec">Compression identifier.</param>
+    /// <returns>Whether the codec can be decoded.</returns>
+    private static bool IsSupportedCodec(int codec) => codec is 0 or 1 or Tag2 or Tag4 or Tag7;
 
     /// <summary>Reads dictionary values.</summary>
     /// <param name="header">The header value.</param>
