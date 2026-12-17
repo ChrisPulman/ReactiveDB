@@ -9,6 +9,12 @@ namespace ReactiveDB;
 /// <summary>Builds calendar and clock values from scalar parts.</summary>
 internal static class SqlTemporalConstructor
 {
+    /// <summary>Aware timestamp function name.</summary>
+    private const string AwareName = "MAKE_TIMESTAMPTZ";
+
+    /// <summary>Maximum component count.</summary>
+    private const int ZonedParts = 7;
+
     /// <summary>Number of components in a timestamp.</summary>
     private const int TimestampParts = 6;
 
@@ -19,6 +25,7 @@ internal static class SqlTemporalConstructor
     /// <param name="name">Uppercase SQL name.</param>
     /// <returns>Whether supported.</returns>
     internal static bool Supports(string name) => SqlIntervalConstructor.Supports(name)
+        || name == AwareName
         || name is "TIME_BUCKET" or "MAKE_DATE" or "MAKE_TIME" or "MAKE_TIMESTAMP" or "MAKE_TIMESTAMP_MS" or "MAKE_TIMESTAMP_NS";
 
     /// <summary>Validates constructor arity.</summary>
@@ -44,6 +51,7 @@ internal static class SqlTemporalConstructor
             "MAKE_DATE" => args.Count is 1 or Three,
             "MAKE_TIME" => args.Count == Three,
             "MAKE_TIMESTAMP" => args.Count is 1 or TimestampParts,
+            AwareName => args.Count is 1 or TimestampParts or ZonedParts,
             _ => args.Count == 1,
         };
         if (!valid)
@@ -96,10 +104,11 @@ internal static class SqlTemporalConstructor
                 return new TimeOnly(ClockTicks(values, 0));
             }
 
-            if (values.Length == TimestampParts)
+            if (values.Length >= TimestampParts)
             {
                 var date = new DateOnly(Integer(values[0]), Integer(values[1]), Integer(values[2]));
-                return date.ToDateTime(TimeOnly.MinValue).AddTicks(ClockTicks(values, Three));
+                var local = date.ToDateTime(TimeOnly.MinValue).AddTicks(ClockTicks(values, Three));
+                return Timestamp(name, values, local);
             }
 
             var n = Convert.ToInt64(values[0], CultureInfo.InvariantCulture);
@@ -110,12 +119,29 @@ internal static class SqlTemporalConstructor
                 "MAKE_TIMESTAMP_NS" => n / nanosecondsPerTick,
                 _ => checked(n * TimeSpan.TicksPerMicrosecond),
             };
-            return DateTime.SpecifyKind(DateTime.UnixEpoch.AddTicks(ticks), DateTimeKind.Unspecified);
+            var timestamp = DateTime.UnixEpoch.AddTicks(ticks);
+            return name == AwareName ? new DateTimeOffset(timestamp) : (object)DateTime.SpecifyKind(timestamp, DateTimeKind.Unspecified);
         }
-        catch (Exception error) when (error is ArgumentOutOfRangeException or OverflowException or InvalidCastException)
+        catch (Exception error) when (error is ArgumentException or OverflowException or InvalidCastException or TimeZoneNotFoundException or InvalidTimeZoneException)
         {
             throw new FormatException("Invalid temporal constructor value.", error);
         }
+    }
+
+    /// <summary>Applies a zone to calendar components.</summary>
+    /// <param name="name">Constructor name.</param>
+    /// <param name="values">Arguments.</param>
+    /// <param name="local">Local timestamp.</param>
+    /// <returns>Timestamp value.</returns>
+    private static object Timestamp(string name, ReadOnlySpan<object> values, DateTime local)
+    {
+        if (name != AwareName)
+        {
+            return local;
+        }
+
+        var zone = values.Length == ZonedParts ? TimeZoneInfo.FindSystemTimeZoneById(Convert.ToString(values[TimestampParts], CultureInfo.InvariantCulture)!) : TimeZoneInfo.Utc;
+        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
     }
 
     /// <summary>Builds dates from parts, a named structure or days since the epoch.</summary>
@@ -169,7 +195,7 @@ internal static class SqlTemporalConstructor
     private static int Integer(object value) => Convert.ToInt32(value, CultureInfo.InvariantCulture);
 
     /// <summary>Inline storage for the largest constructor signature.</summary>
-    [System.Runtime.CompilerServices.InlineArray(TimestampParts)]
+    [System.Runtime.CompilerServices.InlineArray(ZonedParts)]
     private struct Components
     {
         /// <summary>First component in the inline buffer.</summary>
