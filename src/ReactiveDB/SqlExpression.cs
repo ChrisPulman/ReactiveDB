@@ -430,8 +430,35 @@ internal sealed class SqlExpression<T>(
     /// <summary>Reads a comma-separated function call.</summary>
     /// <param name="name">Function name.</param>
     /// <returns>Function selector.</returns>
-    private Func<T, object?> Call(string name) =>
-        SqlStructEdit.Named(name) ? StructPack(name.ToUpperInvariant()) : OrdinaryCall(name);
+    private Func<T, object?> Call(string name)
+    {
+        if (name.Equals("EXTRACT", StringComparison.OrdinalIgnoreCase))
+        {
+            return ExtractPart();
+        }
+
+        return SqlStructEdit.Named(name) ? StructPack(name.ToUpperInvariant()) : OrdinaryCall(name);
+    }
+
+    /// <summary>Reads a calendar field followed by its source expression.</summary>
+    /// <returns>Bound date-part function.</returns>
+    /// <exception cref="FormatException">Malformed extraction syntax.</exception>
+    private Func<T, object?> ExtractPart()
+    {
+        Advance();
+        var field = _current;
+        if (field.Length == 0)
+        {
+            throw new FormatException("Expected an extraction field.");
+        }
+
+        var unit = field[0] == '\'' ? (string)SqlConstants.ConvertLiteral(field)! : field;
+        Advance();
+        Require("FROM");
+        var source = Value();
+        Require(")");
+        return SqlDateParts.Bind("DATE_PART", new List<Func<T, object?>> { _ => unit, source })!;
+    }
 
     /// <summary>Reads an ordinary function call.</summary>
     /// <param name="name">Function.</param>
