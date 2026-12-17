@@ -10,11 +10,14 @@ namespace ReactiveDB;
 /// <summary>Reads JSON values using inspection paths.</summary>
 internal static class SqlJsonRead
 {
+    /// <summary>Existence function name.</summary>
+    private const string ExistsFunction = "JSON_EXISTS";
+
     /// <summary>Recognizes extraction functions.</summary>
     /// <param name="name">Function name.</param>
     /// <returns>Whether supported.</returns>
     internal static bool IsFunction(string name) => name is
-        "JSON_EXTRACT" or "JSON_EXTRACT_PATH" or "JSON_EXTRACT_STRING" or "JSON_EXTRACT_PATH_TEXT" or "JSON_VALUE" or "JSON_EXISTS";
+        "JSON_EXTRACT" or "JSON_EXTRACT_PATH" or "JSON_EXTRACT_STRING" or "JSON_EXTRACT_PATH_TEXT" or "JSON_VALUE" or ExistsFunction;
 
     /// <summary>Binds extraction.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -74,13 +77,35 @@ internal static class SqlJsonRead
             return results.ToArray();
         }
 
-        var value = SqlJsonInspect.ResolvePath(root, Convert.ToString(path, CultureInfo.InvariantCulture)!);
-        if (name == "JSON_EXISTS")
+        var text = Convert.ToString(path, CultureInfo.InvariantCulture)!;
+        var matches = SqlJsonWildcard.Resolve(root, text);
+        if (matches is not null)
+        {
+            return ConvertMatches(name, matches);
+        }
+
+        var value = SqlJsonInspect.ResolvePath(root, text);
+        if (name == ExistsFunction)
         {
             return value is not null;
         }
 
         return value is null ? null : ConvertValue(name, value.Value);
+    }
+
+    /// <summary>Converts an ordered wildcard selection.</summary>
+    /// <param name="name">Function.</param>
+    /// <param name="matches">Selected values.</param>
+    /// <returns>SQL list.</returns>
+    private static object?[] ConvertMatches(string name, List<JsonElement> matches)
+    {
+        var results = new object?[matches.Count];
+        for (var index = 0; index < matches.Count; index++)
+        {
+            results[index] = name == ExistsFunction ? true : ConvertValue(name, matches[index]);
+        }
+
+        return results;
     }
 
     /// <summary>Converts the selected JSON value.</summary>

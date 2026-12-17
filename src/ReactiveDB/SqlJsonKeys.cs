@@ -50,7 +50,7 @@ internal static class SqlJsonKeys
             using var document = JsonDocument.Parse(json);
             if (path is string scalar)
             {
-                return Keys(SqlJsonInspect.ResolvePath(document.RootElement, scalar));
+                return Select(document.RootElement, scalar);
             }
 
             if (path is IEnumerable paths)
@@ -65,7 +65,7 @@ internal static class SqlJsonKeys
                     }
 
                     result.Add(item is string text
-                        ? Keys(SqlJsonInspect.ResolvePath(document.RootElement, text))
+                        ? Select(document.RootElement, text)
                         : throw new FormatException("JSON paths must be strings."));
                 }
 
@@ -78,6 +78,27 @@ internal static class SqlJsonKeys
         {
             throw new FormatException("Invalid JSON document.", exception);
         }
+    }
+
+    /// <summary>Selects scalar or wildcard object keys.</summary>
+    /// <param name="root">Document root.</param>
+    /// <param name="path">Selection path.</param>
+    /// <returns>Selected key lists.</returns>
+    private static object?[]? Select(JsonElement root, string path)
+    {
+        var matches = SqlJsonWildcard.Resolve(root, path);
+        if (matches is null)
+        {
+            return Keys(SqlJsonInspect.ResolvePath(root, path));
+        }
+
+        var result = new object?[matches.Count];
+        for (var index = 0; index < matches.Count; index++)
+        {
+            result[index] = Keys(matches[index]);
+        }
+
+        return result;
     }
 
     /// <summary>Copies object keys in document order.</summary>
