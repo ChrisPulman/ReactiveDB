@@ -26,6 +26,15 @@ internal sealed class SqlExpression<T>(
     private static readonly FrozenDictionary<string, Func<object, object>> Unary = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
         ["ABS"] = Absolute,
+        ["SIN"] = static value => Math.Sin(SqlTrigonometry.Number(value)),
+        ["COS"] = static value => Math.Cos(SqlTrigonometry.Number(value)),
+        ["TAN"] = static value => Math.Tan(SqlTrigonometry.Number(value)),
+        ["COT"] = static value => 1 / Math.Tan(SqlTrigonometry.Number(value)),
+        ["ATAN"] = static value => Math.Atan(SqlTrigonometry.Number(value)),
+        ["ASIN"] = static value => Math.Asin(SqlTrigonometry.Domain(value)),
+        ["ACOS"] = static value => Math.Acos(SqlTrigonometry.Domain(value)),
+        ["DEGREES"] = SqlTrigonometry.Degrees,
+        ["RADIANS"] = SqlTrigonometry.Radians,
         ["ISFINITE"] = SqlFinite.Finite,
         ["ISINF"] = SqlFinite.Infinite,
         ["ISNAN"] = SqlFinite.NaN,
@@ -176,6 +185,8 @@ internal sealed class SqlExpression<T>(
 
         return name switch
         {
+            "PI" when args.Count == 0 => static _ => Math.PI,
+            "ATAN2" when args.Count == pair => row => args[0](row) is { } y && args[1](row) is { } x ? Math.Atan2(SqlTrigonometry.Number(y), SqlTrigonometry.Number(x)) : null,
             "STRFTIME" when args.Count == pair => row => SqlDateFormat.Format(args[0](row), args[1](row)),
             "CONCAT" when args.Count > 0 => row => Concatenate(args, row),
             "COALESCE" when args.Count > 0 => SqlStructReader<T>.Choice(args, row => Coalesce(args, row)),
