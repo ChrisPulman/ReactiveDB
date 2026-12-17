@@ -133,7 +133,7 @@ public sealed class SqlScalarTests
     [Arguments("SELECT LOWER() AS value")]
     [Arguments("SELECT UPPER('a', 'b') AS value")]
     [Arguments("SELECT LENGTH() AS value")]
-    [Arguments("SELECT TRIM('a', 'b') AS value")]
+    [Arguments("SELECT TRIM('a', 'b', 'c') AS value")]
     [Arguments("SELECT ABS() AS value")]
     [Arguments("SELECT COALESCE() AS value")]
     [Arguments("SELECT NULLIF('a') AS value")]
