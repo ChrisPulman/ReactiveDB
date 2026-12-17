@@ -13,6 +13,12 @@ namespace ReactiveDB;
 /// <summary>Reflection-free SQL SELECT over mapped asynchronous rows.</summary>
 public static class SqlExtensions
 {
+    /// <summary>Limit capture.</summary>
+    private const string LimitGroup = "limit";
+
+    /// <summary>Offset capture.</summary>
+    private const string OffsetGroup = "offset";
+
     /// <summary>Extension members for <c>IAsyncEnumerable&lt;T&gt;</c>.</summary>
     /// <typeparam name="T">The row type.</typeparam>
     /// <param name="source">The row stream.</param>
@@ -60,6 +66,7 @@ public static class SqlExtensions
     /// <param name="queries">Bound subquery values.</param>
     /// <param name="layout">Direct source table layout.</param>
     /// <returns>Executable stream.</returns>
+    /// <exception cref="FormatException">Invalid percentage limit.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static SqlResult Bind<T>(
         IAsyncEnumerable<T> source,
@@ -70,6 +77,28 @@ public static class SqlExtensions
         SqlSubqueries? queries = null,
         SqlLayout? layout = null)
     {
+        if (statement.Groups[LimitGroup].Value.EndsWith('%'))
+        {
+            var limit = statement.Groups[LimitGroup];
+            var percent = decimal.Parse(limit.Value.AsSpan(0, limit.Length - 1).Trim(), CultureInfo.InvariantCulture);
+            if (percent > SqlPercentLimit.Whole)
+            {
+                throw new FormatException("LIMIT percentage must be between zero and 100.");
+            }
+
+            var offset = statement.Groups[OffsetGroup];
+            var skip = offset.Success ? int.Parse(offset.Value, CultureInfo.InvariantCulture) : 0;
+            var text = statement.Value;
+            if (offset.Success)
+            {
+                text = text.Remove(offset.Index - statement.Index, offset.Length).Insert(offset.Index - statement.Index, "0");
+            }
+
+            text = text.Remove(limit.Index - statement.Index, limit.Length).Insert(limit.Index - statement.Index, int.MaxValue.ToString(CultureInfo.InvariantCulture));
+            var result = Bind(source, SqlGrammar.Parse(text), columns, cancellationToken, visible, queries, layout);
+            return result with { Rows = SqlPercentLimit.Read(result.Rows, percent, skip, cancellationToken) };
+        }
+
         if (queries?.RequiresApply(statement) == true)
         {
             var mapped = new Dictionary<string, Func<SqlApplied<T>, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -192,8 +221,8 @@ public static class SqlExtensions
                 _projector = new(_names, _mapping);
             }
 
-            _limit = match.Groups["limit"].Success ? int.Parse(match.Groups["limit"].Value, CultureInfo.InvariantCulture) : int.MaxValue;
-            _offset = match.Groups["offset"].Success ? int.Parse(match.Groups["offset"].Value, CultureInfo.InvariantCulture) : 0;
+            _limit = match.Groups[LimitGroup].Success ? int.Parse(match.Groups[LimitGroup].Value, CultureInfo.InvariantCulture) : int.MaxValue;
+            _offset = match.Groups[OffsetGroup].Success ? int.Parse(match.Groups[OffsetGroup].Value, CultureInfo.InvariantCulture) : 0;
             if (distinct is not null)
             {
                 _pipeline = BindDistinct(distinct, expansion, queries);

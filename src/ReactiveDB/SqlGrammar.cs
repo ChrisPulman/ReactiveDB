@@ -137,7 +137,7 @@ internal static class SqlGrammar
         + @"(?:\s+WINDOW\s+(?<windows>(?:[^';]|'(?:[^']|'')*')+?\)))?"
         + @"(?:\s+QUALIFY\s+(?<qualify>(?:[^';]|'(?:[^']|'')*')+?))?"
         + @"(?:\s+ORDER\s+BY\s+(?<order>(?:[\w\s,.]|\((?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*\))+?))?"
-        + @"(?:\s+LIMIT\s+(?<limit>\d+))?(?:\s+OFFSET\s+(?<offset>\d+))?\s*;?\s*\z",
+        + @"(?:\s+LIMIT\s+(?<limit>\d+|(?:\d+(?:\.\d*)?|\.\d+)\s*%))?(?:\s+OFFSET\s+(?<offset>\d+))?\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
