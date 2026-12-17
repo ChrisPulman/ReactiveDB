@@ -47,13 +47,14 @@ internal sealed class SqlRegex(bool whole)
     /// <summary>Reuses the last parsed pattern when consecutive rows match.</summary>
     /// <param name="expression">Pattern text.</param>
     /// <param name="ignoreCase">Ignore character case.</param>
+    /// <param name="dotNewline">Allow dots to consume newlines.</param>
     /// <returns>Parsed pattern.</returns>
-    internal SqlNamePattern Resolve(string expression, bool ignoreCase)
+    internal SqlNamePattern Resolve(string expression, bool ignoreCase, bool dotNewline = false)
     {
         var parsed = Volatile.Read(ref _pattern);
-        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase))
+        if (parsed is null || !parsed.MatchesPattern(expression, ignoreCase, dotNewline))
         {
-            parsed = new(expression, whole, false, ignoreCase);
+            parsed = new(expression, whole, false, ignoreCase, dotNewline);
             Volatile.Write(ref _pattern, parsed);
         }
 
@@ -134,6 +135,6 @@ internal sealed class SqlRegex(bool whole)
             return SqlComparison.Box(whole ? string.Equals(text, expression, comparison) : text.Contains(expression, comparison));
         }
 
-        return SqlComparison.Box((dotNewline ? new SqlNamePattern(expression, whole, false, ignoreCase, true) : Resolve(expression, ignoreCase)).Match(text) is not null);
+        return SqlComparison.Box(Resolve(expression, ignoreCase, dotNewline).Match(text) is not null);
     }
 }

@@ -23,4 +23,12 @@ public sealed class RegexNewlineFlagsTests
             "SELECT regexp_matches('a\nb','a.b','s'), regexp_full_match('a\nb','a.b','ps'), regexp_matches('A\nB','a.b','si'), regexp_matches('a.b','a.b','ls')",
             [[true, true, true, true]]);
     }
+
+    /// <summary>Checks that the cache includes newline mode and reuses repeated modes.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChangingModes() => GroupingAssertions.CheckAsync(
+        "SELECT regexp_matches('a\nb','a.b',f), regexp_full_match('a\nb','a.b',f) FROM (VALUES ('s'),('s'),('n'),('n'),('s')) t(f)",
+        [[true, true], [true, true], [false, false], [false, false], [true, true]]);
 }

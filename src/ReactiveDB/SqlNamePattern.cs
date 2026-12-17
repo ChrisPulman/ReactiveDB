@@ -28,6 +28,9 @@ internal sealed class SqlNamePattern
     /// <summary>Source expression.</summary>
     private readonly string _pattern;
 
+    /// <summary>Whether dots consume newlines.</summary>
+    private readonly bool _dotNewline;
+
     /// <summary>Whether the expression must consume the entire name.</summary>
     private readonly bool _whole;
 
@@ -61,6 +64,7 @@ internal sealed class SqlNamePattern
 
         _comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         _pattern = pattern;
+        _dotNewline = dotNewline;
         _whole = whole;
         _glob = glob;
         if (!whole && !LiteralText().ContainsAny(Operators))
@@ -160,9 +164,10 @@ internal sealed class SqlNamePattern
     /// <summary>Checks the pattern and case option for a repeated match.</summary>
     /// <param name="pattern">Pattern text.</param>
     /// <param name="ignoreCase">Ignore character case.</param>
+    /// <param name="dotNewline">Allow dots to consume newlines.</param>
     /// <returns>Whether this parsed expression can be reused.</returns>
-    internal bool MatchesPattern(string pattern, bool ignoreCase) =>
-        _pattern == pattern && _comparison == (ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    internal bool MatchesPattern(string pattern, bool ignoreCase, bool dotNewline = false) =>
+        _pattern == pattern && _dotNewline == dotNewline && _comparison == (ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>Creates a deterministic pattern validation error.</summary>
     /// <returns>A validation exception.</returns>
