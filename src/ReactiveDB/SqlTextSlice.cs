@@ -23,7 +23,7 @@ internal static class SqlTextSlice
     /// <returns>A scalar function or null for a different function family.</returns>
     /// <exception cref="FormatException">Invalid regex arguments.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args) =>
-        SqlRegexSplit.Bind(name, args) ?? BindText(name, args);
+        SqlRegexSplit.Bind(name, args) ?? SqlTextCode.Bind(name, args) ?? BindText(name, args);
 
     /// <summary>Binds text slicing expressions.</summary>
     /// <typeparam name="T">Source row.</typeparam>
