@@ -9,6 +9,30 @@ namespace ReactiveDB;
 /// <summary>Matches whole SQL strings without compiling regular expressions or allocating substrings.</summary>
 internal static class SqlLike
 {
+    /// <summary>Binds scalar LIKE functions with a custom escape.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Uppercase function name.</param>
+    /// <param name="args">Argument readers.</param>
+    /// <returns>The bound operation, or null for another function.</returns>
+    /// <exception cref="FormatException">Invalid argument count.</exception>
+    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
+    {
+        const string notIlike = "NOT_ILIKE_ESCAPE";
+        if (name is not ("LIKE_ESCAPE" or "NOT_LIKE_ESCAPE" or "ILIKE_ESCAPE" or notIlike))
+        {
+            return null;
+        }
+
+        if (args.Count != 3)
+        {
+            throw new FormatException($"{name} requires three arguments.");
+        }
+
+        var insensitive = name is "ILIKE_ESCAPE" or notIlike;
+        var negate = name is "NOT_LIKE_ESCAPE" or notIlike;
+        return row => SqlComparison.Box(Match(args[0](row), args[1](row), args[2](row), insensitive) ^ negate);
+    }
+
     /// <summary>Applies SQL null semantics and validates an optional single-character escape.</summary>
     /// <param name="input">Value to match.</param>
     /// <param name="pattern">Pattern containing percent and underscore wildcards.</param>
