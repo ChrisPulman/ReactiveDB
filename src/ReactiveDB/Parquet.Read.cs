@@ -252,6 +252,11 @@ public static partial class Parquet
     private static void ReadConvert(Dictionary<int, object> field, long physical, object?[] values)
     {
         var utf8 = field.ContainsKey(ReadValue6) && ReadNumber(field, ReadValue6) == 0;
+        if (ReadConvertTimestamp(field, physical, values))
+        {
+            return;
+        }
+
         if (field.TryGetValue(ReadLogicalTypeField, out var logical))
         {
             var annotation = ReadStruct(logical);
