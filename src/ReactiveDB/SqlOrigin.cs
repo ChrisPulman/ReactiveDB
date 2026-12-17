@@ -16,9 +16,19 @@ internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? 
     /// <summary>Applies the default integer type to untyped null elements.</summary>
     /// <param name="type">Bound declaration.</param>
     /// <returns>Usable catalog type.</returns>
-    internal static string Resolve(string type) => type.StartsWith("NULL", StringComparison.Ordinal)
-        ? string.Concat("INTEGER", type.AsSpan("NULL".Length))
-        : type;
+    internal static string Resolve(string type)
+    {
+        if (type.StartsWith("NULL", StringComparison.Ordinal))
+        {
+            return string.Concat("INTEGER", type.AsSpan("NULL".Length));
+        }
+
+        return SqlSetStruct.IsStruct(type)
+            ? type.Replace(" NULL,", " INTEGER,", StringComparison.Ordinal)
+                .Replace(" NULL)", " INTEGER)", StringComparison.Ordinal)
+                .Replace(" NULL[", " INTEGER[", StringComparison.Ordinal)
+            : type;
+    }
 
     /// <summary>Resolves a remaining untyped null only at an external schema boundary.</summary>
     /// <param name="index">Projection ordinal.</param>

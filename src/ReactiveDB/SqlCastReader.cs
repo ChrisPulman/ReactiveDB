@@ -51,6 +51,7 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
     /// <returns>Known declaration, or null for an untyped expression.</returns>
     internal static string? TypeOf(object? target) => target switch
     {
+        SqlStructReader<T> record => record.Declaration(),
         SqlLiteralReader<T> literal => literal.Declaration(),
         SqlDeclaredReader<T> declared => declared.Declaration,
         SqlCastReader<T> reader => reader.Declaration,

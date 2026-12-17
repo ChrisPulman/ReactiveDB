@@ -571,8 +571,9 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         {
             var column = relation.Names[i];
             object? Read(Row row) => row[column];
-            var reader = relation.Origin?.Structs?[i] is { } fields ? fields.Rebind(Read) : Read;
-            columns.Add(column, SqlDeclaredReader<Row>.Bind(reader, relation.Origin?.CastTypes?[i]));
+            columns.Add(column, relation.Origin?.Structs?[i] is { } fields
+                ? fields.Rebind(Read)
+                : SqlDeclaredReader<Row>.Bind(Read, relation.Origin?.CastTypes?[i]));
         }
 
         return SqlExtensions.Bind(relation.Rows, statement, columns, cancellationToken, queries: queries);

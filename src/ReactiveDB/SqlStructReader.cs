@@ -12,7 +12,8 @@ namespace ReactiveDB;
 /// <param name="names">Field names.</param>
 /// <param name="readers">Field expressions.</param>
 /// <param name="read">Complete struct expression.</param>
-internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object?>> readers, Func<T, object?> read) : ISqlStruct
+/// <param name="packed">Whether fields can be evaluated directly in constructor order.</param>
+internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object?>> readers, Func<T, object?> read, bool packed = false) : ISqlStruct
 {
     /// <summary>Gets the conditional source for a field that is itself a struct.</summary>
     internal ChoiceField? Conditional => read.Target as ChoiceField;
@@ -117,10 +118,34 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
             var key = names[i];
             object? Field(Row row) =>
                 readColumn(row) is { } value ? ReadConditionalField(value, key) : null;
-            bound.Add(readers[i].Target is ISqlStruct nested ? nested.Rebind(Field) : Field);
+            bound.Add(readers[i].Target is ISqlStruct nested ? nested.Rebind(Field) : SqlDeclaredReader<Row>.Bind(Field, SqlCastReader<T>.TypeOf(readers[i].Target)));
         }
 
         return new SqlStructReader<Row>(names, bound, readColumn).Read;
+    }
+
+    /// <summary>Combines direct construction with set conversion when field order is preserved.</summary>
+    /// <param name="target">Combined output fields.</param>
+    /// <returns>Fused constructor, or null if the original expression must run.</returns>
+    internal Func<T, object?>? Promote(SqlStructType target) => packed ? target.Constructor(names, readers) : null;
+
+    /// <summary>Infers the named result type without evaluating field expressions.</summary>
+    /// <returns>A declaration when all field types are known.</returns>
+    internal string? Declaration()
+    {
+        var fields = new string[names.Count];
+        for (var index = 0; index < names.Count; index++)
+        {
+            var type = SqlCastReader<T>.TypeOf(readers[index].Target);
+            if (type is null)
+            {
+                return null;
+            }
+
+            fields[index] = $"{names[index]} {type}";
+        }
+
+        return $"STRUCT({string.Join(", ", fields)})";
     }
 
     /// <summary>Appends bound fields in declaration order.</summary>

@@ -59,7 +59,7 @@ internal static class SqlStructEdit
     /// <returns>Bound constructor.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static Func<T, object?> Pack<T>(List<string> names, List<Func<T, object?>> readers) =>
-        new SqlStructReader<T>(names, readers, row => SqlStruct.Pack(names, readers, row)).Read;
+        new SqlStructReader<T>(names, readers, row => SqlStruct.Pack(names, readers, row), true).Read;
 
     /// <summary>Binds known field changes once while retaining a fallback for mapped dictionaries.</summary>
     /// <typeparam name="T">Row.</typeparam>
