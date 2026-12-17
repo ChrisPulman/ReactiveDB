@@ -100,6 +100,22 @@ internal static class SqlStringFormat
     {
         var colon = field.IndexOf(':');
         var indexText = colon < 0 ? field : field[..colon];
+        var index = SelectIndex(indexText, values.Length - 1, ref automatic, ref mode);
+        var specification = colon < 0 ? string.Empty : field[(colon + 1)..];
+        specification = ExpandSpecification(specification, values, ref automatic, ref mode);
+
+        return Render(values[index + 1]!, specification);
+    }
+
+    /// <summary>Selects a replacement argument.</summary>
+    /// <param name="indexText">Index text.</param>
+    /// <param name="count">Argument count.</param>
+    /// <param name="automatic">Automatic index.</param>
+    /// <param name="mode">Index mode.</param>
+    /// <returns>Argument index.</returns>
+    /// <exception cref="FormatException">Invalid argument index.</exception>
+    private static int SelectIndex(string indexText, int count, ref int automatic, ref int mode)
+    {
         var nextMode = indexText.Length == 0 ? 1 : PositionalMode;
         if (mode != 0 && mode != nextMode)
         {
@@ -112,20 +128,17 @@ internal static class SqlStringFormat
         {
             automatic++;
         }
-        else
+        else if (!int.TryParse(indexText, NumberStyles.None, CultureInfo.InvariantCulture, out index))
         {
-            index = int.Parse(indexText, NumberStyles.None, CultureInfo.InvariantCulture);
+            throw new FormatException("Invalid format argument index.");
         }
 
-        if (index >= values.Length - 1)
+        if (index >= count)
         {
             throw new FormatException("Format argument index is out of range.");
         }
 
-        var specification = colon < 0 ? string.Empty : field[(colon + 1)..];
-        specification = ExpandSpecification(specification, values, ref automatic, ref mode);
-
-        return Render(values[index + 1]!, specification);
+        return index;
     }
 
     /// <summary>Renders one value using SQL width and precision syntax.</summary>
@@ -207,7 +220,15 @@ internal static class SqlStringFormat
         {
             var start = specification.IndexOf('{');
             var end = specification.IndexOf('}', start);
-            var dynamicText = Field(specification[(start + 1)..end], values, ref automatic, ref mode);
+            var index = SelectIndex(specification[(start + 1)..end], values.Length - 1, ref automatic, ref mode);
+            var value = values[index + 1]!;
+            var type = Type.GetTypeCode(value.GetType());
+            if (type is < TypeCode.SByte or > TypeCode.UInt64)
+            {
+                throw new FormatException("Dynamic dimensions require integral arguments.");
+            }
+
+            var dynamicText = Convert.ToString(value, CultureInfo.InvariantCulture)!;
             if (!int.TryParse(dynamicText, NumberStyles.None, CultureInfo.InvariantCulture, out _))
             {
                 throw new FormatException("Dynamic width and precision require nonnegative integers.");
