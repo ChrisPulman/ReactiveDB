@@ -27,6 +27,11 @@ internal static class SqlJsonAggregate
             return static value => value;
         }
 
+        if (expression.StartsWith("JSON_GROUP_STRUCTURE", StringComparison.OrdinalIgnoreCase))
+        {
+            return Structure;
+        }
+
         var array = expression.StartsWith("JSON_GROUP_ARRAY", StringComparison.OrdinalIgnoreCase);
         var open = array ? "[" : "{";
         var close = array ? "]" : "}";
@@ -64,5 +69,19 @@ internal static class SqlJsonAggregate
             var text = (string?)json(values);
             return array ? text ?? "null" : text![1..^1];
         };
+    }
+
+    /// <summary>Infers the combined structure of serialized observations.</summary>
+    /// <param name="value">Combined JSON observations.</param>
+    /// <returns>Combined schema or null for an empty group.</returns>
+    private static string? Structure(object? value)
+    {
+        if (value is not string text)
+        {
+            return null;
+        }
+
+        using var document = System.Text.Json.JsonDocument.Parse($"[{text}]");
+        return ((System.Text.Json.Nodes.JsonArray)SqlJsonSchema.Infer(document.RootElement))[0]!.ToJsonString();
     }
 }
