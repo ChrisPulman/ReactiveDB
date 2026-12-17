@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ReactiveDB.Tests" />
+    <InternalsVisibleTo Include="ReactiveDB.Benchmarks" />
     <PackageReference Include="ReactiveUI.Primitives" />
     <PackageReference Include="ReactiveUI.Primitives.Async" />
   </ItemGroup>
