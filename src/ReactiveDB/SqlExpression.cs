@@ -180,10 +180,18 @@ internal sealed class SqlExpression<T>(
     /// <param name="args">Bound operands.</param>
     /// <returns>Reusable function selector.</returns>
     /// <exception cref="FormatException">Invalid function or arity.</exception>
-    private static Func<T, object?> Function(string name, List<Func<T, object?>> args) =>
-        name == "NEXTAFTER" && args.Count == 2
+    private static Func<T, object?> Function(string name, List<Func<T, object?>> args)
+    {
+        const int pair = 2;
+        if (name == "IFNULL" && args.Count == pair)
+        {
+            return SqlConditional<T>.Bind(args, row => args[0](row) ?? args[1](row));
+        }
+
+        return name == "NEXTAFTER" && args.Count == pair
             ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
             : SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args) ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
+    }
 
     /// <summary>Binds the core scalar function vocabulary.</summary>
     /// <param name="name">Normalized function.</param>
@@ -203,13 +211,13 @@ internal sealed class SqlExpression<T>(
             "ATAN2" when args.Count == pair => row => args[0](row) is { } y && args[1](row) is { } x ? Math.Atan2(SqlTrigonometry.Number(y), SqlTrigonometry.Number(x)) : null,
             "STRFTIME" when args.Count == pair => row => SqlDateFormat.Format(args[0](row), args[1](row)),
             "CONCAT" when args.Count > 0 => row => Concatenate(args, row),
-            "COALESCE" when args.Count > 0 => SqlStructReader<T>.Choice(args, row => Coalesce(args, row)),
+            "COALESCE" when args.Count > 0 => SqlConditional<T>.Bind(args, row => Coalesce(args, row)),
 
-            "NULLIF" when args.Count == pair => row =>
+            "NULLIF" when args.Count == pair => SqlConditional<T>.Bind([args[0]], row =>
             {
                 var first = args[0](row);
                 return SqlComparison.Compare(first, args[1](row)) == 0 ? null : first;
-            },
+            }),
             _ => SqlScalarExtrema.OrInteger(name, args) ?? SqlMap.Bind(name, args) ?? SqlStruct.Bind(name, args) ?? SqlDateParts.Bind(name, args)
                 ?? SqlTextSimilarity.Bind(name, args) ?? SqlText.Bind(name, args) ?? SqlList.Bind(name, args),
         };
@@ -921,44 +929,37 @@ internal sealed class SqlExpression<T>(
     {
         var searched = Is("WHEN");
         var input = searched ? null : Value();
-        var choices = new List<(Func<T, object?, bool> Matches, Func<T, object?> Result)>();
+        var choices = new List<Func<T, object?, bool>>();
+        var alternatives = new List<Func<T, object?>>();
         do
         {
             Require("WHEN");
             var matches = CaseCondition(searched);
             Require("THEN");
-            choices.Add((matches, Value()));
+            choices.Add(matches);
+            alternatives.Add(Value());
         }
         while (Is("WHEN"));
 
-        Func<T, object?>? fallback = null;
         if (Is("ELSE"))
         {
             Advance();
-            fallback = Value();
+            alternatives.Add(Value());
         }
 
         Require("END");
-        var alternatives = new List<Func<T, object?>?>(choices.Count + 1);
-        foreach (var choice in choices)
-        {
-            alternatives.Add(choice.Result);
-        }
-
-        alternatives.Add(fallback);
-
-        return SqlStructReader<T>.Choice(alternatives, row =>
+        return SqlConditional<T>.Bind(alternatives, row =>
         {
             var value = input?.Invoke(row);
-            foreach (var choice in choices)
+            for (var i = 0; i < choices.Count; i++)
             {
-                if (choice.Matches(row, value))
+                if (choices[i](row, value))
                 {
-                    return choice.Result(row);
+                    return alternatives[i](row);
                 }
             }
 
-            return fallback?.Invoke(row);
+            return alternatives.Count == choices.Count ? null : alternatives[^1](row);
         });
     }
 
@@ -988,7 +989,8 @@ internal sealed class SqlExpression<T>(
         Require(",");
         var negative = Value();
         Require(")");
-        return SqlStructReader<T>.Choice([positive, negative], row => condition(row) == true ? positive(row) : negative(row));
+        List<Func<T, object?>> branches = [positive, negative];
+        return SqlConditional<T>.Bind(branches, row => branches[condition(row) == true ? 0 : 1](row));
     }
 
     /// <summary>Checks a delimiter or case-insensitive keyword.</summary>

@@ -420,7 +420,11 @@ FROM range(4) t(i)
 ORDER BY i
 ```
 
-`IF(condition, yes, no)` selects the second argument when the condition is true and the third when it is false or unknown. Scalar branches evaluate lazily, so the expression above avoids division by zero. Aggregate calls still accumulate before the group is projected. Use `FILTER` to control which rows reach an aggregate. Each result keeps the selected branch's CLR type.
+`IF(condition, yes, no)` selects the second argument when the condition is true and the third when it is false or unknown. Scalar branches evaluate lazily, so the expression above avoids division by zero. Aggregate calls still accumulate before the group is projected. Use `FILTER` to control which rows reach an aggregate.
+
+`CASE`, `IF`, `COALESCE` and `IFNULL` resolve a common result type when the alternatives have known declarations. For example, `IF(TRUE, 1, 2::BIGINT)` returns a 64-bit integer. Even an empty input retains this type in `DESCRIBE`. Only selected alternatives are converted. Cast expressions explicitly when their types are unknown or incompatible.
+
+`IFNULL(value, fallback)` evaluates the fallback only when the value is null. `COALESCE` accepts any positive number of arguments and stops at the first non-null value. `NULLIF(a, b)` returns null for equal inputs and otherwise returns `a`, retaining its declared type.
 
 Boolean expressions in projections and function arguments preserve null as unknown. For example, `SELECT COALESCE(NULL = 1, FALSE) AS known` returns false.
 

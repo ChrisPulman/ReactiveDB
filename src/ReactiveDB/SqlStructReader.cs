@@ -22,12 +22,12 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
     /// <param name="alternatives">Possible branch readers.</param>
     /// <param name="select">Lazy branch selection.</param>
     /// <returns>Reader retaining known field metadata.</returns>
-    internal static Func<T, object?> Choice(IEnumerable<Func<T, object?>?> alternatives, Func<T, object?> select)
+    internal static Func<T, object?> Choice(IEnumerable<Func<T, object?>> alternatives, Func<T, object?> select)
     {
         Dictionary<string, List<Func<T, object?>>>? fields = null;
         foreach (var alternative in alternatives)
         {
-            if (alternative?.Target is not SqlStructReader<T> schema)
+            if (alternative.Target is not SqlStructReader<T> schema)
             {
                 continue;
             }
@@ -210,8 +210,12 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
     /// <summary>Describes a path in a single selected conditional value.</summary>
     /// <param name="select">Enclosing selector.</param>
     /// <param name="key">Field label.</param>
-    internal sealed class ChoiceField(Func<T, object?> select, string key)
+    /// <param name="type">Known result declaration, if available.</param>
+    internal sealed class ChoiceField(Func<T, object?> select, string key, string? type = null)
     {
+        /// <summary>Gets the field declaration.</summary>
+        internal string? Declaration { get; } = type;
+
         /// <summary>Gets the root branch selector shared by sibling fields.</summary>
         internal Func<T, object?> Root { get; } = select.Target is ChoiceField parent ? parent.Root : select;
 
