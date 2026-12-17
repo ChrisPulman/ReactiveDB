@@ -455,9 +455,9 @@ internal sealed class SqlExpression<T>(
 
         if (!SqlGrammar.ScalarLiteral.IsMatch(symbol))
         {
-            if (SqlClock.Keyword(symbol) is { } key)
+            if (ContextAtom(symbol) is { } context)
             {
-                return columns[key];
+                return context;
             }
 
             var identifier = symbol.Length != 0 && (char.IsLetter(symbol[0]) || symbol[0] == '_');
@@ -566,7 +566,34 @@ internal sealed class SqlExpression<T>(
     /// <summary>Reads an ordinary function call.</summary>
     /// <param name="name">Function.</param>
     /// <returns>Reader.</returns>
-    private Func<T, object?> OrdinaryCall(string name)
+    private Func<T, object?> OrdinaryCall(string name) => SqlCatalogFunctions.Supports(name.ToUpperInvariant()) ? CatalogCall(name) : ContextCall(name);
+
+    /// <summary>Resolves mapped columns and catalog keywords.</summary>
+    /// <param name="symbol">Operand name.</param>
+    /// <returns>Reader or null.</returns>
+    private Func<T, object?>? ContextAtom(string symbol) => SqlClock.Keyword(symbol) is { } key ? columns[key] : SqlCatalogFunctions.Keyword<T>(symbol);
+
+    /// <summary>Binds a catalog context function.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Reader.</returns>
+    private Func<T, object?> CatalogCall(string name)
+    {
+        Advance();
+        if (name.Equals("CURRENT_SCHEMAS", StringComparison.OrdinalIgnoreCase))
+        {
+            var include = Value();
+            Require(")");
+            return row => SqlCatalogFunctions.Schemas(include(row));
+        }
+
+        Require(")");
+        return SqlCatalogFunctions.Keyword<T>(name.Equals("CURRENT_DATABASE", StringComparison.OrdinalIgnoreCase) ? "CURRENT_CATALOG" : name)!;
+    }
+
+    /// <summary>Binds context and ordinary scalar calls.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Reader.</returns>
+    private Func<T, object?> ContextCall(string name)
     {
         var upper = name.ToUpperInvariant();
         if (SqlClock.Function(upper) is { } key)
