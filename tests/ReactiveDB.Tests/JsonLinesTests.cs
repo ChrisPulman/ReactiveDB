@@ -9,6 +9,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Streaming JSON line checks.</summary>
 public sealed class JsonLinesTests
 {
+    /// <summary>Long record length.</summary>
+    private const int LongRecord = 9000;
+
     /// <summary>Two records.</summary>
     private const int Pair = 2;
 
@@ -20,6 +23,24 @@ public sealed class JsonLinesTests
 
     /// <summary>Indented metadata options.</summary>
     private static readonly System.Text.Json.JsonSerializerOptions IndentedOptions = new() { WriteIndented = true };
+
+    /// <summary>Grows across input blocks and honors limits without allocating the maximum.</summary>
+    /// <param name="limit">Record byte limit.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments(4096)]
+    [Arguments(9000)]
+    [Arguments(int.MaxValue)]
+    public async Task BoundedGrowth(int limit)
+    {
+        var size = Math.Min(limit, LongRecord);
+        var text = $"{new string(' ', size - 1)}1\n2";
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(text));
+        var values = await JsonLines.ReadAsync(stream, JsonLinesTestContext.Default.Int32, limit, CancellationToken.None).ToArrayAsync();
+        await Assert.That(values.Length).IsEqualTo(Pair);
+        await Assert.That(values[0]).IsEqualTo(1);
+        await Assert.That(values[1]).IsEqualTo(Pair);
+    }
 
     /// <summary>Rejects malformed, blank and oversized records.</summary>
     /// <param name="text">Input text.</param>
