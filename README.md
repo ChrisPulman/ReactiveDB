@@ -443,6 +443,8 @@ QUALIFY place <= 2
 ORDER BY team, place
 ```
 
+You can also [use a window result in a scalar expression](docs/WindowExpressions.md). For example, `score - LAG(score) OVER standings` computes the change from the preceding score.
+
 Use a qualified `ON` condition to join differently named columns. A left join keeps orders without a matching discount.
 
 ```sql
