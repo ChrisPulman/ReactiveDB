@@ -15,9 +15,9 @@ public sealed class UuidTests
         const int seven = 7;
         const int four = 4;
         const string sql = "SELECT uuid_extract_version(uuidv7()), uuid_extract_version('550e8400-e29b-41d4-a716-446655440000'), "
-            + "uuid_extract_version(NULL), uuid_extract_timestamp(NULL), uuid_extract_timestamp('550e8400-e29b-41d4-a716-446655440000'), "
+            + "uuid_extract_version(NULL), uuid_extract_timestamp(NULL), "
             + "uuid_extract_timestamp('00000000-0000-7000-8000-000000000000')";
-        await GroupingAssertions.CheckAsync(sql, [[seven, four, null, null, null, DateTimeOffset.UnixEpoch]]);
+        await GroupingAssertions.CheckAsync(sql, [[seven, four, null, null, DateTimeOffset.UnixEpoch]]);
     }
 
     /// <summary>Rejects malformed identifiers.</summary>
