@@ -46,6 +46,8 @@ internal static class SqlList
         ["LIST_HAS"] = Contains,
         ["ARRAY_HAS"] = Contains,
         ["ARRAY_POSITION"] = static (list, item) => Position(list, item),
+        ["ARRAY_PUSH_BACK"] = static (list, item) => Extend(list, item, false),
+        ["ARRAY_PUSH_FRONT"] = static (list, item) => Extend(list, item, true),
         ["LIST_APPEND"] = static (list, item) => Extend(list, item, false),
         ["LIST_PREPEND"] = static (item, list) => Extend(list, item, true),
         ["ARRAY_LENGTH"] = static (list, dimension) => list is not null && Convert.ToInt32(dimension, CultureInfo.InvariantCulture) == 1 ? List(list).Count : null,
@@ -144,6 +146,8 @@ internal static class SqlList
         {
             "ARRAY_LENGTH" => row => read(row) is { } value ? List(value).Count : null,
             "LIST_COUNT" => row => read(row) is { } value ? Count(List(value)) : null,
+            "ARRAY_POP_BACK" => row => read(row) is { } value ? Pop(List(value), false) : null,
+            "ARRAY_POP_FRONT" => row => read(row) is { } value ? Pop(List(value), true) : null,
             "LIST_REVERSE" => row => read(row) is { } value ? Reverse(List(value)) : null,
             "FLATTEN" => row => read(row) is { } value ? Flatten(List(value)) : null,
             _ => throw new FormatException($"Unknown unary function {name}."),
@@ -328,6 +332,21 @@ internal static class SqlList
             var inner = List(value);
             inner.CopyTo(result, offset);
             offset += inner.Count;
+        }
+
+        return Array.AsReadOnly(result);
+    }
+
+    /// <summary>Returns a copy without the requested end element.</summary>
+    /// <param name="list">Input list.</param>
+    /// <param name="front">Remove the first element.</param>
+    /// <returns>Shortened list.</returns>
+    private static ReadOnlyCollection<object?> Pop(IList list, bool front)
+    {
+        var result = new object?[Math.Max(0, list.Count - 1)];
+        for (var i = 0; i < result.Length; i++)
+        {
+            result[i] = list[i + (front ? 1 : 0)];
         }
 
         return Array.AsReadOnly(result);
