@@ -166,6 +166,13 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
             };
         }
 
+        if (Take("SIMILAR"))
+        {
+            Require("TO");
+            var pattern = scalar.Operand(embedded);
+            return row => SqlSimilar.Match(left(row), pattern(row)) ^ negate;
+        }
+
         var insensitive = Take("ILIKE");
         if (insensitive || Take("LIKE"))
         {
