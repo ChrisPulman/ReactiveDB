@@ -1,0 +1,410 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+using System.Text;
+
+namespace ReactiveDB;
+
+/// <summary>Reads flat Parquet tables from caller-owned streams.</summary>
+public static partial class Parquet
+{
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadLogicalTypeField = 10;
+
+    /// <summary>Maximum footer allocation: 64 MiB.</summary>
+    private const int ReadMaximumFooterBytes = 67_108_864;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadDictionaryOffsetField = 11;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadMinimumFileBytes = 12;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadMaximumGroupRows = 16_777_216;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadConvertedInt32 = 17;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadConvertedInt64 = 18;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadValue2 = 2;
+
+    /// <summary>Maximum column chunk allocation: 256 MiB.</summary>
+    private const int ReadMaximumChunkBytes = 268_435_456;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadValue3 = 3;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadInt32Bits = 32;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadValue4 = 4;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadValue5 = 5;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadValue6 = 6;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadInt64Bits = 64;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadMaximumSchemaElements = 65_536;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadValue7 = 7;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadValue8 = 8;
+
+    /// <summary>Parquet wire format constant.</summary>
+    private const int ReadDataOffsetField = 9;
+
+    /// <summary>Rejects malformed text without allocating a decoder for each value.</summary>
+    private static readonly UTF8Encoding ReadUtf8 = new(false, true);
+
+    /// <summary>Reads rows from a caller-owned, seekable Parquet stream.</summary>
+    /// <param name="source">The readable, seekable stream, which remains open.</param>
+    /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
+    /// <returns>Rows in file order, keyed by column name.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentException">The stream is unreadable or not seekable.</exception>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (!source.CanRead || !source.CanSeek)
+        {
+            throw new ArgumentException("A readable seekable stream is required.", nameof(source));
+        }
+
+        return ReadRowsAsync(source, cancellationToken);
+    }
+
+    /// <summary>Enumerates validated row groups in file order.</summary>
+    /// <param name="source">The readable, seekable stream, which remains open.</param>
+    /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(Stream source, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var (metadata, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
+        var schema = ReadSchema(metadata);
+
+        long total = 0;
+        foreach (var groupValue in ReadList(metadata, ReadValue4))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var group = ReadStruct(groupValue);
+            var rows = ReadNumber(group, ReadValue3);
+            var chunks = ReadList(group, 1);
+            if (rows is < 0 or > ReadMaximumGroupRows || chunks.Count != schema.Count - 1)
+            {
+                throw new FormatException("Invalid row group dimensions.");
+            }
+
+            var columns = new object?[chunks.Count][];
+            var names = new string[chunks.Count];
+            for (var column = 0; column < chunks.Count; column++)
+            {
+                (names[column], columns[column]) = await ReadColumnAsync(source, schema[column + 1], chunks[column], rows, footerStart, cancellationToken).ConfigureAwait(false);
+            }
+
+            for (var row = 0; row < rows; row++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return ReadRow(names, columns, row);
+            }
+
+            total = checked(total + rows);
+        }
+
+        if (total != ReadNumber(metadata, ReadValue3))
+        {
+            throw new FormatException("File row count mismatch.");
+        }
+    }
+
+    /// <summary>Materializes one row and rejects duplicate column names.</summary>
+    /// <param name="names">Column names in schema order.</param>
+    /// <param name="columns">Decoded column values.</param>
+    /// <param name="row">The row index.</param>
+    /// <returns>A dictionary containing the row values.</returns>
+    /// <exception cref="FormatException">Column names are duplicated.</exception>
+    private static Dictionary<string, object?> ReadRow(string[] names, object?[][] columns, int row)
+    {
+        var result = new Dictionary<string, object?>(names.Length, StringComparer.Ordinal);
+        for (var column = 0; column < columns.Length; column++)
+        {
+            if (!result.TryAdd(names[column], columns[column][row]))
+            {
+                throw new FormatException("Duplicate column names.");
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Validates file markers and decodes the compact metadata footer.</summary>
+    /// <param name="source">The readable, seekable stream, which remains open.</param>
+    /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static async Task<(Dictionary<int, object> Metadata, long Start)> ReadFooterAsync(Stream source, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var length = source.Length;
+        if (length < ReadMinimumFileBytes)
+        {
+            throw new FormatException("Truncated Parquet file.");
+        }
+
+        var header = new byte[ReadValue4];
+        source.Position = 0;
+        await source.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
+        var trailer = new byte[ReadValue8];
+        source.Position = length - ReadValue8;
+        await source.ReadExactlyAsync(trailer, cancellationToken).ConfigureAwait(false);
+        if (!header.AsSpan().SequenceEqual("PAR1"u8) || !trailer.AsSpan(ReadValue4).SequenceEqual("PAR1"u8))
+        {
+            throw new FormatException("Invalid Parquet magic.");
+        }
+
+        var footerLength = BinaryPrimitives.ReadInt32LittleEndian(trailer);
+        if (footerLength is <= 0 or > ReadMaximumFooterBytes || footerLength > length - ReadMinimumFileBytes)
+        {
+            throw new FormatException("Invalid footer length.");
+        }
+
+        var footerStart = length - ReadValue8 - footerLength;
+        var footer = new byte[footerLength];
+        source.Position = footerStart;
+        await source.ReadExactlyAsync(footer, cancellationToken).ConfigureAwait(false);
+        var offset = 0;
+        var metadata = ParquetCompact.Read(footer, ref offset);
+        if (offset != footer.Length)
+        {
+            throw new FormatException("Trailing footer bytes.");
+        }
+
+        return (metadata, footerStart);
+    }
+
+    /// <summary>Validates and decodes one flat column chunk.</summary>
+    /// <param name="source">The readable, seekable stream, which remains open.</param>
+    /// <param name="fieldValue">The column schema element.</param>
+    /// <param name="chunkValue">The column chunk metadata.</param>
+    /// <param name="rows">The rows input.</param>
+    /// <param name="footerStart">The end of the data region.</param>
+    /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static async Task<(string Name, object?[] Values)> ReadColumnAsync(Stream source, object fieldValue, object chunkValue, long rows, long footerStart, CancellationToken cancellationToken)
+    {
+        var field = ReadStruct(fieldValue);
+        var physical = ReadNumber(field, 1);
+        var repetition = ReadNumber(field, ReadValue3);
+        if (repetition is < 0 or > 1 || field.ContainsKey(ReadValue5))
+        {
+            throw new FormatException("Only required and optional leaf columns are supported.");
+        }
+
+        var name = ReadText(field, ReadValue4);
+        var chunk = ReadStruct(chunkValue);
+        if (chunk.ContainsKey(1))
+        {
+            throw new FormatException("External column files are unsupported.");
+        }
+
+        var detail = ReadStruct(chunk.GetValueOrDefault(ReadValue3));
+        var path = ReadList(detail, ReadValue3);
+        if (ReadNumber(detail, 1) != physical || path.Count != 1 || ReadTextValue(path[0]) != name || ReadNumber(detail, ReadValue5) != rows)
+        {
+            throw new FormatException("Column metadata does not match schema.");
+        }
+
+        var (start, size) = ReadChunkBounds(detail, footerStart);
+
+        var data = new byte[(int)size];
+        source.Position = start;
+        await source.ReadExactlyAsync(data, cancellationToken).ConfigureAwait(false);
+        var type = ReadPhysicalType(physical);
+
+        var width = field.ContainsKey(ReadValue2) ? checked((int)ReadNumber(field, ReadValue2)) : 0;
+        var values = ParquetPages.Decode(data, type, width, repetition == 1, checked((int)ReadNumber(detail, ReadValue4)), (int)rows, cancellationToken);
+        ReadConvert(field, physical, values);
+        return (name, values);
+    }
+
+    /// <summary>Validates logical annotations and converts text columns.</summary>
+    /// <param name="field">The field input.</param>
+    /// <param name="physical">The physical type identifier.</param>
+    /// <param name="values">The values input.</param>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static void ReadConvert(Dictionary<int, object> field, long physical, object?[] values)
+    {
+        var utf8 = field.ContainsKey(ReadValue6) && ReadNumber(field, ReadValue6) == 0;
+        if (field.TryGetValue(ReadLogicalTypeField, out var logical))
+        {
+            var annotation = ReadStruct(logical);
+            if (annotation.Count != 1 || !ReadLogicalSupported(annotation, physical))
+            {
+                throw new FormatException("Unsupported logical type.");
+            }
+
+            utf8 = annotation.ContainsKey(1);
+        }
+
+        if (field.ContainsKey(ReadValue6) && !ReadConvertedSupported(ReadNumber(field, ReadValue6), physical))
+        {
+            throw new FormatException("Unsupported converted type.");
+        }
+
+        ReadConvertText(values, utf8);
+    }
+
+    /// <summary>Checks supported legacy converted type annotations.</summary>
+    /// <param name="converted">The converted input.</param>
+    /// <param name="physical">The physical type identifier.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static bool ReadConvertedSupported(long converted, long physical) => (converted, physical) is (0, ReadValue6) or (ReadConvertedInt32, 1) or (ReadConvertedInt64, ReadValue2);
+
+    /// <summary>Checks supported string and signed integer logical annotations.</summary>
+    /// <param name="annotation">The annotation input.</param>
+    /// <param name="physical">The physical type identifier.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static bool ReadLogicalSupported(Dictionary<int, object> annotation, long physical)
+    {
+        if (annotation.ContainsKey(1))
+        {
+            return physical == ReadValue6;
+        }
+
+        if (!annotation.TryGetValue(ReadLogicalTypeField, out var integerValue))
+        {
+            return false;
+        }
+
+        var integer = ReadStruct(integerValue);
+        return integer.GetValueOrDefault(ReadValue2) is true && (ReadNumber(integer, 1), physical) is (ReadInt32Bits, 1) or (ReadInt64Bits, ReadValue2);
+    }
+
+    /// <summary>Requires a compact metadata structure.</summary>
+    /// <param name="value">The value input.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static Dictionary<int, object> ReadStruct(object? value) => value as Dictionary<int, object> ?? throw new FormatException("Expected metadata structure.");
+
+    /// <summary>Requires a metadata list at the requested field identifier.</summary>
+    /// <param name="value">The value input.</param>
+    /// <param name="key">The compact metadata field identifier.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static List<object> ReadList(Dictionary<int, object> value, int key) => value.GetValueOrDefault(key) as List<object> ?? throw new FormatException("Expected metadata list.");
+
+    /// <summary>Requires a metadata integer at the requested field identifier.</summary>
+    /// <param name="value">The value input.</param>
+    /// <param name="key">The compact metadata field identifier.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static long ReadNumber(Dictionary<int, object> value, int key) => value.GetValueOrDefault(key) switch
+    {
+        int number => number,
+        long number => number,
+        _ => throw new FormatException("Expected metadata integer."),
+    };
+
+    /// <summary>Reads UTF8 text from a metadata field.</summary>
+    /// <param name="value">The value input.</param>
+    /// <param name="key">The compact metadata field identifier.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string ReadText(Dictionary<int, object> value, int key) => ReadTextValue(value.GetValueOrDefault(key));
+
+    /// <summary>Decodes a metadata binary value as strict UTF8 text.</summary>
+    /// <param name="value">The value input.</param>
+    /// <returns>The processed result.</returns>
+    /// <exception cref="FormatException">The metadata is invalid.</exception>
+    private static string ReadTextValue(object? value) => value is byte[] bytes ? ReadUtf8.GetString(bytes) : throw new FormatException("Expected metadata text.");
+
+    /// <summary>Maps a physical type identifier to the page decoder type.</summary>
+    /// <param name="physical">The physical type identifier.</param>
+    /// <returns>The page decoder type name.</returns>
+    /// <exception cref="FormatException">The physical type is unsupported.</exception>
+    private static string ReadPhysicalType(long physical)
+    {
+        ReadOnlySpan<string> names = ["BOOLEAN", "INT32", "INT64", string.Empty, "FLOAT", "DOUBLE", "BYTE_ARRAY", "FIXED_LEN_BYTE_ARRAY"];
+        if (physical < 0 || physical >= names.Length)
+        {
+            throw new FormatException("Unsupported physical type.");
+        }
+
+        var name = names[(int)physical];
+        return name.Length == 0 ? throw new FormatException("Unsupported physical type.") : name;
+    }
+
+    /// <summary>Decodes text values while retaining nulls.</summary>
+    /// <param name="values">The decoded physical values.</param>
+    /// <param name="utf8">Whether values carry a UTF8 annotation.</param>
+    private static void ReadConvertText(object?[] values, bool utf8)
+    {
+        if (utf8)
+        {
+            for (var row = 0; row < values.Length; row++)
+            {
+                if (values[row] is byte[] bytes)
+                {
+                    values[row] = ReadTextValue(bytes);
+                }
+            }
+        }
+    }
+
+    /// <summary>Validates a column chunk before allocating its buffer.</summary>
+    /// <param name="detail">Column metadata.</param>
+    /// <param name="footerStart">The end of the data region.</param>
+    /// <returns>The chunk offset and byte count.</returns>
+    /// <exception cref="FormatException">The chunk crosses the data region.</exception>
+    private static (long Start, long Size) ReadChunkBounds(Dictionary<int, object> detail, long footerStart)
+    {
+        var start = ReadNumber(detail, ReadDataOffsetField);
+        if (detail.ContainsKey(ReadDictionaryOffsetField))
+        {
+            start = Math.Min(start, ReadNumber(detail, ReadDictionaryOffsetField));
+        }
+
+        var size = ReadNumber(detail, ReadValue7);
+        if (start < ReadValue4 || size < 0 || size > ReadMaximumChunkBytes || start > footerStart || size > footerStart - start)
+        {
+            throw new FormatException("Invalid column chunk bounds.");
+        }
+
+        return (start, size);
+    }
+
+    /// <summary>Validates the flat schema and bounds its column count.</summary>
+    /// <param name="metadata">The decoded file metadata.</param>
+    /// <returns>The root and leaf schema elements.</returns>
+    /// <exception cref="FormatException">The schema is nested or exceeds supported limits.</exception>
+    private static List<object> ReadSchema(Dictionary<int, object> metadata)
+    {
+        var schema = ReadList(metadata, ReadValue2);
+        if (schema.Count is < ReadValue2 or > ReadMaximumSchemaElements || ReadNumber(ReadStruct(schema[0]), ReadValue5) != schema.Count - 1)
+        {
+            throw new FormatException("Only flat schemas are supported.");
+        }
+
+        return schema;
+    }
+}
