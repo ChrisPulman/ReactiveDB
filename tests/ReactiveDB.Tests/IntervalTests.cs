@@ -26,10 +26,11 @@ public sealed class IntervalTests
             new Interval(0, 0, TimeSpan.MicrosecondsPerMinute + TimeSpan.MicrosecondsPerSecond + TimeSpan.MicrosecondsPerMillisecond),
         ]]);
         const int halfMonth = 15;
-        await GroupingAssertions.CheckAsync("SELECT INTERVAL '1.5 months', INTERVAL '1.5 days'", [[new Interval(1, halfMonth, 0), new Interval(0, 1, TimeSpan.MicrosecondsPerDay / 2)]]);
+        const int halves = 2;
+        await GroupingAssertions.CheckAsync("SELECT INTERVAL '1.5 months', INTERVAL '1.5 days'", [[new Interval(1, halfMonth, 0), new Interval(0, 1, TimeSpan.MicrosecondsPerDay / halves)]]);
         var value = new Interval(1, 0, 0);
         const int thirty = 30;
-        await Assert.That(value.Equals(new Interval(0, thirty, 0))).IsTrue();
+        await Assert.That(value.Equals(new(0, thirty, 0))).IsTrue();
         await Assert.That(value.GetHashCode()).IsEqualTo(new Interval(0, thirty, 0).GetHashCode());
         await Assert.That(((IComparable)value).CompareTo(null)).IsEqualTo(1);
         await Assert.That(((IComparable)value).CompareTo(value)).IsEqualTo(0);
@@ -42,7 +43,8 @@ public sealed class IntervalTests
     [Test]
     public async Task Invalid()
     {
-        foreach (var text in new[] { string.Empty, "1", "bad days", "1 unknown", "00:00", "1 monthss", "--01:00:00", "1:1.5:00", "1.5:00:00", "1:-1:00", "00:60:00", "00:00:60", "999999999999999999999999999999999 years" })
+        foreach (var text in new[] { string.Empty, "1", "bad days", "1 unknown", "00:00",
+            "1 monthss", "--01:00:00", "1:1.5:00", "1.5:00:00", "1:-1:00", "00:60:00", "00:00:60", "999999999999999999999999999999999 years" })
         {
             await GroupingAssertions.CheckAsync($"SELECT TRY_CAST('{text}' AS INTERVAL)", [[null]]);
         }
