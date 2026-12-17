@@ -16,6 +16,8 @@ internal static class SqlBlob
     /// <summary>Single-argument binary functions.</summary>
     private static readonly FrozenDictionary<string, Func<object, object>> Functions = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
+        ["BIN"] = BinaryDigits,
+        ["TO_BINARY"] = BinaryDigits,
         ["ENCODE"] = static value => new Blob(Utf8.GetBytes(Text(value))),
         ["DECODE"] = static value => Utf8.GetString(Bytes(value)),
         ["OCTET_LENGTH"] = static value => (long)Bytes(value).Length,
@@ -61,4 +63,38 @@ internal static class SqlBlob
     /// <returns>Text.</returns>
     /// <exception cref="FormatException">Wrong input kind.</exception>
     private static string Text(object value) => value as string ?? throw new FormatException("Expected a text value.");
+
+    /// <summary>Formats bytes or integer values as binary digits.</summary>
+    /// <param name="value">Text, binary data, or an integer.</param>
+    /// <returns>The binary representation.</returns>
+    /// <exception cref="FormatException">Unsupported operand.</exception>
+    private static string BinaryDigits(object value)
+    {
+        const int radix = 2;
+        const int bitsPerByte = 8;
+        if (value is string || value is Blob || value is byte[])
+        {
+            var bytes = value is string text ? Utf8.GetBytes(text) : Bytes(value).ToArray();
+            var result = new StringBuilder(bytes.Length * bitsPerByte);
+            foreach (var item in bytes)
+            {
+                _ = result.Append(Convert.ToString(item, radix).PadLeft(bitsPerByte, '0'));
+            }
+
+            return result.ToString();
+        }
+
+        return value switch
+        {
+            sbyte number => Convert.ToString((long)number, radix),
+            byte number => Convert.ToString((long)number, radix),
+            short number => Convert.ToString((long)number, radix),
+            ushort number => Convert.ToString((long)number, radix),
+            int number => Convert.ToString((long)number, radix),
+            uint number => Convert.ToString((long)number, radix),
+            long number => Convert.ToString(number, radix),
+            ulong number => Convert.ToString(unchecked((long)number), radix),
+            _ => throw new FormatException("Expected text, binary data, or an integer."),
+        };
+    }
 }
