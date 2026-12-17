@@ -62,6 +62,21 @@ public sealed class ParquetFileMetadataTests
         await Assert.ThrowsAsync<OperationCanceledException>(() => Parquet.ReadFileMetadataAsync(valid, canceled.Token));
     }
 
+    /// <summary>Counts nested physical leaves independently of group elements.</summary>
+    /// <returns>The verification task.</returns>
+    [Test]
+    public async Task ReadsNestedSchema()
+    {
+        await using var stream = Fixture("1502193C5502005502001502001602191C191C0026020000");
+        var metadata = await Parquet.ReadFileMetadataAsync(stream, default);
+        await Assert.That(metadata.ColumnCount).IsEqualTo(1);
+        foreach (var schema in new[] { "550400550200150200", "550200550000150200", "5502001502550200", "550200550400150200" })
+        {
+            await using var invalid = Fixture($"1502193C{schema}1600190C00");
+            await Assert.ThrowsAsync<FormatException>(() => Parquet.ReadFileMetadataAsync(invalid, default));
+        }
+    }
+
     /// <summary>Wraps independently encoded compact footer bytes with file markers.</summary>
     /// <param name="hex">The compact footer hexadecimal representation.</param>
     /// <returns>The caller-owned file.</returns>
