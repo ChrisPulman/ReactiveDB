@@ -23,6 +23,7 @@ internal sealed class SqlSetPlan
         var first = Types(left);
         var second = Types(right);
         var types = new string?[names.Length];
+        ISqlStruct?[]? structs = null;
         Func<object, object?>?[]? a = null;
         Func<object, object?>?[]? b = null;
         for (var index = 0; index < names.Length; index++)
@@ -36,11 +37,19 @@ internal sealed class SqlSetPlan
             }
 
             types[index] = common;
-            Assign(ref a, index, names.Length, x, common);
-            Assign(ref b, index, names.Length, y, common);
+            SqlColumn? record = null;
+            if (SqlSetStruct.IsStruct(common))
+            {
+                record = new($"item {SqlOrigin.Resolve(common)}", [], [], 0, true);
+                structs ??= new ISqlStruct?[names.Length];
+                structs[index] = record.Structure;
+            }
+
+            Assign(ref a, index, names.Length, x, common, record);
+            Assign(ref b, index, names.Length, y, common, record);
         }
 
-        Origin = new(null, Match.Empty, types);
+        Origin = new(null, Match.Empty, types, structs);
         First = Align(left, names, byName, a, token);
         Second = Align(right, names, byName, b, token);
     }
@@ -68,7 +77,8 @@ internal sealed class SqlSetPlan
     /// <param name="width">Result width.</param>
     /// <param name="source">Source declaration.</param>
     /// <param name="target">Shared declaration.</param>
-    private static void Assign(ref Func<object, object?>?[]? slots, int index, int width, string? source, string target)
+    /// <param name="record">Optional shared struct converter.</param>
+    private static void Assign(ref Func<object, object?>?[]? slots, int index, int width, string? source, string target, SqlColumn? record)
     {
         if (source == target || source == "NULL")
         {
@@ -76,7 +86,7 @@ internal sealed class SqlSetPlan
         }
 
         slots ??= new Func<object, object?>?[width];
-        slots[index] = SqlSetType.Converter(target);
+        slots[index] = record is null ? SqlSetType.Converter(target) : record.ConvertValue;
     }
 
     /// <summary>Collects declarations from explicit casts and table projections.</summary>

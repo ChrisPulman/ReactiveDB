@@ -23,6 +23,7 @@ public sealed class SqlSetNumericTests
     [Arguments("INTEGER", "INTEGER[]", null)]
     [Arguments("INTEGER[][]", "INTEGER[]", null)]
     [Arguments("INTEGER[3][2]", "BIGINT[4][2]", "BIGINT[4][2]")]
+    [Arguments("STRUCT(k INTEGER)", "STRUCT(k INTEGER[])", null)]
     [Arguments("STRUCT(k INTEGER)", "INTEGER", null)]
     [Arguments("INTEGER", "STRUCT(k INTEGER)", null)]
     [Arguments("UUID", "VARCHAR", "UUID")]

@@ -232,18 +232,35 @@ public static class SqlExtensions
                 return this;
             }
 
-            var rows = _pipeline is null ? Scan(cancellationToken) : _pipeline(cancellationToken);
+            var rows = _pipeline is null ? Scan(_projector, null, cancellationToken) : _pipeline(cancellationToken);
             return _percent == 0 ? rows : SqlPercentLimit.Read(rows, _percent, _percentOffset, cancellationToken);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
-            Scan(_token).GetAsyncEnumerator(cancellationToken);
+            Scan(_projector, null, _token).GetAsyncEnumerator(cancellationToken);
 
         /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public IAsyncEnumerable<Row> Promote(Func<object, object?>?[] conversions) => Scan(_token, conversions);
+        public IAsyncEnumerable<Row> Promote(Func<object, object?>?[] conversions)
+        {
+            Dictionary<string, Func<T, object?>>? aligned = null;
+            for (var i = 0; i < conversions.Length; i++)
+            {
+                if (conversions[i]?.Target is not SqlColumn { Structure: { } target }
+                    || _mapping[_names[i]].Target is not SqlStructReader<T> source
+                    || source.Promote(target) is not { } pack)
+                {
+                    continue;
+                }
+
+                aligned ??= new(_mapping, StringComparer.OrdinalIgnoreCase);
+                aligned[_names[i]] = pack;
+                conversions[i] = null;
+            }
+
+            return Scan(aligned is null ? _projector : new SqlRowProjector<T>(_names, aligned), conversions, _token);
+        }
 
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="aggregate">Aggregate projection.</param>
@@ -328,10 +345,11 @@ public static class SqlExtensions
         }
 
         /// <summary>Streams ordinary SELECT queries.</summary>
-        /// <param name="cancellationToken">Cancellation.</param>
+        /// <param name="projector">Bound fields including conversions fused into constructors.</param>
         /// <param name="conversions">Set conversions applied before publishing each row.</param>
+        /// <param name="cancellationToken">Cancellation.</param>
         /// <returns>Projected results.</returns>
-        private async IAsyncEnumerable<Row> Scan([EnumeratorCancellation] CancellationToken cancellationToken, Func<object, object?>?[]? conversions = null)
+        private async IAsyncEnumerable<Row> Scan(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             if (_limit == 0)
             {
@@ -383,7 +401,7 @@ public static class SqlExtensions
                     continue;
                 }
 
-                yield return _projector.Project(row, conversions);
+                yield return projector.Project(row, conversions);
                 remaining--;
                 if (remaining == 0)
                 {

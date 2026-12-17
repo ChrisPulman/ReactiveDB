@@ -55,14 +55,7 @@ internal static class SqlSetType
             return left;
         }
 
-        if (left.EndsWith(']') || right.EndsWith(']'))
-        {
-            return Nested(left, right);
-        }
-
-        var a = SqlTypeInfo.Describe(left);
-        var b = SqlTypeInfo.Describe(right);
-        return a.Radix is null || b.Radix is null ? Scalar(a, b) : Numeric(a, b);
+        return left.EndsWith(']') || right.EndsWith(']') ? Nested(left, right) : Fields(left, right);
     }
 
     /// <summary>Returns a prebound conversion for one changed column.</summary>
@@ -83,6 +76,22 @@ internal static class SqlSetType
         }
 
         return type.Radix == DecimalRadix ? SqlCast.FixedPoint(type.Precision!.Value, type.Scale!.Value) : SqlCast.Resolve(target);
+    }
+
+    /// <summary>Combines scalar or named record fields after resolving collection dimensions.</summary>
+    /// <param name="left">First declaration.</param>
+    /// <param name="right">Second declaration.</param>
+    /// <returns>Shared type when known.</returns>
+    private static string? Fields(string left, string right)
+    {
+        if (SqlSetStruct.IsStruct(left) && SqlSetStruct.IsStruct(right))
+        {
+            return SqlSetStruct.Common(left, right);
+        }
+
+        var a = SqlTypeInfo.Describe(SqlOrigin.Resolve(left));
+        var b = SqlTypeInfo.Describe(SqlOrigin.Resolve(right));
+        return a.Radix is null || b.Radix is null ? Scalar(a, b) : Numeric(a, b);
     }
 
     /// <summary>Combines element types and retains a fixed dimension when both inputs are arrays.</summary>

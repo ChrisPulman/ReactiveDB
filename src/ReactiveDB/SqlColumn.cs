@@ -40,11 +40,12 @@ internal sealed class SqlColumn
     /// <param name="checks">Checks.</param>
     /// <param name="references">References.</param>
     /// <param name="depth">Nesting depth.</param>
+    /// <param name="align">Allow missing struct fields when aligning a set operand.</param>
     /// <exception cref="FormatException">Invalid declaration or excessive composite depth.</exception>
-    internal SqlColumn(string text, List<string> checks, List<SqlReference> references, int depth)
+    internal SqlColumn(string text, List<string> checks, List<SqlReference> references, int depth, bool align = false)
     {
         var original = text;
-        var composite = SqlStructType.Take(ref text, depth);
+        var composite = SqlStructType.Take(ref text, depth, align);
         var match = Declaration.Match(text);
         if (!match.Success)
         {
@@ -122,6 +123,9 @@ internal sealed class SqlColumn
     /// <summary>Gets the value for an omitted insert column.</summary>
     internal object? DefaultValue { get; }
 
+    /// <summary>Gets the named field schema for a direct struct column.</summary>
+    internal SqlStructType? Structure => _convert.Target as SqlStructType;
+
     /// <summary>Applies the declared type to a non-null input.</summary>
     /// <param name="value">Proposed value.</param>
     /// <returns>Converted value or SQL null.</returns>
@@ -133,7 +137,7 @@ internal sealed class SqlColumn
     /// <param name="read">Cell reader.</param>
     /// <returns>Selector carrying field metadata when the cell is a struct.</returns>
     internal Func<SqlRecord, object?> BindField(Func<SqlRecord, object?> read) =>
-        _convert.Target is SqlStructType type ? type.Bind(read) : read;
+        Structure is { } type ? type.Bind(read) : read;
 
     /// <summary>Converts an equality literal only when storage equality preserves matching candidates.</summary>
     /// <param name="literal">SQL literal.</param>
