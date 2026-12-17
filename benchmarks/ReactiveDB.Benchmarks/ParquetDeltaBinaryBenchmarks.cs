@@ -8,7 +8,7 @@ namespace ReactiveDB.Benchmarks;
 
 /// <summary>Measures delta binary packed materialization.</summary>
 [MemoryDiagnoser]
-public sealed class ParquetDeltaBinaryBenchmarks
+public class ParquetDeltaBinaryBenchmarks
 {
     /// <summary>Encodes a short signed sequence.</summary>
     /// <returns>Materialized page bytes.</returns>
