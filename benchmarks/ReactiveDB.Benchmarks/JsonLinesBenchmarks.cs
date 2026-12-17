@@ -7,18 +7,23 @@ using BenchmarkDotNet.Attributes;
 namespace ReactiveDB.Benchmarks;
 
 /// <summary>Measures materialized JSON line streaming.</summary>
+[System.Diagnostics.DebuggerDisplay("{RecordBytes}")]
 [MemoryDiagnoser]
 public class JsonLinesBenchmarks
 {
     /// <summary>Record size bound.</summary>
-    private const int RecordLimit = 1024;
+    private const int RecordLimit = int.MaxValue;
+
+    /// <summary>Gets or sets the record length spanning input buffers.</summary>
+    [Params(1, 12_000)]
+    public int RecordBytes { get; set; }
 
     /// <summary>Reads all records.</summary>
     /// <returns>Materialized records.</returns>
     [Benchmark]
     public async Task<int[]> Read()
     {
-        await using var stream = new MemoryStream("1\n2\n3\n"u8.ToArray());
+        await using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes($"{new string(' ', RecordBytes - 1)}1\n2\n3\n"));
         return await JsonLines.ReadAsync(stream, JsonLinesBenchmarkContext.Default.Int32, RecordLimit, CancellationToken.None).ToArrayAsync();
     }
 }
