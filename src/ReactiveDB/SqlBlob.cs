@@ -16,6 +16,7 @@ internal static class SqlBlob
     /// <summary>Single-argument binary functions.</summary>
     private static readonly FrozenDictionary<string, Func<object, object>> Functions = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
+        ["SHA256"] = SqlSha256.Hash,
         ["HEX"] = SqlHexCodec.Format,
         ["TO_HEX"] = SqlHexCodec.Format,
         ["UNHEX"] = SqlHexCodec.Parse,
