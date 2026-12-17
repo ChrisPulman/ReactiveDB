@@ -111,6 +111,20 @@ internal static class ParquetGzip
         return result;
     }
 
+    /// <summary>Computes the gzip CRC32.</summary>
+    /// <param name="data">Bytes to checksum.</param>
+    /// <returns>CRC32.</returns>
+    internal static uint Checksum(ReadOnlySpan<byte> data)
+    {
+        var crc = uint.MaxValue;
+        foreach (var value in data)
+        {
+            crc = (crc >> ByteBits) ^ CrcTable[(byte)(crc ^ value)];
+        }
+
+        return ~crc;
+    }
+
     /// <summary>Reads a gzip header and optional fields.</summary>
     /// <param name="input">Input stream.</param>
     /// <param name="compressed">Input bytes.</param>
@@ -174,20 +188,6 @@ internal static class ParquetGzip
         }
 
         return table;
-    }
-
-    /// <summary>Computes the gzip CRC32.</summary>
-    /// <param name="data">Bytes to checksum.</param>
-    /// <returns>CRC32.</returns>
-    private static uint Checksum(ReadOnlySpan<byte> data)
-    {
-        var crc = uint.MaxValue;
-        foreach (var value in data)
-        {
-            crc = (crc >> ByteBits) ^ CrcTable[(byte)(crc ^ value)];
-        }
-
-        return ~crc;
     }
 
     /// <summary>Reads one required byte.</summary>
