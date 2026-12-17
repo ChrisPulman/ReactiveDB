@@ -1,0 +1,20 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using BenchmarkDotNet.Attributes;
+
+namespace ReactiveDB.Benchmarks;
+
+/// <summary>Measures variadic scalar extrema.</summary>
+[MemoryDiagnoser]
+public class ScalarExtremaBenchmarks
+{
+    /// <summary>Compares numeric operands per generated row.</summary>
+    /// <returns>Result row count.</returns>
+    [Benchmark]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public ValueTask<int> Greatest() => new Database().Current.QuerySql(
+        "SELECT greatest(i,1,2,3) FROM range(1024) t(i)",
+        CancellationToken.None).CountAsync();
+}
