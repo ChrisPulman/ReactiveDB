@@ -9,3 +9,5 @@ The reader delegates page decoding to the portable page decoder, including uncom
 Cancellation is checked during file IO, group decoding and row enumeration. Early disposal stops enumeration without closing the stream. The stream must remain available and must not be accessed concurrently while reading.
 
 Tests include independent compact metadata and required-page wire fixtures, malformed lengths and offsets, duplicate columns, unsupported schemas and annotations, every supported physical type, null rows, and writer roundtrips. Framing follows the [Parquet file format](https://parquet.apache.org/docs/file-format/).
+
+Integer annotations support signed and unsigned 8, 16, 32 and 64 bit widths, including legacy converted annotations and matching paired annotations. Narrow integer ranges and physical storage types are validated. Unsigned 32 and 64 bit values preserve their high bits; null values remain null. Conflicting paired integer annotations are rejected.
