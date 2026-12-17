@@ -10,11 +10,11 @@ namespace ReactiveDB.Benchmarks;
 [MemoryDiagnoser]
 public class RegexNamedOptionsBenchmarks
 {
-    /// <summary>Materializes capture structs for a thousand rows.</summary>
+    /// <summary>Materializes named captures for a thousand rows.</summary>
     /// <returns>Inserted count.</returns>
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> Extract() => new Database().ExecuteSqlAsync(
-        "CREATE TABLE t AS SELECT regexp_extract('A\nB','(a.b)',['text'],'is') AS v FROM range(1024)",
+        "CREATE TABLE t AS SELECT struct_extract(regexp_extract('A\nB','(a.b)',['text'],'is'),'text') AS v FROM range(1024)",
         CancellationToken.None);
 }
