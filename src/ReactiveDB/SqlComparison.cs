@@ -38,6 +38,11 @@ internal static class SqlComparison
     /// <returns>The query operation result.</returns>
     internal static bool IsNumber(object? value) => value is byte or sbyte or short or ushort or int or uint || IsWideNumber(value);
 
+    /// <summary>Promotes dates to midnight for comparison and key normalization.</summary>
+    /// <param name="value">Scalar value.</param>
+    /// <returns>The normalized scalar.</returns>
+    internal static object? PromoteDate(object? value) => value is DateOnly date ? date.ToDateTime(TimeOnly.MinValue) : value;
+
     /// <summary>Compares scalar and nested values using SQL null ordering.</summary>
     /// <param name="left">First value.</param>
     /// <param name="right">Second value.</param>
@@ -95,7 +100,7 @@ internal static class SqlComparison
             return first.Count.CompareTo(second.Count);
         }
 
-        return CompareObjects(left, right);
+        return CompareObjects(PromoteDate(left)!, PromoteDate(right)!);
     }
 
     /// <summary>Compares maps or compatible CLR values after list handling.</summary>

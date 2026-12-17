@@ -62,7 +62,9 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     {
         if (left is not IList first || left is byte[] || right is not IList second || right is byte[])
         {
-            return SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right) ? SqlComparison.Compare(left, right) == 0 : object.Equals(left, right);
+            return SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right)
+                ? SqlComparison.Compare(left, right) == 0
+                : object.Equals(SqlComparison.PromoteDate(left), SqlComparison.PromoteDate(right));
         }
 
         CheckDepth(depth);
@@ -103,5 +105,5 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     /// <param name="value">Scalar.</param>
     /// <returns>Hash.</returns>
     private static int NumericHash(object? value) =>
-        SqlComparison.IsNumber(value) ? SqlNumericKeys.Hash(value!) : value?.GetHashCode() ?? 0;
+        SqlComparison.IsNumber(value) ? SqlNumericKeys.Hash(value!) : SqlComparison.PromoteDate(value)?.GetHashCode() ?? 0;
 }
