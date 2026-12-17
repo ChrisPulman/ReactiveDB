@@ -19,7 +19,7 @@ internal static class SqlEquiBins
     /// <summary>Maximum requested bins.</summary>
     private const int MaximumBins = 1_000_000;
 
-    /// <summary>Binds numeric histogram boundaries.</summary>
+    /// <summary>Binds numeric and temporal histogram boundaries.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="args">Argument readers.</param>
     /// <returns>Boundary reader.</returns>
@@ -59,10 +59,21 @@ internal static class SqlEquiBins
         }
 
         var nice = Convert.ToBoolean(rounding, CultureInfo.InvariantCulture);
-        return Integral(minimum) && Integral(maximum)
-            ? SqlEquiInteger.Create(Convert.ToInt64(minimum, CultureInfo.InvariantCulture), Convert.ToInt64(maximum, CultureInfo.InvariantCulture), (int)count, nice)
-            : SqlEquiDouble.Create(Convert.ToDouble(minimum, CultureInfo.InvariantCulture), Convert.ToDouble(maximum, CultureInfo.InvariantCulture), (int)count, nice);
+        return SqlTemporalBins.Supports(minimum) || SqlTemporalBins.Supports(maximum)
+            ? SqlTemporalBins.Create(minimum, maximum, (int)count, nice)
+            : Numeric(minimum, maximum, (int)count, nice);
     }
+
+    /// <summary>Chooses the numeric interpolation domain.</summary>
+    /// <param name="minimum">Lower bound.</param>
+    /// <param name="maximum">Upper bound.</param>
+    /// <param name="count">Requested count.</param>
+    /// <param name="nice">Round boundaries.</param>
+    /// <returns>Ascending boundaries.</returns>
+    private static ReadOnlyCollection<object?> Numeric(object minimum, object maximum, int count, bool nice) =>
+        Integral(minimum) && Integral(maximum)
+            ? SqlEquiInteger.Create(Convert.ToInt64(minimum, CultureInfo.InvariantCulture), Convert.ToInt64(maximum, CultureInfo.InvariantCulture), count, nice)
+            : SqlEquiDouble.Create(Convert.ToDouble(minimum, CultureInfo.InvariantCulture), Convert.ToDouble(maximum, CultureInfo.InvariantCulture), count, nice);
 
     /// <summary>Identifies signed integer-compatible inputs.</summary>
     /// <param name="value">Input.</param>
