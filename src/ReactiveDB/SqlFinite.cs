@@ -45,6 +45,28 @@ internal static class SqlFinite
             : Step(Number(source, false), Number(target, false));
     }
 
+    /// <summary>Validates the input domain without converting floating-point values to decimal.</summary>
+    /// <param name="value">Operand.</param>
+    /// <param name="calendar">Whether calendar values are accepted.</param>
+    /// <returns>Floating-point classification operand.</returns>
+    /// <exception cref="FormatException">Unsupported input type.</exception>
+    internal static double Number(object value, bool calendar)
+    {
+        if (calendar && value is DateOnly or DateTime)
+        {
+            return 0;
+        }
+
+        if (value is Int128 wide)
+        {
+            return (double)wide;
+        }
+
+        return SqlComparison.IsNumber(value)
+            ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture)
+            : throw new FormatException("Expected a compatible numeric or calendar operand.");
+    }
+
     /// <summary>Preserves the target sign for equal zeros and propagates unordered operands.</summary>
     /// <typeparam name="T">IEEE floating-point type.</typeparam>
     /// <param name="source">Starting value.</param>
@@ -64,27 +86,5 @@ internal static class SqlFinite
         }
 
         return T.IsNaN(source) ? source : target;
-    }
-
-    /// <summary>Validates the input domain without converting floating-point values to decimal.</summary>
-    /// <param name="value">Operand.</param>
-    /// <param name="calendar">Whether calendar values are accepted.</param>
-    /// <returns>Floating-point classification operand.</returns>
-    /// <exception cref="FormatException">Unsupported input type.</exception>
-    private static double Number(object value, bool calendar)
-    {
-        if (calendar && value is DateOnly or DateTime)
-        {
-            return 0;
-        }
-
-        if (value is Int128 wide)
-        {
-            return (double)wide;
-        }
-
-        return SqlComparison.IsNumber(value)
-            ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture)
-            : throw new FormatException("Expected a compatible numeric or calendar operand.");
     }
 }
