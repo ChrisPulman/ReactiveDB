@@ -59,7 +59,7 @@ internal static class SqlStruct
     {
         if (name is not ("STRUCT_EXTRACT" or "STRUCT_EXTRACT_AT"))
         {
-            return SqlStructEdit.Bind(name, args);
+            return SqlJsonInspect.Bind(name, args) ?? SqlStructEdit.Bind(name, args);
         }
 
         if (args.Count != 2)
