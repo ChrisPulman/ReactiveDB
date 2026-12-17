@@ -313,7 +313,7 @@ internal sealed class SqlExpression<T>(
         if (symbol is "+" or "-")
         {
             var value = Factor();
-            return symbol == "+" ? value : row => SqlMath.Binary(0, value(row), "-");
+            return symbol == "+" ? value : row => SqlMath.Negate(value(row));
         }
 
         if (symbol == "[")

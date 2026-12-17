@@ -24,9 +24,14 @@ internal static class SqlMath
             "&&" => SqlListSets.Has(left, right, false),
             "@>" => SqlListSets.Has(left, right, true),
             "<@" => SqlListSets.Has(right, left, true),
-            _ when SqlCalendarMath.IsTemporal(left) || SqlCalendarMath.IsTemporal(right) => SqlCalendarMath.Binary(left, right, operation),
+            _ when SqlCalendarMath.IsTemporal(left) || SqlCalendarMath.IsTemporal(right) => SqlIntervalScale.Binary(left, right, operation),
             _ => Numeric(left, right, operation),
         };
+
+    /// <summary>Negates an interval or a numeric value, preserving nulls.</summary>
+    /// <param name="value">Operand.</param>
+    /// <returns>Negated value.</returns>
+    internal static object? Negate(object? value) => value is Interval interval ? SqlIntervalScale.Negate(interval) : Binary(0, value, "-");
 
     /// <summary>Formats a scalar with invariant numeric conventions.</summary>
     /// <param name="value">Input scalar.</param>
