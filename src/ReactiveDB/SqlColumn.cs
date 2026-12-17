@@ -133,11 +133,11 @@ internal sealed class SqlColumn
     internal object? ConvertValue(object? value) =>
         value is null ? null : _convert(value) ?? throw new FormatException($"Invalid value for column '{Name}'.");
 
-    /// <summary>Preserves known struct fields in a table selector.</summary>
+    /// <summary>Preserves scalar declarations and struct fields in a table selector.</summary>
     /// <param name="read">Cell reader.</param>
-    /// <returns>Selector carrying field metadata when the cell is a struct.</returns>
+    /// <returns>Selector carrying the declared column type.</returns>
     internal Func<SqlRecord, object?> BindField(Func<SqlRecord, object?> read) =>
-        Structure is { } type ? type.Bind(read) : read;
+        Structure is { } type ? type.Bind(read) : SqlDeclaredReader<SqlRecord>.Bind(read, TypeName);
 
     /// <summary>Converts an equality literal only when storage equality preserves matching candidates.</summary>
     /// <param name="literal">SQL literal.</param>
