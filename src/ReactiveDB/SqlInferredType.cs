@@ -29,6 +29,7 @@ internal record struct SqlInferredType
         [typeof(Guid)] = "UUID",
         [typeof(Blob)] = "BLOB",
         [typeof(byte[])] = "BLOB",
+        [typeof(Interval)] = "INTERVAL",
         [typeof(DateOnly)] = "DATE",
         [typeof(TimeOnly)] = "TIME",
         [typeof(DateTime)] = "TIMESTAMP",

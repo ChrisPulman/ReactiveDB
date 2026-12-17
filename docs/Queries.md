@@ -26,7 +26,7 @@ DROP TABLE IF EXISTS reorder;
 ```
 
 - `CREATE TABLE` returns zero and fails if the name already exists. `CREATE TABLE IF NOT EXISTS` keeps an existing table. `CREATE OR REPLACE TABLE` builds the new table before replacing the old one. You can select from the original table while replacing it.
-- Use simple unquoted identifiers. Types include signed and unsigned integers, floating point, `DECIMAL`, `BOOLEAN`, `VARCHAR`, `DATE`, `TIME`, `TIMESTAMP` and `UUID`. The [conversion rules](#type-conversions) apply to incoming values. An invalid conversion aborts the statement.
+- Use simple unquoted identifiers. Types include signed and unsigned integers, floating point, `DECIMAL`, `BOOLEAN`, `VARCHAR`, `DATE`, `TIME`, `TIMESTAMP`, [`INTERVAL`](Intervals.md) and `UUID`. The [conversion rules](#type-conversions) apply to incoming values. An invalid conversion aborts the statement.
 - Use inline `PRIMARY KEY` for one column or a table-level key for multiple columns. Key columns cannot be null. Without a key, duplicate rows are independent. The private row identity is omitted from projections.
 - Use `sku VARCHAR UNIQUE` for a globally unique SKU or `UNIQUE (warehouse, sku)` for one SKU per warehouse. Rows with a null in any component can repeat. An update can swap unique values between rows. Duplicate values in the final result reject the whole statement.
 - A column or table `CHECK` rejects a row when its expression evaluates to false. A null result passes. Add `NOT NULL` when the value is required. Checks run on converted values including defaults.
@@ -382,6 +382,7 @@ The query returns 16.85. The sum ignores the null produced by the invalid amount
 | `BOOLEAN`, `BOOL` | True or false. Numeric zero converts to false. Text accepts true, false, t, f, 1 and 0. |
 | `VARCHAR`, `TEXT`, `STRING` | Invariant text, including lowercase Boolean values. |
 | `DATE`, `TIME`, `TIMESTAMP` | `DateOnly`, `TimeOnly` and unzoned `DateTime`. Use ISO calendar dates and 24-hour times with up to six fractional digits. |
+| `INTERVAL` | [`Interval`](Intervals.md) keeps signed months, days and microseconds independently. Use `INTERVAL '1 month 2 days 03:00:00'` or cast text with `TRY_CAST` to return null for invalid input. |
 | `UUID` | `Guid` values. |
 
 Typed literals such as `DATE '2024-02-29'` and `TIMESTAMP '2024-02-29 12:30:00'` can appear in scalar expressions. For example, `SELECT TIMESTAMP '2024-02-29 12:30:00'::DATE AS day` extracts the calendar date.
