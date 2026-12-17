@@ -39,7 +39,10 @@ internal static class SqlGrammar
     internal static readonly FrozenSet<string> PredicateEnds = new[] { string.Empty, ")", ",", "AND", "OR", "AS", "THEN", "WHEN", "ELSE", "END" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Operators that can follow a projected scalar.</summary>
-    internal static readonly FrozenSet<string> PredicateKeywords = new[] { "IS", "NOT", "AND", "OR", "LIKE", "ILIKE", "SIMILAR", "IN", "BETWEEN" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    internal static readonly FrozenSet<string> PredicateKeywords = new[]
+    {
+        "IS", "NOT", "AND", "OR", "LIKE", "GLOB", "~~~", "ILIKE", "SIMILAR", "IN", "BETWEEN",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Maps comparison symbols to predicates on the sign of a comparison.</summary>
     internal static readonly FrozenDictionary<string, Func<int, bool>> Operators = new Dictionary<string, Func<int, bool>>(StringComparer.Ordinal)
@@ -114,7 +117,7 @@ internal static class SqlGrammar
 
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
-        @"\A(?:'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[$@]\d+\$|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|\*\*|//|\|\||<>|!=|>=|<=|\S)",
+        @"\A(?:'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[$@]\d+\$|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

@@ -166,19 +166,10 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
             };
         }
 
-        if (Take("SIMILAR"))
+        var patternComparison = PatternComparison(left, negate);
+        if (patternComparison is not null)
         {
-            Require("TO");
-            var pattern = scalar.Operand(embedded);
-            return row => SqlSimilar.Match(left(row), pattern(row)) ^ negate;
-        }
-
-        var insensitive = Take("ILIKE");
-        if (insensitive || Take("LIKE"))
-        {
-            var pattern = scalar.Operand(embedded);
-            var escape = Take("ESCAPE") ? scalar.Operand(embedded) : static _ => string.Empty;
-            return row => SqlLike.Match(left(row), pattern(row), escape(row), insensitive) ^ negate;
+            return patternComparison;
         }
 
         if (negate || Is("IN"))
@@ -203,6 +194,36 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         }
 
         return Binary(left);
+    }
+
+    /// <summary>Binds pattern comparisons when the current token starts one.</summary>
+    /// <param name="left">Input operand.</param>
+    /// <param name="negate">Whether to negate the result.</param>
+    /// <returns>The bound comparison, or null for another operator.</returns>
+    private Func<T, bool?>? PatternComparison(Func<T, object?> left, bool negate)
+    {
+        if (Take("SIMILAR"))
+        {
+            Require("TO");
+            var pattern = scalar.Operand(embedded);
+            return row => SqlSimilar.Match(left(row), pattern(row)) ^ negate;
+        }
+
+        if (Take("GLOB") || Take("~~~"))
+        {
+            var pattern = scalar.Operand(embedded);
+            return row => SqlLike.Glob(left(row), pattern(row)) ^ negate;
+        }
+
+        var insensitive = Take("ILIKE");
+        if (insensitive || Take("LIKE"))
+        {
+            var pattern = scalar.Operand(embedded);
+            var escape = Take("ESCAPE") ? scalar.Operand(embedded) : static _ => string.Empty;
+            return row => SqlLike.Match(left(row), pattern(row), escape(row), insensitive) ^ negate;
+        }
+
+        return null;
     }
 
     /// <summary>Parses an ordinary binary comparison.</summary>
