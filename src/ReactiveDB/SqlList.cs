@@ -67,12 +67,12 @@ internal static class SqlList
     {
         if (name == "ARRAY_VALUE")
         {
-            return BindArray(args);
+            return SqlDeclaredReader<T>.Bind(BindArray(args), CollectionType(args, true));
         }
 
         if (name is "LIST_VALUE" or "LIST_PACK")
         {
-            return row => Pack(args, row);
+            return SqlDeclaredReader<T>.Bind(row => Pack(args, row), CollectionType(args, false));
         }
 
         if (name is "LIST_RESIZE" or "ARRAY_RESIZE")
@@ -133,6 +133,33 @@ internal static class SqlList
             "FLATTEN" => row => read(row) is { } value ? Flatten(List(value)) : null,
             _ => throw new FormatException($"Unknown unary function {name}."),
         };
+    }
+
+    /// <summary>Records a common declaration for already homogeneous elements.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="args">Element readers.</param>
+    /// <param name="fixedWidth">Whether the constructor fixes the result length.</param>
+    /// <returns>Collection type or null when element evaluation is needed.</returns>
+    private static string? CollectionType<T>(List<Func<T, object?>> args, bool fixedWidth)
+    {
+        var element = "NULL";
+        foreach (var read in args)
+        {
+            var type = SqlCastReader<T>.TypeOf(read.Target);
+            if (type == "NULL")
+            {
+                continue;
+            }
+
+            if (type is null || (element != "NULL" && element != type))
+            {
+                return null;
+            }
+
+            element = type;
+        }
+
+        return fixedWidth ? $"{element}[{args.Count}]" : $"{element}[]";
     }
 
     /// <summary>Evaluates the elements into a single backing array.</summary>
