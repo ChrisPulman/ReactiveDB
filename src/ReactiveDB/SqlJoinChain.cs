@@ -109,7 +109,7 @@ internal static class SqlJoinChain
     /// <param name="statement">Intermediate selection.</param>
     /// <returns>Whether a final clause is present.</returns>
     private static bool HasTail(Match statement) =>
-        statement.Groups["filter"].Success || statement.Groups["group"].Success || statement.Groups["having"].Success
+        statement.Groups["sample"].Success || statement.Groups["filter"].Success || statement.Groups["group"].Success || statement.Groups["having"].Success
         || statement.Groups["windows"].Success || statement.Groups["qualify"].Success || statement.Groups["order"].Success
         || statement.Groups["limit"].Success || statement.Groups["offset"].Success || statement.ValueSpan.TrimEnd().EndsWith(";");
 

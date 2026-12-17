@@ -71,6 +71,12 @@ internal static class CatalogQuery
         SqlSubqueries? queries,
         CancellationToken token)
     {
+        if (previous is null)
+        {
+            left = SqlSampling.Apply(left, statement.Groups["leftSample"], token);
+        }
+
+        right = right with { Rows = SqlSampling.Apply(right.Rows, statement.Groups["rightSample"], token) };
         var shared = SqlJoinSchema.Shared(statement, labels, right.Names);
         var kind = statement.Groups["kind"].Value.ToUpperInvariant();
         var condition = statement.Groups["condition"].Value;

@@ -70,6 +70,7 @@ public static class SqlExtensions
         SqlSubqueries? queries = null,
         SqlLayout? layout = null)
     {
+        source = SqlSampling.Scan(source, statement, cancellationToken);
         if (queries?.RequiresApply(statement) == true)
         {
             var mapped = new Dictionary<string, Func<SqlApplied<T>, object?>>(StringComparer.OrdinalIgnoreCase);
