@@ -24,6 +24,7 @@ internal static class SqlMath
             "&&" => SqlListSets.Has(left, right, false),
             "@>" => SqlListSets.Has(left, right, true),
             "<@" => SqlListSets.Has(right, left, true),
+            _ when SqlCalendarMath.IsTemporal(left) || SqlCalendarMath.IsTemporal(right) => SqlCalendarMath.Binary(left, right, operation),
             _ => Numeric(left, right, operation),
         };
 
