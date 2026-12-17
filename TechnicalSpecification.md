@@ -2482,7 +2482,7 @@ Map access shall cast lookup keys to the declared key type or report a binding/c
 
 #### 14.6.1 Values, paths and extraction
 
-**Target** JSON is a validated logical type. `json(text)` validates and removes insignificant whitespace. `json_valid(text)` returns false for malformed text without raising a parse error. Other JSON functions shall report malformed input, invalid paths and invalid structures. SQL null input propagates unless a constructor explicitly creates JSON null or the merge-family contract in [§23.3](#233-json-editing-and-canonicalization) specifies otherwise.
+**Target** JSON is a validated logical type. `json(text)` validates and removes insignificant whitespace. `json_valid(text)` returns false for malformed text without raising a parse error. Other JSON functions shall report malformed input, invalid paths and invalid structures. SQL null input propagates unless a constructor explicitly creates JSON null or the merge-family contract in [§23.3](#section-233-json-editing-and-canonicalization) specifies otherwise.
 
 Support JSON Pointer escaping `~0` and `~1`, JSONPath root `$`, dotted names, quoted member names, zero based array subscripts, backward indexes `[#-1]` and array/object wildcards. A list of paths returns one result per supplied path in that order. Preserve the distinction between a list of paths and a wildcard yielding multiple matches. Missing paths yield SQL null extraction. JSON `null` remains a JSON value for JSON extraction and becomes SQL null for scalar conversion.
 
@@ -3758,7 +3758,9 @@ Strict text and bit functions return SQL null for a null required argument. The 
 | `arg_min_nulls_last(v,k[,n])`, `arg_max_nulls_last(v,k[,n])` | Sort by key in the requested direction with null keys at the end. Keep null payloads. Return the winning payload or the first n payloads as a list. Apply aggregate ordering to break ties. |
 | `rank_dense()` | Alias of dense rank. Assign one rank per peer group beginning at one, with no number skipped. |
 
-### 23.3 JSON editing and canonicalization
+<a id="section-233-json-editing-and-canonicalization"></a>
+
+### Section 23.3 JSON editing and canonicalization
 
 Use the parsed JSON path grammar from chapter 14. Bind a mutation path to a single location. Reject a wildcard or a multi-location selector before changing anything. Treat the replacement as a JSON value. For example the JSON number `2` and the JSON string `"2"` are different. A JSON null member still exists. For the four path editing functions only, SQL null in any required argument propagates SQL null. Merge functions follow the separate truth table below. Return a new JSON value and keep the input immutable.
 
