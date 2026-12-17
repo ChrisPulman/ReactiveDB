@@ -34,7 +34,7 @@ internal static class TableJournal<TKey, TRow>
         var changes = ((Table<TKey, TRow>)staged).ChangedKeys;
         if (changes is null)
         {
-            JsonSerializer.Serialize(writer, TableStorage.CopyRows(after, token), metadata);
+            TableCheckpointCodec.Write(writer, TableStorage.CopyRows(after, token), metadata, token);
             return;
         }
 
@@ -54,9 +54,9 @@ internal static class TableJournal<TKey, TRow>
             }
         }
 
-        JsonSerializer.Serialize(writer, upserts.ToArray(), metadata);
+        TableCheckpointCodec.Write(writer, upserts.ToArray(), metadata, token);
         token.ThrowIfCancellationRequested();
-        JsonSerializer.Serialize(writer, deletes.ToArray(), metadata);
+        TableCheckpointCodec.Write(writer, deletes.ToArray(), metadata, token);
         token.ThrowIfCancellationRequested();
     }
 
@@ -88,9 +88,9 @@ internal static class TableJournal<TKey, TRow>
         TRow[] insertedRows;
         try
         {
-            removedRows = entry[deletions].Deserialize(metadata)!;
+            removedRows = TableCheckpointCodec.Read(entry[deletions], metadata, token)!;
             token.ThrowIfCancellationRequested();
-            insertedRows = entry[upserts].Deserialize(metadata)!;
+            insertedRows = TableCheckpointCodec.Read(entry[upserts], metadata, token)!;
         }
         catch (JsonException exception)
         {
