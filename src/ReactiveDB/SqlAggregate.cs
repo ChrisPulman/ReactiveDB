@@ -285,7 +285,7 @@ internal sealed class SqlAggregate<T>
     /// <summary>Identifies numerical reductions that depend on evaluation order.</summary>
     /// <param name="operation">Normalized name.</param>
     /// <returns>Whether to preserve an explicit local ordering.</returns>
-    private static bool OrderedNumber(string operation) => operation == ProductOperation || SqlPreciseTotal.Supports(operation);
+    private static bool OrderedNumber(string operation) => operation == ProductOperation || SqlPreciseTotal.Supports(operation) || SqlMoments.Supports(operation);
 
     /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
     /// <param name="expression">Unaliased projection.</param>

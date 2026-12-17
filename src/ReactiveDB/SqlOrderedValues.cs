@@ -92,9 +92,22 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
     /// <summary>Evaluates a floating-point reduction in the specified argument order.</summary>
     /// <param name="operation">Normalized reduction name.</param>
     /// <returns>Numerical result for a nonempty group.</returns>
-    internal double Number(string operation)
+    internal double? Number(string operation)
     {
         _rows.Sort((left, right) => Compare(left.Slot, right.Slot));
+        if (SqlMoments.Supports(operation))
+        {
+            var moments = new SqlMoments();
+            var count = 0;
+            foreach (var entry in _rows)
+            {
+                count++;
+                moments.Add(entry.Value!, count);
+            }
+
+            return moments.Result(operation, count);
+        }
+
         if (operation == "PRODUCT")
         {
             var product = new SqlProduct();
