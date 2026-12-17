@@ -52,6 +52,8 @@ public sealed class SqlIndexListTests
         _ = await db.ExecuteSqlAsync("INSERT INTO items VALUES (1,10,'a',1),(2,10,'b',2),(3,20,'c',3),(4,NULL,NULL,NULL)", token);
         var query = $"SELECT id FROM items WHERE {predicate} ORDER BY id";
         var expected = await db.Current.QuerySql(query, token).ToArrayAsync();
+        _ = await db.ExecuteSqlAsync("CREATE UNIQUE INDEX pairs ON items(name, code)", token);
+        _ = await db.ExecuteSqlAsync("CREATE INDEX groups ON items(other, code)", token);
         _ = await db.ExecuteSqlAsync("CREATE INDEX codes ON items(code)", token);
         _ = await db.ExecuteSqlAsync("CREATE UNIQUE INDEX names ON items(name)", token);
         var actual = await db.Current.QuerySql(query, token).ToArrayAsync();
