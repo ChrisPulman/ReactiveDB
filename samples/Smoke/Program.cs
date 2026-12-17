@@ -22,11 +22,7 @@ var rows = await query.ToSignal().CollectArrayAsync().ConfigureAwait(false);
 
 var database = new Database();
 
-const string textQuery = "SELECT reverse('a😀') AS r, substring_grapheme('AéB', 2, 1) AS g, contains('abc','b') AS found";
-
-var sliced = await database.Current.QuerySql(textQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-
-if (sliced["r"] is not "😀a" || sliced["g"] is not "é" || sliced["found"] is not true)
+if (!await Smoke.PortableChecks.VerifyTextAsync(database.Current).ConfigureAwait(false))
 {
     return 1;
 }
@@ -206,7 +202,8 @@ try
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
     var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
     const int expectedDetails = 2;
-    if (!await Smoke.DurableChecks.VerifyWritesAsync(recovered, expectedDetails).ConfigureAwait(false) || matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
+    if (!await Smoke.PortableChecks.VerifyAsync(directory.FullName).ConfigureAwait(false)
+        || !await Smoke.DurableChecks.VerifyWritesAsync(recovered, expectedDetails).ConfigureAwait(false) || matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
     {
         return 1;
     }
