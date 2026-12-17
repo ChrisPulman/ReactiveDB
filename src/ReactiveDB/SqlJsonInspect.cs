@@ -12,6 +12,9 @@ namespace ReactiveDB;
 /// <exception cref="FormatException">Invalid input.</exception>
 internal static class SqlJsonInspect
 {
+    /// <summary>Malformed path diagnostic.</summary>
+    private const string InvalidPath = "Invalid JSON path.";
+
     /// <summary>Validation function name.</summary>
     private const string StructureFunction = "JSON_STRUCTURE";
 
@@ -201,6 +204,10 @@ internal static class SqlJsonInspect
             if (path[offset] == '.')
             {
                 offset++;
+                if (offset == path.Length)
+                {
+                    throw new FormatException(InvalidPath);
+                }
             }
 
             var token = Token(root, path, ref offset);
@@ -230,10 +237,15 @@ internal static class SqlJsonInspect
                 var end = path.IndexOf(']', offset);
                 if (end < 0)
                 {
-                    throw new FormatException("Invalid JSON path.");
+                    throw new FormatException(InvalidPath);
                 }
 
                 token = path[(offset + 1)..end];
+                if (path.StartsWith('$'))
+                {
+                    ValidateIndex(token);
+                }
+
                 if (IsBackward(root, token, out var backward))
                 {
                     token = (root.GetArrayLength() + backward).ToString(CultureInfo.InvariantCulture);
@@ -243,14 +255,7 @@ internal static class SqlJsonInspect
             }
             else if (offset < path.Length && path[offset] == '"')
             {
-                var end = path.IndexOf('"', offset + 1);
-                if (end < 0)
-                {
-                    throw new FormatException("Invalid JSON path.");
-                }
-
-                token = path[(offset + 1)..end];
-                offset = end + 1;
+                token = QuotedToken(path, ref offset);
             }
             else
             {
@@ -264,6 +269,46 @@ internal static class SqlJsonInspect
             }
 
             return token;
+    }
+
+    /// <summary>Validates a bracketed numeric index.</summary>
+    /// <param name="token">Array index.</param>
+    /// <exception cref="FormatException">Malformed index.</exception>
+    private static void ValidateIndex(string token)
+    {
+        var digits = token.StartsWith("#-", StringComparison.Ordinal) ? token.AsSpan("#-".Length) : token.AsSpan();
+        if (!uint.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        {
+            throw new FormatException("Invalid JSON array index.");
+        }
+    }
+
+    /// <summary>Decodes a quoted JSONPath member.</summary>
+    /// <param name="path">Selection path.</param>
+    /// <param name="offset">Position of the opening quote.</param>
+    /// <returns>Decoded property name.</returns>
+    /// <exception cref="FormatException">Unterminated member.</exception>
+    private static string QuotedToken(string path, ref int offset)
+    {
+        var end = offset + 1;
+        while (end < path.Length && path[end] != '"')
+        {
+            if (path[end] == '\\')
+            {
+                end++;
+            }
+
+            end++;
+        }
+
+        if (end >= path.Length)
+        {
+            throw new FormatException(InvalidPath);
+        }
+
+        using var quoted = JsonDocument.Parse(path[offset..(end + 1)]);
+        offset = end + 1;
+        return quoted.RootElement.GetString()!;
     }
 
     /// <summary>Checks reverse array indexing.</summary>
