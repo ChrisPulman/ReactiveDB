@@ -16,6 +16,8 @@ internal static class SqlBlob
     /// <summary>Single-argument binary functions.</summary>
     private static readonly FrozenDictionary<string, Func<object, object>> Functions = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
+        ["BIN"] = BinaryDigits,
+        ["TO_BINARY"] = BinaryDigits,
         ["ENCODE"] = static value => new Blob(Utf8.GetBytes(Text(value))),
         ["DECODE"] = static value => Utf8.GetString(Bytes(value)),
         ["OCTET_LENGTH"] = static value => (long)Bytes(value).Length,
@@ -61,4 +63,66 @@ internal static class SqlBlob
     /// <returns>Text.</returns>
     /// <exception cref="FormatException">Wrong input kind.</exception>
     private static string Text(object value) => value as string ?? throw new FormatException("Expected a text value.");
+
+    /// <summary>Formats bytes or integer values as binary digits.</summary>
+    /// <param name="value">Text, binary data, or an integer.</param>
+    /// <returns>The binary representation.</returns>
+    /// <exception cref="FormatException">Unsupported operand.</exception>
+    private static string BinaryDigits(object value)
+    {
+        const int radix = 2;
+        const int bitsPerByte = 8;
+        if (value is string text)
+        {
+            return string.Create(checked(Utf8.GetByteCount(text) * bitsPerByte), text, static (destination, source) =>
+            {
+                const int maximumSequence = 4;
+                Span<byte> encoded = stackalloc byte[maximumSequence];
+                foreach (var rune in source.EnumerateRunes())
+                {
+                    var count = rune.EncodeToUtf8(encoded);
+                    WriteDigits(destination, encoded[..count]);
+                    destination = destination[(count * bitsPerByte)..];
+                }
+            });
+        }
+
+        if (value is Blob or byte[])
+        {
+            var bytes = Bytes(value);
+            return string.Create(checked(bytes.Length * bitsPerByte), bytes, WriteDigits);
+        }
+
+        return value switch
+        {
+            sbyte number => Convert.ToString((long)number, radix),
+            byte number => Convert.ToString((long)number, radix),
+            short number => Convert.ToString((long)number, radix),
+            ushort number => Convert.ToString((long)number, radix),
+            int number => Convert.ToString((long)number, radix),
+            uint number => Convert.ToString((long)number, radix),
+            long number => Convert.ToString(number, radix),
+            ulong number => Convert.ToString(unchecked((long)number), radix),
+            Int128 number => number.ToString("B", System.Globalization.CultureInfo.InvariantCulture),
+            UInt128 number => number.ToString("B", System.Globalization.CultureInfo.InvariantCulture),
+            _ => throw new FormatException("Expected text, binary data, or an integer."),
+        };
+    }
+
+    /// <summary>Writes eight high-to-low digits for each source byte.</summary>
+    /// <param name="destination">Binary character output.</param>
+    /// <param name="source">Bytes to format.</param>
+    private static void WriteDigits(Span<char> destination, ReadOnlySpan<byte> source)
+    {
+        const int highBit = 7;
+        var position = 0;
+        foreach (var item in source)
+        {
+            for (var bit = highBit; bit >= 0; bit--)
+            {
+                destination[position] = (char)('0' + ((item >> bit) & 1));
+                position++;
+            }
+        }
+    }
 }
