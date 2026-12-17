@@ -27,6 +27,9 @@ internal sealed class SqlExpression<T>(
     {
         ["ABS"] = Absolute,
         ["BIT_COUNT"] = SqlBitCount.Count,
+        ["DAYNAME"] = SqlCalendarLabels.DayName,
+        ["MONTHNAME"] = SqlCalendarLabels.MonthName,
+        ["LAST_DAY"] = static value => SqlCalendarLabels.LastDay(value),
         ["UPPER"] = static value => SqlMath.Text(value)!.ToUpperInvariant(),
         ["LOWER"] = static value => SqlMath.Text(value)!.ToLowerInvariant(),
         ["TRIM"] = static value => SqlMath.Text(value)!.Trim(),
