@@ -368,6 +368,7 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `ToSignal`, `AsSignal`, `ForEachSignal` | Connect asynchronous operations to reactive subscriptions. |
 | `AggregateBy`, `InsertInto` | Compose grouping and writes over streams. |
 | [`ApproxCountDistinctAsync`](docs/ApproxDistinct.md) | Estimate the number of distinct non-null values in an async stream with bounded memory. |
+| [`ReservoirQuantileAsync`](docs/ReservoirQuantiles.md) | Estimate a quantile from a bounded sample of a numeric stream. |
 | `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
 | `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |

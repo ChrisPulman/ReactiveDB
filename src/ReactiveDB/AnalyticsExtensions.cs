@@ -9,6 +9,35 @@ namespace ReactiveDB;
 /// <summary>Analytical operators over asynchronous rows.</summary>
 public static class AnalyticsExtensions
 {
+    /// <summary>Estimates numeric order statistics from bounded samples.</summary>
+    /// <typeparam name="T">Numeric observation type.</typeparam>
+    /// <param name="source">Observation stream.</param>
+    extension<T>(IAsyncEnumerable<T> source)
+        where T : struct, System.Numerics.INumber<T>
+    {
+        /// <summary>Samples a numeric stream and returns the observation at the requested rank.</summary>
+        /// <param name="fraction">Probability between zero and one.</param>
+        /// <param name="sampleSize">Maximum retained observations.</param>
+        /// <param name="cancellationToken">Cancels enumeration.</param>
+        /// <returns>Selected observation, or null for an empty stream.</returns>
+        public async ValueTask<T?> ReservoirQuantileAsync(decimal fraction, int sampleSize, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentOutOfRangeException.ThrowIfNegative(fraction);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(fraction, 1M);
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleSize);
+            cancellationToken.ThrowIfCancellationRequested();
+            var sample = await SqlSampling.CollectAsync(source, sampleSize, null, cancellationToken).ConfigureAwait(false);
+            if (sample.Count == 0)
+            {
+                return null;
+            }
+
+            sample.Sort();
+            return sample[(int)((sample.Count - 1) * fraction)];
+        }
+    }
+
     /// <summary>Analyzes source rows.</summary>
     /// <typeparam name="T">The row type.</typeparam>
     /// <param name="source">The source rows.</param>

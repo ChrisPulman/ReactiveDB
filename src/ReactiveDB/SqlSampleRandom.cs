@@ -45,6 +45,20 @@ internal record struct SqlSampleRandom
         }
     }
 
+    /// <summary>Offers one observation to a full uniform reservoir.</summary>
+    /// <typeparam name="T">Observation type.</typeparam>
+    /// <param name="rows">Full sample buffer.</param>
+    /// <param name="value">New observation.</param>
+    /// <param name="seen">Stream length including this observation.</param>
+    internal void Replace<T>(List<T> rows, T value, long seen)
+    {
+        var index = Below(seen);
+        if (index < rows.Count)
+        {
+            rows[(int)index] = value;
+        }
+    }
+
     /// <summary>Draws a probability from the high 53 bits.</summary>
     /// <returns>A value in the half-open unit interval.</returns>
     internal double NextDouble()

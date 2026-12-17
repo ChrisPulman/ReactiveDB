@@ -27,6 +27,36 @@ internal static class SqlSampling
         RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Collects a bounded sample for row sampling and typed quantiles.</summary>
+    /// <typeparam name="T">Observation type.</typeparam>
+    /// <param name="source">Rows to sample.</param>
+    /// <param name="count">Maximum retained rows.</param>
+    /// <param name="seed">Optional seed.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Uniform sample without replacement.</returns>
+    internal static async ValueTask<List<T>> CollectAsync<T>(IAsyncEnumerable<T> source, int count, long? seed, CancellationToken token)
+    {
+        var random = new SqlSampleRandom(seed);
+        var rows = new List<T>();
+        long seen = 0;
+        await using var cursor = source.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            seen++;
+            if (rows.Count < count)
+            {
+                rows.Add(cursor.Current);
+            }
+            else
+            {
+                random.Replace(rows, cursor.Current, seen);
+            }
+        }
+
+        return rows;
+    }
+
     /// <summary>Tests whether a scan must precede predicate-based lookup.</summary>
     /// <param name="statement">Bound SELECT.</param>
     /// <returns>Whether sampling limits the scan.</returns>
@@ -177,26 +207,7 @@ internal static class SqlSampling
     /// <returns>Reservoir contents.</returns>
     private static async IAsyncEnumerable<T> Reservoir<T>(IAsyncEnumerable<T> source, int count, long? seed, [EnumeratorCancellation] CancellationToken token = default)
     {
-        var random = new SqlSampleRandom(seed);
-        var rows = new List<T>();
-        long seen = 0;
-        await foreach (var item in source.WithCancellation(token).ConfigureAwait(false))
-        {
-            token.ThrowIfCancellationRequested();
-            seen++;
-            if (rows.Count < count)
-            {
-                rows.Add(item);
-                continue;
-            }
-
-            var index = random.Below(seen);
-            if (index < count)
-            {
-                rows[(int)index] = item;
-            }
-        }
-
+        var rows = await CollectAsync(source, count, seed, token).ConfigureAwait(false);
         foreach (var row in rows)
         {
             token.ThrowIfCancellationRequested();

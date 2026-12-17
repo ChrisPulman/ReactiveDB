@@ -32,6 +32,7 @@ internal static class SqlListAggregate
         ["MIN"] = "MIN",
         ["MEDIAN"] = "MEDIAN",
         ["MAD"] = "MAD",
+        [SqlQuantile.ReservoirName] = SqlQuantile.ReservoirName,
         ["QUANTILE"] = "QUANTILE_DISC",
         ["QUANTILE_DISC"] = "QUANTILE_DISC",
         ["QUANTILE_CONT"] = "QUANTILE_CONT",
@@ -77,9 +78,9 @@ internal static class SqlListAggregate
     {
         if (NamedFunctions.Contains(name))
         {
-            if (args.Count is < Pair or > Pair + 1)
+            if (args.Count is < Pair or > Pair + Pair)
             {
-                throw new FormatException("Expected a list, an aggregate name and an optional separator.");
+                throw new FormatException("Expected a list, aggregate name and up to two parameters.");
             }
 
             return row => Named(args, row);
@@ -125,7 +126,7 @@ internal static class SqlListAggregate
         var separator = ",";
         if (args.Count > Pair)
         {
-            if (operation != Join)
+            if (operation != Join || args.Count != Pair + 1)
             {
                 throw new FormatException("Only text aggregation accepts a separator.");
             }
@@ -146,6 +147,12 @@ internal static class SqlListAggregate
     /// <exception cref="FormatException">Missing or excess operand.</exception>
     private static object? Quantile<T>(List<Func<T, object?>> args, T row, string operation, int arity)
     {
+        if (operation == SqlQuantile.ReservoirName)
+        {
+            var reservoir = SqlQuantile.Reservoir(args.Count - arity + 1, (args, arity, row), static (input, index) => input.args[input.arity - 1 + index](input.row));
+            return args[0](row) is { } cells ? reservoir.Reduce(SqlList.List(cells)) : null;
+        }
+
         if (args.Count != arity)
         {
             throw new FormatException("Expected a quantile fraction or list of fractions.");

@@ -9,6 +9,12 @@ namespace ReactiveDB;
 /// <summary>Bound empirical quantiles with one ordering shared by all requested fractions.</summary>
 internal sealed class SqlQuantile
 {
+    /// <summary>Sampled order statistic.</summary>
+    internal const string ReservoirName = "RESERVOIR_QUANTILE";
+
+    /// <summary>Maximum retained observations, or zero for an exact quantile.</summary>
+    private readonly int _limit;
+
     /// <summary>Whether to interpolate adjacent values.</summary>
     private readonly bool _continuous;
 
@@ -68,10 +74,43 @@ internal sealed class SqlQuantile
         _descending = descending;
     }
 
-    /// <summary>Recognizes exact quantile reductions.</summary>
+    /// <summary>Initializes a new instance of the <see cref="SqlQuantile"/> class for reservoir sampling.</summary>
+    /// <param name="parameter">Unsigned quantile fractions.</param>
+    /// <param name="limit">Maximum retained observations.</param>
+    private SqlQuantile(object? parameter, int limit)
+        : this(ReservoirName, parameter, false) => _limit = limit;
+
+    /// <summary>Binds optional unsigned fractions and a positive integer sample size.</summary>
+    /// <typeparam name="T">Parameter source.</typeparam>
+    /// <param name="count">Arguments after the input.</param>
+    /// <param name="state">Bound argument source.</param>
+    /// <param name="read">Parameter accessor.</param>
+    /// <returns>Sampled quantile definition.</returns>
+    /// <exception cref="FormatException">Invalid sample size or argument count.</exception>
+    internal static SqlQuantile Reservoir<T>(int count, T state, Func<T, int, object?> read)
+    {
+        const int parameters = 2;
+        const int capacity = 8_192;
+        const decimal median = 0.5M;
+        if (count is < 0 or > parameters)
+        {
+            throw new FormatException("Expected a value, optional fractions and optional sample size.");
+        }
+
+        var size = count == parameters ? read(state, 1) : capacity;
+        if (!SqlComparison.IsNumber(size) || SqlWideMath.ToDouble(size) is not (>= 1 and <= int.MaxValue))
+        {
+            throw new FormatException("Expected a positive sample size.");
+        }
+
+        var limit = SqlWideMath.ToDecimal(size);
+        return decimal.IsInteger(limit) ? new SqlQuantile(count == 0 ? median : read(state, 0), (int)limit) : throw new FormatException("Expected an integer sample size.");
+    }
+
+    /// <summary>Recognizes quantile reductions.</summary>
     /// <param name="operation">Normalized aggregate name.</param>
     /// <returns>Whether to bind fractions.</returns>
-    internal static bool Supports(string operation) => operation is "QUANTILE" or "QUANTILE_DISC" or "QUANTILE_CONT";
+    internal static bool Supports(string operation) => operation is ReservoirName or "QUANTILE" or "QUANTILE_DISC" or "QUANTILE_CONT";
 
     /// <summary>Evaluates fractions without any input row bindings.</summary>
     /// <param name="operation">Normalized aggregate name.</param>
@@ -86,6 +125,12 @@ internal sealed class SqlQuantile
         }
 
         var parts = SqlGrammar.Split(argument);
+        if (operation == ReservoirName)
+        {
+            argument = parts[0];
+            return Reservoir(parts.Length - 1, parts, static (items, index) => new SqlExpression<int>(items[index + 1], [], predicate: true).Bind()(0));
+        }
+
         if (parts.Length != 2)
         {
             throw new FormatException("Quantiles require a value and a constant fraction.");
@@ -96,12 +141,17 @@ internal sealed class SqlQuantile
         return new(operation, read(0));
     }
 
+    /// <summary>Creates independent state for a group, list or window.</summary>
+    /// <param name="capacity">Known input size or zero.</param>
+    /// <returns>Empty observation buffer.</returns>
+    internal Sample CreateSample(int capacity) => new(_limit == 0 ? capacity : Math.Min(capacity, _limit), _limit);
+
     /// <summary>Reduces an existing list without reordering the source.</summary>
     /// <param name="values">List cells.</param>
     /// <returns>Scalar or list result, or null when no observation exists.</returns>
     internal object? Reduce(IList values)
     {
-        var sample = new Sample(values.Count);
+        var sample = CreateSample(values.Count);
         for (var i = 0; i < values.Count; i++)
         {
             if (values[i] is { } value)
@@ -199,6 +249,11 @@ internal sealed class SqlQuantile
         where T : IQuantileInput
     {
         var last = count - 1;
+        if (_limit != 0)
+        {
+            return values.At(Math.Floor(last * fraction));
+        }
+
         if (!_continuous)
         {
             var index = Math.Max(0, Math.Ceiling(count * fraction) - 1);
@@ -223,7 +278,8 @@ internal sealed class SqlQuantile
 
     /// <summary>Mutable observations private to one aggregate state.</summary>
     /// <param name="capacity">Known list size, or zero when scanning a stream.</param>
-    internal sealed class Sample(int capacity = 0) : IQuantileInput
+    /// <param name="limit">Reservoir size or zero for exact results.</param>
+    internal sealed class Sample(int capacity, int limit) : IQuantileInput
     {
         /// <summary>Non-null cells.</summary>
         private readonly List<object> _cells =
@@ -232,6 +288,12 @@ internal sealed class SqlQuantile
 #else
             new(capacity);
 #endif
+
+        /// <summary>Number of observations considered for sampling.</summary>
+        private long _seen;
+
+        /// <summary>Independent reservoir draws.</summary>
+        private SqlSampleRandom _random;
 
         /// <summary>Whether appended cells still form a sorted run.</summary>
         private bool _ordered = true;
@@ -247,6 +309,11 @@ internal sealed class SqlQuantile
         /// <param name="value">Non-null cell.</param>
         internal void Add(object value)
         {
+            if (limit != 0 && Sampled(value))
+            {
+                return;
+            }
+
             if (_ordered && _cells.Count != 0 && SqlComparison.Compare(_cells[^1], value) > 0)
             {
                 _ordered = false;
@@ -264,6 +331,33 @@ internal sealed class SqlQuantile
             }
 
             _ordered = true;
+        }
+
+        /// <summary>Replaces a retained value with probability limit divided by the stream length.</summary>
+        /// <param name="value">Candidate observation.</param>
+        /// <returns>Whether the reservoir is full and the candidate has been processed.</returns>
+        /// <exception cref="FormatException">Non-numeric observation.</exception>
+        private bool Sampled(object value)
+        {
+            if (!SqlComparison.IsNumber(value))
+            {
+                throw new FormatException("Reservoir quantiles require numeric observations.");
+            }
+
+            if (_seen == limit)
+            {
+                _random = new(null);
+            }
+
+            _seen++;
+            if (_seen <= limit)
+            {
+                return false;
+            }
+
+            _random.Replace(_cells, value, _seen);
+            _ordered = false;
+            return true;
         }
     }
 }

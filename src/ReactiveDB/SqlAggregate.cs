@@ -908,7 +908,7 @@ internal sealed class SqlAggregate<T>
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
         /// <param name="operation">Normalized aggregate name.</param>
         /// <returns>Whether every input must be visited.</returns>
-        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation || SqlBitAggregate.Supports(operation);
+        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation or SqlQuantile.ReservoirName || SqlBitAggregate.Supports(operation);
 
         /// <summary>Separates a constant string delimiter from the input expression.</summary>
         /// <param name="operation">Aggregate function.</param>
@@ -1068,7 +1068,7 @@ internal sealed class SqlAggregate<T>
     /// <param name="Separator">String concatenation delimiter.</param>
     /// <param name="Terms">Ordering for an order-sensitive reduction.</param>
     /// <param name="Second">Independent expression for paired statistics.</param>
-    /// <param name="Quantile">Bound fractions for exact quantile reductions.</param>
+    /// <param name="Quantile">Bound fractions and sampling policy for quantile reductions.</param>
     /// <param name="ArgLimit">Maximum associated values, or zero for scalar result.</param>
     private readonly record struct Projection(
         string Operation,
@@ -1294,7 +1294,7 @@ internal sealed class SqlAggregate<T>
             var operation = item.Operation;
             if (item.Quantile is not null)
             {
-                ((SqlQuantile.Sample)(Selected ??= new SqlQuantile.Sample())).Add(value!);
+                ((SqlQuantile.Sample)(Selected ??= item.Quantile.CreateSample(0))).Add(value!);
             }
             else if (operation == ProductOperation)
             {
