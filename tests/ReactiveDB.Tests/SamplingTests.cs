@@ -95,6 +95,9 @@ public sealed class SamplingTests
         await GroupingAssertions.CheckAsync(
             "SELECT count(*) AS n FROM range(10) a(i) CROSS JOIN range(10) b(j) USING SAMPLE 4 ROWS",
             [[subset]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT count(*) AS n FROM range(20) a(i) TABLESAMPLE 3 ROWS CROSS JOIN range(10) b(j) TABLESAMPLE 2 ROWS USING SAMPLE 4 ROWS (reservoir, 42)",
+            [[subset]]);
         await GroupingAssertions.CheckAsync("SELECT count(*) AS n FROM range(0) r(i) USING SAMPLE 3 ROWS", [[0L]]);
     }
 
