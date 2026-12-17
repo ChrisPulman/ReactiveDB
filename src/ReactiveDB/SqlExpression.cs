@@ -156,7 +156,14 @@ internal sealed class SqlExpression<T>(
     /// <param name="args">Bound operands.</param>
     /// <returns>Reusable function selector.</returns>
     /// <exception cref="FormatException">Invalid function or arity.</exception>
-    private static Func<T, object?> Function(string name, List<Func<T, object?>> args)
+    private static Func<T, object?> Function(string name, List<Func<T, object?>> args) =>
+        SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
+
+    /// <summary>Binds the core scalar function vocabulary.</summary>
+    /// <param name="name">Normalized function.</param>
+    /// <param name="args">Operands.</param>
+    /// <returns>Bound reader.</returns>
+    private static Func<T, object?> ScalarFunction(string name, List<Func<T, object?>> args)
     {
         const int pair = 2;
         if (args.Count == 1 && Unary.TryGetValue(name, out var unary))
@@ -169,6 +176,7 @@ internal sealed class SqlExpression<T>(
             "STRFTIME" when args.Count == pair => row => SqlDateFormat.Format(args[0](row), args[1](row)),
             "CONCAT" when args.Count > 0 => row => Concatenate(args, row),
             "COALESCE" when args.Count > 0 => SqlStructReader<T>.Choice(args, row => Coalesce(args, row)),
+
             "NULLIF" when args.Count == pair => row =>
             {
                 var first = args[0](row);
