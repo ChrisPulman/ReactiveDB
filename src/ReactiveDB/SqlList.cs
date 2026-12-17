@@ -85,12 +85,12 @@ internal static class SqlList
             return SqlListOperations.Bind(name, args);
         }
 
-        if (SqlListSlices.Supports(name))
+        if (name == "EQUI_WIDTH_BINS")
         {
-            return SqlListSlices.Bind(name, args);
+            return SqlEquiBins.Bind(args);
         }
 
-        return SqlListConcat.Supports(name) ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
+        return SqlListSlices.Supports(name) ? SqlListSlices.Bind(name, args) : BindRemaining(name, args);
     }
 
     /// <summary>Validates a list operand, treating blobs as scalars.</summary>
@@ -105,6 +105,14 @@ internal static class SqlList
     /// <returns>The element or null for a missing index.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static object? Index(object? source, object? position) => Extract(source, position);
+
+    /// <summary>Binds concatenation and remaining list functions.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Argument readers.</param>
+    /// <returns>Bound reader.</returns>
+    private static Func<T, object?> BindRemaining<T>(string name, List<Func<T, object?>> args) =>
+        SqlListConcat.Supports(name) ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
 
     /// <summary>Binds single-list operations and binary element accessors.</summary>
     /// <typeparam name="T">Row type.</typeparam>
