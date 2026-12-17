@@ -86,7 +86,12 @@ internal static class SqlDateParts
     /// <returns>Selector or null.</returns>
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args) =>
-        name == "DATE_ADD" ? SqlDateAdd.Bind(args) : BindCore(name, args);
+        name switch
+        {
+            "TIMEZONE" => SqlTimezone.Bind(args),
+            "DATE_ADD" => SqlDateAdd.Bind(args),
+            _ => BindCore(name, args),
+        };
 
     /// <summary>Validates calendar and interval field aliases without evaluating data.</summary>
     /// <param name="name">Requested field.</param>
