@@ -11,11 +11,17 @@ namespace ReactiveDB;
 /// <summary>Shared SELECT syntax for catalog and stream queries.</summary>
 internal static class SqlGrammar
 {
+    /// <summary>Binding strength of bitwise and shift operators.</summary>
+    internal const int Bitwise = 2;
+
     /// <summary>Binding strength of addition and subtraction.</summary>
-    internal const int Additive = 2;
+    internal const int Additive = Bitwise + 1;
 
     /// <summary>Binding strength of products, quotients and remainders.</summary>
-    internal const int Multiplicative = 3;
+    internal const int Multiplicative = Additive + 1;
+
+    /// <summary>Binding strength of exponentiation.</summary>
+    internal const int Exponentiation = Multiplicative + 1;
 
     /// <summary>Supported functions shared by the projection detector and aggregate binder.</summary>
     internal const string ReductionNames = "entropy|fsum|sumkahan|favg|geomean|geometric_mean|count|sum|avg|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
@@ -55,14 +61,18 @@ internal static class SqlGrammar
         ["&&"] = 1,
         ["@>"] = 1,
         ["<@"] = 1,
+        ["&"] = Bitwise,
+        ["|"] = Bitwise,
+        ["<<"] = Bitwise,
+        [">>"] = Bitwise,
         ["+"] = Additive,
         ["-"] = Additive,
         ["*"] = Multiplicative,
         ["/"] = Multiplicative,
         ["//"] = Multiplicative,
         ["%"] = Multiplicative,
-        ["^"] = Multiplicative + 1,
-        ["**"] = Multiplicative + 1,
+        ["^"] = Exponentiation,
+        ["**"] = Exponentiation,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Recognizes an explicit output alias on a column reference.</summary>
@@ -103,7 +113,7 @@ internal static class SqlGrammar
 
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
-        @"\A(?:'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[$@]\d+\$|\w+(?:\.\w+)*|::|<->|<=>|&&|@>|<@|\*\*|//|\|\||<>|!=|>=|<=|\S)",
+        @"\A(?:'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[$@]\d+\$|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|\*\*|//|\|\||<>|!=|>=|<=|\S)",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
