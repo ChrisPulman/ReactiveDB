@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Exercises file-backed transaction isolation and notification.</summary>
 public sealed class FileConcurrencyTests
 {
+    /// <summary>Name of the persisted checkpoint.</summary>
+    private const string DatabaseFileName = "database.json";
+
     /// <summary>Winning primary key.</summary>
     private const int Winner = 2;
 
@@ -26,14 +29,15 @@ public sealed class FileConcurrencyTests
     {
         var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         _ = Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "database.json");
+        var path = Path.Combine(directory, DatabaseFileName);
         try
         {
             var schema = new DatabaseSchema().Register(Source, StorageJsonContext.Default.Int32Array);
             await using var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
-            using var producer = new CancellationTokenSource();
+            using var writeCancellation = new CancellationTokenSource(WaitLimit);
+            using var producer = new CancellationTokenSource(WaitLimit);
             using var consumer = new CancellationTokenSource();
-            await using var normal = database.WatchAsync(CancellationToken.None).GetAsyncEnumerator();
+            await using var normal = database.WatchAsync(writeCancellation.Token).GetAsyncEnumerator();
             await using var linked = database.WatchAsync(producer.Token).GetAsyncEnumerator(consumer.Token);
             await Assert.That(await normal.MoveNextAsync()).IsTrue();
             await Assert.That(await linked.MoveNextAsync()).IsTrue();
@@ -53,7 +57,7 @@ public sealed class FileConcurrencyTests
                         },
                         token);
                 },
-                CancellationToken.None).AsTask().WaitAsync(WaitLimit)).Throws<InvalidOperationException>();
+                writeCancellation.Token)).Throws<InvalidOperationException>();
             await Assert.That(callbackCount).IsEqualTo(1);
             await Assert.That(await normalUpdate.WaitAsync(WaitLimit)).IsTrue();
             await Assert.That(await linkedUpdate.WaitAsync(WaitLimit)).IsTrue();
@@ -72,6 +76,59 @@ public sealed class FileConcurrencyTests
         }
     }
 
+    /// <summary>Checks that cancellation joins a pending callback before file cleanup.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    public async Task CancelledPendingWriteCompletesBeforeCleanup()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        _ = Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, DatabaseFileName);
+        var exited = false;
+        try
+        {
+            var schema = new DatabaseSchema().Register(Source, StorageJsonContext.Default.Int32Array);
+            await using var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
+            using var cancellation = new CancellationTokenSource(WaitLimit);
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending = database.WriteAsync(
+                async (transaction, token) =>
+                {
+                    try
+                    {
+                        _ = await transaction.Create(Source).InsertAsync([Cancelled], token);
+                        entered.SetResult();
+                        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    }
+                    finally
+                    {
+                        exited = true;
+                    }
+                },
+                cancellation.Token).AsTask();
+            try
+            {
+                await entered.Task.WaitAsync(cancellation.Token);
+            }
+            finally
+            {
+                await cancellation.CancelAsync();
+                await Assert.That(async () => await pending).Throws<OperationCanceledException>();
+            }
+
+            await Assert.That(exited).IsTrue();
+            await Assert.That(pending.IsCompleted).IsTrue();
+            await Assert.That(database.Current.Version).IsEqualTo(0L);
+            await Assert.That(database.Current.Names).DoesNotContain(Source.Name);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+
+        await Assert.That(Directory.Exists(directory)).IsFalse();
+    }
+
     /// <summary>Checks that callback failure and cancellation leave the checkpoint intact.</summary>
     /// <returns>The test task.</returns>
     [Test]
@@ -79,7 +136,7 @@ public sealed class FileConcurrencyTests
     {
         var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         _ = Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "database.json");
+        var path = Path.Combine(directory, DatabaseFileName);
         try
         {
             var schema = new DatabaseSchema().Register(Source, StorageJsonContext.Default.Int32Array);
