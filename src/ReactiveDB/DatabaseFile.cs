@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
 namespace ReactiveDB;
@@ -17,6 +18,12 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 {
     /// <summary>Size of the managed output buffer.</summary>
     private const int BufferSize = 4096;
+
+    /// <summary>Recognizes complete checkpoint statements without consuming other SQL.</summary>
+    private static readonly Regex CheckpointStatement = new(
+        @"\A\s*(?:FORCE\s+)?CHECKPOINT\s*;?\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
 
     /// <summary>Serializes file replacement and handle release only.</summary>
     private readonly Lock _gate = new();
@@ -87,6 +94,13 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <returns>The number of affected rows.</returns>
     public async ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(sql);
+        if (CheckpointStatement.IsMatch(sql))
+        {
+            await CheckpointAsync(cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
         var command = new SqlCommand(sql);
         _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
         return command.Affected;
