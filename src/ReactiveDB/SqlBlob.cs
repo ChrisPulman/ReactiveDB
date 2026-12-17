@@ -17,6 +17,10 @@ internal static class SqlBlob
     private static readonly FrozenDictionary<string, Func<object, object>> Functions = new Dictionary<string, Func<object, object>>(StringComparer.Ordinal)
     {
         ["SHA256"] = SqlSha256.Hash,
+        ["MD5"] = SqlMd5.Hex,
+        ["MD5_NUMBER"] = SqlMd5.Number,
+        ["MD5_NUMBER_LOWER"] = SqlMd5.Lower,
+        ["MD5_NUMBER_UPPER"] = SqlMd5.Upper,
         ["HEX"] = SqlHexCodec.Format,
         ["TO_HEX"] = SqlHexCodec.Format,
         ["UNHEX"] = SqlHexCodec.Parse,
