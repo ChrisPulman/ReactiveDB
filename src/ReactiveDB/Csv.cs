@@ -27,23 +27,26 @@ public static class Csv
     /// <summary>Writes minimally quoted CSV records, leaving the destination open.</summary>
     /// <param name="rows">Input records.</param>
     /// <param name="writer">Destination text stream.</param>
-    /// <param name="cancellationToken">Cancels output between records.</param>
+    /// <param name="cancellationToken">Cancels enumeration, formatting and output.</param>
     /// <returns>The number of records written.</returns>
     public static async ValueTask<long> WriteAsync(IAsyncEnumerable<string?[]> rows, TextWriter writer, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(writer);
+        cancellationToken.ThrowIfCancellationRequested();
         var buffer = new StringBuilder();
         long written = 0;
         await using var cursor = rows.GetAsyncEnumerator(cancellationToken);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Format(cursor.Current, buffer);
+            Format(cursor.Current, buffer, cancellationToken);
             await writer.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             written++;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return written;
     }
 
@@ -53,6 +56,7 @@ public static class Csv
     /// <returns>Records in input order.</returns>
     private static async IAsyncEnumerable<string?[]> ParseAsync(TextReader reader, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var parser = new Parser();
         var buffer = ArrayPool<char>.Shared.Rent(BufferSize);
         try
@@ -70,6 +74,7 @@ public static class Csv
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             if (parser.Finish() is { } last)
             {
                 yield return last;
@@ -84,8 +89,9 @@ public static class Csv
     /// <summary>Encodes a record with escaped quotes and a portable line terminator.</summary>
     /// <param name="row">Values to encode.</param>
     /// <param name="buffer">Reused line buffer.</param>
+    /// <param name="cancellationToken">Cancellation request.</param>
     /// <exception cref="ArgumentException">A record has no columns.</exception>
-    private static void Format(string?[] row, StringBuilder buffer)
+    private static void Format(string?[] row, StringBuilder buffer, CancellationToken cancellationToken)
     {
         if (row.Length == 0)
         {
@@ -95,6 +101,7 @@ public static class Csv
         _ = buffer.Clear();
         for (var index = 0; index < row.Length; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (index > 0)
             {
                 _ = buffer.Append(',');
@@ -102,7 +109,7 @@ public static class Csv
 
             if (row[index] is { } value)
             {
-                AppendField(value, buffer);
+                AppendField(value, buffer, cancellationToken);
             }
         }
 
@@ -112,17 +119,24 @@ public static class Csv
     /// <summary>Quotes text containing delimiters and distinguishes empty strings from nulls.</summary>
     /// <param name="value">Non-null field.</param>
     /// <param name="buffer">Destination.</param>
-    private static void AppendField(string value, StringBuilder buffer)
+    /// <param name="cancellationToken">Cancellation request.</param>
+    private static void AppendField(string value, StringBuilder buffer, CancellationToken cancellationToken)
     {
-        if (value.Length > 0 && !value.AsSpan().ContainsAny(",\"\r\n"))
+        if (value.Length > 0 && !NeedsQuotes(value, cancellationToken))
         {
-            _ = buffer.Append(value);
+            for (var offset = 0; offset < value.Length; offset += BufferSize)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                _ = buffer.Append(value.AsSpan(offset, Math.Min(BufferSize, value.Length - offset)));
+            }
+
             return;
         }
 
         _ = buffer.Append('"');
         foreach (var character in value)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (character == '"')
             {
                 _ = buffer.Append('"');
@@ -132,6 +146,24 @@ public static class Csv
         }
 
         _ = buffer.Append('"');
+    }
+
+    /// <summary>Checks bounded spans so scanning large plain fields remains cancellable.</summary>
+    /// <param name="value">Field text.</param>
+    /// <param name="cancellationToken">Cancellation request.</param>
+    /// <returns>Whether a delimiter or quote requires quoting.</returns>
+    private static bool NeedsQuotes(string value, CancellationToken cancellationToken)
+    {
+        for (var offset = 0; offset < value.Length; offset += BufferSize)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (value.AsSpan(offset, Math.Min(BufferSize, value.Length - offset)).ContainsAny(",\"\r\n"))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Maintains quoting and line state across input buffers.</summary>
