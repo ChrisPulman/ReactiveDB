@@ -169,6 +169,13 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             return start;
         }
 
+        if (operation == "MAD")
+        {
+            const int quarters = 4;
+            var distance = count % divisor == 0 ? (double)count / quarters : (double)((count + 1) / quarters);
+            return distance * (double)Int128.Abs(step);
+        }
+
         var last = (long)(start + ((count - 1) * step));
         var endpoints = (Int128)start + last;
         return operation == "MEDIAN" ? (double)endpoints / divisor : operation switch
