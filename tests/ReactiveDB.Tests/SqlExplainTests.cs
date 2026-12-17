@@ -36,7 +36,8 @@ public sealed class SqlExplainTests
         await Assert.That(source.Length).IsEqualTo(1);
         const int quantity = 2;
         await Assert.That(source[0]["qty"]).IsEqualTo(quantity);
-        await Assert.That(async () => await db.Current.QuerySql("EXPLAIN ANALYZE SELECT * FROM evidence", token).ToArrayAsync(token)).Throws<FormatException>();
+        var analyzed = await db.Current.QuerySql("EXPLAIN ANALYZE SELECT * FROM evidence", token).ToArrayAsync(token);
+        await Assert.That(analyzed.Length > 0).IsTrue();
         await Assert.That(async () => await db.Current.QuerySql("EXPLAIN", token).ToArrayAsync(token)).Throws<FormatException>();
         await Assert.That(async () => await db.Current.QuerySql("EXPLAINSELECT * FROM evidence", token).ToArrayAsync(token)).Throws<FormatException>();
         await Assert.That(async () => await db.Current.QuerySql("EXPLAIN SELECT missing FROM evidence", token).ToArrayAsync(token)).Throws<ArgumentException>();

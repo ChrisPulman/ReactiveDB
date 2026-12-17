@@ -61,18 +61,37 @@ internal static class SqlExplain
 
         const int keywordLength = 7;
         text = text[keywordLength..];
-        if (text.IsEmpty || !char.IsWhiteSpace(text[0]) || !text.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+        if (text.IsEmpty || !char.IsWhiteSpace(text[0]))
         {
-            throw new FormatException("Expected EXPLAIN SELECT.");
+            throw new FormatException("Expected EXPLAIN SELECT or EXPLAIN ANALYZE SELECT.");
+        }
+
+        text = text.TrimStart();
+        var analyze = text.StartsWith("ANALYZE", StringComparison.OrdinalIgnoreCase);
+        if (analyze)
+        {
+            text = text[keywordLength..];
+            if (text.IsEmpty || !char.IsWhiteSpace(text[0]))
+            {
+                throw new FormatException("Expected SELECT after ANALYZE.");
+            }
+
+            text = text.TrimStart();
+        }
+
+        if (!text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new FormatException("Expected SELECT after EXPLAIN or EXPLAIN ANALYZE.");
         }
 
         token.ThrowIfCancellationRequested();
         var previous = Capture.Value;
         List<object?[]> rows = [];
+        SqlResult result;
         Capture.Value = rows;
         try
         {
-            var result = CatalogQuery.Execute(text.ToString(), resolve, token, depth, sequences, instant);
+            result = CatalogQuery.Execute(text.ToString(), resolve, token, depth, sequences, instant);
             Record("result", string.Join(", ", result.Names));
         }
         finally
@@ -80,6 +99,38 @@ internal static class SqlExplain
             Capture.Value = previous;
         }
 
-        return new SqlMetadata("explain_key explain_value").Bind(rows, SqlGrammar.Parse("SELECT * FROM explanation"), token);
+        return analyze
+            ? new SqlResult(["explain_key", "explain_value"], Analyze(result, rows, token))
+            : new SqlMetadata("explain_key explain_value").Bind(rows, SqlGrammar.Parse("SELECT * FROM explanation"), token);
+    }
+
+    /// <summary>Executes the bound stream and reports measured output metrics.</summary>
+    /// <param name="result">Bound query.</param>
+    /// <param name="rows">Plan rows.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>Plan and measured metrics.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Analyze(
+        SqlResult result,
+        List<object?[]> rows,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        long count = 0;
+        await foreach (var row in result.Rows.WithCancellation(token).ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            count++;
+        }
+
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        List<object?[]> measured = [.. rows,
+            ["actual_rows", count.ToString(System.Globalization.CultureInfo.InvariantCulture)],
+            ["elapsed_ms", elapsed.ToString("R", System.Globalization.CultureInfo.InvariantCulture)]];
+        foreach (var row in measured)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return new Dictionary<string, object?> { ["explain_key"] = row[0], ["explain_value"] = row[1] };
+        }
     }
 }
