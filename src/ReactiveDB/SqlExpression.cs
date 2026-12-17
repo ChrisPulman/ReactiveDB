@@ -328,6 +328,21 @@ internal sealed class SqlExpression<T>(
             return inner;
         }
 
+        return CompletePrimary(symbol);
+    }
+
+    /// <summary>Resolves keyword and atomic primary expressions.</summary>
+    /// <param name="symbol">First token.</param>
+    /// <returns>Bound value.</returns>
+    /// <exception cref="FormatException">Invalid literal.</exception>
+    private Func<T, object?> CompletePrimary(string symbol)
+    {
+        if (symbol.Equals("INTERVAL", StringComparison.OrdinalIgnoreCase))
+        {
+            var literal = _current == "(" || SqlGrammar.ScalarLiteral.IsMatch(_current);
+            return literal || !columns.ContainsKey(symbol) ? IntervalExpression() : Atom(symbol);
+        }
+
         if (symbol.Equals("CASE", StringComparison.OrdinalIgnoreCase))
         {
             return CaseExpression();
@@ -343,6 +358,33 @@ internal sealed class SqlExpression<T>(
         }
 
         return _current == "(" ? Call(symbol) : Atom(symbol);
+    }
+
+    /// <summary>Reads interval literals and dynamic unit quantities.</summary>
+    /// <returns>Bound calendar interval.</returns>
+    /// <exception cref="FormatException">Malformed interval.</exception>
+    private Func<T, object?> IntervalExpression()
+    {
+        if (_current.StartsWith('\''))
+        {
+            var literal = SqlConstants.ConvertLiteral(_current);
+            Advance();
+            if (!SqlIntervalUnit.Supports(_current))
+            {
+                var value = SqlInterval.Convert(literal!) ?? throw new FormatException("Invalid interval literal.");
+                return _ => value;
+            }
+
+            var convert = SqlIntervalUnit.Bind(_current);
+            Advance();
+            var converted = convert(literal);
+            return _ => converted;
+        }
+
+        var operand = Factor();
+        var unit = SqlIntervalUnit.Bind(_current);
+        Advance();
+        return row => unit(operand(row));
     }
 
     /// <summary>Resolves a column reference or literal.</summary>
