@@ -31,6 +31,9 @@ internal sealed class SqlWindow<T>
     /// <summary>Bound scalar window functions.</summary>
     private readonly List<SqlWindowCall<T>> _calls = [];
 
+    /// <summary>Execution-local interpolation factories.</summary>
+    private readonly List<Func<CancellationToken, SqlWindowCall<T>>> _fills = [];
+
     /// <summary>Partition key accessors.</summary>
     private readonly Func<T, object?>[] _partition;
 
@@ -197,7 +200,7 @@ internal sealed class SqlWindow<T>
     {
         if (function.Equals("FILL", StringComparison.OrdinalIgnoreCase))
         {
-            _calls.Add(SqlFill<T>.Bind(name, arguments, _order, columns, _outer));
+            _fills.Add(SqlFill<T>.Bind(name, arguments, _order, columns, _outer));
             return;
         }
 
@@ -228,15 +231,15 @@ internal sealed class SqlWindow<T>
     /// <returns>Scalar evaluators.</returns>
     private List<SqlWindowCall<T>> Prepare(List<T> rows, int[] indices, CancellationToken token)
     {
-        if (_skip is null)
+        Dictionary<string, SqlNonNulls<T>> cache = [];
+        var calls = new List<SqlWindowCall<T>>(_calls.Count + _fills.Count);
+        calls.AddRange(_calls);
+        foreach (var fill in _fills)
         {
-            return _calls;
+            calls.Add(fill(token));
         }
 
-        Dictionary<string, SqlNonNulls<T>> cache = [];
-        var calls = new List<SqlWindowCall<T>>(_calls.Count + _skip.Count);
-        calls.AddRange(_calls);
-        foreach (var function in _skip)
+        foreach (var function in _skip ?? [])
         {
             calls.Add(function.Prepare(cache, rows, indices, token));
         }

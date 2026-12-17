@@ -61,9 +61,45 @@ public sealed class FillTests
         {
             List<(object X, object? Y)> rows = [(axis[0], 0L), (axis[1], null), (axis[two], (long)two)];
             var frame = new SqlWindowCall<(object X, object? Y)>.Frame(rows, [0, 1, two], 0, rows.Count, 1, two, 1, 1, 0, rows.Count, default);
-            var result = SqlFill<(object X, object? Y)>.Evaluate(frame, static row => row.Y, static row => row.X);
+            var result = new SqlFillIndex<(object X, object? Y)>(static row => row.Y, static row => row.X, CancellationToken.None).Evaluate(frame);
             await Assert.That(result).IsEqualTo(1L);
         }
+    }
+
+    /// <summary>Caches expression evaluation once per partition and resets for the next partition.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CachesPartitionInputs()
+    {
+        const int two = 2;
+        const int three = 3;
+        const int four = 4;
+        const int five = 5;
+        const int six = 6;
+        List<(int X, object? Y)> rows = [(0, 0), (1, null), (two, two), (0, 0), (1, null), (two, two)];
+        var reads = 0;
+        var keys = 0;
+        var index = new SqlFillIndex<(int X, object? Y)>(
+            row =>
+            {
+                reads++;
+                return row.Y;
+            },
+            row =>
+            {
+                keys++;
+                return row.X;
+            },
+            CancellationToken.None);
+        var first = new SqlWindowCall<(int X, object? Y)>.Frame(rows, [0, 1, two, three, four, five], 0, three, 1, two, 1, 1, 0, three, default);
+        await Assert.That(index.Evaluate(first)).IsEqualTo(1);
+        await Assert.That(index.Evaluate(first)).IsEqualTo(1);
+        await Assert.That(reads).IsEqualTo(three);
+        await Assert.That(keys).IsEqualTo(three);
+        var second = first with { Start = three, End = six, Position = four };
+        await Assert.That(index.Evaluate(second)).IsEqualTo(1);
+        await Assert.That(reads).IsEqualTo(six);
+        await Assert.That(keys).IsEqualTo(six);
     }
 
     /// <summary>Rejects ambiguous ordering and invalid arity.</summary>
