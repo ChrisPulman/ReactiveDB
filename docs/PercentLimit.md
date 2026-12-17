@@ -4,4 +4,4 @@
 
 Filtering, projection, DISTINCT, grouping, window evaluation and ordering finish before the percentage is calculated. Set operations support percentage pagination on their final result and on parenthesized operands. Percentages must be between zero and 100 inclusive.
 
-Percentage pagination buffers completed rows to determine cardinality. Ordinary integer LIMIT retains its existing streaming behavior.
+Percentages strictly between zero and 100 buffer completed rows to determine cardinality. The endpoints use ordinary pagination, so `LIMIT 0%` and `LIMIT 100%` need no extra buffer.

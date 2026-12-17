@@ -12,7 +12,7 @@ public sealed class PercentLimitTests
     [Test]
     public async Task Pages()
     {
-        const string completeSql = "SELECT i FROM range(3) t(i) LIMIT 100%";
+        const string completeSql = "SELECT i FROM range(4) t(i) LIMIT 75%";
         const int completeCount = 3;
         var partial = new Database().Current.QuerySql(completeSql, CancellationToken.None);
         await using (var first = partial.GetAsyncEnumerator())
@@ -37,6 +37,7 @@ public sealed class PercentLimitTests
         const long two = 2;
         const long three = 3;
         const long four = 4;
+        await GroupingAssertions.CheckAsync("SELECT unnest([1,2,3,4]) AS n LIMIT 50%", [[1], [(int)two]]);
         await GroupingAssertions.CheckAsync("SELECT i FROM range(5) t(i) LIMIT 50% OFFSET 1", [[1L], [two]]);
         await GroupingAssertions.CheckAsync("SELECT i FROM range(5) t(i) ORDER BY i DESC LIMIT 50.5 % OFFSET 1", [[three], [two]]);
         await GroupingAssertions.CheckAsync("SELECT i FROM range(5) t(i) LIMIT .5%", []);

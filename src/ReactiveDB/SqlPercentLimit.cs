@@ -2,7 +2,9 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
 namespace ReactiveDB;
@@ -11,7 +13,32 @@ namespace ReactiveDB;
 internal static class SqlPercentLimit
 {
     /// <summary>Percentage representing the entire result.</summary>
-    internal const int Whole = 100;
+    private const int Whole = 100;
+
+    /// <summary>Separates fixed pages from those needing the result cardinality.</summary>
+    /// <param name="statement">Bound SELECT.</param>
+    /// <returns>Fixed page and optional percentage page.</returns>
+    /// <exception cref="FormatException">The requested percentage exceeds 100.</exception>
+    internal static (int Limit, int Offset, decimal Percent, int PercentOffset) Resolve(Match statement)
+    {
+        var offset = statement.Groups["offset"];
+        var skip = offset.Success ? int.Parse(offset.ValueSpan, CultureInfo.InvariantCulture) : 0;
+        var limit = statement.Groups["limit"];
+        if (!limit.ValueSpan.EndsWith("%", StringComparison.Ordinal))
+        {
+            var count = limit.Success ? int.Parse(limit.ValueSpan, CultureInfo.InvariantCulture) : int.MaxValue;
+            return (count, skip, 0, 0);
+        }
+
+        var percent = decimal.Parse(limit.ValueSpan[..^1].Trim(), CultureInfo.InvariantCulture);
+        return percent switch
+        {
+            > Whole => throw new FormatException("LIMIT percentage must be between zero and 100."),
+            Whole => (int.MaxValue, skip, 0, 0),
+            0 => (0, skip, 0, 0),
+            _ => (int.MaxValue, 0, percent, skip),
+        };
+    }
 
     /// <summary>Buffers the complete result before calculating the percentage count.</summary>
     /// <param name="source">Ordered projected results.</param>

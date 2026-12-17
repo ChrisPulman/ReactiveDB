@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
@@ -13,12 +12,6 @@ namespace ReactiveDB;
 /// <summary>Reflection-free SQL SELECT over mapped asynchronous rows.</summary>
 public static class SqlExtensions
 {
-    /// <summary>Limit capture.</summary>
-    private const string LimitGroup = "limit";
-
-    /// <summary>Offset capture.</summary>
-    private const string OffsetGroup = "offset";
-
     /// <summary>Extension members for <c>IAsyncEnumerable&lt;T&gt;</c>.</summary>
     /// <typeparam name="T">The row type.</typeparam>
     /// <param name="source">The row stream.</param>
@@ -66,7 +59,6 @@ public static class SqlExtensions
     /// <param name="queries">Bound subquery values.</param>
     /// <param name="layout">Direct source table layout.</param>
     /// <returns>Executable stream.</returns>
-    /// <exception cref="FormatException">Invalid percentage limit.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static SqlResult Bind<T>(
         IAsyncEnumerable<T> source,
@@ -77,28 +69,6 @@ public static class SqlExtensions
         SqlSubqueries? queries = null,
         SqlLayout? layout = null)
     {
-        if (statement.Groups[LimitGroup].Value.EndsWith('%'))
-        {
-            var limit = statement.Groups[LimitGroup];
-            var percent = decimal.Parse(limit.Value.AsSpan(0, limit.Length - 1).Trim(), CultureInfo.InvariantCulture);
-            if (percent > SqlPercentLimit.Whole)
-            {
-                throw new FormatException("LIMIT percentage must be between zero and 100.");
-            }
-
-            var offset = statement.Groups[OffsetGroup];
-            var skip = offset.Success ? int.Parse(offset.Value, CultureInfo.InvariantCulture) : 0;
-            var text = statement.Value;
-            if (offset.Success)
-            {
-                text = text.Remove(offset.Index - statement.Index, offset.Length).Insert(offset.Index - statement.Index, "0");
-            }
-
-            text = text.Remove(limit.Index - statement.Index, limit.Length).Insert(limit.Index - statement.Index, int.MaxValue.ToString(CultureInfo.InvariantCulture));
-            var result = Bind(source, SqlGrammar.Parse(text), columns, cancellationToken, visible, queries, layout);
-            return result with { Rows = SqlPercentLimit.Read(result.Rows, percent, skip, cancellationToken) };
-        }
-
         if (queries?.RequiresApply(statement) == true)
         {
             var mapped = new Dictionary<string, Func<SqlApplied<T>, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -158,6 +128,12 @@ public static class SqlExtensions
 
         /// <summary>Number of qualifying rows to skip.</summary>
         private readonly int _offset;
+
+        /// <summary>Fractional page applied after the complete projection.</summary>
+        private readonly decimal _percent;
+
+        /// <summary>First row of a percentage page.</summary>
+        private readonly int _percentOffset;
 
         /// <summary>Initializes a new instance of the <see cref="SqlPlan{T}"/> class.</summary>
         /// <param name="source">Source rows.</param>
@@ -221,8 +197,7 @@ public static class SqlExtensions
                 _projector = new(_names, _mapping);
             }
 
-            _limit = match.Groups[LimitGroup].Success ? int.Parse(match.Groups[LimitGroup].Value, CultureInfo.InvariantCulture) : int.MaxValue;
-            _offset = match.Groups[OffsetGroup].Success ? int.Parse(match.Groups[OffsetGroup].Value, CultureInfo.InvariantCulture) : 0;
+            (_limit, _offset, _percent, _percentOffset) = SqlPercentLimit.Resolve(match);
             if (distinct is not null)
             {
                 _pipeline = BindDistinct(distinct, expansion, queries);
@@ -245,7 +220,11 @@ public static class SqlExtensions
         /// <param name="cancellationToken">The cancellationToken value.</param>
         /// <returns>The query operation result.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken) => _pipeline is null ? Scan(cancellationToken) : _pipeline(cancellationToken);
+        public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
+        {
+            var rows = _pipeline is null ? Scan(cancellationToken) : _pipeline(cancellationToken);
+            return _percent == 0 ? rows : SqlPercentLimit.Read(rows, _percent, _percentOffset, cancellationToken);
+        }
 
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="aggregate">Aggregate projection.</param>
