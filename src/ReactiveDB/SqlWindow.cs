@@ -195,6 +195,12 @@ internal sealed class SqlWindow<T>
     /// <exception cref="FormatException">Null modifier on a ranking function.</exception>
     private void BindScalar(string name, string function, string arguments, Dictionary<string, Func<T, object?>> columns)
     {
+        if (function.Equals("FILL", StringComparison.OrdinalIgnoreCase))
+        {
+            _calls.Add(SqlFill<T>.Bind(name, arguments, _order, columns, _outer));
+            return;
+        }
+
         var treatment = Treatment.Match(arguments);
         if (treatment.Success)
         {
