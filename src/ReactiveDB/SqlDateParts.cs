@@ -125,7 +125,7 @@ internal static class SqlDateParts
         };
         if (!Units.TryGetValue(unit, out var field))
         {
-            throw new FormatException($"Unsupported date unit '{unit}'.");
+            return SqlLargeCalendar.Evaluate(unit, date, value is DateOnly, truncate);
         }
 
         if (truncate)
