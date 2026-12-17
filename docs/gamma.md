@@ -1,0 +1,1 @@
+GAMMA(x) returns the real gamma function; LGAMMA(x) returns the natural logarithm of its absolute value. Both propagate NULL and accept numeric inputs. Real poles and overflow produce IEEE infinity or NaN. Evaluation uses a managed Lanczos approximation and reflection.

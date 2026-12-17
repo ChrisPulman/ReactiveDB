@@ -13,7 +13,7 @@ internal static class SqlLogarithms
     private static readonly object One = 1;
 
     /// <summary>Recognized function names.</summary>
-    private static readonly HashSet<string> Names = ["LOG", "LOG2", "LOG10", "LN", "SQRT", "CBRT", "EXP", "POW", "POWER"];
+    private static readonly HashSet<string> Names = ["LOG", "LOG2", "LOG10", "LN", "SQRT", "CBRT", "EXP", "POW", "POWER", "GAMMA", "LGAMMA"];
 
     /// <summary>Double precision operations.</summary>
     private static readonly Dictionary<string, Func<double, double, double>> Operations = new(StringComparer.Ordinal)
@@ -27,6 +27,8 @@ internal static class SqlLogarithms
         ["EXP"] = static (x, _) => Math.Exp(x),
         ["POW"] = Math.Pow,
         ["POWER"] = Math.Pow,
+        ["GAMMA"] = static (x, _) => SqlGamma.Value(x),
+        ["LGAMMA"] = static (x, _) => SqlGamma.LogAbsolute(x),
     };
 
     /// <summary>Real domain checks.</summary>
@@ -40,6 +42,8 @@ internal static class SqlLogarithms
         ["CBRT"] = static (_, _) => false,
         ["EXP"] = static (_, _) => false,
         ["POW"] = static (x, y) => x == 0 && y < 0,
+        ["GAMMA"] = static (_, _) => false,
+        ["LGAMMA"] = static (_, _) => false,
         ["POWER"] = static (x, y) => x == 0 && y < 0,
     };
 
