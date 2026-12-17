@@ -41,15 +41,28 @@ internal static class SqlUnicodeText
             return text.Normalize(NormalizationForm.FormC);
         }
 
-        var result = new StringBuilder(text.Length);
-        foreach (var rune in text.Normalize(NormalizationForm.FormD).EnumerateRunes())
+        if (Ascii.IsValid(text))
         {
-            if (Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark))
-            {
-                _ = result.Append(rune);
-            }
+            return text;
         }
 
-        return result.ToString().Normalize(NormalizationForm.FormC);
+        var decomposed = text.Normalize(NormalizationForm.FormD);
+        StringBuilder? result = null;
+        var start = 0;
+        var position = 0;
+        foreach (var rune in decomposed.EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark)
+            {
+                result ??= new StringBuilder(decomposed.Length);
+                _ = result.Append(decomposed.AsSpan(start, position - start));
+                start = position + rune.Utf16SequenceLength;
+            }
+
+            position += rune.Utf16SequenceLength;
+        }
+
+        var stripped = result is null ? text : result.Append(decomposed.AsSpan(start)).ToString();
+        return stripped.Normalize(NormalizationForm.FormC);
     }
 }
