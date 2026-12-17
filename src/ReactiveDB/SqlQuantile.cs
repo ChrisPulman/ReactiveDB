@@ -12,6 +12,9 @@ internal sealed class SqlQuantile
     /// <summary>Sampled order statistic.</summary>
     internal const string ReservoirName = "RESERVOIR_QUANTILE";
 
+    /// <summary>Whether to compress observations into centroids.</summary>
+    private readonly bool _approximate;
+
     /// <summary>Maximum retained observations, or zero for an exact quantile.</summary>
     private readonly int _limit;
 
@@ -33,6 +36,7 @@ internal sealed class SqlQuantile
     /// <exception cref="FormatException">Mixed directions.</exception>
     internal SqlQuantile(string operation, object? parameter)
     {
+        _approximate = operation == SqlDigest.Name;
         _continuous = operation == "QUANTILE_CONT";
         if (parameter is not IList list)
         {
@@ -110,7 +114,7 @@ internal sealed class SqlQuantile
     /// <summary>Recognizes quantile reductions.</summary>
     /// <param name="operation">Normalized aggregate name.</param>
     /// <returns>Whether to bind fractions.</returns>
-    internal static bool Supports(string operation) => operation is ReservoirName or "QUANTILE" or "QUANTILE_DISC" or "QUANTILE_CONT";
+    internal static bool Supports(string operation) => operation is SqlDigest.Name or ReservoirName or "QUANTILE" or "QUANTILE_DISC" or "QUANTILE_CONT";
 
     /// <summary>Evaluates fractions without any input row bindings.</summary>
     /// <param name="operation">Normalized aggregate name.</param>
@@ -151,6 +155,20 @@ internal sealed class SqlQuantile
     /// <returns>Scalar or list result, or null when no observation exists.</returns>
     internal object? Reduce(IList values)
     {
+        if (_approximate)
+        {
+            var digest = new SqlDigest();
+            foreach (var observation in values)
+            {
+                if (observation is not null)
+                {
+                    digest.Add(observation);
+                }
+            }
+
+            return Estimate(digest);
+        }
+
         var sample = CreateSample(values.Count);
         for (var i = 0; i < values.Count; i++)
         {
@@ -162,6 +180,11 @@ internal sealed class SqlQuantile
 
         return sample.Count == 0 ? null : Result(sample);
     }
+
+    /// <summary>Reads all probabilities from the same compressed distribution.</summary>
+    /// <param name="digest">Accumulated observations.</param>
+    /// <returns>Estimates or null for no finite input.</returns>
+    internal object? Estimate(SqlDigest digest) => digest.HasValues ? Evaluate(digest, 0) : null;
 
     /// <summary>Evaluates a nonempty group or window.</summary>
     /// <param name="sample">Non-null observations.</param>
@@ -179,21 +202,6 @@ internal sealed class SqlQuantile
     /// <returns>Requested order statistics.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal object Series(long start, long step, decimal count) => Evaluate(new Progression(start, step, count), count);
-
-    /// <summary>Validates a signed probability.</summary>
-    /// <param name="value">Fraction.</param>
-    /// <returns>Decimal probability.</returns>
-    /// <exception cref="FormatException">Non-numeric or out-of-range probability.</exception>
-    private static decimal Fraction(object? value)
-    {
-        if (!SqlComparison.IsNumber(value) || Math.Abs(SqlWideMath.ToDouble(value)) is not <= 1)
-        {
-            throw new FormatException("Expected a quantile fraction between -1 and 1.");
-        }
-
-        var fraction = SqlWideMath.ToDecimal(value);
-        return Math.Abs(fraction) > 1 ? throw new FormatException("Quantile exceeds one.") : fraction;
-    }
 
     /// <summary>Interpolates numeric values and temporal ticks.</summary>
     /// <param name="left">Lower cell.</param>
@@ -215,6 +223,26 @@ internal sealed class SqlQuantile
         };
 
         static DateTime Timestamp(DateTime a, DateTime b, decimal part) => a.AddTicks((long)((b.Ticks - a.Ticks) * part));
+    }
+
+    /// <summary>Validates a signed probability.</summary>
+    /// <param name="value">Fraction.</param>
+    /// <returns>Decimal probability.</returns>
+    /// <exception cref="FormatException">Non-numeric or out-of-range probability.</exception>
+    private decimal Fraction(object? value)
+    {
+        if (!SqlComparison.IsNumber(value) || Math.Abs(SqlWideMath.ToDouble(value)) is not <= 1)
+        {
+            throw new FormatException("Expected a quantile fraction between -1 and 1.");
+        }
+
+        var fraction = SqlWideMath.ToDecimal(value);
+        if (_approximate && fraction < 0)
+        {
+            throw new FormatException("Approximate quantile fractions must be between zero and one.");
+        }
+
+        return Math.Abs(fraction) > 1 ? throw new FormatException("Quantile exceeds one.") : fraction;
     }
 
     /// <summary>Preserves the order and multiplicity of requested quantiles.</summary>
@@ -248,6 +276,11 @@ internal sealed class SqlQuantile
     private object Select<T>(T values, decimal count, decimal fraction)
         where T : IQuantileInput
     {
+        if (_approximate)
+        {
+            return values.At(fraction);
+        }
+
         var last = count - 1;
         if (_limit != 0)
         {

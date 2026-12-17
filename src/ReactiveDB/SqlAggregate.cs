@@ -271,6 +271,7 @@ internal sealed class SqlAggregate<T>
         ProductOperation => ((SqlProduct)state.Selected!).Value,
         MedianOperation => ((SqlMedian)state.Selected!).Result(),
         "MAD" => ((SqlMad)state.Selected!).Result(),
+        SqlDigest.Name => item.Quantile!.Estimate((SqlDigest)state.Selected!),
         _ when item.Quantile is { } quantile => quantile.Result((SqlQuantile.Sample)state.Selected!),
         _ when item.Terms is not null => ((SqlOrderedValues<T>)state.Selected!).Finish(item.Operation == ListOperation, item.Separator),
         TextOperation => state.Selected!.ToString(),
@@ -909,7 +910,7 @@ internal sealed class SqlAggregate<T>
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
         /// <param name="operation">Normalized aggregate name.</param>
         /// <returns>Whether every input must be visited.</returns>
-        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation or SqlQuantile.ReservoirName || SqlBitAggregate.Supports(operation);
+        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation or SqlQuantile.ReservoirName or SqlDigest.Name || SqlBitAggregate.Supports(operation);
 
         /// <summary>Separates a constant string delimiter from the input expression.</summary>
         /// <param name="operation">Aggregate function.</param>
@@ -1314,7 +1315,11 @@ internal sealed class SqlAggregate<T>
         private void AddOrderStatistic(in Projection item, object? value, Comparison<object?> compare)
         {
             var operation = item.Operation;
-            if (item.Quantile is not null)
+            if (operation == SqlDigest.Name)
+            {
+                ((SqlDigest)(Selected ??= new SqlDigest())).Add(value!);
+            }
+            else if (item.Quantile is not null)
             {
                 ((SqlQuantile.Sample)(Selected ??= item.Quantile.CreateSample(0))).Add(value!);
             }

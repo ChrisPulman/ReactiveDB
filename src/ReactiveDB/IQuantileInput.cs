@@ -7,8 +7,8 @@ namespace ReactiveDB;
 /// <summary>Random access to ascending values.</summary>
 internal interface IQuantileInput
 {
-    /// <summary>Gets an observation by zero-based rank.</summary>
-    /// <param name="index">Integral rank.</param>
+    /// <summary>Gets an observation by rank or probability.</summary>
+    /// <param name="index">Integral rank or probability for a digest.</param>
     /// <returns>Selected cell.</returns>
     object At(decimal index);
 }

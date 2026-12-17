@@ -15,6 +15,39 @@ public static class AnalyticsExtensions
     extension<T>(IAsyncEnumerable<T> source)
         where T : struct, System.Numerics.INumber<T>
     {
+        /// <summary>Estimates a quantile using a bounded digest of finite numeric observations.</summary>
+        /// <param name="fraction">Probability between zero and one.</param>
+        /// <param name="cancellationToken">Cancels enumeration.</param>
+        /// <returns>Estimated quantile, or null when no finite observations exist.</returns>
+        /// <exception cref="ArgumentOutOfRangeException">The fraction is outside the unit interval.</exception>
+        public async ValueTask<double?> ApproxQuantileAsync(double fraction, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            if (!double.IsFinite(fraction) || fraction < 0 || fraction > 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(fraction));
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var digest = new QuantileDigest();
+            var any = false;
+            await using var cursor = source.GetAsyncEnumerator(cancellationToken);
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var value = double.CreateSaturating(cursor.Current);
+                if (!double.IsFinite(value))
+                {
+                    continue;
+                }
+
+                digest.Add(value);
+                any = true;
+            }
+
+            return any ? digest.Quantile(fraction) : null;
+        }
+
         /// <summary>Samples a numeric stream and returns the observation at the requested rank.</summary>
         /// <param name="fraction">Probability between zero and one.</param>
         /// <param name="sampleSize">Maximum retained observations.</param>

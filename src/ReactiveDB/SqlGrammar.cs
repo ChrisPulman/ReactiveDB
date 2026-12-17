@@ -30,7 +30,7 @@ internal static class SqlGrammar
 
     /// <summary>All reductions, including sample and population statistics.</summary>
     internal const string AggregateNames = $"{ReductionNames}|var_pop|var_samp|variance|stddev_pop|stddev_samp|stddev|{SqlPairedStats.Names}|{SqlArgExtrema.Names}|quantile|"
-        + "reservoir_quantile|quantile_cont|quantile_disc|skewness|kurtosis|kurtosis_pop";
+        + "approx_quantile|reservoir_quantile|quantile_cont|quantile_disc|skewness|kurtosis|kurtosis_pop";
 
     /// <summary>Aggregate identifiers recognized in group filters.</summary>
     internal static readonly FrozenSet<string> Reductions = AggregateNames.Split('|').ToFrozenSet(StringComparer.OrdinalIgnoreCase);

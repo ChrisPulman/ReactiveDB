@@ -33,6 +33,7 @@ internal static class SqlListAggregate
         ["MIN"] = "MIN",
         ["MEDIAN"] = "MEDIAN",
         ["MAD"] = "MAD",
+        [SqlDigest.Name] = SqlDigest.Name,
         [SqlQuantile.ReservoirName] = SqlQuantile.ReservoirName,
         ["QUANTILE"] = "QUANTILE_DISC",
         ["QUANTILE_DISC"] = "QUANTILE_DISC",
