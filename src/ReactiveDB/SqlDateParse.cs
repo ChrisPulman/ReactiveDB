@@ -58,10 +58,12 @@ internal sealed class SqlDateParse
     /// <param name="format">SQL layout.</param>
     /// <param name="year">Whether a year is specified.</param>
     /// <param name="nanos">Whether trailing nanoseconds occur.</param>
+    /// <param name="calendar">Whether week or ordinal fields require normalization.</param>
     /// <returns>Invariant .NET layout.</returns>
     /// <exception cref="FormatException">Unsupported or incomplete code.</exception>
-    private static string Pattern(string format, out bool year, out bool nanos)
+    private static string Pattern(string format, out bool year, out bool nanos, out bool calendar)
     {
+        calendar = false;
         year = false;
         nanos = false;
         var output = new StringBuilder(format.Length);
@@ -75,6 +77,14 @@ internal sealed class SqlDateParse
             }
 
             var code = Code(format, ref i, out var plain);
+            if (SqlCalendarInput.IsOffset(code, plain))
+            {
+                calendar = true;
+                year |= code == 'G';
+                _ = output.Append("\\!");
+                continue;
+            }
+
             if (code == 'n')
             {
                 if (i != format.Length - 1)
@@ -85,7 +95,7 @@ internal sealed class SqlDateParse
                 nanos = true;
             }
 
-            year |= code is 'Y' or 'y' or 'x' or 'c';
+            year |= "Yyxc".Contains(code, StringComparison.Ordinal);
             if (!Codes.TryGetValue(code, out var pattern))
             {
                 throw new FormatException("Unsupported date format code.");
@@ -159,6 +169,29 @@ internal sealed class SqlDateParse
         return text.Remove(text.Length - discarded, discarded);
     }
 
+    /// <summary>Reads a timestamp using the cached layout.</summary>
+    /// <param name="cached">Translated pattern.</param>
+    /// <param name="text">Source text.</param>
+    /// <returns>Timestamp or null for invalid data.</returns>
+    private static DateTime? Read(Layout cached, string text)
+    {
+        var pattern = cached.Pattern;
+        var year = cached.Year;
+        text = cached.Nanos ? Nanoseconds(text) : text;
+        if (!year)
+        {
+            text += "|1900";
+            pattern += "'|'yyyy";
+        }
+
+        if (cached.Calendar)
+        {
+            return SqlCalendarInput.Parse(text, cached.Format, pattern, ParseCulture);
+        }
+
+        return DateTime.TryParseExact(text, pattern, ParseCulture, DateTimeStyles.NoCurrentDateDefault, out var value) ? value : null;
+    }
+
     /// <summary>Reads the first successful layout in source order.</summary>
     /// <param name="input">Text.</param>
     /// <param name="formats">Single format or list.</param>
@@ -222,26 +255,13 @@ internal sealed class SqlDateParse
         if (cached?.Format != format)
         {
             var prior = Volatile.Read(ref _previous);
-            cached = prior?.Format == format ? prior : new(format, Pattern(format, out var hasYear, out var nanos), hasYear, nanos);
+            cached = prior?.Format == format ? prior : new(format, Pattern(format, out var hasYear, out var nanos, out var calendar), hasYear, nanos, calendar);
             Volatile.Write(ref _previous, Volatile.Read(ref _last));
             Volatile.Write(ref _last, cached);
         }
 
-        var pattern = cached.Pattern;
-        var year = cached.Year;
-        text = cached.Nanos ? Nanoseconds(text) : text;
-        if (!year)
-        {
-            text += "|1900";
-            pattern += "'|'yyyy";
-        }
-
-        if (DateTime.TryParseExact(text, pattern, ParseCulture, DateTimeStyles.NoCurrentDateDefault, out var value))
-        {
-            return value;
-        }
-
-        return tolerant ? null : throw new FormatException("Input did not match its date format.");
+        var result = Read(cached, text);
+        return result is not null || tolerant ? result : throw new FormatException("Input did not match its date format.");
     }
 
     /// <summary>Cached immutable translated layout.</summary>
@@ -249,5 +269,6 @@ internal sealed class SqlDateParse
     /// <param name="Pattern">Translated pattern.</param>
     /// <param name="Year">Whether a year occurs.</param>
     /// <param name="Nanos">Whether trailing nanoseconds occur.</param>
-    private sealed record Layout(string Format, string Pattern, bool Year, bool Nanos);
+    /// <param name="Calendar">Whether the layout contains calendar offsets.</param>
+    private sealed record Layout(string Format, string Pattern, bool Year, bool Nanos, bool Calendar);
 }

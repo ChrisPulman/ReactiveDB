@@ -6,6 +6,14 @@ Supported fields include %Y/%y years, %m months, %d days, %H/%I hours, %M minute
 
 Missing years default to 1900. Two-digit years use 1969 through 2068. Parsing uses an isolated invariant calendar and does not consult the current culture or timezone.
 
-%n is supported only as the final field. Nine fractional digits are truncated to the seven digits representable by DateTime. Escaped %%n remains literal text. ISO week dates, day-of-year layouts and timezone directives are not yet supported.
+Use `%Y-%j` for an ordinal date or `%G-W%V-%u` for an ISO week date. Weekday 1 is Monday in ISO layouts. Gregorian layouts use `%U` for weeks starting Sunday or `%W` for weeks starting Monday, paired with `%w` where Sunday is 0.
+
+```sql
+SELECT strptime('2024-060', '%Y-%j');          -- 2024-02-29
+SELECT strptime('2020-W53-5', '%G-W%V-%u');  -- 2021-01-01
+SELECT try_strptime('2023-366', '%Y-%j');     -- NULL
+```
+
+%n is supported only as the final field. Nine fractional digits are truncated to the seven digits representable by DateTime. Escaped %%n remains literal text. Timezone directives are not yet supported.
 
 Each bound expression retains two translated formats in a thread-safe cache. Changing layouts replace the older entry without retaining an unbounded set.
