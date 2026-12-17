@@ -121,6 +121,9 @@ public static class SqlExtensions
         /// <summary>Sort key column.</summary>
         private readonly SqlOrder[] _order;
 
+        /// <summary>Whether a projection contains a random call.</summary>
+        private readonly bool _randomProjection;
+
         /// <summary>Whether sorting needs the generated fields before pagination.</summary>
         private readonly bool _orderedProjection;
 
@@ -161,6 +164,7 @@ public static class SqlExtensions
 
             var selected = SqlGrammar.Projection(match, out var distinct);
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
+            _randomProjection = Array.Exists(_names, SqlRandom.ContainsCall);
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
             (_source, _filter) = BindScan(source, match, queries, operands, expansion);
 
@@ -318,7 +322,7 @@ public static class SqlExtensions
             var keys = distinct.Length == 0 ? _names : expansion.Keys(distinct);
             if (!RequiresMaterialization)
             {
-                var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true);
+                var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true || _randomProjection);
                 return token => scalar.Run(_source, _filter, (_offset, _limit), token);
             }
 
@@ -458,8 +462,15 @@ public static class SqlExtensions
                 }
             }
 
-            return (aliases, keys, expressions is not null && SqlSequenceBindings.Ordered(expressions, _names, keys));
+            return (aliases, keys, CacheOrdered(expressions, keys));
         }
+
+        /// <summary>Checks whether sorting must retain generated projections.</summary>
+        /// <param name="expressions">Unbound sequence expressions, when present.</param>
+        /// <param name="keys">Bound ordering keys.</param>
+        /// <returns>Whether to cache the projection.</returns>
+        private bool CacheOrdered(string[]? expressions, SqlOrder[] keys) =>
+            (expressions is not null && SqlSequenceBindings.Ordered(expressions, _names, keys)) || (_randomProjection && keys.Length != 0);
 
         /// <summary>Allocates storage only for volatile ordering expressions.</summary>
         /// <returns>Optional sort slot cache.</returns>
