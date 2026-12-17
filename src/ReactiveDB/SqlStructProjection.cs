@@ -84,7 +84,9 @@ internal static class SqlStructProjection
         var name = operand.AsSpan(0, length);
         return name.Equals("IF", StringComparison.OrdinalIgnoreCase)
             || name.Equals("CASE", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("COALESCE", StringComparison.OrdinalIgnoreCase);
+            || name.Equals("COALESCE", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("DATE_PART", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("DATEPART", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Identifies a complete struct wildcard or top-level UNNEST.</summary>
