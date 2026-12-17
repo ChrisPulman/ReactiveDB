@@ -19,6 +19,7 @@ internal static class SqlRegexRows
     /// <summary>Converts row splitting calls into expandable list expressions.</summary>
     /// <param name="sql">Original SQL.</param>
     /// <returns>SQL using the shared list splitting semantics.</returns>
+    /// <exception cref="FormatException">A row expansion is nested within another split.</exception>
     internal static string Rewrite(string sql)
     {
         if (!sql.Contains("regexp_split_to_table", StringComparison.OrdinalIgnoreCase))
@@ -33,6 +34,11 @@ internal static class SqlRegexRows
             if (sql[call.Index] is '\'' or '"')
             {
                 continue;
+            }
+
+            if (call.Index < offset)
+            {
+                throw new FormatException("A row split cannot be nested inside another row split.");
             }
 
             var end = SqlNesting.Close(sql, call.Index + call.Length);

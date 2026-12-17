@@ -34,6 +34,15 @@ public sealed class RegexRowsTests
         await GroupingAssertions.CheckAsync("SELECT regexp_split_to_table(concat('a',',b'),',') AS first, regexp_split_to_table('x,y',',') AS second", [["a", "x"], ["b", "y"]]);
     }
 
+    /// <summary>Rejects nested row expansions before rewriting overlapping calls.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task Nested()
+    {
+        const string sql = "SELECT regexp_split_to_table(regexp_split_to_table('a,b',','),'b')";
+        await Assert.That(static async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
+    }
+
     /// <summary>Leaves literal and identifier tokens unchanged.</summary>
     /// <returns>Completion.</returns>
     [Test]
