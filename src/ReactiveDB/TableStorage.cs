@@ -77,6 +77,7 @@ public static class TableStorage
             ?? throw new JsonException("A table snapshot must contain an array of rows.");
         var table = new Table<TKey, TRow>(keySelector);
         _ = await table.InsertAsync(rows, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         return table;
     }
 
@@ -89,6 +90,7 @@ public static class TableStorage
     internal static TRow[] CopyRows<TKey, TRow>(Table<TKey, TRow>.Snapshot state, CancellationToken cancellationToken)
         where TKey : notnull
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var index = state.Rows;
         var rows = new TRow[index.Count];
         var position = 0;

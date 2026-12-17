@@ -239,7 +239,7 @@ public sealed class DatabaseSchema
     {
         var state = table.Current;
         writer.WriteNumberValue(state.Version);
-        JsonSerializer.Serialize(writer, TableStorage.CopyRows(state, cancellationToken), metadata);
+        TableCheckpointCodec.Write(writer, TableStorage.CopyRows(state, cancellationToken), metadata, cancellationToken);
     }
 
     /// <summary>Recreates the primary key index using the registered selector.</summary>
@@ -259,7 +259,7 @@ public sealed class DatabaseSchema
         where TKey : notnull
     {
         const int dataIndex = 2;
-        var rows = entry[dataIndex].Deserialize(metadata) ?? throw new InvalidDataException("Missing table rows.");
+        var rows = TableCheckpointCodec.Read(entry[dataIndex], metadata, cancellationToken) ?? throw new InvalidDataException("Missing table rows.");
         var index = ImmutableDictionary.CreateBuilder<TKey, TRow>();
         foreach (var row in rows)
         {
@@ -270,6 +270,7 @@ public sealed class DatabaseSchema
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return new(definition, new(entry[1].GetInt64(), index.ToImmutable()));
     }
 
