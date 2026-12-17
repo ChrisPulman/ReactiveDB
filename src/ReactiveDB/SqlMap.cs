@@ -79,6 +79,8 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     {
         switch (name)
         {
+            case "SWITCH":
+                return BindSwitch(args);
             case "JSON_MERGE_PATCH":
                 return SqlJsonMergePatch.Bind(args);
             case "MAP_ENTRIES" or "MAP_FROM_ENTRIES":
@@ -185,6 +187,40 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         }
 
         return Count.CompareTo(other.Count);
+    }
+
+    /// <summary>Binds a key-first map lookup with an optional missing-key default.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Key, map and optional default readers.</param>
+    /// <returns>Bound lookup.</returns>
+    /// <exception cref="FormatException">Invalid argument count.</exception>
+    private static Func<T, object?> BindSwitch<T>(List<Func<T, object?>> args)
+    {
+        const int binaryArity = 2;
+        const int defaultArity = 3;
+        if (args.Count is not (binaryArity or defaultArity))
+        {
+            throw new FormatException("Switch requires a key, map and optional default.");
+        }
+
+        return row =>
+        {
+            var key = args[0](row);
+            var source = args[1](row);
+            if (key is null || source is null)
+            {
+                return null;
+            }
+
+            var map = Require(source);
+            var position = Position(map, key);
+            if (position >= 0)
+            {
+                return map.OrderedValues[position];
+            }
+
+            return args.Count == defaultArity ? args[binaryArity](row) : null;
+        };
     }
 
     /// <summary>Binds map entry conversions.</summary>
