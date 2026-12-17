@@ -589,8 +589,9 @@ internal sealed class SqlNamePattern
     /// <returns>The escaped literal or character category.</returns>
     private Node ParseEscaped()
     {
+        var start = _offset;
         var escaped = ReadEscaped();
-        if ("dDwWsS".Contains(escaped, StringComparison.Ordinal))
+        if ("dDwWsS".Contains(_pattern[start], StringComparison.Ordinal))
         {
             var category = new Node(Kind.Character);
             category.Categories.Add(escaped);
@@ -691,8 +692,9 @@ internal sealed class SqlNamePattern
         var first = ReadCharacter();
         if (first == '\\')
         {
+            var start = _offset;
             first = ReadEscaped();
-            if (!_glob && "dDwWsS".Contains(first, StringComparison.Ordinal))
+            if (!_glob && "dDwWsS".Contains(_pattern[start], StringComparison.Ordinal))
             {
                 node.Categories.Add(first);
                 return;
@@ -747,6 +749,18 @@ internal sealed class SqlNamePattern
         }
 
         var value = ReadCharacter();
+        if (!_glob && value == 'x')
+        {
+            const int digits = 2;
+            if (_pattern.Length - _offset < digits || !byte.TryParse(_pattern.AsSpan(_offset, digits), System.Globalization.NumberStyles.AllowHexSpecifier, null, out var code))
+            {
+                throw InvalidPattern();
+            }
+
+            _offset += digits;
+            return (char)code;
+        }
+
         if (!_glob && !IsValidEscape(value))
         {
             throw InvalidPattern();

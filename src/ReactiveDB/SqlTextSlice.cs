@@ -21,7 +21,16 @@ internal static class SqlTextSlice
     /// <param name="name">Uppercase function name.</param>
     /// <param name="args">Bound input expressions.</param>
     /// <returns>A scalar function or null for a different function family.</returns>
-    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
+    /// <exception cref="FormatException">Invalid regex arguments.</exception>
+    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args) =>
+        SqlRegexSplit.Bind(name, args) ?? BindText(name, args);
+
+    /// <summary>Binds text slicing expressions.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="name">Uppercase function name.</param>
+    /// <param name="args">Bound expressions.</param>
+    /// <returns>A reader or null.</returns>
+    private static Func<T, object?>? BindText<T>(string name, List<Func<T, object?>> args)
     {
         const int pair = 2;
         if (name == "REVERSE" && args.Count == 1)
