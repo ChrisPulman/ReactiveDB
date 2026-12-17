@@ -22,6 +22,11 @@ internal static class SqlStructEdit
     /// <exception cref="FormatException">No operands.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "JSON_CONTAINS")
+        {
+            return SqlJsonContains.Bind(args);
+        }
+
         if (name != "STRUCT_CONCAT")
         {
             return null;
