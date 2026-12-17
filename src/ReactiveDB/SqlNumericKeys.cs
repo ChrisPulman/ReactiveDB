@@ -38,6 +38,40 @@ internal static class SqlNumericKeys
         return value is float or double ? FloatingHash(value) : Convert.ToDecimal(value, CultureInfo.InvariantCulture).GetHashCode();
     }
 
+    /// <summary>Preserves both halves of integers when estimating distinct keys.</summary>
+    /// <param name="value">SQL number.</param>
+    /// <returns>A full-width key independent of the integer storage type.</returns>
+    internal static ulong Fingerprint(object value)
+    {
+        if (value is Int128 wide)
+        {
+            return Fold(wide);
+        }
+
+        if (value is float or double)
+        {
+            var real = SqlWideMath.ToDouble(value);
+            if (OutsideDecimal(real) || double.IsNaN(real))
+            {
+                return real >= (double)Int128.MinValue && real < (double)Int128.MaxValue
+                    ? Fold((Int128)real)
+                    : unchecked((uint)real.GetHashCode());
+            }
+        }
+
+        var exact = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+        return decimal.IsInteger(exact) ? Fold((Int128)exact) : BitConverter.DoubleToUInt64Bits((double)exact) ^ unchecked((uint)exact.GetHashCode());
+    }
+
+    /// <summary>Combines both halves without losing correlated high and low bits.</summary>
+    /// <param name="value">Integral key.</param>
+    /// <returns>Combined word.</returns>
+    internal static ulong Fold(Int128 value)
+    {
+        const int half = 64;
+        return unchecked((ulong)value ^ SqlSampleRandom.Mix((ulong)(value >> half)));
+    }
+
     /// <summary>Hashes finite and nonfinite floating operands.</summary>
     /// <param name="value">Floating value.</param>
     /// <returns>Normalized hash.</returns>

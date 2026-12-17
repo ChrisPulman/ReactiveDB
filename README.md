@@ -367,6 +367,7 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 | `DatabaseFile.DisposeAsync()` | Release persistent resources and finish watches. |
 | `ToSignal`, `AsSignal`, `ForEachSignal` | Connect asynchronous operations to reactive subscriptions. |
 | `AggregateBy`, `InsertInto` | Compose grouping and writes over streams. |
+| [`ApproxCountDistinctAsync`](docs/ApproxDistinct.md) | Estimate the number of distinct non-null values in an async stream with bounded memory. |
 | `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
 | `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |

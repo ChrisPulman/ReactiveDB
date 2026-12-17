@@ -27,6 +27,24 @@ internal record struct SqlSampleRandom
         _state = BitConverter.ToUInt64(bytes);
     }
 
+    /// <summary>Spreads adjacent keys over the full word for statistical sampling and estimation.</summary>
+    /// <param name="value">Input word.</param>
+    /// <returns>Mixed word.</returns>
+    internal static ulong Mix(ulong value)
+    {
+        const ulong first = 0xBF58476D1CE4E5B9UL;
+        const ulong second = 0x94D049BB133111EBUL;
+        const int firstShift = 30;
+        const int secondShift = 27;
+        const int finalShift = 31;
+        unchecked
+        {
+            value = (value ^ (value >> firstShift)) * first;
+            value = (value ^ (value >> secondShift)) * second;
+            return value ^ (value >> finalShift);
+        }
+    }
+
     /// <summary>Draws a probability from the high 53 bits.</summary>
     /// <returns>A value in the half-open unit interval.</returns>
     internal double NextDouble()
@@ -60,17 +78,6 @@ internal record struct SqlSampleRandom
     private ulong Next()
     {
         const ulong step = 0x9E3779B97F4A7C15UL;
-        const ulong first = 0xBF58476D1CE4E5B9UL;
-        const ulong second = 0x94D049BB133111EBUL;
-        const int firstShift = 30;
-        const int secondShift = 27;
-        const int finalShift = 31;
-        unchecked
-        {
-            var value = _state += step;
-            value = (value ^ (value >> firstShift)) * first;
-            value = (value ^ (value >> secondShift)) * second;
-            return value ^ (value >> finalShift);
-        }
+        return Mix(unchecked(_state += step));
     }
 }

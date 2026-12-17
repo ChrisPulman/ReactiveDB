@@ -14,6 +14,32 @@ public static class AnalyticsExtensions
     /// <param name="source">The source rows.</param>
     extension<T>(IAsyncEnumerable<T> source)
     {
+        /// <summary>Estimates the number of distinct non-null SQL values.</summary>
+        /// <returns>The estimated cardinality.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ValueTask<long> ApproxCountDistinctAsync() => source.ApproxCountDistinctAsync(CancellationToken.None);
+
+        /// <summary>Estimates distinct non-null SQL values with bounded memory.</summary>
+        /// <param name="cancellationToken">Cancels enumeration.</param>
+        /// <returns>The estimated cardinality, or zero for an empty stream.</returns>
+        public async ValueTask<long> ApproxCountDistinctAsync(CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            cancellationToken.ThrowIfCancellationRequested();
+            var sketch = new SqlApproxDistinct();
+            await using var cursor = source.GetAsyncEnumerator(cancellationToken);
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (cursor.Current is { } value)
+                {
+                    sketch.Add(value);
+                }
+            }
+
+            return sketch.Result();
+        }
+
         /// <summary>Aggregates groups in first-key encounter order. Buffers one accumulator per key.</summary>
         /// <typeparam name="TKey">The TKey type.</typeparam>
         /// <typeparam name="TAccumulate">The TAccumulate type.</typeparam>
