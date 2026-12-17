@@ -56,6 +56,9 @@ internal static class SqlListAggregate
         ["STDDEV_POP"] = "STDDEV_POP",
         ["STDDEV_SAMP"] = "STDDEV_SAMP",
         ["STDDEV"] = "STDDEV_SAMP",
+        ["SKEWNESS"] = "SKEWNESS",
+        ["KURTOSIS"] = "KURTOSIS",
+        ["KURTOSIS_POP"] = "KURTOSIS_POP",
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Named list reduction functions.</summary>

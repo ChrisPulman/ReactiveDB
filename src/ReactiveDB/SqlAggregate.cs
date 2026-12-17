@@ -273,6 +273,7 @@ internal sealed class SqlAggregate<T>
         _ when state.Selected is SqlBitAggregate bits => bits.Result,
         _ when state.Selected is SqlPreciseTotal precise => precise.Result(item.Operation, state.Count),
         _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
+        _ when state.Selected is SqlMoments moments => moments.Result(item.Operation, state.Count),
         "SUM" => state.Sum.Value,
         "AVG" => state.Sum.Average(state.Count),
         ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
@@ -904,7 +905,7 @@ internal sealed class SqlAggregate<T>
         /// <summary>Identifies reductions without an endpoint formula for generated series.</summary>
         /// <param name="operation">Normalized aggregate name.</param>
         /// <returns>Whether every input must be visited.</returns>
-        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation || SqlBitAggregate.Supports(operation);
+        private static bool NeedsRows(string operation) => operation is ListOperation or TextOperation || SqlBitAggregate.Supports(operation) || SqlMoments.Supports(operation);
 
         /// <summary>Separates a constant string delimiter from the input expression.</summary>
         /// <param name="operation">Aggregate function.</param>
@@ -1262,6 +1263,10 @@ internal sealed class SqlAggregate<T>
             if (SqlPreciseTotal.Supports(item.Operation))
             {
                 ((SqlPreciseTotal)(Selected ??= new SqlPreciseTotal())).Add(value!, item.Operation);
+            }
+            else if (SqlMoments.Supports(item.Operation))
+            {
+                ((SqlMoments)(Selected ??= new SqlMoments())).Add(value!, Count);
             }
             else
             {
