@@ -98,6 +98,11 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
         var width = (bound - start) * Math.Sign(step);
         var stride = Int128.Abs(step);
         var count = Int128.Max(0, (width + stride - 1) / stride);
+        if (operation == SqlEntropy.Name)
+        {
+            return SqlEntropy.Uniform((double)count);
+        }
+
         if (operation == "COUNT")
         {
             return checked((long)count);
