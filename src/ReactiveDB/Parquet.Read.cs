@@ -240,7 +240,7 @@ public static partial class Parquet
 
         var width = field.ContainsKey(ReadValue2) ? checked((int)ReadNumber(field, ReadValue2)) : 0;
         var values = ParquetPages.Decode(data, type, width, repetition == 1, checked((int)ReadNumber(detail, ReadValue4)), (int)rows, cancellationToken);
-        ReadConvert(field, physical, values);
+        ReadUuidOrConvert(field, physical, width, values);
         return (name, values);
     }
 
