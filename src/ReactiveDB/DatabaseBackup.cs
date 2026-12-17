@@ -30,18 +30,9 @@ public static class DatabaseBackup
         var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
         try
         {
-            var payload = new ArrayBufferWriter<byte>();
-            await using (var writer = new Utf8JsonWriter(payload))
-            {
-                schema.Write(writer, snapshot, cancellationToken);
-            }
-
-            var digest = SHA256.HashData(payload.WrittenSpan);
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
-                await stream.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
-                await stream.WriteAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                await WriteToStreamAsync(snapshot, stream, schema, cancellationToken).ConfigureAwait(false);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -51,5 +42,35 @@ public static class DatabaseBackup
         {
             File.Delete(temporary);
         }
+    }
+
+    /// <summary>Writes a standalone checkpoint to a caller-owned writable stream, leaving it open.</summary>
+    /// <param name="snapshot">Immutable committed catalog to capture.</param>
+    /// <param name="destination">Writable destination; seeking is not required.</param>
+    /// <param name="schema">Serialization registrations for typed tables.</param>
+    /// <param name="cancellationToken">Cancels serialization and output; partial output may remain.</param>
+    /// <returns>Completion of checkpoint output and flushing.</returns>
+    /// <exception cref="ArgumentException">The destination is not writable.</exception>
+    public static async ValueTask WriteToStreamAsync(DatabaseSnapshot snapshot, Stream destination, DatabaseSchema schema, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(schema);
+        if (!destination.CanWrite)
+        {
+            throw new ArgumentException("The destination must be writable.", nameof(destination));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var payload = new ArrayBufferWriter<byte>();
+        await using (var writer = new Utf8JsonWriter(payload))
+        {
+            schema.Write(writer, snapshot, cancellationToken);
+        }
+
+        var digest = SHA256.HashData(payload.WrittenSpan);
+        await destination.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
+        await destination.WriteAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 }
