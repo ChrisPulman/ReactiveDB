@@ -251,6 +251,11 @@ public static partial class Parquet
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static void ReadConvert(Dictionary<int, object> field, long physical, object?[] values)
     {
+        if (ReadConvertDate(field, physical, values))
+        {
+            return;
+        }
+
         var utf8 = field.ContainsKey(ReadValue6) && ReadNumber(field, ReadValue6) == 0;
         if (field.TryGetValue(ReadLogicalTypeField, out var logical))
         {
