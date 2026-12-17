@@ -1,0 +1,374 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Decodes flat physical column chunks.</summary>
+internal static class ParquetPages
+{
+    /// <summary>Wire format constant Tag2.</summary>
+    private const int Tag2 = 2;
+
+    /// <summary>Wire format constant Tag3.</summary>
+    private const int Tag3 = 3;
+
+    /// <summary>Wire format constant Tag4.</summary>
+    private const int Tag4 = 4;
+
+    /// <summary>Wire format constant Tag5.</summary>
+    private const int Tag5 = 5;
+
+    /// <summary>Wire format constant Tag6.</summary>
+    private const int Tag6 = 6;
+
+    /// <summary>Wire format constant Tag7.</summary>
+    private const int Tag7 = 7;
+
+    /// <summary>Wire format constant Tag8.</summary>
+    private const int Tag8 = 8;
+
+    /// <summary>Wire format constant MaximumValues.</summary>
+    private const int MaximumValues = 16_777_216;
+
+    /// <summary>Wire format constant MaximumPageBytes.</summary>
+    private const int MaximumPageBytes = 67_108_864;
+
+    /// <summary>Decode physical page data.</summary>
+    /// <param name="data">The data value.</param>
+    /// <param name="type">The type value.</param>
+    /// <param name="width">The width value.</param>
+    /// <param name="optional">The optional value.</param>
+    /// <param name="codec">The codec value.</param>
+    /// <param name="count">The count value.</param>
+    /// <param name="token">The token value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    internal static object?[] Decode(byte[] data, string type, int width, bool optional, int codec, int count, CancellationToken token)
+    {
+        try
+        {
+            return DecodeCore(data, type, width, optional, codec, count, token);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new FormatException("Invalid encoded page.", exception);
+        }
+    }
+
+    /// <summary>Decode physical page data.</summary>
+    /// <param name="data">The data value.</param>
+    /// <param name="type">The type value.</param>
+    /// <param name="width">The width value.</param>
+    /// <param name="optional">The optional value.</param>
+    /// <param name="codec">The codec value.</param>
+    /// <param name="count">The count value.</param>
+    /// <param name="token">The token value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static object?[] DecodeCore(byte[] data, string type, int width, bool optional, int codec, int count, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(type);
+        if (count is < 0 or > MaximumValues || codec is < 0 or > 1)
+        {
+            throw new FormatException("Invalid column parameters.");
+        }
+
+        var result = new List<object?>();
+        object[]? dictionary = null;
+        var offset = 0;
+        while (offset < data.Length)
+        {
+            token.ThrowIfCancellationRequested();
+            var header = ParquetCompact.Read(data, ref offset);
+            var kind = Number(header, 1);
+            var rawSize = Number(header, Tag2);
+            var size = Number(header, Tag3);
+            ValidateSize(rawSize, size, data.Length - offset);
+
+            var body = data.AsSpan(offset, size).ToArray();
+            offset += size;
+            if (kind == Tag2)
+            {
+                dictionary = ReadDictionary(header, body, codec, rawSize, type, width, (dictionary, result.Count));
+                continue;
+            }
+
+            var page = ReadPageHeader(header, kind, count - result.Count);
+            var n = Number(page, 1);
+            var (levels, values) = ReadValues(page, body, kind, codec, rawSize, optional, n);
+            var decoded = DecodeValues(page, kind, type, width, values, CountPresent(levels, n), dictionary);
+            Append(result, levels, decoded, n);
+        }
+
+        if (result.Count != count)
+        {
+            throw new FormatException("Column value count mismatch.");
+        }
+
+        return result.ToArray();
+    }
+
+    /// <summary>Number physical page data.</summary>
+    /// <param name="fields">The fields value.</param>
+    /// <param name="key">The key value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static int Number(Dictionary<int, object> fields, int key) =>
+    fields.TryGetValue(key, out var value) && value is int number ? number : throw new FormatException("Missing integer field.");
+
+    /// <summary>Structure physical page data.</summary>
+    /// <param name="fields">The fields value.</param>
+    /// <param name="key">The key value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static Dictionary<int, object> Structure(Dictionary<int, object> fields, int key) =>
+    fields.TryGetValue(key, out var value) && value is Dictionary<int, object> nested ? nested : throw new FormatException("Missing page header.");
+
+    /// <summary>Expand physical page data.</summary>
+    /// <param name="data">The data value.</param>
+    /// <param name="codec">The codec value.</param>
+    /// <param name="expected">The expected value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static byte[] Expand(byte[] data, int codec, int expected)
+    {
+        var expanded = codec == 0 || (data.Length == 0 && expected == 0) ? data : ParquetSnappy.Decompress(data, expected);
+        return expanded.Length == expected ? expanded : throw new FormatException("Page length mismatch.");
+    }
+
+    /// <summary>Reads dictionary values.</summary>
+    /// <param name="header">The header value.</param>
+    /// <param name="body">The body value.</param>
+    /// <param name="codec">The codec value.</param>
+    /// <param name="rawSize">The rawSize value.</param>
+    /// <param name="type">The type value.</param>
+    /// <param name="width">The width value.</param>
+    /// <param name="state">The state value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static object[] ReadDictionary(Dictionary<int, object> header, byte[] body, int codec, int rawSize, string type, int width, (object[]? Dictionary, int Written) state)
+    {
+        if (state.Dictionary is not null || state.Written != 0)
+        {
+            throw new FormatException("Misplaced dictionary.");
+        }
+
+        var dh = Structure(header, Tag7);
+        if (Number(dh, Tag2) is not (0 or Tag2))
+        {
+            throw new FormatException("Invalid dictionary encoding.");
+        }
+
+        var count = Number(dh, 1);
+        if (count is < 0 or > MaximumValues)
+        {
+            throw new FormatException("Invalid dictionary count.");
+        }
+
+        return ParquetPlain.Decode(type, Expand(body, codec, rawSize), count, width);
+    }
+
+    /// <summary>Reads levels and encoded values.</summary>
+    /// <param name="page">The page value.</param>
+    /// <param name="body">The body value.</param>
+    /// <param name="kind">The kind value.</param>
+    /// <param name="codec">The codec value.</param>
+    /// <param name="rawSize">The rawSize value.</param>
+    /// <param name="optional">The optional value.</param>
+    /// <param name="n">The n value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static (uint[]? Levels, byte[] Values) ReadValues(Dictionary<int, object> page, byte[] body, int kind, int codec, int rawSize, bool optional, int n)
+    {
+        if (kind == 0)
+        {
+            return ReadV1(page, Expand(body, codec, rawSize), optional, n);
+        }
+
+        var definitions = Number(page, Tag5);
+        ValidateV2Levels(page, body.Length, rawSize, optional, definitions);
+        var levels = optional ? ParquetRle.Decode(body[..definitions], 1, n) : null;
+        var compressed = IsCompressed(page);
+        return (levels, Expand(body[definitions..], compressed ? codec : 0, rawSize - definitions));
+    }
+
+    /// <summary>Decodes physical values.</summary>
+    /// <param name="page">The page value.</param>
+    /// <param name="kind">The kind value.</param>
+    /// <param name="type">The type value.</param>
+    /// <param name="width">The width value.</param>
+    /// <param name="values">The values value.</param>
+    /// <param name="present">The present value.</param>
+    /// <param name="dictionary">The dictionary value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static object[] DecodeValues(Dictionary<int, object> page, int kind, string type, int width, byte[] values, int present, object[]? dictionary)
+    {
+        var encoding = Number(page, kind == 0 ? Tag2 : Tag4);
+        object[] decoded;
+        if (encoding == 0)
+        {
+            decoded = ParquetPlain.Decode(type, values, present, width);
+        }
+        else if (encoding is Tag2 or Tag8 && dictionary is not null && values.Length > 0)
+        {
+            var indices = ParquetRle.Decode(values[1..], values[0], present);
+            decoded = new object[present];
+            for (var i = 0; i < present; i++)
+            {
+                if (indices[i] >= dictionary.Length)
+                {
+                    throw new FormatException("Dictionary index out of range.");
+                }
+
+                decoded[i] = dictionary[indices[i]];
+            }
+        }
+        else
+        {
+            throw new FormatException("Unsupported value encoding.");
+        }
+
+        return decoded;
+    }
+
+    /// <summary>Appends physical values with nulls.</summary>
+    /// <param name="result">The result value.</param>
+    /// <param name="levels">The levels value.</param>
+    /// <param name="decoded">The decoded value.</param>
+    /// <param name="n">The n value.</param>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static void Append(List<object?> result, uint[]? levels, object[] decoded, int n)
+    {
+        var index = 0;
+        for (var i = 0; i < n; i++)
+        {
+            var hasValue = levels is null || levels[i] == 1;
+            result.Add(hasValue ? decoded[index] : null);
+            if (hasValue)
+            {
+                index++;
+            }
+        }
+    }
+
+    /// <summary>Counts defined values.</summary>
+    /// <param name="levels">The levels value.</param>
+    /// <param name="n">The n value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static int CountPresent(uint[]? levels, int n)
+    {
+        if (levels is null)
+        {
+            return n;
+        }
+
+        var present = 0;
+        foreach (var level in levels)
+        {
+            if (level == 1)
+            {
+                present++;
+            }
+        }
+
+        return present;
+    }
+
+    /// <summary>Validates a data page header.</summary>
+    /// <param name="header">The header value.</param>
+    /// <param name="kind">The kind value.</param>
+    /// <param name="remaining">The remaining value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static Dictionary<int, object> ReadPageHeader(Dictionary<int, object> header, int kind, int remaining)
+    {
+        if (kind is not (0 or Tag3))
+        {
+            throw new FormatException("Unsupported page type.");
+        }
+
+        var page = Structure(header, kind == 0 ? Tag5 : Tag8);
+        var n = Number(page, 1);
+        if (n < 0 || n > remaining)
+        {
+            throw new FormatException("Invalid value count.");
+        }
+
+        return page;
+    }
+
+    /// <summary>Reads v1 definition levels.</summary>
+    /// <param name="page">The page value.</param>
+    /// <param name="body">The body value.</param>
+    /// <param name="optional">The optional value.</param>
+    /// <param name="n">The n value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static (uint[]? Levels, byte[] Values) ReadV1(Dictionary<int, object> page, byte[] body, bool optional, int n)
+    {
+        if (!optional)
+        {
+            return (null, body);
+        }
+
+        if (Number(page, Tag3) != Tag3 || body.Length < Tag4)
+        {
+            throw new FormatException("Invalid definition levels.");
+        }
+
+        var length = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(body);
+        if (length < 0 || length > body.Length - Tag4)
+        {
+            throw new FormatException("Invalid level length.");
+        }
+
+        var start = length + Tag4;
+        return (ParquetRle.Decode(body[..start], 1, n, true), body[start..]);
+    }
+
+    /// <summary>Validates v2 level lengths.</summary>
+    /// <param name="page">The page value.</param>
+    /// <param name="size">The size value.</param>
+    /// <param name="rawSize">The rawSize value.</param>
+    /// <param name="optional">The optional value.</param>
+    /// <param name="definitions">The definitions value.</param>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    private static void ValidateV2Levels(Dictionary<int, object> page, int size, int rawSize, bool optional, int definitions)
+    {
+        if (Number(page, Tag6) != 0 || definitions < 0 || definitions > size || definitions > rawSize || (!optional && definitions != 0))
+        {
+            throw new FormatException("Invalid v2 levels.");
+        }
+    }
+
+    /// <summary>Validates page allocation bounds.</summary>
+    /// <param name="rawSize">Uncompressed length.</param>
+    /// <param name="size">Compressed length.</param>
+    /// <param name="remaining">Remaining input.</param>
+    /// <exception cref="FormatException">Invalid size.</exception>
+    private static void ValidateSize(int rawSize, int size, int remaining)
+    {
+        if (rawSize is < 0 or > MaximumPageBytes || size < 0 || size > remaining)
+        {
+            throw new FormatException("Invalid page size.");
+        }
+    }
+
+    /// <summary>Reads the optional compression flag.</summary>
+    /// <param name="page">Page metadata.</param>
+    /// <returns>Whether values are compressed.</returns>
+    /// <exception cref="FormatException">Invalid flag type.</exception>
+    private static bool IsCompressed(Dictionary<int, object> page)
+    {
+        if (!page.TryGetValue(Tag7, out var flag))
+        {
+            return true;
+        }
+
+        return flag is bool compressed ? compressed : throw new FormatException("Invalid compression flag.");
+    }
+}
