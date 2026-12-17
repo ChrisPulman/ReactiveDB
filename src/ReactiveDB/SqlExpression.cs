@@ -29,6 +29,7 @@ internal sealed class SqlExpression<T>(
         ["ISFINITE"] = SqlFinite.Finite,
         ["ISINF"] = SqlFinite.Infinite,
         ["ISNAN"] = SqlFinite.NaN,
+        ["SIGNBIT"] = SqlFinite.SignBit,
         ["JULIAN"] = SqlEpoch.Julian,
         ["BIT_COUNT"] = SqlBitCount.Count,
         ["DAYNAME"] = SqlCalendarLabels.DayName,
@@ -160,7 +161,9 @@ internal sealed class SqlExpression<T>(
     /// <returns>Reusable function selector.</returns>
     /// <exception cref="FormatException">Invalid function or arity.</exception>
     private static Func<T, object?> Function(string name, List<Func<T, object?>> args) =>
-        SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
+        name == "NEXTAFTER" && args.Count == 2
+            ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
+            : SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
 
     /// <summary>Binds the core scalar function vocabulary.</summary>
     /// <param name="name">Normalized function.</param>
