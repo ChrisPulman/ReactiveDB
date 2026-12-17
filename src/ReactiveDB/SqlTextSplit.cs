@@ -18,7 +18,7 @@ internal static class SqlTextSplit
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
-        if (SqlPathFunctions.Bind(name, args) is { } pathReader)
+        if (SqlUrlCodec.Bind(name, args) is { } pathReader)
         {
             return pathReader;
         }
