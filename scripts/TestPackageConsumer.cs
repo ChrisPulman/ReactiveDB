@@ -8,9 +8,11 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
-if (args is not [("net10.0" or "net11.0")])
+const int ExistingPackageArgumentCount = 3;
+
+if (args.Length is not (1 or ExistingPackageArgumentCount) || args[0] is not ("net10.0" or "net11.0"))
 {
-    throw new ArgumentException("Specify net10.0 or net11.0.");
+    throw new ArgumentException("Specify net10.0 or net11.0, optionally followed by an existing package path and expected version.");
 }
 
 var framework = args[0];
@@ -37,7 +39,22 @@ try
     const string runtime = "--use-current-runtime";
     const string configuration = "Release";
 
-    await RunAsync(host, "pack", library, "-c", configuration, "--no-build", strict, "-o", feed);
+    if (args.Length == ExistingPackageArgumentCount)
+    {
+        var supplied = Path.GetFullPath(args[1]);
+        if (!File.Exists(supplied) || !string.Equals(Path.GetFileName(supplied), $"ReactiveDB.{args[2]}.nupkg", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("Expected an existing package matching the supplied version.");
+        }
+
+        _ = Directory.CreateDirectory(feed);
+        File.Copy(supplied, Path.Combine(feed, Path.GetFileName(supplied)));
+    }
+    else
+    {
+        await RunAsync(host, "pack", library, "-c", configuration, "--no-build", strict, "-o", feed);
+    }
+
     if (Directory.GetFiles(feed, "ReactiveDB.*.nupkg") is not [var package])
     {
         throw new InvalidDataException("Expected one locally built package.");
