@@ -9,6 +9,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks interactive discovery, projection typing and catalog filters.</summary>
 public sealed class SqlDescribeTests
 {
+    /// <summary>Table used by the catalog tests.</summary>
+    private const string Stock = "stock";
+
     /// <summary>Mixed declarations with column and table constraints.</summary>
     private const string Create = "CREATE TABLE stock (id INT PRIMARY KEY, sku TEXT UNIQUE, qty INT NOT NULL DEFAULT 3, cost DECIMAL(8,2), UNIQUE(qty, cost))";
 
@@ -21,6 +24,55 @@ public sealed class SqlDescribeTests
     /// <summary>Canonical string type.</summary>
     private const string Text = "VARCHAR";
 
+    /// <summary>Lists the embedded catalog and captured relation definitions without scanning rows.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ShowCatalog()
+    {
+        const string command = "SHOW ALL TABLES";
+        const string names = "column_names";
+        const string types = "column_types";
+        var db = new Database();
+        var token = CancellationToken.None;
+        var empty = db.Current;
+        var catalog = await empty.QuerySql("show databases;", token).SingleAsync(token);
+        await Assert.That(catalog["database_name"]).IsEqualTo("reactivedb");
+        _ = await db.ExecuteSqlAsync(Create, token);
+        _ = await db.ExecuteSqlAsync("CREATE VIEW codes (product) AS SELECT sku FROM stock", token);
+        await Assert.That(await empty.QuerySql(command, token).AnyAsync(token)).IsFalse();
+        var rows = await db.Current.QuerySql(" show ALL tables ; ", token).ToArrayAsync(token);
+        const int relations = 2;
+        await Assert.That(rows.Length).IsEqualTo(relations);
+        await Assert.That(rows[0]["database"]).IsEqualTo(catalog["database_name"]);
+        await Assert.That(rows[0]["schema"]).IsEqualTo("main");
+        await Assert.That(rows[0]["name"]).IsEqualTo("codes");
+        await Assert.That((bool)rows[0]["temporary"]!).IsFalse();
+        await Assert.That(((IReadOnlyList<string>)rows[0][names]!)[0]).IsEqualTo("product");
+        await Assert.That(((IReadOnlyList<string?>)rows[0][types]!)[0]).IsEqualTo(Text);
+        await Assert.That(rows[1]["name"]).IsEqualTo(Stock);
+        await Assert.That(string.Join(",", (IReadOnlyList<string>)rows[1][names]!)).IsEqualTo("id,sku,qty,cost");
+        await Assert.That(((IReadOnlyList<string?>)rows[1][types]!)[^1]).IsEqualTo("DECIMAL(8,2)");
+        await Assert.That(async () => await db.Current.QuerySql("SHOW ALL TABLES extra", token).ToArrayAsync(token)).Throws<FormatException>();
+    }
+
+    /// <summary>Scopes name discovery to a visible catalog or schema.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ScopedTables()
+    {
+        var db = new Database();
+        var token = CancellationToken.None;
+        _ = await db.ExecuteSqlAsync(Create, token);
+        foreach (var scope in new[] { "MAIN", "reactivedb", "ReactiveDB.main" })
+        {
+            var row = await db.Current.QuerySql($"SHOW TABLES FROM {scope}", token).SingleAsync(token);
+            await Assert.That(row["name"]).IsEqualTo(Stock);
+        }
+
+        await Assert.That(await db.Current.QuerySql("SHOW TABLES FROM information_schema", token).AnyAsync(token)).IsFalse();
+        await Assert.That(async () => await db.Current.QuerySql("SHOW TABLES FROM missing", token).ToArrayAsync(token)).Throws<KeyNotFoundException>();
+    }
+
     /// <summary>Lists SQL tables and inspects individual constraints in declaration order.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -32,7 +84,7 @@ public sealed class SqlDescribeTests
         _ = await db.ExecuteSqlAsync("CREATE VIEW codes (product) AS SELECT sku FROM stock", token);
         var names = await db.Current.QuerySql("show tables;", token).ToSignal().CollectArrayAsync();
         await Assert.That(names[0]["name"]).IsEqualTo("codes");
-        await Assert.That(names[1]["name"]).IsEqualTo("stock");
+        await Assert.That(names[1]["name"]).IsEqualTo(Stock);
         var fields = await db.Current.QuerySql("DESCRIBE stock", token).ToArrayAsync(token);
         const int quantity = 2;
         const int cost = 3;

@@ -103,6 +103,8 @@ Starting with a new file, the first run reports one low-stock item. The second r
 
 Use the same snapshot to list tables and views, then inspect the inventory columns. These queries read the catalog without scanning the stored inventory rows.
 
+Use [`SHOW ALL TABLES`](docs/ShowCatalog.md) for column names and types across all relations. `SHOW DATABASES` lists available databases, and `SHOW TABLES FROM main` lists names in the main schema.
+
 ```csharp
 var catalog = file.Current;
 var names = await catalog.QuerySql("SHOW TABLES", token).ToSignal().CollectArrayAsync();

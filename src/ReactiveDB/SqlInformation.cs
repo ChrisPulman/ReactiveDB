@@ -93,6 +93,28 @@ internal sealed class SqlInformation(string source, ImmutableDictionary<string, 
         };
     }
 
+    /// <summary>Lists relations without reading table contents or running view queries.</summary>
+    /// <returns>One row per relation in catalog name order.</returns>
+    internal IEnumerable<object?[]> AllTables()
+    {
+        string[] names = [.. tables.Keys];
+        Array.Sort(names, StringComparer.Ordinal);
+        foreach (var name in names)
+        {
+            var entry = tables[name];
+            string[] columns = [.. entry.ColumnNames];
+            var layout = (entry as SqlTable)?.Layout;
+            var declared = (entry as SqlView)?.DeclaredTypes(key => tables.GetValueOrDefault(key));
+            var types = new string?[columns.Length];
+            for (var index = 0; index < columns.Length; index++)
+            {
+                types[index] = SqlTypeInfo.Field(layout?.Columns[index], declared, index).Name;
+            }
+
+            yield return [Catalog, Schema, name, Array.AsReadOnly(columns), Array.AsReadOnly(types), false];
+        }
+    }
+
     /// <summary>Lists the active namespaces.</summary>
     /// <returns>Schema descriptions.</returns>
     private static IEnumerable<object?[]> SchemaRows()

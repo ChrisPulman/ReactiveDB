@@ -11,12 +11,18 @@ internal static class SqlDescribe
 {
     /// <summary>One catalog object or a query after the description keyword.</summary>
     private static readonly Regex Command = new(
-        @"\A\s*(?:(?<list>SHOW\s+TABLES)|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
+        @"\A\s*(?:SHOW\s+(?:(?<list>TABLES)(?:\s+FROM\s+(?<scope>\w+(?:\.\w+)?))?|(?<all>ALL\s+TABLES)|(?<databases>DATABASES))|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Public output layout for DESCRIBE.</summary>
     private static readonly SqlMetadata Fields = new("column_name column_type null key default extra");
+
+    /// <summary>Visible relations with parallel lists of field names and types.</summary>
+    private static readonly string[] Relations = ["database", "schema", "name", "column_names", "column_types", "temporary"];
+
+    /// <summary>Available database names.</summary>
+    private static readonly string[] Databases = ["database_name"];
 
     /// <summary>Describes a catalog item, query or list of tables.</summary>
     /// <param name="sql">Statement text.</param>
@@ -40,7 +46,18 @@ internal static class SqlDescribe
 
         if (match.Groups["list"].Success)
         {
-            return CatalogQuery.Execute("SELECT table_name AS name FROM information_schema.tables ORDER BY name", resolve, token);
+            return ListTables(match.Groups["scope"].Value, resolve, token);
+        }
+
+        if (match.Groups["all"].Success)
+        {
+            var catalog = (SqlInformation)resolve("information_schema.tables");
+            return new SqlResult(Relations, Listing(Relations, catalog.AllTables(), token).ToAsyncEnumerable());
+        }
+
+        if (match.Groups["databases"].Success)
+        {
+            return new SqlResult(Databases, Listing(Databases, [[SqlInformation.Catalog]], token).ToAsyncEnumerable());
         }
 
         var query = match.Groups["query"];
@@ -74,6 +91,47 @@ internal static class SqlDescribe
             yield return [field, type, nullable, key, column?.DefaultLiteral, null];
             index++;
         }
+    }
+
+    /// <summary>Streams fixed-layout metadata without binding a synthetic SELECT.</summary>
+    /// <param name="fields">Result columns in ordinal order.</param>
+    /// <param name="rows">Catalog values.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Rows sharing the same ordinal map.</returns>
+    private static IEnumerable<SqlOutputRow> Listing(string[] fields, IEnumerable<object?[]> rows, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var positions = new Dictionary<string, int>(fields.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var field in fields)
+        {
+            positions.Add(field, positions.Count);
+        }
+
+        foreach (var row in rows)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return new(positions, row);
+        }
+    }
+
+    /// <summary>Restricts table listings to a visible database or schema.</summary>
+    /// <param name="scope">Optional FROM name.</param>
+    /// <param name="resolve">Captured catalog.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Sorted user relations in the requested namespace.</returns>
+    /// <exception cref="KeyNotFoundException">Unknown namespace.</exception>
+    private static SqlResult ListTables(string scope, Func<string, ISqlSource> resolve, CancellationToken token)
+    {
+        const string catalog = SqlInformation.Catalog;
+        const string schema = SqlInformation.Schema;
+        var sql = scope.ToLowerInvariant() switch
+        {
+            "" or catalog or schema or $"{catalog}.{schema}" => "SELECT table_name AS name FROM information_schema.tables ORDER BY name",
+            "information_schema" or $"{catalog}.information_schema" => "SELECT table_name AS name FROM information_schema.tables LIMIT 0",
+            _ => throw new KeyNotFoundException($"Unknown catalog or schema '{scope}'."),
+        };
+
+        return CatalogQuery.Execute(sql, resolve, token);
     }
 
     /// <summary>Reads column types without copying source constraints to a projection.</summary>

@@ -1,0 +1,31 @@
+# Catalog discovery
+
+Use `SHOW DATABASES` to list the available database names. Its result has one column, `database_name`.
+
+Use `SHOW ALL TABLES` to inspect user tables and views in name order. Try it with a table and a view.
+
+```sql
+CREATE TABLE stock (id INTEGER PRIMARY KEY, sku TEXT);
+CREATE VIEW codes (product) AS SELECT sku FROM stock;
+
+SHOW DATABASES;
+SHOW ALL TABLES;
+SHOW TABLES FROM reactivedb.main;
+```
+
+`SHOW ALL TABLES` returns one row per table or view.
+
+| Column | Meaning |
+| --- | --- |
+| `database` | Database name (`reactivedb`). |
+| `schema` | Schema name (`main`). |
+| `name` | Table or view name. |
+| `column_names` | Column names in declaration or projection order. |
+| `column_types` | Corresponding type names, using the same metadata as `information_schema.columns`. |
+| `temporary` | Whether the object is temporary. Currently always `false`. |
+
+For the example, the rows describe the `codes` view and the `stock` table. The view has one column named `product`, while `stock` has the columns `id` and `sku`. Computed fields and other projections without a known declared type can have a null type.
+
+These commands read the catalog snapshot associated with the query. Use `SHOW TABLES` when you only need names. You can scope the listing with `FROM reactivedb`, `FROM main` or `FROM reactivedb.main`. The `information_schema` namespace contains no user tables. Unknown namespaces raise an error.
+
+Use `DESCRIBE` and `PRAGMA table_info` for individual columns and constraints.
