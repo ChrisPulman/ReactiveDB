@@ -15,6 +15,6 @@ public class ScalarExtremaBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<int> Greatest() => new Database().Current.QuerySql(
-        "SELECT greatest(i,1,2,3) FROM range(1024)",
+        "SELECT greatest(i,1,2,3) FROM range(1024) t(i)",
         CancellationToken.None).CountAsync();
 }
