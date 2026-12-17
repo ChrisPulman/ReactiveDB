@@ -6,15 +6,31 @@ using BenchmarkDotNet.Attributes;
 
 namespace ReactiveDB.Benchmarks;
 
-/// <summary>Measures binary materialization for physical byte array workloads.</summary>
+/// <summary>Decodes a complete page of prefix-compressed binary values.</summary>
 [MemoryDiagnoser]
+[System.Diagnostics.DebuggerDisplay("Page bytes = {_page.Length}")]
 public class DeltaBytesBenchmarks
 {
-    /// <summary>Materializes binary values.</summary>
-    /// <returns>Inserted row count.</returns>
+    /// <summary>Number of defined values in the page.</summary>
+    private const int Count = 1024;
+
+    /// <summary>Encoded page payload.</summary>
+    private readonly byte[] _page;
+
+    /// <summary>Initializes a new instance of the <see cref="DeltaBytesBenchmarks"/> class.</summary>
+    public DeltaBytesBenchmarks()
+    {
+        var prefixes = new long[Count];
+        Array.Fill(prefixes, 1);
+        prefixes[0] = 0;
+        var lengths = new long[Count];
+        Array.Fill(lengths, 1);
+        _page = [.. ParquetDeltaBinary.Encode(prefixes, true), .. ParquetDeltaBinary.Encode(lengths, true), .. new byte[Count]];
+    }
+
+    /// <summary>Reconstructs each value in the page.</summary>
+    /// <returns>Decoded values.</returns>
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public ValueTask<long> Materialize() => new Database().ExecuteSqlAsync(
-        "CREATE TABLE t AS SELECT encode('prefix-value') AS v FROM range(1024) r(i)",
-        CancellationToken.None);
+    public object[] Materialize() => ParquetDeltaBytes.Decode("BYTE_ARRAY", _page, Count, 0, true);
 }

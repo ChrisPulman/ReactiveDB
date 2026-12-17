@@ -69,6 +69,18 @@ internal static class ParquetDeltaBinary
     internal static long[] Decode(byte[] data, out int consumed, bool int32 = false, int maximumCount = DefaultLimit)
     {
         ArgumentNullException.ThrowIfNull(data);
+        return DecodeSpan(data, out consumed, int32, maximumCount);
+    }
+
+    /// <summary>Reads a delta stream without copying the bytes that follow it.</summary>
+    /// <param name="data">Remaining page payload.</param>
+    /// <param name="consumed">Encoded stream length.</param>
+    /// <param name="int32">Whether values use signed 32-bit arithmetic.</param>
+    /// <param name="maximumCount">Largest permitted value count.</param>
+    /// <returns>The decoded integers.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Negative count limit.</exception>
+    internal static long[] DecodeSpan(ReadOnlySpan<byte> data, out int consumed, bool int32, int maximumCount)
+    {
         ArgumentOutOfRangeException.ThrowIfNegative(maximumCount);
         consumed = 0;
         var block = Read(data, ref consumed);
@@ -113,7 +125,7 @@ internal static class ParquetDeltaBinary
     /// <param name="offset">The offset encoding parameter.</param>
     /// <returns>Codec result.</returns>
     /// <exception cref="InvalidDataException">Malformed stream.</exception>
-    private static byte Next(byte[] data, ref int offset)
+    private static byte Next(ReadOnlySpan<byte> data, ref int offset)
     {
         if (offset >= data.Length)
         {
@@ -130,7 +142,7 @@ internal static class ParquetDeltaBinary
     /// <param name="offset">The offset encoding parameter.</param>
     /// <returns>Codec result.</returns>
     /// <exception cref="InvalidDataException">Malformed stream.</exception>
-    private static ulong Read(byte[] data, ref int offset)
+    private static ulong Read(ReadOnlySpan<byte> data, ref int offset)
     {
         ulong result = 0;
         var shift = 0;
@@ -246,7 +258,7 @@ internal static class ParquetDeltaBinary
     /// <param name="result">The result encoding parameter.</param>
     /// <param name="position">The position encoding parameter.</param>
     /// <exception cref="InvalidDataException">Malformed stream.</exception>
-    private static void DecodeBlock(byte[] data, ref int consumed, bool int32, ulong block, ulong minis, long[] result, ref int position)
+    private static void DecodeBlock(ReadOnlySpan<byte> data, ref int consumed, bool int32, ulong block, ulong minis, long[] result, ref int position)
     {
         var min = Unzig(Read(data, ref consumed));
         var widths = new byte[(int)minis];
@@ -282,7 +294,7 @@ internal static class ParquetDeltaBinary
     /// <param name="position">The position encoding parameter.</param>
     /// <param name="min">The min encoding parameter.</param>
     /// <param name="mini">The mini encoding parameter.</param>
-    private static void DecodeMini(byte[] data, int consumed, bool int32, long[] result, ref int position, long min, (int Count, int Width) mini)
+    private static void DecodeMini(ReadOnlySpan<byte> data, int consumed, bool int32, long[] result, ref int position, long min, (int Count, int Width) mini)
     {
         for (var j = 0; j < mini.Count && position < result.Length; j++)
         {

@@ -30,10 +30,10 @@ internal static class ParquetDeltaBytes
         }
 
         var offset = 0;
-        var prefixes = prefixEncoded ? ParquetDeltaBinary.Decode(data, out offset, true, count) : new long[count];
-        var lengths = ParquetDeltaBinary.Decode(data[offset..], out var consumed, true, count);
+        var prefixes = prefixEncoded ? ParquetDeltaBinary.Decode(data, out offset, true, count) : null;
+        var lengths = ParquetDeltaBinary.DecodeSpan(data.AsSpan(offset), out var consumed, true, count);
         offset += consumed;
-        if (prefixes.Length != count || lengths.Length != count)
+        if ((prefixes is not null && prefixes.Length != count) || lengths.Length != count)
         {
             throw new FormatException("Delta byte array count mismatch.");
         }
@@ -51,18 +51,18 @@ internal static class ParquetDeltaBytes
     /// <param name="offset">The offset input.</param>
     /// <returns>Physical values.</returns>
     /// <exception cref="FormatException">Invalid lengths.</exception>
-    private static object[] Reconstruct(byte[] data, int count, int width, bool fixedWidth, long[] prefixes, long[] lengths, int offset)
+    private static object[] Reconstruct(byte[] data, int count, int width, bool fixedWidth, long[]? prefixes, long[] lengths, int offset)
     {
         var result = new object[count];
         byte[] previous = [];
         long total = 0;
         for (var i = 0; i < count; i++)
         {
-            var prefix = prefixes[i];
+            var prefix = prefixes?[i] ?? 0;
             var length = lengths[i];
             var size = prefix + length;
             total += size;
-            if (prefix < 0 || prefix > previous.Length || length < 0 || length > data.Length - offset || total > MaximumBytes || (fixedWidth && size != width))
+            if (!Fits(prefix, previous.Length) || !Fits(length, data.Length - offset) || total > MaximumBytes || (fixedWidth && size != width))
             {
                 throw new FormatException("Invalid delta byte array length or prefix.");
             }
@@ -82,4 +82,11 @@ internal static class ParquetDeltaBytes
 
         return result;
     }
+
+    /// <summary>Checks that a prefix or suffix fits the available buffer.</summary>
+    /// <param name="length">Declared byte count.</param>
+    /// <param name="available">Remaining source bytes.</param>
+    /// <returns>Whether the range is valid.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool Fits(long length, int available) => length >= 0 && length <= available;
 }
