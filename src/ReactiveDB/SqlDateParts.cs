@@ -85,7 +85,42 @@ internal static class SqlDateParts
     /// <param name="args">Operands.</param>
     /// <returns>Selector or null.</returns>
     /// <exception cref="FormatException">Invalid arity.</exception>
-    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
+    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args) =>
+        name == "DATE_ADD" ? SqlDateAdd.Bind(args) : BindCore(name, args);
+
+    /// <summary>Validates calendar and interval field aliases without evaluating data.</summary>
+    /// <param name="name">Requested field.</param>
+    /// <returns>Whether recognized.</returns>
+    internal static bool IsField(string name) => Units.ContainsKey(name) || SqlIntervalFields.Contains(name) || SqlIsoCalendar.Contains(name) || SqlEpoch.IsJulian(name);
+
+    /// <summary>Evaluates one calendar operation.</summary>
+    /// <param name="unit">Singular or plural unit.</param>
+    /// <param name="value">Date operand.</param>
+    /// <param name="truncate">Whether to truncate.</param>
+    /// <returns>Calendar result.</returns>
+    /// <exception cref="FormatException">Invalid unit or operand.</exception>
+    internal static object Evaluate(string unit, object value, bool truncate)
+    {
+        if (SqlEpoch.IsJulian(unit))
+        {
+            return truncate ? Calendar("DAY", value, true) : SqlEpoch.Julian(value);
+        }
+
+        if (value is not Interval && unit.Equals("epoch", StringComparison.OrdinalIgnoreCase))
+        {
+            return truncate ? Calendar("SECOND", value, true) : SqlEpoch.Seconds(value);
+        }
+
+        return Calendar(unit, value, truncate);
+    }
+
+    /// <summary>Binds the remaining temporal function vocabulary.</summary>
+    /// <typeparam name="T">Row.</typeparam>
+    /// <param name="name">Function.</param>
+    /// <param name="args">Readers.</param>
+    /// <returns>Bound reader.</returns>
+    /// <exception cref="FormatException">Invalid arguments.</exception>
+    private static Func<T, object?>? BindCore<T>(string name, List<Func<T, object?>> args)
     {
         if (SqlEpoch.Supports(name))
         {
@@ -115,32 +150,6 @@ internal static class SqlDateParts
         return row => args[0](row) is { } unit && args[1](row) is { } value
             ? Evaluate(SqlMath.Text(unit)!, value, name is "DATE_TRUNC" or "DATETRUNC")
             : null;
-    }
-
-    /// <summary>Validates calendar and interval field aliases without evaluating data.</summary>
-    /// <param name="name">Requested field.</param>
-    /// <returns>Whether recognized.</returns>
-    internal static bool IsField(string name) => Units.ContainsKey(name) || SqlIntervalFields.Contains(name) || SqlIsoCalendar.Contains(name) || SqlEpoch.IsJulian(name);
-
-    /// <summary>Evaluates one calendar operation.</summary>
-    /// <param name="unit">Singular or plural unit.</param>
-    /// <param name="value">Date operand.</param>
-    /// <param name="truncate">Whether to truncate.</param>
-    /// <returns>Calendar result.</returns>
-    /// <exception cref="FormatException">Invalid unit or operand.</exception>
-    internal static object Evaluate(string unit, object value, bool truncate)
-    {
-        if (SqlEpoch.IsJulian(unit))
-        {
-            return truncate ? Calendar("DAY", value, true) : SqlEpoch.Julian(value);
-        }
-
-        if (value is not Interval && unit.Equals("epoch", StringComparison.OrdinalIgnoreCase))
-        {
-            return truncate ? Calendar("SECOND", value, true) : SqlEpoch.Seconds(value);
-        }
-
-        return Calendar(unit, value, truncate);
     }
 
     /// <summary>Resolves calendar, clock and interval fields after normalizing fractional fields.</summary>
