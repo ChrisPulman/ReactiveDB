@@ -15,6 +15,11 @@ internal static class SqlTypeInspection
     /// <exception cref="FormatException">Incorrect argument count.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "CAST_TO_TYPE")
+        {
+            return SqlCastToType.Bind(args);
+        }
+
         if (name is not ("TYPEOF" or "PG_TYPEOF"))
         {
             return null;
