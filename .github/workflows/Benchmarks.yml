@@ -1,0 +1,29 @@
+name: Benchmarks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Build
+        run: dotnet build benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0
+      - name: Discover and measure fixed suite
+        run: dotnet run --file scripts/BenchmarkComparison.cs
+      - name: Upload comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmarks-${{ github.sha }}-${{ github.run_id }}
+          path: comparison
+          if-no-files-found: error
