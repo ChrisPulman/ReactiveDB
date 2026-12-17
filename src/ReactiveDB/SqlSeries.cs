@@ -118,6 +118,11 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             return null;
         }
 
+        if (SqlMoments.Supports(operation))
+        {
+            return SqlMoments.Series(operation, (double)count);
+        }
+
         if (quantile is not null)
         {
             return quantile.Series(start, step, (decimal)count);

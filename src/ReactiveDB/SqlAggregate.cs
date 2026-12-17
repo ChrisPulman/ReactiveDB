@@ -274,6 +274,7 @@ internal sealed class SqlAggregate<T>
         _ when state.Selected is SqlBitAggregate bits => bits.Result,
         _ when state.Selected is SqlPreciseTotal precise => precise.Result(item.Operation, state.Count),
         _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
+        _ when state.Selected is SqlMoments moments => moments.Result(item.Operation, state.Count),
         "SUM" => state.Sum.Value,
         "AVG" => state.Sum.Average(state.Count),
         ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
@@ -1267,6 +1268,10 @@ internal sealed class SqlAggregate<T>
             else if (SqlPreciseTotal.Supports(item.Operation))
             {
                 ((SqlPreciseTotal)(Selected ??= new SqlPreciseTotal())).Add(value!, item.Operation);
+            }
+            else if (SqlMoments.Supports(item.Operation))
+            {
+                ((SqlMoments)(Selected ??= new SqlMoments())).Add(value!, Count);
             }
             else
             {
