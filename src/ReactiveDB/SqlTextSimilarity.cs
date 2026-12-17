@@ -20,6 +20,11 @@ internal static class SqlTextSimilarity
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name is "STRIP_ACCENTS" or "NFC_NORMALIZE")
+        {
+            return SqlUnicodeText.Bind(name, args);
+        }
+
         if (name is not ("JARO_SIMILARITY" or "JARO_WINKLER_SIMILARITY" or JaccardName))
         {
             return null;
