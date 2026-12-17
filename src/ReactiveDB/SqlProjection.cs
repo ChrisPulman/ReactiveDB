@@ -72,7 +72,7 @@ internal static class SqlProjection
             }
 
             aliases ??= new(mapping, StringComparer.OrdinalIgnoreCase);
-            aliases[output] = mapping.TryGetValue(input, out var read) ? read : new SqlExpression<T>(input, mapping) { Outer = outer }.Bind();
+            aliases[output] = mapping.TryGetValue(input, out var read) ? read : new SqlExpression<T>(input, mapping) { Outer = outer, OutputAlias = alias.Success ? output : null }.Bind();
             names[index] = output;
         }
 
