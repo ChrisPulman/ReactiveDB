@@ -464,6 +464,19 @@ await foreach (var (setIndex, key, count) in summaries)
 
 Set 0 counts each distinct code, set 1 counts by first letter, and set 2 counts all three rows. The operator copies the selectors at query creation and creates fresh accumulators for every enumeration.
 
+## Distribution statistics
+
+- [Entropy](Entropy.md) measures the distribution of distinct values in bits.
+- [Skewness and kurtosis](Moments.md) describe asymmetry and tail weight.
+- [Median absolute deviation](Mad.md) measures spread using numeric values, dates, timestamps or times.
+
+```sql
+SELECT mad(observed_at) AS spread
+FROM (VALUES (DATE '2024-02-28'), (DATE '2024-03-01')) t(observed_at);
+```
+
+The result is an interval of one day. The middle of these dates is February 29 and each observation is one day away.
+
 ## Ordered aggregates and text summaries
 
 Place `ORDER BY` after the final argument inside an aggregate. Each call can use its own keys, direction, null placement and filter. The outer `ORDER BY` controls the order of the result groups.
@@ -545,7 +558,7 @@ FROM range(5) t(i)
 ORDER BY i
 ```
 
-At `i = 3` the running total is 6, the moving mean is 2 and the positive count is 3. An empty frame returns zero for counts and null for other aggregates. The aggregate accepts the same arguments, `DISTINCT`, local ordering and `FILTER` as a grouped reduction. A filter changes which values enter the aggregate while preserving the frame boundaries.
+At `i = 3` the running total is 6, the moving mean is 2 and the positive count is 3. An empty frame returns zero for counts and entropy and null for the other aggregates. The aggregate accepts the same arguments, `DISTINCT`, local ordering and `FILTER` as a grouped reduction. A filter changes which values enter the aggregate while preserving the frame boundaries.
 
 | Frame | Meaning of `1 PRECEDING` |
 | --- | --- |
