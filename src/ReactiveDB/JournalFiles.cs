@@ -73,14 +73,38 @@ internal static class JournalFiles
     /// <exception cref="InvalidDataException">Truncated or corrupted file.</exception>
     internal static async ValueTask<JsonDocument> ReadAsync(string path, CancellationToken cancellationToken)
     {
-        var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, useAsync: true);
+        var bytes = new byte[ValidateLength(stream.Length)];
+        await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
         const int size = SHA256.HashSizeInBytes;
-        if (bytes.Length <= size || !SHA256.HashData(bytes.AsSpan(size)).AsSpan().SequenceEqual(bytes.AsSpan(0, size)))
+        if (!SHA256.HashData(bytes.AsSpan(size)).AsSpan().SequenceEqual(bytes.AsSpan(0, size)))
         {
             throw new InvalidDataException("Incomplete or corrupt ReactiveDB checkpoint or journal segment.");
         }
 
-        return JsonDocument.Parse(bytes.AsMemory(size));
+        try
+        {
+            return JsonDocument.Parse(bytes.AsMemory(size));
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Malformed ReactiveDB checkpoint or journal payload.", exception);
+        }
+    }
+
+    /// <summary>Checks the framing and runtime array limit before allocating a file buffer.</summary>
+    /// <param name="length">Length of the opened file.</param>
+    /// <returns>Safe buffer length.</returns>
+    /// <exception cref="InvalidDataException">The file cannot contain a payload or fit in a byte array.</exception>
+    internal static int ValidateLength(long length)
+    {
+        if (length <= SHA256.HashSizeInBytes || length > Array.MaxLength)
+        {
+            throw new InvalidDataException("Incomplete or oversized ReactiveDB checkpoint or journal segment.");
+        }
+
+        return (int)length;
     }
 
     /// <summary>Enumerates only published segments in commit order. Staging files end in .tmp.</summary>
