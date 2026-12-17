@@ -184,6 +184,9 @@ public static class Csv
         /// <summary>Whether the previous line ending may continue with LF.</summary>
         private bool _afterReturn;
 
+        /// <summary>One-based record number for malformed input diagnostics.</summary>
+        private long _record = 1;
+
         /// <summary>Consumes one character.</summary>
         /// <param name="character">Next input.</param>
         /// <returns>A complete record or null.</returns>
@@ -223,7 +226,7 @@ public static class Csv
         {
             if (_quoted)
             {
-                throw new FormatException("Unterminated CSV quote.");
+                throw Malformed("Unterminated CSV quote");
             }
 
             return _fields.Count > 0 || _closed || _text.Length > 0 ? Complete() : null;
@@ -258,7 +261,7 @@ public static class Csv
                         }
                         else if (_text.Length != 0)
                         {
-                            throw new FormatException("Unexpected quote inside an unquoted CSV field.");
+                            throw Malformed("Unexpected quote inside an unquoted CSV field");
                         }
 
                         _quoted = true;
@@ -269,7 +272,7 @@ public static class Csv
                 {
                         if (_closed)
                         {
-                            throw new FormatException("Unexpected text after a quoted CSV field.");
+                            throw Malformed("Unexpected text after a quoted CSV field");
                         }
 
                         _ = _text.Append(character);
@@ -279,6 +282,12 @@ public static class Csv
 
             return null;
         }
+
+        /// <summary>Identifies the logical record and field containing malformed data.</summary>
+        /// <param name="reason">Description of the invalid quoting.</param>
+        /// <returns>A format exception with one-based record and field numbers.</returns>
+        private FormatException Malformed(string reason) =>
+            new($"{reason} at CSV record {_record}, field {_fields.Count + 1}.");
 
         /// <summary>Finalizes a field.</summary>
         private void Field()
@@ -295,6 +304,7 @@ public static class Csv
             Field();
             var row = _fields.ToArray();
             _fields.Clear();
+            _record++;
             return row;
         }
     }
