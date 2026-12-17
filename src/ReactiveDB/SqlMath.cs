@@ -44,8 +44,13 @@ internal static class SqlMath
     /// <param name="right">Right operand.</param>
     /// <param name="operation">Operator.</param>
     /// <returns>Numeric result.</returns>
-    private static object Numeric(object left, object right, string operation)
+    private static object? Numeric(object left, object right, string operation)
     {
+        if (SqlQuotient.IsNull(left, right, operation))
+        {
+            return null;
+        }
+
         if (left is Int128 || right is Int128)
         {
             return SqlWideMath.Binary(left, right, operation);
