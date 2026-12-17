@@ -89,7 +89,7 @@ internal sealed partial class SqlAggregate<T>
             }
 
             names[index] = name;
-            _outputs[index] = (name, Select(expression, keys, bindings, BindReduction, _binder.Outer, columns));
+            _outputs[index] = (name, Select(expression, alias, keys, bindings, BindReduction, _binder.Outer, columns));
         }
 
         Order = SqlOrder.Bind(order, names);
@@ -294,6 +294,7 @@ internal sealed partial class SqlAggregate<T>
 
     /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
     /// <param name="expression">Unaliased projection.</param>
+    /// <param name="alias">Projection alias match.</param>
     /// <param name="keys">Grouping expressions in slot order.</param>
     /// <param name="bindings">Column references.</param>
     /// <param name="reduce">Reduction binder.</param>
@@ -302,6 +303,7 @@ internal sealed partial class SqlAggregate<T>
     /// <returns>Completed group selector.</returns>
     private static Func<object?[], object?> Select(
         string expression,
+        System.Text.RegularExpressions.Match alias,
         List<string> keys,
         Dictionary<string, Func<object?[], object?>> bindings,
         Func<string, string?, Func<object?[], object?>> reduce,
@@ -316,7 +318,7 @@ internal sealed partial class SqlAggregate<T>
 
         return expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression)
             ? reduce(expression, null)
-            : new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = outer, LocalName = Local(columns) }.Bind();
+            : new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = outer, LocalName = Local(columns), OutputAlias = alias.Success ? alias.Groups["output"].Value : null }.Bind();
     }
 
     /// <summary>Binds a grouped filter with lexical and local-name rules.</summary>

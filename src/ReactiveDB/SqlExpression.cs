@@ -88,6 +88,9 @@ internal sealed class SqlExpression<T>(
     /// <summary>Gets the enclosing lateral scope for otherwise unresolved names.</summary>
     internal SqlCorrelation? Outer { get; init; }
 
+    /// <summary>Gets the explicit output label for a whole-column name inspection.</summary>
+    internal string? OutputAlias { get; init; }
+
     /// <summary>Gets an optional check that rejects references owned by a nearer scope.</summary>
     internal Func<string, bool>? LocalName { get; init; }
 
@@ -676,11 +679,38 @@ internal sealed class SqlExpression<T>(
             : ReadOrdinary(upper);
     }
 
+    /// <summary>Binds a name inspection without evaluating its operand.</summary>
+    /// <returns>Constant VARCHAR reader.</returns>
+    private Func<T, object?> ReadAlias()
+    {
+        var whole = text[..(_offset - 1)].Trim().Equals("ALIAS", StringComparison.OrdinalIgnoreCase);
+        Advance();
+        var start = _offset - _current.Length;
+        _ = Value();
+        var end = _offset - _current.Length;
+        Require(")");
+        var operand = text[start..end].Trim();
+        var label = columns.ContainsKey(operand)
+            ? operand[(operand.LastIndexOf('.') + 1)..].Trim('"')
+            : SqlAlias.Name(operand);
+        if (_current.Length == 0 && whole && OutputAlias is { } output)
+        {
+            label = output;
+        }
+
+        return SqlDeclaredReader<T>.Bind(_ => label, "VARCHAR");
+    }
+
     /// <summary>Binds a normal call in its tolerant scope.</summary>
     /// <param name="upper">Function name.</param>
     /// <returns>Bound reader.</returns>
     private Func<T, object?> ReadOrdinary(string upper)
     {
+        if (upper == "ALIAS")
+        {
+            return ReadAlias();
+        }
+
         Advance();
         var previous = _tryDepth;
         _tryDepth += upper == "TRY" ? 1 : 0;
