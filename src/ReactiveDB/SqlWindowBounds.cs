@@ -47,16 +47,17 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
 
         specification = match.Groups["prefix"].Value;
         var unit = match.Groups["unit"].Value.ToUpperInvariant();
+        var groups = unit == "GROUPS";
         var single = match.Groups["single"];
-        var start = ParseEndpoint(single.Success ? single.Value : match.Groups["start"].Value);
-        var end = single.Success ? 0 : ParseEndpoint(match.Groups["end"].Value);
+        var start = ParseEndpoint(single.Success ? single.Value : match.Groups["start"].Value, groups);
+        var end = single.Success ? 0 : ParseEndpoint(match.Groups["end"].Value, groups);
         if (start == long.MaxValue || end == long.MinValue || Math.Sign(start) > Math.Sign(end))
         {
             throw new FormatException("Invalid frame boundary order.");
         }
 
         var exclusion = match.Groups["exclude"];
-        return new(unit == "ROWS", unit == "GROUPS", start, end, exclusion.Success ? char.ToUpperInvariant(exclusion.ValueSpan[0]) : 'N');
+        return new(unit == "ROWS", groups, start, end, exclusion.Success ? char.ToUpperInvariant(exclusion.ValueSpan[0]) : 'N');
     }
 
     /// <summary>Intersects the exclusion with the current frame.</summary>
@@ -93,9 +94,10 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
 
     /// <summary>Converts a frame endpoint to a signed displacement.</summary>
     /// <param name="text">Endpoint syntax.</param>
+    /// <param name="groups">Whether offsets count peer groups.</param>
     /// <returns>Displacement or unbounded sentinel.</returns>
     /// <exception cref="FormatException">Invalid or unsupported frame endpoint.</exception>
-    private static long ParseEndpoint(string text)
+    private static long ParseEndpoint(string text, bool groups)
     {
         var match = Endpoint.Match(text);
         if (match.Groups["current"].Success)
@@ -110,11 +112,12 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
             return preceding ? long.MinValue : long.MaxValue;
         }
 
-        if (!int.TryParse(amount, NumberStyles.None, CultureInfo.InvariantCulture, out var offset))
+        if (!long.TryParse(amount, NumberStyles.None, CultureInfo.InvariantCulture, out var offset) || (!groups && offset > int.MaxValue))
         {
             throw new FormatException("Expected CURRENT ROW, an unbounded endpoint or a nonnegative frame offset.");
         }
 
+        offset = Math.Min(offset, int.MaxValue);
         return preceding ? -offset : offset;
     }
 }
