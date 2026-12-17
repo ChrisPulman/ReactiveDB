@@ -15,7 +15,7 @@ public class ParquetWriteBenchmarks
     private const int RowCount = 1024;
 
     /// <summary>Gets or sets the page codec.</summary>
-    [Params(ParquetCompression.Uncompressed, ParquetCompression.Snappy, ParquetCompression.Gzip)]
+    [Params(ParquetCompression.Uncompressed, ParquetCompression.Snappy, ParquetCompression.Gzip, ParquetCompression.Brotli, ParquetCompression.Lz4Raw)]
     public ParquetCompression Compression { get; set; }
 
     /// <summary>Writes a complete file to memory.</summary>

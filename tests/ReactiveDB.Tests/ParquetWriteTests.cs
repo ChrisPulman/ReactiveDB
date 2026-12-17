@@ -51,6 +51,31 @@ public sealed class ParquetWriteTests
         });
     }
 
+    /// <summary>Checks standardized compression identifiers in the column metadata.</summary>
+    /// <param name="compression">Writer mode.</param>
+    /// <param name="expected">Expected wire identifier.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(ParquetCompression.Brotli, 4)]
+    [Arguments(ParquetCompression.Lz4Raw, 7)]
+    public async Task CompressionMetadata(ParquetCompression compression, int expected)
+    {
+        const int trailerBytes = 8;
+        const int metadataField = 3;
+        await using var output = new MemoryStream();
+        await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(int) }, output, compression, CancellationToken.None);
+        var bytes = output.ToArray();
+        var trailer = bytes.Length - trailerBytes;
+        var offset = trailer - System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(trailer));
+        var footer = ParquetCompact.Read(bytes, ref offset);
+        var groups = (List<object>)footer[Fixture4];
+        var group = (Dictionary<int, object>)groups[0];
+        var columns = (List<object>)group[1];
+        var column = (Dictionary<int, object>)columns[0];
+        var metadata = (Dictionary<int, object>)column[metadataField];
+        await Assert.That((int)metadata[Fixture4]).IsEqualTo(expected);
+    }
+
     /// <summary>Reads every selectable page codec through the actual reader.</summary>
     /// <returns>Test completion.</returns>
     [Test]
