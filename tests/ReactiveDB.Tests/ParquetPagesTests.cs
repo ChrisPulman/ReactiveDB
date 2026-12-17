@@ -132,7 +132,7 @@ public sealed class ParquetPagesTests
     [Arguments(-1, 0)]
     [Arguments(16_777_217, 0)]
     [Arguments(0, -1)]
-    [Arguments(0, 2)]
+    [Arguments(0, 3)]
     public async Task BoundsArguments(int count, int codec) =>
         await Assert.That(() => ParquetPages.Decode([], IntegerType, 0, false, codec, count, default)).Throws<FormatException>();
 
@@ -144,4 +144,41 @@ public sealed class ParquetPagesTests
         await Assert.That(static () => ParquetPages.Decode(null!, IntegerType, 0, false, 0, 0, default)).Throws<ArgumentNullException>();
         await Assert.That(static () => ParquetPages.Decode([], null!, 0, false, 0, 0, default)).Throws<ArgumentNullException>();
     }
+
+    /// <summary>Reads validated and compressed integer pages.</summary>
+    /// <param name="hex">Page header and body.</param>
+    /// <param name="codec">Compression codec.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("15001508150815F3BEA393021C150215001506150600002A000000", 0)]
+    [Arguments("1500150815362C150215001506150600001F8B0800000000000003010400FBFF2A0000004690CBEE04000000", 2)]
+    [Arguments("1500150A150A2C1502150A1506150600008001040154", 0)]
+    [Arguments("1500150815082C150215121506150600002A000000", 0)]
+    public async Task ReadsEncodedInteger(string hex, int codec)
+    {
+        var values = ParquetPages.Decode(Convert.FromHexString(hex), IntegerType, 0, false, codec, 1, default);
+        await Assert.That(values[0]).IsEqualTo(ExpectedValue);
+    }
+
+    /// <summary>Preserves the physical width of an INT64 delta page.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task ReadsLongDelta()
+    {
+        var page = Convert.FromHexString("1500150A150A2C1502150A1506150600008001040154");
+        var values = ParquetPages.Decode(page, "INT64", 0, false, 0, 1, default);
+        await Assert.That(values[0]).IsEqualTo((long)ExpectedValue);
+    }
+
+    /// <summary>Rejects corrupt checksums, incompatible types, extra data and missing values.</summary>
+    /// <param name="hex">Malformed page.</param>
+    /// <param name="type">Physical type.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("15001508150815001C150215001506150600002A000000", IntegerType)]
+    [Arguments("1500150A150A2C1502150A1506150600008001040154", "FLOAT")]
+    [Arguments("1500150C150C2C1502150A150615060000800104015400", IntegerType)]
+    [Arguments("1500150A150A2C1502150A1506150600008001040000", IntegerType)]
+    public async Task RejectsMalformedEncoding(string hex, string type) =>
+        await Assert.That(() => ParquetPages.Decode(Convert.FromHexString(hex), type, 0, false, 0, 1, default)).Throws<FormatException>();
 }

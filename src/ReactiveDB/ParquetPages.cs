@@ -7,6 +7,12 @@ namespace ReactiveDB;
 /// <summary>Decodes flat physical column chunks.</summary>
 internal static class ParquetPages
 {
+    /// <summary>Physical signed integer type.</summary>
+    private const string Int32Type = "INT32";
+
+    /// <summary>Parquet BYTE_STREAM_SPLIT encoding identifier.</summary>
+    private const int ByteStreamSplitEncoding = 9;
+
     /// <summary>Wire format constant Tag2.</summary>
     private const int Tag2 = 2;
 
@@ -70,7 +76,7 @@ internal static class ParquetPages
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(type);
-        if (count is < 0 or > MaximumValues || codec is < 0 or > 1)
+        if (count is < 0 or > MaximumValues || codec is < 0 or > Tag2)
         {
             throw new FormatException("Invalid column parameters.");
         }
@@ -89,6 +95,11 @@ internal static class ParquetPages
 
             var body = data.AsSpan(offset, size).ToArray();
             offset += size;
+            if (header.ContainsKey(Tag4) && unchecked((uint)Number(header, Tag4)) != ParquetGzip.Checksum(body))
+            {
+                throw new FormatException("Page checksum mismatch.");
+            }
+
             if (kind == Tag2)
             {
                 dictionary = ReadDictionary(header, body, codec, rawSize, type, width, (dictionary, result.Count));
@@ -134,7 +145,8 @@ internal static class ParquetPages
     /// <exception cref="FormatException">Invalid page data.</exception>
     private static byte[] Expand(byte[] data, int codec, int expected)
     {
-        var expanded = codec == 0 || (data.Length == 0 && expected == 0) ? data : ParquetSnappy.Decompress(data, expected);
+        var compressed = codec == Tag2 ? ParquetGzip.Decompress : (Func<byte[], int, byte[]>)ParquetSnappy.Decompress;
+        var expanded = codec == 0 || (data.Length == 0 && expected == 0) ? data : compressed(data, expected);
         return expanded.Length == expected ? expanded : throw new FormatException("Page length mismatch.");
     }
 
@@ -212,19 +224,17 @@ internal static class ParquetPages
         {
             decoded = ParquetPlain.Decode(type, values, present, width);
         }
+        else if (encoding == Tag5)
+        {
+            decoded = DecodeDelta(type, values, present);
+        }
+        else if (encoding == ByteStreamSplitEncoding)
+        {
+            decoded = ParquetByteStreamSplit.Decode(type, values, present, width);
+        }
         else if (encoding is Tag2 or Tag8 && dictionary is not null && values.Length > 0)
         {
-            var indices = ParquetRle.Decode(values[1..], values[0], present);
-            decoded = new object[present];
-            for (var i = 0; i < present; i++)
-            {
-                if (indices[i] >= dictionary.Length)
-                {
-                    throw new FormatException("Dictionary index out of range.");
-                }
-
-                decoded[i] = dictionary[indices[i]];
-            }
+            decoded = DecodeDictionary(values, present, dictionary);
         }
         else
         {
@@ -232,6 +242,57 @@ internal static class ParquetPages
         }
 
         return decoded;
+    }
+
+    /// <summary>Resolves dictionary indices.</summary>
+    /// <param name="values">Encoded indices.</param>
+    /// <param name="present">Value count.</param>
+    /// <param name="dictionary">Dictionary values.</param>
+    /// <returns>Physical values.</returns>
+    /// <exception cref="FormatException">Invalid dictionary index.</exception>
+    private static object[] DecodeDictionary(byte[] values, int present, object[] dictionary)
+    {
+        var indices = ParquetRle.Decode(values[1..], values[0], present);
+        var decoded = new object[present];
+        for (var i = 0; i < present; i++)
+        {
+            if (indices[i] >= dictionary.Length)
+            {
+                throw new FormatException("Dictionary index out of range.");
+            }
+
+            decoded[i] = dictionary[indices[i]];
+        }
+
+        return decoded;
+    }
+
+    /// <summary>Decodes an integer delta stream with exact page boundaries.</summary>
+    /// <param name="type">Physical type.</param>
+    /// <param name="values">Encoded bytes.</param>
+    /// <param name="present">Defined value count.</param>
+    /// <returns>Boxed physical values.</returns>
+    /// <exception cref="FormatException">Invalid delta page.</exception>
+    private static object[] DecodeDelta(string type, byte[] values, int present)
+    {
+        if (type is not (Int32Type or "INT64"))
+        {
+            throw new FormatException("Delta encoding requires integers.");
+        }
+
+        var integers = ParquetDeltaBinary.Decode(values, out var consumed, type == Int32Type, present);
+        if (consumed != values.Length || integers.Length != present)
+        {
+            throw new FormatException("Delta page length mismatch.");
+        }
+
+        var result = new object[present];
+        for (var i = 0; i < present; i++)
+        {
+            result[i] = type == Int32Type ? (object)(int)integers[i] : integers[i];
+        }
+
+        return result;
     }
 
     /// <summary>Appends physical values with nulls.</summary>
