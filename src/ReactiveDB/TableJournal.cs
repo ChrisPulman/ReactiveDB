@@ -64,23 +64,48 @@ internal static class TableJournal<TKey, TRow>
     /// <param name="metadata">Array codec.</param>
     /// <param name="token">Cancels index changes.</param>
     /// <returns>Reconstructed table with the persisted version.</returns>
+    /// <exception cref="InvalidDataException">The delta record has invalid framing or version data.</exception>
     internal static ITableState Apply(JsonElement entry, ITableState previous, TableDefinition<TKey, TRow> definition, JsonTypeInfo<TRow[]> metadata, CancellationToken token)
     {
         const int upserts = 2;
         const int deletions = 3;
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(metadata);
+        token.ThrowIfCancellationRequested();
+        const int recordSize = 4;
+        if (entry.ValueKind != JsonValueKind.Array || entry.GetArrayLength() != recordSize
+            || entry[1].ValueKind != JsonValueKind.Number || !entry[1].TryGetInt64(out var version) || version < 0
+            || entry[upserts].ValueKind != JsonValueKind.Array || entry[deletions].ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("Malformed table journal record.");
+        }
+
+        TRow[] removedRows;
+        TRow[] insertedRows;
+        try
+        {
+            removedRows = entry[deletions].Deserialize(metadata)!;
+            insertedRows = entry[upserts].Deserialize(metadata)!;
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Malformed table journal rows.", exception);
+        }
+
         var rows = ((Table<TKey, TRow>)previous).Current.Rows.ToBuilder();
-        foreach (var deleted in entry[deletions].Deserialize(metadata)!)
+        foreach (var deleted in removedRows)
         {
             token.ThrowIfCancellationRequested();
             _ = rows.Remove(definition.KeySelector(deleted));
         }
 
-        foreach (var row in entry[upserts].Deserialize(metadata)!)
+        foreach (var row in insertedRows)
         {
             token.ThrowIfCancellationRequested();
             rows[definition.KeySelector(row)] = row;
         }
 
-        return new Table<TKey, TRow>(definition, new(entry[1].GetInt64(), rows.ToImmutable()));
+        return new Table<TKey, TRow>(definition, new(version, rows.ToImmutable()));
     }
 }
