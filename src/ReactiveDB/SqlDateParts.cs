@@ -65,7 +65,7 @@ internal static class SqlDateParts
 
         if (name is not ("DATE_PART" or "DATEPART" or "DATE_TRUNC" or "DATETRUNC"))
         {
-            return null;
+            return BindField(name, args);
         }
 
         if (args.Count != 2)
@@ -78,6 +78,34 @@ internal static class SqlDateParts
             : null;
     }
 
+    /// <summary>Binds a named field extractor before evaluating rows.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Uppercase function name.</param>
+    /// <param name="args">Bound arguments.</param>
+    /// <returns>Selector or null for unrelated functions.</returns>
+    /// <exception cref="FormatException">Invalid arity.</exception>
+    private static Func<T, object?>? BindField<T>(string name, List<Func<T, object?>> args)
+    {
+        if (!SqlIntervalFields.Named(name))
+        {
+            return null;
+        }
+
+        if (args.Count != 1)
+        {
+            throw new FormatException($"{name} requires one argument.");
+        }
+
+        var read = args[0];
+        var extract = SqlIntervalFields.Reader(name);
+        return row => read(row) switch
+        {
+            null => null,
+            Interval duration => extract(duration),
+            var value => Evaluate(name, value, false),
+        };
+    }
+
     /// <summary>Evaluates one calendar operation.</summary>
     /// <param name="unit">Singular or plural unit.</param>
     /// <param name="value">Date operand.</param>
@@ -87,6 +115,11 @@ internal static class SqlDateParts
     private static object Evaluate(string unit, object value, bool truncate)
     {
         const int monthsPerQuarter = 3;
+        if (value is Interval duration)
+        {
+            return SqlIntervalFields.Evaluate(unit, duration, truncate);
+        }
+
         var date = value switch
         {
             DateOnly day => day.ToDateTime(TimeOnly.MinValue),
