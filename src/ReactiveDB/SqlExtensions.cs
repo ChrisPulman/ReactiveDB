@@ -81,11 +81,11 @@ public static class SqlExtensions
             var operands = new SqlDependent<SqlApplied<T>>();
             var rows = queries.Apply(source, statement, columns, operands, cancellationToken);
             var applied = new SqlPlan<SqlApplied<T>>(rows, statement, mapped, visible, queries, operands);
-            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.ArrayTypes, applied.Structs));
+            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs));
         }
 
         var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null);
-        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.ArrayTypes, plan.Structs));
+        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs));
 
         SqlOrigin? Origin(string?[]? types, ISqlStruct?[]? structs) => layout is null && types is null && structs is null ? null : new(layout, statement, types, structs);
     }
@@ -187,7 +187,7 @@ public static class SqlExtensions
             {
                 (_mapping, _order, _orderedProjection) = BindScalar(order, queries);
                 ValidateProjection();
-                ArrayTypes = SqlCastReader<T>.Declarations(_names, _mapping, out var structs);
+                CastTypes = SqlCastReader<T>.Declarations(_names, _mapping, out var structs);
                 Structs = structs;
                 _projector = new(_names, _mapping);
             }
@@ -203,8 +203,8 @@ public static class SqlExtensions
         /// <summary>Gets projected column names, including aggregate aliases.</summary>
         internal string[] Names => _names;
 
-        /// <summary>Gets explicit array casts retained independently of materialized rows.</summary>
-        internal string?[]? ArrayTypes { get; }
+        /// <summary>Gets explicit casts retained independently of materialized rows.</summary>
+        internal string?[]? CastTypes { get; }
 
         /// <summary>Gets struct fields by result position.</summary>
         internal ISqlStruct?[]? Structs { get; }

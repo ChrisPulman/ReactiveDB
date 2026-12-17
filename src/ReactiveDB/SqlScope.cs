@@ -48,7 +48,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         var scope = new SqlScope(sql, binder, sequences, token);
         var first = scope.CreateStream();
         scope._first = first.Rows;
-        return first.Rows is SqlDeferred ? new SqlDeferred(scope.DiscoverAsync, token).Result : new(first.Names, scope);
+        return first.Rows is SqlDeferred ? new SqlDeferred(scope.DiscoverAsync, token).Result : first with { Rows = scope };
     }
 
     /// <inheritdoc/>
@@ -562,7 +562,8 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
         {
             var column = relation.Names[i];
             object? Read(Row row) => row[column];
-            columns.Add(column, relation.Origin?.Structs?[i] is { } fields ? fields.Rebind(Read) : Read);
+            var reader = relation.Origin?.Structs?[i] is { } fields ? fields.Rebind(Read) : Read;
+            columns.Add(column, SqlDeclaredReader<Row>.Bind(reader, relation.Origin?.CastTypes?[i]));
         }
 
         return SqlExtensions.Bind(relation.Rows, statement, columns, cancellationToken, queries: queries);

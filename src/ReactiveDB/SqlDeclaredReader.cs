@@ -1,0 +1,28 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Carries a materialized column type across derived projections.</summary>
+/// <typeparam name="T">Row type.</typeparam>
+/// <param name="read">Materialized value selector.</param>
+/// <param name="declaration">Validated SQL type.</param>
+internal sealed class SqlDeclaredReader<T>(Func<T, object?> read, string declaration)
+{
+    /// <summary>Gets the declared SQL type.</summary>
+    internal string Declaration { get; } = declaration;
+
+    /// <summary>Retains a known type when rebinding an existing column.</summary>
+    /// <param name="read">Materialized value selector.</param>
+    /// <param name="type">Optional declared target.</param>
+    /// <returns>Selector with its type metadata.</returns>
+    internal static Func<T, object?> Bind(Func<T, object?> read, string? type) =>
+        type is null ? read : new SqlDeclaredReader<T>(read, type).Read;
+
+    /// <summary>Reads the existing value without converting it again.</summary>
+    /// <param name="row">Source row.</param>
+    /// <returns>Materialized value.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal object? Read(T row) => read(row);
+}
