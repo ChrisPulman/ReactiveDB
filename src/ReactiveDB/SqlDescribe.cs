@@ -55,24 +55,11 @@ internal static class SqlDescribe
         SqlResult Describe(IEnumerable<object?[]> rows) => Fields.Bind(rows, SqlGrammar.Parse("SELECT * FROM description"), token);
     }
 
-    /// <summary>Reads column types without copying source constraints to a projection.</summary>
-    /// <param name="input">Bound query.</param>
-    /// <returns>One row per output field.</returns>
-    private static IEnumerable<object?[]> Projection(SqlResult input)
-    {
-        var types = SqlTableSource.DeclaredTypes(input.Names.Length, input.Origin);
-        for (var index = 0; index < types.Length; index++)
-        {
-            var type = (input.Origin?.CastTypes?[index] ?? types[index]) is { } declaration ? SqlTypeInfo.Describe(declaration).Name : null;
-            yield return [input.Names[index], type, SqlInformation.Yes, null, null, null];
-        }
-    }
-
     /// <summary>Reads primary and single-column unique key declarations.</summary>
     /// <param name="entry">Table or view.</param>
     /// <param name="resolve">Underlying view source lookup.</param>
     /// <returns>Ordered schema rows.</returns>
-    private static IEnumerable<object?[]> Definition(ITableState entry, Func<string, ISqlSource> resolve)
+    internal static IEnumerable<object?[]> Definition(ITableState entry, Func<string, ISqlSource> resolve)
     {
         var layout = (entry as SqlTable)?.Layout;
         var types = (entry as SqlView)?.DeclaredTypes(resolve);
@@ -86,6 +73,19 @@ internal static class SqlDescribe
             var key = primary ? "PRI" : Unique(layout, index);
             yield return [field, type, nullable, key, column?.DefaultLiteral, null];
             index++;
+        }
+    }
+
+    /// <summary>Reads column types without copying source constraints to a projection.</summary>
+    /// <param name="input">Bound query.</param>
+    /// <returns>One row per output field.</returns>
+    private static IEnumerable<object?[]> Projection(SqlResult input)
+    {
+        var types = SqlTableSource.DeclaredTypes(input.Names.Length, input.Origin);
+        for (var index = 0; index < types.Length; index++)
+        {
+            var type = (input.Origin?.CastTypes?[index] ?? types[index]) is { } declaration ? SqlTypeInfo.Describe(declaration).Name : null;
+            yield return [input.Names[index], type, SqlInformation.Yes, null, null, null];
         }
     }
 

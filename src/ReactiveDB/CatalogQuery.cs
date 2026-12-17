@@ -30,7 +30,8 @@ internal static class CatalogQuery
         DateTime started = default)
     {
         var instant = started == default ? TimeProvider.System.GetUtcNow().UtcDateTime : started;
-        return SqlDescribe.Bind(sql, resolve, cancellationToken)
+        return SqlTableInfo.Bind(sql, resolve, cancellationToken)
+            ?? SqlDescribe.Bind(sql, resolve, cancellationToken)
             ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant);
     }
 
