@@ -29,7 +29,7 @@ internal static class SqlTextPadding
 
         if (name is not ("LPAD" or "RPAD" or RepeatName or "TRANSLATE"))
         {
-            return null;
+            return SqlTextTrim.Bind(name, args);
         }
 
         const int triple = 3;

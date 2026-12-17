@@ -59,7 +59,6 @@ internal sealed class SqlExpression<T>(
         ["LAST_DAY"] = static value => SqlCalendarLabels.LastDay(value),
         ["UPPER"] = static value => SqlMath.Text(value)!.ToUpperInvariant(),
         ["LOWER"] = static value => SqlMath.Text(value)!.ToLowerInvariant(),
-        ["TRIM"] = static value => SqlMath.Text(value)!.Trim(),
         ["LENGTH"] = static value => LengthValue(value),
         ["CHAR_LENGTH"] = static value => LengthValue(value),
         ["CHARACTER_LENGTH"] = static value => LengthValue(value),
