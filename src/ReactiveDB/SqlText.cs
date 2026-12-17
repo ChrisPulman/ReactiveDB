@@ -45,7 +45,7 @@ internal static class SqlText
     /// <param name="args">Bound arguments.</param>
     /// <returns>A bound operation or null.</returns>
     private static Func<T, object?>? BindOther<T>(string name, List<Func<T, object?>> args) =>
-        BindPosition(name, args) ?? SqlJsonCompact.Bind(name, args) ?? SqlEditDistance.Bind(name, args) ?? SqlRegex.Bind(name, args)
+        SqlLike.Bind(name, args) ?? BindPosition(name, args) ?? SqlJsonCompact.Bind(name, args) ?? SqlEditDistance.Bind(name, args) ?? SqlRegex.Bind(name, args)
         ?? SqlBlob.Bind(name, args) ?? SqlTextSplit.Bind(name, args) ?? SqlTextSlice.Bind(name, args) ?? SqlByteSize.Bind(name, args);
 
     /// <summary>Binds one-based Unicode scalar positions.</summary>
