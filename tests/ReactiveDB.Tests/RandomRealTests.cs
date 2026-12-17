@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks random real scalar evaluation.</summary>
 public sealed class RandomRealTests
 {
+    /// <summary>Projected output label.</summary>
+    private const string Value = "value";
+
     /// <summary>Samples are doubles in range and are evaluated for each row and execution.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -22,14 +25,46 @@ public sealed class RandomRealTests
             await Assert.That(rows.Length).IsEqualTo(count);
             foreach (var row in rows)
             {
-                await Assert.That(row["value"] is double).IsTrue();
-                var value = (double)row["value"]!;
+                await Assert.That(row[Value] is double).IsTrue();
+                var value = (double)row[Value]!;
                 await Assert.That(value >= 0 && value < 1).IsTrue();
                 _ = values.Add(value);
             }
         }
 
         await Assert.That(values.Count > 1).IsTrue();
+    }
+
+    /// <summary>Retains the generated value when sorting or deduplicating projected rows.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task OrdersProjectedValues()
+    {
+        const int count = 32;
+        foreach (var distinct in new[] { string.Empty, "DISTINCT " })
+        {
+            var sql = $"SELECT {distinct}random() AS value FROM range(32) r(i) ORDER BY value";
+            var rows = await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync();
+            await Assert.That(rows.Length).IsEqualTo(count);
+            var previous = 0D;
+            foreach (var row in rows)
+            {
+                var value = (double)row[Value]!;
+                await Assert.That(value >= previous).IsTrue();
+                previous = value;
+            }
+        }
+    }
+
+    /// <summary>Recognizes actual calls without mistaking quoted values for calls.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DetectsCalls()
+    {
+        await Assert.That(SqlRandom.ContainsCall("'random()' AS value")).IsFalse();
+        await Assert.That(SqlRandom.ContainsCall("\"random()\"")).IsFalse();
+        await Assert.That(SqlRandom.ContainsCall("'random()' || random ()")).IsTrue();
+        await Assert.That(SqlRandom.ContainsCall(Value)).IsFalse();
     }
 
     /// <summary>Rejects arguments including null.</summary>
