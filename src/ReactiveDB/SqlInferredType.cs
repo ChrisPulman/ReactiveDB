@@ -203,8 +203,11 @@ internal record struct SqlInferredType
         _type = CommonType(_type, typeof(SqlStructValue));
         if (_fields is null)
         {
-            _fields = [];
-            _fields = new(_fields, StringComparer.OrdinalIgnoreCase);
+#if NET11_0_OR_GREATER
+            _fields = [with(structure.Count, StringComparer.OrdinalIgnoreCase)];
+#else
+            _fields = new(structure.Count, StringComparer.OrdinalIgnoreCase);
+#endif
             foreach (var key in structure.Keys)
             {
                 if (string.IsNullOrEmpty(key) || !FieldName.IsMatch(key))
