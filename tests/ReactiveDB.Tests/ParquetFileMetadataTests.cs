@@ -77,6 +77,37 @@ public sealed class ParquetFileMetadataTests
         }
     }
 
+    /// <summary>Rejects malformed trees and enforces the schema resource limits.</summary>
+    /// <returns>The verification task.</returns>
+    [Test]
+    public async Task ValidatesSchemaLimits()
+    {
+        const int oversizedCount = 65_537;
+        const int excessiveDepth = 65;
+        const int boundaryDepth = 63;
+        var footers = new[]
+        {
+            "1502190C1600190C00",
+            "1502191C5502001600190C00",
+            $"150219FC818004{string.Concat(Enumerable.Repeat("150200", oversizedCount))}1600190C00",
+            "1502193C5502001502001502001600190C00",
+            $"150219FC42{string.Concat(Enumerable.Repeat("550200", excessiveDepth))}1502001600190C00",
+            "1502192C1502001502001600190C00",
+            "1502192C55020015024502001600190C00",
+            "1502192C5502001501001600190C00",
+            "1502192C5502001510001600190C00",
+        };
+        foreach (var footer in footers)
+        {
+            await using var invalid = Fixture(footer);
+            await Assert.ThrowsAsync<FormatException>(() => Parquet.ReadFileMetadataAsync(invalid, default));
+        }
+
+        await using var boundary = Fixture($"150219FC40{string.Concat(Enumerable.Repeat("550200", boundaryDepth))}1502001600190C00");
+        var metadata = await Parquet.ReadFileMetadataAsync(boundary, default);
+        await Assert.That(metadata.ColumnCount).IsEqualTo(1);
+    }
+
     /// <summary>Wraps independently encoded compact footer bytes with file markers.</summary>
     /// <param name="hex">The compact footer hexadecimal representation.</param>
     /// <returns>The caller-owned file.</returns>
