@@ -273,6 +273,7 @@ public static partial class Parquet
             throw new FormatException("Unsupported converted type.");
         }
 
+        ReadConvertIntegers(field, values);
         ReadConvertText(values, utf8);
     }
 
@@ -281,7 +282,9 @@ public static partial class Parquet
     /// <param name="physical">The physical type identifier.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
-    private static bool ReadConvertedSupported(long converted, long physical) => (converted, physical) is (0, ReadValue6) or (ReadConvertedInt32, 1) or (ReadConvertedInt64, ReadValue2);
+    private static bool ReadConvertedSupported(long converted, long physical) =>
+        (converted, physical) is (0, ReadValue6) or (>= ReadUnsignedByte and <= ReadUnsignedWord, 1) or (ReadUnsignedLong, ReadValue2)
+        or (>= ReadSignedByte and <= ReadConvertedInt32, 1) or (ReadConvertedInt64, ReadValue2);
 
     /// <summary>Checks supported string and signed integer logical annotations.</summary>
     /// <param name="annotation">The annotation input.</param>
@@ -301,7 +304,7 @@ public static partial class Parquet
         }
 
         var integer = ReadStruct(integerValue);
-        return integer.GetValueOrDefault(ReadValue2) is true && (ReadNumber(integer, 1), physical) is (ReadInt32Bits, 1) or (ReadInt64Bits, ReadValue2);
+        return integer.GetValueOrDefault(ReadValue2) is bool && (ReadNumber(integer, 1), physical) is (ReadValue8 or ReadShortBits or ReadInt32Bits, 1) or (ReadInt64Bits, ReadValue2);
     }
 
     /// <summary>Requires a compact metadata structure.</summary>
