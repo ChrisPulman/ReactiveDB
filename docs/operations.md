@@ -21,7 +21,7 @@ Measure checkpoint size, published WAL bytes and segment count, volume free spac
 
 - Use the highest observed WAL growth under representative peak writes, not an idle-period average. Choose a WAL budget that meets the measured reopen-time objective. Set checkpoint cadence shorter than the time for peak writes to fill that budget, allowing for checkpoint runtime and a missed run. Track free space and WAL growth independently so a failing checkpoint cannot go unnoticed.
 - Budget for the **old checkpoint + peak WAL + staged replacement checkpoint** to coexist. Add margin for growth, filesystem overhead and concurrent work. Budget backup staging on its destination volume, and budget memory separately: the [backup encoder](stream-backup.md) buffers the checkpoint image. Run an early checkpoint with `CheckpointAsync` while there is still room to stage it; a checkpoint is not an emergency fix for an already-full volume.
-- After successful publication, verify that covered WAL segments were pruned and new traffic still succeeds. Newer segments can remain; do not prune any file manually. If space fails to recover, stop writes and investigate instead of repeatedly checkpointing. The [growth fixture](recovery-drill.md) reports old checkpoint, staged-image equivalent and WAL sizes. For comparison, the [pinned released fixture](legacy-persistence-fixtures.md#released-package-fixtures) has a 168-byte checkpoint and a 169-byte WAL segment. Even this one-row WAL is larger than its checkpoint. Neither fixture predicts production capacity.
+- After successful publication, verify that covered WAL segments were pruned and new traffic still succeeds. Newer segments can remain; do not prune any file manually. If space fails to recover, stop writes and investigate instead of repeatedly checkpointing. On Windows x64, the [.NET 10 growth drill](recovery-drill.md) measured a 188-byte old checkpoint, 1,412 bytes across eight WAL segments and a 375-byte replacement checkpoint: 1,975 bytes of combined file lengths before pruning, excluding filesystem overhead. These tiny fixture sizes show how to budget the overlap, not what to provision in production.
 
 ## Respond to failures
 
@@ -58,7 +58,7 @@ The [verification matrix](../.github/workflows/verify.yml) runs on .NET 10 and 1
 
 | Procedure | Automated evidence |
 | --- | --- |
-| Online backup, offline pair, integrity, restore, overwrite refusal, corruption, lease contention, missing registration, cancellation and WAL pruning | [Recovery drill](recovery-drill.md), Windows/Linux/macOS; its permission-denial case runs only as an unprivileged user on Linux |
+| Online backup, offline pair, integrity, restore, overwrite refusal, corruption, lease contention, missing registration, cancellation and WAL pruning | [Recovery drill](recovery-drill.md) and [concurrent snapshot backup test](../tests/ReactiveDB.Tests/SnapshotBackupTests.cs), Windows/Linux/macOS; the drill's permission-denial case runs only as an unprivileged user on Linux |
 | Process interruption and acknowledgement | [Abrupt writer drill](abrupt-writer-recovery.md), Windows/Linux/macOS |
 | Bounded managed allocation failure | [Managed heap drill](managed-heap-recovery-drill.md), Windows/Linux/macOS |
 | Actual ENOSPC during commit and checkpoint | [Private 1 MiB tmpfs drill](disk-full-recovery-drill.md), hosted Linux |

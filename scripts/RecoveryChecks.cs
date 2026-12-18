@@ -61,33 +61,6 @@ internal static class RecoveryChecks
         await Console.Out.WriteLineAsync("PASS: checkpoint pruned the WAL without losing recovered rows or changing the version.");
     }
 
-    /// <summary>Checks every row and the version recovered after WAL pruning.</summary>
-    /// <param name="recovered">Integrity-checked checkpoint.</param>
-    /// <param name="version">Version before checkpointing.</param>
-    /// <param name="writes">Number of rows added to the baseline.</param>
-    /// <param name="token">Cancellation token.</param>
-    /// <returns>Completion of the check.</returns>
-    /// <exception cref="InvalidOperationException">The recovered version or rows differ.</exception>
-    private static async Task VerifyGrowthRowsAsync(DatabaseSnapshot recovered, long version, int writes, CancellationToken token)
-    {
-        const int BaselineRows = 2;
-        var count = 0;
-        await foreach (var row in recovered.QuerySql("SELECT id, value FROM drill ORDER BY id", token))
-        {
-            count++;
-            var expected = count switch { 1 => CheckpointRow, BaselineRows => JournalRow, _ => "growth fixture" };
-            if (Convert.ToInt64(row["id"]) != count || !Equals(row["value"], expected))
-            {
-                throw new InvalidOperationException("Post-checkpoint integrity recovered unexpected rows.");
-            }
-        }
-
-        if (count != writes + BaselineRows || recovered.Version != version)
-        {
-            throw new InvalidOperationException("Checkpointing changed the recovered version or row count.");
-        }
-    }
-
     /// <summary>Verifies that a denied journal write leaves a recoverable database and can be retried.</summary>
     /// <param name="path">Path to the disposable source checkpoint.</param>
     /// <param name="segment">Path to its only published journal segment.</param>
@@ -162,6 +135,33 @@ internal static class RecoveryChecks
         if (count != expected.Length)
         {
             throw new InvalidOperationException("Recovered row count differs from the commit.");
+        }
+    }
+
+    /// <summary>Checks every row and the version recovered after WAL pruning.</summary>
+    /// <param name="recovered">Integrity-checked checkpoint.</param>
+    /// <param name="version">Version before checkpointing.</param>
+    /// <param name="writes">Number of rows added to the baseline.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Completion of the check.</returns>
+    /// <exception cref="InvalidOperationException">The recovered version or rows differ.</exception>
+    private static async Task VerifyGrowthRowsAsync(DatabaseSnapshot recovered, long version, int writes, CancellationToken token)
+    {
+        const int BaselineRows = 2;
+        var count = 0;
+        await foreach (var row in recovered.QuerySql("SELECT id, value FROM drill ORDER BY id", token))
+        {
+            count++;
+            var expected = count switch { 1 => CheckpointRow, BaselineRows => JournalRow, _ => "growth fixture" };
+            if (Convert.ToInt64(row["id"]) != count || !Equals(row["value"], expected))
+            {
+                throw new InvalidOperationException("Post-checkpoint integrity recovered unexpected rows.");
+            }
+        }
+
+        if (count != writes + BaselineRows || recovered.Version != version)
+        {
+            throw new InvalidOperationException("Checkpointing changed the recovered version or row count.");
         }
     }
 
