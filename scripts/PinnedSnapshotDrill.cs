@@ -22,13 +22,16 @@ const int MaximumRounds = 500;
 
 const int InsertBatch = 1_000;
 
-if (args.Length != ArgumentCount
+if (args.Length is not (ArgumentCount or ArgumentCount + 1)
     || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var rows) || rows < MinimumRows || rows > MaximumRows
-    || !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var rounds) || rounds < 1 || rounds > MaximumRounds)
+    || !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var rounds) || rounds < 1 || rounds > MaximumRounds
+    || (args.Length > ArgumentCount && args[ArgumentCount] != "contend"))
 {
-    await Console.Error.WriteLineAsync("Usage: dotnet run scripts/PinnedSnapshotDrill.cs -- <rows (2..200000)> <rounds (1..500)>");
+    await Console.Error.WriteLineAsync("Usage: dotnet run scripts/PinnedSnapshotDrill.cs -- <rows (2..200000)> <rounds (1..500)> [contend]");
     return UsageError;
 }
+
+var contend = args.Length > ArgumentCount;
 
 var root = Path.Combine(Path.GetTempPath(), $"reactivedb-pinned-{Guid.NewGuid():N}");
 
@@ -40,7 +43,7 @@ var token = CancellationToken.None;
 
 var failures = new List<string>();
 
-var summary = new Dictionary<string, double>(StringComparer.Ordinal) { ["rows"] = rows, ["rounds"] = rounds };
+var summary = new Dictionary<string, double>(StringComparer.Ordinal) { ["rows"] = rows, ["rounds"] = rounds, ["contend"] = contend ? 1 : 0 };
 
 var managedSeries = new double[rounds];
 
@@ -98,6 +101,30 @@ try
             Check(storage.JournalSegments == 0, $"Round {round} left {storage.JournalSegments} journal segment(s) after checkpoint.");
         }
 
+        if (contend)
+        {
+            var contention = await Drill.ContendAsync(file, root, databasePath, Drill.Prefix(rounds), token);
+            summary["contentionBaseVersion"] = contention.BaseVersion;
+            summary["contentionWinnerVersion"] = contention.WinnerVersion;
+            summary["contentionLoserRejected"] = contention.LoserRejected ? 1 : 0;
+            summary["contentionRetryVersion"] = contention.RetryVersion;
+            summary["journalSegmentsAfterRejection"] = contention.JournalSegmentsAfterRejection;
+            summary["stagedFilesAfterRejection"] = contention.StagedFilesAfterRejection;
+            summary["journalSegmentsAfterRetryCheckpoint"] = contention.JournalSegmentsAfterRetryCheckpoint;
+            Check(contention.BothCapturedBase, "The contending writers did not both start from the same version.");
+            Check(contention.WinnerVersion == contention.BaseVersion + 1, "The winning writer did not publish the next version.");
+            Check(contention.LoserRejected, "The losing writer was not rejected with a transaction conflict.");
+            Check(contention.VersionAfterRejection == contention.WinnerVersion, "The rejected writer changed the published version.");
+            Check(contention.WinnerVisibleAfterRejection, "The latest snapshot after rejection does not show exactly the winner's write.");
+            Check(contention.StagedFilesAfterRejection == 0, "The rejected writer left staged files.");
+            Check(contention.JournalSegmentsAfterRejection == 1, "The rejection left other than the winner's single journal segment.");
+            Check(contention.RetryVersion == contention.WinnerVersion + 1, "The retried writer did not publish the next version.");
+            Check(contention.RetryVisible, "The latest snapshot after retry does not show the retried write.");
+            Check(contention.JournalSegmentsAfterRetryCheckpoint == 0, "Journal segments remained after the retry checkpoint.");
+            intermediates.Add(contention.Winner);
+            intermediates.Add(Drill.Track(file));
+        }
+
         finalVersion = file.Current.Version;
         summary["finalVersion"] = finalVersion;
 
@@ -140,6 +167,11 @@ try
         summary["recoveredRows"] = recovered.Rows;
         summary["recoveredVersion"] = reopened.Current.Version;
         Check(recovered.Rows == rows && recovered.Original == rows && recovered.IdSum == Drill.IdSum(rows), "Reopen did not recover the final rewrite.");
+        if (contend)
+        {
+            Check(await Drill.PayloadAsync(reopened.Current, token) == Drill.ContenderPayload(Drill.Prefix(rounds), Drill.RetryMark), "Reopen did not recover the retried write.");
+        }
+
         Check(reopened.Current.Version == finalVersion, "Reopen did not recover the final version.");
     }
 
@@ -169,11 +201,23 @@ namespace PinnedDrill
     /// <summary>Pins a snapshot and stalls a watch across rewrites and checkpoints, then measures what each retains.</summary>
     internal static partial class PinnedSnapshotDrill
     {
+        /// <summary>Marks the retried loser's payload.</summary>
+        internal const string RetryMark = "retry";
+
         /// <summary>Divisor for the triangular key sum.</summary>
         private const long TriangularDivisor = 2;
 
+        /// <summary>Marks the winning writer's payload.</summary>
+        private const string WinnerMark = "winner";
+
+        /// <summary>Marks the rejected writer's payload.</summary>
+        private const string LoserMark = "loser";
+
         /// <summary>Filler appended to every payload.</summary>
         private const string Filler = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+
+        /// <summary>Upper bound on any handshake wait; it fails a hung drill and never orders the writers.</summary>
+        private static readonly TimeSpan HandshakeBound = TimeSpan.FromMinutes(1);
 
         /// <summary>Gets the payload prefix written by a round.</summary>
         /// <param name="round">Zero for the initial load.</param>
@@ -242,6 +286,93 @@ namespace PinnedDrill
             return collected;
         }
 
+        /// <summary>Gets the payload a contending writer gives row 1.</summary>
+        /// <param name="prefix">Final round prefix, kept so prefix counts stay complete.</param>
+        /// <param name="mark">Writer mark.</param>
+        /// <returns>Payload text.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static string ContenderPayload(string prefix, string mark) => $"{prefix}1-{mark}";
+
+        /// <summary>Reads row 1's payload.</summary>
+        /// <param name="snapshot">Snapshot to read.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>Payload, or null when absent.</returns>
+        internal static async Task<string?> PayloadAsync(DatabaseSnapshot snapshot, CancellationToken cancellationToken)
+        {
+            var rows = snapshot.QuerySql("SELECT payload FROM pinned WHERE id = 1", cancellationToken).GetAsyncEnumerator(cancellationToken);
+            await using (rows.ConfigureAwait(false))
+            {
+                return await rows.MoveNextAsync().ConfigureAwait(false) ? rows.Current["payload"] as string : null;
+            }
+        }
+
+        /// <summary>
+        /// Starts two writers from the same version, lets one publish, then lets the other reach publication and verifies its rejection.
+        /// Ordering uses only completion handshakes; the bound only fails a hung drill.
+        /// </summary>
+        /// <param name="file">Open database.</param>
+        /// <param name="root">Drill directory.</param>
+        /// <param name="databasePath">Checkpoint path.</param>
+        /// <param name="prefix">Final round prefix.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>Observed contention outcome.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static async Task<Contention> ContendAsync(DatabaseFile file, string root, string databasePath, string prefix, CancellationToken cancellationToken)
+        {
+            var baseVersion = file.Current.Version;
+            var winnerApplied = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var loserApplied = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseWinner = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseLoser = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var winner = Contender(file, ContenderPayload(prefix, WinnerMark), winnerApplied, releaseWinner, cancellationToken);
+            var loser = Contender(file, ContenderPayload(prefix, LoserMark), loserApplied, releaseLoser, cancellationToken);
+            var winnerBase = await winnerApplied.Task.WaitAsync(HandshakeBound, cancellationToken).ConfigureAwait(false);
+            var loserBase = await loserApplied.Task.WaitAsync(HandshakeBound, cancellationToken).ConfigureAwait(false);
+
+            releaseWinner.SetResult();
+            var winnerVersion = await winner.WaitAsync(HandshakeBound, cancellationToken).ConfigureAwait(false);
+            var winnerHandle = new WeakReference<DatabaseSnapshot>(file.Current);
+
+            releaseLoser.SetResult();
+            var rejected = false;
+            try
+            {
+                _ = await loser.WaitAsync(HandshakeBound, cancellationToken).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException exception) when (exception.Message.StartsWith("Transaction conflict.", StringComparison.Ordinal))
+            {
+                rejected = true;
+            }
+
+            var versionAfterRejection = file.Current.Version;
+            var winnerVisible = await PayloadAsync(file.Current, cancellationToken).ConfigureAwait(false) == ContenderPayload(prefix, WinnerMark);
+            var rejection = Storage(root, databasePath);
+            var staged = 0;
+            foreach (var _ in Directory.EnumerateFiles(root, "*.tmp", SearchOption.AllDirectories))
+            {
+                staged++;
+            }
+
+            var retryVersion = await file.WriteAsync((transaction, token) => Update(transaction, ContenderPayload(prefix, RetryMark), token), cancellationToken).ConfigureAwait(false);
+            var retryVisible = await PayloadAsync(file.Current, cancellationToken).ConfigureAwait(false) == ContenderPayload(prefix, RetryMark);
+            await file.CheckpointAsync(cancellationToken).ConfigureAwait(false);
+            var afterCheckpoint = Storage(root, databasePath);
+
+            return new(
+                baseVersion,
+                winnerBase == baseVersion && loserBase == baseVersion,
+                winnerVersion,
+                rejected,
+                versionAfterRejection,
+                winnerVisible,
+                rejection.JournalSegments,
+                staged,
+                retryVersion,
+                retryVisible,
+                afterCheckpoint.JournalSegments,
+                winnerHandle);
+        }
+
         /// <summary>Counts rows, rows with a prefix and the key sum in one snapshot.</summary>
         /// <param name="snapshot">Snapshot to read.</param>
         /// <param name="prefix">Expected payload prefix.</param>
@@ -296,6 +427,32 @@ namespace PinnedDrill
             return new(database, journal, segments, total);
         }
 
+        /// <summary>Starts a write that applies its update, reports its base version, then waits to be released for publication.</summary>
+        /// <param name="file">Open database.</param>
+        /// <param name="payload">Row 1 payload.</param>
+        /// <param name="applied">Receives the version current while the update is applied.</param>
+        /// <param name="release">Completed to let the write proceed to staging and publication.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>Published version.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Task<long> Contender(DatabaseFile file, string payload, TaskCompletionSource<long> applied, TaskCompletionSource release, CancellationToken cancellationToken) =>
+            file.WriteAsync(
+                async (transaction, token) =>
+                {
+                    await Update(transaction, payload, token).ConfigureAwait(false);
+                    applied.SetResult(file.Current.Version);
+                    await release.Task.WaitAsync(HandshakeBound, token).ConfigureAwait(false);
+                },
+                cancellationToken).AsTask();
+
+        /// <summary>Sets row 1's payload inside a transaction.</summary>
+        /// <param name="transaction">Open transaction.</param>
+        /// <param name="payload">Payload text without quotes.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        /// <returns>Completion of the update.</returns>
+        private static async ValueTask Update(DatabaseTransaction transaction, string payload, CancellationToken cancellationToken) =>
+            _ = await transaction.ExecuteSqlAsync($"UPDATE pinned SET payload = '{payload}' WHERE id = 1", cancellationToken).ConfigureAwait(false);
+
         /// <summary>Row counts used to verify a snapshot.</summary>
         /// <param name="Rows">All rows.</param>
         /// <param name="Original">Rows whose payload has the expected prefix.</param>
@@ -308,6 +465,33 @@ namespace PinnedDrill
         /// <param name="JournalSegments">Journal segment count.</param>
         /// <param name="Total">Every file in the drill directory.</param>
         internal readonly record struct StorageSizes(long DatabaseFile, long Journal, long JournalSegments, long Total);
+
+        /// <summary>Observed contention outcome.</summary>
+        /// <param name="BaseVersion">Version both writers started from.</param>
+        /// <param name="BothCapturedBase">Whether both writers observed the base version while staged.</param>
+        /// <param name="WinnerVersion">Version the winner published.</param>
+        /// <param name="LoserRejected">Whether the loser failed with a transaction conflict.</param>
+        /// <param name="VersionAfterRejection">Published version after the rejection.</param>
+        /// <param name="WinnerVisibleAfterRejection">Whether row 1 held the winner's payload after the rejection.</param>
+        /// <param name="JournalSegmentsAfterRejection">Journal segments after the rejection.</param>
+        /// <param name="StagedFilesAfterRejection">Temporary files after the rejection.</param>
+        /// <param name="RetryVersion">Version the retried loser published.</param>
+        /// <param name="RetryVisible">Whether row 1 held the retried payload.</param>
+        /// <param name="JournalSegmentsAfterRetryCheckpoint">Journal segments after the retry checkpoint.</param>
+        /// <param name="Winner">Weak handle to the winner's version.</param>
+        internal readonly record struct Contention(
+            long BaseVersion,
+            bool BothCapturedBase,
+            long WinnerVersion,
+            bool LoserRejected,
+            long VersionAfterRejection,
+            bool WinnerVisibleAfterRejection,
+            long JournalSegmentsAfterRejection,
+            long StagedFilesAfterRejection,
+            long RetryVersion,
+            bool RetryVisible,
+            long JournalSegmentsAfterRetryCheckpoint,
+            WeakReference<DatabaseSnapshot> Winner);
 
         /// <summary>Owns every strong reference to the pinned resources so release is observable.</summary>
         internal sealed class Holder

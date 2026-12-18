@@ -627,8 +627,6 @@ ORDER BY tick;
 
 ReactiveDB is distributed under the [MIT license](LICENSE).
 
-See [building, testing and benchmarks](docs/Verification.md) for contributor instructions.
+See [building, testing and benchmarks](docs/Verification.md) for contributor instructions. The [pinned snapshot and stalled watch drill](docs/pinned-snapshot-drill.md) measures what a retained snapshot or suspended watch holds across later writes, checkpoints and a contended write.
 
 Run the executable [recovery drill and operational runbook](docs/recovery-drill.md) to verify backup and restore procedures.
-
-The [pinned snapshot and stalled watch drill](docs/pinned-snapshot-drill.md) measures what a retained snapshot or suspended watch holds across later writes and checkpoints.
