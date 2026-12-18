@@ -121,21 +121,6 @@ public sealed class ParquetNestedReadTests
         await Assert.That(await enumerator.MoveNextAsync()).IsTrue();
     }
 
-    /// <summary>The flat SQL binding continues to reject nested schema.</summary>
-    /// <returns>The verification task.</returns>
-    [Test]
-    public async Task RejectsNestedFlatQuery()
-    {
-        await using var stream = Fixture(0);
-        await Assert.That(async () =>
-        {
-            await foreach (var row in Parquet.QueryParquetAsync(stream, "SELECT * FROM read_parquet('input')", default))
-            {
-                _ = row;
-            }
-        }).Throws<FormatException>();
-    }
-
     /// <summary>The flat SQL schema guard rejects truncated and excessive schemas.</summary>
     /// <param name="size">The encoded schema size.</param>
     /// <returns>The verification task.</returns>

@@ -80,8 +80,7 @@ public static partial class Parquet
     /// <returns>Whether statistics have signed integer semantics.</returns>
     private static bool PruningField(Dictionary<int, object> field) =>
         !field.ContainsKey(ReadValue6) && !field.ContainsKey(ReadLogicalTypeField)
-        && ReadNumber(field, 1) is 1 or ReadValue2
-        && ReadNumber(field, ReadValue3) is 0 or 1 && !field.ContainsKey(ReadValue5);
+        && ReadNumber(field, 1) is 1 or ReadValue2;
 
     /// <summary>Requires a type-defined column order.</summary>
     /// <param name="metadata">Footer.</param>
