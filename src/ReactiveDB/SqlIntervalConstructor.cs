@@ -43,7 +43,7 @@ internal static class SqlIntervalConstructor
     /// <param name="name">Uppercase function name.</param>
     /// <returns>Whether supported.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static bool Supports(string name) => Units.ContainsKey(name);
+    internal static bool Supports(string name) => name == "NORMALIZED_INTERVAL" || Units.ContainsKey(name);
 
     /// <summary>Binds a constructor once per expression.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -58,8 +58,63 @@ internal static class SqlIntervalConstructor
             throw new FormatException("Interval constructors require one operand.");
         }
 
+        if (name == "NORMALIZED_INTERVAL")
+        {
+            return row => args[0](row) is { } value ? Normalize(value) : null;
+        }
+
         var unit = Units[name];
         return row => args[0](row) is { } value ? Create(value, unit) : null;
+    }
+
+    /// <summary>Carries elapsed days and thirty-day months with nonnegative remainders.</summary>
+    /// <param name="value">Interval operand.</param>
+    /// <returns>The normalized interval.</returns>
+    /// <exception cref="FormatException">Invalid operand.</exception>
+    private static Interval Normalize(object value)
+    {
+        if (value is not Interval interval)
+        {
+            throw new FormatException("Expected an interval.");
+        }
+
+        const long microsecondsPerDay = 86_400_000_000;
+        const int daysPerMonth = 30;
+        var days = (long)interval.Days + (interval.Microseconds / microsecondsPerDay);
+        var micros = interval.Microseconds % microsecondsPerDay;
+        if (micros < 0)
+        {
+            micros += microsecondsPerDay;
+            days--;
+        }
+
+        var months = interval.Months + (days / daysPerMonth);
+        days %= daysPerMonth;
+        if (days < 0)
+        {
+            days += daysPerMonth;
+            months--;
+        }
+
+        var boundedMonths = (int)Math.Clamp(months, int.MinValue, int.MaxValue);
+        days += (months - boundedMonths) * daysPerMonth;
+        var boundedDays = (int)Math.Clamp(days, int.MinValue, int.MaxValue);
+        var remainingDays = days - boundedDays;
+        const long maxDays = (long.MaxValue / microsecondsPerDay) - 1;
+        if (remainingDays > maxDays)
+        {
+            micros = long.MaxValue;
+        }
+        else if (remainingDays < -maxDays)
+        {
+            micros = long.MinValue;
+        }
+        else
+        {
+            micros += remainingDays * microsecondsPerDay;
+        }
+
+        return new(boundedMonths, boundedDays, micros);
     }
 
     /// <summary>Rounds numeric arguments before checking component bounds.</summary>
