@@ -464,6 +464,8 @@ internal sealed class SqlExpression<T>(
             return CaseExpression();
         }
 
+        symbol = TimeZoneType(symbol);
+
         if (_current.StartsWith('\''))
         {
             var convert = SqlCast.Resolve(symbol);
@@ -1080,6 +1082,22 @@ internal sealed class SqlExpression<T>(
         return columns.TryGetValue(key, out var accessor) ? accessor : throw new FormatException("Expected a bound sequence name.");
     }
 
+    /// <summary>Consumes the SQL clock time zone suffix.</summary>
+    /// <param name="name">Initial type token.</param>
+    /// <returns>Complete type name.</returns>
+    private string TimeZoneType(string name)
+    {
+        if (name.Equals("TIME", StringComparison.OrdinalIgnoreCase) && Is("WITH"))
+        {
+            Advance();
+            Require("TIME");
+            Require("ZONE");
+            return "TIME WITH TIME ZONE";
+        }
+
+        return name;
+    }
+
     /// <summary>Resolves the target once and converts non-null input at evaluation time.</summary>
     /// <param name="input">Source expression.</param>
     /// <param name="tolerant">Whether conversion failures return null.</param>
@@ -1095,6 +1113,7 @@ internal sealed class SqlExpression<T>(
 
         var numeric = Is("DECIMAL") || Is("NUMERIC");
         Advance();
+        name = TimeZoneType(name);
         var scalar = numeric ? DecimalType(out name) : SqlCast.Resolve(name);
         var start = _offset - _current.Length;
         while (_current == "[")
