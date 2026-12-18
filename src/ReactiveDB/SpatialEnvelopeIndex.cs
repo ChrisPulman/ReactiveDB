@@ -72,21 +72,37 @@ public sealed class SpatialEnvelopeIndex<TKey>
     /// <returns>Matching keys in packing order.</returns>
     public IReadOnlyList<TKey> Search(SpatialEnvelope query, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var matches = new List<int>();
+        SearchIndices(query, matches, cancellationToken);
+        var result = new TKey[matches.Count];
+        for (var i = 0; i < result.Length; i++)
+        {
+            result[i] = KeyAt(matches[i]);
+        }
+
+        return result;
+    }
+
+    /// <summary>Reads a key by its position in this immutable snapshot.</summary>
+    /// <param name="index">Packed entry position.</param>
+    /// <returns>The matching key.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal TKey KeyAt(int index) => _entries[index].Key;
+
+    /// <summary>Replaces the caller's candidate positions with matches in packing order.</summary>
+    /// <param name="query">Query envelope.</param>
+    /// <param name="matches">Scratch storage owned by the current enumeration.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    internal void SearchIndices(SpatialEnvelope query, List<int> matches, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        matches.Clear();
         if (_entries.Length != 0)
         {
             Visit(1);
         }
 
         matches.Sort();
-        var result = new TKey[matches.Count];
-        for (var i = 0; i < result.Length; i++)
-        {
-            result[i] = _entries[matches[i]].Key;
-        }
-
-        return result;
 
         void Visit(int node)
         {
