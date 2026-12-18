@@ -1,0 +1,75 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Binds postfix operators and explicit text collations.</summary>
+internal sealed partial class SqlExpression<T>
+{
+    /// <summary>Applies postfix type conversions in written order.</summary>
+    /// <returns>Converted scalar.</returns>
+    private Func<T, object?> Factor()
+    {
+        var value = Primary();
+        while (_current is "::" or "[" or "!" || Is("AT") || Is("COLLATE"))
+        {
+            ConsumeTerm();
+
+            if (Is("COLLATE"))
+            {
+                value = Collate(value);
+                continue;
+            }
+
+            if (Is("AT"))
+            {
+                Advance();
+                Require("TIME");
+                Require("ZONE");
+                value = SqlTimezone.Bind([Primary(), value]);
+                continue;
+            }
+
+            if (_current == "!")
+            {
+                var operand = value;
+                Advance();
+                value = row => SqlIntegerMath.Factorial(operand(row));
+                continue;
+            }
+
+            var index = _current == "[";
+            Advance();
+            if (index)
+            {
+                var source = value;
+                var key = Value();
+                value = row => SqlMap.Index(source(row), key(row));
+                Require("]");
+                continue;
+            }
+
+            value = Cast(value, false);
+        }
+
+        return value;
+    }
+
+    /// <summary>Binds an explicit comparison policy to a raw text accessor.</summary>
+    /// <param name="value">Unmodified text accessor.</param>
+    /// <returns>Accessor carrying comparison metadata.</returns>
+    /// <exception cref="FormatException">A collation name is missing.</exception>
+    private Func<T, object?> Collate(Func<T, object?> value)
+    {
+        Advance();
+        if (_current.Length == 0)
+        {
+            throw new FormatException("Expected a collation name.");
+        }
+
+        var collation = SqlCollation.Parse(_current);
+        Advance();
+        return new SqlCollatedReader<T>(value, collation).Read;
+    }
+}
