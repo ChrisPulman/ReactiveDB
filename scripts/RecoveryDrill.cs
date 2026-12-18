@@ -1,0 +1,111 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+#:project ../src/ReactiveDB/ReactiveDB.csproj
+using ReactiveDB;
+
+const int UsageError = 2;
+
+if (args.Length != 0)
+{
+    await Console.Error.WriteLineAsync("Usage: dotnet run scripts/RecoveryDrill.cs (no arguments)");
+    return UsageError;
+}
+
+var root = Path.Combine(Path.GetTempPath(), $"reactivedb-recovery-{Guid.NewGuid():N}");
+
+_ = Directory.CreateDirectory(root);
+
+var source = Path.Combine(root, "source.dbrx");
+
+var backup = Path.Combine(root, "backup.dbrx");
+
+var restored = Path.Combine(root, "restored.dbrx");
+
+var schema = new DatabaseSchema();
+
+var token = CancellationToken.None;
+
+try
+{
+    await using (var database = await DatabaseFile.OpenAsync(source, schema, token))
+    {
+        await database.ExecuteSqlAsync("CREATE TABLE drill (id INTEGER PRIMARY KEY, value VARCHAR)", token);
+        await database.CheckpointAsync(token);
+        await database.ExecuteSqlAsync("INSERT INTO drill VALUES (1, 'checkpoint plus journal')", token);
+        if (!Directory.Exists($"{source}.wal") || !Directory.EnumerateFiles($"{source}.wal").GetEnumerator().MoveNext())
+        {
+            throw new InvalidOperationException("Expected a published journal segment.");
+        }
+
+        await DatabaseBackup.WriteAsync(database.Current, backup, schema, token);
+    }
+
+    await VerifyAsync(await DatabaseIntegrity.CheckAsync(source, schema, token));
+    await using (var reopened = await DatabaseFile.OpenAsync(source, schema, token))
+    {
+        await VerifyAsync(reopened.Current);
+    }
+
+    await using (var stream = File.OpenRead(backup))
+    {
+        await DatabaseRestore.RestoreAsync(stream, restored, schema, token);
+    }
+
+    await VerifyAsync(await DatabaseIntegrity.CheckAsync(restored, schema, token));
+    await using (var database = await DatabaseFile.OpenAsync(restored, schema, token))
+    {
+        await VerifyAsync(database.Current);
+    }
+
+    // An occupied destination must fail without replacing its verified contents.
+    try
+    {
+        await using var stream = File.OpenRead(backup);
+        await DatabaseRestore.RestoreAsync(stream, restored, schema, token);
+        throw new InvalidOperationException("Restore unexpectedly replaced an existing database.");
+    }
+    catch (IOException)
+    {
+        await VerifyAsync(await DatabaseIntegrity.CheckAsync(restored, schema, token));
+    }
+
+    foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+    {
+        await Console.Out.WriteLineAsync($"{Path.GetRelativePath(root, file)}: {new FileInfo(file).Length} bytes");
+    }
+
+    await Console.Out.WriteLineAsync("PASS: journal replay, integrity, backup, fresh restore, exact contents, and overwrite refusal.");
+    return 0;
+}
+catch (Exception error)
+{
+    await Console.Error.WriteLineAsync($"FAIL: {error}");
+    return 1;
+}
+finally
+{
+    Directory.Delete(root, recursive: true);
+    await Console.Out.WriteLineAsync($"Removed drill directory: {root}");
+}
+
+// Checks the complete recovered row set.
+static async Task VerifyAsync(DatabaseSnapshot snapshot)
+{
+    ArgumentNullException.ThrowIfNull(snapshot);
+    var count = 0;
+    await foreach (var row in snapshot.QuerySql("SELECT id, value FROM drill ORDER BY id", CancellationToken.None))
+    {
+        count++;
+        if (Convert.ToInt64(row["id"]) != 1 || !Equals(row["value"], "checkpoint plus journal"))
+        {
+            throw new InvalidOperationException("Recovered row content differs from the commit.");
+        }
+    }
+
+    if (count != 1)
+    {
+        throw new InvalidOperationException("Recovered row count differs from the commit.");
+    }
+}
