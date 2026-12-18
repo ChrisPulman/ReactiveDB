@@ -239,7 +239,10 @@ internal static class ParquetNestedRows
         var items = (ImmutableArray<object?>)Read(repeated, columns, ranges, cancellationToken)!;
         if (shape.Kind == "list" || !shape.ValueIndex.HasValue)
         {
-            return shape.ElementIndex == shape.RepeatedIndex ? items : items.Select(item => ((IReadOnlyDictionary<string, object?>)item!)[repeated.Children[0].Row.Name]).ToImmutableArray();
+            var result = shape.ElementIndex == shape.RepeatedIndex ? items : items.Select(item => ((IReadOnlyDictionary<string, object?>)item!)[repeated.Children[0].Row.Name]).ToImmutableArray();
+            ParquetFiniteVectorRows.Validate(node.Row, result);
+
+            return result;
         }
 
         var keys = new List<object?>();
