@@ -26,6 +26,9 @@ internal sealed class StorageExchangeRun(string repository, string root)
     /// <summary>Report key for the logical-value digest.</summary>
     private const string ValuesKey = "values-sha256";
 
+    /// <summary>Report key for the typed-row digest.</summary>
+    private const string TypedKey = "typed-sha256";
+
     /// <summary>Lowest target framework.</summary>
     private const string Net10 = "net10.0";
 
@@ -226,7 +229,8 @@ internal sealed class StorageExchangeRun(string repository, string root)
         var before = await StorageExchangeFiles.HashTreeAsync(directory);
         var read = Parse(await StorageExchangeProcess.RunAsync(_executables[reader], "read", path), reader);
         var after = await StorageExchangeFiles.HashTreeAsync(directory);
-        if (ReadVersion(read, VersionKey) != finalVersion || !string.Equals(read[ValuesKey], written[ValuesKey], StringComparison.Ordinal))
+        if (ReadVersion(read, VersionKey) != finalVersion || !string.Equals(read[ValuesKey], written[ValuesKey], StringComparison.Ordinal)
+            || !string.Equals(read[TypedKey], written[TypedKey], StringComparison.Ordinal))
         {
             throw new InvalidDataException($"{reader} recovered a different commit or logical contents from the {writer} {format} files.");
         }
@@ -237,6 +241,7 @@ internal sealed class StorageExchangeRun(string repository, string root)
         }
 
         await Console.Out.WriteLineAsync(
-            $"PASS: {format} {writer} ({written[RuntimeKey]}) -> {reader} ({read[RuntimeKey]}): {identity}; values SHA-256 {read[ValuesKey]}; file bytes unchanged by open.");
+            $"PASS: {format} {writer} ({written[RuntimeKey]}) -> {reader} ({read[RuntimeKey]}): {identity}; "
+            + $"SQL values SHA-256 {read[ValuesKey]}; typed rows SHA-256 {read[TypedKey]}; file bytes unchanged by open.");
     }
 }
