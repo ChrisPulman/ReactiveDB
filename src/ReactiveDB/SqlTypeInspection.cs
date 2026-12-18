@@ -84,6 +84,14 @@ internal static class SqlTypeInspection
             return "\"NULL\"";
         }
 
+        if (declaration.StartsWith("MAP(", StringComparison.OrdinalIgnoreCase))
+        {
+            var open = declaration.IndexOf('(');
+            var end = SqlNesting.Close(declaration, open + 1);
+            var children = SqlGrammar.Split(declaration[(open + 1)..end]);
+            return $"MAP({Canonical(children[0])}, {Canonical(children[1])}){declaration[(end + 1)..]}";
+        }
+
         if (declaration.StartsWith("STRUCT", StringComparison.OrdinalIgnoreCase))
         {
             var open = declaration.IndexOf('(');

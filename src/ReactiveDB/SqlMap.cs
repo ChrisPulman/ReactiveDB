@@ -94,7 +94,7 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         }
         if (name == "MAP" && args.Count == 0)
         {
-            return static _ => Empty;
+            return new SqlDeclaredReader<T>(static _ => Empty, "MAP(INTEGER, INTEGER)").Read;
         }
 
         if (Binary.TryGetValue(name, out var binary))
@@ -104,7 +104,8 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
                 throw new FormatException("Map operation requires two arguments.");
             }
 
-            return row => binary(args[0](row), args[1](row));
+            Func<T, object?> read = row => binary(args[0](row), args[1](row));
+            return DeclareMap(name, args, read);
         }
 
         return BindUnary(name, args);
@@ -240,8 +241,50 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
             throw new FormatException("Map entry operation requires one argument.");
         }
 
-        return row => Entries(args[0](row), name);
+        Func<T, object?> read = row => Entries(args[0](row), name);
+        var declaration = SqlCastReader<T>.TypeOf(args[0].Target);
+        if (name == "MAP_FROM_ENTRIES" && declaration is not null && declaration.StartsWith("STRUCT(", StringComparison.OrdinalIgnoreCase) && declaration.EndsWith(")[]", StringComparison.Ordinal))
+        {
+            const int prefixLength = 7;
+            const int suffixLength = 3;
+            var fields = SqlGrammar.Split(declaration[prefixLength..^suffixLength]);
+            if (fields.Length == 2)
+            {
+                var key = new SqlColumn(fields[0], [], []);
+                var value = new SqlColumn(fields[1], [], []);
+                return SqlDeclaredReader<T>.Bind(read, $"MAP({key.TypeName}, {value.TypeName})");
+            }
+        }
+
+        return read;
     }
+
+    /// <summary>Retains constructor child declarations.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="name">Operation.</param>
+    /// <param name="args">Operands.</param>
+    /// <param name="read">Bound operation.</param>
+    /// <returns>Typed selector.</returns>
+    private static Func<T, object?> DeclareMap<T>(string name, List<Func<T, object?>> args, Func<T, object?> read)
+    {
+        const int suffixLength = 2;
+        if (name == "MAP")
+        {
+            var key = SqlCastReader<T>.TypeOf(args[0].Target);
+            var value = SqlCastReader<T>.TypeOf(args[1].Target);
+            if (key is not null && value is not null && key.EndsWith("[]", StringComparison.Ordinal) && value.EndsWith("[]", StringComparison.Ordinal))
+            {
+                return SqlDeclaredReader<T>.Bind(read, $"MAP({MapChild(key[..^suffixLength])}, {MapChild(value[..^suffixLength])})");
+            }
+        }
+
+        return read;
+    }
+
+    /// <summary>Resolves untyped null map children.</summary>
+    /// <param name="declaration">Child type.</param>
+    /// <returns>Storable child type.</returns>
+    private static string MapChild(string declaration) => declaration == "NULL" ? "INTEGER" : declaration;
 
     /// <summary>Binds map metadata.</summary>
     /// <typeparam name="T">Row.</typeparam>

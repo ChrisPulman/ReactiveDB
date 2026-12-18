@@ -27,6 +27,14 @@ internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null,
     /// <returns>Catalog description.</returns>
     internal static SqlTypeInfo Describe(string declaration)
     {
+        if (declaration.StartsWith("MAP(", StringComparison.OrdinalIgnoreCase))
+        {
+            var open = declaration.IndexOf('(');
+            var end = SqlNesting.Close(declaration, open + 1);
+            var children = SqlGrammar.Split(declaration[(open + 1)..end]);
+            return new($"MAP({Describe(children[0]).Name}, {Describe(children[1]).Name}){declaration[(end + 1)..]}");
+        }
+
         if (declaration.StartsWith("STRUCT", StringComparison.OrdinalIgnoreCase))
         {
             var open = declaration.IndexOf('(');

@@ -1052,6 +1052,11 @@ internal sealed partial class SqlExpression<T>(
     private Func<T, object?> Cast(Func<T, object?> input, bool tolerant)
     {
         var name = _current;
+        if (Is("MAP"))
+        {
+            return MapCast(input, tolerant);
+        }
+
         if (Is("STRUCT"))
         {
             return StructCast(input);
@@ -1114,6 +1119,47 @@ internal sealed partial class SqlExpression<T>(
         var column = new SqlColumn($"result {declaration}", [], []);
         object? Read(T row) => column.ConvertValue(input(row));
         return column.Structure is { } structure ? structure.Bind<T>(Read) : SqlDeclaredReader<T>.Bind(Read, declaration);
+    }
+
+    /// <summary>Consumes a map target with nested child declarations.</summary>
+    /// <param name="input">Source selector.</param>
+    /// <param name="tolerant">Whether conversion failures return null.</param>
+    /// <returns>Declared conversion.</returns>
+    private Func<T, object?> MapCast(Func<T, object?> input, bool tolerant)
+    {
+        var start = _offset - _current.Length;
+        Advance();
+        Require("(");
+        var depth = 1;
+        while (depth != 0 && _current.Length != 0)
+        {
+            if (_current == "(")
+            {
+                depth++;
+            }
+            else if (_current == ")")
+            {
+                depth--;
+            }
+
+            Advance();
+        }
+
+        var declaration = text[start..(_offset - _current.Length)].Trim();
+        var column = new SqlColumn($"value {declaration}", [], []);
+        object? Convert(object value)
+        {
+            try
+            {
+                return column.ConvertValue(value);
+            }
+            catch (FormatException) when (tolerant)
+            {
+                return null;
+            }
+        }
+
+        return new SqlCastReader<T>(input, Convert, declaration, tolerant).Read;
     }
 
     /// <summary>Reads optional decimal precision and scale.</summary>
