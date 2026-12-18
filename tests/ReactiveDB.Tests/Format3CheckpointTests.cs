@@ -101,6 +101,96 @@ public sealed class Format3CheckpointTests
         }
     }
 
+    /// <summary>Opens a generation 3 file through slot one when slot zero is torn or zeroed, and rejects an unsupported slot one.</summary>
+    /// <param name="torn">Whether slot zero keeps damaged bytes rather than zeros.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task OpenAsyncUsesSlotOneWhenSlotZeroIsInvalid(bool torn)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "slot.dbrx");
+        var schema = new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
+        try
+        {
+            await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
+            {
+                await SeedAsync(database);
+                await database.CheckpointFormat3Async(CancellationToken.None);
+            }
+
+            var image = await File.ReadAllBytesAsync(path);
+            image.AsSpan(0, PageSize).CopyTo(image.AsSpan(PageSize));
+            if (torn)
+            {
+                image.AsSpan(0, PageSize).Fill(0xA5);
+            }
+            else
+            {
+                image.AsSpan(0, PageSize).Clear();
+            }
+
+            await File.WriteAllBytesAsync(path, image);
+            await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
+            {
+                await Assert.That(database.Current.Open(Items).Current.Rows.Count).IsEqualTo(InitialRows);
+            }
+
+            Write(image, 1, ReaderFeaturesOffset, CheckpointImageFeature | NewerGeneration);
+            SignSuperblock(image, 1);
+            await File.WriteAllBytesAsync(path, image);
+            await Assert.That(async () => await DatabaseFile.OpenAsync(path, schema, CancellationToken.None)).Throws<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    /// <summary>Keeps legacy and <c>RDBPAGE1</c> dispatch, including a legacy payload containing the magic at slot one.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task SlotOneProbePreservesOlderFormats()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var schema = new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
+        try
+        {
+            foreach (var paged in new[] { false, true })
+            {
+                var path = Path.Combine(directory.FullName, $"older{paged}.dbrx");
+                await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
+                {
+                    await SeedAsync(database);
+                    var checkpoint = paged ? database.CheckpointPagedAsync(CancellationToken.None) : database.CheckpointAsync(CancellationToken.None);
+                    await checkpoint;
+                }
+
+                var bytes = await File.ReadAllBytesAsync(path);
+                await Assert.That(bytes.Length).IsGreaterThan((int)FirstDataPage * PageSize);
+                await Assert.That(IsFormat3(bytes.AsSpan(0, MajorOffset))).IsFalse();
+                await using var reopened = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
+                await Assert.That(reopened.Current.Open(Items).Current.Rows.Count).IsEqualTo(InitialRows);
+            }
+
+            const int digest = 32;
+            var payload = new byte[((int)FixturePages * PageSize) - digest];
+            payload.AsSpan().Fill((byte)'x');
+            payload[0] = (byte)'"';
+            payload[^1] = (byte)'"';
+            "RDBRX003"u8.CopyTo(payload.AsSpan(PageSize - digest));
+            var legacy = Path.Combine(directory.FullName, "magic.bin");
+            await File.WriteAllBytesAsync(legacy, [.. SHA256.HashData(payload), .. payload]);
+            using var document = await JournalFiles.ReadAsync(legacy, CancellationToken.None);
+            await Assert.That(document.RootElement.GetString()!.Contains("RDBRX003", StringComparison.Ordinal)).IsTrue();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     /// <summary>Round trips the codec, selects superblock slots and rejects empty images and cancellation.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]
@@ -360,6 +450,12 @@ public sealed class Format3CheckpointTests
     /// <returns>UTF-8 JSON.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static byte[] Image(Guid commit, long sequence) => Encoding.UTF8.GetBytes($"[\"ReactiveDB/Checkpoint2\",{sequence},\"{commit}\",\"{new string('x', FillerLength)}\"]");
+
+    /// <summary>Inserts the initial rows.</summary>
+    /// <param name="database">Open database.</param>
+    /// <returns>Write completion.</returns>
+    private static async Task SeedAsync(DatabaseFile database) =>
+        _ = await database.WriteAsync(static async (transaction, token) => _ = await transaction.Create(Items).InsertAsync(Enumerable.Range(0, InitialRows), token), CancellationToken.None);
 
     /// <summary>Writes a fixture and returns its bytes.</summary>
     /// <param name="path">Destination.</param>
