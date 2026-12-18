@@ -10,6 +10,15 @@ namespace ReactiveDB;
 /// <summary>Queries caller-owned Parquet streams.</summary>
 public static partial class Parquet
 {
+    /// <summary>Scope outside all parentheses.</summary>
+    private const int ParquetRootScope = -1;
+
+    /// <summary>Separates words from quoted values and punctuation for source validation.</summary>
+    private static readonly Regex ParquetTokens = new(
+        "'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|\\w+|[^\\s]",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Recognizes quoted tokens and input functions.</summary>
     private static readonly Regex ParquetQueryPattern = new(
         "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan|parquet_file_metadata|parquet_metadata)\\s*\\(\\s*'input'\\s*\\)",
@@ -28,7 +37,10 @@ public static partial class Parquet
         ArgumentNullException.ThrowIfNull(sql);
         var rows = ReadAsync(source, cancellationToken);
         string? function = null;
-        var bound = ParquetQueryPattern.Replace(sql, match =>
+        var normalized = SqlComments.Normalize(sql);
+        var tokens = ParquetTokens.Matches(normalized);
+        var sources = ParquetSources(tokens, ParquetLocals(normalized, tokens));
+        var bound = ParquetQueryPattern.Replace(normalized, match =>
         {
             var value = match.Value;
             if (value[0] is '\'' or '"')
@@ -36,7 +48,17 @@ public static partial class Parquet
                 return value;
             }
 
+            if (!sources.Remove(match.Index))
+            {
+                throw new FormatException("Parquet functions are only permitted as query sources.");
+            }
+
             var name = value[..value.IndexOf('(')].TrimEnd();
+            if (name.Equals("parquet_scan", StringComparison.OrdinalIgnoreCase))
+            {
+                name = "read_parquet";
+            }
+
             if (function is not null && !function.Equals(name, StringComparison.OrdinalIgnoreCase))
             {
                 throw new FormatException("A Parquet stream query cannot mix source functions.");
@@ -45,6 +67,11 @@ public static partial class Parquet
             function = name;
             return "input";
         });
+        if (sources.Count != 0)
+        {
+            throw new FormatException("Expected a Parquet function over the input stream.");
+        }
+
         return function?.ToUpperInvariant() switch
         {
             null => throw new FormatException("Expected a Parquet function over the input stream."),
@@ -52,6 +79,162 @@ public static partial class Parquet
             "PARQUET_METADATA" => QueryMetadataAsync(source, bound, false, cancellationToken),
             _ => ExecuteParquetQueryAsync(source, rows, bound, cancellationToken),
         };
+    }
+
+    /// <summary>Finds scoped local relation visibility positions.</summary>
+    /// <param name="normalized">Comment-free SQL.</param>
+    /// <param name="tokens">SQL tokens.</param>
+    /// <returns>Local relation visibility positions.</returns>
+    private static Dictionary<(int Scope, string Name), int> ParquetLocals(string normalized, MatchCollection tokens)
+    {
+        var locals = new Dictionary<(int Scope, string Name), int>();
+        var pendingLocals = new Dictionary<int, (int Scope, string Name)>();
+        var recursiveScopes = new HashSet<int>();
+        var scopes = new Stack<int>();
+        scopes.Push(ParquetRootScope);
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            var token = tokens[index].Value;
+            if (ParquetRecursive(tokens, index))
+            {
+                _ = recursiveScopes.Add(scopes.Peek());
+            }
+
+            if (token == "(")
+            {
+                scopes.Push(index);
+            }
+            else if (token == ")" && scopes.Count > 1)
+            {
+                if (pendingLocals.Remove(tokens[scopes.Pop()].Index, out var local))
+                {
+                    locals[local] = tokens[index].Index;
+                }
+            }
+            else if (ParquetHeaderCandidate(tokens, index))
+            {
+                ParquetDeclare(normalized, tokens[index], scopes.Peek(), recursiveScopes, locals, pendingLocals);
+            }
+        }
+
+        return locals;
+    }
+
+    /// <summary>Registers a local relation header in its declaring scope.</summary>
+    /// <param name="normalized">Comment-free SQL.</param>
+    /// <param name="token">Candidate name token.</param>
+    /// <param name="scope">Declaring scope.</param>
+    /// <param name="recursiveScopes">Scopes permitting recursive references.</param>
+    /// <param name="locals">Registered visibility positions.</param>
+    /// <param name="pendingLocals">Definitions waiting for their closing delimiter.</param>
+    private static void ParquetDeclare(
+        string normalized,
+        Match token,
+        int scope,
+        HashSet<int> recursiveScopes,
+        Dictionary<(int Scope, string Name), int> locals,
+        Dictionary<int, (int Scope, string Name)> pendingLocals)
+    {
+        var header = SqlNesting.Header.Match(normalized[token.Index..]);
+        if (!header.Success)
+        {
+            return;
+        }
+
+        var local = (scope, header.Groups["name"].Value.ToUpperInvariant());
+        locals[local] = ParquetRootScope;
+        if (recursiveScopes.Contains(scope))
+        {
+            return;
+        }
+
+        locals[local] = int.MaxValue;
+        pendingLocals.Add(token.Index + header.Length - 1, local);
+    }
+
+    /// <summary>Finds physical source token positions.</summary>
+    /// <param name="tokens">SQL tokens.</param>
+    /// <param name="locals">Scoped local relation positions.</param>
+    /// <returns>Unbound physical source positions.</returns>
+    private static HashSet<int> ParquetSources(MatchCollection tokens, Dictionary<(int Scope, string Name), int> locals)
+    {
+        var sources = new HashSet<int>();
+        var scopes = new Stack<int>();
+        scopes.Push(ParquetRootScope);
+        var contexts = new Stack<bool>();
+        var queryContext = true;
+        for (var index = 0; index + 1 < tokens.Count; index++)
+        {
+            var token = tokens[index].Value;
+            if (token == "(")
+            {
+                contexts.Push(queryContext);
+                scopes.Push(index);
+                queryContext = tokens[index + 1].Value.Equals("FROM", StringComparison.OrdinalIgnoreCase);
+            }
+            else if (token == ")" && contexts.Count != 0)
+            {
+                queryContext = contexts.Pop();
+                _ = scopes.Pop();
+            }
+            else if (token.Equals("SELECT", StringComparison.OrdinalIgnoreCase))
+            {
+                queryContext = true;
+            }
+
+            if (!queryContext || !ParquetSourceKeyword(token))
+            {
+                continue;
+            }
+
+            var next = tokens[index + 1];
+            if (next.Value != "(" && !ParquetLocalVisible(scopes, locals, next))
+            {
+                _ = sources.Add(next.Index);
+            }
+        }
+
+        return sources;
+    }
+
+    /// <summary>Recognizes source clause keywords.</summary>
+    /// <param name="token">SQL token.</param>
+    /// <returns>Whether a source follows.</returns>
+    private static bool ParquetSourceKeyword(string token) =>
+        token.Equals("FROM", StringComparison.OrdinalIgnoreCase) || token.Equals("JOIN", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Recognizes a recursive scope modifier.</summary>
+    /// <param name="tokens">SQL tokens.</param>
+    /// <param name="index">Current position.</param>
+    /// <returns>Whether a recursive scope starts here.</returns>
+    private static bool ParquetRecursive(MatchCollection tokens, int index) =>
+        tokens[index].Value.Equals("RECURSIVE", StringComparison.OrdinalIgnoreCase)
+        && index > 0 && tokens[index - 1].Value.Equals("WITH", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Recognizes positions that can introduce local relation headers.</summary>
+    /// <param name="tokens">SQL tokens.</param>
+    /// <param name="index">Current position.</param>
+    /// <returns>Whether to parse a header.</returns>
+    private static bool ParquetHeaderCandidate(MatchCollection tokens, int index) =>
+        index > 0 && (tokens[index - 1].Value.Equals("WITH", StringComparison.OrdinalIgnoreCase)
+        || tokens[index - 1].Value.Equals("RECURSIVE", StringComparison.OrdinalIgnoreCase) || tokens[index - 1].Value == ",");
+
+    /// <summary>Checks relation visibility in enclosing scopes.</summary>
+    /// <param name="scopes">Enclosing scopes.</param>
+    /// <param name="locals">Local relation visibility positions.</param>
+    /// <param name="next">Source token.</param>
+    /// <returns>Whether a local relation resolves this source.</returns>
+    private static bool ParquetLocalVisible(Stack<int> scopes, Dictionary<(int Scope, string Name), int> locals, Match next)
+    {
+        foreach (var scope in scopes)
+        {
+            if (locals.TryGetValue((scope, next.Value.ToUpperInvariant()), out var visible) && next.Index > visible)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Builds column mappings from the footer, including empty tables.</summary>
