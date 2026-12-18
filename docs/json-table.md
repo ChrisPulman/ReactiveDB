@@ -1,0 +1,16 @@
+# JSON table traversal
+
+`SELECT ... FROM json_each(json[, path])` emits immediate object members or array elements. `json_tree` includes the selected root and all descendants in depth first parse order. A scalar produces one row; an empty container produces no `json_each` rows. SQL null inputs and missing paths produce no rows. Malformed JSON and malformed paths raise `FormatException`.
+
+Arguments are constant SQL string literals or `NULL`. Paths use the existing JSONPath and JSON Pointer reader. Arguments remain data when the source is bound. Object keys count toward parse identifiers; array elements use zero based string keys. Selected subtrees retain original document identifiers. `json_each.parent` is always null; tree descendants reference their parent identifiers.
+
+The visible columns are `key VARCHAR`, `value JSON`, `type VARCHAR`, `atom JSON`, `id UBIGINT`, `parent UBIGINT`, `fullkey VARCHAR`, and `path VARCHAR`. JSON values and scalar atoms are returned as JSON text; container and JSON null atoms are SQL null. Explicit projections can also read `json`, `root`, and `rowid BIGINT`. Wildcards exclude these virtual fields.
+
+Projection, aliases, filtering, grouping, aggregates, ordering and pagination use the ordinary query pipeline. The document belongs to the enumeration and is disposed on completion, early disposal or cancellation. Repeated enumeration creates an independent document.
+
+```sql
+SELECT key, value, id FROM json_each('{"items":[1,2]}', '$.items') ORDER BY id;
+SELECT type, count(*) FROM json_tree('[1,true,null]') GROUP BY type;
+```
+
+Lateral and correlated document arguments, table function joins, wildcard path expansion and column alias lists remain unsupported.
