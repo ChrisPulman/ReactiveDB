@@ -53,7 +53,7 @@ try
             rejected = true;
             if (error is InvalidDataException && value is not null
                 && (error.Message.Contains("Uncovered line", StringComparison.Ordinal) || error.Message.Contains("Incomplete branch", StringComparison.Ordinal))
-                && !error.Message.StartsWith("src/Example.cs:", StringComparison.Ordinal))
+                && !error.Message.StartsWith(error.Message.Contains("Uncovered line", StringComparison.Ordinal) ? "src/Example.cs:1:" : "src/Example.cs:2:", StringComparison.Ordinal))
             {
                 throw new InvalidOperationException("Missing source location diagnostic.", error);
             }
@@ -63,6 +63,19 @@ try
         {
             throw new InvalidOperationException("Accepted incomplete coverage.");
         }
+    }
+
+    var missingLocation = valid.Replace(" filename=\"src/Example.cs\"", string.Empty, StringComparison.Ordinal)
+        .Replace(" number=\"1\"", string.Empty, StringComparison.Ordinal)
+        .Replace("hits=\"1\"", "hits=\"0\"", StringComparison.Ordinal);
+    File.WriteAllText(path, missingLocation);
+    try
+    {
+        _ = CoverageGate.Verify(path);
+        throw new InvalidOperationException("Accepted uncovered line without location metadata.");
+    }
+    catch (InvalidDataException error) when (error.Message == "<unknown file>:<unknown line>: Uncovered line.")
+    {
     }
 
     File.WriteAllText(path, valid);
