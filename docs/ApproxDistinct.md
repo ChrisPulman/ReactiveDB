@@ -20,6 +20,8 @@ SELECT list_approx_count_distinct([1, 1, 2, 3]),
 Use the same estimator on a typed async stream. Project the SQL values you want to count before calling the extension. It reads the stream once and returns a `ValueTask<long>`.
 
 ```csharp
+using ReactiveDB;
+
 int?[] customerIds = [10, 10, null, 11];
 var estimate = await customerIds.ToAsyncEnumerable()
     .ApproxCountDistinctAsync(CancellationToken.None);
