@@ -251,7 +251,7 @@ public static partial class Parquet
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static void ReadConvert(Dictionary<int, object> field, long physical, object?[] values)
     {
-        if (ReadDecimal(field, physical, values) || ReadConvertDate(field, physical, values))
+        if (ReadFutureOrScalarLogical(field, physical, values))
         {
             return;
         }
