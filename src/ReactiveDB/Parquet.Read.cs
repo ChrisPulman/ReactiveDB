@@ -207,16 +207,20 @@ public static partial class Parquet
         var flat = ReadNumber(ReadStruct(schema[0]), ReadValue5) == schema.Count - 1;
         for (var index = 1; index < schema.Count && flat; index++)
         {
-            flat = ReadNumber(ReadStruct(schema[index]), ReadValue3) != ReadValue2;
+            var field = ReadStruct(schema[index]);
+            var repetition = ReadNumber(field, ReadValue3);
+            if (repetition is < 0 or > ReadValue2 || field.ContainsKey(ReadValue5))
+            {
+                flat = false;
+                break;
+            }
+
+            flat = repetition != ReadValue2;
         }
 
         var schemaRows = new List<ParquetSchemaRow>();
         ParquetNestedPlan? plan = null;
-        if (flat)
-        {
-            _ = ReadSchema(metadata);
-        }
-        else
+        if (!flat)
         {
             _ = CountFileMetadataLeaves(metadata);
             var schemaIndex = 0;
@@ -336,11 +340,6 @@ public static partial class Parquet
         var field = ReadStruct(fieldValue);
         var physical = ReadNumber(field, 1);
         var repetition = ReadNumber(field, ReadValue3);
-        if (repetition is < 0 or > 1 || field.ContainsKey(ReadValue5))
-        {
-            throw new FormatException("Only required and optional leaf columns are supported.");
-        }
-
         var name = ReadText(field, ReadValue4);
         var chunk = ReadStruct(chunkValue);
         if (chunk.ContainsKey(1))
@@ -506,20 +505,5 @@ public static partial class Parquet
                 }
             }
         }
-    }
-
-    /// <summary>Validates the flat schema and bounds its column count.</summary>
-    /// <param name="metadata">The decoded file metadata.</param>
-    /// <returns>The root and leaf schema elements.</returns>
-    /// <exception cref="FormatException">The schema is nested or exceeds supported limits.</exception>
-    private static List<object> ReadSchema(Dictionary<int, object> metadata)
-    {
-        var schema = ReadList(metadata, ReadValue2);
-        if (schema.Count is < ReadValue2 or > ReadMaximumSchemaElements || ReadNumber(ReadStruct(schema[0]), ReadValue5) != schema.Count - 1)
-        {
-            throw new FormatException("Only flat schemas are supported.");
-        }
-
-        return schema;
     }
 }

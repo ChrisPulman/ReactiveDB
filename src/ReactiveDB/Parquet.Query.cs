@@ -261,11 +261,20 @@ public static partial class Parquet
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var (metadata, _) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
-        var schema = ReadSchema(metadata);
-        rows = ReadPrunedRows(source, rows, metadata, schema, sql, cancellationToken);
+        var (schema, schemaRows, plan) = ReadRowPlan(metadata, cancellationToken);
+        if (plan is null)
+        {
+            rows = ReadPrunedRows(source, rows, metadata, schema, sql, cancellationToken);
+        }
+
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
         for (var index = 1; index < schema.Count; index++)
         {
+            if (plan is not null && schemaRows[index].Depth != 1)
+            {
+                continue;
+            }
+
             var name = ReadText(ReadStruct(schema[index]), ReadValue4);
             columns.Add(name, row => row[name]);
         }

@@ -190,6 +190,25 @@ public sealed class ParquetPruningTests
         }
     }
 
+    /// <summary>Malformed schema fields fail before row group elimination.</summary>
+    /// <returns>The verification task.</returns>
+    [Test]
+    public async Task RejectsMalformedPruningSchema()
+    {
+        Action<Dictionary<int, object>>[] mutations =
+        [
+            static m => Field(m)[Wire3] = -1,
+            static m => Field(m)[Wire3] = Wire3,
+            static m => Field(m)[Wire5] = -1,
+            static m => Field(m)[Wire5] = 1,
+        ];
+        foreach (var mutation in mutations)
+        {
+            await using var stream = Fixture(mutate: mutation);
+            await Assert.That(async () => await CountQuery(stream, EqualityQuery)).Throws<FormatException>();
+        }
+    }
+
     /// <summary>Malformed chunk metadata cannot cause false exclusion.</summary>
     /// <returns>Verification task.</returns>
     [Test]
