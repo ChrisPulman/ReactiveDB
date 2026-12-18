@@ -14,6 +14,15 @@ internal static partial class LinuxDirectoryBarrier
     /// <summary>Linux O_CLOEXEC, identical on x86, x64, Arm and Arm64.</summary>
     private const int CloseOnExec = 0x80000;
 
+    /// <summary>Linux RENAME_NOREPLACE flag for renameat2.</summary>
+    private const uint NoReplace = 1;
+
+    /// <summary>Linux EEXIST.</summary>
+    private const int Exists = 17;
+
+    /// <summary>Linux ENOSYS, returned when the kernel lacks renameat2.</summary>
+    private const int NotImplemented = 38;
+
     /// <summary>Linux ENOTDIR.</summary>
     private const int NotDirectory = 20;
 
@@ -43,6 +52,9 @@ internal static partial class LinuxDirectoryBarrier
 
     /// <summary>Gets the ENOTDIR value the O_DIRECTORY self-check expects.</summary>
     internal static int ExpectedSelfCheckError => NotDirectory;
+
+    /// <summary>Gets the EEXIST value a no-replace rename onto an existing name must return.</summary>
+    internal static int ExpectedExistsError => Exists;
 
     /// <summary>Gets a value indicating whether the process architecture has a verified O_DIRECTORY value.</summary>
     internal static bool IsArchitectureSupported => DirectoryFlag != 0;
@@ -82,6 +94,34 @@ internal static partial class LinuxDirectoryBarrier
         return closed ? 0 : closeError;
     }
 
+    /// <summary>Atomically publishes one entry with renameat2(RENAME_NOREPLACE), then calls fsync on the same held directory descriptor.</summary>
+    /// <param name="directory">Owned directory containing both names.</param>
+    /// <param name="source">Single-component staging name.</param>
+    /// <param name="destination">Single-component published name.</param>
+    /// <param name="call">Receives the failed libc function, if any.</param>
+    /// <returns>Zero on success; otherwise the reported errno. No fallback rename is ever attempted.</returns>
+    /// <remarks>A missing libc export is reported as ENOSYS, so callers fail closed instead of using File.Move.</remarks>
+    internal static int RenameNoReplaceAndSync(string directory, string source, string destination, out string call)
+    {
+        call = "open";
+        var descriptor = Open(directory, DirectoryFlag | CloseOnExec);
+        if (descriptor < 0)
+        {
+            return Marshal.GetLastPInvokeError();
+        }
+
+        var error = RenameAndSync(descriptor, source, destination, out call);
+        var closed = Close(descriptor) == 0;
+        var closeError = Marshal.GetLastPInvokeError();
+        if (error != 0)
+        {
+            return error;
+        }
+
+        call = "close";
+        return closed ? 0 : closeError;
+    }
+
     /// <summary>Attempts to open a regular file with O_DIRECTORY to prove the flag value.</summary>
     /// <param name="file">Owned regular file.</param>
     /// <returns>The errno from open, or -1 when the file was incorrectly opened.</returns>
@@ -101,7 +141,7 @@ internal static partial class LinuxDirectoryBarrier
     /// <summary>Determines whether an errno means the filesystem does not support the barrier.</summary>
     /// <param name="errno">Reported error.</param>
     /// <returns>Whether the barrier is unsupported rather than failed.</returns>
-    internal static bool IsUnsupported(int errno) => errno is InvalidArgument or NotSupported or ReadOnlyFileSystem;
+    internal static bool IsUnsupported(int errno) => errno is InvalidArgument or NotSupported or ReadOnlyFileSystem or NotImplemented;
 
     /// <summary>Determines whether the probe's evidence applies to a filesystem type.</summary>
     /// <param name="type">Filesystem type from mountinfo.</param>
@@ -163,6 +203,43 @@ internal static partial class LinuxDirectoryBarrier
 
         return builder.ToString();
     }
+
+    /// <summary>Renames relative to a held descriptor and synchronizes that descriptor.</summary>
+    /// <param name="descriptor">Open directory descriptor.</param>
+    /// <param name="source">Single-component staging name.</param>
+    /// <param name="destination">Single-component published name.</param>
+    /// <param name="call">Receives the failed libc function, if any.</param>
+    /// <returns>Zero on success; otherwise the reported errno.</returns>
+    private static int RenameAndSync(int descriptor, string source, string destination, out string call)
+    {
+        call = "renameat2";
+        try
+        {
+            if (RenameAt2(descriptor, source, descriptor, destination, NoReplace) != 0)
+            {
+                return Marshal.GetLastPInvokeError();
+            }
+        }
+        catch (EntryPointNotFoundException)
+        {
+            call = "renameat2 (C library export missing)";
+            return NotImplemented;
+        }
+
+        call = "fsync";
+        return Fsync(descriptor) == 0 ? 0 : Marshal.GetLastPInvokeError();
+    }
+
+    /// <summary>Calls renameat2(2), exported by glibc 2.28 and later.</summary>
+    /// <param name="sourceDirectory">Source directory descriptor.</param>
+    /// <param name="source">UTF-8 source name.</param>
+    /// <param name="destinationDirectory">Destination directory descriptor.</param>
+    /// <param name="destination">UTF-8 destination name.</param>
+    /// <param name="flags">Rename flags.</param>
+    /// <returns>Zero, or -1.</returns>
+    [LibraryImport("libc", EntryPoint = "renameat2", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int RenameAt2(int sourceDirectory, string source, int destinationDirectory, string destination, uint flags);
 
     /// <summary>Calls open(2) without O_CREAT, so the variadic mode argument is never read.</summary>
     /// <param name="path">UTF-8 path.</param>

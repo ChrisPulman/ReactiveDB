@@ -18,7 +18,7 @@ Exit codes: `0` every target passed on a qualified filesystem; `1` a call or ver
 
 ## Mechanism
 
-The probe binds `open`, `fsync` and `close` from the platform C library with source-generated `LibraryImport`. It needs no third-party package or native binary, and Native AOT publication produces no trimming or AOT warnings. It opens directories with `O_RDONLY | O_DIRECTORY | O_CLOEXEC` and calls `fsync` once per barrier. `O_DIRECTORY` differs by architecture: `0x10000` on x86 and x64, and `0x4000` on Arm and Arm64. Before trusting the value, the probe opens a regular file with it and requires `ENOTDIR`. Other architectures report `UNSUPPORTED` before any barrier is attempted.
+The probe binds `open`, `fsync`, `close` and `renameat2` from the platform C library with source-generated `LibraryImport`. It needs no third-party package or native binary, and Native AOT publication produces no trimming or AOT warnings. It opens directories with `O_RDONLY | O_DIRECTORY | O_CLOEXEC` and calls `fsync` once per barrier. `O_DIRECTORY` differs by architecture: `0x10000` on x86 and x64, and `0x4000` on Arm and Arm64. Before trusting the value, the probe opens a regular file with it and requires `ENOTDIR`. Other architectures report `UNSUPPORTED` before any barrier is attempted.
 
 Managed directory handles are not used: `File.OpenHandle` on a directory throws `UnauthorizedAccessException` on Windows and WSL.
 
@@ -35,6 +35,8 @@ The sequence models runtime publication paths: checkpoint, new journal directory
 | 5 | Stage, flush and publish a segment | `fsync(journal)` | Commit acknowledgement depends on the segment name, not just its data. |
 | 6 | Stage, flush and `File.Move(..., overwrite: true)` over the checkpoint | `fsync(database directory)` | A same-directory replacement is atomic in the namespace. It is durable only after the parent barrier. |
 | 7 | Delete covered segments | `fsync(journal)` | Pruning is ordered strictly after step 6. |
+| 8 | Stage and flush, then `renameat2(dirfd, staging, dirfd, existing, RENAME_NOREPLACE)` | none; must fail | Atomic no-replace must return `EEXIST` and leave both files byte-for-byte unchanged. |
+| 9 | `renameat2(dirfd, staging, dirfd, new, RENAME_NOREPLACE)` | `fsync(dirfd)` on the same held descriptor | Atomic create-only publication followed by the same directory barrier. |
 
 A directory that already exists and has been synchronized does not need its parent synchronized again. The parent barrier is required only when a step creates, renames or removes an entry.
 
@@ -50,11 +52,20 @@ rename("probe.dbrx.<guid>.tmp", "probe.dbrx") = 0
 openat(..., "database", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 6
 fsync(6) = 0                                    # directory barrier
 rename("probe.dbrx.<guid>.tmp", "probe.dbrx") = 0  # File.Move(overwrite: true), no existence check
+openat(..., "database", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 6
+renameat2(6, "published.dbrx.<guid>.tmp", 6, "existing.dbrx", RENAME_NOREPLACE) = -1 EEXIST
+close(6) = 0
+openat(..., "database", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 6
+renameat2(6, "published.dbrx.<guid>.tmp", 6, "published.dbrx", RENAME_NOREPLACE) = 0
+fsync(6) = 0                                    # barrier on the held descriptor
+close(6) = 0
 ```
 
 - `FileStream.Flush(true)` issues `fsync`, not `fdatasync`.
 - Both `File.Move` overloads issue a single same-directory `rename(2)`. No copy or `link`/`unlink` fallback was observed, because source and destination share a directory and a filesystem.
 - `File.Move` without overwrite checks with `lstat` and then calls `rename`. This is check-then-act, not `renameat2(RENAME_NOREPLACE)`. Exclusion therefore depends on the database lease, not on the system call.
+- `renameat2(..., RENAME_NOREPLACE)` closes that gap atomically in the kernel. Both names are resolved relative to one held directory descriptor, and the same descriptor is then passed to `fsync`. The probe never falls back to `File.Move` or `rename`. A missing C library export (glibc before 2.28) is reported as `ENOSYS`, and `ENOSYS`, `EINVAL` and `EOPNOTSUPP` are reported as `UNSUPPORTED`. After such a failure, the probe also confirms the destination was not created.
+- `EEXIST` alone does not prove support. The kernel checks an existing target before asking the filesystem about the flag, so WSL `9p` returns `EEXIST` for step 8 but `EINVAL` for step 9.
 - `rename(2)` is atomic in the namespace. A failure or crash leaves the old or the new name, but that says nothing about durability until the directory barrier succeeds.
 
 ## Failure semantics
@@ -71,12 +82,12 @@ Only `ext4`, `xfs` and `btrfs` are qualified. On every other type, including `tm
 
 | Environment | Build | Target | Result |
 |---|---|---|---|
-| WSL2 Fedora 45, kernel 6.18.58.1-microsoft-standard-WSL2, linux-x64 | Native AOT .NET 11.0.0-rc.3.26522.148 and .NET 10.0.14 | `/home` on `ext4` (`data=ordered,discard`) | `PASS` for all calls, exit 0 |
+| WSL2 Fedora 45, kernel 6.18.58.1-microsoft-standard-WSL2, glibc 2.44, linux-x64 | Native AOT .NET 11.0.0-rc.3.26522.148 and .NET 10.0.14 | `/home` on `ext4` (`data=ordered,discard`) | `PASS` for all calls, including `EEXIST` refusal and no-replace publication; exit 0 |
 | Same | Same | `/tmp` on `tmpfs` | All calls succeeded; `UNSUPPORTED`, exit 3 |
-| Same | Same | `/mnt/c` on `9p` (`drvfs`) | All calls succeeded; `UNSUPPORTED`, exit 3 |
+| Same | Same | `/mnt/c` on `9p` (`drvfs`) | Steps 1 to 8 succeeded. Step 9 `renameat2` returned `EINVAL`, with no fallback and no destination created. `UNSUPPORTED`, exit 3 |
 | Windows 11 x64 | JIT .NET 11.0.0 | n/a | `UNSUPPORTED: platform is not Linux`, exit 3 |
 
-Not verified: Arm64 Linux, `xfs`, `btrfs`, bare-metal Linux and macOS. The Arm64 `O_DIRECTORY` value comes from Linux UAPI headers and is checked by the self-test at run time, not on hardware here.
+Not verified: Arm64 Linux, `xfs`, `btrfs`, bare-metal Linux, macOS, and a C library without `renameat2`. The Arm64 `O_DIRECTORY` value comes from Linux UAPI headers and is checked by the self-test at run time, not on hardware here.
 
 ## Limitations
 

@@ -85,6 +85,7 @@ static async Task<int> ProbeAsync(string parent)
     {
         await CheckDirectoryFlagAsync(Path.Combine(root, "regular-file.probe"));
         await PublishAsync(root);
+        await PublishNoReplaceAsync(Path.Combine(root, "database"));
         if (LinuxDirectoryBarrier.IsQualifiedFileSystem(type))
         {
             return Passed;
@@ -148,6 +149,64 @@ static async Task PublishAsync(string root)
     await Report("readback matches replacement; journal empty; no staging files remain");
 }
 
+// Proves renameat2(RENAME_NOREPLACE) refuses an existing name unchanged, then publishes and synchronizes the held directory descriptor.
+static async Task PublishNoReplaceAsync(string directory)
+{
+    const string Existing = "existing.dbrx";
+    const string Published = "published.dbrx";
+    var existing = Path.Combine(directory, Existing);
+    var original = Payload("existing");
+    Stage(existing, original, overwrite: false);
+    Barrier(directory, "existing destination publication", visible: true);
+
+    var staging = $"{Published}.{Guid.NewGuid():N}.tmp";
+    var candidate = Payload("candidate");
+    WriteFlushed(Path.Combine(directory, staging), candidate);
+    var refused = LinuxDirectoryBarrier.RenameNoReplaceAndSync(directory, staging, Existing, out var call);
+    if (refused == 0)
+    {
+        throw new IOException("FAIL: renameat2(RENAME_NOREPLACE) replaced an existing destination.");
+    }
+
+    if (refused != LinuxDirectoryBarrier.ExpectedExistsError)
+    {
+        throw Failure(call, refused, "no-replace refusal of an existing destination", visible: false);
+    }
+
+    Require(existing, original, "existing destination changed after EEXIST");
+    Require(Path.Combine(directory, staging), candidate, "staging file changed after EEXIST");
+    await Report("renameat2(RENAME_NOREPLACE) onto an existing name returns EEXIST; both files unchanged");
+
+    var published = LinuxDirectoryBarrier.RenameNoReplaceAndSync(directory, staging, Published, out call);
+    var visible = call is "fsync" or "close";
+    if (published != 0 && !visible && File.Exists(Path.Combine(directory, Published)))
+    {
+        throw new IOException("FAIL: destination appeared although renameat2 failed.");
+    }
+
+    if (published != 0)
+    {
+        throw Failure(call, published, "no-replace publication", visible);
+    }
+
+    Require(Path.Combine(directory, Published), candidate, "no-replace publication content differs");
+    if (File.Exists(Path.Combine(directory, staging)))
+    {
+        throw new IOException("FAIL: staging name remains after no-replace publication.");
+    }
+
+    await Report("stage; Flush(true); renameat2(dirfd, RENAME_NOREPLACE); fsync(same dirfd)");
+}
+
+// Requires a file to hold exactly the expected bytes.
+static void Require(string path, byte[] expected, string message)
+{
+    if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(expected))
+    {
+        throw new IOException($"FAIL: {message}.");
+    }
+}
+
 // Proves the architecture's O_DIRECTORY value is honored before trusting directory opens.
 static async Task CheckDirectoryFlagAsync(string file)
 {
@@ -177,32 +236,41 @@ static void Barrier(string directory, string step, bool visible)
         return;
     }
 
+    throw Failure(call, errno, step, visible);
+}
+
+// Classifies a failed call without retrying or falling back to another rename.
+static IOException Failure(string call, int errno, string step, bool visible)
+{
     var kind = LinuxDirectoryBarrier.IsUnsupported(errno) ? UnsupportedPrefix : "FAIL";
     var outcome = visible
         ? " Outcome INDETERMINATE: the namespace change is visible but may not survive power loss. Report no success, do not retry automatically and do not prune WAL."
-        : string.Empty;
-    throw new IOException($"{kind}: {call} failed with errno {errno} ({Marshal.GetPInvokeErrorMessage(errno)}) during {step}.{outcome}");
+        : " No fallback was attempted.";
+    return new($"{kind}: {call} failed with errno {errno} ({Marshal.GetPInvokeErrorMessage(errno)}) during {step}.{outcome}");
 }
 
 // Writes a unique sibling, forces its data with Flush(true) (fsync), then publishes it with File.Move.
 static void Stage(string destination, byte[] payload, bool overwrite)
 {
-    const int BufferSize = 4096;
     var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
     try
     {
-        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize))
-        {
-            stream.Write(payload);
-            stream.Flush(flushToDisk: true);
-        }
-
+        WriteFlushed(temporary, payload);
         File.Move(temporary, destination, overwrite);
     }
     finally
     {
         File.Delete(temporary);
     }
+}
+
+// Creates a new file and forces its data with Flush(true) (fsync).
+static void WriteFlushed(string path, byte[] payload)
+{
+    const int BufferSize = 4096;
+    using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize);
+    stream.Write(payload);
+    stream.Flush(flushToDisk: true);
 }
 
 // Creates distinguishable content prefixed by its SHA-256 digest.
