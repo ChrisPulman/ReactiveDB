@@ -277,7 +277,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return schema.Read(document.RootElement, cancellationToken);
     }
 
-    /// <summary>Runs the transaction once and publishes only after the commit file is durable.</summary>
+    /// <summary>Runs the transaction once and publishes only after its complete commit file is staged.</summary>
     /// <param name="write">All operations in the transaction.</param>
     /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
     /// <returns>The committed database version.</returns>
