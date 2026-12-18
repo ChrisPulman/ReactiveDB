@@ -2,7 +2,7 @@
 
 ReactiveDB remains under development. Production readiness requires evidence for every open release blocker below, including the full engine scope already requested for this project. Passing coverage alone does not establish correctness, durability or operational suitability.
 
-This file contains open work only. Each task gets its own worktree, agent and reviewable PR. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
+The blocker tables list open work only. Each task gets its own worktree, agent and reviewable PR. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
 
 ## Issue and milestone tracking
 
@@ -31,7 +31,21 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 | --- | --- | --- |
 | R10 | Audit asynchronous execution ([#328](https://github.com/ChrisPulman/ReactiveDB/issues/328)) | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
 | R12 | Establish the supported platform matrix ([#329](https://github.com/ChrisPulman/ReactiveDB/issues/329)) | Publish supported operating systems and CPU architectures. Execute build, TUnit, persistence recovery and Native AOT checks for every claimed combination on .NET 10 and .NET 11 with analyzer versions 5.6.2 and zero warnings. |
-| R13 | Stabilize the public API ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)) | Review ownership, thread safety, exceptions, nullability, source-generated serialization and disposal. Add API compatibility checks and compile all documented examples against packaged assemblies. |
+
+### Completed API evidence
+
+**R13 ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)).** The
+[public API review](api-review.md) records contracts for 71 named exported types
+and 379 public member entries on each target. The
+[package compatibility gate](api-compatibility.md) compares both target
+assemblies with the latest published release and rejects per-framework API
+removals. The released baseline for this review was `0.0.1-alpha.3`.
+
+The [packaged example gate](api-compatibility.md#compile-documented-c-examples)
+compiled all 33 C# blocks as 22 programs on each target. Local Windows x64
+verification passed the warnings-as-errors solution build, the packaged
+Native AOT consumer runs, and 5,960 TUnit tests with exact 100% library line
+and branch coverage on both .NET 10 and .NET 11.
 
 ## Complete engine scope blockers
 

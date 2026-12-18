@@ -92,10 +92,8 @@ if (blocks.Length != ExpectedCount)
 }
 
 // Each range is one independent program; continuation blocks retain their original order.
-(int Start, int End, string Imports)[] groups =
-    [(0, InventoryEnd, string.Empty), (SalesStart, SalesEnd, string.Empty), (FileSample, FileSample, string.Empty), (CsvSample, CsvSample, string.Empty),
-     (UnnestSample, UnnestSample, "using ReactiveDB;\nusing ReactiveUI.Primitives.Async;\n"),
-     (UnpivotSample, UnpivotSample, "using ReactiveDB;\nusing ReactiveUI.Primitives;\nusing ReactiveUI.Primitives.Async;\n")];
+(int Start, int End)[] groups =
+    [(0, InventoryEnd), (SalesStart, SalesEnd), (FileSample, FileSample), (CsvSample, CsvSample), (UnnestSample, UnnestSample), (UnpivotSample, UnpivotSample)];
 
 var root = Directory.CreateTempSubdirectory("reactivedb-readme-");
 
@@ -117,7 +115,7 @@ try
     config.Save(Path.Combine(root.FullName, "NuGet.Config"));
     foreach (var framework in new[] { "net10.0", "net11.0" })
     {
-        foreach (var (start, end, imports) in groups)
+        foreach (var (start, end) in groups)
         {
             var dir = Directory.CreateDirectory(Path.Combine(root.FullName, $"{framework}-{start + 1}"));
             var project = new XElement(
@@ -133,7 +131,7 @@ try
             project.Save(Path.Combine(dir.FullName, "Sample.csproj"));
             await File.WriteAllTextAsync(
                 Path.Combine(dir.FullName, "Program.cs"),
-                imports + string.Join("\n", blocks[start..(end + 1)]));
+                string.Join("\n", blocks[start..(end + 1)]));
             var info = new ProcessStartInfo("dotnet") { WorkingDirectory = dir.FullName };
             foreach (var arg in new[] { "build", "Sample.csproj", "-c", "Release", "-m:1", "-nr:false", "-warnaserror", "--packages", Path.Combine(root.FullName, "packages") })
             {
@@ -163,7 +161,7 @@ namespace ReadmeSmoke
     {
         /// <summary>Matches each C# fenced sample.</summary>
         /// <returns>The sample matcher.</returns>
-        [GeneratedRegex(@"(?m)^\x60{3}csharp\n([\s\S]*?)^\x60{3}\s*$")]
+        [GeneratedRegex(@"(?m)^\x60{3}csharp(?:[ \t]+[^\n]+)?\n([\s\S]*?)^\x60{3}\s*$")]
         internal static partial Regex Blocks();
     }
 }
