@@ -155,6 +155,7 @@ internal static class SqlJsonWrite
     /// <exception cref="FormatException">Unsupported value.</exception>
     private static void Write(Utf8JsonWriter writer, object? value)
     {
+        value = value is TimeWithOffset clock ? clock.ToString() : value;
         switch (value)
         {
             case null:

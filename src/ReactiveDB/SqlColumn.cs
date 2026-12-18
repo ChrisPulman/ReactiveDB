@@ -12,7 +12,7 @@ internal sealed class SqlColumn
 {
     /// <summary>One identifier, a scalar or list type, and optional column constraints.</summary>
     private static readonly Regex Declaration = new(
-        @"\A(?<name>\w+)\s+(?<type>\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\s*\d*\s*\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
+        @"\A(?<name>\w+)\s+(?<type>(?i:TIME\s+WITH\s+TIME\s+ZONE)|\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\s*\d*\s*\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
