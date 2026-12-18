@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 #:project ../src/ReactiveDB/ReactiveDB.csproj
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using ReactiveDB;
 
@@ -195,16 +196,63 @@ static async Task VerifyRegistrationRecoveryAsync(string root, CancellationToken
         }
     }
 
-    await using var reopened = await DatabaseFile.OpenAsync(path, schema, token);
-    var snapshot = reopened.Current;
-    var rows = snapshot.Open(definition).Current.Rows;
-    if (snapshot.Version != version || rows.Count != 1 || !rows.TryGetValue(ExpectedKey, out var value) || value != ExpectedKey)
+    await using (var reopened = await DatabaseFile.OpenAsync(path, schema, token))
     {
-        throw new InvalidOperationException("Retry with the registered schema did not recover the typed row and version.");
+        var snapshot = reopened.Current;
+        var rows = snapshot.Open(definition).Current.Rows;
+        if (snapshot.Version != version || rows.Count != 1 || !rows.TryGetValue(ExpectedKey, out var value) || value != ExpectedKey)
+        {
+            throw new InvalidOperationException("Retry with the registered schema did not recover the typed row and version.");
+        }
     }
 
     await Console.Out.WriteLineAsync(
         "PASS: missing registration rejected (InvalidOperationException); checkpoint unchanged and retry recovered the typed row.".AsMemory(),
+        token);
+
+    await VerifyCheckpointCancellationAsync(root, path, definition, original, version, ExpectedKey, token);
+}
+
+static async Task VerifyCheckpointCancellationAsync(
+    string root,
+    string path,
+    TableDefinition<int, int> definition,
+    byte[] original,
+    long version,
+    int expectedKey,
+    CancellationToken token)
+{
+    using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
+    var context = new RecoveryDrill.DrillJsonContext(new() { Converters = { new RecoveryDrill.DrillJsonContext.CheckpointCancellationConverter(cancellation) } });
+    var schema = new DatabaseSchema().Register(definition, context.Int32Array);
+    await using (var database = await DatabaseFile.OpenAsync(path, schema, token))
+    {
+        try
+        {
+            await database.CheckpointPagedAsync(cancellation.Token);
+            throw new InvalidOperationException("Checkpoint unexpectedly published after the row encoder requested cancellation.");
+        }
+        catch (OperationCanceledException error) when (error.CancellationToken == cancellation.Token && cancellation.IsCancellationRequested)
+        {
+        }
+    }
+
+    var afterCancellation = await File.ReadAllBytesAsync(path, token);
+    using var staging = Directory.EnumerateFiles(root, "typed.dbrx.*.tmp").GetEnumerator();
+    if (!original.AsSpan().SequenceEqual(afterCancellation) || Path.Exists($"{path}.wal") || staging.MoveNext())
+    {
+        throw new InvalidOperationException("Cancelled checkpoint changed published files or left a staging file.");
+    }
+
+    await using var reopened = await DatabaseFile.OpenAsync(path, schema, token);
+    var rows = reopened.Current.Open(definition).Current.Rows;
+    if (reopened.Current.Version != version || rows.Count != 1 || !rows.TryGetValue(expectedKey, out var value) || value != expectedKey)
+    {
+        throw new InvalidOperationException("Cancelled checkpoint did not preserve the committed row and version.");
+    }
+
+    await Console.Out.WriteLineAsync(
+        "PASS: checkpoint cancelled during row encoding (OperationCanceledException); original checkpoint and row preserved.".AsMemory(),
         token);
 }
 
@@ -235,5 +283,19 @@ namespace RecoveryDrill
     [JsonSerializable(typeof(int[]))]
     internal sealed partial class DrillJsonContext : JsonSerializerContext
     {
+        /// <summary>Requests cancellation on writing the drill's typed row.</summary>
+        /// <param name="cancellation">Checkpoint cancellation source.</param>
+        internal sealed class CheckpointCancellationConverter(CancellationTokenSource cancellation) : JsonConverter<int>
+        {
+            /// <inheritdoc/>
+            public override int Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.GetInt32();
+
+            /// <inheritdoc/>
+            public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options)
+            {
+                writer.WriteNumberValue(value);
+                cancellation.Cancel();
+            }
+        }
     }
 }

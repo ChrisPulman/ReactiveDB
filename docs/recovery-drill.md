@@ -17,6 +17,8 @@ It also copies the valid source checkpoint and WAL into a separate disposable da
 
 A separate typed checkpoint starts with one committed row. Opening it without its source-generated schema registration must fail with `InvalidOperationException` and leave the checkpoint bytes unchanged, with no journal or staging file. The `.lock` sidecar may remain. Retrying with the registration must recover the same version and row.
 
+The typed fixture then requests cancellation from its row serializer during `CheckpointPagedAsync`. The operation must report `OperationCanceledException`, preserve the original checkpoint bytes, leave no journal or staging file, and reopen at the same version with the same committed row. This exercises cancellation before publication, not interruption during or after publication.
+
 ## Operational recovery
 
 1. Capture an immutable committed `DatabaseFile.Current` and pass it with the matching `DatabaseSchema` to `DatabaseBackup.WriteAsync`. Store the standalone backup separately from the live volume and record its capture time and version. A backup excludes commits made after the captured snapshot.
