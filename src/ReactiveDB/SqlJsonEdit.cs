@@ -24,6 +24,9 @@ internal static class SqlJsonEdit
     /// <summary>Value argument position.</summary>
     private const int ValueIndex = 2;
 
+    /// <summary>Maximum editing path depth.</summary>
+    private const int MaximumDepth = 64;
+
     /// <summary>Editing argument count.</summary>
     private const int EditCount = 3;
 
@@ -49,25 +52,31 @@ internal static class SqlJsonEdit
             throw new FormatException("Invalid JSON editing argument count.");
         }
 
-        return row =>
+        Func<T, object?> read = row =>
         {
-            var values = args.ConvertAll(arg => arg(row));
-            return values.Contains(null) ? null : Edit(name, values, remove);
+            var source = args[0](row);
+            var path = args[1](row);
+            var value = remove ? "null" : args[ValueIndex](row);
+            return source is null || path is null || value is null ? null : Edit(name, source, path, value, remove);
         };
+        return SqlDeclaredReader<T>.Bind(read, "JSON");
     }
 
     /// <summary>Applies an edit.</summary>
     /// <param name="name">Operation.</param>
-    /// <param name="values">Arguments.</param>
+    /// <param name="source">Document.</param>
+    /// <param name="pathValue">Path.</param>
+    /// <param name="value">Replacement.</param>
     /// <param name="remove">Whether removing.</param>
     /// <returns>JSON result.</returns>
     /// <exception cref="FormatException">Missing parent.</exception>
-    private static string? Edit(string name, List<object?> values, bool remove)
+    private static string? Edit(string name, object source, object pathValue, object value, bool remove)
     {
-        var path = Convert.ToString(values[1], CultureInfo.InvariantCulture)!;
+        var path = Convert.ToString(pathValue, CultureInfo.InvariantCulture)!;
         var tokens = Parse(path);
-        var root = JsonNode.Parse(Convert.ToString(values[0], CultureInfo.InvariantCulture)!);
-        var replacement = Replacement(values, remove);
+        ValidateDepth(tokens);
+        var root = JsonNode.Parse(Convert.ToString(source, CultureInfo.InvariantCulture)!);
+        var replacement = Replacement(value, remove);
         if (tokens.Count == 0)
         {
             var result = (name == Insert ? root : replacement)?.ToJsonString(OutputOptions) ?? "null";
@@ -359,11 +368,11 @@ internal static class SqlJsonEdit
     }
 
     /// <summary>Parses the replacement value.</summary>
-    /// <param name="values">Arguments.</param>
+    /// <param name="value">Replacement argument.</param>
     /// <param name="remove">Whether removing.</param>
-    /// <returns>Replacement.</returns>
-    private static JsonNode? Replacement(List<object?> values, bool remove) =>
-        remove ? null : JsonNode.Parse(Convert.ToString(values[ValueIndex], CultureInfo.InvariantCulture)!);
+    /// <returns>Parsed replacement node.</returns>
+    private static JsonNode? Replacement(object value, bool remove) =>
+        remove ? null : JsonNode.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!);
 
     /// <summary>Applies nested edits while preserving scalar parents.</summary>
     /// <param name="parent">Container.</param>
@@ -408,4 +417,15 @@ internal static class SqlJsonEdit
     /// <returns>Container.</returns>
     private static JsonNode Container(string token) =>
         token.StartsWith('[') ? new JsonArray() : new JsonObject();
+
+    /// <summary>Bounds recursive editing work.</summary>
+    /// <param name="tokens">Parsed path.</param>
+    /// <exception cref="FormatException">Path is too deep.</exception>
+    private static void ValidateDepth(List<string> tokens)
+    {
+        if (tokens.Count > MaximumDepth)
+        {
+            throw new FormatException("JSON editing path exceeds the maximum depth of 64.");
+        }
+    }
 }

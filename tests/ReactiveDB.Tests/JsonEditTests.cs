@@ -85,4 +85,22 @@ public sealed class JsonEditTests
     [Arguments("JSON_REMOVE")]
     public async Task Arity(string name) =>
         await Assert.That(() => SqlJsonEdit.Bind<int>(name, [])).Throws<FormatException>();
+
+    /// <summary>Bounds editing path depth for both grammars.</summary>
+    /// <param name="pointer">Whether using JSON Pointer.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Depth(bool pointer)
+    {
+        const int maximumDepth = 64;
+        var prefix = pointer ? string.Empty : "$";
+        var segment = pointer ? "/a" : ".a";
+        var path = prefix + string.Concat(Enumerable.Repeat(segment, maximumDepth));
+        var read = SqlJsonEdit.Bind<int>("JSON_REMOVE", [static _ => "{}", _ => path]);
+        await Assert.That(read(0)).IsEqualTo("{}");
+        var invalid = SqlJsonEdit.Bind<int>("JSON_SET", [static _ => "{}", _ => path + segment, static _ => "1"]);
+        await Assert.That(() => invalid(0)).Throws<FormatException>();
+    }
 }
