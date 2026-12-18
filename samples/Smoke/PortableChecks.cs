@@ -52,7 +52,19 @@ internal static class PortableChecks
             return false;
         }
 
-        return await CheckBackupAsync(directory, database).ConfigureAwait(false);
+        return await CheckCatalogAsync(database.Current).ConfigureAwait(false)
+            && await CheckBackupAsync(directory, database).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks table and schema discovery in the packaged consumer.</summary>
+    /// <param name="snapshot">Populated catalog.</param>
+    /// <returns>Whether both discovery statements returned the expected rows.</returns>
+    private static async Task<bool> CheckCatalogAsync(DatabaseSnapshot snapshot)
+    {
+        var table = await snapshot.QuerySql("SHOW", CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        var schemas = await snapshot.QuerySql("SHOW SCHEMAS FROM \"ReactiveDB\"", CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        return table["name"] is "portable" && schemas is [var systemSchema, var mainSchema]
+            && systemSchema["schema_name"] is "information_schema" && mainSchema["schema_name"] is "main";
     }
 
     /// <summary>Checks stream backup, integrity and reopen.</summary>
