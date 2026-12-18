@@ -68,7 +68,7 @@ internal static class SqlNesting
 
     /// <summary>Optional table alias.</summary>
     private static readonly Regex Alias = new(
-        @"\A\s+(?:(?<explicit>AS)\s+)?(?<name>\w+)(?:\s*\((?<aliases>\s*\w+(?:\s*,\s*\w+)*\s*)\))?",
+        """\A\s+(?:(?<explicit>AS)\s+)?(?<name>\w+)(?:\s*\((?<aliases>\s*(?:\w+|"(?:[^"]|"")+")(?:\s*,\s*(?:\w+|"(?:[^"]|"")+"))*\s*)\))?""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

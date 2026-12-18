@@ -65,7 +65,7 @@ internal static class SqlProjection
         {
             var alias = SqlGrammar.ColumnAlias.Match(names[index]);
             var input = alias.Success ? alias.Groups["input"].Value : names[index];
-            var output = alias.Success ? alias.Groups["output"].Value : input;
+            var output = alias.Success ? alias.Groups["output"].Value : SqlIdentifier.Decode(input);
             if (!alias.Success && mapping.ContainsKey(input))
             {
                 continue;

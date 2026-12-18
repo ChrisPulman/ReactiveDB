@@ -549,7 +549,7 @@ internal sealed class SqlScope(
             return pending.Then(result => Rename(result, columns));
         }
 
-        var names = columns.Split(',', StringSplitOptions.TrimEntries);
+        var names = Array.ConvertAll(SqlGrammar.Split(columns), SqlIdentifier.Decode);
         if (names.Length != input.Names.Length || new HashSet<string>(names, StringComparer.OrdinalIgnoreCase).Count != names.Length)
         {
             throw new FormatException("Column names must be unique and match the projection width.");
