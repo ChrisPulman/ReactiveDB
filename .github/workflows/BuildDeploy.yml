@@ -6,7 +6,7 @@ on:
       verifyOnly:
         description: Sign and verify without publishing to NuGet or creating a GitHub release
         type: boolean
-        default: true
+        default: false
       bump:
         description: Release level
         type: choice
