@@ -79,6 +79,20 @@ public sealed class ApproximateVectorGraphTests
         await Assert.That(static () => new ApproximateVectorGraph<int>([new(0, [0, 0])], Value2, 1, VectorSearchMetric.Cosine, 0, CancellationToken.None)).Throws<ArgumentException>();
     }
 
+    /// <summary>Validates query dimensions and preserves snapshot ownership with an oversized budget.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task GraphOwnsInputAndValidatesQuery()
+    {
+        float[] source = [1, 0];
+        var graph = new ApproximateVectorGraph<int>([new(0, source)], Value2, 1, VectorSearchMetric.Euclidean, 0, CancellationToken.None);
+        source[0] = float.NaN;
+        var hits = graph.Search([1, 0], 1, int.MaxValue, CancellationToken.None);
+        await Assert.That(hits[0].Distance).IsEqualTo(0D);
+        await Assert.That(() => graph.Search([1], 1, 1, CancellationToken.None)).Throws<ArgumentException>();
+        await Assert.That(() => graph.Search([1, float.NaN], 1, 1, CancellationToken.None)).Throws<ArgumentException>();
+    }
+
     /// <summary>Requires perfect recall on the documented bounded fixture.</summary>
     /// <returns>Completion.</returns>
     [Test]

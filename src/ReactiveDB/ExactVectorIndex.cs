@@ -23,15 +23,30 @@ internal sealed class ExactVectorIndex<TKey>
     /// <exception cref="ArgumentOutOfRangeException">Invalid bound or metric.</exception>
     internal ExactVectorIndex(IEnumerable<KeyValuePair<TKey, float[]>> vectors, int dimension)
     {
+        _entries = Capture(vectors, dimension, CancellationToken.None);
+        _dimension = dimension;
+    }
+
+    /// <summary>Creates a validated snapshot shared by the exact and graph index implementations.</summary>
+    /// <param name="vectors">Source entries.</param>
+    /// <param name="dimension">Required vector dimension.</param>
+    /// <param name="cancellationToken">Cancels enumeration.</param>
+    /// <returns>Owned vectors in input order.</returns>
+    /// <exception cref="ArgumentException">Invalid vector or duplicate key.</exception>
+    /// <exception cref="ArgumentNullException">Null input.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Invalid dimension.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation requested.</exception>
+    internal static KeyValuePair<TKey, float[]>[] Capture(IEnumerable<KeyValuePair<TKey, float[]>> vectors, int dimension, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(vectors);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(dimension);
-        _dimension = dimension;
         var keys = new HashSet<TKey>();
         var snapshot = new List<KeyValuePair<TKey, float[]>>();
         foreach (var entry in vectors)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             ArgumentNullException.ThrowIfNull(entry.Key);
-            Validate(entry.Value);
+            ExactVectorDistance.Validate(entry.Value, dimension);
             if (!keys.Add(entry.Key))
             {
                 throw new ArgumentException("Duplicate vector key.", nameof(vectors));
@@ -40,7 +55,7 @@ internal sealed class ExactVectorIndex<TKey>
             snapshot.Add(new(entry.Key, (float[])entry.Value.Clone()));
         }
 
-        _entries = snapshot.ToArray();
+        return snapshot.ToArray();
     }
 
     /// <summary>Returns the nearest accepted vectors with stable insertion-order ties.</summary>
@@ -55,7 +70,7 @@ internal sealed class ExactVectorIndex<TKey>
     /// <exception cref="ArgumentOutOfRangeException">Invalid bound or metric.</exception>
     internal VectorSearchHit<TKey>[] Search(float[] query, int k, VectorSearchMetric metric, Func<TKey, bool> filter, CancellationToken cancellationToken)
     {
-        Validate(query);
+        ExactVectorDistance.Validate(query, _dimension);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(k);
         ArgumentNullException.ThrowIfNull(filter);
         if (!Enum.IsDefined(metric))
@@ -89,27 +104,5 @@ internal sealed class ExactVectorIndex<TKey>
         }
 
         return result;
-    }
-
-    /// <summary>Validates owned and query vectors.</summary>
-    /// <param name="vector">Vector to validate.</param>
-    /// <exception cref="ArgumentException">Invalid vector or arguments.</exception>
-    /// <exception cref="ArgumentNullException">Null argument.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">Invalid bound or metric.</exception>
-    private void Validate(float[] vector)
-    {
-        ArgumentNullException.ThrowIfNull(vector);
-        if (vector.Length != _dimension)
-        {
-            throw new ArgumentException("Vector dimension mismatch.", nameof(vector));
-        }
-
-        foreach (var component in vector)
-        {
-            if (!float.IsFinite(component))
-            {
-                throw new ArgumentException("Vector components must be finite.", nameof(vector));
-            }
-        }
     }
 }

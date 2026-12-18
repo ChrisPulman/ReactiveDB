@@ -45,24 +45,15 @@ internal sealed class ApproximateVectorGraph<TKey>
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var snapshot = new List<KeyValuePair<TKey, float[]>>();
-        foreach (var entry in vectors)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ArgumentNullException.ThrowIfNull(entry.Value);
-            snapshot.Add(new(entry.Key, (float[])entry.Value.Clone()));
-        }
-
-        _entries = snapshot.ToArray();
-        _ = new ExactVectorIndex<TKey>(_entries, dimension);
+        _entries = ExactVectorIndex<TKey>.Capture(vectors, dimension, cancellationToken);
         _dimension = dimension;
         _metric = metric;
         _entry = _entries.Length == 0 ? 0 : (int)((uint)seed % (uint)_entries.Length);
         _neighbors = new int[_entries.Length][];
+        var heap = new PriorityQueue<int, (double Distance, int Order)>();
         for (var index = 0; index < _entries.Length; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var heap = new PriorityQueue<int, (double Distance, int Order)>();
             for (var candidate = 0; candidate < _entries.Length; candidate++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -103,13 +94,15 @@ internal sealed class ApproximateVectorGraph<TKey>
         ArgumentNullException.ThrowIfNull(query);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(k);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(candidateBreadth);
-        _ = new ExactVectorIndex<int>([new(0, query)], _dimension);
+        ExactVectorDistance.Validate(query, _dimension);
         cancellationToken.ThrowIfCancellationRequested();
         var frontier = new PriorityQueue<int, (double Distance, int Order)>();
-        var visited = new HashSet<int>();
-        var hits = new List<(int Order, double Distance)>();
+        var capacity = Math.Min(_entries.Length, candidateBreadth);
+        var visited = new HashSet<int>(capacity);
+        var hits = new List<(int Order, double Distance)>(capacity);
         if (_entries.Length > 0)
         {
+            _ = visited.Add(_entry);
             Visit(_entry);
         }
 
@@ -123,7 +116,7 @@ internal sealed class ApproximateVectorGraph<TKey>
                     break;
                 }
 
-                if (!visited.Contains(neighbor))
+                if (visited.Add(neighbor))
                 {
                     Visit(neighbor);
                 }
@@ -147,7 +140,6 @@ internal sealed class ApproximateVectorGraph<TKey>
         void Visit(int order)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _ = visited.Add(order);
             var distance = ExactVectorDistance.Measure(query, _entries[order].Value, _metric);
             hits.Add((order, distance));
             frontier.Enqueue(order, (distance, order));
