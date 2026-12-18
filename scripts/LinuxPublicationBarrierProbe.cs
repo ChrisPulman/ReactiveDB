@@ -7,9 +7,8 @@
 #:property AllowUnsafeBlocks=true
 #:property PublishDocumentationFile=false
 #:include LinuxDirectoryBarrier.cs
+#:include LinuxProbeFiles.cs
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using ReactiveDB.Verification;
 
 const int Passed = 0;
@@ -96,12 +95,16 @@ static async Task<int> ProbeAsync(string parent)
     }
     catch (IOException error)
     {
-        await Console.Out.WriteLineAsync(error.Message);
-        return error.Message.StartsWith(UnsupportedPrefix, StringComparison.Ordinal) ? Unsupported : Failed;
+        var unsupported = error.Message.StartsWith(UnsupportedPrefix, StringComparison.Ordinal);
+        var labelled = unsupported || error.Message.StartsWith("FAIL", StringComparison.Ordinal);
+        await Console.Out.WriteLineAsync(labelled ? error.Message : $"FAIL: {error.GetType().Name}: {error.Message} No retry was attempted.");
+        await LinuxProbeFiles.ReportInventoryAsync(root);
+        return unsupported ? Unsupported : Failed;
     }
     catch (Exception error) when (error is UnauthorizedAccessException or InvalidOperationException)
     {
         await Console.Out.WriteLineAsync($"FAIL: {error.GetType().Name}: {error.Message}");
+        await LinuxProbeFiles.ReportInventoryAsync(root);
         return Failed;
     }
     finally
@@ -121,9 +124,9 @@ static async Task PublishAsync(string root)
     await Report("mkdir database; fsync(database); fsync(parent)");
 
     var checkpoint = Path.Combine(database, "probe.dbrx");
-    Stage(checkpoint, Payload("checkpoint-1"), overwrite: false);
+    LinuxProbeFiles.Stage(checkpoint, LinuxProbeFiles.Payload("checkpoint-1"), overwrite: false);
     Barrier(database, "initial checkpoint publication", visible: true);
-    await Report("stage; Flush(true); File.Move(no overwrite); fsync(database)");
+    await Report("stage; fsync(staged file); File.Move(no overwrite); fsync(database)");
 
     var journal = $"{checkpoint}.wal";
     _ = Directory.CreateDirectory(journal);
@@ -132,20 +135,20 @@ static async Task PublishAsync(string root)
     await Report("mkdir journal; fsync(journal); fsync(database)");
 
     var segment = Path.Combine(journal, $"{1:D20}.wal");
-    Stage(segment, Payload("segment-1"), overwrite: false);
+    LinuxProbeFiles.Stage(segment, LinuxProbeFiles.Payload("segment-1"), overwrite: false);
     Barrier(journal, "journal segment publication", visible: true);
-    await Report("stage segment; Flush(true); File.Move(no overwrite); fsync(journal)");
+    await Report("stage segment; fsync(staged file); File.Move(no overwrite); fsync(journal)");
 
-    var replacement = Payload("checkpoint-2");
-    Stage(checkpoint, replacement, overwrite: true);
+    var replacement = LinuxProbeFiles.Payload("checkpoint-2");
+    LinuxProbeFiles.Stage(checkpoint, replacement, overwrite: true);
     Barrier(database, "checkpoint replacement rename", visible: true);
-    await Report("stage; Flush(true); File.Move(overwrite); fsync(database) before pruning");
+    await Report("stage; fsync(staged file); File.Move(overwrite); fsync(database) before pruning");
 
     File.Delete(segment);
     Barrier(journal, "covered segment removal", visible: true);
     await Report("delete covered segment; fsync(journal)");
 
-    Verify(root, checkpoint, replacement, journal);
+    LinuxProbeFiles.Verify(root, checkpoint, replacement, journal);
     await Report("readback matches replacement; journal empty; no staging files remain");
 }
 
@@ -155,13 +158,13 @@ static async Task PublishNoReplaceAsync(string directory)
     const string Existing = "existing.dbrx";
     const string Published = "published.dbrx";
     var existing = Path.Combine(directory, Existing);
-    var original = Payload("existing");
-    Stage(existing, original, overwrite: false);
+    var original = LinuxProbeFiles.Payload("existing");
+    LinuxProbeFiles.Stage(existing, original, overwrite: false);
     Barrier(directory, "existing destination publication", visible: true);
 
     var staging = $"{Published}.{Guid.NewGuid():N}.tmp";
-    var candidate = Payload("candidate");
-    WriteFlushed(Path.Combine(directory, staging), candidate);
+    var candidate = LinuxProbeFiles.Payload("candidate");
+    LinuxProbeFiles.WriteFlushed(Path.Combine(directory, staging), candidate);
     var refused = LinuxDirectoryBarrier.RenameNoReplaceAndSync(directory, staging, Existing, out var call);
     if (refused == 0)
     {
@@ -173,8 +176,8 @@ static async Task PublishNoReplaceAsync(string directory)
         throw Failure(call, refused, "no-replace refusal of an existing destination", visible: false);
     }
 
-    Require(existing, original, "existing destination changed after EEXIST");
-    Require(Path.Combine(directory, staging), candidate, "staging file changed after EEXIST");
+    LinuxProbeFiles.Require(existing, original, "existing destination changed after EEXIST");
+    LinuxProbeFiles.Require(Path.Combine(directory, staging), candidate, "staging file changed after EEXIST");
     await Report("renameat2(RENAME_NOREPLACE) onto an existing name returns EEXIST; both files unchanged");
 
     var published = LinuxDirectoryBarrier.RenameNoReplaceAndSync(directory, staging, Published, out call);
@@ -189,22 +192,13 @@ static async Task PublishNoReplaceAsync(string directory)
         throw Failure(call, published, "no-replace publication", visible);
     }
 
-    Require(Path.Combine(directory, Published), candidate, "no-replace publication content differs");
+    LinuxProbeFiles.Require(Path.Combine(directory, Published), candidate, "no-replace publication content differs");
     if (File.Exists(Path.Combine(directory, staging)))
     {
         throw new IOException("FAIL: staging name remains after no-replace publication.");
     }
 
-    await Report("stage; Flush(true); renameat2(dirfd, RENAME_NOREPLACE); fsync(same dirfd)");
-}
-
-// Requires a file to hold exactly the expected bytes.
-static void Require(string path, byte[] expected, string message)
-{
-    if (!File.ReadAllBytes(path).AsSpan().SequenceEqual(expected))
-    {
-        throw new IOException($"FAIL: {message}.");
-    }
+    await Report("stage; fsync(staged file); renameat2(dirfd, RENAME_NOREPLACE); fsync(same dirfd)");
 }
 
 // Proves the architecture's O_DIRECTORY value is honored before trusting directory opens.
@@ -247,55 +241,6 @@ static IOException Failure(string call, int errno, string step, bool visible)
         ? " Outcome INDETERMINATE: the namespace change is visible but may not survive power loss. Report no success, do not retry automatically and do not prune WAL."
         : " No fallback was attempted.";
     return new($"{kind}: {call} failed with errno {errno} ({Marshal.GetPInvokeErrorMessage(errno)}) during {step}.{outcome}");
-}
-
-// Writes a unique sibling, forces its data with Flush(true) (fsync), then publishes it with File.Move.
-static void Stage(string destination, byte[] payload, bool overwrite)
-{
-    var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
-    try
-    {
-        WriteFlushed(temporary, payload);
-        File.Move(temporary, destination, overwrite);
-    }
-    finally
-    {
-        File.Delete(temporary);
-    }
-}
-
-// Creates a new file and forces its data with Flush(true) (fsync).
-static void WriteFlushed(string path, byte[] payload)
-{
-    const int BufferSize = 4096;
-    using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize);
-    stream.Write(payload);
-    stream.Flush(flushToDisk: true);
-}
-
-// Creates distinguishable content prefixed by its SHA-256 digest.
-static byte[] Payload(string label)
-{
-    var body = Encoding.UTF8.GetBytes($"{label}:{Guid.NewGuid():N}");
-    return [.. SHA256.HashData(body), .. body];
-}
-
-// Confirms the published namespace state from a fresh read.
-static void Verify(string root, string checkpoint, byte[] expected, string journal)
-{
-    var actual = File.ReadAllBytes(checkpoint);
-    var digest = SHA256.HashData(actual.AsSpan(SHA256.HashSizeInBytes));
-    if (!actual.AsSpan().SequenceEqual(expected) || !digest.AsSpan().SequenceEqual(actual.AsSpan(0, SHA256.HashSizeInBytes)))
-    {
-        throw new IOException("FAIL: checkpoint readback differs from the replacement payload.");
-    }
-
-    using var entries = Directory.EnumerateFileSystemEntries(journal).GetEnumerator();
-    using var staging = Directory.EnumerateFiles(root, "*.tmp", SearchOption.AllDirectories).GetEnumerator();
-    if (entries.MoveNext() || staging.MoveNext())
-    {
-        throw new IOException("FAIL: unexpected journal or staging entries remain.");
-    }
 }
 
 // Prints one completed step.

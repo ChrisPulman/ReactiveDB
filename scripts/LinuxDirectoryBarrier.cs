@@ -4,6 +4,7 @@
 
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace ReactiveDB.Verification;
 
@@ -120,6 +121,15 @@ internal static partial class LinuxDirectoryBarrier
 
         call = "close";
         return closed ? 0 : closeError;
+    }
+
+    /// <summary>Calls fsync once on an open file without the error filtering performed by FileStream.Flush(true).</summary>
+    /// <param name="handle">Open file handle.</param>
+    /// <returns>Zero on success; otherwise the reported errno.</returns>
+    internal static int SyncFile(SafeFileHandle handle)
+    {
+        ArgumentNullException.ThrowIfNull(handle);
+        return FsyncHandle(handle) == 0 ? 0 : Marshal.GetLastPInvokeError();
     }
 
     /// <summary>Attempts to open a regular file with O_DIRECTORY to prove the flag value.</summary>
@@ -255,6 +265,14 @@ internal static partial class LinuxDirectoryBarrier
     [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int Fsync(int descriptor);
+
+    /// <summary>Calls fsync(2) on a reference-counted handle.</summary>
+    /// <remarks>The handle value carries the int descriptor in its low bits; x64 and Arm64 pass it in a full register.</remarks>
+    /// <param name="handle">Open file handle.</param>
+    /// <returns>Zero, or -1.</returns>
+    [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int FsyncHandle(SafeFileHandle handle);
 
     /// <summary>Calls close(2).</summary>
     /// <param name="descriptor">Open descriptor.</param>
