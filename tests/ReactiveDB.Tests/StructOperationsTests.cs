@@ -37,4 +37,12 @@ public sealed class StructOperationsTests
             await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync()).Throws<FormatException>();
         }
     }
+
+    /// <summary>Searches tuples directly in order.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TupleSearch() => GroupingAssertions.CheckAsync(
+        "SELECT struct_position(struct_values(struct_pack(a := 1,b := 2)),2), "
+        + "struct_contains(struct_values(struct_pack(a := 1,b := 2)),3)", [[Second, false]]);
 }

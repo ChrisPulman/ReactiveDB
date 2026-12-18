@@ -54,15 +54,16 @@ internal static class SqlStructOperations
             return null;
         }
 
-        var values = Read(source, name == KeysFunction);
+        Validate(source);
+
         if (name == KeysFunction)
         {
-            return values;
+            return Read(source, true);
         }
 
         if (name == ValuesFunction)
         {
-            return new SqlTuple(values);
+            return new SqlTuple(Read(source, false));
         }
 
         if (name == ContainsFunction && probe is null)
@@ -70,12 +71,10 @@ internal static class SqlStructOperations
             return null;
         }
 
-        for (var index = 0; index < values.Length; index++)
+        var position = Find(source, probe);
+        if (position.HasValue)
         {
-            if (SqlJoinKeys.Equal(values[index], probe))
-            {
-                return name == ContainsFunction ? true : (object)(index + 1);
-            }
+            return name == ContainsFunction ? true : (object)position.Value;
         }
 
         return name == ContainsFunction ? false : null;
@@ -88,19 +87,23 @@ internal static class SqlStructOperations
     /// <exception cref="FormatException">Invalid container.</exception>
     private static object?[] Read(object source, bool keys)
     {
-        var result = new List<object?>();
+        object?[] result;
         if (source is IReadOnlyDictionary<string, object?> fields)
         {
+            result = new object?[fields.Count];
+            var index = 0;
             foreach (var pair in fields)
             {
-                result.Add(keys ? pair.Key : pair.Value);
+                result[index] = keys ? pair.Key : pair.Value;
+                index++;
             }
         }
         else if (source is SqlTuple tuple && !keys)
         {
-            foreach (var value in tuple)
+            result = new object?[tuple.Count];
+            for (var index = 0; index < tuple.Count; index++)
             {
-                result.Add(value);
+                result[index] = tuple[index];
             }
         }
         else
@@ -108,6 +111,50 @@ internal static class SqlStructOperations
             throw new FormatException("Expected a compatible struct or tuple.");
         }
 
-        return result.ToArray();
+        return result;
+    }
+
+    /// <summary>Finds the first matching entry without copying fields.</summary>
+    /// <param name="source">Validated container.</param>
+    /// <param name="probe">Search value.</param>
+    /// <returns>One-based position or null.</returns>
+    private static int? Find(object source, object? probe)
+    {
+        if (source is IReadOnlyDictionary<string, object?> fields)
+        {
+            var position = 0;
+            foreach (var pair in fields)
+            {
+                position++;
+                if (SqlJoinKeys.Equal(pair.Value, probe))
+                {
+                    return position;
+                }
+            }
+        }
+        else
+        {
+            var tuple = (SqlTuple)source;
+            for (var index = 0; index < tuple.Count; index++)
+            {
+                if (SqlJoinKeys.Equal(tuple[index], probe))
+                {
+                    return index + 1;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Validates the container before null search handling.</summary>
+    /// <param name="source">Container.</param>
+    /// <exception cref="FormatException">Invalid container.</exception>
+    private static void Validate(object source)
+    {
+        if (source is not (IReadOnlyDictionary<string, object?> or SqlTuple))
+        {
+            throw new FormatException("Expected a compatible struct or tuple.");
+        }
     }
 }
