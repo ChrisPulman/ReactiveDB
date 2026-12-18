@@ -76,6 +76,19 @@ internal static class ParquetLz4
     {
         ArgumentNullException.ThrowIfNull(compressed);
         ArgumentOutOfRangeException.ThrowIfNegative(expectedLength);
+        return DecompressBounded(compressed, expectedLength, true);
+    }
+
+    /// <summary>Decodes one raw block within a bounded destination.</summary>
+    /// <param name="compressed">Raw bytes.</param>
+    /// <param name="expectedLength">Output bound.</param>
+    /// <param name="exact">Whether the bound must be filled.</param>
+    /// <returns>Decoded bytes.</returns>
+    /// <exception cref="FormatException">Invalid compressed block.</exception>
+    internal static byte[] DecompressBounded(byte[] compressed, int expectedLength, bool exact)
+    {
+        ArgumentNullException.ThrowIfNull(compressed);
+        ArgumentOutOfRangeException.ThrowIfNegative(expectedLength);
         var output = new byte[expectedLength];
         var input = 0;
         var written = 0;
@@ -94,12 +107,9 @@ internal static class ParquetLz4
             written += literals;
             if (input == compressed.Length)
             {
-                if (written != expectedLength)
-                {
-                    throw new FormatException("LZ4 output length mismatch.");
-                }
+                ValidateLength(written, expectedLength, exact);
 
-                return output;
+                return output[..written];
             }
 
             if (compressed.Length - input < OffsetBytes)
@@ -123,6 +133,19 @@ internal static class ParquetLz4
         }
 
         throw new FormatException("Missing LZ4 final sequence.");
+    }
+
+    /// <summary>Validates the decoded block size.</summary>
+    /// <param name="written">Decoded size.</param>
+    /// <param name="expected">Expected size.</param>
+    /// <param name="exact">Whether exact size is required.</param>
+    /// <exception cref="FormatException">Size mismatch.</exception>
+    private static void ValidateLength(int written, int expected, bool exact)
+    {
+        if (exact && written != expected)
+        {
+            throw new FormatException("LZ4 output length mismatch.");
+        }
     }
 
     /// <summary>Writes optional length extension bytes.</summary>

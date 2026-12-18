@@ -1,0 +1,1 @@
+Parquet legacy LZ4 pages (codec 5) accept big endian block lengths followed by length prefixed raw compressed chunks. Multiple chunks and blocks are bounded by the page output length. Legacy unframed pages are retried as raw blocks. Codec 7 continues to require a raw block.
