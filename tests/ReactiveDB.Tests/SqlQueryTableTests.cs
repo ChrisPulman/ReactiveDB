@@ -21,6 +21,7 @@ public sealed class SqlQueryTableTests
     /// <returns>Completion.</returns>
     [Test]
     [Arguments("query_table('a')")]
+    [Arguments("QuErY_TaBlE('a')")]
     [Arguments("query_table(['a'])")]
     [Arguments("query_table(['a','a'], false)")]
     [Arguments("query_table(['a','a'], by_name:=false)")]
@@ -102,5 +103,17 @@ public sealed class SqlQueryTableTests
         var database = new Database();
         await database.ExecuteSqlAsync(CreateInput, CancellationToken.None);
         await Assert.That(() => database.Current.QuerySql("SELECT * FROM query_table(['a','missing'])", CancellationToken.None)).Throws<KeyNotFoundException>();
+    }
+
+    /// <summary>Captures the submitted query before expanding a catalog table source.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task CurrentQueryPreservesSourceText()
+    {
+        const string sql = "SELECT current_query() AS text FROM query_table('a')";
+        var database = new Database();
+        await database.ExecuteSqlAsync(CreateInput, CancellationToken.None);
+        var row = await database.Current.QuerySql(sql, CancellationToken.None).SingleAsync();
+        await Assert.That(row["text"]).IsEqualTo(sql);
     }
 }

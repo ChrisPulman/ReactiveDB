@@ -38,6 +38,11 @@ internal static class SqlQueryTable
     internal static string Rewrite(string sql)
     {
         ArgumentNullException.ThrowIfNull(sql);
+        if (!sql.Contains("query_table", StringComparison.OrdinalIgnoreCase))
+        {
+            return sql;
+        }
+
         StringBuilder? result = null;
         var offset = 0;
         foreach (var call in Calls.EnumerateMatches(sql))
@@ -47,7 +52,7 @@ internal static class SqlQueryTable
                 continue;
             }
 
-            if (!Source.IsMatch(sql[..call.Index]))
+            if (!Source.IsMatch(sql.AsSpan(0, call.Index)))
             {
                 throw new FormatException("query_table requires a FROM or JOIN source.");
             }
