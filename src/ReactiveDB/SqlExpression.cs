@@ -605,6 +605,11 @@ internal sealed partial class SqlExpression<T>(
             return DatePartFields();
         }
 
+        if (name.Equals("MAKE_TYPE", StringComparison.OrdinalIgnoreCase))
+        {
+            return MakeType();
+        }
+
         return SqlStructEdit.Named(name) ? StructPack(name.ToUpperInvariant()) : OrdinaryCall(name);
     }
 

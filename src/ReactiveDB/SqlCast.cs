@@ -97,6 +97,7 @@ internal static class SqlCast
         Register(Floating<double>, new("DOUBLE", doublePrecision, binary), "FLOAT8");
         Register(Truth, new("BOOLEAN"), "BOOL", "LOGICAL");
         Register(Format, new("VARCHAR"), "TEXT", "STRING", "CHAR", "BPCHAR");
+        Register(LogicalType, new("TYPE"));
         Register(SqlJsonCast.Convert, new("JSON"));
         Register(SqlInterval.Convert, new("INTERVAL"));
         Register(SqlTemporal.Date, new("DATE", TimePrecision: 0));
@@ -128,6 +129,14 @@ internal static class SqlCast
         string text when Guid.TryParse(text, out var parsed) => parsed,
         _ => null,
     };
+
+    /// <summary>Retains logical type values for materialized TYPE columns.</summary>
+    /// <param name="value">The input value.</param>
+    /// <returns>The logical type.</returns>
+    /// <exception cref="InvalidCastException">The input is not a logical type.</exception>
+    private static object LogicalType(object value) => value is SqlLogicalType type
+        ? type
+        : throw new InvalidCastException("TYPE requires a logical type value.");
 
     /// <summary>Checks whether an input has a numeric or Boolean representation.</summary>
     /// <param name="value">Input scalar.</param>
