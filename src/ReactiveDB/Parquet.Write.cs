@@ -413,6 +413,7 @@ public static partial class Parquet
         /// <returns>Stored bytes.</returns>
         private byte[] Compress(byte[] body) => compression switch
         {
+            ParquetCompression.Zstandard => ParquetZstandard.Compress(body),
             ParquetCompression.Brotli => ParquetBrotli.Compress(body),
             ParquetCompression.Lz4Raw => ParquetLz4.Compress(body),
             ParquetCompression.Gzip => ParquetGzip.Compress(body),
@@ -492,8 +493,15 @@ public static partial class Parquet
             meta.Int(1, type.Id);
             meta.List(WriteValue2, WriteValue5, dictionary is null ? [WriteNumber(0), WriteNumber(WriteValue3)] : [WriteNumber(0), WriteNumber(WriteValue3), WriteNumber(WriteValue8)]);
             meta.List(WriteValue3, WriteValue8, [WriteString(c.Key)]);
+            const int ZstandardWireCodec = 6;
             const int Lz4RawWireCodec = 7;
-            meta.Int(WriteValue4, compression switch { ParquetCompression.Brotli => WriteValue4, ParquetCompression.Lz4Raw => Lz4RawWireCodec, _ => (int)compression });
+            meta.Int(WriteValue4, compression switch
+            {
+                ParquetCompression.Brotli => WriteValue4,
+                ParquetCompression.Zstandard => ZstandardWireCodec,
+                ParquetCompression.Lz4Raw => Lz4RawWireCodec,
+                _ => (int)compression,
+            });
             meta.Int(WriteValue5, _batch.Count, true);
             meta.Int(WriteValue6, header.Length + body.Length + dictionaryRawSize, true);
             meta.Int(WriteValue7, length + dictionaryStoredSize, true);

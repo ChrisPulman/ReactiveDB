@@ -7,6 +7,18 @@ namespace ReactiveDB;
 /// <summary>Bounded managed Zstandard page decoding.</summary>
 internal static class ParquetZstandard
 {
+    /// <summary>Compresses a bounded page into a Zstandard frame.</summary>
+    /// <param name="data">Uncompressed page bytes.</param>
+    /// <returns>Compressed frame.</returns>
+    internal static byte[] Compress(byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        const int maximumPageBytes = 67_108_864;
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(data.Length, maximumPageBytes);
+        using var compressor = new ZstdSharp.Compressor();
+        return compressor.Wrap(data).ToArray();
+    }
+
     /// <summary>Decodes into an explicitly bounded page buffer.</summary>
     /// <param name="compressed">Compressed page.</param>
     /// <param name="expectedLength">Exact output length.</param>
