@@ -16,6 +16,9 @@ internal static class SqlJsonTable
     /// <summary>Maximum number of traversal arguments.</summary>
     private const int MaximumArguments = 2;
 
+    /// <summary>Column label grammar group.</summary>
+    private const string ColumnGroup = "column";
+
     /// <summary>Text SQL declaration.</summary>
     private const string StringType = "VARCHAR";
 
@@ -59,7 +62,8 @@ internal static class SqlJsonTable
             var close = SqlNesting.Close(sql, source.Index + source.Length);
             var name = source.Groups["function"].Value;
             var statement = Projection(SqlGrammar.Parse(string.Concat(sql.AsSpan(0, source.Index), "FROM ", name, sql.AsSpan(close + 1))));
-            var columns = Columns();
+            var names = Aliases(statement);
+            var columns = Columns(names);
             var arguments = SqlGrammar.Split(sql[(source.Index + source.Length)..close]);
             if (arguments.Length > MaximumArguments)
             {
@@ -69,10 +73,11 @@ internal static class SqlJsonTable
             var jsonArgument = Argument(arguments[0], queries);
             var rootArgument = Argument(arguments.Length == MaximumArguments ? arguments[1] : "'$'", queries);
             var rows = ReadBound(jsonArgument, rootArgument, name.Equals("json_tree", StringComparison.OrdinalIgnoreCase), token);
+            rows = rows.Select(row => Rename(row, names));
             var qualified = new Dictionary<string, Func<Row, object?>>(columns, StringComparer.OrdinalIgnoreCase);
             SqlProjection.Qualify(statement, columns, qualified);
-            var result = SqlExtensions.Bind(rows, statement, qualified, token, Names, queries);
-            return SqlVirtualColumns.Bare(statement)
+            var result = SqlExtensions.Bind(rows, statement, qualified, token, names, queries);
+            return Bare(statement)
                 ? result with
                 {
                     Rows = rows,
@@ -114,7 +119,9 @@ internal static class SqlJsonTable
             }
 
             var call = sql[match.Groups["call"].Index..(close + 1)];
-            sql = $"{sql[..match.Index]}{prefix} (SELECT * FROM {call}){sql[(close + 1)..]}";
+            var suffix = SqlNesting.SkipAlias(sql[(close + 1)..], out var aliases);
+            var labels = aliases.Length == 0 ? string.Empty : $" AS __json_labels({aliases})";
+            sql = $"{sql[..match.Index]}{prefix} (SELECT * FROM {call}{labels}){suffix}";
         }
 
         return sql;
@@ -123,12 +130,12 @@ internal static class SqlJsonTable
     /// <summary>Expands qualified stars while excluding virtual fields.</summary>
     /// <param name="statement">Selection over the replacement source name.</param>
     /// <returns>Selection with visible qualified fields.</returns>
-    /// <exception cref="FormatException">Unsupported joins or column aliases.</exception>
+    /// <exception cref="FormatException">Unsupported joins or invalid column aliases.</exception>
     internal static Match Projection(Match statement)
     {
-        if (statement.Groups["right"].Success || statement.Groups["column"].Success)
+        if (statement.Groups["right"].Success)
         {
-            throw new FormatException("JSON table joins and column alias lists are not supported.");
+            throw new FormatException("JSON table joins must be expanded before binding.");
         }
 
         var qualifier = SqlProjection.Source(statement, false);
@@ -141,13 +148,14 @@ internal static class SqlJsonTable
                 continue;
             }
 
-            var fields = new string[Names.Length];
+            var names = Aliases(statement);
+            var fields = new string[names.Length];
             for (var field = 0; field < fields.Length; field++)
             {
-                fields[field] = $"{qualifier}.{Names[field]}";
+                fields[field] = $"{qualifier}.{names[field]}";
             }
 
-            var selected = new SqlStar(Names, fields).Select(terms[index]);
+            var selected = new SqlStar(names, fields).Select(terms[index]);
             var output = new string[selected.Count];
             for (var field = 0; field < output.Length; field++)
             {
@@ -158,6 +166,67 @@ internal static class SqlJsonTable
         }
 
         return SqlGrammar.Parse(string.Concat(statement.ValueSpan[..selection.Index], string.Join(",", terms), statement.ValueSpan[(selection.Index + selection.Length)..]));
+    }
+
+    /// <summary>Detects an unmodified wildcard scan with optional labels.</summary>
+    /// <param name="statement">Traversal selection.</param>
+    /// <returns>Whether all raw rows are selected.</returns>
+    private static bool Bare(Match statement)
+    {
+        var group = statement.Groups["alias"].Success ? statement.Groups["alias"] : statement.Groups["table"];
+        if (statement.Groups[ColumnGroup].Success)
+        {
+            group = statement.Groups[ColumnGroup];
+        }
+
+        var suffix = statement.ValueSpan[(group.Index + group.Length)..].Trim();
+        return statement.Groups["select"].Value == "*" && !statement.Groups["unique"].Success && (suffix.IsEmpty || suffix.SequenceEqual(")"));
+    }
+
+    /// <summary>Resolves a partial list of visible source labels.</summary>
+    /// <param name="statement">Source statement.</param>
+    /// <returns>Visible source names.</returns>
+    /// <exception cref="FormatException">Invalid source label count or duplicate names.</exception>
+    private static string[] Aliases(Match statement)
+    {
+        var names = (string[])Names.Clone();
+        if (statement.Groups[ColumnGroup].Success)
+        {
+            var aliases = SqlGrammar.Split(statement.Groups[ColumnGroup].Value);
+            if (aliases.Length > names.Length)
+            {
+                throw new FormatException("Too many JSON traversal column aliases.");
+            }
+
+            aliases.CopyTo(names, 0);
+            if (new HashSet<string>(names, StringComparer.OrdinalIgnoreCase).Count != names.Length
+                || Array.Exists(names, static name => name.Equals("json", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("root", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals(RowId, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new FormatException("JSON traversal aliases must be unique.");
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>Relabels visible fields while retaining virtual fields.</summary>
+    /// <param name="row">Traversal row.</param>
+    /// <param name="names">Visible labels.</param>
+    /// <returns>Relabeled row.</returns>
+    private static Dictionary<string, object?> Rename(Row row, string[] names)
+    {
+        var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < names.Length; index++)
+        {
+            result.Add(names[index], row[Names[index]]);
+        }
+
+        result.Add("json", row["json"]);
+        result.Add("root", row["root"]);
+        result.Add(RowId, row[RowId]);
+        return result;
     }
 
     /// <summary>Binds an argument without putting document values into SQL.</summary>
@@ -193,14 +262,16 @@ internal static class SqlJsonTable
     }
 
     /// <summary>Creates typed accessors including virtual columns.</summary>
+    /// <param name="visible">Visible source labels.</param>
     /// <returns>Unqualified input mapping.</returns>
-    private static Dictionary<string, Func<Row, object?>> Columns()
+    private static Dictionary<string, Func<Row, object?>> Columns(string[] visible)
     {
         var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
-        string[] names = [.. Names, "json", "root", RowId];
+        string[] names = [.. visible, "json", "root", RowId];
         foreach (var column in names)
         {
-            var type = Declaration(column);
+            var position = Array.IndexOf(visible, column);
+            var type = Declaration(position < 0 ? column : Names[position]);
             columns.Add(column, SqlDeclaredReader<Row>.Bind(row => row[column], type));
         }
 

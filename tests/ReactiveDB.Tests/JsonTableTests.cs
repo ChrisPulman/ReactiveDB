@@ -112,7 +112,7 @@ public sealed class JsonTableTests
         foreach (var sql in new[]
         {
             "SELECT * FROM json_each('bad')", "SELECT * FROM json_tree('{}','$[')", "SELECT * FROM json_each()", "SELECT * FROM json_tree('1','x','y')", "SELECT * FROM json_each(column)",
-            "SELECT * FROM json_each('1') j(k)", "SELECT * FROM json_each('1') CROSS JOIN input",
+            "SELECT * FROM json_each('1') j(k,v,t,a,i,p,f,x,extra)", "SELECT * FROM json_each('1') CROSS JOIN input",
         })
         {
             await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
