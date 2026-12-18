@@ -148,7 +148,7 @@ internal static class ParquetPages
         var compressed = codec switch
         {
             Tag2 => ParquetGzip.Decompress, Tag4 => ParquetBrotli.Decompress, Tag6 => ParquetZstandard.Decompress,
-            Tag7 => ParquetLz4.Decompress, _ => (Func<byte[], int, byte[]>)ParquetSnappy.Decompress
+            ParquetLegacyLz4.Codec => ParquetLegacyLz4.Decompress, Tag7 => ParquetLz4.Decompress, _ => (Func<byte[], int, byte[]>)ParquetSnappy.Decompress
         };
         var expanded = codec == 0 || (data.Length == 0 && expected == 0) ? data : compressed(data, expected);
         return expanded.Length == expected ? expanded : throw new FormatException("Page length mismatch.");
@@ -157,7 +157,7 @@ internal static class ParquetPages
     /// <summary>Checks supported compression identifiers.</summary>
     /// <param name="codec">Compression identifier.</param>
     /// <returns>Whether the codec can be decoded.</returns>
-    private static bool IsSupportedCodec(int codec) => codec is 0 or 1 or Tag2 or Tag4 or Tag6 or Tag7;
+    private static bool IsSupportedCodec(int codec) => codec is 0 or 1 or Tag2 or Tag4 or ParquetLegacyLz4.Codec or Tag6 or Tag7;
 
     /// <summary>Reads dictionary values.</summary>
     /// <param name="header">The header value.</param>
@@ -210,9 +210,16 @@ internal static class ParquetPages
 
         var definitions = Number(page, Tag5);
         ValidateV2Levels(page, body.Length, rawSize, optional, definitions);
-        var levels = optional ? ParquetRle.Decode(body[..definitions], 1, n) : null;
+        var repetitions = Number(page, Tag6);
+        if (repetitions != 0)
+        {
+            _ = ParquetRle.Decode(body[..repetitions], 0, n);
+        }
+
+        var levelEnd = repetitions + definitions;
+        var levels = optional ? ParquetRle.Decode(body[repetitions..levelEnd], 1, n) : null;
         var compressed = IsCompressed(page);
-        return (levels, Expand(body[definitions..], compressed ? codec : 0, rawSize - definitions));
+        return (levels, Expand(body[levelEnd..], compressed ? codec : 0, rawSize - levelEnd));
     }
 
     /// <summary>Decodes physical values.</summary>
@@ -233,6 +240,10 @@ internal static class ParquetPages
         {
             decoded = ParquetPlain.Decode(type, values, present, width);
         }
+        else if (encoding == Tag3 && type == "BOOLEAN")
+        {
+            decoded = DecodeBooleans(values, present);
+        }
         else if (encoding == Tag5)
         {
             decoded = DecodeDelta(type, values, present);
@@ -252,6 +263,22 @@ internal static class ParquetPages
         else
         {
             throw new FormatException("Unsupported value encoding.");
+        }
+
+        return decoded;
+    }
+
+    /// <summary>Decodes length-prefixed boolean hybrid values.</summary>
+    /// <param name="values">Framed encoded values.</param>
+    /// <param name="present">Defined value count.</param>
+    /// <returns>Boxed booleans.</returns>
+    private static object[] DecodeBooleans(byte[] values, int present)
+    {
+        var bits = ParquetRle.Decode(values, 1, present, true);
+        var decoded = new object[present];
+        for (var i = 0; i < present; i++)
+        {
+            decoded[i] = bits[i] != 0;
         }
 
         return decoded;
@@ -420,7 +447,9 @@ internal static class ParquetPages
     /// <exception cref="FormatException">Invalid page data.</exception>
     private static void ValidateV2Levels(Dictionary<int, object> page, int size, int rawSize, bool optional, int definitions)
     {
-        if (Number(page, Tag6) != 0 || definitions < 0 || definitions > size || definitions > rawSize || (!optional && definitions != 0))
+        var repetitions = Number(page, Tag6);
+        if (repetitions < 0 || repetitions > size || repetitions > rawSize || definitions < 0
+            || definitions > size - repetitions || definitions > rawSize - repetitions || (!optional && definitions != 0))
         {
             throw new FormatException("Invalid v2 levels.");
         }

@@ -89,12 +89,42 @@ public static partial class Parquet
         return ReadRowsAsync(source, cancellationToken);
     }
 
+    /// <summary>Validates a column chunk before allocating its buffer.</summary>
+    /// <param name="detail">Column metadata.</param>
+    /// <param name="footerStart">The end of the data region.</param>
+    /// <returns>The chunk offset and byte count.</returns>
+    /// <exception cref="FormatException">The chunk crosses the data region.</exception>
+    internal static (long Start, long Size) ReadChunkBounds(Dictionary<int, object> detail, long footerStart)
+    {
+        var start = ReadNumber(detail, ReadDataOffsetField);
+        if (detail.ContainsKey(ReadDictionaryOffsetField))
+        {
+            var dictionaryOffset = ReadNumber(detail, ReadDictionaryOffsetField);
+            if (dictionaryOffset != 0)
+            {
+                start = start == 0 && ReadNumber(detail, ReadValue5) == 0 ? dictionaryOffset : Math.Min(start, dictionaryOffset);
+            }
+        }
+
+        var size = ReadNumber(detail, ReadValue7);
+        if (start < ReadValue4 || size < 0 || size > ReadMaximumChunkBytes || start > footerStart || size > footerStart - start)
+        {
+            throw new FormatException("Invalid column chunk bounds.");
+        }
+
+        return (start, size);
+    }
+
     /// <summary>Enumerates validated row groups in file order.</summary>
     /// <param name="source">The readable, seekable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
+    /// <param name="exclude">Optional conservative group exclusion predicate.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(Stream source, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
+        Stream source,
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        Func<Dictionary<int, object>, bool>? exclude = null)
     {
         var (metadata, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
         var schema = ReadSchema(metadata);
@@ -111,6 +141,12 @@ public static partial class Parquet
                 throw new FormatException("Invalid row group dimensions.");
             }
 
+            total = checked(total + rows);
+            if (exclude?.Invoke(group) == true)
+            {
+                continue;
+            }
+
             var columns = new object?[chunks.Count][];
             var names = new string[chunks.Count];
             for (var column = 0; column < chunks.Count; column++)
@@ -123,8 +159,6 @@ public static partial class Parquet
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return ReadRow(names, columns, row);
             }
-
-            total = checked(total + rows);
         }
 
         if (total != ReadNumber(metadata, ReadValue3))
@@ -251,7 +285,7 @@ public static partial class Parquet
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static void ReadConvert(Dictionary<int, object> field, long physical, object?[] values)
     {
-        if (ReadFutureOrScalarLogical(field, physical, values))
+        if (ReadDocumentsOrPrimitives(field, physical, values))
         {
             return;
         }
@@ -382,28 +416,6 @@ public static partial class Parquet
                 }
             }
         }
-    }
-
-    /// <summary>Validates a column chunk before allocating its buffer.</summary>
-    /// <param name="detail">Column metadata.</param>
-    /// <param name="footerStart">The end of the data region.</param>
-    /// <returns>The chunk offset and byte count.</returns>
-    /// <exception cref="FormatException">The chunk crosses the data region.</exception>
-    private static (long Start, long Size) ReadChunkBounds(Dictionary<int, object> detail, long footerStart)
-    {
-        var start = ReadNumber(detail, ReadDataOffsetField);
-        if (detail.ContainsKey(ReadDictionaryOffsetField))
-        {
-            start = Math.Min(start, ReadNumber(detail, ReadDictionaryOffsetField));
-        }
-
-        var size = ReadNumber(detail, ReadValue7);
-        if (start < ReadValue4 || size < 0 || size > ReadMaximumChunkBytes || start > footerStart || size > footerStart - start)
-        {
-            throw new FormatException("Invalid column chunk bounds.");
-        }
-
-        return (start, size);
     }
 
     /// <summary>Validates the flat schema and bounds its column count.</summary>

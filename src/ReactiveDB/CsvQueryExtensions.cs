@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace ReactiveDB;
 
 /// <summary>Queries a caller-owned CSV reader with an explicit conversion schema.</summary>
-public static class CsvQueryExtensions
+public static partial class CsvQueryExtensions
 {
     /// <summary>Matches an unquoted source function.</summary>
     private static readonly Regex Source = new(@"\bFROM\s+read_csv\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));

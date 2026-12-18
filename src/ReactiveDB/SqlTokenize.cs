@@ -40,8 +40,49 @@ internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, s
     /// <inheritdoc/>
     public async IAsyncEnumerator<(long Start, string Category, string Word)> GetAsyncEnumerator(CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(text);
         await Task.CompletedTask.ConfigureAwait(false);
+        foreach (var item in ReadTokens(cancellationToken))
+        {
+            yield return item;
+        }
+    }
+
+    /// <summary>Binds a constant text argument and three declared output columns.</summary>
+    /// <param name="statement">Source syntax.</param>
+    /// <param name="right">Whether to bind the right source.</param>
+    /// <param name="projection">Projection syntax.</param>
+    /// <param name="queries">Bound subqueries.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Typed projected source.</returns>
+    /// <exception cref="FormatException">Invalid argument or output alias count.</exception>
+    internal static SqlResult Bind(Match statement, bool right, Match projection, SqlSubqueries? queries, CancellationToken token)
+    {
+        const int columnCount = 3;
+        var groups = statement.Groups;
+        var value = ReadArgument(groups[right ? "rightArgs" : "args"].Value);
+        var alias = groups[right ? "rightColumn" : "column"].Value;
+        var names = alias.Length == 0 ? ["start", "token_type", "word"] : SqlGrammar.Split(alias);
+        if (names.Length != columnCount || names.ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count != columnCount
+            || groups[right ? "rightOrdinality" : "ordinality"].Success)
+        {
+            throw new FormatException("sql_tokenize requires three column aliases and does not accept ordinality.");
+        }
+
+        var columns = new Dictionary<string, Func<(long Start, string Category, string Word), object?>>(StringComparer.OrdinalIgnoreCase)
+        {
+            [names[0]] = SqlDeclaredReader<(long Start, string Category, string Word)>.Bind(static row => row.Start, "BIGINT"),
+            [names[1]] = SqlDeclaredReader<(long Start, string Category, string Word)>.Bind(static row => row.Category, "VARCHAR"),
+            [names[2]] = SqlDeclaredReader<(long Start, string Category, string Word)>.Bind(static row => row.Word, "VARCHAR"),
+        };
+        return SqlExtensions.Bind(new SqlTokenize(value), projection, columns, token, queries: queries);
+    }
+
+    /// <summary>Reads the shared lexical stream synchronously.</summary>
+    /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <returns>Original lexical tokens.</returns>
+    internal IEnumerable<(long Start, string Category, string Word)> ReadTokens(CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(text);
         cancellationToken.ThrowIfCancellationRequested();
         long offset = 0;
         var position = 0;
@@ -77,36 +118,6 @@ internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, s
             offset += Encoding.UTF8.GetByteCount(word);
             position += word.Length;
         }
-    }
-
-    /// <summary>Binds a constant text argument and three declared output columns.</summary>
-    /// <param name="statement">Source syntax.</param>
-    /// <param name="right">Whether to bind the right source.</param>
-    /// <param name="projection">Projection syntax.</param>
-    /// <param name="queries">Bound subqueries.</param>
-    /// <param name="token">Scan cancellation.</param>
-    /// <returns>Typed projected source.</returns>
-    /// <exception cref="FormatException">Invalid argument or output alias count.</exception>
-    internal static SqlResult Bind(Match statement, bool right, Match projection, SqlSubqueries? queries, CancellationToken token)
-    {
-        const int columnCount = 3;
-        var groups = statement.Groups;
-        var value = ReadArgument(groups[right ? "rightArgs" : "args"].Value);
-        var alias = groups[right ? "rightColumn" : "column"].Value;
-        var names = alias.Length == 0 ? ["start", "token_type", "word"] : SqlGrammar.Split(alias);
-        if (names.Length != columnCount || names.ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count != columnCount
-            || groups[right ? "rightOrdinality" : "ordinality"].Success)
-        {
-            throw new FormatException("sql_tokenize requires three column aliases and does not accept ordinality.");
-        }
-
-        var columns = new Dictionary<string, Func<(long Start, string Category, string Word), object?>>(StringComparer.OrdinalIgnoreCase)
-        {
-            [names[0]] = SqlDeclaredReader<(long Start, string Category, string Word)>.Bind(static row => row.Start, "BIGINT"),
-            [names[1]] = SqlDeclaredReader<(long Start, string Category, string Word)>.Bind(static row => row.Category, "VARCHAR"),
-            [names[2]] = SqlDeclaredReader<(long Start, string Category, string Word)>.Bind(static row => row.Word, "VARCHAR"),
-        };
-        return SqlExtensions.Bind(new SqlTokenize(value), projection, columns, token, queries: queries);
     }
 
     /// <summary>Validates and evaluates the single constant text argument.</summary>
