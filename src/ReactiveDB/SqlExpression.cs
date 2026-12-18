@@ -28,7 +28,7 @@ internal sealed class SqlExpression<T>(
     /// <summary>Volatile functions prohibited inside tolerant expressions.</summary>
     private static readonly FrozenSet<string> VolatileFunctions = new[]
     {
-        "UUID", "UUIDV4", "UUIDV7", "GEN_RANDOM_UUID", "RANDOM", "NEXTVAL", "CURRVAL",
+        "UUID", "UUIDV4", "UUIDV7", "GEN_RANDOM_UUID", "RANDOM", "SETSEED", "NEXTVAL", "CURRVAL",
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Null-propagating single-argument functions.</summary>
@@ -203,10 +203,17 @@ internal sealed class SqlExpression<T>(
     /// <summary>Resolves function arguments and arity during binding.</summary>
     /// <param name="name">Normalized function name.</param>
     /// <param name="args">Bound operands.</param>
+    /// <param name="columns">Statement bindings.</param>
     /// <returns>Reusable function selector.</returns>
     /// <exception cref="FormatException">Invalid function or arity.</exception>
-    private static Func<T, object?> Function(string name, List<Func<T, object?>> args)
+    private static Func<T, object?> Function(string name, List<Func<T, object?>> args, Dictionary<string, Func<T, object?>> columns)
     {
+        var random = SqlConnectionRandom.Bind(name, args, columns);
+        if (random is not null)
+        {
+            return random;
+        }
+
         const int pair = 2;
         if (name == "IFNULL" && args.Count == pair)
         {
@@ -806,7 +813,7 @@ internal sealed class SqlExpression<T>(
             return row => SqlBits.Binary(args[0](row), args[1](row), name);
         }
 
-        return SqlError.Bind(name, args) ?? (name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args));
+        return SqlError.Bind(name, args) ?? (name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args, columns));
     }
 
     /// <summary>Computes age from the UTC date captured by the transaction clock.</summary>
@@ -877,7 +884,7 @@ internal sealed class SqlExpression<T>(
         var offset = SqlComprehension.Find(text.AsSpan(start));
         if (offset < 0)
         {
-            return Function("LIST_VALUE", Arguments("]"));
+            return Function("LIST_VALUE", Arguments("]"), columns);
         }
 
         var declaration = start + offset;

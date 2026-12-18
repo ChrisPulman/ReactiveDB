@@ -18,6 +18,7 @@ internal static class CatalogQuery
     /// <param name="depth">Number of enclosing view definitions.</param>
     /// <param name="sequences">Optional transaction or snapshot counter bindings.</param>
     /// <param name="started">Transaction start when available.</param>
+    /// <param name="random">Connection random owner.</param>
     /// <returns>Projected rows.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -27,7 +28,8 @@ internal static class CatalogQuery
         CancellationToken cancellationToken,
         int depth = 0,
         SqlSequenceBindings? sequences = null,
-        SqlTransactionContext? started = default)
+        SqlTransactionContext? started = default,
+        SqlConnectionRandom? random = null)
     {
         var instant = started ?? new SqlTransactionContext();
         if (sql.Contains("table_info", StringComparison.OrdinalIgnoreCase))
@@ -37,7 +39,7 @@ internal static class CatalogQuery
 
         return SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
             ?? SqlDescribe.Bind(sql, resolve, cancellationToken)
-            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant);
+            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant, random), cancellationToken), cancellationToken, sequences, instant);
     }
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>
@@ -112,7 +114,7 @@ internal static class CatalogQuery
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Bound selection.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
-    internal static SqlResult Bind(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
+    internal static SqlResult Bind(Match statement, in SqlCatalog catalog, CancellationToken cancellationToken)
     {
         var left = catalog.Resolve(statement.Groups["table"].Value);
         if (!statement.Groups["right"].Success)

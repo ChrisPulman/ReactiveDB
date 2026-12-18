@@ -14,11 +14,13 @@ public sealed class DatabaseSnapshot
     /// <param name="version">Commit sequence.</param>
     /// <param name="tables">Private catalog entries.</param>
     /// <param name="commitId">Durable commit identity.</param>
-    internal DatabaseSnapshot(long version, ImmutableDictionary<string, ITableState> tables, Guid commitId = default)
+    /// <param name="randomState">Existing connection random owner.</param>
+    internal DatabaseSnapshot(long version, ImmutableDictionary<string, ITableState> tables, Guid commitId = default, SqlConnectionRandom? randomState = null)
     {
         Version = version;
         Tables = tables;
         CommitId = commitId;
+        RandomState = randomState ?? new();
     }
 
     /// <summary>Gets the database commit number.</summary>
@@ -29,6 +31,9 @@ public sealed class DatabaseSnapshot
 
     /// <summary>Gets the names of committed sequences.</summary>
     public IEnumerable<string> SequenceNames => Sequences.Keys;
+
+    /// <summary>Gets the connection random stream shared across catalog versions.</summary>
+    internal SqlConnectionRandom RandomState { get; }
 
     /// <summary>Gets the committed sequence state.</summary>
     internal ImmutableDictionary<string, SqlSequence> Sequences { get; init; } = SqlSequence.Empty;
@@ -53,7 +58,7 @@ public sealed class DatabaseSnapshot
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
-            : CatalogQuery.Execute(sql, ResolveSource, cancellationToken, sequences: SqlSequenceBindings.Bind(sql, Sequences, null)).Rows;
+            : CatalogQuery.Execute(sql, ResolveSource, cancellationToken, sequences: SqlSequenceBindings.Bind(sql, Sequences, null, RandomState), random: RandomState).Rows;
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>

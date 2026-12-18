@@ -8,4 +8,5 @@ namespace ReactiveDB;
 /// <param name="Resolve">Reads a table or view in the captured catalog.</param>
 /// <param name="Depth">Enclosing view count.</param>
 /// <param name="Started">Transaction start when available.</param>
-internal readonly record struct SqlCatalog(Func<string, ISqlSource> Resolve, int Depth, SqlTransactionContext? Started = default);
+/// <param name="Random">Connection random owner.</param>
+internal readonly record struct SqlCatalog(Func<string, ISqlSource> Resolve, int Depth, SqlTransactionContext? Started = default, SqlConnectionRandom? Random = null);
