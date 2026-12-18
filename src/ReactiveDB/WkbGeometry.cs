@@ -34,6 +34,16 @@ internal static class WkbGeometry
     internal static ManagedGeometry Parse(byte[] bytes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(bytes);
+        return ParseSpan(bytes, cancellationToken);
+    }
+
+    /// <summary>Parses borrowed input without copying or retaining its storage.</summary>
+    /// <param name="bytes">Complete binary geometry.</param>
+    /// <param name="cancellationToken">Cancels geometry traversal.</param>
+    /// <returns>An immutable geometry snapshot.</returns>
+    /// <exception cref="FormatException">Malformed or oversized input.</exception>
+    internal static ManagedGeometry ParseSpan(ReadOnlySpan<byte> bytes, CancellationToken cancellationToken)
+    {
         if (bytes.Length > MaximumBytes)
         {
             throw new FormatException(ByteLimitError);
@@ -242,7 +252,7 @@ internal static class WkbGeometry
     /// <param name="token">The token.</param>
     /// <returns>The result.</returns>
     /// <exception cref="FormatException">The geometry is invalid.</exception>
-    private static ManagedGeometry Read(byte[] data, ref int offset, int depth, CancellationToken token)
+    private static ManagedGeometry Read(ReadOnlySpan<byte> data, ref int offset, int depth, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (depth > MaximumDepth || offset >= data.Length || data[offset] > 1)
@@ -291,7 +301,7 @@ internal static class WkbGeometry
     /// <param name="token">The token.</param>
     /// <returns>The result.</returns>
     /// <exception cref="FormatException">The geometry is invalid.</exception>
-    private static ManagedGeometry ReadRing(byte[] data, ref int offset, GeometryDimension dimension, bool little, CancellationToken token)
+    private static ManagedGeometry ReadRing(ReadOnlySpan<byte> data, ref int offset, GeometryDimension dimension, bool little, CancellationToken token)
     {
                 var count = Count(data, ref offset, little);
                 var coordinates = ImmutableArray.CreateBuilder<GeometryCoordinate>();
@@ -321,7 +331,7 @@ internal static class WkbGeometry
     /// <param name="token">The token.</param>
     /// <returns>The result.</returns>
     /// <exception cref="FormatException">The geometry is invalid.</exception>
-    private static ManagedGeometry ReadPath(byte[] data, ref int offset, GeometryKind kind, GeometryDimension dimension, bool little, CancellationToken token)
+    private static ManagedGeometry ReadPath(ReadOnlySpan<byte> data, ref int offset, GeometryKind kind, GeometryDimension dimension, bool little, CancellationToken token)
     {
             var count = kind == GeometryKind.Point ? 1 : Count(data, ref offset, little);
             var coordinates = ImmutableArray.CreateBuilder<GeometryCoordinate>();
@@ -354,7 +364,7 @@ internal static class WkbGeometry
     /// <param name="little">The little.</param>
     /// <returns>The result.</returns>
     /// <exception cref="FormatException">The geometry is invalid.</exception>
-    private static GeometryCoordinate ReadCoordinate(byte[] data, ref int offset, GeometryDimension dimension, bool little)
+    private static GeometryCoordinate ReadCoordinate(ReadOnlySpan<byte> data, ref int offset, GeometryDimension dimension, bool little)
     {
         var x = Number(data, ref offset, little);
         var y = Number(data, ref offset, little);
@@ -422,7 +432,7 @@ internal static class WkbGeometry
     /// <param name="little">The little.</param>
     /// <returns>The result.</returns>
     /// <exception cref="FormatException">The geometry is invalid.</exception>
-    private static int Count(byte[] data, ref int offset, bool little)
+    private static int Count(ReadOnlySpan<byte> data, ref int offset, bool little)
     {
         var value = Integer(data, ref offset, little);
         if (value > (data.Length - offset) / sizeof(uint))
@@ -439,14 +449,14 @@ internal static class WkbGeometry
     /// <param name="little">The little.</param>
     /// <returns>The result.</returns>
     /// <exception cref="FormatException">The geometry is invalid.</exception>
-    private static uint Integer(byte[] data, ref int offset, bool little)
+    private static uint Integer(ReadOnlySpan<byte> data, ref int offset, bool little)
     {
         if (data.Length - offset < sizeof(uint))
         {
             throw new FormatException("Truncated geometry.");
         }
 
-        var span = data.AsSpan(offset, sizeof(uint));
+        var span = data.Slice(offset, sizeof(uint));
         offset += sizeof(uint);
         return little ? BinaryPrimitives.ReadUInt32LittleEndian(span) : BinaryPrimitives.ReadUInt32BigEndian(span);
     }
@@ -457,14 +467,14 @@ internal static class WkbGeometry
     /// <param name="little">The little.</param>
     /// <returns>The result.</returns>
     /// <exception cref="FormatException">The geometry is invalid.</exception>
-    private static double Number(byte[] data, ref int offset, bool little)
+    private static double Number(ReadOnlySpan<byte> data, ref int offset, bool little)
     {
         if (data.Length - offset < sizeof(double))
         {
             throw new FormatException("Truncated ordinate.");
         }
 
-        var span = data.AsSpan(offset, sizeof(double));
+        var span = data.Slice(offset, sizeof(double));
         offset += sizeof(double);
         return little ? BinaryPrimitives.ReadDoubleLittleEndian(span) : BinaryPrimitives.ReadDoubleBigEndian(span);
     }
