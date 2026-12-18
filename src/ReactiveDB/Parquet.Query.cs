@@ -12,7 +12,7 @@ public static partial class Parquet
 {
     /// <summary>Recognizes quoted tokens and input functions.</summary>
     private static readonly Regex ParquetQueryPattern = new(
-        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan)\\s*\\(\\s*'input'\\s*\\)",
+        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan|parquet_file_metadata|parquet_metadata)\\s*\\(\\s*'input'\\s*\\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -32,6 +32,17 @@ public static partial class Parquet
         if (bound == sql)
         {
             throw new FormatException("Query must reference read_parquet('input') or parquet_scan('input').");
+        }
+
+        var matches = ParquetQueryPattern.Matches(sql);
+        for (var index = 0; index < matches.Count; index++)
+        {
+            var function = matches[index].Value;
+            if (function.StartsWith("parquet_file_metadata", StringComparison.OrdinalIgnoreCase)
+                || function.StartsWith("parquet_metadata", StringComparison.OrdinalIgnoreCase))
+            {
+                return QueryMetadataAsync(source, bound, function.StartsWith("parquet_file_metadata", StringComparison.OrdinalIgnoreCase), cancellationToken);
+            }
         }
 
         return ExecuteParquetQueryAsync(source, rows, bound, cancellationToken);
