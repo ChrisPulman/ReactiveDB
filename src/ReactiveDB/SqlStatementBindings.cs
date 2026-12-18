@@ -24,7 +24,15 @@ internal sealed class SqlStatementBindings
     /// <param name="columns">Private binding scope.</param>
     /// <returns>Spatial reader or null when unavailable.</returns>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args, Dictionary<string, Func<T, object?>> columns) =>
-        Capture(columns) is not null ? SqlSpatial.Bind(name, args) : null;
+        Capture(columns) is null
+            ? null
+            : SqlSpatial.Bind(name, args)
+            ?? SqlSpatialBinary.Bind(name, args)
+            ?? SqlSpatialGeoJson.Bind(name, args)
+            ?? SqlSpatialMeasurements.Bind(name, args)
+            ?? SqlSpatialPredicates.Bind(name, args)
+            ?? SqlSpheroidFunctions.Bind(name, args)
+            ?? (name == "ST_TRANSFORM" ? SqlSpatialTransform.Bind(name, args) : null);
 
     /// <summary>Registers the captured capability in a private scalar binding scope.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
