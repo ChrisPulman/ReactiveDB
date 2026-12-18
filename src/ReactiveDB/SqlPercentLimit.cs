@@ -24,6 +24,17 @@ internal static class SqlPercentLimit
         var offset = statement.Groups["offset"];
         var skip = offset.Success ? int.Parse(offset.ValueSpan, CultureInfo.InvariantCulture) : 0;
         var limit = statement.Groups["limit"];
+        var fetch = statement.Groups["fetch"];
+        if (fetch.Success)
+        {
+            if (limit.Success)
+            {
+                throw new FormatException("FETCH cannot be combined with LIMIT.");
+            }
+
+            return (int.Parse(fetch.ValueSpan, CultureInfo.InvariantCulture), skip, 0, 0);
+        }
+
         if (!limit.ValueSpan.EndsWith("%", StringComparison.Ordinal))
         {
             var count = limit.Success ? int.Parse(limit.ValueSpan, CultureInfo.InvariantCulture) : int.MaxValue;
