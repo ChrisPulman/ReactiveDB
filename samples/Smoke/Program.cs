@@ -101,20 +101,7 @@ const string aggregateQuery = "SELECT SUM(id) AS total FROM numbers WHERE id BET
 
 var group = await filtered.QuerySql(aggregateQuery, columns).SingleAsync().ConfigureAwait(false);
 
-const string generatedSql = "WITH source(id) AS (VALUES (0), (1) UNION ALL SELECT 1) SELECT SUM(id) AS total FROM source UNION SELECT SUM(n) FROM range(2, 3) t(n)";
-
-var generated = await database.Current.QuerySql(generatedSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-
-const string scalarQuery = "SELECT ABS(SUM(CAST(i AS INT) * i) FILTER (WHERE i > 0)) AS squares, LIST(i ORDER BY i DESC) AS items,"
-    + " STRING_AGG(i, ',' ORDER BY i DESC) AS digits, FIRST(i ORDER BY i) AS head,"
-    + " CASE WHEN COUNT(*) = 3 THEN IF(MAX(i)::DECIMAL(5,2) = 2, TRY_CAST('bad' AS INT) IS NULL, FALSE) ELSE FALSE END AS valid FROM range(3) t(i)"
-    + " WHERE DATE '2024-02-29'::TIMESTAMP::DATE = CAST('2024-02-29' AS DATE) AND (i + 1) > 0 AND CONCAT('v', i) LIKE 'v_' HAVING ABS(SUM(i * i)) = 5 AND BOOL_AND(i >= 0) AND LAST(i) = 2";
-
-var scalar = await database.Current.QuerySql(scalarQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-
-const int expectedItems = 3;
-
-const decimal expectedSquares = 5M;
+await Smoke.SeriesChecks.VerifyAsync(database.Current).ConfigureAwait(false);
 
 var lag = await current.Lag(static _ => 0, static x => x).CountAsync().ConfigureAwait(false);
 
@@ -126,9 +113,7 @@ await using var output = new StringWriter(System.Globalization.CultureInfo.Invar
 
 _ = await Csv.WriteAsync(Csv.ReadAsync(csv, CancellationToken.None), output, CancellationToken.None).ConfigureAwait(false);
 
-if (scalar["digits"] is not "2,1,0" || scalar["head"] is not 0L
-    || scalar["valid"] is not true || scalar["items"] is not IReadOnlyList<object?> { Count: expectedItems }
-    || scalar["squares"] is not expectedSquares || generated["total"] is not expectedTotal || output.ToString() != "a,\"b,c\"\n")
+if (output.ToString() != "a,\"b,c\"\n")
 {
     return 1;
 }
