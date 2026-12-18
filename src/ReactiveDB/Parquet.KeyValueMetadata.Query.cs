@@ -19,12 +19,6 @@ public static partial class Parquet
     /// <summary>Virtual footer position column.</summary>
     private const string KeyValueOrdinalColumn = "ordinal";
 
-    /// <summary>Recognizes source references outside quoted tokens.</summary>
-    private static readonly Regex KeyValueQuerySource = new(
-        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\bFROM\\s+parquet_kv_metadata\\s*\\(\\s*'input'\\s*\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
-
     /// <summary>Queries parquet_kv_metadata('input') on a caller-owned stream.</summary>
     /// <param name="source">Readable seekable stream, which remains open.</param>
     /// <param name="sql">SELECT over file_name, key and value.</param>
@@ -42,10 +36,10 @@ public static partial class Parquet
             throw new ArgumentException("A readable seekable stream is required.", nameof(source));
         }
 
-        var bound = KeyValueQuerySource.Replace(sql, static match => match.Value[0] is '\'' or '"' ? match.Value : "FROM input");
-        if (bound == sql)
+        var (bound, function) = BindParquetSource(sql);
+        if (!string.Equals(function, "parquet_kv_metadata", StringComparison.OrdinalIgnoreCase))
         {
-            throw new FormatException("Query requires FROM parquet_kv_metadata('input').");
+            throw new FormatException("Expected parquet_kv_metadata('input').");
         }
 
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase)
