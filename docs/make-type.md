@@ -1,5 +1,13 @@
-# MAKE_TYPE
+# Logical type values
 
-MAKE_TYPE constructs validated TYPE values. Scalar names are case insensitive. DECIMAL accepts integer precision and scale; LIST accepts a child TYPE; MAP accepts key and value TYPEs; ARRAY accepts a child TYPE and length. STRUCT and UNION accept named child TYPE arguments.
+Use `make_type` to construct a validated `TYPE` value. Scalar names are case insensitive. `DECIMAL` accepts precision and scale. `LIST` requires one child type, `MAP` takes a key type and a value type, and `ARRAY` takes a child type and a length. Use named arguments for `STRUCT` and `UNION`. Null names, invalid child values and invalid type parameters are rejected.
 
-Example: SELECT make_type('STRUCT', id := make_type('INTEGER')). Null names, invalid child values and invalid type parameters are rejected.
+```sql
+SELECT make_type('STRUCT', id := make_type('INTEGER'));
+SELECT CAST('MAP(INTEGER, DECIMAL(10,2)[])' AS TYPE);
+SELECT TRY_CAST('MAP(INT)' AS TYPE);
+```
+
+The second query parses a declaration into a descriptor. The third returns SQL null because the map declaration has no value type. Strict casts and writes reject invalid declarations.
+
+A file-backed table stores the canonical declaration of each non-null descriptor. Journal replay and checkpoint recovery parse it back into a `SqlLogicalType`, including its nested field and element types. SQL null remains distinct from a descriptor.

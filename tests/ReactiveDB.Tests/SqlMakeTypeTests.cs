@@ -39,7 +39,7 @@ public sealed class SqlMakeTypeTests
             await Assert.That(((SqlLogicalType)row["value"]!).Name).IsEqualTo("DECIMAL(10,2)");
         }
 
-        await Assert.That(async () => await database.ExecuteSqlAsync("INSERT INTO types VALUES (1)", CancellationToken.None)).Throws<InvalidCastException>();
+        await Assert.That(async () => await database.ExecuteSqlAsync("INSERT INTO types VALUES (1)", CancellationToken.None)).Throws<FormatException>();
     }
 
     /// <summary>Rejects malformed parameters.</summary>
