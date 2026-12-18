@@ -215,7 +215,8 @@ internal sealed class SqlExpression<T>(
 
         return name == "NEXTAFTER" && args.Count == pair
             ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
-            : SqlUuid.Bind(name, args) ?? SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args) ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
+            : SqlEnumFunctions.Bind(name, args) ?? SqlUuid.Bind(name, args) ?? SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args)
+                ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
     }
 
     /// <summary>Binds the core scalar function vocabulary.</summary>
