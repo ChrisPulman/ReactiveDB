@@ -91,6 +91,9 @@ internal sealed partial class SqlExpression<T>(
     /// <summary>Tracks tolerant expression binding scope.</summary>
     private int _tryDepth;
 
+    /// <summary>Tracks binding of a logical type operand.</summary>
+    private int _typeDepth;
+
     /// <summary>Tracks binding of a required constant expression.</summary>
     private int _constantDepth;
 
@@ -358,6 +361,10 @@ internal sealed partial class SqlExpression<T>(
                 SqlGrammar.Exponentiation => SqlLogarithms.Bind("POWER", [left, right])!,
                 _ => row => SqlMath.Binary(left(row), right(row), operation),
             };
+            if (_typeDepth > 0 && precedence >= SqlGrammar.Bitwise)
+            {
+                result = SqlGetTypeMetadata.Binary(left, right, operation, result);
+            }
         }
     }
 
@@ -429,7 +436,7 @@ internal sealed partial class SqlExpression<T>(
                 return new SqlLiteralReader<T>(SqlMath.Negate(number)).Read;
             }
 
-            return symbol == "+" ? value : row => SqlMath.Negate(value(row));
+            return symbol == "+" ? value : Negated(value);
         }
 
         if (symbol == "[")
@@ -445,6 +452,18 @@ internal sealed partial class SqlExpression<T>(
         }
 
         return CompletePrimary(symbol);
+    }
+
+    /// <summary>Retains numeric declarations when inspecting unary negation.</summary>
+    /// <param name="value">Bound operand.</param>
+    /// <returns>Negation with available inspection metadata.</returns>
+    private Func<T, object?> Negated(Func<T, object?> value)
+    {
+        Func<T, object?> reader = row => SqlMath.Negate(value(row));
+        var declaration = SqlTypeInspection.Declaration(value);
+        return _typeDepth > 0 && declaration is not null && (declaration == "NULL" || SqlTypeInfo.Describe(declaration).Radix is not null)
+            ? SqlDeclaredReader<T>.Bind(reader, declaration)
+            : reader;
     }
 
     /// <summary>Resolves keyword and atomic primary expressions.</summary>
@@ -761,15 +780,19 @@ internal sealed partial class SqlExpression<T>(
         }
 
         Advance();
+        var typeDepth = _typeDepth;
+        _typeDepth += upper == "GET_TYPE" ? 1 : 0;
         var previous = _tryDepth;
         _tryDepth += upper == "TRY" ? 1 : 0;
         try
         {
-            return BindOrdinary(upper, upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")"));
+            var reader = BindOrdinary(upper, upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")"));
+            return _typeDepth > 0 ? SqlGetTypeMetadata.Function(upper, reader) : reader;
         }
         finally
         {
             _tryDepth = previous;
+            _typeDepth = typeDepth;
         }
     }
 
@@ -900,6 +923,7 @@ internal sealed partial class SqlExpression<T>(
             _remaining = _remaining,
             _tryDepth = _tryDepth,
             _constantDepth = _constantDepth,
+            _typeDepth = _typeDepth,
             _constantLocals = ConstantLocals(names),
             Outer = Outer,
             LocalName = LocalName,
@@ -1041,7 +1065,8 @@ internal sealed partial class SqlExpression<T>(
         var key = $"{name}({_current})";
         Advance();
         Require(")");
-        return columns.TryGetValue(key, out var accessor) ? accessor : throw new FormatException("Expected a bound sequence name.");
+        var reader = columns.TryGetValue(key, out var accessor) ? accessor : throw new FormatException("Expected a bound sequence name.");
+        return _typeDepth > 0 ? SqlDeclaredReader<T>.Bind(reader, "BIGINT") : reader;
     }
 
     /// <summary>Resolves the target once and converts non-null input at evaluation time.</summary>
