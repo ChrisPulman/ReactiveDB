@@ -103,4 +103,13 @@ public sealed class JsonEditTests
         var invalid = SqlJsonEdit.Bind<int>("JSON_SET", [static _ => "{}", _ => path + segment, static _ => "1"]);
         await Assert.That(() => invalid(0)).Throws<FormatException>();
     }
+
+    /// <summary>Reports declared JSON even when the document is SQL null.</summary>
+    /// <returns>Query verification.</returns>
+    [Test]
+    public async Task InspectEditedDocuments()
+    {
+        const string sql = "SELECT typeof(json_set('{}', '$.k', '1')), pg_typeof(json_remove(NULL, '$.k'))";
+        await GroupingAssertions.CheckAsync(sql, [["JSON", "json"]]);
+    }
 }
