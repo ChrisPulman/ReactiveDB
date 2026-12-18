@@ -12,6 +12,9 @@ internal static class SqlEpoch
     /// <summary>Name of the seconds conversion.</summary>
     private const string EpochName = "EPOCH";
 
+    /// <summary>Name of the millisecond conversion.</summary>
+    private const string MillisecondsName = "EPOCH_MS";
+
     /// <summary>Nanoseconds in one tick.</summary>
     private const int NanosPerTick = 100;
 
@@ -27,7 +30,7 @@ internal static class SqlEpoch
     /// <summary>Recognizes supported epoch function names.</summary>
     /// <param name="name">Uppercase SQL function.</param>
     /// <returns>Whether the name is supported.</returns>
-    internal static bool Supports(string name) => name is EpochName or "EPOCH_MS" or "EPOCH_US" or "EPOCH_NS" or "TO_TIMESTAMP";
+    internal static bool Supports(string name) => name is EpochName or MillisecondsName or "EPOCH_US" or "EPOCH_NS" or "TO_TIMESTAMP";
 
     /// <summary>Binds one epoch conversion.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -69,9 +72,17 @@ internal static class SqlEpoch
     /// <summary>Returns fractional seconds for a temporal value.</summary>
     /// <param name="value">Temporal value.</param>
     /// <returns>Elapsed seconds.</returns>
-    internal static object Seconds(object value) => value is Interval interval
-        ? SqlIntervalFields.Reader(EpochName)(interval)
-        : (double)Ticks(value) / TimeSpan.TicksPerSecond;
+    internal static object Seconds(object value)
+    {
+        if (value is Interval interval)
+        {
+            return SqlIntervalFields.Reader(EpochName)(interval);
+        }
+
+        return value is NanosecondTimestamp nanos
+            ? (double)nanos.NanosecondsSinceUnixEpoch / (TimeSpan.TicksPerSecond * NanosPerTick)
+            : (double)Ticks(value) / TimeSpan.TicksPerSecond;
+    }
 
     /// <summary>Converts a scalar value according to the requested unit.</summary>
     /// <param name="name">Function name.</param>
@@ -84,7 +95,7 @@ internal static class SqlEpoch
             return Timestamp(value, false);
         }
 
-        if (name == "EPOCH_MS" && Integer(value))
+        if (name == MillisecondsName && Integer(value))
         {
             return Timestamp(value, true);
         }
@@ -102,21 +113,57 @@ internal static class SqlEpoch
         {
             return name switch
             {
-                "EPOCH_MS" => checked((long)(((interval.Magnitude - interval.Microseconds) / MicrosPerMillisecond) + (interval.Microseconds / MicrosPerMillisecond))),
+                MillisecondsName => checked((long)(((interval.Magnitude - interval.Microseconds) / MicrosPerMillisecond) + (interval.Microseconds / MicrosPerMillisecond))),
                 "EPOCH_US" => checked((long)interval.Magnitude),
                 _ => checked((long)(interval.Magnitude * NanosPerMicrosecond)),
             };
         }
 
+        if (value is NanosecondTimestamp nanos)
+        {
+            return NanosecondUnits(name, nanos);
+        }
+
         var ticks = Ticks(value);
         return name switch
         {
-            "EPOCH_MS" when value is DateTime => RoundMilliseconds(ticks),
-            "EPOCH_MS" => ticks / TimeSpan.TicksPerMillisecond,
+            MillisecondsName when value is DateTime => RoundMilliseconds(ticks),
+            MillisecondsName => ticks / TimeSpan.TicksPerMillisecond,
+            "EPOCH_US" when value is DateTime => (long)FloorDivide(ticks, TimeSpan.TicksPerMicrosecond),
             "EPOCH_US" => ticks / TimeSpan.TicksPerMicrosecond,
             _ => checked(ticks * NanosPerTick),
         };
     }
+
+    /// <summary>Converts exact nanoseconds without a tick intermediate.</summary>
+    /// <param name="name">Requested unit.</param>
+    /// <param name="value">Nanosecond timestamp.</param>
+    /// <returns>Checked integral epoch count.</returns>
+    private static long NanosecondUnits(string name, NanosecondTimestamp value)
+    {
+        var nanos = value.NanosecondsSinceUnixEpoch;
+        if (name == "EPOCH_US")
+        {
+            return checked((long)FloorDivide(nanos, NanosPerMicrosecond));
+        }
+
+        if (name == MillisecondsName)
+        {
+            const int nanosPerMillisecond = 1_000_000;
+            const int halfMillisecond = 500_000;
+            var quotient = nanos / nanosPerMillisecond;
+            var remainder = nanos % nanosPerMillisecond;
+            return checked((long)(quotient + (Int128.Abs(remainder) >= halfMillisecond ? Int128.Sign(remainder) : 0)));
+        }
+
+        return checked((long)nanos);
+    }
+
+    /// <summary>Divides toward negative infinity for containing timestamp units.</summary>
+    /// <param name="value">Signed count.</param>
+    /// <param name="divisor">Positive unit size.</param>
+    /// <returns>Floor quotient.</returns>
+    private static Int128 FloorDivide(Int128 value, long divisor) => (value / divisor) - (value % divisor < 0 ? 1 : 0);
 
     /// <summary>Rounds timestamps to milliseconds, with midpoint ties away from the epoch.</summary>
     /// <param name="ticks">Signed ticks from the epoch.</param>

@@ -16,6 +16,30 @@ public sealed class ParquetSchemaQueryTests
     /// <summary>Derived type output column.</summary>
     private const string SqlColumn = "sql_type";
 
+    /// <summary>Rejects contradictory and invalid decimal annotations.</summary>
+    /// <param name="annotation">Compact annotation bytes.</param>
+    /// <returns>The verification task.</returns>
+    [Test]
+    [Arguments("6C5C15041500000000")]
+    [Arguments("6C5C15031512000000")]
+    [Arguments("6C5C15141512000000")]
+    [Arguments("250A1506151215541C5C15041512000000")]
+    [Arguments("25001504151215541C5C15041512000000")]
+    [Arguments("250A4C1C000000")]
+    [Arguments("6C5C15041550000000")]
+    public async Task RejectsInvalidDecimal(string annotation)
+    {
+        var footer = Convert.FromHexString($"1502192C480172150200150E15201502180178{annotation}1600190C00");
+        await using var stream = new MemoryStream();
+        stream.Write("PAR1"u8);
+        stream.Write(footer);
+        var size = new byte[sizeof(int)];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(size, footer.Length);
+        stream.Write(size);
+        stream.Write("PAR1"u8);
+        await Assert.That(async () => await Parquet.ReadSchemaAsync(stream, default)).Throws<FormatException>();
+    }
+
     /// <summary>Checks preorder, nulls, typed filters and aggregation.</summary>
     /// <returns>The verification task.</returns>
     [Test]
@@ -69,11 +93,14 @@ public sealed class ParquetSchemaQueryTests
     }
 
     /// <summary>Checks decimal annotation formatting independently.</summary>
+    /// <param name="annotation">Compact annotation bytes.</param>
     /// <returns>The verification task.</returns>
     [Test]
-    public async Task QueriesDecimalAnnotation()
+    [Arguments("250A1504151215541C5C15041512000000")]
+    [Arguments("6C5C15041512000000")]
+    public async Task QueriesDecimalAnnotation(string annotation)
     {
-        var footer = Convert.FromHexString("1502192C480172150200150E15201502180178250A1504151215541C5C150415120000001600190C00");
+        var footer = Convert.FromHexString($"1502192C480172150200150E15201502180178{annotation}1600190C00");
         await using var stream = new MemoryStream();
         stream.Write("PAR1"u8);
         stream.Write(footer);

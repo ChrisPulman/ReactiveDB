@@ -621,3 +621,5 @@ ORDER BY tick;
 ReactiveDB is distributed under the [MIT license](LICENSE).
 
 See [building, testing and benchmarks](docs/Verification.md) for contributor instructions.
+
+Run the executable [recovery drill and operational runbook](docs/recovery-drill.md) to verify backup and restore procedures.

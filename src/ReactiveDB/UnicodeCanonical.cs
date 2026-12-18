@@ -34,7 +34,12 @@ internal static class UnicodeCanonical
             return text;
         }
 
-        List<int> scalars = [];
+        List<int> scalars =
+#if NET11_0_OR_GREATER
+            [with(capacity: text.Length)];
+#else
+            new(text.Length);
+#endif
         var position = 0;
         while (position < text.Length)
         {
@@ -76,6 +81,21 @@ internal static class UnicodeCanonical
             }
 
             var offset = Class(scalars[start]) == 0 ? start + 1 : start;
+            var previous = 0;
+            var sorted = true;
+            for (var index = offset; index < end; index++)
+            {
+                var current = Class(scalars[index]);
+                sorted &= previous <= current;
+                previous = current;
+            }
+
+            if (sorted)
+            {
+                start = end;
+                continue;
+            }
+
             var ordered = new (int Value, int Index)[end - offset];
             for (var index = 0; index < ordered.Length; index++)
             {
@@ -102,30 +122,33 @@ internal static class UnicodeCanonical
     /// <returns>Result scalars.</returns>
     private static List<int> ComposeScalars(List<int> scalars, bool compose)
     {
-        List<int> result = [];
+        var written = 0;
         var starter = -1;
         var previousClass = 0;
-        foreach (var scalar in scalars)
+        for (var read = 0; read < scalars.Count; read++)
         {
+            var scalar = scalars[read];
             var currentClass = Class(scalar);
-            var combined = compose && starter >= 0 && (previousClass == 0 || previousClass < currentClass) ? Pair(result[starter], scalar) : -1;
+            var combined = compose && starter >= 0 && (previousClass == 0 || previousClass < currentClass) ? Pair(scalars[starter], scalar) : -1;
             if (combined >= 0)
             {
-                result[starter] = combined;
+                scalars[starter] = combined;
             }
             else
             {
                 if (currentClass == 0)
                 {
-                    starter = result.Count;
+                    starter = written;
                 }
 
-                result.Add(scalar);
+                scalars[written] = scalar;
+                written++;
                 previousClass = currentClass;
             }
         }
 
-        return result;
+        scalars.RemoveRange(written, scalars.Count - written);
+        return scalars;
     }
 
     /// <summary>Looks up a canonical combining class.</summary>

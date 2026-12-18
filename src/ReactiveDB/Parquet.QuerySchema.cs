@@ -46,12 +46,6 @@ public static partial class Parquet
     /// <summary>Floating point SQL and physical label.</summary>
     private const string SchemaFloat = "FLOAT";
 
-    /// <summary>Recognizes unquoted schema function references.</summary>
-    private static readonly Regex SchemaQueryPattern = new(
-        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\bparquet_schema\\s*\\(\\s*'input'\\s*\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
-
     /// <summary>Queries preorder schema metadata with parquet_schema('input'), leaving the stream open.</summary>
     /// <param name="source">The readable seekable stream.</param>
     /// <param name="sql">The SELECT statement.</param>
@@ -62,10 +56,10 @@ public static partial class Parquet
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(sql);
-        var bound = SchemaQueryPattern.Replace(sql, static match => match.Value[0] is '\'' or '"' ? match.Value : "input");
-        if (bound == sql)
+        var (bound, function) = BindParquetSource(sql);
+        if (!string.Equals(function, "parquet_schema", StringComparison.OrdinalIgnoreCase))
         {
-            throw new FormatException("Query must reference parquet_schema('input').");
+            throw new FormatException("Expected parquet_schema('input').");
         }
 
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -78,7 +72,17 @@ public static partial class Parquet
             columns.Add(name, row => row[name]);
         }
 
-        return SchemaQueryRows(source, cancellationToken).QuerySql(bound, columns, cancellationToken);
+        return SqlScope.Execute(bound, BindSchema, cancellationToken).Rows;
+
+        SqlResult BindSchema(Match statement)
+        {
+            if (statement.Groups["right"].Success)
+            {
+                throw new FormatException("JOIN requires a database catalog.");
+            }
+
+            return SqlExtensions.Bind(SchemaQueryRows(source, cancellationToken), statement, columns, cancellationToken);
+        }
     }
 
     /// <summary>Materializes schema rows without reading pages.</summary>

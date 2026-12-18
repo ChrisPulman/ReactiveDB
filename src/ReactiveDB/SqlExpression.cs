@@ -13,7 +13,7 @@ namespace ReactiveDB;
 /// <param name="columns">Input bindings.</param>
 /// <param name="predicate">Whether unknown identifiers are invalid predicate syntax.</param>
 /// <param name="aggregate">Binder for reductions in group expressions.</param>
-internal sealed class SqlExpression<T>(
+internal sealed partial class SqlExpression<T>(
     string text,
     Dictionary<string, Func<T, object?>> columns,
     bool predicate = false,
@@ -90,6 +90,9 @@ internal sealed class SqlExpression<T>(
 
     /// <summary>Tracks tolerant expression binding scope.</summary>
     private int _tryDepth;
+
+    /// <summary>Tracks binding of a logical type operand.</summary>
+    private int _typeDepth;
 
     /// <summary>Tracks binding of a required constant expression.</summary>
     private int _constantDepth;
@@ -366,6 +369,10 @@ internal sealed class SqlExpression<T>(
                 SqlGrammar.Exponentiation => SqlLogarithms.Bind("POWER", [left, right])!,
                 _ => row => SqlMath.Binary(left(row), right(row), operation),
             };
+            if (_typeDepth > 0 && precedence >= SqlGrammar.Bitwise)
+            {
+                result = SqlGetTypeMetadata.Binary(left, right, operation, result);
+            }
         }
     }
 
@@ -437,7 +444,7 @@ internal sealed class SqlExpression<T>(
                 return new SqlLiteralReader<T>(SqlMath.Negate(number)).Read;
             }
 
-            return symbol == "+" ? value : row => SqlMath.Negate(value(row));
+            return symbol == "+" ? value : Negated(value);
         }
 
         if (symbol == "[")
@@ -455,11 +462,37 @@ internal sealed class SqlExpression<T>(
         return CompletePrimary(symbol);
     }
 
+    /// <summary>Retains numeric declarations when inspecting unary negation.</summary>
+    /// <param name="value">Bound operand.</param>
+    /// <returns>Negation with available inspection metadata.</returns>
+    private Func<T, object?> Negated(Func<T, object?> value)
+    {
+        Func<T, object?> reader = row => SqlMath.Negate(value(row));
+        var declaration = SqlTypeInspection.Declaration(value);
+        return _typeDepth > 0 && declaration is not null && (declaration == "NULL" || SqlTypeInfo.Describe(declaration).Radix is not null)
+            ? SqlDeclaredReader<T>.Bind(reader, declaration)
+            : reader;
+    }
+
     /// <summary>Resolves keyword and atomic primary expressions.</summary>
     /// <param name="symbol">First token.</param>
     /// <returns>Bound value.</returns>
     /// <exception cref="FormatException">Invalid literal.</exception>
     private Func<T, object?> CompletePrimary(string symbol)
+    {
+        if (symbol == "{")
+        {
+            return StructPack("{");
+        }
+
+        return _current == "{" && symbol.Equals("MAP", StringComparison.OrdinalIgnoreCase) ? MapLiteral() : KeywordPrimary(symbol);
+    }
+
+    /// <summary>Resolves keyword and scalar expressions.</summary>
+    /// <param name="symbol">First token.</param>
+    /// <returns>Bound selector.</returns>
+    /// <exception cref="FormatException">Invalid typed literal.</exception>
+    private Func<T, object?> KeywordPrimary(string symbol)
     {
         if (symbol.Equals("INTERVAL", StringComparison.OrdinalIgnoreCase))
         {
@@ -755,15 +788,19 @@ internal sealed class SqlExpression<T>(
         }
 
         Advance();
+        var typeDepth = _typeDepth;
+        _typeDepth += upper == "GET_TYPE" ? 1 : 0;
         var previous = _tryDepth;
         _tryDepth += upper == "TRY" ? 1 : 0;
         try
         {
-            return BindOrdinary(upper, upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")"));
+            var reader = BindOrdinary(upper, upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")"));
+            return _typeDepth > 0 ? SqlGetTypeMetadata.Function(upper, reader) : reader;
         }
         finally
         {
             _tryDepth = previous;
+            _typeDepth = typeDepth;
         }
     }
 
@@ -840,56 +877,6 @@ internal sealed class SqlExpression<T>(
         return row => SqlCalendarAge.Calculate(today(row), source(row));
     }
 
-    /// <summary>Reads named struct constructor or modification fields.</summary>
-    /// <param name="function">Function.</param>
-    /// <returns>Constructor.</returns>
-    /// <exception cref="FormatException">Invalid or duplicate fields.</exception>
-    private Func<T, object?> StructPack(string function)
-    {
-        Advance();
-        Func<T, object?>? source = null;
-        if (function is not ("STRUCT_PACK" or "UNION_VALUE"))
-        {
-            source = Value();
-            Require(",");
-        }
-
-        var names = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var readers = new List<Func<T, object?>>();
-        do
-        {
-            var name = SqlStruct.Name(_current);
-            if (!seen.Add(name))
-            {
-                throw new FormatException("Struct field names must be unique.");
-            }
-
-            names.Add(name);
-            Advance();
-            Require(":");
-            Require("=");
-            readers.Add(Value());
-            if (_current != ",")
-            {
-                break;
-            }
-
-            Advance();
-        }
-        while (true);
-
-        Require(")");
-        if (function == "UNION_VALUE")
-        {
-            return SqlUnion.Pack(names, readers);
-        }
-
-        return source is null
-            ? SqlStructEdit.Pack(names, readers)
-            : SqlStructEdit.Patch(source, names, readers, function == "STRUCT_INSERT");
-    }
-
     /// <summary>Binds an ordinary list or a projection whose parameters follow its body.</summary>
     /// <returns>List constructor or comprehension reader.</returns>
     /// <exception cref="FormatException">Invalid comprehension signature or expression.</exception>
@@ -899,7 +886,7 @@ internal sealed class SqlExpression<T>(
         var offset = SqlComprehension.Find(text.AsSpan(start));
         if (offset < 0)
         {
-            return Function("LIST_VALUE", Arguments("]"), columns);
+            return BindScalar("LIST_VALUE", Arguments("]"));
         }
 
         var declaration = start + offset;
@@ -944,6 +931,7 @@ internal sealed class SqlExpression<T>(
             _remaining = _remaining,
             _tryDepth = _tryDepth,
             _constantDepth = _constantDepth,
+            _typeDepth = _typeDepth,
             _constantLocals = ConstantLocals(names),
             Outer = Outer,
             LocalName = LocalName,
@@ -1085,7 +1073,8 @@ internal sealed class SqlExpression<T>(
         var key = $"{name}({_current})";
         Advance();
         Require(")");
-        return columns.TryGetValue(key, out var accessor) ? accessor : throw new FormatException("Expected a bound sequence name.");
+        var reader = columns.TryGetValue(key, out var accessor) ? accessor : throw new FormatException("Expected a bound sequence name.");
+        return _typeDepth > 0 ? SqlDeclaredReader<T>.Bind(reader, "BIGINT") : reader;
     }
 
     /// <summary>Resolves the target once and converts non-null input at evaluation time.</summary>

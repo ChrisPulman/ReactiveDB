@@ -13,6 +13,9 @@ internal sealed class SqlDeclaredReader<T>(Func<T, object?> read, string declara
     /// <summary>Gets the declared SQL type.</summary>
     internal string Declaration { get; } = declaration;
 
+    /// <summary>Gets a known constant value retained without evaluating row expressions.</summary>
+    internal object? Constant { get; init; }
+
     /// <summary>Retains a known type when rebinding an existing column.</summary>
     /// <param name="read">Materialized value selector.</param>
     /// <param name="type">Optional declared target.</param>
