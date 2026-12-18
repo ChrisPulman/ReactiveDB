@@ -1,0 +1,138 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Arrow IPC schema decoding.</summary>
+public static partial class ArrowIpc
+{
+    /// <summary>Maximum number of top-level fields.</summary>
+    private const int MaximumFields = 65_536;
+
+    /// <summary>Schema table endianness field.</summary>
+    private const int SchemaEndiannessField = 0;
+
+    /// <summary>Schema table fields vector.</summary>
+    private const int SchemaFieldsField = 1;
+
+    /// <summary>Field table name.</summary>
+    private const int FieldNameField = 0;
+
+    /// <summary>Field table nullability.</summary>
+    private const int FieldNullableField = 1;
+
+    /// <summary>Field table type union type.</summary>
+    private const int FieldTypeTypeField = 2;
+
+    /// <summary>Field table type union value.</summary>
+    private const int FieldTypeField = 3;
+
+    /// <summary>Field table dictionary encoding.</summary>
+    private const int FieldDictionaryField = 4;
+
+    /// <summary>Field table children vector.</summary>
+    private const int FieldChildrenField = 5;
+
+    /// <summary>Int table bit width.</summary>
+    private const int IntBitWidthField = 0;
+
+    /// <summary>Int table signedness.</summary>
+    private const int IntSignedField = 1;
+
+    /// <summary>Type union value for Int.</summary>
+    private const byte IntType = 2;
+
+    /// <summary>Type union value for Utf8.</summary>
+    private const byte Utf8Type = 5;
+
+    /// <summary>Type union value for Bool.</summary>
+    private const byte BoolType = 6;
+
+    /// <summary>Bits per byte.</summary>
+    private const int BitsPerByte = 8;
+
+    /// <summary>Maximum supported integer width in bits.</summary>
+    private const int MaximumIntegerBits = 64;
+
+    /// <summary>Arrow type union names, indexed by type identifier.</summary>
+    private static readonly string[] TypeNames =
+    [
+        "NONE", "Null", "Int", "FloatingPoint", "Binary", "Utf8", "Bool", "Decimal", "Date", "Time", "Timestamp", "Interval", "List",
+        "Struct", "Union", "FixedSizeBinary", "FixedSizeList", "Map", "Duration", "LargeBinary", "LargeUtf8", "LargeList", "RunEndEncoded",
+        "BinaryView", "Utf8View", "ListView", "LargeListView",
+    ];
+
+    /// <summary>Reads the supported top-level fields of a schema message.</summary>
+    /// <param name="schema">The schema table.</param>
+    /// <returns>Fields in schema order.</returns>
+    /// <exception cref="FormatException">The schema is malformed.</exception>
+    /// <exception cref="NotSupportedException">The schema uses an unsupported feature.</exception>
+    private static ArrowIpcField[] ReadSchema(ArrowFlatTable schema)
+    {
+        if (schema.ReadInt16(SchemaEndiannessField) != 0)
+        {
+            throw new NotSupportedException("Big-endian Arrow IPC streams are not supported.");
+        }
+
+        var (start, count) = schema.ReadVector(SchemaFieldsField, ArrowFlatTable.OffsetSize);
+        if (count > MaximumFields)
+        {
+            throw new FormatException("The Arrow schema has too many fields.");
+        }
+
+        var fields = new ArrowIpcField[count];
+        var names = new HashSet<string>(count, StringComparer.Ordinal);
+        for (var index = 0; index < count; index++)
+        {
+            fields[index] = ReadField(schema.ReadVectorTable(start, index));
+            if (!names.Add(fields[index].Name))
+            {
+                throw new NotSupportedException($"Duplicate Arrow field name '{fields[index].Name}' is not supported.");
+            }
+        }
+
+        return fields;
+    }
+
+    /// <summary>Reads one supported field description.</summary>
+    /// <param name="field">The field table.</param>
+    /// <returns>The field description.</returns>
+    /// <exception cref="FormatException">The field is malformed.</exception>
+    /// <exception cref="NotSupportedException">The field type or encoding is unsupported.</exception>
+    private static ArrowIpcField ReadField(ArrowFlatTable field)
+    {
+        var name = field.ReadString(FieldNameField) ?? string.Empty;
+        if (field.ReadTable(FieldDictionaryField) is not null)
+        {
+            throw new NotSupportedException($"Dictionary-encoded Arrow field '{name}' is not supported.");
+        }
+
+        var typeType = field.ReadByte(FieldTypeTypeField);
+        var (width, signed) = typeType switch
+        {
+            IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
+            Utf8Type => (ArrowIpcField.Utf8Width, false),
+            BoolType => (ArrowIpcField.BooleanWidth, false),
+            _ => throw new NotSupportedException(
+                $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),
+        };
+
+        if (field.ReadVector(FieldChildrenField, ArrowFlatTable.OffsetSize).Count != 0)
+        {
+            throw new FormatException($"Primitive Arrow field '{name}' has child fields.");
+        }
+
+        return new(name, field.ReadBool(FieldNullableField), width, signed);
+    }
+
+    /// <summary>Reads a supported integer type.</summary>
+    /// <param name="type">The Int table.</param>
+    /// <param name="name">The field name for diagnostics.</param>
+    /// <returns>The byte width and signedness.</returns>
+    /// <exception cref="FormatException">The integer type is malformed.</exception>
+    private static (int Width, bool Signed) ReadInteger(ArrowFlatTable? type, string name) =>
+        type is { } table && table.ReadInt32(IntBitWidthField) is var bits && bits is >= BitsPerByte and <= MaximumIntegerBits && int.IsPow2(bits)
+            ? (bits / BitsPerByte, table.ReadBool(IntSignedField))
+            : throw new FormatException($"Invalid Arrow integer type for field '{name}'.");
+}

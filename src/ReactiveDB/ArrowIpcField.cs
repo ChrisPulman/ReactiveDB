@@ -1,0 +1,28 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Describes one supported top-level Arrow IPC field.</summary>
+/// <param name="Name">The field name.</param>
+/// <param name="Nullable">Whether the schema permits null values.</param>
+/// <param name="ByteWidth">The integer byte width, 0 for Boolean and -1 for UTF-8.</param>
+/// <param name="Signed">Whether an integer field is signed.</param>
+internal readonly record struct ArrowIpcField(string Name, bool Nullable, int ByteWidth, bool Signed)
+{
+    /// <summary>Byte width marker for bit-packed Boolean values.</summary>
+    internal const int BooleanWidth = 0;
+
+    /// <summary>Byte width marker for UTF-8 values with 32-bit offsets.</summary>
+    internal const int Utf8Width = -1;
+
+    /// <summary>Validity, offsets and data buffers of a variable-width field.</summary>
+    private const int VariableBuffers = 3;
+
+    /// <summary>Validity and data buffers of a fixed-width field.</summary>
+    private const int FixedBuffers = 2;
+
+    /// <summary>Gets the number of body buffers the field consumes.</summary>
+    internal int BufferCount => ByteWidth == Utf8Width ? VariableBuffers : FixedBuffers;
+}
