@@ -109,8 +109,16 @@ public sealed class ParquetTimestampTests
                 await Assert.That(Parquet.ReadConvertTimestamp(field, TimestampNumber2, values)).IsTrue();
                 var expected = unit switch { 1 => -TimestampNumber101L * TimeSpan.TicksPerMillisecond, TimestampNumber2 => -TimestampNumber1010L, _ => -1L };
                 await Assert.That(values[0]).IsEqualTo(new DateTime(DateTime.UnixEpoch.Ticks, utc ? DateTimeKind.Utc : DateTimeKind.Unspecified));
-                await Assert.That(((DateTime)values[1]!).Ticks).IsEqualTo(DateTime.UnixEpoch.Ticks + expected);
-                await Assert.That(((DateTime)values[1]!).Kind).IsEqualTo(utc ? DateTimeKind.Utc : DateTimeKind.Unspecified);
+                if (unit == TimestampNumber3)
+                {
+                    await Assert.That(values[1]).IsEqualTo(new NanosecondTimestamp(-TimestampNumber101L, utc));
+                }
+                else
+                {
+                    await Assert.That(((DateTime)values[1]!).Ticks).IsEqualTo(DateTime.UnixEpoch.Ticks + expected);
+                    await Assert.That(((DateTime)values[1]!).Kind).IsEqualTo(utc ? DateTimeKind.Utc : DateTimeKind.Unspecified);
+                }
+
                 await Assert.That(values[TimestampNumber2]).IsNull();
             }
         }
@@ -133,7 +141,7 @@ public sealed class ParquetTimestampTests
         await Assert.That(Parquet.ReadConvertTimestamp(new(), TimestampNumber2, [])).IsFalse();
         await Assert.That(Parquet.ReadConvertTimestamp(new() { [TimestampNumber6] = TimestampNumber18 }, TimestampNumber2, [])).IsFalse();
         await Assert.That(Parquet.ReadConvertTimestamp(new() { [TimestampNumber10] = new Dictionary<int, object> { [1] = new Dictionary<int, object>() } }, TimestampNumber2, [])).IsFalse();
-        foreach (var values in new object?[][] { [long.MaxValue], [long.MinValue], [1] })
+        foreach (var values in new object?[][] { [1] })
         {
             await Assert.That(() => Parquet.ReadConvertTimestamp(new() { [TimestampNumber6] = TimestampNumber9 }, TimestampNumber2, values)).Throws<FormatException>();
         }
