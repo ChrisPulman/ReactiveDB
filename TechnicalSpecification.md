@@ -484,6 +484,8 @@ Snapshots remain readable after later commits and compaction. Database disposal 
 
 ### 03.3 Transaction state machine
 
+**Available in atomic batches:** [`ExecuteBatchAsync`](docs/sql-batch.md) accepts all six transaction controls as batch framing. `ABORT` discards the staged batch just like `ROLLBACK`. Nested, standalone and malformed controls fail before execution. This does not establish a session-scoped transaction.
+
 **Target** provides SQL `BEGIN`, `BEGIN TRANSACTION`, `START TRANSACTION`, `COMMIT`, `ROLLBACK` and `ABORT`. `ABORT` performs full rollback. Nested `BEGIN` fails with a transaction-state diagnostic. `COMMIT` and `ROLLBACK` without an active explicit transaction fail predictably and leave autocommit enabled.
 
 | State | Permitted operations | Transition |
