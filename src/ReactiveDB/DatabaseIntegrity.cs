@@ -27,7 +27,7 @@ public static class DatabaseIntegrity
         using var document = await JournalFiles.ReadAsync(fullPath, token).ConfigureAwait(false);
         var checkpoint = schema.Read(document.RootElement, token);
         var recovered = await JournalFiles.RecoverAsync(fullPath, schema, checkpoint, token).ConfigureAwait(false);
-        var restored = SqlRelations.Restore(recovered, token);
+        var restored = await SqlRelations.RestoreAsync(recovered, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return restored;
     }

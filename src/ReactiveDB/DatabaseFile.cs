@@ -200,12 +200,14 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="schema">Registered mappings.</param>
     /// <param name="writeFile">Writer for temporary files.</param>
     /// <param name="cancellationToken">Cancels recovery.</param>
+    /// <param name="onRelationBatch">Optional observer at a relation recovery batch boundary.</param>
     /// <returns>Open file database.</returns>
     internal static async ValueTask<DatabaseFile> OpenCoreAsync(
         string path,
         DatabaseSchema schema,
         Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action? onRelationBatch = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(schema);
@@ -224,7 +226,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                 ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
                 : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
-            var restored = SqlRelations.Restore(recovered, cancellationToken);
+            var restored = await SqlRelations.RestoreAsync(recovered, cancellationToken, onRelationBatch).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             return new(fullPath, lease, schema, restored, writeFile);
         }
