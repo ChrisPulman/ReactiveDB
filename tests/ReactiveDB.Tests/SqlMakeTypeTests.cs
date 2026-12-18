@@ -1,0 +1,47 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB.Tests;
+
+/// <summary>Exercises logical type construction through SQL.</summary>
+public sealed class SqlMakeTypeTests
+{
+    /// <summary>Validates canonical constructor results.</summary>
+    /// <param name="expression">Constructor expression.</param>
+    /// <param name="expected">Canonical declaration.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("make_type('int')", "INTEGER")]
+    [Arguments("make_type('decimal',10,2)", "DECIMAL(10,2)")]
+    [Arguments("make_type('list',make_type('int'))", "INTEGER[]")]
+    [Arguments("make_type('map',make_type('int'),make_type('varchar'))", "MAP(INTEGER,VARCHAR)")]
+    [Arguments("make_type('array',make_type('int'),4)", "INTEGER[4]")]
+    [Arguments("make_type('struct',x := make_type('int'))", "STRUCT(\"x\" INTEGER)")]
+    public async Task Constructs(string expression, string expected)
+    {
+        await foreach (var row in new Database().Current.QuerySql($"SELECT {expression} AS value", CancellationToken.None))
+        {
+            await Assert.That(((SqlLogicalType)row["value"]!).Name.Replace(" ", string.Empty, StringComparison.Ordinal)).IsEqualTo(expected.Replace(" ", string.Empty, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>Rejects malformed parameters.</summary>
+    /// <param name="expression">Invalid expression.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("make_type(NULL)")]
+    [Arguments("make_type('int',x := make_type('int'))")]
+    [Arguments("make_type('struct',x := make_type('int'),x := make_type('int'))")]
+    [Arguments("make_type('int',1)")]
+    [Arguments("make_type('list','int')")]
+    [Arguments("make_type('decimal',1.5,0)")]
+    public async Task Rejects(string expression) =>
+        await Assert.That(async () =>
+        {
+            await foreach (var row in new Database().Current.QuerySql($"SELECT {expression}", CancellationToken.None))
+            {
+                _ = row;
+            }
+        }).Throws<ArgumentException>();
+}
