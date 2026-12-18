@@ -45,17 +45,6 @@ jobs:
             **/nuget.config
       - name: Report and verify native platform
         run: dotnet run --file scripts/ReportPlatform.cs -- ${{ matrix.os }}
-      - name: Capture SDK and native toolchains
-        shell: pwsh
-        run: |
-          dotnet --info >> $env:GITHUB_STEP_SUMMARY
-          foreach ($tool in @('clang', 'gcc', 'cmake', 'cl')) {
-            if (Get-Command $tool -ErrorAction SilentlyContinue) {
-              "### $tool" >> $env:GITHUB_STEP_SUMMARY
-              & $tool --version 2>&1 | Out-String >> $env:GITHUB_STEP_SUMMARY
-            } else { "${tool}: unavailable in PATH" >> $env:GITHUB_STEP_SUMMARY }
-          }
-          exit 0
       - name: Build
         run: dotnet build ReactiveDB.slnx -c Release -warnaserror
       - name: Compile release version resolver
