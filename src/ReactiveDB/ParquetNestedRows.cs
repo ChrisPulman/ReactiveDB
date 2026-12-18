@@ -237,7 +237,7 @@ internal static class ParquetNestedRows
     {
         var repeated = node.Children[0];
         var items = (ImmutableArray<object?>)Read(repeated, columns, ranges, cancellationToken)!;
-        if (shape.Kind == "list")
+        if (shape.Kind == "list" || !shape.ValueIndex.HasValue)
         {
             return shape.ElementIndex == shape.RepeatedIndex ? items : items.Select(item => ((IReadOnlyDictionary<string, object?>)item!)[repeated.Children[0].Row.Name]).ToImmutableArray();
         }
@@ -248,7 +248,7 @@ internal static class ParquetNestedRows
         {
             var fields = (IReadOnlyDictionary<string, object?>)item!;
             keys.Add(fields[repeated.Children[0].Row.Name]);
-            values.Add(shape.ValueIndex.HasValue ? fields[repeated.Children[1].Row.Name] : null);
+            values.Add(fields[repeated.Children[1].Row.Name]);
         }
 
         return SqlMap.Create(keys, values)!;

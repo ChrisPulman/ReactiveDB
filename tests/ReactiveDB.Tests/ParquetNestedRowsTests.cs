@@ -165,10 +165,24 @@ public sealed class ParquetNestedRowsTests
             [new([0, 1], [Two, Two], ["a", "a"]), new([0, 1], [Two, Two], [null, null])],
             1,
             default)).Throws<FormatException>();
+        var nullValues = (SqlMap)ParquetNestedRows.Create(
+            map,
+            [new([0, 1], [Two, Two], ["b", "a"]), new([0, 1], [Two, Two], [null, null])],
+            1,
+            default)[0]["m"]!;
+        await Assert.That(nullValues[0].Key).IsEqualTo("b");
+        await Assert.That(nullValues[1].Key).IsEqualTo("a");
+        await Assert.That(nullValues[0].Value).IsNull();
+        await Assert.That(nullValues[1].Value).IsNull();
         map = map[..^1];
         map[Two] = map[Two] with { ChildCount = 1 };
-        var keyOnly = (SqlMap)ParquetNestedRows.Create(map, [new([0], [Two], ["a"])], 1, default)[0]["m"]!;
-        await Assert.That(keyOnly[0].Value).IsNull();
+        var keyRows = ParquetNestedRows.Create(map, [new([0, 1, 1, 0, 0], [Two, Two, Two, 1, 0], ["b", "a", "b", null, null])], Three, default);
+        await Assert.That(((ImmutableArray<object?>)keyRows[0]["m"]!).SequenceEqual(["b", "a", "b"])).IsTrue();
+        await Assert.That(((ImmutableArray<object?>)keyRows[1]["m"]!).Length).IsEqualTo(0);
+        await Assert.That(keyRows[Two]["m"]).IsNull();
+        await Assert.That(() => ParquetNestedRows.Create(map, [new([0], [Two], [null])], 1, default)).Throws<FormatException>();
+        map[Three] = map[Three] with { Repetition = 1 };
+        await Assert.That(() => ParquetNestedRows.Create(map, [new([], [], [])], 0, default)).Throws<FormatException>();
     }
 
     /// <summary>Builds an independent two-level repeated schema.</summary>
