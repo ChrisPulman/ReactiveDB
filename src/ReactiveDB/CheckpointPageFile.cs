@@ -90,6 +90,25 @@ internal static class CheckpointPageFile
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsFormat3(ReadOnlySpan<byte> prefix) => prefix.SequenceEqual("RDBRX003"u8);
 
+    /// <summary>Recognizes a generation 3 file whose slot zero is torn or absent by a checksum-valid slot one.</summary>
+    /// <param name="stream">Opened file; restored to position zero.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Whether slot one carries the magic and a valid superblock digest.</returns>
+    /// <remarks>Legacy JSON payloads cannot contain the raw zero bytes of a superblock, so a valid digest is not a false classification.</remarks>
+    internal static async ValueTask<bool> HasSecondarySuperblockAsync(FileStream stream, CancellationToken cancellationToken)
+    {
+        if (stream.Length < (long)FirstDataPage * PageSize)
+        {
+            return false;
+        }
+
+        var slot = new byte[PageSize];
+        stream.Position = PageSize;
+        await stream.ReadExactlyAsync(slot, cancellationToken).ConfigureAwait(false);
+        stream.Position = 0;
+        return IsFormat3(slot.AsSpan(0, MajorOffset)) && HasDigest(slot, SuperblockDigestOffset);
+    }
+
     /// <summary>Writes data pages, then the active superblock and an empty inactive slot, to an unpublished destination.</summary>
     /// <param name="path">Destination path.</param>
     /// <param name="payload">Serialized checkpoint image.</param>
