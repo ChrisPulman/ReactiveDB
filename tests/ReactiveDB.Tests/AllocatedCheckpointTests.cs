@@ -109,6 +109,23 @@ public sealed class AllocatedCheckpointTests
         }
     }
 
+    /// <summary>Accounts for map self-allocation and enforces the supported file size.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task AllocatorExpandsItsMapAndEnforcesItsPhysicalLimit()
+    {
+        var states = new byte[Capacity];
+        Array.Fill(states, (byte)1);
+        var allocator = new AllocatedCheckpoint.Allocation(states);
+        await Assert.That(allocator.ReserveMap().Count).IsEqualTo(Second);
+        await Assert.That(allocator.Length).IsEqualTo(Capacity + Second);
+
+        var full = new byte[(Array.MaxLength / PageSize) - (int)FirstDataPage];
+        Array.Fill(full, (byte)1);
+        var fullAllocator = new AllocatedCheckpoint.Allocation(full);
+        await Assert.That(() => fullAllocator.Take()).Throws<IOException>();
+    }
+
     /// <summary>Verifies that a torn published slot can replay its WAL from the retained root.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]
@@ -153,8 +170,14 @@ public sealed class AllocatedCheckpointTests
     [Arguments("length")]
     [Arguments("short-chain")]
     [Arguments("stale")]
+    [Arguments("creation")]
+    [Arguments("incarnation")]
+    [Arguments("owner")]
+    [Arguments("physical-id")]
     [Arguments("out-of-range")]
     [Arguments("decoded-size")]
+    [Arguments("short-map")]
+    [Arguments("partial-entry")]
     public async Task IntegrityRejectsCorruptReachablePages(string fault)
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -173,6 +196,71 @@ public sealed class AllocatedCheckpointTests
         }
     }
 
+    /// <summary>Rejects a checksum-valid but inconsistent generation pair.</summary>
+    /// <param name="fault">Which predecessor relationship to invalidate.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments("profile")]
+    [Arguments("identity")]
+    [Arguments("generation")]
+    [Arguments("sequence")]
+    [Arguments("declared-count")]
+    [Arguments("unprotected")]
+    [Arguments("phantom-retired")]
+    [Arguments("missing-map")]
+    [Arguments("out-of-range-map")]
+    [Arguments("truncated")]
+    public async Task IntegrityRejectsInconsistentPredecessorAndRoots(string fault)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "roots.dbrx");
+        try
+        {
+            _ = await PublishAsync(path, 1, "row");
+            _ = await PublishAsync(path, Second, "row");
+            _ = await PublishAsync(path, Third, "row");
+            var bytes = await File.ReadAllBytesAsync(path);
+            await File.WriteAllBytesAsync(path, DamageRoots(bytes, fault));
+            await Assert.That(async () => await ReadVersionAsync(path)).Throws<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    /// <summary>Reads the image profile, refuses a partial image file, and converts only when requested.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task ExplicitCheckpointUpgradesImageProfileAndAnUnchangedCommitDoesNotFlip()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "image.dbrx");
+        var schema = new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
+        try
+        {
+            var json = Encoding.UTF8.GetBytes($"[\"ReactiveDB/Checkpoint2\",1,\"{Identity:D}\",[\"items\",1,[1]]]");
+            await CheckpointPageFile.WriteAsync(path, json, 1, Identity, Identity, CancellationToken.None);
+            var image = await File.ReadAllBytesAsync(path);
+            await File.WriteAllBytesAsync(path, [.. image, 0]);
+            await Assert.That(async () => await ReadVersionAsync(path)).Throws<InvalidDataException>();
+            await File.WriteAllBytesAsync(path, image);
+
+            await using var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
+            await Assert.That(database.Current.Open(Items).Current.Rows.Count).IsEqualTo(1);
+            await database.CheckpointFormat3Async(CancellationToken.None);
+            var allocated = await File.ReadAllBytesAsync(path);
+            await Assert.That(IsAllocated(allocated)).IsTrue();
+            await database.CheckpointFormat3Async(CancellationToken.None);
+            var unchanged = await File.ReadAllBytesAsync(path);
+            await Assert.That(unchanged.AsSpan().SequenceEqual(allocated)).IsTrue();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     /// <summary>Alters allocation consistency without damaging the physical digest.</summary>
     /// <param name="bytes">Complete checkpoint file.</param>
     /// <param name="fault">Field to damage.</param>
@@ -181,7 +269,7 @@ public sealed class AllocatedCheckpointTests
         const int payloadVersion = sizeof(ushort);
         const int recordSize = 3 * sizeof(ulong);
         const int lengthOffset = recordSize - sizeof(ulong);
-        var root = Read(bytes, fault == "untracked" ? AllocationOffset : CatalogOffset);
+        var root = Read(bytes, fault is "untracked" or "short-map" ? AllocationOffset : CatalogOffset);
         var page = bytes.AsMemory((int)root * PageSize, PageSize);
         var body = page.Span[(CheckpointPageChain.HeaderSize + payloadVersion)..];
         switch (fault)
@@ -236,12 +324,146 @@ public sealed class AllocatedCheckpointTests
 
             default:
             {
-                body[lengthOffset]++;
+                DamagePageGeometry(page.Span, fault, lengthOffset);
                 break;
             }
         }
 
         SignDataPage(page.Span);
+    }
+
+    /// <summary>Alters decoded size or identity while preserving the other page fields.</summary>
+    /// <param name="page">Physical page.</param>
+    /// <param name="fault">Field to modify.</param>
+    /// <param name="lengthOffset">Catalog record length offset.</param>
+    private static void DamagePageGeometry(Span<byte> page, string fault, int lengthOffset)
+    {
+        if (fault is "short-map" or "partial-entry")
+        {
+            var length = page[CheckpointPageChain.EncodedOffset];
+            page[CheckpointPageChain.HeaderSize + length - 1] = 0;
+            page[CheckpointPageChain.EncodedOffset]--;
+            page[CheckpointPageChain.DecodedOffset]--;
+            return;
+        }
+
+        var offset = fault switch
+        {
+            "physical-id" => CheckpointPageChain.PageIdOffset,
+            "creation" => CheckpointPageChain.CreatedOffset,
+            "owner" => CheckpointPageChain.OwnerOffset,
+            "incarnation" => CheckpointPageChain.IncarnationOffset,
+            _ => CheckpointPageChain.HeaderSize + sizeof(ushort) + lengthOffset,
+        };
+        page[offset]++;
+    }
+
+    /// <summary>Damages an allocated file's root relationship while retaining valid page digests.</summary>
+    /// <param name="bytes">File containing generations two and three.</param>
+    /// <param name="fault">Fixture mutation.</param>
+    /// <returns>Mutated file bytes.</returns>
+    private static byte[] DamageRoots(byte[] bytes, string fault)
+    {
+        var active = bytes[..PageSize];
+        var prior = bytes[PageSize..(Second * PageSize)];
+        var count = Read(active, PageCountOffset);
+        switch (fault)
+        {
+            case "profile":
+            {
+                EncodeSuperblock(prior, new(Second, Identity, Identity, Second, 1), count, FirstDataPage, NullReference);
+                break;
+            }
+
+            case "identity":
+            {
+                prior[IdentityOffset] ^= 1;
+                break;
+            }
+
+            case "generation":
+            {
+                Write(prior, GenerationOffset, 1);
+                break;
+            }
+
+            case "sequence":
+            {
+                Write(prior, SequenceOffset, Fourth);
+                Write(prior, WalBoundaryOffset, Fourth);
+                break;
+            }
+
+            case "declared-count":
+            {
+                Array.Resize(ref bytes, bytes.Length + PageSize);
+                Write(prior, PageCountOffset, count + 1);
+                break;
+            }
+
+            case "unprotected" or "phantom-retired":
+            {
+                return DamageRetirement(bytes, active, fault == "unprotected");
+            }
+
+            default:
+            {
+                return DamageGeometry(bytes, active, fault);
+            }
+        }
+
+        SignSlot(prior);
+        prior.CopyTo(bytes, PageSize);
+        return bytes;
+    }
+
+    /// <summary>Changes active allocation states without changing live-page reachability.</summary>
+    /// <param name="bytes">Checkpoint file.</param>
+    /// <param name="active">Active superblock.</param>
+    /// <param name="unprotected">Whether to free a protected page rather than invent a retired page.</param>
+    /// <returns>Mutated file bytes.</returns>
+    private static byte[] DamageRetirement(byte[] bytes, byte[] active, bool unprotected)
+    {
+        const byte free = 0;
+        const byte retired = 2;
+        var root = Read(active, AllocationOffset);
+        var count = (int)(Read(active, PageCountOffset) - FirstDataPage);
+        var page = bytes.AsSpan((int)root * PageSize, PageSize);
+        var entries = page.Slice(CheckpointPageChain.HeaderSize + sizeof(ushort), count);
+        entries[entries.IndexOf(unprotected ? retired : free)] = unprotected ? free : retired;
+        SignDataPage(page);
+        return bytes;
+    }
+
+    /// <summary>Mutates the active root geometry.</summary>
+    /// <param name="bytes">Checkpoint file.</param>
+    /// <param name="active">Active superblock.</param>
+    /// <param name="fault">Which root field is invalid.</param>
+    /// <returns>Mutated file bytes.</returns>
+    private static byte[] DamageGeometry(byte[] bytes, byte[] active, string fault)
+    {
+        var count = Read(active, PageCountOffset);
+        if (fault == "truncated")
+        {
+            Write(active, PageCountOffset, count + 1);
+        }
+        else
+        {
+            Write(active, AllocationOffset, fault == "missing-map" ? 0 : count);
+        }
+
+        SignSlot(active);
+        active.CopyTo(bytes, 0);
+        return bytes;
+    }
+
+    /// <summary>Re-signs a fixture superblock after mutation.</summary>
+    /// <param name="slot">Entire superblock.</param>
+    private static void SignSlot(byte[] slot)
+    {
+        var checksum = slot.AsSpan(SuperblockDigestOffset, SHA256.HashSizeInBytes);
+        checksum.Clear();
+        _ = SHA256.HashData(slot, checksum);
     }
 
     /// <summary>Updates the digested data page without changing other fields.</summary>

@@ -64,7 +64,8 @@ internal sealed class AllocatedCheckpoint
             if (!IsAllocated(prior)
                 || !active.AsSpan(IdentityOffset, GuidSize).SequenceEqual(prior.AsSpan(IdentityOffset, GuidSize))
                 || Read(prior, GenerationOffset) != Read(active, GenerationOffset) - 1
-                || Read(prior, SequenceOffset) > Read(active, SequenceOffset))
+                || Read(prior, SequenceOffset) > Read(active, SequenceOffset)
+                || Read(prior, PageCountOffset) > Read(active, PageCountOffset))
             {
                 throw new InvalidDataException("Inconsistent RDBRX003 predecessor superblock.");
             }
@@ -104,12 +105,7 @@ internal sealed class AllocatedCheckpoint
         var catalog = await WriteRecordsAsync(payload, generation, allocator, writer, previous?.ReusableRecords(), token).ConfigureAwait(false);
         var catalogIds = allocator.Reserve(Count(catalog.Length));
         await writer.ChainAsync(CatalogKind, catalogIds, catalog, token).ConfigureAwait(false);
-        var mapIds = new List<ulong> { allocator.Take() };
-        while (mapIds.Count < Count(allocator.Length))
-        {
-            mapIds.Add(allocator.Take());
-        }
-
+        var mapIds = allocator.ReserveMap();
         await writer.ChainAsync(MapKind, mapIds, allocator.ToArray(), token).ConfigureAwait(false);
         FlushToDisk(stream);
         token.ThrowIfCancellationRequested();
@@ -270,11 +266,6 @@ internal sealed class AllocatedCheckpoint
     /// <exception cref="InvalidDataException">The allocation states contradict the predecessor.</exception>
     private void CheckPredecessor(AllocatedCheckpoint prior)
     {
-        if (prior._map.Length > _map.Length)
-        {
-            throw new InvalidDataException("RDBRX003 predecessor exceeds the active page count.");
-        }
-
         for (var index = 0; index < _map.Length; index++)
         {
             var wasLive = index < prior._map.Length && prior._map[index] == Live;
@@ -338,7 +329,7 @@ internal sealed class AllocatedCheckpoint
     }
 
     /// <summary>Allocates only pages free in the active allocation view, otherwise appends.</summary>
-    private sealed class Allocation
+    internal sealed class Allocation
     {
         /// <summary>Next-generation state bytes.</summary>
         private readonly List<byte> _states = [];
@@ -394,6 +385,19 @@ internal sealed class AllocatedCheckpoint
             for (var index = 0; index < ids.Length; index++)
             {
                 ids[index] = Take();
+            }
+
+            return ids;
+        }
+
+        /// <summary>Allocates map pages, including space for the map's own allocations.</summary>
+        /// <returns>Map chain identifiers.</returns>
+        internal List<ulong> ReserveMap()
+        {
+            var ids = new List<ulong> { Take() };
+            while (ids.Count < Count(Length))
+            {
+                ids.Add(Take());
             }
 
             return ids;
