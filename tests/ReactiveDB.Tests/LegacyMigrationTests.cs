@@ -49,9 +49,10 @@ public sealed class LegacyMigrationTests
             await Assert.That(Directory.GetFiles(journal)).IsEmpty();
 
             await File.WriteAllBytesAsync(path, state == 0 ? legacy : paged);
+            var staged = $"{path}.{Guid.NewGuid():N}.tmp";
             if (state == 0)
             {
-                await File.WriteAllBytesAsync($"{path}.interrupted.tmp", paged);
+                await File.WriteAllBytesAsync(staged, paged);
             }
 
             if (state <= Published)
@@ -67,6 +68,15 @@ public sealed class LegacyMigrationTests
 
             await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(before);
             await Assert.That(File.Exists(segmentPath)).IsEqualTo(state <= Published);
+            if (state <= Published)
+            {
+                await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
+            }
+
+            if (state == 0)
+            {
+                await Assert.That(await File.ReadAllBytesAsync(staged)).IsEquivalentTo(paged);
+            }
 
             await using (var resumed = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
             {
