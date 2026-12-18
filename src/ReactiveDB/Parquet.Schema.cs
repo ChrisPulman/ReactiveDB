@@ -62,6 +62,7 @@ public static partial class Parquet
             }
         }
 
+        var (precision, scale) = SchemaDecimalParameters(element, logical);
         rows.Add(new(
             name,
             Array.AsReadOnly(currentPath),
@@ -70,8 +71,8 @@ public static partial class Parquet
             SchemaOptionalNumber(element, ReadValue2),
             SchemaOptionalNumber(element, ReadValue3),
             children,
-            SchemaOptionalNumber(element, ReadValue8),
-            SchemaOptionalNumber(element, ReadValue7),
+            precision,
+            scale,
             SchemaOptionalNumber(element, ReadValue6),
             logical,
             SchemaOptionalNumber(element, fieldIdField)) { QueryChildCount = SchemaOptionalNumber(element, ReadValue5), QueryLogicalType = SchemaLogicalLabel(element) });
@@ -86,4 +87,62 @@ public static partial class Parquet
     /// <param name="field">The field.</param>
     /// <returns>The optional value.</returns>
     private static long? SchemaOptionalNumber(Dictionary<int, object> element, int field) => element.ContainsKey(field) ? ReadNumber(element, field) : null;
+
+    /// <summary>Resolves decimal annotation parameters.</summary>
+    /// <param name="element">Schema metadata.</param>
+    /// <param name="logical">Logical identifier.</param>
+    /// <returns>Effective precision and scale.</returns>
+    /// <exception cref="FormatException">Invalid decimal metadata.</exception>
+    private static (long? Precision, long? Scale) SchemaDecimalParameters(Dictionary<int, object> element, int? logical)
+    {
+        var precision = SchemaOptionalNumber(element, ReadValue8);
+        var scale = SchemaOptionalNumber(element, ReadValue7);
+        var converted = SchemaOptionalNumber(element, ReadValue6);
+        if (logical == ReadValue5)
+        {
+            var fields = ReadStruct(ReadStruct(element[10])[ReadValue5]);
+            var modernPrecision = ReadNumber(fields, ReadValue2);
+            var modernScale = ReadNumber(fields, 1);
+            ReadDecimalMatchingParameter(element, ReadValue8, modernPrecision);
+            ReadDecimalMatchingParameter(element, ReadValue7, modernScale);
+            if (converted.HasValue && converted != ReadValue5)
+            {
+                throw new FormatException("Contradictory decimal metadata.");
+            }
+
+            precision = modernPrecision;
+            scale = modernScale;
+        }
+        else if (converted != ReadValue5)
+        {
+            return (precision, scale);
+        }
+        else if (logical.HasValue)
+        {
+            throw new FormatException("Contradictory decimal annotation.");
+        }
+
+        SchemaValidateDecimal(element, precision, scale);
+
+        return (precision, scale);
+    }
+
+    /// <summary>Validates effective decimal parameters.</summary>
+    /// <param name="element">Schema metadata.</param>
+    /// <param name="precision">Effective precision.</param>
+    /// <param name="scale">Effective scale.</param>
+    /// <exception cref="FormatException">The parameters are invalid.</exception>
+    private static void SchemaValidateDecimal(Dictionary<int, object> element, long? precision, long? scale)
+    {
+        if (precision is not > 0 || scale is null or < 0 || scale > precision)
+        {
+            throw new FormatException("Invalid decimal precision or scale.");
+        }
+
+        var capacity = ReadDecimalCapacity(element, ReadNumber(element, 1));
+        if (precision > capacity)
+        {
+            throw new FormatException("Decimal precision exceeds physical storage capacity.");
+        }
+    }
 }
