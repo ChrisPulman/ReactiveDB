@@ -88,7 +88,8 @@ internal sealed record ParquetCollectionShape(string Kind, int RepeatedIndex, in
     private static bool IsList(ParquetSchemaRow row)
     {
         const int listType = 3;
-        return row.LogicalType == listType || row.ConvertedType == listType;
+        const int vectorType = 20;
+        return row.LogicalType is listType or vectorType || row.ConvertedType == listType;
     }
 
     /// <summary>Identifies map annotations.</summary>
