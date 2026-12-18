@@ -363,7 +363,7 @@ public static class SqlExtensions
 
             if (RequiresMaterialization)
             {
-                var results = await MaterializeAsync(cancellationToken).ConfigureAwait(false);
+                var results = await GroupResultsAsync(cancellationToken).ConfigureAwait(false);
                 foreach (var result in GroupPage(results))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -492,6 +492,21 @@ public static class SqlExtensions
                 ? _window.EvaluateAsync(_source, _filter, token)
                 : _aggregate!.ReduceAsync(_source, _filter, SqlComparison.Values, token);
 
+        /// <summary>Retains only the ordered aggregate page prefix while groups finish.</summary>
+        /// <param name="token">Cancellation.</param>
+        /// <returns>Completed output rows.</returns>
+        private async ValueTask<List<Dictionary<string, object?>>> GroupResultsAsync(CancellationToken token)
+        {
+            if (_aggregate is null || _order.Length == 0)
+            {
+                return await MaterializeAsync(token).ConfigureAwait(false);
+            }
+
+            var top = new SqlGroupTopN(_order, _limit, _offset, token);
+            _ = await _aggregate.ReduceAsync(_source, _filter, SqlComparison.Values, token, top.Add).ConfigureAwait(false);
+            return top.Finish();
+        }
+
         /// <summary>Binds window projections.</summary>
         /// <param name="grouped">Whether grouping was requested.</param>
         /// <param name="qualify">Post-window predicate.</param>
@@ -516,7 +531,7 @@ public static class SqlExtensions
         /// <returns>Projected result page.</returns>
         private IEnumerable<Dictionary<string, object?>> GroupPage(List<Dictionary<string, object?>> results)
         {
-            if (_order.Length != 0)
+            if (_aggregate is null && _order.Length != 0)
             {
                 results.Sort((left, right) =>
                 {
