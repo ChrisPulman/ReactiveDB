@@ -82,7 +82,7 @@ internal sealed class Bm25PostingIndex
     internal IReadOnlyList<KeyValuePair<object, double>> Search(IReadOnlyList<IReadOnlyList<string>> phrases, bool conjunctive, double k1, double b, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(phrases);
-        List<IReadOnlyList<(string Text, int Position)>> converted = [];
+        var converted = new List<IReadOnlyList<(string Text, int Position)>>(phrases.Count);
         foreach (var phrase in phrases)
         {
             converted.Add(ConvertTokens(phrase));
@@ -120,7 +120,7 @@ internal sealed class Bm25PostingIndex
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var frequencies = new List<Dictionary<int, int>>();
+        var frequencies = new List<Dictionary<int, int>>(phrases.Count);
         foreach (var phrase in phrases)
         {
             ArgumentNullException.ThrowIfNull(phrase);
@@ -162,7 +162,7 @@ internal sealed class Bm25PostingIndex
     private static List<(string Text, int Position)> ConvertTokens(IReadOnlyList<string> tokens)
     {
         ArgumentNullException.ThrowIfNull(tokens);
-        List<(string Text, int Position)> converted = [];
+        var converted = new List<(string Text, int Position)>(tokens.Count);
         for (var position = 0; position < tokens.Count; position++)
         {
             converted.Add((tokens[position], position));
@@ -172,21 +172,24 @@ internal sealed class Bm25PostingIndex
     }
 
     /// <summary>Orders results stably without changing equal-score source order.</summary>
-    /// <param name="results">The results value.</param>
+    /// <param name="results">Results in source order.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>The computed result.</returns>
-    private static List<KeyValuePair<object, double>> StableRank(List<KeyValuePair<object, double>> results)
+    private static List<KeyValuePair<object, double>> StableRank(List<KeyValuePair<object, double>> results, CancellationToken cancellationToken)
     {
-        for (var i = 1; i < results.Count; i++)
+        var ranked = new PriorityQueue<KeyValuePair<object, double>, (double Score, int Ordinal)>(results.Count);
+        for (var ordinal = 0; ordinal < results.Count; ordinal++)
         {
-            var current = results[i];
-            var j = i;
-            while (j > 0 && results[j - 1].Value < current.Value)
-            {
-                results[j] = results[j - 1];
-                j--;
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = results[ordinal];
+            ranked.Enqueue(result, (-result.Value, ordinal));
+        }
 
-            results[j] = current;
+        results.Clear();
+        while (ranked.TryDequeue(out var result, out _))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            results.Add(result);
         }
 
         return results;
@@ -227,7 +230,7 @@ internal sealed class Bm25PostingIndex
             }
         }
 
-        return StableRank(results);
+        return StableRank(results, cancellationToken);
     }
 
     /// <summary>Finds positional phrase frequencies.</summary>
