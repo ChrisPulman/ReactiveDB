@@ -18,4 +18,15 @@ This returns 10 for Ada, true for Kai, and two entries. Use `map_extract_value(m
 
 A returned map implements `IReadOnlyList<KeyValuePair<object, object?>>`. Its C# index is a zero-based position in insertion order. SQL brackets look up the key. Mapped lists and binary buffers are copied during construction. Arbitrary mapped reference objects retain their original identity.
 
-Map values are currently query results. Persistent map columns and map literal syntax with braces remain unsupported.
+## Map and struct literals
+
+Use `MAP {key: value, ...}` for ordered pairs and `{field: value, ...}` for named fields. Expressions are evaluated for each input row. A map can be empty. Keys must be unique and non-null. Struct fields accept identifiers and quoted names, and must be unique ignoring case. Double the enclosing quote to include it in a field name.
+
+```sql
+SELECT MAP {'first': 10, 'second': 20}['second'];
+SELECT struct_extract({'display name': 'Ada'}, 'display name');
+SELECT struct_extract(MAP {i + 1: {x: i, y: NULL}}[i + 1], 'x')
+FROM (VALUES (1), (2)) v(i);
+```
+
+Map keys and values use the conversion rules of the two-list form of `map`. Struct literals use the field order and null handling of `struct_pack`.
