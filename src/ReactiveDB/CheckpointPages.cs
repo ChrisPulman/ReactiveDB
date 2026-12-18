@@ -11,31 +11,31 @@ namespace ReactiveDB;
 internal static class CheckpointPages
 {
     /// <summary>Header field offset.</summary>
-    private const int VersionOffset = 8;
+    internal const int VersionOffset = 8;
 
     /// <summary>Header field offset.</summary>
-    private const int IndexOffset = 12;
+    internal const int IndexOffset = 12;
 
     /// <summary>Header field offset.</summary>
-    private const int CountOffset = 16;
+    internal const int CountOffset = 16;
 
     /// <summary>Header field offset.</summary>
-    private const int TotalOffset = 20;
+    internal const int TotalOffset = 20;
 
     /// <summary>Header field offset.</summary>
-    private const int LengthOffset = 28;
+    internal const int LengthOffset = 28;
 
     /// <summary>Physical page size.</summary>
-    private const int PageSize = 4096;
+    internal const int PageSize = 4096;
 
     /// <summary>Bytes reserved for framing.</summary>
-    private const int HeaderSize = 32;
+    internal const int HeaderSize = 32;
 
     /// <summary>Bytes authenticated on every page.</summary>
-    private const int SignedSize = PageSize - SHA256.HashSizeInBytes;
+    internal const int SignedSize = PageSize - SHA256.HashSizeInBytes;
 
     /// <summary>Maximum payload per page.</summary>
-    private const int Capacity = SignedSize - HeaderSize;
+    internal const int Capacity = SignedSize - HeaderSize;
 
     /// <summary>Recognizes the paged file representation.</summary>
     /// <param name="prefix">Initial file bytes.</param>
@@ -134,7 +134,7 @@ internal static class CheckpointPages
     /// <param name="count">Physical count.</param>
     /// <param name="total">Declared payload size.</param>
     /// <exception cref="InvalidDataException">Invalid framing or integrity.</exception>
-    private static void ValidatePage(byte[] page, int index, long count, long total)
+    internal static void ValidatePage(byte[] page, int index, long count, long total)
     {
         if (!IsPaged(page.AsSpan(0, VersionOffset)) || BinaryPrimitives.ReadInt32LittleEndian(page.AsSpan(VersionOffset)) != 1
             || BinaryPrimitives.ReadInt32LittleEndian(page.AsSpan(IndexOffset)) != index
