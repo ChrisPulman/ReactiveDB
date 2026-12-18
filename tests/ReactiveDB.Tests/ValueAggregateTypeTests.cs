@@ -99,6 +99,52 @@ public sealed class ValueAggregateTypeTests
         }
     }
 
+    /// <summary>Keeps MODE argument types and text aggregate VARCHAR results through recovery without changing ties or ordering.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task ModeAndText()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "text.dbrx");
+        const string expected = "DECIMAL(10,2), VARCHAR, VARCHAR, VARCHAR, VARCHAR";
+        try
+        {
+            await using (var file = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                _ = await file.ExecuteSqlAsync("CREATE TABLE source (s VARCHAR, n BIGINT, d DECIMAL(10,2))", CancellationToken.None);
+                _ = await file.ExecuteSqlAsync(
+                    "CREATE TABLE reduced AS SELECT mode(d) AS common, mode() WITHIN GROUP (ORDER BY s DESC) AS ordered, string_agg(n, ';') AS joined, "
+                    + "group_concat(s ORDER BY s) AS sorted, listagg(s || 'x', '-') AS computed FROM source",
+                    CancellationToken.None);
+                _ = await file.ExecuteSqlAsync("INSERT INTO reduced VALUES (1.25, 'a', '1', 'a', 'ax')", CancellationToken.None);
+            }
+
+            await using (var replayed = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                await Assert.That(await TypesAsync(replayed.Current, Reduced)).IsEqualTo(expected);
+                await replayed.CheckpointAsync(CancellationToken.None);
+            }
+
+            await using var recovered = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+            await Assert.That(await TypesAsync(recovered.Current, Reduced)).IsEqualTo(expected);
+            await Assert.That(async () => await recovered.ExecuteSqlAsync("INSERT INTO reduced (common) VALUES ('x')", CancellationToken.None)).Throws<FormatException>();
+
+            _ = await recovered.ExecuteSqlAsync("INSERT INTO source VALUES ('y', 2, 2.50), ('x', 1, 2.50), ('x', NULL, 1.00), ('y', 3, 1.00)", CancellationToken.None);
+            var row = await recovered.Current.QuerySql(
+                "SELECT mode(d) AS common, mode() WITHIN GROUP (ORDER BY s DESC) AS ordered, string_agg(n, ';') AS joined, group_concat(s ORDER BY s) AS sorted FROM source",
+                CancellationToken.None).SingleAsync();
+            const decimal first = 2.50M;
+            await Assert.That(row["common"]).IsEqualTo(first);
+            await Assert.That(row["ordered"]).IsEqualTo("y");
+            await Assert.That(row["joined"]).IsEqualTo("2;1;3");
+            await Assert.That(row["sorted"]).IsEqualTo("x,x,y,y");
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     /// <summary>Reads persisted column declarations in ordinal order.</summary>
     /// <param name="snapshot">Catalog snapshot to inspect.</param>
     /// <param name="table">Table name.</param>
