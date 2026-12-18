@@ -1990,6 +1990,8 @@ Conditional branches and coalesce arguments evaluate lazily per selected row aft
 
 `md5(VARCHAR) -> VARCHAR`, `sha1(VARCHAR) -> VARCHAR` and `sha256(VARCHAR) -> VARCHAR` consume UTF-8 bytes and return lowercase hexadecimal digests. BLOB overloads consume exact bytes. `md5_number(VARCHAR) -> UHUGEINT` exposes the documented 128-bit digest interpretation. `md5_number_lower(VARCHAR)` and `md5_number_upper(VARCHAR)` return the documented lower and upper UBIGINT halves. Endianness must be specified by byte vectors before releasing these numeric overloads. Digests propagate null and must agree across platforms and AOT builds.
 
+Use `sha256()` for new SQL digest comparisons. ReactiveDB supports `sha1()` solely for compatibility with third-party SQL and externally generated digests. Never use SHA-1 for authentication, storage integrity, signing or other security decisions. The two functions produce different values. When migrating a comparison to SHA-256, recompute both sides from the original inputs.
+
 `uuid()`, `uuidv4()` and `gen_random_uuid()` return UUID values with version 4 and RFC variant bits. `uuidv7()` returns version 7 with UTC Unix-millisecond time in its first 48 bits and correctly generated remaining bits. `uuid_extract_version(UUID)` returns the encoded version. `uuid_extract_timestamp(UUID)` returns TIMESTAMP WITH TIME ZONE for version 7 and rejects incompatible versions. Generation is volatile. UUID comparison and serialization use canonical UUID byte order and must not inherit mixed-endian in-memory `Guid` layout.
 
 ### 11.7 Type and general utility catalog
@@ -2157,7 +2159,7 @@ Global matching advances at least one scalar after an empty match while preservi
 | `url_decode(S) -> S` | Decode percent bytes then validate UTF-8 |
 | `to_base(integer,radix[,min_length]) -> S` | Radix conversion with optional leading zero padding |
 | `md5(S or B) -> S` | 32 lowercase hexadecimal digest digits |
-| `sha1(S or B) -> S` | 40 lowercase hexadecimal digest digits |
+| `sha1(S or B) -> S` | 40 lowercase hexadecimal digest digits for third-party SQL compatibility only |
 | `sha256(S or B) -> S` | 64 lowercase hexadecimal digest digits |
 | `md5_number(S or B) -> UHUGEINT` | Digest bytes interpreted as an unsigned little-endian integer |
 | `md5_number_lower(S or B) -> UBIGINT` | Final eight digest bytes interpreted little-endian |
