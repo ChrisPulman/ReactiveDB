@@ -132,11 +132,23 @@ internal static class SqlCast
 
     /// <summary>Retains logical type values for materialized TYPE columns.</summary>
     /// <param name="value">The input value.</param>
-    /// <returns>The logical type.</returns>
-    /// <exception cref="InvalidCastException">The input is not a logical type.</exception>
-    private static object LogicalType(object value) => value is SqlLogicalType type
-        ? type
-        : throw new InvalidCastException("TYPE requires a logical type value.");
+    /// <returns>A descriptor, or null if the input cannot be converted.</returns>
+    private static object? LogicalType(object value)
+    {
+        if (value is not string declaration)
+        {
+            return value as SqlLogicalType;
+        }
+
+        try
+        {
+            return SqlLogicalType.Parse(declaration);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Checks whether an input has a numeric or Boolean representation.</summary>
     /// <param name="value">Input scalar.</param>
