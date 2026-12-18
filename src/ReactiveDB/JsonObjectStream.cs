@@ -12,6 +12,9 @@ namespace ReactiveDB;
 /// <param name="newlineDelimited">Whether lines frame records.</param>
 internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
 {
+    /// <summary>Bounded input read buffer size.</summary>
+    private const int BufferSize = 4096;
+
     /// <summary>Array initial value state.</summary>
     private const int BeforeValue = 1;
 
@@ -36,6 +39,15 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     /// <summary>Array framing state: zero outside, one before a value, two after a value, three finished, four after a comma.</summary>
     private int _framing;
 
+    /// <summary>Current container nesting depth.</summary>
+    private int _depth;
+
+    /// <summary>Whether the scanner is inside a quoted string.</summary>
+    private bool _quoted;
+
+    /// <summary>Whether the next string byte is escaped.</summary>
+    private bool _escaped;
+
     /// <summary>Reads values while preserving ownership of the stream.</summary>
     /// <param name="stream">Input stream.</param>
     /// <param name="cancellationToken">Cancellation.</param>
@@ -43,17 +55,22 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     /// <exception cref="JsonException">Invalid array framing.</exception>
     internal async IAsyncEnumerable<string> Read(Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var input = new byte[1];
-        while (await stream.ReadAsync(input, cancellationToken).ConfigureAwait(false) != 0)
+        var input = new byte[BufferSize];
+        int count;
+        while ((count = await stream.ReadAsync(input, cancellationToken).ConfigureAwait(false)) != 0)
         {
-            var value = Accept(input[0]);
-            if (value is not null)
+            for (var index = 0; index < count; index++)
             {
-                yield return value;
+                cancellationToken.ThrowIfCancellationRequested();
+                var value = Accept(input[index]);
+                if (value is not null)
+                {
+                    yield return value;
+                }
             }
         }
 
-        var final = Parse(true);
+        var final = Parse();
         if (final is not null)
         {
             yield return final;
@@ -73,31 +90,112 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     {
         if (newlineDelimited)
         {
-            if (value == '\n')
-            {
-                return Parse(true) ?? throw new JsonException("Empty JSON line.");
-            }
+            return AcceptLine(value);
         }
-        else if (_bytes.Count == 0 && ConsumeFrame(value))
+
+        if (_bytes.Count == 0 && ConsumeFrame(value))
         {
             return null;
         }
 
         // A delimiter terminates a scalar before the array framing consumes it.
-        if (!newlineDelimited && IsScalarDelimiter(value))
+        if (IsScalarDelimiter(value))
         {
-            var scalar = Parse(true);
+            var scalar = Parse();
             _ = Accept(value);
             return scalar;
         }
 
+        Append(value);
+        return CompletesValue(value) ? Parse() : null;
+    }
+
+    /// <summary>Consumes one byte of a newline-delimited record.</summary>
+    /// <param name="value">Next byte.</param>
+    /// <returns>A complete line or null.</returns>
+    /// <exception cref="JsonException">Empty JSON line.</exception>
+    private string? AcceptLine(byte value)
+    {
+        if (value == '\n')
+        {
+            return Parse() ?? throw new JsonException("Empty JSON line.");
+        }
+
+        Append(value);
+        return null;
+    }
+
+    /// <summary>Appends a byte within the record limit.</summary>
+    /// <param name="value">Next byte.</param>
+    /// <exception cref="JsonException">The record exceeds its limit.</exception>
+    private void Append(byte value)
+    {
         if (_bytes.Count == limit)
         {
             throw new JsonException("JSON value exceeds the configured byte limit.");
         }
 
         _bytes.Add(value);
-        return newlineDelimited ? null : Parse(false);
+    }
+
+    /// <summary>Tracks lexical boundaries without reparsing buffered prefixes.</summary>
+    /// <param name="value">Next byte.</param>
+    /// <returns>Whether a string or container has completed.</returns>
+    private bool CompletesValue(byte value) => _quoted ? CompletesString(value) : CompletesContainer(value);
+
+    /// <summary>Tracks container boundaries outside quoted strings.</summary>
+    /// <param name="value">Next byte.</param>
+    /// <returns>Whether a container has completed.</returns>
+    private bool CompletesContainer(byte value)
+    {
+        switch (value)
+        {
+            case (byte)'"':
+            {
+                _quoted = true;
+                break;
+            }
+
+            case (byte)'{' or (byte)'[':
+            {
+                _depth++;
+                break;
+            }
+
+            case (byte)'}' or (byte)']':
+            {
+                _depth--;
+                return _depth <= 0;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Tracks escaped string bytes across read buffers.</summary>
+    /// <param name="value">Next byte.</param>
+    /// <returns>Whether a top-level string has completed.</returns>
+    private bool CompletesString(byte value)
+    {
+        if (_escaped)
+        {
+            _escaped = false;
+            return false;
+        }
+
+        if (value == '\\')
+        {
+            _escaped = true;
+            return false;
+        }
+
+        if (value != '"')
+        {
+            return false;
+        }
+
+        _quoted = false;
+        return _depth == 0;
     }
 
     /// <summary>Recognizes a delimiter following a buffered scalar.</summary>
@@ -168,46 +266,36 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     }
 
     /// <summary>Attempts a bounded JSON parse.</summary>
-    /// <param name="final">Whether the record boundary is known.</param>
-    /// <returns>Validated text or null for incomplete input.</returns>
+    /// <returns>Validated text or null for empty input.</returns>
     /// <exception cref="JsonException">Malformed JSON or UTF-8.</exception>
-    private string? Parse(bool final)
+    private string? Parse()
     {
         if (_bytes.Count == 0)
         {
             return null;
         }
 
-        var reader = new Utf8JsonReader(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_bytes), final, default);
-        if (!JsonDocument.TryParseValue(ref reader, out var document))
+        var reader = new Utf8JsonReader(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_bytes), true, default);
+        _ = reader.Read();
+        reader.Skip();
+        _ = reader.Read();
+
+        string text;
+        try
         {
-            return null;
+            text = Utf8.GetString(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_bytes));
+        }
+        catch (System.Text.DecoderFallbackException error)
+        {
+            throw new JsonException("Invalid UTF-8 in JSON value.", error);
         }
 
-        using (document)
+        _bytes.Clear();
+        if (_framing is BeforeValue or AfterComma)
         {
-            if (final)
-            {
-                _ = reader.Read();
-            }
-
-            string text;
-            try
-            {
-                text = Utf8.GetString(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_bytes));
-            }
-            catch (System.Text.DecoderFallbackException error)
-            {
-                throw new JsonException("Invalid UTF-8 in JSON value.", error);
-            }
-
-            _bytes.Clear();
-            if (_framing is BeforeValue or AfterComma)
-            {
-                _framing = AfterValue;
-            }
-
-            return text;
+            _framing = AfterValue;
         }
+
+        return text;
     }
 }

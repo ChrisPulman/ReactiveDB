@@ -13,6 +13,12 @@ public sealed class JsonObjectStreamTests
     /// <summary>Per-value byte bound.</summary>
     private const int Limit = 1024;
 
+    /// <summary>Repeated segments in the large document regression.</summary>
+    private const int Repetitions = 3000;
+
+    /// <summary>Whole-document SQL projection.</summary>
+    private const string ObjectsSql = "SELECT * FROM read_json_objects('input')";
+
     /// <summary>Preserves heterogeneous document values and caller ownership.</summary>
     /// <param name="text">Input.</param>
     /// <param name="reader">SQL reader.</param>
@@ -30,6 +36,7 @@ public sealed class JsonObjectStreamTests
     [Arguments("[{} , {}]", "read_json_objects", 2)]
     [Arguments("[\"x,y\",{\"a\":[1,2]}]", "read_json_objects", 2)]
     [Arguments("{}  \r\n", "read_json_objects", 1)]
+    [Arguments("[1\t,2\r,3\n]", "read_json_objects", 3)]
     [Arguments("", "read_ndjson_objects", 0)]
     public async Task Reads(string text, string reader, int count)
     {
@@ -71,8 +78,10 @@ public sealed class JsonObjectStreamTests
     [Arguments("[{}", "read_json_objects", Limit)]
     [Arguments("x", "read_json_objects", Limit)]
     [Arguments("{", "read_json_objects", Limit)]
+    [Arguments("}", "read_json_objects", Limit)]
     [Arguments("12345", "read_json_objects", 4)]
     [Arguments("\n", "read_ndjson_objects", Limit)]
+    [Arguments(" \t\r\n", "read_ndjson_objects", Limit)]
     [Arguments("1 2\n", "read_ndjson_objects", Limit)]
     [Arguments("12345\n", "read_ndjson_objects", 4)]
     public async Task Rejects(string text, string reader, int limit)
@@ -104,7 +113,7 @@ public sealed class JsonObjectStreamTests
     public async Task StopsEarly()
     {
         await using var stream = new MemoryStream("{}{}"u8.ToArray());
-        await using (var cursor = stream.QueryJsonObjectsAsync(int.MaxValue, "SELECT * FROM read_json_objects('input')", CancellationToken.None).GetAsyncEnumerator())
+        await using (var cursor = stream.QueryJsonObjectsAsync(int.MaxValue, ObjectsSql, CancellationToken.None).GetAsyncEnumerator())
         {
             await Assert.That(await cursor.MoveNextAsync()).IsTrue();
         }
@@ -118,7 +127,7 @@ public sealed class JsonObjectStreamTests
     public async Task StopsAfterFinalValue()
     {
         await using var stream = new MemoryStream("1"u8.ToArray());
-        await using var cursor = stream.QueryJsonObjectsAsync(Limit, "SELECT * FROM read_json_objects('input')", CancellationToken.None).GetAsyncEnumerator();
+        await using var cursor = stream.QueryJsonObjectsAsync(Limit, ObjectsSql, CancellationToken.None).GetAsyncEnumerator();
         await Assert.That(await cursor.MoveNextAsync()).IsTrue();
         await Assert.That(cursor.Current["json"]).IsEqualTo("1");
     }
@@ -140,5 +149,22 @@ public sealed class JsonObjectStreamTests
         await Assert.That(await cursor.MoveNextAsync()).IsTrue();
         await second.CancelAsync();
         await Assert.That(async () => await cursor.MoveNextAsync()).Throws<OperationCanceledException>();
+    }
+
+    /// <summary>Reads a large escaped, nested document through bounded fragmented reads.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task BufferedFragmentedDocument()
+    {
+        const string segment = """é😀\\\"[{}]""";
+        var text = $$"""{"value":"{{string.Concat(Enumerable.Repeat(segment, Repetitions))}}","nested":[{"v":true}]}""";
+        var bytes = Encoding.UTF8.GetBytes(text);
+        await using var stream = new JsonObjectCountingStream(bytes);
+        var rows = await stream.QueryJsonObjectsAsync(bytes.Length, ObjectsSql, CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo(1);
+        await Assert.That(rows[0]["json"]).IsEqualTo(text);
+        var expectedReads = ((bytes.Length + JsonObjectCountingStream.FragmentSize - 1) / JsonObjectCountingStream.FragmentSize) + 1;
+        await Assert.That(stream.ReadCalls).IsEqualTo(expectedReads);
+        await Assert.That(stream.CanRead).IsTrue();
     }
 }

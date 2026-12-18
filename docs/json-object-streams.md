@@ -12,4 +12,7 @@ failure and early disposal leave it open. Input can split UTF-8 characters at
 any byte boundary. Each value is buffered within the explicit byte limit;
 NDJSON applies the limit to the complete line, excluding LF. Malformed input,
 blank NDJSON lines, invalid UTF-8 and oversized values throw `JsonException`.
+Reads use bounded blocks with cancellation checks while consuming each block.
+A lexical scanner tracks strings, escapes and nesting, then validates each
+completed value once rather than reparsing its prefixes.
 The API uses the existing SQL query engine and does not infer object columns.
