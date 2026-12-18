@@ -30,6 +30,16 @@ internal static class SqlCalendarLabels
         return new(date.Year, date.Month, DateTime.DaysInMonth(date.Year, date.Month));
     }
 
+    /// <summary>Returns the number of days in the input month.</summary>
+    /// <param name="value">Date or timestamp.</param>
+    /// <returns>Number of days in the month.</returns>
+    /// <exception cref="FormatException">The input is not a date or timestamp.</exception>
+    internal static int DaysInMonth(object value)
+    {
+        var date = value is DateTimeOffset instant ? DateOnly.FromDateTime(instant.UtcDateTime) : Date(value);
+        return DateTime.DaysInMonth(date.Year, date.Month);
+    }
+
     /// <summary>Validates a date or timestamp.</summary>
     /// <param name="value">Input value.</param>
     /// <returns>Calendar date.</returns>
