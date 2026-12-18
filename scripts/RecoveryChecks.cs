@@ -54,11 +54,13 @@ internal static class RecoveryChecks
                 throw new InvalidOperationException("Checkpoint did not prune the covered WAL segments.");
             }
 
-            await Console.Out.WriteLineAsync($"Growth fixture: old checkpoint={checkpointBytes} bytes, {Writes} WAL segments={journalBytes} bytes, new checkpoint={new FileInfo(path).Length} bytes.");
+            await Console.Out.WriteLineAsync(
+                $"Growth fixture: old checkpoint={checkpointBytes} bytes, {Writes} WAL segments={journalBytes} bytes, new checkpoint={new FileInfo(path).Length} bytes.".AsMemory(),
+                token);
         }
 
         await VerifyGrowthRowsAsync(await DatabaseIntegrity.CheckAsync(path, schema, token), version, Writes, token);
-        await Console.Out.WriteLineAsync("PASS: checkpoint pruned the WAL without losing recovered rows or changing the version.");
+        await Console.Out.WriteLineAsync("PASS: checkpoint pruned the WAL without losing recovered rows or changing the version.".AsMemory(), token);
     }
 
     /// <summary>Verifies that a denied journal write leaves a recoverable database and can be retried.</summary>
