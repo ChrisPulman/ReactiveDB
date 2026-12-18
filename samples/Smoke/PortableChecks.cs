@@ -92,7 +92,7 @@ internal static class PortableChecks
             return false;
         }
 
-        return await CheckParquetAsync(reopened.Current).ConfigureAwait(false);
+        return await CheckParquetAsync(reopened.Current).ConfigureAwait(false) && await CheckArrowAsync().ConfigureAwait(false);
     }
 
     /// <summary>Checks dictionary output, materialized input and schema path projection.</summary>
@@ -133,4 +133,42 @@ internal static class PortableChecks
             && schema["segment"] is Label
             && (nulls, texts) == (expectedCopies, expectedCopies);
     }
+
+    /// <summary>Checks an Arrow IPC stream written by the independent Apache Arrow C# implementation.</summary>
+    /// <returns>Whether every value, null, Boolean, signed zero, NaN and infinity matched.</returns>
+    /// <remarks>The bytes are smoke.arrows from docs/arrow-ipc/Generate.cs.</remarks>
+    private static async Task<bool> CheckArrowAsync()
+    {
+        const string stream =
+            "/////ygBAAAQAAAAAAAKAAwABgAFAAgACgAAAAABBAAMAAAACAAIAAAABAAIAAAABAAAAAUAAADMAAAAmAAAAGgAAAA4AAAABAAA"
+            + "AIT///8AAAEDEAAAAAQAAADO////AAABAAUAAABzY2FsZQAAAAwAEgAIAAYABwAMAAwAAAAAAAEDGAAAAAwAAAAAAAYACAAGAAYA"
+            + "AAAAAAIABQAAAHJhdGlvAAAA4P///wAAAQYMAAAABAAAANT///8EAAAAZmxhZwAAAAAMABAACAAGAAcADAAMAAAAAAABBRAAAAAI"
+            + "AAAABAAEAAQAAAAFAAAAbGFiZWwAAAAMABAACAAAAAcADAAMAAAAAAAAAhwAAAAMAAAACAAMAAgABwAIAAAAAAAAASAAAAACAAAA"
+            + "aWQAAP////9YAQAAFAAAAAAAAAAMABYABgAFAAgADAAMAAAAAAMEABgAAAAAAgAAAAAAAAAACgAYAAwABAAIAAoAAADMAAAAEAAA"
+            + "AAIAAAAAAAAAAAAAAAsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAACAAAAAAAAAAEAA"
+            + "AAAAAAAAwAAAAAAAAABAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAEAAAAAAAAAAQAEAAAAAAAAAAAAAAAAAAEABAAAA"
+            + "AAAAQAAAAAAAAACAAQAAAAAAAEAAAAAAAAAAwAEAAAAAAABAAAAAAAAAAAAAAAAFAAAAAgAAAAAAAAAAAAAAAAAAAAIAAAAAAAAA"
+            + "AQAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAQAAAAAAAAABAAAAAgAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAADmnbHkuqwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAACAAAAAAAAA8H8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADA/wAAAAAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////8AAAAA";
+        await using var input = new MemoryStream(Convert.FromBase64String(stream), false);
+        var rows = await ArrowIpc.ReadStreamAsync(input, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        const int secondId = 2;
+        return rows.Length == secondId && CheckFirstArrowRow(rows[0])
+            && rows[1]["id"] is secondId && rows[1][Label] is null && rows[1]["flag"] is false
+            && rows[1]["ratio"] is double.PositiveInfinity && rows[1]["scale"] is null;
+    }
+
+    /// <summary>Checks text, Boolean, negative zero and NaN in the first Arrow row.</summary>
+    /// <param name="row">The first decoded row.</param>
+    /// <returns>Whether every value matched.</returns>
+    private static bool CheckFirstArrowRow(IReadOnlyDictionary<string, object?> row) =>
+        row["id"] is 1 && row[Label] is "東京" && row["flag"] is true
+        && row["ratio"] is double ratio && ratio == 0 && double.IsNegative(ratio)
+        && row["scale"] is float scale && float.IsNaN(scale);
 }

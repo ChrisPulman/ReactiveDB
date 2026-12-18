@@ -1,0 +1,339 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers.Binary;
+using System.Text;
+
+namespace ReactiveDB;
+
+/// <summary>Arrow IPC record batch decoding.</summary>
+public static partial class ArrowIpc
+{
+    /// <summary>Maximum rows decoded from one record batch.</summary>
+    private const int MaximumBatchRows = 16_777_216;
+
+    /// <summary>Size of the FieldNode and Buffer metadata structs.</summary>
+    private const int StructSize = 16;
+
+    /// <summary>Offset of the second 64-bit member within a metadata struct.</summary>
+    private const int SecondMember = 8;
+
+    /// <summary>Record batch length field.</summary>
+    private const int BatchLengthField = 0;
+
+    /// <summary>Record batch nodes vector.</summary>
+    private const int BatchNodesField = 1;
+
+    /// <summary>Record batch buffers vector.</summary>
+    private const int BatchBuffersField = 2;
+
+    /// <summary>Record batch body compression table.</summary>
+    private const int BatchCompressionField = 3;
+
+    /// <summary>Record batch variadic buffer counts vector.</summary>
+    private const int BatchVariadicField = 4;
+
+    /// <summary>Byte width of 32-bit value offsets.</summary>
+    private const int OffsetWidth = 4;
+
+    /// <summary>Relative index of UTF-8 value bytes after the validity and offsets buffers.</summary>
+    private const int Utf8ValueBuffer = 2;
+
+    /// <summary>Byte width of 16-bit integers.</summary>
+    private const int ShortWidth = 2;
+
+    /// <summary>Rejects malformed values without allocating a decoder for each value.</summary>
+    private static readonly UTF8Encoding StrictText = new(false, true);
+
+    /// <summary>Decodes and validates every column of a record batch.</summary>
+    /// <param name="batch">The record batch table.</param>
+    /// <param name="body">The message body.</param>
+    /// <param name="fields">The schema fields.</param>
+    /// <returns>The row count and decoded columns.</returns>
+    /// <exception cref="FormatException">The batch is malformed or inconsistent with its schema.</exception>
+    /// <exception cref="NotSupportedException">The batch body is compressed.</exception>
+    private static (int Length, object?[][] Columns) ReadBatch(ArrowFlatTable batch, byte[] body, ArrowIpcField[] fields)
+    {
+        var (rows, nodes, buffers) = ReadBatchLayout(batch, fields);
+        var columns = new object?[fields.Length][];
+        var buffer = 0;
+        for (var column = 0; column < fields.Length; column++)
+        {
+            var field = fields[column];
+            var node = nodes + (column * StructSize);
+            var nullCount = batch.ReadInlineInt64(node + SecondMember);
+            if (batch.ReadInlineInt64(node) != rows || nullCount < 0 || nullCount > rows || (nullCount != 0 && !field.Nullable))
+            {
+                throw new FormatException($"Invalid Arrow field node for field '{field.Name}'.");
+            }
+
+            var validity = ReadValidity(Slice(batch, buffers, buffer, body), rows, nullCount, field.Name);
+            var data = Slice(batch, buffers, buffer + 1, body);
+            columns[column] = field.ByteWidth switch
+            {
+                ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
+                ArrowIpcField.Utf8Width => ReadStrings(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
+                _ when field.Floating => ReadFloats(validity, data, rows, field),
+                _ => ReadIntegers(validity, data, rows, field),
+            };
+            buffer += field.BufferCount;
+        }
+
+        return (rows, columns);
+    }
+
+    /// <summary>Validates record batch dimensions against the schema.</summary>
+    /// <param name="batch">The record batch table.</param>
+    /// <param name="fields">The schema fields.</param>
+    /// <returns>The row count and the first node and buffer struct positions.</returns>
+    /// <exception cref="FormatException">The batch dimensions do not match the schema.</exception>
+    /// <exception cref="NotSupportedException">The batch body is compressed.</exception>
+    private static (int Rows, int Nodes, int Buffers) ReadBatchLayout(ArrowFlatTable batch, ArrowIpcField[] fields)
+    {
+        if (batch.ReadTable(BatchCompressionField) is not null)
+        {
+            throw new NotSupportedException("Compressed Arrow IPC record batch bodies are not supported.");
+        }
+
+        var length = batch.ReadInt64(BatchLengthField);
+        var (nodes, nodeCount) = batch.ReadVector(BatchNodesField, StructSize);
+        var (buffers, bufferCount) = batch.ReadVector(BatchBuffersField, StructSize);
+        var expectedBuffers = 0;
+        foreach (var field in fields)
+        {
+            expectedBuffers += field.BufferCount;
+        }
+
+        if (length is < 0 or > MaximumBatchRows
+            || nodeCount != fields.Length
+            || bufferCount != expectedBuffers
+            || batch.ReadVector(BatchVariadicField, sizeof(long)).Count != 0)
+        {
+            throw new FormatException("Arrow record batch metadata does not match its schema.");
+        }
+
+        return ((int)length, nodes, buffers);
+    }
+
+    /// <summary>Resolves one aligned body buffer.</summary>
+    /// <param name="batch">The record batch table.</param>
+    /// <param name="buffers">The first buffer struct position.</param>
+    /// <param name="index">The zero-based buffer index.</param>
+    /// <param name="body">The message body.</param>
+    /// <returns>The buffer bytes.</returns>
+    /// <exception cref="FormatException">The buffer lies outside the body or is misaligned.</exception>
+    private static ReadOnlyMemory<byte> Slice(ArrowFlatTable batch, int buffers, int index, byte[] body)
+    {
+        var position = buffers + (index * StructSize);
+        var offset = batch.ReadInlineInt64(position);
+        var length = batch.ReadInlineInt64(position + SecondMember);
+        if (offset < 0 || length < 0 || offset > body.Length || length > body.Length - offset || offset % Alignment != 0)
+        {
+            throw new FormatException("Arrow record batch buffer exceeds its message body.");
+        }
+
+        return body.AsMemory((int)offset, (int)length);
+    }
+
+    /// <summary>Validates a validity bitmap against its declared null count.</summary>
+    /// <param name="bitmap">The bitmap, empty when every slot is valid.</param>
+    /// <param name="rows">The array length.</param>
+    /// <param name="nullCount">The declared null count.</param>
+    /// <param name="name">The field name for diagnostics.</param>
+    /// <returns>The validated bitmap.</returns>
+    /// <exception cref="FormatException">The bitmap is too short or disagrees with the null count.</exception>
+    private static ReadOnlyMemory<byte> ReadValidity(ReadOnlyMemory<byte> bitmap, int rows, long nullCount, string name)
+    {
+        if (bitmap.IsEmpty)
+        {
+            return nullCount == 0 ? bitmap : throw new FormatException($"Arrow field '{name}' declares nulls without a validity bitmap.");
+        }
+
+        if (bitmap.Length < BitmapBytes(rows))
+        {
+            throw new FormatException($"Arrow validity bitmap for field '{name}' is too short.");
+        }
+
+        var nulls = 0L;
+        var bits = bitmap.Span;
+        for (var row = 0; row < rows; row++)
+        {
+            nulls += IsSet(bits, row) ? 0 : 1;
+        }
+
+        return nulls == nullCount ? bitmap : throw new FormatException($"Arrow validity bitmap for field '{name}' disagrees with its null count.");
+    }
+
+    /// <summary>Decodes bit-packed Boolean values.</summary>
+    /// <param name="validity">The validated bitmap.</param>
+    /// <param name="data">The value bitmap.</param>
+    /// <param name="rows">The array length.</param>
+    /// <param name="name">The field name for diagnostics.</param>
+    /// <returns>Boxed values with nulls.</returns>
+    /// <exception cref="FormatException">The value buffer is too short.</exception>
+    private static object?[] ReadBooleans(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, string name)
+    {
+        if (data.Length < BitmapBytes(rows))
+        {
+            throw new FormatException($"Arrow Boolean buffer for field '{name}' is too short.");
+        }
+
+        var values = new object?[rows];
+        var valid = validity.Span;
+        var bits = data.Span;
+        for (var row = 0; row < rows; row++)
+        {
+            values[row] = IsNull(valid, row) ? null : IsSet(bits, row);
+        }
+
+        return values;
+    }
+
+    /// <summary>Decodes fixed-width little-endian integers.</summary>
+    /// <param name="validity">The validated bitmap.</param>
+    /// <param name="data">The value buffer.</param>
+    /// <param name="rows">The array length.</param>
+    /// <param name="field">The integer field.</param>
+    /// <returns>Boxed values with nulls.</returns>
+    /// <exception cref="FormatException">The value buffer is too short.</exception>
+    private static object?[] ReadIntegers(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, ArrowIpcField field)
+    {
+        var width = field.ByteWidth;
+        if (data.Length < (long)rows * width)
+        {
+            throw new FormatException($"Arrow integer buffer for field '{field.Name}' is too short.");
+        }
+
+        var values = new object?[rows];
+        var valid = validity.Span;
+        var bytes = data.Span;
+        for (var row = 0; row < rows; row++)
+        {
+            if (IsNull(valid, row))
+            {
+                continue;
+            }
+
+            var value = bytes.Slice(row * width, width);
+            values[row] = (width, field.Signed) switch
+            {
+                (sizeof(byte), true) => (sbyte)value[0],
+                (sizeof(byte), false) => value[0],
+                (ShortWidth, true) => BinaryPrimitives.ReadInt16LittleEndian(value),
+                (ShortWidth, false) => BinaryPrimitives.ReadUInt16LittleEndian(value),
+                (sizeof(int), true) => BinaryPrimitives.ReadInt32LittleEndian(value),
+                (sizeof(int), false) => BinaryPrimitives.ReadUInt32LittleEndian(value),
+                (_, true) => BinaryPrimitives.ReadInt64LittleEndian(value),
+                _ => (object)BinaryPrimitives.ReadUInt64LittleEndian(value),
+            };
+        }
+
+        return values;
+    }
+
+    /// <summary>Decodes little-endian IEEE 754 values, preserving every bit pattern including signed zero and NaN payloads.</summary>
+    /// <param name="validity">The validated bitmap.</param>
+    /// <param name="data">The value buffer.</param>
+    /// <param name="rows">The array length.</param>
+    /// <param name="field">The floating-point field.</param>
+    /// <returns>Boxed <see cref="Half"/>, <see cref="float"/> or <see cref="double"/> values with nulls.</returns>
+    /// <exception cref="FormatException">The value buffer is too short.</exception>
+    private static object?[] ReadFloats(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, ArrowIpcField field)
+    {
+        var width = field.ByteWidth;
+        if (data.Length < (long)rows * width)
+        {
+            throw new FormatException($"Arrow floating-point buffer for field '{field.Name}' is too short.");
+        }
+
+        var values = new object?[rows];
+        var valid = validity.Span;
+        var bytes = data.Span;
+        for (var row = 0; row < rows; row++)
+        {
+            if (IsNull(valid, row))
+            {
+                continue;
+            }
+
+            var value = bytes.Slice(row * width, width);
+            values[row] = width switch
+            {
+                ShortWidth => BinaryPrimitives.ReadHalfLittleEndian(value),
+                sizeof(float) => BinaryPrimitives.ReadSingleLittleEndian(value),
+                _ => (object)BinaryPrimitives.ReadDoubleLittleEndian(value),
+            };
+        }
+
+        return values;
+    }
+
+    /// <summary>Decodes UTF-8 strings with 32-bit offsets.</summary>
+    /// <param name="validity">The validated bitmap.</param>
+    /// <param name="offsets">The offsets buffer.</param>
+    /// <param name="data">The value bytes.</param>
+    /// <param name="rows">The array length.</param>
+    /// <param name="name">The field name for diagnostics.</param>
+    /// <returns>Strings with nulls.</returns>
+    /// <exception cref="FormatException">Offsets are invalid or a value is not UTF-8.</exception>
+    private static object?[] ReadStrings(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> offsets, ReadOnlyMemory<byte> data, int rows, string name)
+    {
+        var values = new object?[rows];
+        if (rows == 0)
+        {
+            return values;
+        }
+
+        if (offsets.Length < ((long)rows + 1) * OffsetWidth)
+        {
+            throw new FormatException($"Arrow offsets buffer for field '{name}' is too short.");
+        }
+
+        var valid = validity.Span;
+        var positions = offsets.Span;
+        var bytes = data.Span;
+        var start = BinaryPrimitives.ReadInt32LittleEndian(positions);
+        for (var row = 0; row < rows; row++)
+        {
+            var end = BinaryPrimitives.ReadInt32LittleEndian(positions[((row + 1) * OffsetWidth)..]);
+            if (start < 0 || end < start || end > bytes.Length)
+            {
+                throw new FormatException($"Invalid Arrow string offsets for field '{name}'.");
+            }
+
+            if (!IsNull(valid, row))
+            {
+                try
+                {
+                    values[row] = StrictText.GetString(bytes[start..end]);
+                }
+                catch (DecoderFallbackException exception)
+                {
+                    throw new FormatException($"Arrow field '{name}' contains invalid UTF-8.", exception);
+                }
+            }
+
+            start = end;
+        }
+
+        return values;
+    }
+
+    /// <summary>Calculates the bytes needed for one bit per row.</summary>
+    /// <param name="rows">The array length.</param>
+    /// <returns>The required bitmap byte count.</returns>
+    private static int BitmapBytes(int rows) => (rows + BitsPerByte - 1) / BitsPerByte;
+
+    /// <summary>Tests a least-significant-bit-first bitmap bit.</summary>
+    /// <param name="bits">The bitmap.</param>
+    /// <param name="row">The zero-based bit index.</param>
+    /// <returns>Whether the bit is set.</returns>
+    private static bool IsSet(ReadOnlySpan<byte> bits, int row) => (bits[row / BitsPerByte] & (1 << (row % BitsPerByte))) != 0;
+
+    /// <summary>Tests whether a slot is null under a validated bitmap.</summary>
+    /// <param name="validity">The validated bitmap, empty when every slot is valid.</param>
+    /// <param name="row">The zero-based slot.</param>
+    /// <returns>Whether the slot is null.</returns>
+    private static bool IsNull(ReadOnlySpan<byte> validity, int row) => !validity.IsEmpty && !IsSet(validity, row);
+}
