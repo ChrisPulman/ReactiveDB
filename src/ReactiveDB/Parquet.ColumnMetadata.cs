@@ -95,7 +95,10 @@ public static partial class Parquet
         ValidateColumnMetadata(path.Length, encodings.Length, values, uncompressed, compressed, start);
         ValidateColumnMetadataOffsets(compressed, start, dataOffset, dictionaryOffset, footerStart);
 
-        return new(groupIndex, Array.AsReadOnly(path), ReadNumber(detail, ReadValue4), compressed, uncompressed, values, dataOffset, dictionaryOffset, Array.AsReadOnly(encodings));
+        return new(groupIndex, Array.AsReadOnly(path), ReadNumber(detail, ReadValue4), compressed, uncompressed, values, dataOffset, dictionaryOffset, Array.AsReadOnly(encodings))
+        {
+            Statistics = detail.TryGetValue(ReadMinimumFileBytes, out var statistics) ? ParquetColumnStatistics.Parse(ReadStruct(statistics), values) : null,
+        };
     }
 
     /// <summary>Validates counts and chunk boundaries.</summary>

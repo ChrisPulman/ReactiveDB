@@ -24,4 +24,8 @@ public sealed record ParquetColumnMetadata(
     long NumValues,
     long DataPageOffset,
     long? DictionaryPageOffset,
-    IReadOnlyList<long> Encodings);
+    IReadOnlyList<long> Encodings)
+{
+    /// <summary>Gets optional stored column statistics; null means the structure was absent.</summary>
+    public ParquetColumnStatistics? Statistics { get; init; }
+}
