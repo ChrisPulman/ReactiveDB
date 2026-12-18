@@ -1114,10 +1114,16 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
         internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
 
-        /// <summary>Derives a list result type from the argument so empty and all-null groups keep their element type.</summary>
-        /// <returns>Element list declaration, or null when the argument type is unknown.</returns>
-        internal string? Declaration() =>
-            Operation == ListOperation && SqlCastReader<T>.TypeOf(Read.Target) is { } element ? $"{element}[]" : null;
+        /// <summary>Derives type-preserving results from the argument so empty and all-null groups keep their declared type.</summary>
+        /// <returns>Result declaration, or null when the argument type or operation result type is unknown.</returns>
+        internal string? Declaration() => SqlCastReader<T>.TypeOf(Read.Target) is { } input
+            ? Operation switch
+            {
+                ListOperation => $"{input}[]",
+                "MIN" or "MAX" or FirstOperation or LastOperation or "ANY_VALUE" => input,
+                _ => null,
+            }
+            : null;
     }
 
     /// <summary>Stores a running reduction.</summary>
