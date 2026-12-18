@@ -51,6 +51,9 @@ jobs:
       - name: Compile release signature verifier
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet build scripts/VerifySignatures.cs
+      - name: Check signed artifact provenance rejection cases
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: dotnet run --file scripts/TestReleaseProvenance.cs
       - name: Verify end-to-end benchmark workloads against the reference evaluator
         run: dotnet run --no-build --project benchmarks/ReactiveDB.Benchmarks -c Release -f ${{ matrix.framework }} -- --verify-end-to-end
       - name: Run TUnit and check library coverage

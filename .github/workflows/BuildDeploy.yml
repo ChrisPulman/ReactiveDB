@@ -110,6 +110,11 @@ jobs:
         with:
           name: signed-nuget
           path: packages
+      # Taken from the build job, not the sign job, so the signed output is compared with the validated input.
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-nuget
+          path: unsigned-packages
       - uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: 11.0.x
@@ -118,7 +123,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           path: release-tools
-      - name: Verify package, embedded libraries and symbol layout
+      - name: Verify package, embedded libraries, symbol layout and unchanged validated contents
         env:
           VERSION: ${{ needs.version.outputs.version }}
         shell: bash
