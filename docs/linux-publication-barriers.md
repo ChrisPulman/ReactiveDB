@@ -14,7 +14,12 @@ artifacts/barrier-net10/LinuxPublicationBarrierProbe /path/to/existing/directory
 
 Each argument must be an existing absolute directory; with no arguments the probe uses the temporary directory. In each parent it creates one `reactivedb-barrier-<guid>` child, refuses to reuse an existing name, works only inside that child and removes only that child, including after failure. It needs no privileges, writes a few hundred bytes and never powers off or suspends a machine or VM.
 
-Exit codes: `0` every target passed on a qualified filesystem; `1` a call or verification failed; `2` invalid arguments; `3` unsupported platform, architecture or filesystem.
+Exit codes and outcomes:
+
+- `0` (`PASS`): every call succeeded on every target, and each target's filesystem type is on the allowlist below. `PASS` is evidence about system calls only; it does not qualify any filesystem for a durability guarantee.
+- `1` (`FAIL`): a call or verification failed. If a namespace change was already visible, the message also says `INDETERMINATE`: the change may or may not survive power loss.
+- `2`: invalid arguments.
+- `3` (`UNSUPPORTED`): unsupported platform or architecture, a filesystem type not on the allowlist, or a call rejected as unsupported. No result is drawn for that target. An unsupported rejection after a visible rename is also marked `INDETERMINATE`.
 
 ## Mechanism
 
@@ -111,9 +116,9 @@ An earlier revision staged data with `FileStream.Flush(true)`. The same injectio
 
 `Flush(true)` therefore cannot serve as a fail-closed staging barrier on these builds, so the probe now calls `fsync` directly and fails closed on any error. The runtime stages with `FileOptions.WriteThrough` and does not call `Flush(true)`. Its error path under the same injection has not been measured; doing so is outside this standalone probe.
 
-## Qualified filesystems
+## Filesystem allowlist
 
-Only `ext4`, `xfs` and `btrfs` are qualified. On every other type, including `tmpfs`, `ramfs`, `9p` (WSL `drvfs`), FUSE, NFS, SMB and `virtiofs`, the probe still runs every call but reports `UNSUPPORTED`. `tmpfs` returns success from `fsync` without any persistence. Network and virtualized filesystems delegate the barrier to another host whose guarantees the probe cannot observe.
+No filesystem is qualified for a durability guarantee. `ext4`, `xfs` and `btrfs` form an allowlist of local block-backed filesystem types that are eligible for a `PASS` result. Of these, only `ext4` on WSL2 has been observed; `xfs` and `btrfs` have not been exercised. On every other type, including `tmpfs`, `ramfs`, `9p` (WSL `drvfs`), FUSE, NFS, SMB and `virtiofs`, the probe still runs every call but reports `UNSUPPORTED`. `tmpfs` returns success from `fsync` without any persistence. Network and virtualized filesystems delegate the barrier to another host whose guarantees the probe cannot observe.
 
 ## Recorded evidence
 
@@ -128,4 +133,4 @@ Not verified: Arm64 Linux, `xfs`, `btrfs`, bare-metal Linux, macOS, and a C libr
 
 ## Limitations
 
-A successful system call shows only that the kernel accepted the request. It is not evidence of physical durability. The WSL2 `ext4` volume is a virtual disk on a Windows host. Its flush reaches the hypervisor and host storage stack, and drive write caches and controller behavior remain outside the probe's view. Process exit, `PASS` and successful ReactiveDB API calls are not power-loss evidence. R07 still requires machine-interruption experiments on qualified hardware before any durability guarantee is published.
+A successful system call shows only that the kernel accepted the request. It is not evidence of physical durability. The WSL2 `ext4` volume is a virtual disk on a Windows host. Its flush reaches the hypervisor and host storage stack, and drive write caches and controller behavior remain outside the probe's view. Process exit, `PASS` and successful ReactiveDB API calls are not power-loss evidence. R07 still requires machine-interruption experiments on representative hardware before any durability guarantee is published.

@@ -60,9 +60,9 @@ foreach (var parent in args.Length == 0 ? [Path.GetTempPath()] : args)
 
 await Console.Out.WriteLineAsync(worst switch
 {
-    Passed => "PASS: every barrier call returned success on every probed qualified filesystem. This is OS call evidence, not proof of physical durability.",
-    Unsupported => $"{UnsupportedPrefix}: a probed filesystem is unqualified or rejected a required barrier; publications relying on it are indeterminate.",
-    _ => "FAIL: a barrier or verification failed; affected publications are indeterminate.",
+    Passed => "PASS: every call returned success on every probed target, and each target is an allowlisted filesystem type. This is OS call evidence only; no filesystem is qualified for durability.",
+    Unsupported => $"{UnsupportedPrefix}: a probed target is not an allowlisted filesystem type or rejected a required call as unsupported; no result is drawn for it.",
+    _ => "FAIL: a call or verification failed; a target line marked INDETERMINATE had already made its change visible.",
 });
 
 return worst;
@@ -85,12 +85,12 @@ static async Task<int> ProbeAsync(string parent)
         await CheckDirectoryFlagAsync(Path.Combine(root, "regular-file.probe"));
         await PublishAsync(root);
         await PublishNoReplaceAsync(Path.Combine(root, "database"));
-        if (LinuxDirectoryBarrier.IsQualifiedFileSystem(type))
+        if (LinuxDirectoryBarrier.IsAllowlistedFileSystem(type))
         {
             return Passed;
         }
 
-        await Console.Out.WriteLineAsync($"{UnsupportedPrefix}: filesystem type '{type}' is not a qualified local persistent filesystem; successful calls here say nothing about durability.");
+        await Console.Out.WriteLineAsync($"{UnsupportedPrefix}: filesystem type '{type}' is not on the probe allowlist (ext4, xfs, btrfs); its successful calls are not reported as a pass.");
         return Unsupported;
     }
     catch (IOException error)

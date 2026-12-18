@@ -153,11 +153,11 @@ internal static partial class LinuxDirectoryBarrier
     /// <returns>Whether the barrier is unsupported rather than failed.</returns>
     internal static bool IsUnsupported(int errno) => errno is InvalidArgument or NotSupported or ReadOnlyFileSystem or NotImplemented;
 
-    /// <summary>Determines whether the probe's evidence applies to a filesystem type.</summary>
+    /// <summary>Determines whether a filesystem type is on the allowlist eligible for a successful probe result.</summary>
     /// <param name="type">Filesystem type from mountinfo.</param>
-    /// <returns>Whether the type is a qualified local, persistent, block-backed filesystem.</returns>
+    /// <returns>Whether the type is allowlisted; this is not a durability qualification.</returns>
     /// <remarks>tmpfs and ramfs succeed without persistence; 9p, FUSE, NFS, SMB and virtiofs delegate barriers to another host.</remarks>
-    internal static bool IsQualifiedFileSystem(string type) => type is "ext4" or "xfs" or "btrfs";
+    internal static bool IsAllowlistedFileSystem(string type) => type is "ext4" or "xfs" or "btrfs";
 
     /// <summary>Finds the deepest mount containing a path from /proc/self/mountinfo.</summary>
     /// <param name="path">Absolute path.</param>
