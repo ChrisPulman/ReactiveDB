@@ -23,7 +23,7 @@ public static partial class Parquet
     private static readonly Regex ParquetQueryPattern = new(
         "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan|parquet_file_metadata|parquet_metadata|parquet_schema|parquet_kv_metadata)\\s*\\(\\s*'input'\\s*\\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        TimeSpan.FromSeconds(10));
 
     /// <summary>Queries data or footer metadata on a readable seekable input stream. The stream remains open.</summary>
     /// <param name="source">The readable seekable stream.</param>
