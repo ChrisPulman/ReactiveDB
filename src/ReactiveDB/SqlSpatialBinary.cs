@@ -26,7 +26,7 @@ internal static class SqlSpatialBinary
         }
 
         return name == "ST_GEOMFROMWKB"
-            ? row => args[0](row) is { } value ? WkbGeometry.Parse(SqlBlob.Bytes(value).ToArray(), CancellationToken.None) : null
+            ? row => args[0](row) is { } value ? WkbGeometry.ParseSpan(SqlBlob.Bytes(value), CancellationToken.None) : null
             : row => args[0](row) is { } value ? Write(value) : null;
     }
 
