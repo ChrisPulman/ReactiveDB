@@ -20,6 +20,9 @@ public static partial class Parquet
     /// <summary>Token offset of the closing parenthesis in a stream function call.</summary>
     private const int ParquetCallClose = 3;
 
+    /// <summary>Kelvin sign, which invariant regex ignore-case matching equates with k.</summary>
+    private const char ParquetKelvinSign = '\u212A';
+
     /// <summary>Separates words from quoted values and punctuation for source validation.</summary>
     private static readonly Regex ParquetTokens = new(
         "'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|\\w+|[^\\s]",
@@ -104,16 +107,20 @@ public static partial class Parquet
         && tokens[index + ParquetCallInput].Value.Equals("'input'", StringComparison.OrdinalIgnoreCase)
         && tokens[index + ParquetCallClose].Value == ")";
 
-    /// <summary>Recognizes Parquet stream function names.</summary>
+    /// <summary>Recognizes Parquet stream function names with invariant regex ignore-case equivalence.</summary>
     /// <param name="token">SQL token.</param>
     /// <returns>Whether the token names a Parquet stream function.</returns>
-    private static bool ParquetFunctionName(string token) =>
-        token.Equals("read_parquet", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("parquet_scan", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("parquet_file_metadata", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("parquet_metadata", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("parquet_schema", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("parquet_kv_metadata", StringComparison.OrdinalIgnoreCase);
+    /// <remarks>Invariant regex ignore-case matching also equates the Kelvin sign with k; ordinal ignore-case does not.</remarks>
+    private static bool ParquetFunctionName(string token)
+    {
+        var folded = token.Replace(ParquetKelvinSign, 'k');
+        return folded.Equals("read_parquet", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_scan", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_file_metadata", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_metadata", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_schema", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_kv_metadata", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Finds scoped local relation visibility positions.</summary>
     /// <param name="normalized">Comment-free SQL.</param>

@@ -94,6 +94,8 @@ public sealed class ParquetSourceBindingTests
             "SELECT i FROM read_parquet_x('input')",
             "SELECT i FROM read_parquet(('input'))",
             "SELECT i FROM read_parquet('input ')",
+            "SELECT i FROM parquet_\u017Fcan('input')",
+            "SELECT i FROM parquet_\u212Av_metadata('input') UNION ALL SELECT i FROM read_parquet('input')",
         ];
         foreach (var invalid in rejected)
         {
@@ -103,6 +105,8 @@ public sealed class ParquetSourceBindingTests
         var result = await stream.QueryParquetAsync("SELECT current_query() AS query, 'Read_Parquet(''input'')' AS text FROM\tRead_Parquet (\n'INPUT' ) AS t", default).ToArrayAsync();
         await Assert.That(result[0]["query"]).IsEqualTo("SELECT current_query() AS query, 'Read_Parquet(''input'')' AS text FROM\tinput AS t");
         await Assert.That(result[0]["text"]).IsEqualTo("Read_Parquet('input')");
+        result = await stream.QueryParquetAsync("SELECT i FROM parquet_\u212Av_metadata('input')", default).ToArrayAsync();
+        await Assert.That(result[0]["i"]).IsEqualTo(1);
         const int sources = 64;
         var query = string.Join(" UNION ALL ", Enumerable.Repeat("SELECT i FROM parquet_scan('input')", sources));
         result = await stream.QueryParquetAsync(query, default).ToArrayAsync();
