@@ -202,6 +202,24 @@ internal static class SqlTableStorage
     /// <param name="value">Converted cell or element.</param>
     private static void WriteCell(Utf8JsonWriter writer, object? value)
     {
+        if (value is SqlMap map)
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName("$map");
+            writer.WriteStartArray();
+            foreach (var entry in map)
+            {
+                writer.WriteStartArray();
+                WriteCell(writer, entry.Key);
+                WriteCell(writer, entry.Value);
+                writer.WriteEndArray();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            return;
+        }
+
         if (value is SqlStructValue fields)
         {
             writer.WriteStartObject();
