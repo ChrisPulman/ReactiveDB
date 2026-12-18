@@ -43,4 +43,25 @@ public sealed class SqlCommentsTests
         await Assert.That(static () => SqlComments.Normalize("/*x")).Throws<FormatException>();
         await Assert.That(static () => SqlComments.Normalize(null!)).Throws<ArgumentNullException>();
     }
+
+    /// <summary>Returns the original text only when no opener can occur.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task FastPathAndOffsets()
+    {
+        foreach (var sql in new[] { string.Empty, "SELECT value", "SELECT a / b - 42", "-", "/", "a-b/c-", "a/b/", "'unfinished", "\"unfinished" })
+        {
+            await Assert.That(SqlComments.Normalize(sql)).IsSameReferenceAs(sql);
+        }
+
+        foreach (var sql in new[] { "'unfinished --", "\"unfinished /*", "'a''--b'", "\"a\"\"/*b\"" })
+        {
+            await Assert.That(SqlComments.Normalize(sql)).IsEqualTo(sql);
+        }
+
+        await Assert.That(SqlComments.Normalize("a-b/c--x\nend")).IsEqualTo("a-b/c   \nend");
+        await Assert.That(SqlComments.Normalize("a-b/c/*x*/end")).IsEqualTo("a-b/c     end");
+        await Assert.That(SqlComments.Normalize("'--'/*x*/z")).IsEqualTo("'--'     z");
+        await Assert.That(SqlComments.Normalize("\"/*\"--x\nz")).IsEqualTo("\"/*\"   \nz");
+    }
 }
