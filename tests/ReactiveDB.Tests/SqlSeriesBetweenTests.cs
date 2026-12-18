@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
+
 using TUnit.Assertions.Enums;
 
 namespace ReactiveDB.Tests;
@@ -34,6 +36,93 @@ public sealed class SqlSeriesBetweenTests
         var expected = await snapshot.QuerySql($"{query}({predicate})", CancellationToken.None).Select(static row => (long)row["i"]!).ToArrayAsync();
         await Assert.That(actual.Length).IsEqualTo(count);
         await Assert.That(actual).IsEquivalentTo(expected, CollectionOrdering.Matching);
+    }
+
+    /// <summary>Compares closed-form reductions of a filtered series with the scalar scan, including runtime result types.</summary>
+    /// <param name="source">Input series.</param>
+    /// <param name="predicate">Filter under test.</param>
+    /// <returns>The test task.</returns>
+    [Test]
+    [Arguments("range(515)", "i BETWEEN 259 AND 514")]
+    [Arguments("range(1, 1000, 7)", "i BETWEEN 3 AND 500")]
+    [Arguments("generate_series(1028, 0, -2)", "i BETWEEN 1 AND 521")]
+    [Arguments("generate_series(5, -40, -3)", "i BETWEEN -30 AND 4")]
+    [Arguments("range(-20, 20)", "i BETWEEN -5 AND -5")]
+    [Arguments("range(10)", "i BETWEEN -5 AND -1")]
+    [Arguments("range(10, 0, -1)", "i BETWEEN 11 AND 20")]
+    [Arguments("range(10)", "i BETWEEN 10 AND 20")]
+    [Arguments("range(10)", "i BETWEEN 7 AND 3")]
+    [Arguments("range(0)", "i BETWEEN 0 AND 10")]
+    [Arguments("range(NULL)", "i BETWEEN 0 AND 10")]
+    [Arguments("generate_series(9223372036854775800, 9223372036854775807, 3)", "i BETWEEN 9223372036854775801 AND 9223372036854775807")]
+    [Arguments("generate_series(-9223372036854775801, -9223372036854775808, -2)", "i BETWEEN -9223372036854775808 AND -9223372036854775802")]
+    public async Task AggregatesMatchScalarFilter(string source, string predicate)
+    {
+        var snapshot = new Database().Current;
+        var query = $"SELECT COUNT(*) AS n, COUNT(i) AS c, SUM(i) AS s, AVG(i) AS a, MIN(i) AS lo, MAX(i) AS hi FROM {source} t(i) WHERE ";
+        var actual = await snapshot.QuerySql(query + predicate, CancellationToken.None).SingleAsync();
+        var expected = await snapshot.QuerySql($"{query}({predicate})", CancellationToken.None).SingleAsync();
+        await Assert.That(actual.Keys).IsEquivalentTo(expected.Keys, CollectionOrdering.Matching);
+        foreach (var column in expected)
+        {
+            await Assert.That(actual[column.Key]).IsEqualTo(column.Value);
+            await Assert.That(actual[column.Key]?.GetType()).IsEqualTo(column.Value?.GetType());
+        }
+    }
+
+    /// <summary>Keeps grouped, filtered-aggregate and HAVING queries on the row scan.</summary>
+    /// <param name="query">Query whose shape requires the scan.</param>
+    /// <returns>The test task.</returns>
+    [Test]
+    [Arguments("SELECT i % 3 AS k, SUM(i) AS s FROM range(100) t(i) WHERE {0} GROUP BY i % 3 ORDER BY k")]
+    [Arguments("SELECT SUM(i) AS s FROM range(100) t(i) WHERE {0} HAVING SUM(i) > 0")]
+    [Arguments("SELECT SUM(i) FILTER (WHERE i > 20) AS s FROM range(100) t(i) WHERE {0}")]
+    [Arguments("SELECT SUM(i * 2) AS s, COUNT(*) + 1 AS n FROM range(100) t(i) WHERE {0}")]
+    public async Task UnsupportedShapesMatchScalarFilter(string query)
+    {
+        const string predicate = "i BETWEEN 10 AND 40";
+        var snapshot = new Database().Current;
+        var actual = await snapshot.QuerySql(string.Format(CultureInfo.InvariantCulture, query, predicate), CancellationToken.None).ToArrayAsync();
+        var expected = await snapshot.QuerySql(string.Format(CultureInfo.InvariantCulture, query, $"({predicate})"), CancellationToken.None).ToArrayAsync();
+        await Assert.That(actual.Length).IsEqualTo(expected.Length);
+        for (var index = 0; index < expected.Length; index++)
+        {
+            await Assert.That(actual[index]).IsEquivalentTo(expected[index]);
+        }
+    }
+
+    /// <summary>Reduces more filtered rows than any scan could visit, proving no per-row work.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    public async Task ReducesUnscannableFilteredSeries()
+    {
+        const string query = "SELECT COUNT(*) AS n, MIN(i) AS lo, MAX(i) AS hi FROM range(9223372036854775807) t(i) WHERE i BETWEEN 1 AND 9223372036854775805";
+        const string sum = "SELECT SUM(i) AS s FROM generate_series(9223372036854775807, -9223372036854775808, -1) t(i) WHERE i BETWEEN -4000000000 AND 4000000001";
+        const int timeoutSeconds = 5;
+        const long expectedCount = 9_223_372_036_854_775_805L;
+        const long expectedMaximum = 9_223_372_036_854_775_805L;
+        const decimal expectedSum = 4_000_000_001M;
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        var snapshot = new Database().Current;
+        var row = await snapshot.QuerySql(query, timeout.Token).SingleAsync(timeout.Token);
+        await Assert.That(row["n"]).IsEqualTo(expectedCount);
+        await Assert.That(row["lo"]).IsEqualTo(1L);
+        await Assert.That(row["hi"]).IsEqualTo(expectedMaximum);
+        var total = await snapshot.QuerySql(sum, timeout.Token).SingleAsync(timeout.Token);
+        await Assert.That(total["s"]).IsEqualTo(expectedSum);
+    }
+
+    /// <summary>Observes cancellation before reducing a filtered series.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    public async Task CancelledFilteredReduction()
+    {
+        const string query = "SELECT SUM(i) AS s FROM range(100) t(i) WHERE i BETWEEN 1 AND 50";
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        await Assert.That(async () => await new Database().Current.QuerySql(query, cancellation.Token).SingleAsync())
+            .Throws<OperationCanceledException>();
     }
 
     /// <summary>Stops a filtered scan as soon as the SQL limit is met.</summary>

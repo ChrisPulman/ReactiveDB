@@ -34,6 +34,10 @@ internal sealed partial class SqlAggregate<T>
     /// <summary>Product of non-null numeric inputs.</summary>
     private const string ProductOperation = "PRODUCT";
 
+    /// <summary>Reductions whose result is one of the accepted argument values.</summary>
+    private static readonly System.Collections.Frozen.FrozenSet<string> ValueOperations =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(["MIN", "MAX", FirstOperation, LastOperation, "ANY_VALUE", ModeOperation], StringComparer.Ordinal);
+
     /// <summary>Unique reductions shared by the select list and group filter.</summary>
     private readonly List<Projection> _items = [];
 
@@ -92,7 +96,6 @@ internal sealed partial class SqlAggregate<T>
             _outputs[index] = (name, Select(expression, alias, keys, bindings, BindReduction, _binder.Outer, columns));
         }
 
-        Declarations = Declare(_outputs, reductions);
         Order = Visible(SqlOrder.Bind(order, names), outputs);
         if (having.Length != 0)
         {
@@ -118,12 +121,9 @@ internal sealed partial class SqlAggregate<T>
 
             var item = _binder.Bind(expression, columns, filter);
             var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
-            return reductions[(expression, filter)] = SqlJsonAggregate.Wrap(expression, read);
+            return reductions[(expression, filter)] = SqlDeclaredReader<object?[]>.Bind(SqlJsonAggregate.Wrap(expression, read), Declaration(expression, item));
         }
     }
-
-    /// <summary>Gets declared result types by output position, independent of observed rows.</summary>
-    internal string?[]? Declarations { get; }
 
     /// <summary>Gets the order of visible output columns.</summary>
     internal SqlOrder[] Order { get; }
@@ -165,7 +165,7 @@ internal sealed partial class SqlAggregate<T>
             return ScanSetsAsync(source, filter, compare, sink, cancellationToken);
         }
 
-        if (source is SqlSeries series && filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan)
+        if (filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan && SqlSeries.Reducible(source) is { } series)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var values = new object?[_items.Count];
@@ -185,6 +185,25 @@ internal sealed partial class SqlAggregate<T>
         }
 
         return ScanAsync(source, filter, compare, sink, cancellationToken);
+    }
+
+    /// <summary>Finds output declarations known without reading any group.</summary>
+    /// <returns>Positional declarations, or null when no output type is known.</returns>
+    internal string?[]? Declarations()
+    {
+        string?[]? types = null;
+        for (var index = 0; index < _outputs.Length; index++)
+        {
+            if (SqlCastReader<object?[]>.TypeOf(_outputs[index].Read.Target) is not { } type)
+            {
+                continue;
+            }
+
+            types ??= new string?[_outputs.Length];
+            types[index] = type;
+        }
+
+        return types;
     }
 
     /// <summary>Initializes scope bindings and resolves output ordering.</summary>
@@ -299,32 +318,6 @@ internal sealed partial class SqlAggregate<T>
     /// <returns>Whether to preserve an explicit local ordering.</returns>
     private static bool OrderedNumber(string operation) => operation == ProductOperation || SqlPreciseTotal.Supports(operation) || SqlMoments.Supports(operation);
 
-    /// <summary>Declares outputs that select a conditional count directly.</summary>
-    /// <param name="outputs">Bound outputs.</param>
-    /// <param name="reductions">Reductions bound by expression and local filter.</param>
-    /// <returns>Declared types by output position, or null when none are known.</returns>
-    private static string?[]? Declare((string Name, Func<object?[], object?> Read)[] outputs, Dictionary<(string Expression, string? Filter), Func<object?[], object?>> reductions)
-    {
-        string?[]? types = null;
-        foreach (var (key, read) in reductions)
-        {
-            if (!SqlCountIf.IsCall(key.Expression))
-            {
-                continue;
-            }
-
-            for (var index = 0; index < outputs.Length; index++)
-            {
-                if (ReferenceEquals(outputs[index].Read, read))
-                {
-                    (types ??= new string?[outputs.Length])[index] = SqlCountIf.Declaration;
-                }
-            }
-        }
-
-        return types;
-    }
-
     /// <summary>Requires every output ordering key to name a projected column or aggregate alias.</summary>
     /// <param name="order">Bound output ordering.</param>
     /// <param name="outputs">Projected output names.</param>
@@ -341,6 +334,20 @@ internal sealed partial class SqlAggregate<T>
         }
 
         return order;
+    }
+
+    /// <summary>Finds a reduction's static result type, leaving JSON documents to their own finalizer.</summary>
+    /// <param name="expression">Aggregate call.</param>
+    /// <param name="item">Bound reduction.</param>
+    /// <returns>Result declaration or null.</returns>
+    private static string? Declaration(string expression, in Projection item)
+    {
+        if (SqlCountIf.IsCall(expression))
+        {
+            return SqlCountIf.Declaration;
+        }
+
+        return SqlJsonAggregate.Supports(expression) ? null : item.Declaration();
     }
 
     /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
@@ -1089,7 +1096,7 @@ internal sealed partial class SqlAggregate<T>
                 return new(CountOperation, row => evaluate(row) == true ? SqlComparison.Box(true) : null, distinct, filter);
             }
 
-            return new(operation == "BOOL_AND" ? "MIN" : "MAX", row => SqlComparison.Box(evaluate(row)), distinct, filter);
+            return new(operation == "BOOL_AND" ? "MIN" : "MAX", SqlDeclaredReader<T>.Bind(row => SqlComparison.Box(evaluate(row)), "BOOLEAN"), distinct, filter);
         }
 
         /// <summary>Disables endpoint reductions when evaluating a transformed argument.</summary>
@@ -1134,6 +1141,19 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
         internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
+
+        /// <summary>Derives result types fixed by the operation or preserved from the argument so empty and all-null groups keep their declared type.</summary>
+        /// <returns>Result declaration, or null when the argument type or operation result type is unknown.</returns>
+        internal string? Declaration()
+        {
+            if (Operation == TextOperation)
+            {
+                return "VARCHAR";
+            }
+
+            var input = ValueOperations.Contains(Operation) || Operation == ListOperation ? SqlCastReader<T>.TypeOf(Read.Target) : null;
+            return input is null || Operation != ListOperation ? input : $"{input}[]";
+        }
     }
 
     /// <summary>Stores a running reduction.</summary>

@@ -45,6 +45,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Owns static services for this open file handle.</summary>
     private readonly DatabaseExtensions _extensions = DatabaseExtensionFactory.Create();
 
+    /// <summary>Generation 3 superblock database identity selected at open, or assigned for this instance.</summary>
+    private readonly Guid _identity;
+
     /// <summary>Last fully committed state.</summary>
     private DatabaseSnapshot _current;
 
@@ -61,13 +64,15 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="snapshot">Recovered data.</param>
     /// <param name="writeFile">Writer for unpublished payloads.</param>
     /// <param name="writePages">Writer for unpublished paged checkpoints.</param>
+    /// <param name="identity">Database identity for generation 3 checkpoints.</param>
     private DatabaseFile(
         string path,
         SafeFileHandle lease,
         DatabaseSchema schema,
         DatabaseSnapshot snapshot,
         Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
-        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages)
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages,
+        Guid identity)
     {
         _path = path;
         _lease = lease;
@@ -75,6 +80,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = snapshot.Relations, Sequences = snapshot.Sequences, Extensions = _extensions };
         _writeFile = writeFile;
         _writePages = writePages;
+        _identity = identity;
     }
 
     /// <summary>Gets the default extension for database checkpoint files.</summary>
@@ -125,14 +131,16 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return command.Affected;
     }
 
-    /// <summary>Runs and measures one durable transaction.</summary>
+    /// <summary>Runs and measures one file-backed transaction.</summary>
     /// <param name="write">Transaction callback.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Committed version.</returns>
+    /// <remarks>A successful commit confirms publication, not survival after machine or power loss.</remarks>
     public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
     {
         var started = PersistenceMetrics.Start();
         var outcome = "failure";
+        var reason = "other";
         try
         {
             var version = await WriteStorageAsync(write, cancellationToken).ConfigureAwait(false);
@@ -142,11 +150,22 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         catch (OperationCanceledException)
         {
             outcome = "canceled";
+            reason = outcome;
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reason = "permission_denied";
+            throw;
+        }
+        catch (IOException)
+        {
+            reason = "io";
             throw;
         }
         finally
         {
-            PersistenceMetrics.Complete(started, "commit", outcome);
+            PersistenceMetrics.Complete(started, "commit", outcome, reason);
         }
     }
 
@@ -248,13 +267,14 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
+            var identity = new StrongBox<Guid>(Guid.NewGuid());
             var snapshot = File.Exists(fullPath)
-                ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
+                ? await RecoverAsync(fullPath, schema, identity, cancellationToken).ConfigureAwait(false)
                 : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
             var restored = SqlRelations.Restore(recovered, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            return new(fullPath, lease, schema, restored, writeFile, writePages);
+            return new(fullPath, lease, schema, restored, writeFile, writePages, identity.Value);
         }
         catch
         {
@@ -304,16 +324,17 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Verifies the entire payload before invoking user-supplied codecs.</summary>
     /// <param name="path">Checkpoint source.</param>
     /// <param name="schema">Recovery registrations.</param>
+    /// <param name="identity">Receives a verified generation 3 database identity.</param>
     /// <param name="cancellationToken">Cancels reading and index creation.</param>
     /// <returns>Fully recovered snapshot.</returns>
     /// <exception cref="InvalidDataException">Checksum mismatch or incomplete header.</exception>
-    private static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, CancellationToken cancellationToken)
+    private static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, StrongBox<Guid> identity, CancellationToken cancellationToken)
     {
-        using var document = await JournalFiles.ReadAsync(path, cancellationToken).ConfigureAwait(false);
+        using var document = await JournalFiles.ReadAsync(path, identity, cancellationToken).ConfigureAwait(false);
         return schema.Read(document.RootElement, cancellationToken);
     }
 
-    /// <summary>Runs the transaction once and publishes only after the commit file is durable.</summary>
+    /// <summary>Runs the transaction once and publishes only after its complete commit file is staged.</summary>
     /// <param name="write">All operations in the transaction.</param>
     /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
     /// <returns>The committed database version.</returns>
@@ -364,6 +385,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     {
         var started = PersistenceMetrics.Start();
         var outcome = "failure";
+        var reason = "other";
         try
         {
             await CheckpointStorageAsync(layout, cancellationToken).ConfigureAwait(false);
@@ -372,11 +394,22 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         catch (OperationCanceledException)
         {
             outcome = "canceled";
+            reason = outcome;
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reason = "permission_denied";
+            throw;
+        }
+        catch (IOException)
+        {
+            reason = "io";
             throw;
         }
         finally
         {
-            PersistenceMetrics.Complete(started, "checkpoint", outcome);
+            PersistenceMetrics.Complete(started, "checkpoint", outcome, reason);
         }
     }
 
@@ -457,7 +490,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
         else if (layout == CheckpointLayout.Format3)
         {
-            await CheckpointPageFile.WriteAsync(temporary, payload.WrittenMemory, snapshot.Version, snapshot.CommitId, cancellationToken).ConfigureAwait(false);
+            await CheckpointPageFile.WriteAsync(temporary, payload.WrittenMemory, snapshot.Version, snapshot.CommitId, _identity, cancellationToken).ConfigureAwait(false);
         }
         else
         {

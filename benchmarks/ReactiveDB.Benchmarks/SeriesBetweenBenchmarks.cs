@@ -12,8 +12,8 @@ namespace ReactiveDB.Benchmarks;
 [MemoryDiagnoser]
 public class SeriesBetweenBenchmarks
 {
-    /// <summary>Common query with partial final block and 50,001 matches.</summary>
-    private const string Query = "SELECT COUNT(*) AS n FROM range(100003) t(i) WHERE ";
+    /// <summary>Common query with partial final block and 50,001 matches; the computed argument keeps the aggregate on the row scan.</summary>
+    private const string Query = "SELECT COUNT(i + 0) AS n FROM range(100003) t(i) WHERE ";
 
     /// <summary>Inclusive filter shared by both executions.</summary>
     private const string Predicate = "i BETWEEN 25001 AND 75001";

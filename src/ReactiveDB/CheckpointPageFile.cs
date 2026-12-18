@@ -114,10 +114,11 @@ internal static class CheckpointPageFile
     /// <param name="payload">Serialized checkpoint image.</param>
     /// <param name="sequence">Checkpoint commit sequence.</param>
     /// <param name="commit">Checkpoint commit identity.</param>
+    /// <param name="identity">Database identity carried by the owning instance.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Completion of write-through output.</returns>
     /// <exception cref="ArgumentException">The image is empty.</exception>
-    internal static async ValueTask WriteAsync(string path, ReadOnlyMemory<byte> payload, long sequence, Guid commit, CancellationToken cancellationToken)
+    internal static async ValueTask WriteAsync(string path, ReadOnlyMemory<byte> payload, long sequence, Guid commit, Guid identity, CancellationToken cancellationToken)
     {
         if (payload.IsEmpty)
         {
@@ -135,7 +136,7 @@ internal static class CheckpointPageFile
             await stream.WriteAsync(page, cancellationToken).ConfigureAwait(false);
         }
 
-        EncodeSuperblock(page, sequence, commit, (ulong)dataPages + FirstDataPage);
+        EncodeSuperblock(page, sequence, commit, identity, (ulong)dataPages + FirstDataPage);
         stream.Position = 0;
         await stream.WriteAsync(page, cancellationToken).ConfigureAwait(false);
         Array.Clear(page);
@@ -148,7 +149,16 @@ internal static class CheckpointPageFile
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Owned JSON document whose commit sequence and identity match the superblock.</returns>
     /// <exception cref="InvalidDataException">Invalid framing, integrity or unsupported format features.</exception>
-    internal static async ValueTask<JsonDocument> ReadAsync(FileStream stream, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ValueTask<JsonDocument> ReadAsync(FileStream stream, CancellationToken cancellationToken) => ReadAsync(stream, null, cancellationToken);
+
+    /// <summary>Selects the active superblock, validates its overflow chain and returns the verified checkpoint document.</summary>
+    /// <param name="stream">Opened file positioned at zero.</param>
+    /// <param name="identity">Receives the selected superblock database identity only after the image is verified.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Owned JSON document whose commit sequence and identity match the superblock.</returns>
+    /// <exception cref="InvalidDataException">Invalid framing, integrity or unsupported format features.</exception>
+    internal static async ValueTask<JsonDocument> ReadAsync(FileStream stream, StrongBox<Guid>? identity, CancellationToken cancellationToken)
     {
         var length = stream.Length;
         if (length % PageSize != 0 || length <= (long)FirstDataPage * PageSize)
@@ -170,6 +180,11 @@ internal static class CheckpointPageFile
         {
             document.Dispose();
             throw new InvalidDataException("RDBRX003 superblock does not match its checkpoint image.");
+        }
+
+        if (identity is not null)
+        {
+            identity.Value = new(superblock.AsSpan(IdentityOffset, GuidSize));
         }
 
         return document;
@@ -281,14 +296,15 @@ internal static class CheckpointPageFile
     /// <param name="page">Destination page.</param>
     /// <param name="sequence">Checkpoint commit sequence.</param>
     /// <param name="commit">Checkpoint commit identity.</param>
+    /// <param name="identity">Database identity.</param>
     /// <param name="count">Physical page count.</param>
-    private static void EncodeSuperblock(byte[] page, long sequence, Guid commit, ulong count)
+    private static void EncodeSuperblock(byte[] page, long sequence, Guid commit, Guid identity, ulong count)
     {
         Array.Clear(page);
         "RDBRX003"u8.CopyTo(page);
         BinaryPrimitives.WriteUInt16LittleEndian(page.AsSpan(MajorOffset), MajorFormat);
         BinaryPrimitives.WriteUInt32LittleEndian(page.AsSpan(PageSizeOffset), PageSize);
-        _ = Guid.NewGuid().TryWriteBytes(page.AsSpan(IdentityOffset));
+        _ = identity.TryWriteBytes(page.AsSpan(IdentityOffset));
         BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(GenerationOffset), CheckpointPageChain.InitialGeneration);
         BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(SequenceOffset), (ulong)sequence);
         _ = commit.TryWriteBytes(page.AsSpan(CommitOffset));

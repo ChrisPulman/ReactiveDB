@@ -5,6 +5,7 @@
 - Generate signed 64-bit integers with `range(stop)`, `range(start, stop)` or `range(start, stop, step)`. The default start is zero and the default step is one. `range` excludes the stop value. `generate_series` includes it when reached. Both accept negative steps and reject zero. For example, `SELECT i FROM generate_series(5, 1, -2) AS t(i)` returns 5, 3 and 1.
 - Global aggregates over an unfiltered integer series use the endpoints and step when the input is the series column or `COUNT(*)`. Arithmetic over completed reductions retains this optimization. Ordered `FIRST`, `LAST` and `ANY_VALUE` also use the bounds when the series column is the sole sort key. Computed arguments and order keys, `FILTER`, list, text and Boolean aggregates, grouping, `WHERE` and `HAVING` still require a scan. The count must fit in a signed 64-bit integer and sums must fit in a decimal.
 - For a direct integer series scan, a standalone `WHERE i BETWEEN 10 AND 20` on the unqualified generated column with signed 64-bit integer literals filters up to 256 values at a time without boxing them. Bounds are inclusive, and matching values retain the series order, including for descending steps. This path checks cancellation between blocks and while emitting rows. Other predicates, including null bounds, still use the ordinary SQL evaluator.
+- When such a filter feeds global aggregates that qualify for the endpoint shortcut above, the matching values form another progression, so the aggregates use its endpoints instead of scanning. For example, `SELECT COUNT(*), SUM(i) FROM range(9223372036854775807) t(i) WHERE i BETWEEN 1 AND 100` returns 100 and 5050 immediately. Grouping, `HAVING`, `FILTER` and computed arguments still scan the filtered values.
 
 ## Starting with FROM
 
@@ -669,7 +670,9 @@ This returns offsets of 10 and 12 for sensor a and a null for sensor b. With mat
 | `l.t <= r.t` | Earliest at or after | `AtOrAfter` |
 | `l.t < r.t` | Earliest after | `After` |
 
-The right input is indexed once per enumeration. Equal times select the first eligible right row in input order. Null times never match. Use `IS NOT DISTINCT FROM` on a partition key to match two null keys. Use `LEFT`, `RIGHT` or `FULL` after `ASOF` to keep unmatched rows on the specified sides. `ASOF SEMI JOIN` and `ASOF ANTI JOIN` select left rows with and without a match, respectively.
+The right input is indexed once per enumeration. Equal times select the first eligible right row in the right input's encounter order, in every direction. `VALUES` lists and derived tables with `ORDER BY` have a defined encounter order. Tables, views and other inputs without `ORDER BY` promise no row order, so the winner among their tied rows is unspecified. To choose one deterministically, order the right input by the time and a complete tie breaker, for example `(SELECT * FROM quotes ORDER BY tick, seq DESC) q`, or deduplicate it first. Null times never match. Use `IS NOT DISTINCT FROM` on a partition key to match two null keys. Use `LEFT`, `RIGHT` or `FULL` after `ASOF` to keep unmatched rows on the specified sides. `ASOF SEMI JOIN` and `ASOF ANTI JOIN` select left rows with and without a match, respectively.
+
+The ON condition must contain exactly one ordering comparison and may add `=` or `IS NOT DISTINCT FROM` comparisons between columns of opposite inputs, joined by `AND`. Other conditions fail with a `FormatException` such as `Invalid ASOF condition 'a.t >= b.t OR a.k = b.k': Unsupported predicate at 'OR'; combine comparisons with AND.`
 
 `POSITIONAL JOIN` streams both inputs and fills missing columns with nulls until the longer input ends. Specify the order inside each input when pairing depends on a particular sort order.
 

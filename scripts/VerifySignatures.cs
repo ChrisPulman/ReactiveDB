@@ -5,6 +5,7 @@
 
 #:package System.Security.Cryptography.Pkcs
 #:include PortablePdbIdentity.cs
+#:include ReleaseProvenance.cs
 
 using System.Diagnostics;
 using System.IO.Compression;
@@ -26,6 +27,11 @@ if (Convert.FromHexString(pin).Length != SHA256.HashSizeInBytes || Path.GetFileN
 }
 
 var prefix = Path.GetFullPath(Path.Combine("packages", $"ReactiveDB.{version}"));
+
+// The unsigned artifact comes from the build job, which validated its metadata before signing.
+var unsignedPrefix = Path.GetFullPath(Path.Combine("unsigned-packages", $"ReactiveDB.{version}"));
+
+ReleaseProvenance.Verify(unsignedPrefix, prefix);
 
 var report = Run("dotnet", "nuget", "verify", $"{prefix}.nupkg", "--all", "--certificate-fingerprint", pin, "--force-english-output");
 
@@ -159,6 +165,7 @@ if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 }
         | --- | --- |
         | `{Path.GetFileName(prefix)}.nupkg` | `{HashFile($"{prefix}.nupkg")}` |
         | `{Path.GetFileName(prefix)}.snupkg` | `{HashFile($"{prefix}.snupkg")}` |
+        | Validated unsigned `{Path.GetFileName(unsignedPrefix)}.nupkg` | `{HashFile($"{unsignedPrefix}.nupkg")}` |
 
         """);
 }

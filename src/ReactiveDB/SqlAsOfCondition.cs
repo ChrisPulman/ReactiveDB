@@ -52,7 +52,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     /// <param name="shared">USING columns, with the final one ordered.</param>
     /// <param name="condition">ON condition.</param>
     /// <param name="outer">Enclosing row bindings.</param>
-    /// <exception cref="FormatException">Missing comparison or unsupported condition.</exception>
+    /// <exception cref="FormatException">Missing comparison or unsupported condition, quoting the ON text.</exception>
     internal void Bind(string[] shared, string condition, SqlCorrelation? outer)
     {
         if (shared.Length != 0)
@@ -72,12 +72,13 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
             return;
         }
 
-        var cursor = new SqlExpression<Pair>(condition, schema.Scope, true) { Reference = Track, Outer = outer };
-        cursor.Advance();
-        Conjunction(cursor);
-        if (_order is null || cursor.Current.Length != 0)
+        try
         {
-            throw new FormatException("ASOF requires a single inequality with optional equality predicates.");
+            Bind(condition, outer);
+        }
+        catch (FormatException error)
+        {
+            throw new FormatException($"Invalid ASOF condition '{condition}': {error.Message}", error);
         }
     }
 
@@ -122,7 +123,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     {
         if (!cursor.Current.Equals(expected, StringComparison.OrdinalIgnoreCase))
         {
-            throw new FormatException($"Expected '{expected}' in ASOF comparison.");
+            throw new FormatException($"Expected '{expected}' in comparison.");
         }
 
         cursor.Advance();
@@ -139,8 +140,28 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
         (">", false) or ("<", true) => AsOfMatch.Before,
         ("<=", false) or (">=", true) => AsOfMatch.AtOrAfter,
         ("<", false) or (">", true) => AsOfMatch.After,
-        _ => throw new FormatException("Expected an ASOF inequality."),
+        _ => throw new FormatException($"Unsupported operator '{symbol}'; use =, IS NOT DISTINCT FROM or one of >=, >, <=, <."),
     };
+
+    /// <summary>Parses an explicit ON conjunction.</summary>
+    /// <param name="condition">ON condition.</param>
+    /// <param name="outer">Enclosing row bindings.</param>
+    /// <exception cref="FormatException">Residual tokens or no ordering comparison.</exception>
+    private void Bind(string condition, SqlCorrelation? outer)
+    {
+        var cursor = new SqlExpression<Pair>(condition, schema.Scope, true) { Reference = Track, Outer = outer };
+        cursor.Advance();
+        Conjunction(cursor);
+        if (cursor.Current.Length != 0)
+        {
+            throw new FormatException($"Unsupported predicate at '{cursor.Current}'; combine comparisons with AND.");
+        }
+
+        if (_order is null)
+        {
+            throw new FormatException("Expected one ordering comparison (>=, >, <=, or <).");
+        }
+    }
 
     /// <summary>Checks that each scalar is evaluable against one input alone.</summary>
     /// <param name="name">Bound column.</param>
@@ -150,7 +171,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
         var right = schema.Right(name);
         if (_right is { } side && side != right)
         {
-            throw new FormatException("ASOF operands cannot combine both sides of the join.");
+            throw new FormatException("An operand cannot combine both sides of the join.");
         }
 
         _right = right;
@@ -197,7 +218,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     /// <summary>Gets the side discovered by the scalar binder.</summary>
     /// <returns>Whether the input belongs to the right.</returns>
     /// <exception cref="FormatException">Missing input reference.</exception>
-    private bool Side() => _right ?? throw new FormatException("ASOF operands must reference an input column.");
+    private bool Side() => _right ?? throw new FormatException("Operands must reference an input column.");
 
     /// <summary>Binds operands and records their normalized inequality or partition selector.</summary>
     /// <param name="cursor">Current expression.</param>
@@ -209,7 +230,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
         var (second, other) = Operand(cursor);
         if (reversed == other)
         {
-            throw new FormatException("ASOF must compare opposite input columns.");
+            throw new FormatException("Comparisons must use columns from opposite inputs.");
         }
 
         var left = reversed ? second : first;
@@ -221,12 +242,13 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
             return;
         }
 
+        var match = Direction(symbol, reversed);
         if (_order is not null)
         {
-            throw new FormatException("ASOF accepts only one ordering comparison.");
+            throw new FormatException("Only one ordering comparison is allowed.");
         }
 
-        Match = Direction(symbol, reversed);
+        Match = match;
         _order = Read;
     }
 }

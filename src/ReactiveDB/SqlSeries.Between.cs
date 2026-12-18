@@ -131,5 +131,10 @@ internal sealed partial class SqlSeries
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerator<long> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
             series.ReadBetween(lower, upper, cancellationToken);
+
+        /// <summary>Gets the retained terms as a progression for closed-form reductions.</summary>
+        /// <returns>The clamped series.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal SqlSeries Clamp() => series.Clamp(lower, upper);
     }
 }
