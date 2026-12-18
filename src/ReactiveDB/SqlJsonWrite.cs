@@ -53,8 +53,8 @@ internal static class SqlJsonWrite
                 for (var i = 0; i < args.Count; i++)
                 {
                     var value = args[i](row);
-                    values[i] = value is not null && string.Equals(SqlCastReader<T>.TypeOf(args[i].Target), "JSON", StringComparison.OrdinalIgnoreCase) && (name != ObjectFunction || i % PairSize != 0)
-                        ? JsonElement.Parse(SqlMath.Text(value)!)
+                    values[i] = name != ObjectFunction || i % PairSize != 0
+                        ? ConvertDeclared(value, SqlCastReader<T>.TypeOf(args[i].Target))
                         : value;
                 }
 
@@ -111,6 +111,36 @@ internal static class SqlJsonWrite
 
         writer.Flush();
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>Converts explicitly declared JSON leaves before embedding.</summary>
+    /// <param name="value">SQL value.</param>
+    /// <param name="type">Declared type.</param>
+    /// <returns>JSON leaves or the original value.</returns>
+    private static object? ConvertDeclared(object? value, string? type)
+    {
+        if (value is null || type is null)
+        {
+            return value;
+        }
+
+        if (string.Equals(type, "JSON", StringComparison.OrdinalIgnoreCase))
+        {
+            return JsonElement.Parse(SqlMath.Text(value)!);
+        }
+
+        if (type.StartsWith("JSON", StringComparison.OrdinalIgnoreCase) && type.EndsWith("[]", StringComparison.Ordinal) && value is IEnumerable items)
+        {
+            var converted = new List<object?>();
+            foreach (var item in items)
+            {
+                converted.Add(ConvertDeclared(item, type[..^"[]".Length]));
+            }
+
+            return converted;
+        }
+
+        return value;
     }
 
     /// <summary>Validates constructor arity.</summary>
