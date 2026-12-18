@@ -223,8 +223,20 @@ internal sealed partial class SqlExpression<T>(
 
         return name == "NEXTAFTER" && args.Count == pair
             ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
-            : SqlUuid.Bind(name, args) ?? SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args) ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
+            : BindSpecializedFunction(name, args);
     }
+
+    /// <summary>Resolves specialized scalar families before the core functions.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Reusable function selector.</returns>
+    private static Func<T, object?> BindSpecializedFunction(string name, List<Func<T, object?>> args) =>
+        SqlEnumFunctions.Bind(name, args)
+        ?? SqlUuid.Bind(name, args)
+        ?? SqlPrecision.Bind(name, args)
+        ?? SqlQuotient.Bind(name, args)
+        ?? SqlDateParse.Bind(name, args)
+        ?? ScalarFunction(name, args);
 
     /// <summary>Binds the core scalar function vocabulary.</summary>
     /// <param name="name">Normalized function.</param>
