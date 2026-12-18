@@ -35,9 +35,9 @@ internal static class CatalogQuery
             (sql, resolve) = SqlTableInfo.Prepare(sql, resolve);
         }
 
-        return SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
+        return SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
             ?? SqlDescribe.Bind(sql, resolve, cancellationToken)
-            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant);
+            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant));
     }
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>
@@ -83,6 +83,8 @@ internal static class CatalogQuery
         var condition = statement.Groups["condition"].Value;
         var lateral = queries?.Lateral(statement);
         var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral);
+        SqlVirtualColumns.Join(right, statement, schema);
+
         queries?.Map(schema.Scope);
         if (lateral is not null)
         {

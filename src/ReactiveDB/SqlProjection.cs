@@ -144,7 +144,7 @@ internal static class SqlProjection
             }
             else if (expression.EndsWith(".*", StringComparison.Ordinal))
             {
-                Expand(expression, mapping.Keys, expanded);
+                Expand(expression, (IEnumerable<string>?)visible ?? mapping.Keys, expanded);
             }
             else
             {
