@@ -66,7 +66,7 @@ public static partial class Parquet
         foreach (var name in new[]
         {
             "file_name", "name", "type", "type_length", "repetition_type", "num_children",
-            "converted_type", "scale", "precision", "field_id", "logical_type", "sql_type", "column_id",
+            "converted_type", "scale", "precision", "field_id", "logical_type", "sql_type", "column_id", "field_path",
         })
         {
             columns.Add(name, row => row[name]);
@@ -113,6 +113,7 @@ public static partial class Parquet
                 ["logical_type"] = row.QueryLogicalType,
                 ["sql_type"] = SchemaSqlType(row),
                 ["column_id"] = index,
+                ["field_path"] = row.Path,
             };
             index++;
         }

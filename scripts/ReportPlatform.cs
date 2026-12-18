@@ -54,7 +54,14 @@ var report = new System.Text.StringBuilder($"## Platform: {args[0]}\n\n```text\n
     + $"RID: {RuntimeInformation.RuntimeIdentifier}\nRuntime: {RuntimeInformation.FrameworkDescription}\n"
     + $"Filesystem: {new DriveInfo(root).DriveFormat}\nCulture: {CultureInfo.CurrentCulture.Name}\nZone: {TimeZoneInfo.Local.Id}\n```\n");
 
-foreach (var tool in new[] { "dotnet", "clang", "cmake" })
+// On Linux, ldd reports the observed C library; a hosted image does not establish a minimum supported version.
+const string libc = "ldd";
+
+string[] toolchain = ["dotnet", "clang", "cmake"];
+
+var tools = OperatingSystem.IsLinux() ? [.. toolchain, libc] : toolchain;
+
+foreach (var tool in tools)
 {
     var executable = OperatingSystem.IsWindows() ? $"{tool}.exe" : tool;
 
@@ -62,7 +69,7 @@ foreach (var tool in new[] { "dotnet", "clang", "cmake" })
 
     if (!Array.Exists(paths, path => File.Exists(Path.Combine(path, executable))))
     {
-        _ = report.AppendLine($"{tool}: unavailable in PATH; Native AOT compilation remains required.");
+        _ = report.AppendLine(tool == libc ? $"{tool}: unavailable in PATH; C library version not recorded." : $"{tool}: unavailable in PATH; Native AOT compilation remains required.");
         continue;
     }
 
@@ -78,7 +85,8 @@ foreach (var tool in new[] { "dotnet", "clang", "cmake" })
 
     _ = report.Append($"\n### {tool}\n```text\n{await output}{await error}\n```\n");
 
-    if (status.ExitCode != 0)
+    // musl's ldd prints its version but exits non-zero for --version.
+    if (status.ExitCode != 0 && tool != libc)
     {
         throw new InvalidOperationException($"{tool} failed with exit {status.ExitCode}: {await error}");
     }

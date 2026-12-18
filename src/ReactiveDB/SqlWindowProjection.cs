@@ -126,14 +126,37 @@ internal sealed class SqlWindowProjection<T>
 
         Project(rows, results, token);
 
-        results = _sort?.Apply(rows, results) ?? results;
+        results = _sort?.Apply(rows, results, token) ?? results;
 
         if (_qualify is not null)
         {
-            _ = results.RemoveAll(row => _qualify(row) != true);
+            Qualify(results, _qualify, token);
         }
 
         return results;
+    }
+
+    /// <summary>Retains qualifying outputs in order, observing cancellation before each predicate.</summary>
+    /// <param name="results">Mutable outputs.</param>
+    /// <param name="qualify">Post-window predicate.</param>
+    /// <param name="token">Query cancellation.</param>
+    private static void Qualify(List<Dictionary<string, object?>> results, Func<Dictionary<string, object?>, bool?> qualify, CancellationToken token)
+    {
+        var kept = 0;
+        for (var index = 0; index < results.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var row = results[index];
+            if (qualify(row) != true)
+            {
+                continue;
+            }
+
+            results[kept] = row;
+            kept++;
+        }
+
+        results.RemoveRange(kept, results.Count - kept);
     }
 
     /// <summary>Allocates a private operand without colliding with lexical inputs.</summary>

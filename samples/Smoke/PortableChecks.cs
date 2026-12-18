@@ -83,7 +83,7 @@ internal static class PortableChecks
         return await CheckParquetAsync(reopened.Current).ConfigureAwait(false);
     }
 
-    /// <summary>Checks dictionary output and materialized input.</summary>
+    /// <summary>Checks dictionary output, materialized input and schema path projection.</summary>
     /// <param name="snapshot">Reopened catalog.</param>
     /// <returns>Whether metadata and all rows matched.</returns>
     private static async Task<bool> CheckParquetAsync(DatabaseSnapshot snapshot)
@@ -97,6 +97,8 @@ internal static class PortableChecks
         var metadata = await Parquet.ReadFileMetadataAsync(parquet, CancellationToken.None).ConfigureAwait(false);
         parquet.Position = 0;
         var actual = await Parquet.ReadAsync(parquet, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        const string schemaSql = "SELECT LIST_EXTRACT(field_path, 1) AS segment FROM parquet_schema('input') WHERE name = 'label'";
+        var schema = await parquet.QuerySchemaAsync(schemaSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
         const int expectedRows = 4;
         var nulls = 0;
         var texts = 0;
@@ -116,7 +118,7 @@ internal static class PortableChecks
         const int expectedCopies = 2;
         return written == expectedRows && metadata.RowCount == expectedRows && metadata.ColumnCount == 1
             && metadata.RowGroupCount == 1 && actual.Length == expectedRows
-            && nulls == expectedCopies
-            && texts == expectedCopies;
+            && schema["segment"] is Label
+            && (nulls, texts) == (expectedCopies, expectedCopies);
     }
 }

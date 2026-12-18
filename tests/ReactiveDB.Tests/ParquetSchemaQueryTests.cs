@@ -92,6 +92,27 @@ public sealed class ParquetSchemaQueryTests
         await Assert.That(() => stream.QuerySchemaAsync("SELECT 'parquet_schema(''input'')' FROM input", default)).Throws<FormatException>();
     }
 
+    /// <summary>Projects exact schema paths even when leaf names or dotted spellings collide.</summary>
+    /// <returns>The verification task.</returns>
+    [Test]
+    public async Task ProjectsExactFieldPaths()
+    {
+        await using var stream = SchemaFixture("1502196C480172150600150225021803612E7800480161150200150225021801780048016215020015022502180178001600190C00");
+        var expected = new string[][] { [], ["a.x"], ["a"], ["a", "x"], ["b"], ["b", "x"] };
+        var index = 0;
+        const string sql = "SELECT field_path AS path, LIST_EXTRACT(field_path, 1) AS first_segment FROM parquet_schema('input') ORDER BY column_id";
+        await foreach (var row in stream.QuerySchemaAsync(sql, default))
+        {
+            var path = (IReadOnlyList<string>)row["path"]!;
+            await Assert.That(path).IsEquivalentTo(expected[index], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(row["first_segment"]).IsEqualTo(index == 0 ? null : expected[index][0]);
+            index++;
+        }
+
+        await Assert.That(index).IsEqualTo(expected.Length);
+        await Assert.That(stream.CanRead).IsTrue();
+    }
+
     /// <summary>Checks decimal annotation formatting independently.</summary>
     /// <param name="annotation">Compact annotation bytes.</param>
     /// <returns>The verification task.</returns>

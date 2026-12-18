@@ -11,6 +11,8 @@ The executable uses only a unique temporary directory and accepts no paths. It w
 
 Success prints `PASS` and exits zero; any verification failure exits nonzero. The final cleanup removes only the directory created by that run, including on failure. A cleanup error also fails the process. This is a repeatable API recovery exercise, not an abrupt process or power loss simulation.
 
+The same command exercises concurrent ownership and a damaged backup digest. While the writer is open, the offline integrity check must fail with `IOException` and leave both committed rows visible to the writer. Retry after closing the writer must succeed. Restore from an in-memory copy with a damaged digest must report `InvalidDataException`, leave no destination checkpoint, journal, or staging file, and preserve the source's two committed rows. The destination's `.lock` sidecar may remain. Retrying at the same path with the untouched backup must succeed, and reopening it must recover both rows.
+
 ## Operational recovery
 
 1. Capture an immutable committed `DatabaseFile.Current` and pass it with the matching `DatabaseSchema` to `DatabaseBackup.WriteAsync`. Store the standalone backup separately from the live volume and record its capture time and version. A backup excludes commits made after the captured snapshot.
@@ -20,3 +22,11 @@ Success prints `PASS` and exits zero; any verification failure exits nonzero. Th
 5. Run integrity on the restored location, reopen it, and compare complete application content and expected version before redirecting application traffic. Keep the original until application verification and retention requirements are satisfied.
 
 On permission, lock, capacity, cancellation, or checksum errors, stop promotion, preserve the backup and original files, resolve the cause, and retry into another fresh location. The drill's disposable data is intentionally cleaned; production incident evidence should be retained separately.
+
+## Upgrade rehearsal
+
+1. Stop writes. Record the current package version, database version and commit ID, and take a standalone backup. Close all handles, then preserve an offline copy of the checkpoint **and** its adjacent `.wal` directory. Do not copy the checkpoint alone if committed journal segments exist.
+2. With the candidate package and matching schema registrations, run integrity and reopen the offline copy. Compare version, commit ID and application-level invariants with the source. Rehearse required writes and checkpointing only on the copy, then close, reopen and verify again. The [legacy fixtures](legacy-persistence-fixtures.md) demonstrate specific readable formats, not a blanket downgrade guarantee.
+3. Keep the original artifacts and the old package through the rollback window. Reopening the preserved pair with the old package returns to its captured commit; it does not recover writes made after cutover. Do not pair an old checkpoint with a newer journal or assume an older package reads a checkpoint written by a newer one. In particular, do not enable `CheckpointPagedAsync` as part of a routine package upgrade unless its readers are qualified separately.
+
+Allow space on the live volume for the existing checkpoint, journal segments and a staged replacement checkpoint at the same time. Track their file lengths and volume free space; a successful checkpoint can prune covered segments, but should not be used as an emergency response after free space is exhausted. For triage, correlate [query metrics](query-metrics.md) and [persistence metrics](persistence-metrics.md) with the incident window without collecting SQL text or row values.

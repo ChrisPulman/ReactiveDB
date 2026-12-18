@@ -69,7 +69,7 @@ public sealed class LegacyFixtureTests
     /// <param name="name">Fixture name.</param>
     /// <returns>Absolute fixture path.</returns>
     /// <exception cref="FileNotFoundException">The fixture cannot be found.</exception>
-    private static string Fixture(string name)
+    internal static string Fixture(string name)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null)

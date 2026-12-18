@@ -6,18 +6,28 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 const int ExistingPackageArgumentCount = 3;
 
-if (args.Length is not (1 or ExistingPackageArgumentCount) || args[0] is not ("net10.0" or "net11.0"))
+const int SelectedSourceArgumentCount = 4;
+
+if (args.Length is not (1 or ExistingPackageArgumentCount or SelectedSourceArgumentCount) || args[0] is not ("net10.0" or "net11.0"))
 {
-    throw new ArgumentException("Specify net10.0 or net11.0, optionally followed by an existing package path and expected version.");
+    throw new ArgumentException("Specify net10.0 or net11.0, optionally followed by an existing package path, expected version and smoke source directory.");
 }
 
 var framework = args[0];
 
 var repository = GetRepository();
+
+var useExistingPackage = args.Length >= ExistingPackageArgumentCount;
+
+var smokeSource = args.Length == SelectedSourceArgumentCount
+    ? Path.GetFullPath(args[3])
+    : Path.Combine(repository, "samples", "Smoke");
 
 var root = Directory.CreateTempSubdirectory("reactivedb-consumer-");
 
@@ -39,7 +49,7 @@ try
     const string runtime = "--use-current-runtime";
     const string configuration = "Release";
 
-    if (args.Length == ExistingPackageArgumentCount)
+    if (useExistingPackage)
     {
         var supplied = Path.GetFullPath(args[1]);
         if (!File.Exists(supplied) || !string.Equals(Path.GetFileName(supplied), $"ReactiveDB.{args[2]}.nupkg", StringComparison.Ordinal))
@@ -67,7 +77,7 @@ try
         throw new InvalidDataException("Invalid package version.");
     }
 
-    foreach (var file in Directory.EnumerateFiles(Path.Combine(repository, "samples", "Smoke"), "*.cs"))
+    foreach (var file in Directory.EnumerateFiles(smokeSource, "*.cs"))
     {
         File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
     }
@@ -113,6 +123,11 @@ try
     await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", configuration, runtime, strict, "-o", output);
     await RunAsync(Path.Combine(output, OperatingSystem.IsWindows() ? "Smoke.exe" : "Smoke"));
     await Console.Out.WriteLineAsync($"Verified ReactiveDB {version} on {framework} from the local package.");
+    if (useExistingPackage
+        && Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
+    {
+        await RecordDependenciesAsync(Path.Combine(root.FullName, "obj", "project.assets.json"), summaryPath, framework, localHash);
+    }
 }
 finally
 {
@@ -126,6 +141,37 @@ static async Task<byte[]> HashAsync(string path)
 {
     await using var stream = File.OpenRead(path);
     return await SHA256.HashDataAsync(stream);
+}
+
+static async Task RecordDependenciesAsync(string assetsPath, string summaryPath, string framework, byte[] packageHash)
+{
+    await using var stream = File.OpenRead(assetsPath);
+    using var assets = await JsonDocument.ParseAsync(stream);
+    var report = new StringBuilder();
+    _ = report.AppendLine()
+        .AppendLine($"### Restored package inventory ({framework})")
+        .AppendLine()
+        .AppendLine($"ReactiveDB artifact SHA-256: `{Convert.ToHexString(packageHash)}`")
+        .AppendLine()
+        .AppendLine("| Package/version | NuGet SHA-512 |")
+        .AppendLine("| --- | --- |");
+    foreach (var library in assets.RootElement.GetProperty("libraries").EnumerateObject())
+    {
+        if (!library.Value.GetProperty("type").ValueEquals("package"))
+        {
+            continue;
+        }
+
+        var hash = library.Value.GetProperty("sha512").GetString();
+        if (string.IsNullOrEmpty(hash))
+        {
+            throw new InvalidDataException($"Missing restored package hash for {library.Name}.");
+        }
+
+        _ = report.AppendLine($"| `{library.Name}` | `{hash}` |");
+    }
+
+    await File.AppendAllTextAsync(summaryPath, report.AppendLine().ToString());
 }
 
 static async Task RunAsync(string executable, params string[] arguments)
