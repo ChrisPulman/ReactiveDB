@@ -12,11 +12,11 @@ public static partial class Parquet
 {
     /// <summary>Recognizes quoted tokens and input functions.</summary>
     private static readonly Regex ParquetQueryPattern = new(
-        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan)\\s*\\(\\s*'input'\\s*\\)",
+        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan|parquet_file_metadata|parquet_metadata)\\s*\\(\\s*'input'\\s*\\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
-    /// <summary>Queries a readable seekable stream using read_parquet('input') or parquet_scan('input'). The stream remains open.</summary>
+    /// <summary>Queries data or footer metadata on a readable seekable input stream. The stream remains open.</summary>
     /// <param name="source">The readable seekable stream.</param>
     /// <param name="sql">The SELECT query.</param>
     /// <param name="cancellationToken">Cancels reading and querying.</param>
@@ -27,14 +27,31 @@ public static partial class Parquet
     {
         ArgumentNullException.ThrowIfNull(sql);
         var rows = ReadAsync(source, cancellationToken);
-        var bound = ParquetQueryPattern.Replace(sql, static match =>
-            match.Value[0] is '\'' or '"' ? match.Value : "input");
-        if (bound == sql)
+        string? function = null;
+        var bound = ParquetQueryPattern.Replace(sql, match =>
         {
-            throw new FormatException("Query must reference read_parquet('input') or parquet_scan('input').");
-        }
+            var value = match.Value;
+            if (value[0] is '\'' or '"')
+            {
+                return value;
+            }
 
-        return ExecuteParquetQueryAsync(source, rows, bound, cancellationToken);
+            var name = value[..value.IndexOf('(')].TrimEnd();
+            if (function is not null && !function.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FormatException("A Parquet stream query cannot mix source functions.");
+            }
+
+            function = name;
+            return "input";
+        });
+        return function?.ToUpperInvariant() switch
+        {
+            null => throw new FormatException("Expected a Parquet function over the input stream."),
+            "PARQUET_FILE_METADATA" => QueryMetadataAsync(source, bound, true, cancellationToken),
+            "PARQUET_METADATA" => QueryMetadataAsync(source, bound, false, cancellationToken),
+            _ => ExecuteParquetQueryAsync(source, rows, bound, cancellationToken),
+        };
     }
 
     /// <summary>Builds column mappings from the footer, including empty tables.</summary>
