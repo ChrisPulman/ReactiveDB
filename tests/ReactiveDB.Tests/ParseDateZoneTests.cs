@@ -51,6 +51,15 @@ public sealed class ParseDateZoneTests
     [Arguments("12:00 +01", "%H:%M %z", "1900-01-01T11:00:00Z")]
     [Arguments("UTC-2024", "%Z-%Y", "2024-01-01T00:00:00Z")]
     [Arguments("+012024", "%z%Y", "2023-12-31T23:00:00Z")]
+    [Arguments("2024-01-02T03:04:05+0230", "%Y-%m-%dT%H:%M:%S%z", "2024-01-02T00:34:05Z")]
+    [Arguments("20240102T030405-02:30", "%Y%m%dT%H%M%S%z", "2024-01-02T05:34:05Z")]
+    [Arguments("20240102UTC+02", "%Y%m%dUTC%z", "2024-01-01T22:00:00Z")]
+    [Arguments("2024-01-02T03:04:05UTC", "%Y-%m-%dT%H:%M:%S%Z", "2024-01-02T03:04:05Z")]
+    [Arguments("2024 % 1 +01", "%Y %% %-H %z", "2024-01-01T00:00:00Z")]
+    [Arguments("2024 +01.1234567", "%Y %z.%n", "2023-12-31T23:00:00.1234567Z")]
+    [Arguments("2024 +01.123456789", "%Y %z.%n", "2023-12-31T23:00:00.1234567Z")]
+    [Arguments("JanUTC2024", "%b%Z%Y", "2024-01-01T00:00:00Z")]
+    [Arguments("UTC12", "%Z%-H", "1900-01-01T12:00:00Z")]
     public async Task Instant(string text, string format, string expected)
     {
         var row = await new Database().Current.QuerySql($"SELECT strptime('{text}','{format}') AS v", CancellationToken.None).SingleAsync();
@@ -74,6 +83,14 @@ public sealed class ParseDateZoneTests
     [Arguments("2024-01-02", "%Y-%m-%d %z")]
     [Arguments("2024-01-02 +01000", "%Y-%m-%d %z")]
     [Arguments("2024-01-02 +01:30", "%Y-%m-%d %z0")]
+    [Arguments("2024-02-31 +01", "%Y-%m-%d %z")]
+    [Arguments("abc2024 +01", "%Y %z")]
+    [Arguments("2024 123UTC", "%Y %Z")]
+    [Arguments("2024 UTC+01", "%Y %z")]
+    [Arguments("+01nope", "%z%Y")]
+    [Arguments("UTC+2024", "%Z-%Y")]
+    [Arguments("UTC-2024X", "%Z-%Y")]
+    [Arguments("Nope-2024", "%Z-%Y")]
     public async Task Malformed(string text, string format)
     {
         var sql = $"SELECT try_strptime('{text}','{format}') AS v";
@@ -137,5 +154,17 @@ public sealed class ParseDateZoneTests
         var row = await db.Current.QuerySql("SELECT v, typeof(v) AS t FROM instants", CancellationToken.None).SingleAsync();
         await Assert.That(row["v"]).IsEqualTo(new DateTimeOffset(PreviousYear, December, LastDay, LastHour, 0, 0, TimeSpan.Zero));
         await Assert.That(row["t"]).IsEqualTo(AwareType);
+    }
+
+    /// <summary>Rejects oversized zone tokens before allocating normalized timestamp text.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task LongMalformedZone()
+    {
+        const int length = 65_536;
+        var token = new string('A', length);
+        var query = new Database().Current.QuerySql($"SELECT try_strptime('2024 {token}','%Y %Z') AS v", CancellationToken.None);
+        var row = await query.SingleAsync();
+        await Assert.That(row["v"]).IsNull();
     }
 }

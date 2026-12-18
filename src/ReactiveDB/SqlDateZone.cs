@@ -5,16 +5,12 @@
 using System.Collections;
 using System.Collections.Frozen;
 using System.Globalization;
-using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
 /// <summary>Extracts timezone fields before invariant calendar parsing.</summary>
 internal static class SqlDateZone
 {
-    /// <summary>Timezone tokens, with longer offset forms preferred.</summary>
-    private static readonly Regex Tokens = new("[+-][0-9]{2}(?::[0-9]{2}|[0-9]{2})?|[A-Za-z][A-Za-z0-9_./+-]*", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-
     /// <summary>Portable names for common timezone abbreviations.</summary>
     private static readonly FrozenDictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -88,32 +84,39 @@ internal static class SqlDateZone
         return found;
     }
 
+    /// <summary>Creates a cached cursor for a validated SQL timezone layout.</summary>
+    /// <param name="format">Validated SQL layout.</param>
+    /// <returns>Timezone cursor, or null for ordinary layouts.</returns>
+    internal static SqlDateZoneSelection? Selection(string format)
+    {
+        var position = Directive(format);
+        return position < 0 ? null : new(format, position);
+    }
+
+    /// <summary>Validates a bounded zone candidate before choosing an ambiguous suffix boundary.</summary>
+    /// <param name="token">Candidate system timezone identifier.</param>
+    /// <returns>Whether the name resolves.</returns>
+    internal static bool Known(ReadOnlySpan<char> token) => Zone(token.ToString()) is not null;
+
     /// <summary>Parses a timezone token and resolves the absolute UTC instant.</summary>
     /// <param name="text">Source text.</param>
     /// <param name="format">SQL layout.</param>
     /// <param name="position">Timezone directive position.</param>
+    /// <param name="selection">Cached complete-layout selector.</param>
     /// <param name="read">Calendar reader with timezone replaced by a literal.</param>
     /// <returns>UTC instant or null.</returns>
-    internal static DateTimeOffset? Parse(string text, string format, int position, Func<string, string, DateTime?> read)
+    internal static DateTimeOffset? Parse(string text, string format, int position, SqlDateZoneSelection selection, Func<string, string, DateTime?> read)
     {
         const int directiveLength = 2;
-        var numeric = format[position + 1] == 'z';
-        var layout = format.Remove(position, directiveLength).Insert(position, "!");
-        var matches = Tokens.Matches(text);
-        for (var index = 0; index < matches.Count; index++)
+        var token = selection.Find(text);
+        if (token is null)
         {
-            var match = matches[index];
-            for (var length = match.Length; length > 0; length--)
-            {
-                var instant = Instant(text, layout, match.Index, length, numeric, read);
-                if (instant is not null)
-                {
-                    return instant;
-                }
-            }
+            return null;
         }
 
-        return null;
+        var numeric = format[position + 1] == 'z';
+        var layout = string.Concat(format.AsSpan(0, position), "!", format.AsSpan(position + directiveLength));
+        return Instant(text, layout, token.Value.Start, token.Value.Length, numeric, read);
     }
 
     /// <summary>Attempts one token boundary while preserving surrounding literal text.</summary>
@@ -126,7 +129,7 @@ internal static class SqlDateZone
     /// <returns>Validated instant or null.</returns>
     private static DateTimeOffset? Instant(string text, string layout, int position, int length, bool numeric, Func<string, string, DateTime?> read)
     {
-        var local = read(text.Remove(position, length).Insert(position, "!"), layout);
+        var local = read(string.Concat(text.AsSpan(0, position), "!", text.AsSpan(position + length)), layout);
         if (local is null || !Offset(text[position..(position + length)], numeric, local.Value, out var offset))
         {
             return null;
@@ -151,9 +154,9 @@ internal static class SqlDateZone
             return NumericOffset(token, out offset);
         }
 
-        var name = Aliases.GetValueOrDefault(token, token);
+        var zone = Zone(token);
         offset = default;
-        if (!TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone) || zone.IsInvalidTime(local))
+        if (zone is null || zone.IsInvalidTime(local))
         {
             return false;
         }
@@ -161,6 +164,12 @@ internal static class SqlDateZone
         offset = zone.GetUtcOffset(local);
         return true;
     }
+
+    /// <summary>Resolves portable aliases and system timezone identifiers.</summary>
+    /// <param name="token">Timezone token.</param>
+    /// <returns>System timezone, or null when unknown.</returns>
+    private static TimeZoneInfo? Zone(string token) =>
+        TimeZoneInfo.TryFindSystemTimeZoneById(Aliases.GetValueOrDefault(token, token), out var zone) ? zone : null;
 
     /// <summary>Validates a signed numeric UTC offset.</summary>
     /// <param name="token">Offset text.</param>
@@ -170,12 +179,11 @@ internal static class SqlDateZone
     {
         const int hoursPerDay = 24;
         const int minutesPerHour = 60;
+        const int hourWidth = 2;
+        const int shortWidth = 3;
         offset = default;
-        if (!NumericParts(token, out var hours, out var minutes))
-        {
-            return false;
-        }
-
+        var hours = int.Parse(token.AsSpan(1, hourWidth), CultureInfo.InvariantCulture);
+        var minutes = token.Length == shortWidth ? 0 : int.Parse(token.AsSpan(token.Length - hourWidth), CultureInfo.InvariantCulture);
         if (hours >= hoursPerDay || minutes >= minutesPerHour)
         {
             return false;
@@ -183,27 +191,5 @@ internal static class SqlDateZone
 
         offset = TimeSpan.FromMinutes(((hours * minutesPerHour) + minutes) * (token[0] == '-' ? -1 : 1));
         return true;
-    }
-
-    /// <summary>Reads exactly the digits and punctuation of a numeric offset.</summary>
-    /// <param name="token">Offset token.</param>
-    /// <param name="hours">Offset hours.</param>
-    /// <param name="minutes">Offset minutes.</param>
-    /// <returns>Whether the shape is valid.</returns>
-    private static bool NumericParts(string token, out int hours, out int minutes)
-    {
-        const int hourWidth = 2;
-        const int shortWidth = 3;
-        const int compactWidth = 5;
-        const int colonWidth = 6;
-        hours = 0;
-        minutes = 0;
-        if (token.Length is not (shortWidth or compactWidth or colonWidth) || token[0] is not ('+' or '-'))
-        {
-            return false;
-        }
-
-        hours = int.Parse(token.AsSpan(1, hourWidth), CultureInfo.InvariantCulture);
-        return token.Length == shortWidth || int.TryParse(token.AsSpan(token.Length - hourWidth), NumberStyles.None, CultureInfo.InvariantCulture, out minutes);
     }
 }
