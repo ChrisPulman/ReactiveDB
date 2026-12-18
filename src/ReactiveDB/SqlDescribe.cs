@@ -67,7 +67,7 @@ internal static class SqlDescribe
             return Describe(Definition((ITableState)resolve(match.Groups["name"].Value), resolve));
         }
 
-        var input = CatalogQuery.Execute(query.Value, resolve, token, bindings: bindings);
+        var input = CatalogQuery.Execute(query.Value, new(resolve, 0, Bindings: bindings), token);
         return input.Rows is SqlDeferred pending ? pending.Then(result => Describe(Projection(result))) : Describe(Projection(input));
 
         SqlResult Describe(IEnumerable<object?[]> rows) => Fields.Bind(rows, SqlGrammar.Parse("SELECT * FROM description"), token);
@@ -132,7 +132,7 @@ internal static class SqlDescribe
             _ => throw new KeyNotFoundException($"Unknown catalog or schema '{scope}'."),
         };
 
-        return CatalogQuery.Execute(sql, resolve, token);
+        return CatalogQuery.Execute(sql, new(resolve, 0), token);
     }
 
     /// <summary>Reads column types without copying source constraints to a projection.</summary>

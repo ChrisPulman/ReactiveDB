@@ -65,7 +65,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         }
 
         var context = SqlSequenceBindings.Bind(definition, SqlSequence.Empty, null, catalog.Random);
-        var input = CatalogQuery.Execute(definition, catalog.Resolve, cancellationToken, catalog.Depth + 1, context, catalog.Started, catalog.Random, catalog.Bindings);
+        var input = CatalogQuery.Execute(definition, catalog with { Depth = catalog.Depth + 1 }, cancellationToken, context);
         if (input.Rows is SqlDeferred pending)
         {
             input = new(names, ReadDynamic(pending, cancellationToken));
@@ -101,7 +101,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     /// <exception cref="FormatException">Duplicate labels or incompatible widths.</exception>
     internal static async ValueTask<SqlView> CreateAsync(string query, string labels, Func<string, ISqlSource> resolve, CancellationToken token, SqlStatementBindings? bindings = null)
     {
-        var result = CatalogQuery.Execute(query, resolve, token, 1, bindings: bindings);
+        var result = CatalogQuery.Execute(query, new(resolve, 1, Bindings: bindings), token);
         string[]? categories = null;
         if (result.Rows is SqlDeferred pending)
         {

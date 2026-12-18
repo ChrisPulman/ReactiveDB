@@ -99,7 +99,7 @@ internal static class SqlExplain
         Capture.Value = rows;
         try
         {
-            result = CatalogQuery.Execute(text.ToString(), resolve, token, depth, sequences, instant, bindings: bindings);
+            result = CatalogQuery.Execute(text.ToString(), new(resolve, depth, instant, Bindings: bindings), token, sequences);
             Record("result", string.Join(", ", result.Names));
         }
         finally

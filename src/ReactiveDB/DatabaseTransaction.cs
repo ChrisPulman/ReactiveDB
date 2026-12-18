@@ -241,7 +241,11 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal SqlResult BindSql(string sql, CancellationToken token) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
-            : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState), started: Started, random: Basis.RandomState, bindings: Basis.Extensions?.Capture());
+            : CatalogQuery.Execute(
+                sql,
+                new(ResolveSource, 0, Started, Basis.RandomState, Basis.Extensions?.Capture()),
+                token,
+                SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState));
 
     /// <summary>Creates a query binder for one mutation.</summary>
     /// <param name="sql">Statement text.</param>
@@ -269,7 +273,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             catalog[pair.Key] = pair.Value.Fork(false);
         }
 
-        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState) { Relations = Relations, Sequences = Sequences, Extensions = Basis.Extensions };
+        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState)
+        {
+            Relations = Relations,
+            Sequences = Sequences,
+            Extensions = Basis.Extensions,
+        };
     }
 
     /// <summary>Checks both staged and unchanged catalog names.</summary>
