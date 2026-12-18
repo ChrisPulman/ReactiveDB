@@ -39,6 +39,9 @@ internal static class StorageExchangeFiles
     /// <summary>Chunk length field.</summary>
     private const int LengthOffset = 28;
 
+    /// <summary>Typed table entry row array position.</summary>
+    private const int TypedRowsIndex = 2;
+
     /// <summary>Gets the page magic.</summary>
     private static ReadOnlySpan<byte> PageMagic => "RDBPAGE1"u8;
 
@@ -64,22 +67,16 @@ internal static class StorageExchangeFiles
             throw new InvalidDataException("Unexpected checkpoint format tag or version.");
         }
 
+        const int checkpointTables = 3;
+        if (!HasTypedEntry(checkpoint, checkpointTables))
+        {
+            throw new InvalidDataException("Checkpoint lacks the typed readings table.");
+        }
+
         var first = checkpoint[2].GetGuid();
-        var segments = Directory.GetFiles($"{path}.wal");
-        Array.Sort(segments, StringComparer.Ordinal);
-        if (segments.Length == 0 || segments.Length != finalVersion - checkpointVersion)
-        {
-            throw new InvalidDataException("Expected contiguous committed journal segments after the checkpoint.");
-        }
-
-        var last = first;
-        for (var index = 0; index < segments.Length; index++)
-        {
-            last = await CheckSegmentAsync(segments[index], checkpointVersion + index + 1, last);
-        }
-
+        var (last, count, typedSegments) = await CheckJournalAsync(path, checkpointVersion, finalVersion, first);
         var magic = paged ? "RDBPAGE1 v1" : "legacy digest-prefixed";
-        return $"{magic} Checkpoint2 v{checkpointVersion} {first} + {segments.Length} WAL1 segments to v{finalVersion} {last}";
+        return $"{magic} Checkpoint2 v{checkpointVersion} {first} + {count} WAL1 segments ({typedSegments} typed) to v{finalVersion} {last}";
     }
 
     /// <summary>Hashes every file below a directory into one ordered description.</summary>
@@ -107,13 +104,40 @@ internal static class StorageExchangeFiles
         return await SHA256.HashDataAsync(stream);
     }
 
+    /// <summary>Checks that journal segments continue the checkpoint and that at least one changes the typed table.</summary>
+    /// <param name="path">Checkpoint path.</param>
+    /// <param name="checkpointVersion">Checkpoint version.</param>
+    /// <param name="finalVersion">Last committed version.</param>
+    /// <param name="first">Checkpoint commit identity.</param>
+    /// <returns>The last commit identity, the segment count and the typed segment count.</returns>
+    /// <exception cref="InvalidDataException">Missing, discontinuous or untyped journal.</exception>
+    private static async Task<(Guid Last, int Count, int Typed)> CheckJournalAsync(string path, long checkpointVersion, long finalVersion, Guid first)
+    {
+        var segments = Directory.GetFiles($"{path}.wal");
+        Array.Sort(segments, StringComparer.Ordinal);
+        if (segments.Length == 0 || segments.Length != finalVersion - checkpointVersion)
+        {
+            throw new InvalidDataException("Expected contiguous committed journal segments after the checkpoint.");
+        }
+
+        var last = first;
+        var typedSegments = 0;
+        for (var index = 0; index < segments.Length; index++)
+        {
+            (last, var typed) = await CheckSegmentAsync(segments[index], checkpointVersion + index + 1, last);
+            typedSegments += typed ? 1 : 0;
+        }
+
+        return typedSegments > 0 ? (last, segments.Length, typedSegments) : throw new InvalidDataException("No journal segment carries typed readings changes.");
+    }
+
     /// <summary>Checks one journal segment against its predecessor.</summary>
     /// <param name="path">Segment path.</param>
     /// <param name="version">Expected commit version.</param>
     /// <param name="parent">Expected parent commit identity.</param>
-    /// <returns>The segment commit identity.</returns>
+    /// <returns>The segment commit identity and whether it changes the typed table.</returns>
     /// <exception cref="InvalidDataException">Invalid framing, digest or commit chain.</exception>
-    private static async Task<Guid> CheckSegmentAsync(string path, long version, Guid parent)
+    private static async Task<(Guid Commit, bool Typed)> CheckSegmentAsync(string path, long version, Guid parent)
     {
         if (!string.Equals(Path.GetFileName(path), $"{version:D20}.wal", StringComparison.Ordinal))
         {
@@ -127,7 +151,27 @@ internal static class StorageExchangeFiles
             throw new InvalidDataException("Journal segment does not continue the committed chain.");
         }
 
-        return entry[3].GetGuid();
+        const int segmentTables = 4;
+        return (entry[3].GetGuid(), HasTypedEntry(entry, segmentTables));
+    }
+
+    /// <summary>Finds a typed-codec entry for the readings table: its name, a numeric table version and a row array.</summary>
+    /// <param name="root">Checkpoint or segment array.</param>
+    /// <param name="start">First table entry.</param>
+    /// <returns>Whether the entry exists.</returns>
+    private static bool HasTypedEntry(JsonElement root, int start)
+    {
+        for (var index = start; index < root.GetArrayLength(); index++)
+        {
+            var entry = root[index];
+            if (entry.ValueKind == JsonValueKind.Array && entry.GetArrayLength() > TypedRowsIndex && entry[0].ValueEquals("readings")
+                && entry[1].ValueKind == JsonValueKind.Number && entry[TypedRowsIndex].ValueKind == JsonValueKind.Array)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Validates every page and reconstructs the digest-prefixed payload.</summary>
