@@ -16,7 +16,7 @@ Track the remaining release blockers in the [production readiness checklist](doc
 
 Use a .NET 10 or .NET 11 application on a [supported platform](docs/PlatformVerification.md#support-status). When a release is available on your configured feed, install it with `dotnet add package ReactiveDB`.
 
-The verified matrix covers Ubuntu 26.04 LTS (x64 and Arm64), Windows Server 2025 (x64), Windows 11 25H2 (Arm64), and macOS 26 (x64 and Arm64). See [platform verification](docs/PlatformVerification.md) for the exact RIDs, exclusions, and the open macOS Native AOT warning.
+The verified matrix covers Ubuntu 26.04 LTS (x64 and Arm64), Windows Server 2025 (x64), Windows 11 25H2 (Arm64), and macOS 26 (x64 and Arm64). See [platform verification](docs/PlatformVerification.md) for the exact RIDs, exclusions, and the known upstream macOS Native AOT warning.
 
 To build the current source, install the .NET 11 SDK and run this command from the repository root.
 
