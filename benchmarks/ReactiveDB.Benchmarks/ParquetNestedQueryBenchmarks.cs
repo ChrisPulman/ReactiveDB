@@ -6,7 +6,7 @@ namespace ReactiveDB.Benchmarks;
 
 /// <summary>Materializes independently encoded nested files through the public reader.</summary>
 [BenchmarkDotNet.Attributes.MemoryDiagnoser]
-public sealed class ParquetNestedQueryBenchmarks
+public class ParquetNestedQueryBenchmarks
 {
     /// <summary>Compact fixture constant.</summary>
     private const int Wire12 = 12;
