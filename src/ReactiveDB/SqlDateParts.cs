@@ -96,7 +96,8 @@ internal static class SqlDateParts
     /// <summary>Validates calendar and interval field aliases without evaluating data.</summary>
     /// <param name="name">Requested field.</param>
     /// <returns>Whether recognized.</returns>
-    internal static bool IsField(string name) => Units.ContainsKey(name) || SqlIntervalFields.Contains(name) || SqlIsoCalendar.Contains(name) || SqlEpoch.IsJulian(name);
+    internal static bool IsField(string name) => SqlOffsetParts.Contains(name) || Units.ContainsKey(name) || SqlIntervalFields.Contains(name)
+        || SqlIsoCalendar.Contains(name) || SqlEpoch.IsJulian(name);
 
     /// <summary>Evaluates one calendar operation.</summary>
     /// <param name="unit">Singular or plural unit.</param>
@@ -106,6 +107,11 @@ internal static class SqlDateParts
     /// <exception cref="FormatException">Invalid unit or operand.</exception>
     internal static object Evaluate(string unit, object value, bool truncate)
     {
+        if (value is TimeWithOffset offsetClock)
+        {
+            return truncate ? throw new FormatException("Offset clock truncation is unsupported.") : SqlOffsetParts.Evaluate(unit, offsetClock);
+        }
+
         if (SqlEpoch.IsJulian(unit))
         {
             return truncate ? Calendar("DAY", value, true) : SqlEpoch.Julian(value);
