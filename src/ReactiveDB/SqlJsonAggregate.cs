@@ -17,12 +17,18 @@ internal static class SqlJsonAggregate
         return values => finish(read(values));
     }
 
+    /// <summary>Identifies JSON aggregates that reuse text accumulation but finalize their own document.</summary>
+    /// <param name="expression">Aggregate expression.</param>
+    /// <returns>Whether a JSON finalizer applies.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool Supports(string expression) => expression.StartsWith("JSON_GROUP_", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Builds a scalar JSON aggregate finalizer.</summary>
     /// <param name="expression">Aggregate expression.</param>
     /// <returns>Scalar finalizer.</returns>
     internal static Func<object?, object?> Finalizer(string expression)
     {
-        if (!expression.StartsWith("JSON_GROUP_", StringComparison.OrdinalIgnoreCase))
+        if (!Supports(expression))
         {
             return static value => value;
         }

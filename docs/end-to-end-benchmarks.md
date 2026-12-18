@@ -1,0 +1,113 @@
+# End-to-end benchmark workloads
+
+The `ReactiveDB.Benchmarks.EndToEnd` suite measures SQL reads, durable writes, joins, aggregation and recovery against a file-backed database. It contributes evidence for R20 ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)). It defines no pass or fail performance thresholds. Those limits still require agreement as described in [Technical specification section 24.3](../TechnicalSpecification.md#243-performance-and-capacity-methodology).
+
+The code is in `benchmarks/ReactiveDB.Benchmarks/EndToEnd` and uses only the public library API. It is separate from the existing microbenchmarks, the [manual comparison suite](manual-benchmark-comparisons.md) and the [sustained capacity workload](capacity-workload.md).
+
+## Dataset recipe
+
+| Property | Value |
+| --- | --- |
+| Generator | SplitMix64 implemented in the suite, so output does not depend on `System.Random` or the runtime version |
+| Seed | `0x5EED0337`, XORed with the order count |
+| Sizes | 1,024 and 16,384 orders (`[Params]`); customers are one eighth of orders (128 and 2,048) |
+| Schema | `customers (id BIGINT PRIMARY KEY, region BIGINT, tier BIGINT)` and `orders (id BIGINT PRIMARY KEY, customer_id BIGINT, amount BIGINT, status BIGINT, note TEXT)` |
+| Keys | Dense order keys `0..n-1`, inserted in a seeded Fisher–Yates order, 1,024 rows per `INSERT` statement in one transaction |
+| Skew | 1 in 32 orders references a missing customer. 23 in 32 reference the hottest eighth of customers; the remainder are uniform |
+| Values | Amount uniform 1–10,000. Status uniform 0–3. Region uniform 0–15. Tier uniform 0–3 |
+| Nulls and duplicates | One quarter of notes are `NULL`. Others are one of 64 repeated strings `note-0` … `note-63` |
+| Selectivity | 64 point probes: 32 existing keys, 16 above the key range and 16 negative. Range reads cover one sixteenth of keys. The scan predicate matches every row |
+
+## Workloads
+
+Each benchmark consumes every result row into a row count and checksum. It then compares them with a reference evaluator computed independently in C# from the generated arrays. A mismatch throws, so BenchmarkDotNet records no measurement for that case. Ordered results mix each row's position into the checksum.
+
+| Class | Method | Operation |
+| --- | --- | --- |
+| `EndToEndReadBenchmarks` | `PointReads` | 64 sequential `WHERE id = k` queries, half of which match nothing |
+| | `ConcurrentPointReads` | The same 64 queries on four concurrent readers sharing one snapshot |
+| | `RangeRead` | `WHERE id BETWEEN` selecting one sixteenth of the orders |
+| | `NonselectiveScan` | `WHERE amount > 0`, matching every order |
+| `EndToEndAnalyticsBenchmarks` | `InnerJoin` | Orders joined to customer regions; orphan orders drop out |
+| | `LeftJoin` | Orphan orders retained with a `NULL` region |
+| | `StatusAggregate` | `GROUP BY status` with `COUNT(*)`, `COUNT(note)`, `SUM`, `MIN`, `MAX`, ordered |
+| | `RegionJoinAggregate` | Join, then `GROUP BY` region with `COUNT` and `SUM`, ordered |
+| `EndToEndWriteBenchmarks` | `AppendUpdateDelete` | Three durable commits: insert 256 rows, update them, then delete them. A read between update and delete verifies the batch. Original rows are restored |
+| `EndToEndRecoveryBenchmarks` | `ReopenAndScan` | Opens a checkpoint followed by 16 journal commits, replays them, scans every order (verifying replayed amounts) and closes |
+
+Each class loads the dataset during `[GlobalSetup]`, which is excluded from measurement. Read and analytics classes then reopen the file, so queries run against recovered state.
+
+- **Durability mode:** default `DatabaseFile.OpenAsync`. Each commit writes a checksummed journal segment through `FileOptions.WriteThrough`, then publishes it with an atomic rename. Results depend on the storage device and file system.
+- **Concurrency:** one caller, except `ConcurrentPointReads` with four readers. Writes run serially.
+- **Cache state:** warm. Setup has just written the files, and the in-memory catalog is resident for reads.
+- **Memory allowance:** unconstrained. No workload exceeds resident memory.
+- **Write journal:** write cycles add journal segments for the whole run. The temporary directory is deleted at cleanup.
+
+## Measurements
+
+`EndToEndConfig` enables `MemoryDiagnoser`. It adds Min, P50, P95, Max and Op/s columns and exports full JSON, CSV and GitHub Markdown. The percentile columns summarize per-iteration operation means. They are not per-request latency percentiles. Throughput is operations per second for the composite operation described above. Allocation is bytes per operation, together with Gen0 and Gen1 collection counts.
+
+## Running
+
+Verify correctness only. This runs every workload once per size and prints a JSON manifest containing runtime, host, seed, schema and verified row counts and checksums. It takes a few seconds and runs in the [Verify workflow](../.github/workflows/verify.yml) on every platform and target framework:
+
+```text
+dotnet build benchmarks/ReactiveDB.Benchmarks -c Release
+dotnet run --no-build --project benchmarks/ReactiveDB.Benchmarks -c Release -f net10.0 -- --verify-end-to-end
+```
+
+Measure and collect artifacts. The helper refuses to reuse a nonempty `end-to-end` directory:
+
+```text
+dotnet run --file scripts/EndToEndBenchmarks.cs -- net10.0 isolated
+dotnet run --file scripts/EndToEndBenchmarks.cs -- net11.0 in-process
+```
+
+The `end-to-end` directory then contains:
+
+- `commit.txt`, `sdk.txt` and `host.txt`
+- `manifest.json` from the correctness run
+- `run.log`
+- BenchmarkDotNet reports under `bdn/results`
+- `executed.txt`
+
+The helper fails unless all 10 methods report a positive measurement count and a positive allocation for both sizes. This check is needed because BenchmarkDotNet exits successfully even when a case fails. `isolated` runs each case in a separate process with a 30-minute build timeout, because the benchmark project takes longer to build than the default two minutes. BenchmarkDotNet 0.15.8 cannot launch .NET 11 child processes, so use `in-process` for net11.0. Validate the report guard with `dotnet run --file scripts/EndToEndBenchmarks.cs -- --self-test`.
+
+The manually dispatched [Benchmarks workflow](../.github/workflows/Benchmarks.yml) has an `end-to-end` job. It runs the isolated net10.0 suite and uploads the directory as `end-to-end-<sha>-<run id>`, including partial evidence after a failure.
+
+## Local smoke results
+
+These results come from one ShortRun on 2026-12-18 (three warm-up and three measured iterations). The host was a shared Windows 11 machine with a 12th Gen Intel Core i7-12650H (16 logical processors), .NET SDK 11.0.100 and BenchmarkDotNet 0.15.8. The correctness manifests were identical on .NET 10.0.14 and .NET 11.0.0. The tables show means; allocations are per operation.
+
+| Workload | Orders | net10.0 isolated | net11.0 in-process | Allocated (net10 / net11) |
+| --- | ---: | ---: | ---: | ---: |
+| PointReads (64 queries) | 1,024 | 2.03 ms | 1.80 ms | 1,607 / 1,599 KB |
+| PointReads (64 queries) | 16,384 | 1.84 ms | 1.84 ms | 1,608 / 1,600 KB |
+| ConcurrentPointReads (4 × 64) | 1,024 | 4.43 ms | 3.85 ms | 6,927 / 7,063 KB |
+| ConcurrentPointReads (4 × 64) | 16,384 | 3.97 ms | 4.17 ms | 6,928 / 7,051 KB |
+| RangeRead | 1,024 | 233 µs | 203 µs | 35.7 / 35.5 KB |
+| RangeRead | 16,384 | 3.21 ms | 2.70 ms | 103.2 / 103.1 KB |
+| NonselectiveScan | 1,024 | 296 µs | 275 µs | 96.6 / 96.5 KB |
+| NonselectiveScan | 16,384 | 3.78 ms | 3.83 ms | 1,177 / 1,177 KB |
+| InnerJoin | 1,024 | 594 µs | 510 µs | 247.6 / 247.3 KB |
+| InnerJoin | 16,384 | 10.47 ms | 9.62 ms | 3,247 / 3,247 KB |
+| LeftJoin | 1,024 | 575 µs | 506 µs | 250.7 / 250.4 KB |
+| LeftJoin | 16,384 | 10.75 ms | 9.65 ms | 3,286 / 3,286 KB |
+| StatusAggregate | 1,024 | 493 µs | 442 µs | 49.0 / 48.8 KB |
+| StatusAggregate | 16,384 | 7.85 ms | 6.25 ms | 49.0 / 48.9 KB |
+| RegionJoinAggregate | 1,024 | 619 µs | 599 µs | 215.1 / 214.8 KB |
+| RegionJoinAggregate | 16,384 | 12.75 ms | 10.35 ms | 2,171 / 2,170 KB |
+| AppendUpdateDelete (3 commits) | 1,024 | 19.65 ms | 11.10 ms | 941 / 941 KB |
+| AppendUpdateDelete (3 commits) | 16,384 | 34.72 ms | 18.11 ms | 944 / 943 KB |
+| ReopenAndScan | 1,024 | 6.54 ms | 5.53 ms | 1.09 / 1.08 MB |
+| ReopenAndScan | 16,384 | 72.18 ms | 46.46 ms | 18.0 / 16.96 MB |
+
+Three iterations on a shared host give wide confidence intervals. For example, the isolated 16,384-order LeftJoin reported a 99.9% error of 26.8 ms on a 10.75 ms mean. The columns differ in runtime, process isolation and time of run, so they are not a runtime comparison. Write cycles depend on write-through storage latency. These figures validate that the suite runs and verifies results. They are not service levels.
+
+## Remaining R20 work
+
+- Agree per-workload latency, throughput, allocation and recovery limits for each supported profile, with a reference machine and statistical tolerance.
+- Repeat on a dedicated, controlled runner with longer jobs. Record baseline and candidate commits on the same runner, and compare across the supported operating systems and architectures.
+- Measure .NET 11 out-of-process once BenchmarkDotNet supports it.
+- Add per-request latency percentiles, rows and bytes scanned, page faults, bytes written and journal amplification. Add spilling and larger-than-memory sizes, cold-cache recovery, and varied checkpoint and journal lengths.
+- Retain regression evidence from repeated CI runs and add an automated comparison once limits exist.

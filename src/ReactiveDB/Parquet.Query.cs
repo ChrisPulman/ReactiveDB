@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -13,17 +14,20 @@ public static partial class Parquet
     /// <summary>Scope outside all parentheses.</summary>
     private const int ParquetRootScope = -1;
 
+    /// <summary>Token offset of the input literal in a stream function call.</summary>
+    private const int ParquetCallInput = 2;
+
+    /// <summary>Token offset of the closing parenthesis in a stream function call.</summary>
+    private const int ParquetCallClose = 3;
+
+    /// <summary>Kelvin sign, which invariant regex ignore-case matching equates with k.</summary>
+    private const char ParquetKelvinSign = '\u212A';
+
     /// <summary>Separates words from quoted values and punctuation for source validation.</summary>
     private static readonly Regex ParquetTokens = new(
         "'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|\\w+|[^\\s]",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
-
-    /// <summary>Recognizes quoted tokens and input functions.</summary>
-    private static readonly Regex ParquetQueryPattern = new(
-        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan|parquet_file_metadata|parquet_metadata|parquet_schema|parquet_kv_metadata)\\s*\\(\\s*'input'\\s*\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(10));
 
     /// <summary>Queries data or footer metadata on a readable seekable input stream. The stream remains open.</summary>
     /// <param name="source">The readable seekable stream.</param>
@@ -57,39 +61,65 @@ public static partial class Parquet
         var normalized = SqlComments.Normalize(sql);
         var tokens = ParquetTokens.Matches(normalized);
         var sources = ParquetSources(tokens, ParquetLocals(normalized, tokens));
-        var bound = ParquetQueryPattern.Replace(normalized, match =>
+        var bound = new StringBuilder(normalized.Length);
+        var copied = 0;
+        for (var index = 0; index + ParquetCallClose < tokens.Count; index++)
         {
-            var value = match.Value;
-            if (value[0] is '\'' or '"')
+            if (!ParquetInputCall(tokens, index))
             {
-                return value;
+                continue;
             }
 
-            if (!sources.Remove(match.Index))
+            var start = tokens[index];
+            if (!sources.Remove(start.Index))
             {
                 throw new FormatException("Parquet functions are only permitted as query sources.");
             }
 
-            var name = value[..value.IndexOf('(')].TrimEnd();
-            if (name.Equals("parquet_scan", StringComparison.OrdinalIgnoreCase))
-            {
-                name = "read_parquet";
-            }
-
+            var name = start.Value.Equals("parquet_scan", StringComparison.OrdinalIgnoreCase) ? "read_parquet" : start.Value;
             if (function is not null && !function.Equals(name, StringComparison.OrdinalIgnoreCase))
             {
                 throw new FormatException("A Parquet stream query cannot mix source functions.");
             }
 
             function = name;
-            return "input";
-        });
+            var close = tokens[index + ParquetCallClose];
+            _ = bound.Append(normalized, copied, start.Index - copied).Append("input");
+            copied = close.Index + close.Length;
+            index += ParquetCallClose;
+        }
+
         if (sources.Count != 0)
         {
             throw new FormatException("Expected a Parquet function over the input stream.");
         }
 
-        return (bound, function);
+        return (bound.Append(normalized, copied, normalized.Length - copied).ToString(), function);
+    }
+
+    /// <summary>Recognizes an input stream function call spanning four tokens.</summary>
+    /// <param name="tokens">SQL tokens.</param>
+    /// <param name="index">Function name position.</param>
+    /// <returns>Whether the tokens call a Parquet function over the input stream.</returns>
+    private static bool ParquetInputCall(MatchCollection tokens, int index) =>
+        ParquetFunctionName(tokens[index].Value)
+        && tokens[index + 1].Value == "("
+        && tokens[index + ParquetCallInput].Value.Equals("'input'", StringComparison.OrdinalIgnoreCase)
+        && tokens[index + ParquetCallClose].Value == ")";
+
+    /// <summary>Recognizes Parquet stream function names with invariant regex ignore-case equivalence.</summary>
+    /// <param name="token">SQL token.</param>
+    /// <returns>Whether the token names a Parquet stream function.</returns>
+    /// <remarks>Invariant regex ignore-case matching also equates the Kelvin sign with k; ordinal ignore-case does not.</remarks>
+    private static bool ParquetFunctionName(string token)
+    {
+        var folded = token.Replace(ParquetKelvinSign, 'k');
+        return folded.Equals("read_parquet", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_scan", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_file_metadata", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_metadata", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_schema", StringComparison.OrdinalIgnoreCase)
+            || folded.Equals("parquet_kv_metadata", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Finds scoped local relation visibility positions.</summary>

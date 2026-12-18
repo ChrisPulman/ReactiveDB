@@ -19,6 +19,12 @@ public class SqlIndexStreamingBenchmarks
     /// <summary>Predicate with one hundred matches.</summary>
     private const string Group = "SELECT id FROM items WHERE category IN (17, 18, 19, 20, 17, 999999)";
 
+    /// <summary>Ordered page over four uniform groups.</summary>
+    private const string GroupPage = "SELECT id FROM items WHERE category IN (17, 18, 19, 20, 17, 999999) ORDER BY id DESC LIMIT 10 OFFSET 5";
+
+    /// <summary>Ordered page over one dominant group and one small group.</summary>
+    private const string SkewPage = "SELECT id FROM items WHERE hot IN (0, 17, 17, 999999) ORDER BY id DESC LIMIT 10 OFFSET 5";
+
     /// <summary>Table before index creation.</summary>
     private DatabaseSnapshot _before = null!;
 
@@ -33,16 +39,20 @@ public class SqlIndexStreamingBenchmarks
     {
         var db = new Database();
         var token = CancellationToken.None;
-        const string insert = "INSERT INTO items SELECT i, i + 1, i % 1000 FROM range(100000) t(i)";
-        _ = await db.ExecuteSqlAsync("CREATE TABLE items (id BIGINT PRIMARY KEY, code BIGINT, category INT)", token).ConfigureAwait(false);
+        const string insert = "INSERT INTO items SELECT i, i + 1, i % 1000, CASE WHEN i < 50000 THEN 0 ELSE i % 1000 END FROM range(100000) t(i)";
+        _ = await db.ExecuteSqlAsync("CREATE TABLE items (id BIGINT PRIMARY KEY, code BIGINT, category INT, hot INT)", token).ConfigureAwait(false);
         _ = await db.ExecuteSqlAsync(insert, token).ConfigureAwait(false);
         _before = db.Current;
         _ = await db.ExecuteSqlAsync("CREATE UNIQUE INDEX by_code ON items(code)", token).ConfigureAwait(false);
         _ = await db.ExecuteSqlAsync("CREATE INDEX by_category ON items(category)", token).ConfigureAwait(false);
+        _ = await db.ExecuteSqlAsync("CREATE INDEX by_hot ON items(hot)", token).ConfigureAwait(false);
         _after = db.Current;
         const int expectedGroup = 400;
+        const int page = 10;
         if (await PointScan().ConfigureAwait(false) != 1 || await PointLookup().ConfigureAwait(false) != 1
-            || await GroupScan().ConfigureAwait(false) != expectedGroup || await GroupLookup().ConfigureAwait(false) != expectedGroup)
+            || await GroupScan().ConfigureAwait(false) != expectedGroup || await GroupLookup().ConfigureAwait(false) != expectedGroup
+            || await GroupPageScan().ConfigureAwait(false) != page || await GroupPageLookup().ConfigureAwait(false) != page
+            || await SkewPageScan().ConfigureAwait(false) != page || await SkewPageLookup().ConfigureAwait(false) != page)
         {
             throw new InvalidOperationException("Index benchmark returned an incorrect row count.");
         }
@@ -71,4 +81,28 @@ public class SqlIndexStreamingBenchmarks
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<int> GroupLookup() => _after.QuerySql(Group, CancellationToken.None).CountAsync();
+
+    /// <summary>Scans for an ordered page of four groups.</summary>
+    /// <returns>Page size.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<int> GroupPageScan() => _before.QuerySql(GroupPage, CancellationToken.None).CountAsync();
+
+    /// <summary>Streams four disjoint groups into an ordered page.</summary>
+    /// <returns>Page size.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<int> GroupPageLookup() => _after.QuerySql(GroupPage, CancellationToken.None).CountAsync();
+
+    /// <summary>Scans for an ordered page of skewed groups.</summary>
+    /// <returns>Page size.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<int> SkewPageScan() => _before.QuerySql(SkewPage, CancellationToken.None).CountAsync();
+
+    /// <summary>Streams skewed disjoint groups into an ordered page.</summary>
+    /// <returns>Page size.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<int> SkewPageLookup() => _after.QuerySql(SkewPage, CancellationToken.None).CountAsync();
 }

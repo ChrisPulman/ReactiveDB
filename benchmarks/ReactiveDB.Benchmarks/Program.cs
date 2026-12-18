@@ -4,4 +4,12 @@
 
 using BenchmarkDotNet.Running;
 
+using ReactiveDB.Benchmarks.EndToEnd;
+
+if (args is ["--verify-end-to-end"])
+{
+    await EndToEndVerifier.RunAsync(Console.OpenStandardOutput()).ConfigureAwait(false);
+    return;
+}
+
 _ = BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);

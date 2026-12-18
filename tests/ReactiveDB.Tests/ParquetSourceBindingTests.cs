@@ -77,6 +77,43 @@ public sealed class ParquetSourceBindingTests
         await Assert.That(result.Length).IsEqualTo(1);
     }
 
+    /// <summary>Binds only exact tokenized input calls and preserves the surrounding text.</summary>
+    /// <returns>The verification task.</returns>
+    [Test]
+    public async Task BindsTokenizedCalls()
+    {
+        await using var stream = new MemoryStream();
+        await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["i"] = typeof(int) }, stream, default);
+        string[] rejected =
+        [
+            "SELECT i FROM read_parquet 'input'",
+            "SELECT i FROM read_parquet('input', 'x')",
+            "SELECT i FROM read_parquet(\"input\")",
+            "SELECT i FROM read_parquet('input'",
+            "SELECT i FROM xread_parquet('input')",
+            "SELECT i FROM read_parquet_x('input')",
+            "SELECT i FROM read_parquet(('input'))",
+            "SELECT i FROM read_parquet('input ')",
+            "SELECT i FROM parquet_\u017Fcan('input')",
+            "SELECT i FROM parquet_\u212Av_metadata('input') UNION ALL SELECT i FROM read_parquet('input')",
+        ];
+        foreach (var invalid in rejected)
+        {
+            await Assert.That(() => stream.QueryParquetAsync(invalid, default)).Throws<FormatException>();
+        }
+
+        var result = await stream.QueryParquetAsync("SELECT current_query() AS query, 'Read_Parquet(''input'')' AS text FROM\tRead_Parquet (\n'INPUT' ) AS t", default).ToArrayAsync();
+        await Assert.That(result[0]["query"]).IsEqualTo("SELECT current_query() AS query, 'Read_Parquet(''input'')' AS text FROM\tinput AS t");
+        await Assert.That(result[0]["text"]).IsEqualTo("Read_Parquet('input')");
+        result = await stream.QueryParquetAsync("SELECT i FROM parquet_\u212Av_metadata('input')", default).ToArrayAsync();
+        await Assert.That(result[0]["i"]).IsEqualTo(1);
+        const int sources = 64;
+        var query = string.Join(" UNION ALL ", Enumerable.Repeat("SELECT i FROM parquet_scan('input')", sources));
+        result = await stream.QueryParquetAsync(query, default).ToArrayAsync();
+        await Assert.That(result.Length).IsEqualTo(sources);
+        await Assert.That(stream.CanRead).IsTrue();
+    }
+
     /// <summary>Supplies one row.</summary>
     /// <returns>The rows.</returns>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Rows()

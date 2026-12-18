@@ -51,16 +51,32 @@ internal static class SqlIndexScan
     private static IAsyncEnumerable<SqlRecord> ReadEquality(SqlTable table, Match statement, CancellationToken token)
     {
         var filter = statement.Groups["filter"];
-        if (!filter.Success || SqlSampling.Requested(statement) || !table.HasIndexes || Bind(table.Layout, filter.Value) is not { } terms)
+        var snapshot = table.Data.Current;
+        if (filter.Success && !SqlSampling.Requested(statement) && table.HasIndexes
+            && Bind(table.Layout, filter.Value) is { } terms && ReadIndexedEquality(table, snapshot.Rows, terms, token) is { } candidates)
         {
-            SqlExplain.Record("scan", "sequential");
-            return table.Data.ReadAsync(token);
+            return candidates;
         }
 
-        var rows = table.Data.Current.Rows;
+        SqlExplain.Scan("sequential", snapshot.Rows.Count);
+        return snapshot.ReadAsync(token);
+    }
+
+    /// <summary>Reads exact equality candidates when a usable index exists.</summary>
+    /// <param name="table">Captured table.</param>
+    /// <param name="rows">Captured rows.</param>
+    /// <param name="terms">Bound equality conditions.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Indexed candidates or null.</returns>
+    private static IAsyncEnumerable<SqlRecord>? ReadIndexedEquality(SqlTable table, Records rows, Dictionary<int, object> terms, CancellationToken token)
+    {
         if (Key(terms, table.Layout.Positions) is { } primary)
         {
-            SqlExplain.Record("scan", "primary index");
+            if (SqlExplain.IsCapturing)
+            {
+                SqlExplain.Scan("primary index", rows.ContainsKey(primary) ? 1 : 0);
+            }
+
             return SingleAsync(rows, primary, token);
         }
 
@@ -71,8 +87,8 @@ internal static class SqlIndexScan
                 continue;
             }
 
-            _ = index.Entries.TryGetValue(unique, out var identity);
-            SqlExplain.Record("scan", "unique index");
+            var found = index.Entries.TryGetValue(unique, out var identity);
+            SqlExplain.Scan("unique index", found ? 1 : 0);
             return SingleAsync(rows, identity, token);
         }
 
@@ -83,12 +99,12 @@ internal static class SqlIndexScan
                 continue;
             }
 
-            SqlExplain.Record("scan", "lookup index");
-            return GroupAsync(rows, lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty), token);
+            var identities = lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty);
+            SqlExplain.Scan("lookup index", identities.Count);
+            return GroupAsync(rows, identities, token);
         }
 
-        SqlExplain.Record("scan", "sequential");
-        return table.Data.ReadAsync(token);
+        return null;
     }
 
     /// <summary>Reads exact single-column constant-list probes, leaving predicate evaluation intact.</summary>
@@ -127,7 +143,7 @@ internal static class SqlIndexScan
         if (table.Layout.Positions.Length == 1 && table.Layout.Positions[0] == offset)
         {
             owners.UnionWith(keys);
-            SqlExplain.Record("scan", "primary index IN");
+            RecordPrimaryList(rows, keys, token);
         }
         else if (Array.Find(table.Indexes, index => index.Positions.Length == 1 && index.Positions[0] == offset) is { } index)
         {
@@ -139,16 +155,11 @@ internal static class SqlIndexScan
                 }
             }
 
-            SqlExplain.Record("scan", "unique index IN");
+            SqlExplain.Scan("unique index IN", owners.Count);
         }
         else if (Array.Find(table.Lookups, lookup => lookup.Projection.Positions.Length == 1 && lookup.Projection.Positions[0] == offset) is { } lookup)
         {
-            SqlExplain.Record("scan", "lookup index IN");
-            using var probe = keys.GetEnumerator();
-            _ = probe.MoveNext();
-            return keys.Count == 1
-                ? GroupAsync(rows, lookup.Groups.GetValueOrDefault(probe.Current, ImmutableHashSet<object>.Empty), token)
-                : LookupOwners(rows, lookup.Groups, keys, token).ToAsyncEnumerable();
+            return ReadLookupList(rows, lookup.Groups, keys, token);
         }
         else
         {
@@ -156,6 +167,63 @@ internal static class SqlIndexScan
         }
 
         return GroupAsync(rows, owners.ToImmutable(), token);
+    }
+
+    /// <summary>Counts only primary keys present in the captured rows for EXPLAIN.</summary>
+    /// <param name="rows">Captured rows.</param>
+    /// <param name="keys">Distinct probe keys.</param>
+    /// <param name="token">Scan cancellation.</param>
+    private static void RecordPrimaryList(Records rows, HashSet<object> keys, CancellationToken token)
+    {
+        if (!SqlExplain.IsCapturing)
+        {
+            return;
+        }
+
+        var candidates = 0;
+        foreach (var key in keys)
+        {
+            token.ThrowIfCancellationRequested();
+            candidates += rows.ContainsKey(key) ? 1 : 0;
+        }
+
+        SqlExplain.Scan("primary index IN", candidates);
+    }
+
+    /// <summary>Reads one group directly or streams multiple disjoint groups.</summary>
+    /// <param name="rows">Captured rows.</param>
+    /// <param name="groups">Captured owner groups.</param>
+    /// <param name="keys">Distinct probe keys.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Matching rows.</returns>
+    private static IAsyncEnumerable<SqlRecord> ReadLookupList(
+        Records rows,
+        ImmutableDictionary<object, ImmutableHashSet<object>> groups,
+        HashSet<object> keys,
+        CancellationToken token)
+    {
+        if (keys.Count == 1)
+        {
+            using var probe = keys.GetEnumerator();
+            _ = probe.MoveNext();
+            var group = groups.GetValueOrDefault(probe.Current, ImmutableHashSet<object>.Empty);
+            SqlExplain.Scan("lookup index IN", group.Count);
+            return GroupAsync(rows, group, token);
+        }
+
+        if (SqlExplain.IsCapturing)
+        {
+            var candidates = 0;
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                candidates += groups.GetValueOrDefault(key, ImmutableHashSet<object>.Empty).Count;
+            }
+
+            SqlExplain.Scan("lookup index IN", candidates);
+        }
+
+        return LookupOwners(rows, groups, keys, token).ToAsyncEnumerable();
     }
 
     /// <summary>Streams disjoint captured lookup groups without materializing their union.</summary>

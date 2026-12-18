@@ -39,8 +39,14 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Writes one unpublished file before atomic publication.</summary>
     private readonly Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> _writeFile;
 
+    /// <summary>Writes one unpublished paged checkpoint before atomic publication.</summary>
+    private readonly Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> _writePages;
+
     /// <summary>Owns static services for this open file handle.</summary>
     private readonly DatabaseExtensions _extensions = DatabaseExtensionFactory.Create();
+
+    /// <summary>Generation 3 superblock database identity selected at open, or assigned for this instance.</summary>
+    private readonly Guid _identity;
 
     /// <summary>Last fully committed state.</summary>
     private DatabaseSnapshot _current;
@@ -57,13 +63,24 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="schema">Serialization mappings.</param>
     /// <param name="snapshot">Recovered data.</param>
     /// <param name="writeFile">Writer for unpublished payloads.</param>
-    private DatabaseFile(string path, SafeFileHandle lease, DatabaseSchema schema, DatabaseSnapshot snapshot, Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile)
+    /// <param name="writePages">Writer for unpublished paged checkpoints.</param>
+    /// <param name="identity">Database identity for generation 3 checkpoints.</param>
+    private DatabaseFile(
+        string path,
+        SafeFileHandle lease,
+        DatabaseSchema schema,
+        DatabaseSnapshot snapshot,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages,
+        Guid identity)
     {
         _path = path;
         _lease = lease;
         _schema = schema;
         _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = snapshot.Relations, Sequences = snapshot.Sequences, Extensions = _extensions };
         _writeFile = writeFile;
+        _writePages = writePages;
+        _identity = identity;
     }
 
     /// <summary>Gets the default extension for database checkpoint files.</summary>
@@ -114,14 +131,16 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return command.Affected;
     }
 
-    /// <summary>Runs and measures one durable transaction.</summary>
+    /// <summary>Runs and measures one file-backed transaction.</summary>
     /// <param name="write">Transaction callback.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Committed version.</returns>
+    /// <remarks>A successful commit confirms publication, not survival after machine or power loss.</remarks>
     public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
     {
         var started = PersistenceMetrics.Start();
         var outcome = "failure";
+        var reason = "other";
         try
         {
             var version = await WriteStorageAsync(write, cancellationToken).ConfigureAwait(false);
@@ -131,11 +150,22 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         catch (OperationCanceledException)
         {
             outcome = "canceled";
+            reason = outcome;
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reason = "permission_denied";
+            throw;
+        }
+        catch (IOException)
+        {
+            reason = "io";
             throw;
         }
         finally
         {
-            PersistenceMetrics.Complete(started, "commit", outcome);
+            PersistenceMetrics.Complete(started, "commit", outcome, reason);
         }
     }
 
@@ -144,13 +174,23 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <returns>Completion of checkpoint publication and cleanup.</returns>
     /// <remarks>Concurrent commits remain in the journal for replay over the new checkpoint.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask CheckpointAsync(CancellationToken cancellationToken) => CheckpointCoreAsync(false, cancellationToken);
+    public ValueTask CheckpointAsync(CancellationToken cancellationToken) => CheckpointCoreAsync(CheckpointLayout.Legacy, cancellationToken);
 
     /// <summary>Publishes a versioned 4KiB paged checkpoint and prunes covered journal segments.</summary>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Completion of publication and cleanup.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask CheckpointPagedAsync(CancellationToken cancellationToken) => CheckpointCoreAsync(true, cancellationToken);
+    public ValueTask CheckpointPagedAsync(CancellationToken cancellationToken) => CheckpointCoreAsync(CheckpointLayout.Paged, cancellationToken);
+
+    /// <summary>Publishes a format generation 3 (<c>RDBRX003</c>) checkpoint with 16KiB pages and prunes covered journal segments.</summary>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>Completion of publication and cleanup.</returns>
+    /// <remarks>
+    /// The file carries the complete checkpoint image in a checksummed overflow-page chain under a dual-slot superblock.
+    /// It is opt-in: other checkpoints and commits keep their representation, and older packages cannot open it.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask CheckpointFormat3Async(CancellationToken cancellationToken) => CheckpointCoreAsync(CheckpointLayout.Format3, cancellationToken);
 
     /// <summary>Yields consistent snapshots until cancellation or disposal. Slow readers may skip versions.</summary>
     /// <param name="cancellationToken">Cancels pending waits.</param>
@@ -190,16 +230,37 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="schema">Registered mappings.</param>
     /// <param name="writeFile">Writer for temporary files.</param>
     /// <param name="cancellationToken">Cancels recovery.</param>
+    /// <param name="onRelationBatch">Optional observer at a relation recovery batch boundary.</param>
+    /// <returns>Open file database.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ValueTask<DatabaseFile> OpenCoreAsync(
+        string path,
+        DatabaseSchema schema,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
+        CancellationToken cancellationToken,
+        Action? onRelationBatch = null) =>
+        OpenCoreAsync(path, schema, writeFile, CheckpointPages.WriteAsync, cancellationToken, onRelationBatch);
+
+    /// <summary>Acquires a lease and binds both staging writers for this database only.</summary>
+    /// <param name="path">Checkpoint path.</param>
+    /// <param name="schema">Registered mappings.</param>
+    /// <param name="writeFile">Writer for temporary files.</param>
+    /// <param name="writePages">Writer for temporary paged checkpoints.</param>
+    /// <param name="cancellationToken">Cancels recovery.</param>
+    /// <param name="onRelationBatch">Optional observer at a relation recovery batch boundary.</param>
     /// <returns>Open file database.</returns>
     internal static async ValueTask<DatabaseFile> OpenCoreAsync(
         string path,
         DatabaseSchema schema,
         Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
-        CancellationToken cancellationToken)
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages,
+        CancellationToken cancellationToken,
+        Action? onRelationBatch = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(writeFile);
+        ArgumentNullException.ThrowIfNull(writePages);
         cancellationToken.ThrowIfCancellationRequested();
         var fullPath = Path.GetFullPath(path);
         if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
@@ -210,13 +271,14 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
+            var identity = new StrongBox<Guid>(Guid.NewGuid());
             var snapshot = File.Exists(fullPath)
-                ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
+                ? await RecoverAsync(fullPath, schema, identity, cancellationToken).ConfigureAwait(false)
                 : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
-            var restored = SqlRelations.Restore(recovered, cancellationToken);
+            var restored = await SqlRelations.RestoreAsync(recovered, cancellationToken, onRelationBatch).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return new(fullPath, lease, schema, restored, writeFile);
+            return new(fullPath, lease, schema, restored, writeFile, writePages, identity.Value);
         }
         catch
         {
@@ -266,16 +328,17 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Verifies the entire payload before invoking user-supplied codecs.</summary>
     /// <param name="path">Checkpoint source.</param>
     /// <param name="schema">Recovery registrations.</param>
+    /// <param name="identity">Receives a verified generation 3 database identity.</param>
     /// <param name="cancellationToken">Cancels reading and index creation.</param>
     /// <returns>Fully recovered snapshot.</returns>
     /// <exception cref="InvalidDataException">Checksum mismatch or incomplete header.</exception>
-    private static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, CancellationToken cancellationToken)
+    private static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, StrongBox<Guid> identity, CancellationToken cancellationToken)
     {
-        using var document = await JournalFiles.ReadAsync(path, cancellationToken).ConfigureAwait(false);
+        using var document = await JournalFiles.ReadAsync(path, identity, cancellationToken).ConfigureAwait(false);
         return schema.Read(document.RootElement, cancellationToken);
     }
 
-    /// <summary>Runs the transaction once and publishes only after the commit file is durable.</summary>
+    /// <summary>Runs the transaction once and publishes only after its complete commit file is staged.</summary>
     /// <param name="write">All operations in the transaction.</param>
     /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
     /// <returns>The committed database version.</returns>
@@ -295,7 +358,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
         try
         {
-            await StageAsync(temporary, after, initial ? null : transaction, false, cancellationToken).ConfigureAwait(false);
+            await StageAsync(temporary, after, initial ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
@@ -319,34 +382,46 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     }
 
     /// <summary>Measures checkpoint publication.</summary>
-    /// <param name="paged">Whether to frame pages.</param>
+    /// <param name="layout">Checkpoint representation.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Completion of publication.</returns>
-    private async ValueTask CheckpointCoreAsync(bool paged, CancellationToken cancellationToken)
+    private async ValueTask CheckpointCoreAsync(CheckpointLayout layout, CancellationToken cancellationToken)
     {
         var started = PersistenceMetrics.Start();
         var outcome = "failure";
+        var reason = "other";
         try
         {
-            await CheckpointStorageAsync(paged, cancellationToken).ConfigureAwait(false);
+            await CheckpointStorageAsync(layout, cancellationToken).ConfigureAwait(false);
             outcome = "success";
         }
         catch (OperationCanceledException)
         {
             outcome = "canceled";
+            reason = outcome;
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reason = "permission_denied";
+            throw;
+        }
+        catch (IOException)
+        {
+            reason = "io";
             throw;
         }
         finally
         {
-            PersistenceMetrics.Complete(started, "checkpoint", outcome);
+            PersistenceMetrics.Complete(started, "checkpoint", outcome, reason);
         }
     }
 
     /// <summary>Publishes the selected checkpoint representation.</summary>
-    /// <param name="paged">Whether to use page framing.</param>
+    /// <param name="layout">Checkpoint representation.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Completion of publication.</returns>
-    private async ValueTask CheckpointStorageAsync(bool paged, CancellationToken cancellationToken)
+    private async ValueTask CheckpointStorageAsync(CheckpointLayout layout, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         cancellationToken.ThrowIfCancellationRequested();
@@ -360,7 +435,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         try
         {
             var segments = await JournalRecoveryWork.DiscoverAsync(_path, cancellationToken).ConfigureAwait(false);
-            await StageAsync(temporary, snapshot, null, paged, cancellationToken).ConfigureAwait(false);
+            await StageAsync(temporary, snapshot, null, layout, cancellationToken).ConfigureAwait(false);
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
@@ -386,10 +461,10 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="temporary">Unpublished file name.</param>
     /// <param name="snapshot">Proposed state.</param>
     /// <param name="transaction">Change tracker, or null for full checkpoints.</param>
-    /// <param name="paged">Whether to use page framing.</param>
+    /// <param name="layout">Checkpoint representation.</param>
     /// <param name="cancellationToken">Cancels staging.</param>
     /// <returns>Completion of the write-through output.</returns>
-    private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, bool paged, CancellationToken cancellationToken)
+    private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CheckpointLayout layout, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (StagingWork.RequiresYield(snapshot, transaction, cancellationToken))
@@ -413,9 +488,13 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (paged)
+        if (layout == CheckpointLayout.Paged)
         {
-            await CheckpointPages.WriteAsync(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+            await _writePages(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        }
+        else if (layout == CheckpointLayout.Format3)
+        {
+            await CheckpointPageFile.WriteAsync(temporary, payload.WrittenMemory, snapshot.Version, snapshot.CommitId, _identity, cancellationToken).ConfigureAwait(false);
         }
         else
         {

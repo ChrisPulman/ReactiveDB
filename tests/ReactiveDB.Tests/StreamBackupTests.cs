@@ -22,9 +22,63 @@ public sealed class StreamBackupTests
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
         await Assert.That(async () => await DatabaseBackup.WriteToStreamAsync(snapshot, destination, new(), cancellation.Token)).Throws<OperationCanceledException>();
-        await DatabaseBackup.WriteToStreamAsync(snapshot, destination, new(), CancellationToken.None);
+        var pending = DatabaseBackup.WriteToStreamAsync(snapshot, destination, new(), CancellationToken.None);
+        await Assert.That(pending.IsCompletedSuccessfully).IsTrue();
+        await pending;
         await Assert.That(destination.CanWrite).IsTrue();
         await Assert.That(destination.Length > 32).IsTrue();
+    }
+
+    /// <summary>Large backups return while a converter is gated and cancellation prevents output.</summary>
+    /// <param name="file">Whether to back up to a file instead of a caller-owned stream.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CancelsWhileLargeBackupSerializes(bool file)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "backup.dbrx");
+            var definition = new TableDefinition<int, int>("items", static value => value);
+            var database = new Database();
+            _ = await database.WriteAsync(
+                async (transaction, token) =>
+                {
+                    _ = await transaction.Create(definition).InsertAsync(Enumerable.Range(0, StagingWork.SynchronousLimit), token);
+                },
+                CancellationToken.None);
+            const int participants = 2;
+            using var barrier = new Barrier(participants);
+            var converter = new JournalBarrierConverter(barrier);
+            var schema = new DatabaseSchema().Register(definition, new StorageJsonContext(new() { Converters = { converter } }).Int32Array);
+            await using var destination = new MemoryStream();
+            using var cancellation = new CancellationTokenSource();
+            converter.Arm();
+            var pending = file
+                ? DatabaseBackup.WriteAsync(database.Current, path, schema, cancellation.Token).AsTask()
+                : DatabaseBackup.WriteToStreamAsync(database.Current, destination, schema, cancellation.Token).AsTask();
+            await Assert.That(pending.IsCompleted).IsFalse();
+            converter.Meet();
+            try
+            {
+                await cancellation.CancelAsync();
+            }
+            finally
+            {
+                converter.Meet();
+            }
+
+            await Assert.That(async () => await pending).Throws<OperationCanceledException>();
+            await Assert.That(destination.Length).IsEqualTo(0L);
+            await Assert.That(destination.CanWrite).IsTrue();
+            await Assert.That(Directory.GetFiles(directory.FullName)).IsEmpty();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
     }
 
     /// <summary>Restores bytes written through a non-seekable destination and propagates output errors.</summary>

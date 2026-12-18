@@ -33,3 +33,5 @@ and [exporters](https://benchmarkdotnet.org/articles/configs/exporters.html) gui
 The C# helper refuses to reuse a nonempty comparison directory. Move the previous
 artifact directory elsewhere before rerunning locally. Validate its rejection guard
 with `dotnet run --file scripts/BenchmarkComparison.cs -- --self-test`.
+
+For verified end-to-end read, write, join, aggregation and recovery workloads across two dataset sizes, see [End-to-end benchmark workloads](end-to-end-benchmarks.md).

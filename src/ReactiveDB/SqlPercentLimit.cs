@@ -35,10 +35,14 @@ internal static class SqlPercentLimit
             return (int.Parse(fetch.ValueSpan, CultureInfo.InvariantCulture), skip, 0, 0);
         }
 
+        if (!limit.Success || limit.ValueSpan.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            return (int.MaxValue, skip, 0, 0);
+        }
+
         if (!limit.ValueSpan.EndsWith("%", StringComparison.Ordinal))
         {
-            var count = limit.Success ? int.Parse(limit.ValueSpan, CultureInfo.InvariantCulture) : int.MaxValue;
-            return (count, skip, 0, 0);
+            return (int.Parse(limit.ValueSpan, CultureInfo.InvariantCulture), skip, 0, 0);
         }
 
         var percent = decimal.Parse(limit.ValueSpan[..^1].Trim(), CultureInfo.InvariantCulture);

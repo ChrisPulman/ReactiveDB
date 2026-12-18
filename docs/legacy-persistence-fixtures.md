@@ -34,4 +34,23 @@ The result is a `ReactiveDB/Checkpoint2` checkpoint at version 2 and one `Reacti
 | `alpha1.dbrx` | 168 | `219B6528DF1832282411D9B7C2B6A0FD890E4CC16D9B8A60AB329B117C2CD7FD` |
 | `00000000000000000003.wal` | 169 | `10C7B55CC9FC4E58FBDAFB2045A676AC4F71671627B070A5BB1ABC9219954188` |
 
-ReleasedPackageFixtureTests checks these hashes. It opens the pair with the current library, expects version 3, the commit above and both rows, and expects open to leave both files byte-for-byte unchanged. It then publishes either a default or a paged (`CheckpointPagedAsync`) checkpoint, expects the segment to be pruned, and reopens with the same logical state.
+ReleasedPackageFixtureTests checks these hashes. It opens the pair with the current library, expects version 3, the commit above and both rows, and expects open to leave both files byte-for-byte unchanged. It then publishes either a default or a paged (`CheckpointPagedAsync`) checkpoint, expects the segment to be pruned, and reopens with the same logical state. It also cancels `CheckpointPagedAsync` before publication through the internal paged staging writer seam, once before and once after the `RDBPAGE1` image is fully staged. The cancelled handle keeps the same snapshot, no `.tmp` file remains, and the checkpoint and segment stay byte-for-byte identical. Reopening recovers the exact state, and retrying the migration publishes `RDBPAGE1`, prunes the segment and reopens to the same state. A separately preserved copy of the original pair, the rollback route, still opens to the exact state and stays unchanged.
+
+## Released package rollback acceptance
+
+`scripts/ReleasedStorageRollback.cs` runs the real pinned released package in a separate process. It needs network access to nuget.org:
+
+```sh
+dotnet run --file scripts/ReleasedStorageRollback.cs -p:TargetFramework=net10.0 -p:TreatWarningsAsErrors=true
+dotnet run --file scripts/ReleasedStorageRollback.cs -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true
+```
+
+It uses only a unique temporary directory, which it removes on exit. It checks the pinned fixture hashes, then generates a consumer with `<PackageReference Include="ReactiveDB" Version="[0.0.1-alpha.1]" />`, a `NuGet.Config` that clears every source except nuget.org, empty `Directory.*` files that stop inheritance from parent directories, and an isolated `--packages` cache. It requires the restored `.nupkg` SHA-256 above and publishes the consumer as a Native AOT executable for the running target framework. Each step uses a fresh copy of the captured pair:
+
+1. The released package opens the pair and reports version 3 with both rows. The checkpoint and segment stay byte-for-byte identical.
+2. A preserved copy is kept as the rollback route. The current library migrates a separate copy with `CheckpointPagedAsync`, which publishes `RDBPAGE1` and prunes the segment.
+3. The released package refuses the migrated checkpoint with `InvalidDataException` (`Incomplete or corrupt ReactiveDB checkpoint or journal segment.`). The paged bytes stay identical, and no journal segment or staged file is created.
+4. The current library reopens the paged checkpoint with the same state, without rewriting or converting it back to the legacy format.
+5. The released package opens the preserved copy and reports the exact pre-migration state. That copy stays unchanged.
+
+Old and desired behavior differ. `0.0.1-alpha.1` does not recognize `RDBPAGE1`. It fails its legacy whole-file digest check and reports the file as corrupt, not as a newer format. It does not fall back to empty or partial state and does not modify the file. The current library rejects unknown future formats explicitly ([#398](https://github.com/ChrisPulman/ReactiveDB/issues/398)). Migration to `RDBPAGE1` is one-way for this release. To roll back, close all handles and restore the preserved pre-migration checkpoint and `.wal` directory together. This returns to the captured commit and drops commits made after migration. The current library rejects a restored legacy checkpoint combined with a newer journal as a journal gap (see `LegacyMigrationTests`). The acceptance covers only `0.0.1-alpha.1` and the `RDBPAGE1` migration. It does not cover later prereleases, `CheckpointFormat3Async`, or cross-framework typed exchange.
