@@ -93,8 +93,7 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <param name="cancellationToken">Cancels enumeration.</param>
     /// <returns>Rows in unspecified order.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IAsyncEnumerable<TRow> ReadAsync(CancellationToken cancellationToken) =>
-        EnumerateAsync(Current.Rows, cancellationToken);
+    public IAsyncEnumerable<TRow> ReadAsync(CancellationToken cancellationToken) => Current.ReadAsync(cancellationToken);
 
     /// <summary>Observes the initial snapshot and the latest snapshot after each change.</summary>
     /// <returns>Versioned snapshots. Slow consumers skip intermediate versions.</returns>
@@ -307,24 +306,6 @@ public sealed class Table<TKey, TRow> : ITableState
         {
             throw new InvalidOperationException("Statement target changed during execution.");
         }
-    }
-
-    /// <summary>Streams one immutable index.</summary>
-    /// <param name="rows">Snapshot to read.</param>
-    /// <param name="cancellationToken">Cancels the scan.</param>
-    /// <returns>Snapshot rows.</returns>
-    private static async IAsyncEnumerable<TRow> EnumerateAsync(
-        ImmutableDictionary<TKey, TRow> rows,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        foreach (var pair in rows)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            yield return pair.Value;
-        }
-
-        await Task.CompletedTask.ConfigureAwait(false);
     }
 
     /// <summary>Records a touched identity for journaling or constraint checks.</summary>
@@ -557,5 +538,20 @@ public sealed class Table<TKey, TRow> : ITableState
 
         /// <summary>Gets the notification for the next commit.</summary>
         internal TaskCompletionSource Changed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Streams this snapshot independently of subsequent commits.</summary>
+        /// <param name="cancellationToken">Cancels the scan.</param>
+        /// <returns>Snapshot rows.</returns>
+        internal async IAsyncEnumerable<TRow> ReadAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var pair in Rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return pair.Value;
+            }
+
+            await Task.CompletedTask.ConfigureAwait(false);
+        }
     }
 }

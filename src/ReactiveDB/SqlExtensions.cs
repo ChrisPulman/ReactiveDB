@@ -118,6 +118,9 @@ public static class SqlExtensions
         /// <summary>Bound WHERE predicate.</summary>
         private readonly Func<T, bool?>? _filter;
 
+        /// <summary>Whether the input applies its WHERE predicate in batches.</summary>
+        private readonly bool _batchFiltered;
+
         /// <summary>Sort key column.</summary>
         private readonly SqlOrder[] _order;
 
@@ -169,7 +172,7 @@ public static class SqlExtensions
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
             _randomProjection = Array.Exists(_names, SqlRandom.ContainsCall);
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
-            (_source, _filter) = BindScan(source, match, queries, operands, expansion);
+            (_source, _filter, _batchFiltered) = BindScan(source, match, queries, operands, expansion);
 
             if (Array.Exists(_names, SqlUnnestSyntax.Required))
             {
@@ -238,7 +241,7 @@ public static class SqlExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
         {
-            SqlExplain.Plan(_names, _filter is not null, _order.Length, _limit, _offset, _aggregate is not null, _window is not null);
+            SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, _limit, _offset, _aggregate is not null, _window is not null);
             if (_pipeline is null && _percent == 0 && _order.Length == 0 && !RequiresMaterialization)
             {
                 _token = cancellationToken;
@@ -580,8 +583,13 @@ public static class SqlExtensions
         /// <param name="queries">Optional correlated operands.</param>
         /// <param name="operands">Per-row values.</param>
         /// <param name="expansion">Column selector schema.</param>
-        /// <returns>Input and remaining filter.</returns>
-        private (IAsyncEnumerable<T> Source, Func<T, bool?>? Filter) BindScan(IAsyncEnumerable<T> source, Match match, SqlSubqueries? queries, SqlDependent<T>? operands, SqlColumns expansion)
+        /// <returns>Input, remaining filter and whether filtering is applied in batches.</returns>
+        private (IAsyncEnumerable<T> Source, Func<T, bool?>? Filter, bool BatchFiltered) BindScan(
+            IAsyncEnumerable<T> source,
+            Match match,
+            SqlSubqueries? queries,
+            SqlDependent<T>? operands,
+            SqlColumns expansion)
         {
             queries?.BindInputs(match, _mapping, operands);
             var filter = match.Groups["filter"].Value;
@@ -591,7 +599,12 @@ public static class SqlExtensions
             }
 
             var test = BindFilter(filter, operands, queries?.Outer);
-            return (queries?.Optimize(source, filter, _mapping, operands) ?? source, test);
+            var scan = queries?.Optimize(source, filter, _mapping, operands) ?? source;
+
+            // A SqlSeries is an IAsyncEnumerable<long>; the replacement has the same row type.
+            return test is not null && scan is SqlSeries series && series.BatchFilter(filter) is { } filtered
+                ? ((IAsyncEnumerable<T>)(object)filtered, null, true)
+                : (scan, test, false);
         }
 
         /// <summary>Transfers filtering to the dependent scan when a query has correlated expressions.</summary>

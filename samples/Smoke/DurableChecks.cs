@@ -15,7 +15,7 @@ internal static class DurableChecks
     /// <returns>Whether all checks passed.</returns>
     internal static async Task<bool> VerifyWritesAsync(DatabaseFile recovered, int expected)
     {
-        if (!await CheckQueriesAsync(recovered).ConfigureAwait(false) || !await CheckListsAsync(recovered.Current).ConfigureAwait(false))
+        if (!await CheckPlannedQueriesAsync(recovered).ConfigureAwait(false) || !await CheckListsAsync(recovered.Current).ConfigureAwait(false))
         {
             return false;
         }
@@ -151,6 +151,16 @@ internal static class DurableChecks
         var selected = await snapshot.QuerySql(conditional, CancellationToken.None).SingleAsync().ConfigureAwait(false);
         return place["city"] is "York" && address["city"] is "York" && address.Count == 1
             && selected["city"] is "York" && selected.Count == place.Count;
+    }
+
+    /// <summary>Checks exact indexed candidate counts before the other reopened queries.</summary>
+    /// <param name="recovered">Reopened database.</param>
+    /// <returns>Whether plan and query results matched.</returns>
+    private static async Task<bool> CheckPlannedQueriesAsync(DatabaseFile recovered)
+    {
+        var plan = recovered.Current.QuerySql("EXPLAIN SELECT code FROM details WHERE code IN (1, 1, -1, NULL) LIMIT 1", CancellationToken.None);
+        var candidates = await plan.FirstAsync(static row => row["explain_key"] is "scan_candidate_rows").ConfigureAwait(false);
+        return candidates["explain_value"] is "2" && await CheckQueriesAsync(recovered).ConfigureAwait(false);
     }
 
     /// <summary>Checks nested lookups and ordered joins on a reopened snapshot.</summary>
