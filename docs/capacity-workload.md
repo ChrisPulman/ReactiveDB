@@ -67,6 +67,6 @@ The following section 24.3 and BUILD-04 requirements remain outside this workloa
 
 - The sampler keeps maxima only; it emits no time series. It does not sample handles, thread-pool delay, queue depth, or retained generations.
 - Latency covers completed writes only. It reports mean and maximum, not p50/p95/p99, and it is not sampled independently of completed requests, so stalls can be hidden.
-- It does not pin a snapshot, stall a subscriber, release pressure sources in turn, or demonstrate storage reclamation after release (BUILD-04). It does not exceed resident memory.
+- It does not pin a snapshot or stall a subscriber. The separate [pinned snapshot and stalled watch drill](pinned-snapshot-drill.md) covers one pin and one stalled watch across rewrites and checkpoints, including release and collection, for a single-writer sequence. Neither exercise releases pressure sources in turn under concurrent load or exceeds resident memory (BUILD-04).
 - Recovery checks the row count after graceful reopen. It does not compare row checksums, verify watch consistency at the end, measure reopen latency, kill the process, or test power loss.
 - No agreed per-profile limits exist to compare against. These figures come from development hardware and must not be read as service levels.
