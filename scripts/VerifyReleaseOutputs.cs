@@ -57,13 +57,31 @@ foreach (var extension in new[] { packageExtension, "snupkg" })
         VerifyDependencies(metadata, frameworks);
     }
 
-    foreach (var framework in new[] { net10, net11 })
+    VerifyAssets(archive, name, extension == packageExtension ? "ReactiveDB.dll" : "ReactiveDB.pdb");
+}
+
+static void VerifyAssets(ZipArchive archive, string packageName, string fileName)
+{
+    var pending = new HashSet<string>(StringComparer.Ordinal) { $"lib/{net10}/{fileName}", $"lib/{net11}/{fileName}" };
+    foreach (var entry in archive.Entries)
     {
-        var assembly = extension == packageExtension ? "ReactiveDB.dll" : "ReactiveDB.pdb";
-        if (archive.GetEntry($"lib/{framework}/{assembly}") is not { Length: > 0 })
+        var extension = Path.GetExtension(entry.Name);
+        if (!extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            && !extension.Equals(".pdb", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidDataException($"Missing {framework} package content.");
+            continue;
         }
+
+        if (entry.Length == 0 || !pending.Remove(entry.FullName))
+        {
+            throw new InvalidDataException($"Empty, duplicate or unexpected binary asset '{entry.FullName}' in {packageName}.");
+        }
+    }
+
+    if (pending.Count != 0)
+    {
+        throw new InvalidDataException($"Missing assets in {packageName}: {string.Join(", ", pending)}.");
     }
 }
 
