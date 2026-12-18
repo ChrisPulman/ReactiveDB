@@ -16,12 +16,6 @@ internal sealed class SqlWindow<T>
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
-    /// <summary>Trailing null handling modifier within a value call.</summary>
-    private static readonly Regex Treatment = new(
-        @"\s+(?<mode>IGNORE|RESPECT)\s+NULLS\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
-
     /// <summary>Parsed frame offsets.</summary>
     private readonly SqlWindowBounds _bounds;
 
@@ -204,8 +198,8 @@ internal sealed class SqlWindow<T>
             return;
         }
 
-        var treatment = Treatment.Match(arguments);
-        if (treatment.Success)
+        var treatment = SqlWindowNullTreatment.Parse(arguments.AsSpan(), out var ignore);
+        if (treatment >= 0)
         {
             var kind = function.ToUpperInvariant();
             if (kind is not ("LAG" or "LEAD" or "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE"))
@@ -213,8 +207,8 @@ internal sealed class SqlWindow<T>
                 throw new FormatException("Null treatment requires an offset or value function.");
             }
 
-            arguments = arguments[..treatment.Index];
-            if (treatment.Groups["mode"].Value.Equals("IGNORE", StringComparison.OrdinalIgnoreCase))
+            arguments = arguments[..treatment];
+            if (ignore)
             {
                 (_skip ??= []).Add(new(name, kind, arguments, columns, _outer));
                 return;
