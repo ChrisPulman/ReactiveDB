@@ -123,8 +123,7 @@ try
     await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", configuration, runtime, strict, "-o", output);
     await RunAsync(Path.Combine(output, OperatingSystem.IsWindows() ? "Smoke.exe" : "Smoke"));
     await Console.Out.WriteLineAsync($"Verified ReactiveDB {version} on {framework} from the local package.");
-    if (useExistingPackage
-        && Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
+    if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
     {
         await RecordDependenciesAsync(Path.Combine(root.FullName, "obj", "project.assets.json"), summaryPath, framework, localHash);
     }

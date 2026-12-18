@@ -45,6 +45,8 @@ jobs:
         run: dotnet run --file scripts/ReportPlatform.cs -- ${{ matrix.os }}
       - name: Build
         run: dotnet build ReactiveDB.slnx -c Release -warnaserror
+      - name: Verify resolved analyzer versions
+        run: dotnet run --file scripts/VerifyAnalyzerVersions.cs -- ReactiveDB.slnx "$TFM"
       - name: Compile release version resolver
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet build scripts/ReleaseVersion.cs
@@ -92,6 +94,6 @@ jobs:
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
+      # The single-framework drill can replace the library's multi-target restore assets.
       - name: Run operational recovery drill
-        if: inputs.releaseVersion == ''
-        run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+        run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
