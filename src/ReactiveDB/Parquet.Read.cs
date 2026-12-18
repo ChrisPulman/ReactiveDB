@@ -127,23 +127,29 @@ public static partial class Parquet
         Func<Dictionary<int, object>, bool>? exclude = null)
     {
         var (metadata, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
-        var schema = ReadSchema(metadata);
+        var (schema, schemaRows, plan) = ReadRowPlan(metadata, cancellationToken);
 
         long total = 0;
         foreach (var groupValue in ReadList(metadata, ReadValue4))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var group = ReadStruct(groupValue);
-            var rows = ReadNumber(group, ReadValue3);
-            var chunks = ReadList(group, 1);
-            if (rows is < 0 or > ReadMaximumGroupRows || chunks.Count != schema.Count - 1)
-            {
-                throw new FormatException("Invalid row group dimensions.");
-            }
+            var (rows, chunks) = ReadGroupDimensions(group, plan, schema.Count - 1);
 
             total = checked(total + rows);
             if (exclude?.Invoke(group) == true)
             {
+                continue;
+            }
+
+            if (plan is not null)
+            {
+                foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart), cancellationToken).ConfigureAwait(false))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    yield return nestedRow;
+                }
+
                 continue;
             }
 
@@ -165,6 +171,90 @@ public static partial class Parquet
         {
             throw new FormatException("File row count mismatch.");
         }
+    }
+
+    /// <summary>Checks physical column and logical row counts.</summary>
+    /// <param name="group">Group metadata.</param>
+    /// <param name="plan">Optional nested plan.</param>
+    /// <param name="flatColumns">Flat schema column count.</param>
+    /// <returns>Validated dimensions and chunks.</returns>
+    /// <exception cref="FormatException">Dimensions are invalid.</exception>
+    private static (long Rows, List<object> Chunks) ReadGroupDimensions(Dictionary<int, object> group, ParquetNestedPlan? plan, int flatColumns)
+    {
+        var rows = ReadNumber(group, ReadValue3);
+        var chunks = ReadList(group, 1);
+        if (rows is < 0 or > ReadMaximumGroupRows || chunks.Count != (plan?.Leaves.Count ?? flatColumns))
+        {
+            throw new FormatException("Invalid row group dimensions.");
+        }
+
+        return (rows, chunks);
+    }
+
+    /// <summary>Plans flat or nested rows from bounded schema metadata.</summary>
+    /// <param name="metadata">File metadata.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Physical elements, schema rows and optional nested plan.</returns>
+    /// <exception cref="FormatException">Schema dimensions are invalid.</exception>
+    private static (List<object> Schema, List<ParquetSchemaRow> Rows, ParquetNestedPlan? Plan) ReadRowPlan(Dictionary<int, object> metadata, CancellationToken cancellationToken)
+    {
+        var schema = ReadList(metadata, ReadValue2);
+        if (schema.Count is < ReadValue2 or > ReadMaximumSchemaElements)
+        {
+            throw new FormatException("Invalid schema dimensions.");
+        }
+
+        var flat = ReadNumber(ReadStruct(schema[0]), ReadValue5) == schema.Count - 1;
+        for (var index = 1; index < schema.Count && flat; index++)
+        {
+            flat = ReadNumber(ReadStruct(schema[index]), ReadValue3) != ReadValue2;
+        }
+
+        var schemaRows = new List<ParquetSchemaRow>();
+        ParquetNestedPlan? plan = null;
+        if (flat)
+        {
+            _ = ReadSchema(metadata);
+        }
+        else
+        {
+            _ = CountFileMetadataLeaves(metadata);
+            var schemaIndex = 0;
+            ReadSchemaRows(schema, ref schemaIndex, [], schemaRows, cancellationToken);
+            plan = ParquetNestedPlan.Create(schemaRows, cancellationToken);
+        }
+
+        return (schema, schemaRows, plan);
+    }
+
+    /// <summary>Loads and assembles a nested row group.</summary>
+    /// <param name="source">File stream.</param>
+    /// <param name="schema">Raw schema.</param>
+    /// <param name="schemaRows">Schema rows.</param>
+    /// <param name="plan">Physical leaf plan.</param>
+    /// <param name="chunks">Chunk metadata.</param>
+    /// <param name="bounds">Row count and data boundary.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Assembled rows.</returns>
+    private static async Task<System.Collections.Immutable.ImmutableArray<IReadOnlyDictionary<string, object?>>> ReadNestedGroupAsync(
+        Stream source,
+        List<object> schema,
+        List<ParquetSchemaRow> schemaRows,
+        ParquetNestedPlan plan,
+        List<object> chunks,
+        (long Rows, long FooterStart) bounds,
+        CancellationToken cancellationToken)
+    {
+        var decoded = new ParquetDecodedLeaf[chunks.Count];
+        foreach (var leaf in plan.Leaves)
+        {
+            var chunk = await ReadNestedChunkAsync(source, schema[leaf.SchemaIndex], chunks[leaf.Ordinal], leaf, bounds.Rows, bounds.FooterStart, cancellationToken).ConfigureAwait(false);
+            var page = ParquetPages.DecodeNested(chunk.Data, chunk.Type, chunk.Width, chunk.Codec, chunk.ValueCount, (leaf.MaxRepetitionLevel, leaf.MaxDefinitionLevel), cancellationToken);
+            ReadUuidOrConvert(chunk.Field, chunk.Physical, chunk.Width, page.Values);
+            decoded[leaf.Ordinal] = new(page.Repetition, page.Definition, page.Values);
+        }
+
+        return ParquetNestedRows.Create(schemaRows, decoded, (int)bounds.Rows, cancellationToken);
     }
 
     /// <summary>Materializes one row and rejects duplicate column names.</summary>
