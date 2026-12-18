@@ -134,6 +134,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     {
         var started = PersistenceMetrics.Start();
         var outcome = "failure";
+        var reason = "other";
         try
         {
             var version = await WriteStorageAsync(write, cancellationToken).ConfigureAwait(false);
@@ -143,11 +144,22 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         catch (OperationCanceledException)
         {
             outcome = "canceled";
+            reason = outcome;
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reason = "permission_denied";
+            throw;
+        }
+        catch (IOException)
+        {
+            reason = "io";
             throw;
         }
         finally
         {
-            PersistenceMetrics.Complete(started, "commit", outcome);
+            PersistenceMetrics.Complete(started, "commit", outcome, reason);
         }
     }
 
@@ -365,6 +377,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     {
         var started = PersistenceMetrics.Start();
         var outcome = "failure";
+        var reason = "other";
         try
         {
             await CheckpointStorageAsync(layout, cancellationToken).ConfigureAwait(false);
@@ -373,11 +386,22 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         catch (OperationCanceledException)
         {
             outcome = "canceled";
+            reason = outcome;
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reason = "permission_denied";
+            throw;
+        }
+        catch (IOException)
+        {
+            reason = "io";
             throw;
         }
         finally
         {
-            PersistenceMetrics.Complete(started, "checkpoint", outcome);
+            PersistenceMetrics.Complete(started, "checkpoint", outcome, reason);
         }
     }
 
