@@ -7,7 +7,7 @@ namespace ReactiveDB;
 /// <summary>Retains the source snapshot, analyzer identity and immutable search payload.</summary>
 /// <typeparam name="TPayload">Immutable payload type.</typeparam>
 [System.Diagnostics.DebuggerDisplay("Analyzer = {AnalyzerIdentity}")]
-public sealed class FullTextIndexSnapshot<TPayload>
+internal sealed class FullTextIndexSnapshot<TPayload>
     where TPayload : class
 {
     /// <summary>Initializes a new instance of the <see cref="FullTextIndexSnapshot{TPayload}"/> class.</summary>
@@ -22,19 +22,19 @@ public sealed class FullTextIndexSnapshot<TPayload>
     }
 
     /// <summary>Gets the retained source snapshot.</summary>
-    public DatabaseSnapshot Source { get; }
+    internal DatabaseSnapshot Source { get; }
 
     /// <summary>Gets the versioned analyzer configuration identity.</summary>
-    public string AnalyzerIdentity { get; }
+    internal string AnalyzerIdentity { get; }
 
     /// <summary>Gets the immutable payload.</summary>
-    public TPayload Payload { get; }
+    internal TPayload Payload { get; }
 
     /// <summary>Checks source identity and analyzer configuration without mutating the index.</summary>
     /// <param name="source">Current source snapshot.</param>
     /// <param name="analyzerIdentity">Current analyzer identity.</param>
     /// <returns>Whether explicit rebuild is needed.</returns>
-    public bool IsStale(DatabaseSnapshot source, string analyzerIdentity)
+    internal bool IsStale(DatabaseSnapshot source, string analyzerIdentity)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(analyzerIdentity);

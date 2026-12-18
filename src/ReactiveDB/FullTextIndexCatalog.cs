@@ -9,14 +9,14 @@ namespace ReactiveDB;
 /// <summary>An immutable, explicitly refreshed catalog of snapshot full-text payloads.</summary>
 /// <typeparam name="TPayload">Immutable index payload supplied by the caller.</typeparam>
 [System.Diagnostics.DebuggerDisplay("Count = {Count}")]
-public sealed class FullTextIndexCatalog<TPayload>
+internal sealed class FullTextIndexCatalog<TPayload>
     where TPayload : class
 {
     /// <summary>Immutable scoped entries.</summary>
     private readonly ImmutableDictionary<string, FullTextIndexSnapshot<TPayload>> _indexes;
 
     /// <summary>Initializes a new instance of the <see cref="FullTextIndexCatalog{TPayload}"/> class.</summary>
-    public FullTextIndexCatalog()
+    internal FullTextIndexCatalog()
         : this(ImmutableDictionary.Create<string, FullTextIndexSnapshot<TPayload>>(StringComparer.Ordinal))
     {
     }
@@ -26,12 +26,12 @@ public sealed class FullTextIndexCatalog<TPayload>
     private FullTextIndexCatalog(ImmutableDictionary<string, FullTextIndexSnapshot<TPayload>> indexes) => _indexes = indexes;
 
     /// <summary>Gets the number of scoped indexes.</summary>
-    public int Count => _indexes.Count;
+    internal int Count => _indexes.Count;
 
     /// <summary>Finds a scoped index. Previously returned entries survive rebuild and drop.</summary>
     /// <param name="scope">Exact, ordinal scope identifier.</param>
     /// <returns>The immutable index entry.</returns>
-    public FullTextIndexSnapshot<TPayload> Get(string scope)
+    internal FullTextIndexSnapshot<TPayload> Get(string scope)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
         return _indexes[scope];
@@ -44,7 +44,7 @@ public sealed class FullTextIndexCatalog<TPayload>
     /// <param name="factory">Factory which must return an immutable payload.</param>
     /// <returns>A new catalog.</returns>
     /// <exception cref="InvalidOperationException">Duplicate scope or null payload.</exception>
-    public FullTextIndexCatalog<TPayload> Create(string scope, DatabaseSnapshot snapshot, string analyzerIdentity, Func<DatabaseSnapshot, TPayload> factory)
+    internal FullTextIndexCatalog<TPayload> Create(string scope, DatabaseSnapshot snapshot, string analyzerIdentity, Func<DatabaseSnapshot, TPayload> factory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scope);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -65,7 +65,7 @@ public sealed class FullTextIndexCatalog<TPayload>
     /// <param name="analyzerIdentity">New versioned analyzer identity.</param>
     /// <param name="factory">Immutable payload factory.</param>
     /// <returns>A new catalog. Failure leaves this catalog unchanged.</returns>
-    public FullTextIndexCatalog<TPayload> Rebuild(string scope, DatabaseSnapshot snapshot, string analyzerIdentity, Func<DatabaseSnapshot, TPayload> factory)
+    internal FullTextIndexCatalog<TPayload> Rebuild(string scope, DatabaseSnapshot snapshot, string analyzerIdentity, Func<DatabaseSnapshot, TPayload> factory)
     {
         _ = Get(scope);
         return Drop(scope).Create(scope, snapshot, analyzerIdentity, factory);
@@ -74,7 +74,7 @@ public sealed class FullTextIndexCatalog<TPayload>
     /// <summary>Drops an existing scope from a new catalog.</summary>
     /// <param name="scope">Existing scope.</param>
     /// <returns>A new catalog.</returns>
-    public FullTextIndexCatalog<TPayload> Drop(string scope)
+    internal FullTextIndexCatalog<TPayload> Drop(string scope)
     {
         _ = Get(scope);
         return new(_indexes.Remove(scope));
