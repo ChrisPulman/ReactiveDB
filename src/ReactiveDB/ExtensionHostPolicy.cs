@@ -65,6 +65,39 @@ internal sealed class ExtensionHostPolicy
         }
     }
 
+    /// <summary>Awaits activation while retaining its reservation through callback cleanup.</summary>
+    /// <typeparam name="T">Factory result.</typeparam>
+    /// <param name="requiredCapabilities">Declared capabilities.</param>
+    /// <param name="configurationKeys">Declared visible configuration keys.</param>
+    /// <param name="memoryBytes">Reserved bytes.</param>
+    /// <param name="factory">Cooperatively cancellable factory, including asynchronous rollback.</param>
+    /// <param name="cancellationToken">Explicit cancellation signal.</param>
+    /// <returns>The activated service.</returns>
+    internal async ValueTask<T> ActivateAsync<T>(
+        IEnumerable<string> requiredCapabilities,
+        IEnumerable<string> configurationKeys,
+        long memoryBytes,
+        Func<ImmutableDictionary<string, string>, CancellationToken, ValueTask<T>> factory,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(configurationKeys);
+        Demand(requiredCapabilities);
+        var settings = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+        foreach (var key in configurationKeys)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            if (Configuration.TryGetValue(key, out var value))
+            {
+                settings[key] = value;
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        using var lease = Budget.Reserve(memoryBytes);
+        return await factory(settings.ToImmutable(), cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Runs activation with automatic reservation rollback on success or failure.</summary>
     /// <typeparam name="T">Factory result.</typeparam>
     /// <param name="requiredCapabilities">Declared capabilities.</param>
