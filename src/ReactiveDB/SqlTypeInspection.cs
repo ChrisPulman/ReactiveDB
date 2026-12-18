@@ -7,20 +7,36 @@ namespace ReactiveDB;
 /// <summary>Reports SQL expression types while retaining declarations for null values.</summary>
 internal static class SqlTypeInspection
 {
-    /// <summary>Binds the two SQL type inspection spellings.</summary>
+    /// <summary>Binds SQL text and logical type inspection.</summary>
     /// <typeparam name="T">Source row.</typeparam>
     /// <param name="name">Normalized function name.</param>
     /// <param name="args">Bound arguments.</param>
     /// <returns>Typed text reader or null for another function.</returns>
     /// <exception cref="FormatException">Incorrect argument count.</exception>
-    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
+    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args) => name switch
     {
-        if (name == "CAST_TO_TYPE")
-        {
-            return SqlCastToType.Bind(args);
-        }
+        "CAST_TO_TYPE" => SqlCastToType.Bind(args),
+        _ => Inspect(name, args),
+    };
 
-        if (name is not ("TYPEOF" or "PG_TYPEOF"))
+    /// <summary>Reads a declaration without invoking the bound operand.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="argument">Bound operand.</param>
+    /// <returns>Known declaration, including decimal literal precision.</returns>
+    internal static string? Declaration<T>(Func<T, object?> argument) =>
+        argument.Target is SqlLiteralReader<T> { Value: decimal number }
+            ? DecimalLiteral(number)
+            : SqlCastReader<T>.TypeOf(argument.Target);
+
+    /// <summary>Binds a metadata or textual inspection reader.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="args">Bound arguments.</param>
+    /// <returns>Inspection reader or null for another function.</returns>
+    /// <exception cref="FormatException">Invalid arity or absent logical type metadata.</exception>
+    private static Func<T, object?>? Inspect<T>(string name, List<Func<T, object?>> args)
+    {
+        if (name is not ("TYPEOF" or "PG_TYPEOF" or "GET_TYPE"))
         {
             return null;
         }
@@ -31,9 +47,13 @@ internal static class SqlTypeInspection
         }
 
         var argument = args[0];
-        var declaration = argument.Target is SqlLiteralReader<T> { Value: decimal number }
-            ? DecimalLiteral(number)
-            : SqlCastReader<T>.TypeOf(argument.Target);
+        var declaration = Declaration(argument);
+        if (name == "GET_TYPE")
+        {
+            var type = SqlLogicalType.Parse(declaration ?? throw new FormatException("GET_TYPE requires an expression with declared type metadata; cast the expression explicitly."));
+            return SqlDeclaredReader<T>.Bind(_ => type, "TYPE");
+        }
+
         var lower = name == "PG_TYPEOF";
         if (declaration is not null)
         {
@@ -79,6 +99,11 @@ internal static class SqlTypeInspection
     /// <returns>Canonical name.</returns>
     private static string Canonical(string declaration)
     {
+        if (declaration == "TYPE")
+        {
+            return declaration;
+        }
+
         if (declaration == "NULL")
         {
             return "\"NULL\"";
