@@ -23,6 +23,8 @@ var backup = Path.Combine(root, "backup.dbrx");
 
 var restored = Path.Combine(root, "restored.dbrx");
 
+var damagedDatabase = Path.Combine(root, "damaged.dbrx");
+
 var schema = new DatabaseSchema();
 
 var token = CancellationToken.None;
@@ -85,6 +87,39 @@ try
     await using (var stream = File.OpenRead(backup))
     {
         await DatabaseRestore.RestoreAsync(stream, restored, schema, token);
+    }
+
+    using var publishedSegments = Directory.EnumerateFiles($"{source}.wal").GetEnumerator();
+    if (!publishedSegments.MoveNext())
+    {
+        throw new InvalidOperationException("Expected a published journal segment for the corruption drill.");
+    }
+
+    var segmentPath = publishedSegments.Current;
+    var damagedSegmentPath = Path.Combine($"{damagedDatabase}.wal", Path.GetFileName(segmentPath));
+    _ = Directory.CreateDirectory($"{damagedDatabase}.wal");
+    File.Copy(source, damagedDatabase);
+    File.Copy(segmentPath, damagedSegmentPath);
+    var validSegment = await File.ReadAllBytesAsync(damagedSegmentPath, token);
+    await File.WriteAllBytesAsync(damagedSegmentPath, validSegment.AsMemory(0, validSegment.Length - 1), token);
+    var damagedCheckpoint = await File.ReadAllBytesAsync(damagedDatabase, token);
+    var truncatedSegment = await File.ReadAllBytesAsync(damagedSegmentPath, token);
+    try
+    {
+        _ = await DatabaseIntegrity.CheckAsync(damagedDatabase, schema, token);
+        throw new InvalidOperationException("Integrity check accepted a truncated published journal segment.");
+    }
+    catch (InvalidDataException)
+    {
+        var checkpointAfterFailure = await File.ReadAllBytesAsync(damagedDatabase, token);
+        var segmentAfterFailure = await File.ReadAllBytesAsync(damagedSegmentPath, token);
+        if (!damagedCheckpoint.AsSpan().SequenceEqual(checkpointAfterFailure)
+            || !truncatedSegment.AsSpan().SequenceEqual(segmentAfterFailure))
+        {
+            throw new InvalidOperationException("Integrity check changed the damaged checkpoint or journal evidence.");
+        }
+
+        await Console.Out.WriteLineAsync("PASS: truncated published journal rejected without changing checkpoint or forensic WAL bytes (InvalidDataException).");
     }
 
     await VerifyAsync(await DatabaseIntegrity.CheckAsync(restored, schema, token));

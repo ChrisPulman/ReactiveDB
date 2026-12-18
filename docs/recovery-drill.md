@@ -13,6 +13,8 @@ Success prints `PASS` and exits zero; any verification failure exits nonzero. Th
 
 The same command exercises concurrent ownership and a damaged backup digest. While the writer is open, the offline integrity check must fail with `IOException` and leave both committed rows visible to the writer. Retry after closing the writer must succeed. Restore from an in-memory copy with a damaged digest must report `InvalidDataException`, leave no destination checkpoint, journal, or staging file, and preserve the source's two committed rows. The destination's `.lock` sidecar may remain. Retrying at the same path with the untouched backup must succeed, and reopening it must recover both rows.
 
+It also copies the valid source checkpoint and WAL into a separate disposable damaged database, truncates one byte from the published journal segment, and runs integrity checking. The check must fail with `InvalidDataException` while leaving both corrupted-copy files byte-for-byte unchanged for forensic inspection. The clean source remains intact and reopens normally. This is a corruption-handling drill, not a process-termination or power-loss test.
+
 ## Operational recovery
 
 1. Capture an immutable committed `DatabaseFile.Current` and pass it with the matching `DatabaseSchema` to `DatabaseBackup.WriteAsync`. Store the standalone backup separately from the live volume and record its capture time and version. A backup excludes commits made after the captured snapshot.
