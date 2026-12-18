@@ -10,6 +10,12 @@ namespace ReactiveDB;
 /// <summary>Reads JSON values using inspection paths.</summary>
 internal static class SqlJsonRead
 {
+    /// <summary>Text extraction name.</summary>
+    private const string TextFunction = "JSON_EXTRACT_STRING";
+
+    /// <summary>Text extraction alias.</summary>
+    private const string TextAlias = "JSON_EXTRACT_PATH_TEXT";
+
     /// <summary>Existence function name.</summary>
     private const string ExistsFunction = "JSON_EXISTS";
 
@@ -17,7 +23,7 @@ internal static class SqlJsonRead
     /// <param name="name">Function name.</param>
     /// <returns>Whether supported.</returns>
     internal static bool IsFunction(string name) => name is
-        "JSON_EXTRACT" or "JSON_EXTRACT_PATH" or "JSON_EXTRACT_STRING" or "JSON_EXTRACT_PATH_TEXT" or "JSON_VALUE" or ExistsFunction;
+        "JSON_EXTRACT" or "JSON_EXTRACT_PATH" or TextFunction or TextAlias or "JSON_VALUE" or ExistsFunction;
 
     /// <summary>Binds extraction.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -32,7 +38,20 @@ internal static class SqlJsonRead
             throw new FormatException("JSON extraction requires two arguments.");
         }
 
-        return row => Read(name, args[0](row), args[1](row));
+        var type = name switch
+        {
+            ExistsFunction => "BOOLEAN",
+            TextFunction or TextAlias => "VARCHAR",
+            _ => "JSON",
+        };
+        var pathType = SqlCastReader<T>.TypeOf(args[1].Target);
+        if ((pathType is not null && pathType.EndsWith("[]", StringComparison.Ordinal))
+            || (args[1].Target is SqlLiteralReader<T> { Value: string path } && SqlJsonWildcard.Resolve(JsonElement.Parse("{}"), path) is not null))
+        {
+            type += "[]";
+        }
+
+        return SqlDeclaredReader<T>.Bind(row => Read(name, args[0](row), args[1](row)), type);
     }
 
     /// <summary>Reads a document.</summary>
@@ -119,7 +138,7 @@ internal static class SqlJsonRead
             return null;
         }
 
-        if (name is "JSON_EXTRACT_STRING" or "JSON_EXTRACT_PATH_TEXT")
+        if (name is TextFunction or TextAlias)
         {
             if (value.ValueKind == JsonValueKind.Null)
             {
