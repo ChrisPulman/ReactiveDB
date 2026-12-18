@@ -40,6 +40,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Writes one unpublished file before atomic publication.</summary>
     private readonly Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> _writeFile;
 
+    /// <summary>Owns static services for this open file handle.</summary>
+    private readonly DatabaseExtensions _extensions = DatabaseExtensionFactory.Create();
+
     /// <summary>Last fully committed state.</summary>
     private DatabaseSnapshot _current;
 
@@ -60,7 +63,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         _path = path;
         _lease = lease;
         _schema = schema;
-        _current = snapshot;
+        _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = snapshot.Relations, Sequences = snapshot.Sequences, Extensions = _extensions };
         _writeFile = writeFile;
     }
 
@@ -88,16 +91,22 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return output;
     }
 
-    /// <summary>Executes one SQL mutation in its own transaction.</summary>
-    /// <param name="sql">SQL write statement.</param>
+    /// <summary>Executes one SQL mutation or static extension command.</summary>
+    /// <param name="sql">SQL statement.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>The number of affected rows.</returns>
     public async ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sql);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         if (CheckpointStatement.IsMatch(sql))
         {
             await CheckpointAsync(cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+
+        if (await _extensions.Dispatcher.TryExecuteAsync(sql, cancellationToken).ConfigureAwait(false))
+        {
             return 0;
         }
 
@@ -165,7 +174,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 
     /// <summary>Releases file ownership and completes pending observers.</summary>
     /// <returns>Completion of handle release.</returns>
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         lock (_gate)
         {
@@ -174,7 +183,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             _ = _current.Changed.TrySetResult();
         }
 
-        return ValueTask.CompletedTask;
+        await _extensions.Dispatcher.DisposeAsync().ConfigureAwait(false);
     }
 
     /// <summary>Acquires a lease and binds the staging writer for this database only.</summary>

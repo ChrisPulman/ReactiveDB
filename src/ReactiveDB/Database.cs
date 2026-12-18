@@ -12,7 +12,7 @@ namespace ReactiveDB;
 public sealed class Database : ISqlReturningExecutor
 {
     /// <summary>All tables and their common commit sequence.</summary>
-    private DatabaseSnapshot _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
+    private DatabaseSnapshot _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create() };
 
     /// <summary>Gets a consistent catalog for repeatable reads.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
@@ -26,12 +26,18 @@ public sealed class Database : ISqlReturningExecutor
         return output;
     }
 
-    /// <summary>Executes one SQL mutation in its own transaction.</summary>
-    /// <param name="sql">SQL write statement.</param>
+    /// <summary>Executes one SQL mutation or static extension command.</summary>
+    /// <param name="sql">SQL statement.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>The number of affected rows.</returns>
     public async ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(sql);
+        if (await Current.Extensions!.Dispatcher.TryExecuteAsync(sql, cancellationToken).ConfigureAwait(false))
+        {
+            return 0;
+        }
+
         var command = new SqlCommand(sql);
         _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
         return command.Affected;
