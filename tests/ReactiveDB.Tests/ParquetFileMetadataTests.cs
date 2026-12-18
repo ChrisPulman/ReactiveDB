@@ -62,6 +62,25 @@ public sealed class ParquetFileMetadataTests
         await Assert.ThrowsAsync<OperationCanceledException>(() => Parquet.ReadFileMetadataAsync(valid, canceled.Token));
     }
 
+    /// <summary>Rejects a legacy footer whose file total contradicts its populated row group.</summary>
+    /// <returns>The verification task.</returns>
+    [Test]
+    public async Task RejectsZeroFileRowsWithPopulatedRepeatedGroup()
+    {
+        // Independent compact encoding: root has two children, the second is a group
+        // with two repeated physical leaves; the row group has three column chunks.
+        const long expectedRows = 6;
+        const int expectedColumns = 3;
+        const string schema = "55040015022500005504001504250400150C250400";
+        await using var invalid = Fixture($"1502195C{schema}1600191C193C000000260C0000");
+        await Assert.ThrowsAsync<FormatException>(() => Parquet.ReadFileMetadataAsync(invalid, default));
+        await Assert.That(invalid.CanRead).IsTrue();
+        await using var valid = Fixture($"1502195C{schema}160C191C193C000000260C0000");
+        var metadata = await Parquet.ReadFileMetadataAsync(valid, default);
+        await Assert.That(metadata.RowCount).IsEqualTo(expectedRows);
+        await Assert.That(metadata.ColumnCount).IsEqualTo(expectedColumns);
+    }
+
     /// <summary>Counts nested physical leaves independently of group elements.</summary>
     /// <returns>The verification task.</returns>
     [Test]

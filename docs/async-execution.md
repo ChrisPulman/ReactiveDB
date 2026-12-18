@@ -1,0 +1,39 @@
+# Asynchronous execution and cancellation
+
+This audit covers [R10](ProductionReadiness.md) and [issue #328](https://github.com/ChrisPulman/ReactiveDB/issues/328), against source revision `3d1a5eea931781e72f46429856022c10ee0924c9`. It records existing implementation and test evidence. It does not establish a maximum cancellation latency or certify R10 complete. Tests cited below were inspected, not rerun for this documentation change.
+
+Cancellation is cooperative. Pass a token to execution and enumeration, await completion, and treat `OperationCanceledException` before publication as an aborted attempt. A cancellation request cannot interrupt a synchronous user callback. This follows the [.NET cancellation contract](https://learn.microsoft.com/en-us/dotnet/standard/threading/cancellation-in-managed-threads).
+
+## Boundaries and evidence
+
+| Operation | Observed boundary | Existing evidence |
+| --- | --- | --- |
+| Table and SQL index scans | Table enumeration checks before enumeration and each row. Index iterators check at entry and between identities. Async enumeration supports a separate consumer token. | [Table.EnumerateAsync](../src/ReactiveDB/Table.cs), [SqlIndexScan.SingleAsync/GroupAsync](../src/ReactiveDB/SqlIndexScan.cs), [SqlIndexScanTests.LinkedCancellation](../tests/ReactiveDB.Tests/SqlIndexScanTests.cs). The SQL test cancels before consumption. It does not measure interruption of an already running large scan. |
+| Joins | Checks cover build, probe, duplicate expansion and selected ordered/lateral/positional boundaries, including final input completion. | [JoinCancellationTests](../tests/ReactiveDB.Tests/JoinCancellationTests.cs), [join cancellation details](join-cancellation.md). Callback-driven tests include no-match builds and duplicate fanout. |
+| In-memory transactions | `Database.WriteAsync` checks before the callback and after `Freeze`, immediately before compare/exchange publication. Callback failure or observed cancellation prevents publication. Cancellation after publication does not undo the commit. | [Database.WriteAsync](../src/ReactiveDB/Database.cs), [DatabaseTests.Rollback](../tests/ReactiveDB.Tests/DatabaseTests.cs). |
+| File transactions | Checks occur before staging, after the callback, around serialization and inside the publication lock before moving the temporary file. A completed staging write alone is not a commit. | [DatabaseFile.WriteAsync/StageAsync](../src/ReactiveDB/DatabaseFile.cs), [FileStagingCancellationTests.CompletedStagingIsNotPublication](../tests/ReactiveDB.Tests/FileStagingCancellationTests.cs), [JournalCancellationTests.CancelledWritePreservesExistingJournal](../tests/ReactiveDB.Tests/JournalCancellationTests.cs). |
+| Recovery | Tokens reach asynchronous file reads, segment discovery/replay, schema reconstruction and relation restoration. Open checks again before returning. Failed open releases its lease. | [DatabaseFile.OpenCoreAsync/RecoverAsync](../src/ReactiveDB/DatabaseFile.cs), [JournalFiles.RecoverAsync/ReadAsync](../src/ReactiveDB/JournalFiles.cs), [JournalReplayCancellationTests.CancelledReplayCanReopenDurableCommit](../tests/ReactiveDB.Tests/JournalReplayCancellationTests.cs), [TableCheckpointCancellationTests.FinalRecoverySelector](../tests/ReactiveDB.Tests/TableCheckpointCancellationTests.cs). |
+| Checkpoints | Checks surround serialization and precede atomic replacement. After replacement, pruning completes without cancellation checks. Cancellation before publication preserves the previous checkpoint and journal. | [DatabaseFile.CheckpointCoreAsync](../src/ReactiveDB/DatabaseFile.cs), [JournalCancellationTests.CancelledCheckpointPreservesJournal](../tests/ReactiveDB.Tests/JournalCancellationTests.cs), [FileStagingCancellationTests](../tests/ReactiveDB.Tests/FileStagingCancellationTests.cs). |
+| Row codecs | Generated array contracts check between row callbacks and after the final callback. Custom whole-array converters and reference-handled contracts check around the whole codec. | [TableCheckpointCodec](../src/ReactiveDB/TableCheckpointCodec.cs), [TableCheckpointCancellationTests](../tests/ReactiveDB.Tests/TableCheckpointCancellationTests.cs), [JournalBoundedCancellationTests](../tests/ReactiveDB.Tests/JournalBoundedCancellationTests.cs), [checkpoint cancellation details](checkpoint-cancellation.md). |
+| Observation | Snapshot observers await change notifications with `WaitAsync(token)` after yielding the current snapshot. | [Database.WatchAsync](../src/ReactiveDB/Database.cs), [DatabaseFile.WatchAsync](../src/ReactiveDB/DatabaseFile.cs). |
+
+Temporary-file cleanup runs in `finally`. Cleanup and filesystem failures can still surface as exceptions. Publication is a boundary, not a cancellable filesystem transaction: a token requested after the final check may race with publication. Do not assume requesting cancellation proves that a commit did not occur. Inspect the completed operation and database state. See [file staging details](file-staging-cancellation.md).
+
+## What asynchronous execution guarantees
+
+File payload reads and writes use asynchronous stream APIs and receive the token. Writes also await flushing. Waiting for snapshot changes does not require polling on a blocked caller thread. Awaiting an incomplete operation permits the caller to resume other work.
+
+There is no general guarantee that calling an `Async` method or advancing an async enumerator immediately yields, moves CPU work to another thread, or returns within a fixed time. Completed awaits continue synchronously. `ConfigureAwait(false)` does not offload preceding work. See [.NET asynchronous programming guidance](https://learn.microsoft.com/en-us/dotnet/csharp/asynchronous-programming/async-scenarios).
+
+## Outstanding responsiveness risks
+
+The current paths contain potentially long synchronous work:
+
+- `Database.WriteAsync` invokes the supplied callback on the calling thread and calls `Freeze` synchronously. In-memory execution can complete entirely synchronously.
+- `DatabaseFile.StageAsync` serializes the complete payload into an `ArrayBufferWriter` before asynchronous file output. Row cancellation checks do not make serialization nonblocking or bound one row converter's duration.
+- `DatabaseFile.WriteFileAsync` and [CheckpointPages.WriteAsync](../src/ReactiveDB/CheckpointPages.cs) hash the complete payload synchronously before their first file write. Paged recovery also verifies the complete reconstructed payload synchronously.
+- `JournalFiles.ReadAsync` hashes legacy payloads and calls `JsonDocument.Parse` synchronously after reading. Neither call receives a cancellation token. Large allocations, hashing and parsing can delay the next cancellation check.
+- Opening a file takes a synchronous filesystem lease. Recovery discovers and orders segment paths synchronously. Publication takes a synchronous lock, moves files and, for checkpoints, enumerates and deletes covered segments under that lock with no cancellation checks. The amount of pruning work grows with journal size.
+- Synchronous scan/filter/sort work and user callbacks can execute while advancing an async stream. An asynchronous input interface alone does not bound the duration of `MoveNextAsync`.
+
+The inspected deterministic tests establish selected cancellation and recovery boundaries. They do not demonstrate bounded caller occupancy, cancellation latency under large payloads or journal directories, slow storage, lock contention, or uncooperative codecs. Completing R10 still requires explicit responsiveness criteria and measurements/tests for those cases, especially whole-payload hashing/parsing, serialization before output, active large scans, and checkpoint pruning. Applications requiring a responsive UI must account for this CPU and filesystem work when choosing where to invoke operations.

@@ -13,7 +13,7 @@ internal static class SqlCatalogFunctions
     /// <summary>Recognizes catalog calls.</summary>
     /// <param name="name">Function name.</param>
     /// <returns>Whether recognized.</returns>
-    internal static bool Supports(string name) => name is "CURRENT_DATABASE" or "CURRENT_SCHEMA" or "CURRENT_CATALOG" or "CURRENT_SCHEMAS";
+    internal static bool Supports(string name) => name is "CURRENT_DATABASE" or "CURRENT_SCHEMA" or "CURRENT_CATALOG" or "CURRENT_SCHEMAS" or "IN_SEARCH_PATH";
 
     /// <summary>Resolves standard context names.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -39,4 +39,25 @@ internal static class SqlCatalogFunctions
         bool => SearchPath,
         _ => throw new ArgumentException("CURRENT_SCHEMAS requires a boolean argument.", nameof(include)),
     };
+
+    /// <summary>Tests membership in the effective catalog search path.</summary>
+    /// <param name="catalog">Catalog name.</param>
+    /// <param name="schema">Schema name.</param>
+    /// <returns>Membership, or null when either name is null.</returns>
+    /// <exception cref="ArgumentException">A non-null name is not a string.</exception>
+    internal static object? InSearchPath(object? catalog, object? schema)
+    {
+        if (catalog is null || schema is null)
+        {
+            return null;
+        }
+
+        if (catalog is not string catalogName || schema is not string schemaName)
+        {
+            throw new ArgumentException("IN_SEARCH_PATH requires string arguments.");
+        }
+
+        return catalogName.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase)
+            && schemaName.Equals(SqlInformation.Schema, StringComparison.OrdinalIgnoreCase);
+    }
 }

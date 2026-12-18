@@ -13,4 +13,14 @@ SELECT key, value, id FROM json_each('{"items":[1,2]}', '$.items') ORDER BY id;
 SELECT type, count(*) FROM json_tree('[1,true,null]') GROUP BY type;
 ```
 
-Lateral and correlated document arguments, table function joins, wildcard path expansion and column alias lists remain unsupported.
+JSON functions on a preceding input use implicit lateral correlation. Explicit LATERAL and LEFT JOIN LATERAL preserve the same per-row evaluation semantics. Each document starts its own row identifiers; SQL NULL, empty containers and missing paths produce no rows, while a left join preserves the outer input.
+
+```sql
+SELECT e.n, j.value
+FROM (VALUES (1, '[10]'), (2, '[20]')) AS e(n, doc),
+     json_each(e.doc) AS j;
+```
+
+Arguments are bound expressions; JSON payloads are never substituted into query text. Wildcard path expansion and column alias lists remain unsupported.
+
+Lateral sources currently expose the eight visible columns only. Explicit references to their virtual json, root and rowid fields are rejected; they are available on standalone function sources. Dependent id values restart for each document.

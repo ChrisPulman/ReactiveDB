@@ -28,48 +28,65 @@ public static class IntegerBatchReductionExtensions
             await using var cleanup = enumerator.ConfigureAwait(false);
             while (await enumerator.MoveNextAsync().ConfigureAwait(false))
             {
-                var values = enumerator.Current.Span;
-                var offset = 0;
-                var lowSum = Vector<long>.Zero;
-                var highSum = Vector<long>.Zero;
-                var minima = new Vector<int>(minimum);
-                var maxima = new Vector<int>(maximum);
-                long partial = 0;
-                for (; offset <= values.Length - Vector<int>.Count; offset += Vector<int>.Count)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var vector = new Vector<int>(values.Slice(offset));
-                    Vector.Widen(vector, out Vector<long> low, out Vector<long> high);
-                    lowSum += low;
-                    highSum += high;
-                    minima = Vector.Min(minima, vector);
-                    maxima = Vector.Max(maxima, vector);
-                }
-
-                if (offset > 0)
-                {
-                    partial = Vector.Sum(lowSum) + Vector.Sum(highSum);
-                    for (var lane = 0; lane < Vector<int>.Count; lane++)
-                    {
-                        minimum = Math.Min(minimum, minima[lane]);
-                        maximum = Math.Max(maximum, maxima[lane]);
-                    }
-                }
-
-                for (; offset < values.Length; offset++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var value = values[offset];
-                    partial += value;
-                    minimum = Math.Min(minimum, value);
-                    maximum = Math.Max(maximum, value);
-                }
-
-                sum += partial;
-                count = checked(count + values.Length);
+                var batch = enumerator.Current.Span.ReduceBatch(cancellationToken);
+                sum += batch.Sum;
+                count = checked(count + batch.Count);
+                minimum = Math.Min(minimum, batch.Minimum ?? int.MaxValue);
+                maximum = Math.Max(maximum, batch.Maximum ?? int.MinValue);
             }
 
             return new(sum, count, count == 0 ? null : minimum, count == 0 ? null : maximum);
+        }
+    }
+
+    /// <summary>Provides allocation-free contiguous reductions.</summary>
+    /// <param name="values">Input values.</param>
+    extension(ReadOnlySpan<int> values)
+    {
+        /// <summary>Reduces contiguous all-valid values without allocating.</summary>
+        /// <param name="cancellationToken">Processing cancellation.</param>
+        /// <returns>Materialized statistics.</returns>
+        internal IntegerBatchReduction ReduceBatch(CancellationToken cancellationToken)
+        {
+            var minimum = int.MaxValue;
+            var maximum = int.MinValue;
+            var offset = 0;
+            var lowSum = Vector<long>.Zero;
+            var highSum = Vector<long>.Zero;
+            var minima = new Vector<int>(minimum);
+            var maxima = new Vector<int>(maximum);
+            long partial = 0;
+            for (; offset <= values.Length - Vector<int>.Count; offset += Vector<int>.Count)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var vector = new Vector<int>(values.Slice(offset));
+                Vector.Widen(vector, out Vector<long> low, out Vector<long> high);
+                lowSum += low;
+                highSum += high;
+                minima = Vector.Min(minima, vector);
+                maxima = Vector.Max(maxima, vector);
+            }
+
+            if (offset > 0)
+            {
+                partial = Vector.Sum(lowSum) + Vector.Sum(highSum);
+                for (var lane = 0; lane < Vector<int>.Count; lane++)
+                {
+                    minimum = Math.Min(minimum, minima[lane]);
+                    maximum = Math.Max(maximum, maxima[lane]);
+                }
+            }
+
+            for (; offset < values.Length; offset++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var value = values[offset];
+                partial += value;
+                minimum = Math.Min(minimum, value);
+                maximum = Math.Max(maximum, value);
+            }
+
+            return new(partial, values.Length, values.IsEmpty ? null : minimum, values.IsEmpty ? null : maximum);
         }
     }
 }

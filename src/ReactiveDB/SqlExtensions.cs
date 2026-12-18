@@ -130,6 +130,9 @@ public static class SqlExtensions
         /// <summary>Maximum number of output rows.</summary>
         private readonly int _limit;
 
+        /// <summary>Includes peers of the final requested row.</summary>
+        private readonly bool _withTies;
+
         /// <summary>Number of qualifying rows to skip.</summary>
         private readonly int _offset;
 
@@ -206,6 +209,7 @@ public static class SqlExtensions
             }
 
             (_limit, _offset, _percent, _percentOffset) = SqlPercentLimit.Resolve(match);
+            _withTies = SqlOrder.WithTies(match, _order);
             if (distinct is not null)
             {
                 _pipeline = BindDistinct(distinct, expansion, queries);
@@ -220,6 +224,9 @@ public static class SqlExtensions
 
         /// <summary>Gets struct fields by result position.</summary>
         internal ISqlStruct?[]? Structs { get; }
+
+        /// <summary>Gets the maximum count after retaining boundary peers.</summary>
+        private int PageLimit => _withTies ? int.MaxValue : _limit;
 
         /// <summary>Gets a value indicating whether results require a buffered projection.</summary>
         private bool RequiresMaterialization => _window is not null || _aggregate is not null;
@@ -298,12 +305,18 @@ public static class SqlExtensions
             }
 
             var unnest = new SqlUnnest<T>(_names, _mapping);
-            if (SqlUnnestSyntax.Streaming(groups, distinct))
+            var fetch = groups["fetch"];
+            if (SqlUnnestSyntax.Streaming(groups, distinct) && !fetch.Success)
             {
                 return token => unnest.Read(_source, _filter, token);
             }
 
             var query = SqlUnnestSyntax.Tail(groups, distinct);
+            if (fetch.Success)
+            {
+                query = SqlGrammar.Parse($"{query.Value} FETCH FIRST {fetch.Value} ROWS {groups["fetchmode"].Value}");
+            }
+
             var fields = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
             foreach (var name in _names)
             {
@@ -324,7 +337,7 @@ public static class SqlExtensions
             if (!RequiresMaterialization)
             {
                 var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true || _randomProjection);
-                return token => scalar.Run(_source, _filter, (_offset, _limit), token);
+                return token => scalar.Run(_source, _filter, (_offset, _limit, _withTies), token);
             }
 
             var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -334,7 +347,7 @@ public static class SqlExtensions
             }
 
             var output = new SqlDistinct<Row>(keys, columns, _order, static row => row, false);
-            return token => output.Run(Completed(token), null, (_offset, _limit), token);
+            return token => output.Run(Completed(token), null, (_offset, _limit, _withTies), token);
         }
 
         /// <summary>Yields materialized rows before pagination.</summary>
@@ -377,7 +390,7 @@ public static class SqlExtensions
             {
                 var outputs = CreateOutputs();
                 var sorted = await SortAsync(outputs, cancellationToken).ConfigureAwait(false);
-                var count = Math.Min(sorted.Count - _offset, _limit);
+                var count = Math.Min(sorted.Count - _offset, PageLimit);
                 for (var index = 0; index < count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -502,7 +515,7 @@ public static class SqlExtensions
                 return await MaterializeAsync(token).ConfigureAwait(false);
             }
 
-            var top = new SqlGroupTopN(_order, _limit, _offset, token);
+            var top = new SqlGroupTopN(_order, PageLimit, _offset, token);
             _ = await _aggregate.ReduceAsync(_source, _filter, SqlComparison.Values, token, top.Add).ConfigureAwait(false);
             return top.Finish();
         }
@@ -533,6 +546,12 @@ public static class SqlExtensions
         {
             if (_aggregate is null && _order.Length != 0)
             {
+                var positions = new Dictionary<Dictionary<string, object?>, int>();
+                for (var index = 0; index < results.Count; index++)
+                {
+                    positions.Add(results[index], index);
+                }
+
                 results.Sort((left, right) =>
                 {
                     foreach (var key in _order)
@@ -544,11 +563,11 @@ public static class SqlExtensions
                         }
                     }
 
-                    return 0;
+                    return positions[left].CompareTo(positions[right]);
                 });
             }
 
-            for (var index = _offset; index < results.Count && index - _offset < _limit; index++)
+            for (var index = _offset; index < results.Count && (index - _offset < _limit || (_withTies && SqlOrder.Peers(_order, results[index - 1], results[index]))); index++)
             {
                 yield return results[index];
             }
@@ -636,7 +655,7 @@ public static class SqlExtensions
             var sorted = new List<(T Row, int Slot, long Position)>();
             var selectors = Array.ConvertAll(_order, key => _mapping[key.Name]);
             var keys = new List<object?>();
-            var capacity = (long)_limit + _offset;
+            var capacity = _withTies ? int.MaxValue : (long)_limit + _offset;
             var heap = capacity < int.MaxValue
                 ? new PriorityQueue<int, int>(Comparer<int>.Create((left, right) => CompareRows(sorted[right], sorted[left])))
                 : null;
@@ -675,6 +694,7 @@ public static class SqlExtensions
             }
 
             sorted.Sort(CompareRows);
+            SqlOrder.TrimPeers(sorted, keys, _order, _offset, _limit, _withTies);
             return sorted;
 
             int CompareRows((T Row, int Slot, long Position) left, (T Row, int Slot, long Position) right)

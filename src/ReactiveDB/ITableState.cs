@@ -9,11 +9,19 @@ namespace ReactiveDB;
 /// <summary>Provides copy-on-write isolation for heterogeneous catalog entries.</summary>
 internal interface ITableState : ISqlSource
 {
+    /// <summary>Gets the captured base row count, or null for a view.</summary>
+    long? RowCount { get; }
+
     /// <summary>Gets SQL-visible column names in declaration order.</summary>
     IEnumerable<string> ColumnNames { get; }
 
     /// <summary>Gets a value indicating whether SQL can construct new rows.</summary>
     bool CanInsert { get; }
+
+    /// <summary>Estimates rows encoded by a checkpoint or tracked journal.</summary>
+    /// <param name="journal">Whether tracked changes determine the payload.</param>
+    /// <returns>Number of rows or changed keys requiring serialization.</returns>
+    int SerializationWork(bool journal);
 
     /// <summary>Creates a private view over the current immutable index.</summary>
     /// <param name="trackChanges">Track affected primary keys for journal writes.</param>

@@ -47,7 +47,14 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     IEnumerable<string> ITableState.ColumnNames => Layout.Selectors.Keys;
 
     /// <inheritdoc/>
+    long? ITableState.RowCount => Data.Current.Rows.Count;
+
+    /// <inheritdoc/>
     bool ITableState.CanInsert => true;
+
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    int ITableState.SerializationWork(bool journal) => ((ITableState)Data).SerializationWork(journal);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

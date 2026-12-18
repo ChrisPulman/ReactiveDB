@@ -10,15 +10,24 @@ using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
 namespace ReactiveDB;
 
-/// <summary>Binds constant JSON traversal relations.</summary>
+/// <summary>Binds constant and correlated JSON traversal relations.</summary>
 internal static class SqlJsonTable
 {
+    /// <summary>Maximum number of traversal arguments.</summary>
+    private const int MaximumArguments = 2;
+
     /// <summary>Virtual row identifier column.</summary>
     private const string RowId = "rowid";
 
     /// <summary>Finds a JSON source while skipping quoted SQL literals.</summary>
     private static readonly Regex Source = new(
-        @"'(?:[^']|'')*'|\bFROM\s+(?<function>json_each|json_tree)\s*\(\s*(?<json>NULL|'(?:[^']|'')*')(?:\s*,\s*(?<root>NULL|'(?:[^']|'')*'))?\s*\)",
+        @"'(?:[^']|'')*'|\bFROM\s+(?<function>json_each|json_tree)\s*\(",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Function inputs outside SQL strings.</summary>
+    private static readonly Regex Inputs = new(
+        @"'(?:[^']|'')*'|(?<prefix>\bJOIN(?:\s+LATERAL)?|,\s*(?:LATERAL\s+)?)(?:\s*)(?<call>(?:json_each|json_tree)\s*\()",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -30,6 +39,7 @@ internal static class SqlJsonTable
     /// <param name="queries">Bound subqueries.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>A bound traversal or null for another source.</returns>
+    /// <exception cref="FormatException">Invalid traversal arguments.</exception>
     internal static SqlResult? Bind(string sql, SqlSubqueries? queries, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(sql);
@@ -40,17 +50,90 @@ internal static class SqlJsonTable
                 continue;
             }
 
+            var close = SqlNesting.Close(sql, source.Index + source.Length);
             var name = source.Groups["function"].Value;
-            var statement = Projection(SqlGrammar.Parse(string.Concat(sql.AsSpan(0, source.Index), "FROM ", name, sql.AsSpan(source.Index + source.Length))));
+            var statement = Projection(SqlGrammar.Parse(string.Concat(sql.AsSpan(0, source.Index), "FROM ", name, sql.AsSpan(close + 1))));
             var columns = Columns();
-            var root = source.Groups["root"];
-            var rows = Read(Literal(source.Groups["json"].Value), root.Success ? Literal(root.Value) : "$", name.Equals("json_tree", StringComparison.OrdinalIgnoreCase), token);
+            var arguments = SqlGrammar.Split(sql[(source.Index + source.Length)..close]);
+            if (arguments.Length > MaximumArguments)
+            {
+                throw new FormatException("JSON traversal requires a document and an optional path.");
+            }
+
+            var jsonArgument = Argument(arguments[0], queries);
+            var rootArgument = Argument(arguments.Length == MaximumArguments ? arguments[1] : "'$'", queries);
+            var rows = ReadBound(jsonArgument, rootArgument, name.Equals("json_tree", StringComparison.OrdinalIgnoreCase), token);
             var qualified = new Dictionary<string, Func<Row, object?>>(columns, StringComparer.OrdinalIgnoreCase);
             SqlProjection.Qualify(statement, columns, qualified);
             return SqlExtensions.Bind(rows, statement, qualified, token, Names, queries);
         }
 
         return null;
+    }
+
+    /// <summary>Normalizes dependent function inputs to reusable derived relations.</summary>
+    /// <param name="sql">Original statement.</param>
+    /// <returns>Normalized statement.</returns>
+    internal static string Expand(string sql)
+    {
+        if (!sql.Contains("json_each", StringComparison.OrdinalIgnoreCase) && !sql.Contains("json_tree", StringComparison.OrdinalIgnoreCase))
+        {
+            return sql;
+        }
+
+        var matches = Inputs.Matches(sql);
+        for (var index = matches.Count - 1; index >= 0; index--)
+        {
+            var match = matches[index];
+            if (!match.Groups["call"].Success)
+            {
+                continue;
+            }
+
+            var close = SqlNesting.Close(sql, match.Index + match.Length);
+            var prefix = match.Groups["prefix"].Value;
+            if (prefix.StartsWith(','))
+            {
+                prefix = ", LATERAL";
+            }
+
+            var call = sql[match.Groups["call"].Index..(close + 1)];
+            sql = $"{sql[..match.Index]}{prefix} (SELECT * FROM {call}){sql[(close + 1)..]}";
+        }
+
+        return sql;
+    }
+
+    /// <summary>Binds an argument without putting document values into SQL.</summary>
+    /// <param name="text">Argument expression.</param>
+    /// <param name="queries">Enclosing parameters.</param>
+    /// <returns>Bound scalar reader.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Func<int, object?> Argument(string text, SqlSubqueries? queries) =>
+        new SqlExpression<int>(text, [], predicate: true) { Outer = queries?.Outer }.Bind();
+
+    /// <summary>Reads argument cells anew for every dependent scan.</summary>
+    /// <param name="json">Document reader.</param>
+    /// <param name="root">Path reader.</param>
+    /// <param name="tree">Recursive mode.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Traversal rows.</returns>
+    /// <exception cref="FormatException">An argument has an invalid type.</exception>
+    private static async IAsyncEnumerable<Row> ReadBound(Func<int, object?> json, Func<int, object?> root, bool tree, [EnumeratorCancellation] CancellationToken token)
+    {
+        await Task.CompletedTask.ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        var document = json(0);
+        var path = root(0);
+        if (document is not null and not string || path is not null and not string)
+        {
+            throw new FormatException("JSON table arguments must be text or NULL.");
+        }
+
+        foreach (var row in Read((string?)document, (string?)path, tree, token))
+        {
+            yield return row;
+        }
     }
 
     /// <summary>Expands qualified stars while excluding virtual fields.</summary>
@@ -114,20 +197,14 @@ internal static class SqlJsonTable
         return columns;
     }
 
-    /// <summary>Decodes a validated SQL literal.</summary>
-    /// <param name="text">Literal token.</param>
-    /// <returns>Unescaped string or SQL null.</returns>
-    private static string? Literal(string text) => text.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? null : text[1..^1].Replace("''", "'", StringComparison.Ordinal);
-
     /// <summary>Owns the parsed document until traversal completes or is disposed.</summary>
     /// <param name="json">Constant document.</param>
     /// <param name="root">Optional selection path.</param>
     /// <param name="tree">Whether to include recursive descendants.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Materialized column values with no escaping document references.</returns>
-    private static async IAsyncEnumerable<Row> Read(string? json, string? root, bool tree, [EnumeratorCancellation] CancellationToken token)
+    private static IEnumerable<Row> Read(string? json, string? root, bool tree, CancellationToken token)
     {
-        await Task.CompletedTask.ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (json is null || root is null)
         {

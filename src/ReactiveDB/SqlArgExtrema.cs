@@ -10,7 +10,7 @@ namespace ReactiveDB;
 internal static class SqlArgExtrema
 {
     /// <summary>Names used by the aggregate grammar.</summary>
-    internal const string Names = "arg_min|argmin|min_by|arg_max|argmax|max_by|arg_min_null|arg_max_null";
+    internal const string Names = "arg_min|argmin|min_by|arg_max|argmax|max_by|arg_min_null|arg_max_null|arg_min_nulls_last|arg_max_nulls_last";
 
     /// <summary>Supported names.</summary>
     private static readonly FrozenSet<string> Operations = Names.Split('|').ToFrozenSet(StringComparer.OrdinalIgnoreCase);

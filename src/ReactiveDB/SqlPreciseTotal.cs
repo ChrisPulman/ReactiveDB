@@ -16,7 +16,7 @@ internal sealed class SqlPreciseTotal
     /// <summary>Recognizes supported aggregate names.</summary>
     /// <param name="name">Normalized name.</param>
     /// <returns>Whether supported.</returns>
-    internal static bool Supports(string name) => name is "FSUM" or "SUMKAHAN" or "FAVG" or "GEOMEAN" or "GEOMETRIC_MEAN";
+    internal static bool Supports(string name) => name is "FSUM" or "SUMKAHAN" or "KAHAN_SUM" or "FAVG" or "GEOMEAN" or "GEOMETRIC_MEAN";
 
     /// <summary>Adds one non-null value.</summary>
     /// <param name="value">Numeric value.</param>

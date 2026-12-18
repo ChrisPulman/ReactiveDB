@@ -30,4 +30,11 @@ public sealed record ParquetSchemaRow(
     long? Scale,
     long? ConvertedType,
     int? LogicalType,
-    long? FieldId);
+    long? FieldId)
+{
+    /// <summary>Gets the optional child count as stored in the footer.</summary>
+    internal long? QueryChildCount { get; init; }
+
+    /// <summary>Gets the complete logical annotation label.</summary>
+    internal string? QueryLogicalType { get; init; }
+}

@@ -38,7 +38,7 @@ internal static class SqlUnicodeText
     {
         if (!strip)
         {
-            return text.Normalize(NormalizationForm.FormC);
+            return UnicodeCanonical.Compose(text);
         }
 
         if (Ascii.IsValid(text))
@@ -46,7 +46,7 @@ internal static class SqlUnicodeText
             return text;
         }
 
-        var decomposed = text.Normalize(NormalizationForm.FormD);
+        var decomposed = UnicodeCanonical.Decompose(text);
         StringBuilder? result = null;
         var start = 0;
         var position = 0;
@@ -63,6 +63,6 @@ internal static class SqlUnicodeText
         }
 
         var stripped = result is null ? text : result.Append(decomposed.AsSpan(start)).ToString();
-        return stripped.Normalize(NormalizationForm.FormC);
+        return UnicodeCanonical.Compose(stripped);
     }
 }

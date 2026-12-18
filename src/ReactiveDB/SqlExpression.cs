@@ -213,6 +213,11 @@ internal sealed class SqlExpression<T>(
             return SqlConditional<T>.Bind(args, row => args[0](row) ?? args[1](row));
         }
 
+        if (name == "CREATE_SORT_KEY")
+        {
+            return SqlSortKey.Bind(args);
+        }
+
         return name == "NEXTAFTER" && args.Count == pair
             ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
             : SqlUuid.Bind(name, args) ?? SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args) ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
@@ -651,6 +656,15 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> CatalogCall(string name)
     {
         Advance();
+        if (name == "IN_SEARCH_PATH")
+        {
+            var catalog = Value();
+            Require(",");
+            var schema = Value();
+            Require(")");
+            return row => SqlCatalogFunctions.InSearchPath(catalog(row), schema(row));
+        }
+
         if (name == "CURRENT_SCHEMAS")
         {
             var include = Value();
@@ -1074,6 +1088,11 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Cast(Func<T, object?> input, bool tolerant)
     {
         var name = _current;
+        if (Is("STRUCT"))
+        {
+            return StructCast(input);
+        }
+
         var numeric = Is("DECIMAL") || Is("NUMERIC");
         Advance();
         var scalar = numeric ? DecimalType(out name) : SqlCast.Resolve(name);
@@ -1093,6 +1112,44 @@ internal sealed class SqlExpression<T>(
         var convert = SqlListType.Bind(scalar, text.AsSpan(start, end - start), tolerant);
         var declaration = start == end ? name : name + string.Concat(text[start..end].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return new SqlCastReader<T>(input, convert, declaration, tolerant).Read;
+    }
+
+    /// <summary>Reads a named composite cast target.</summary>
+    /// <param name="input">Input reader.</param>
+    /// <returns>Typed record or list reader.</returns>
+    /// <exception cref="FormatException">Invalid target declaration.</exception>
+    private Func<T, object?> StructCast(Func<T, object?> input)
+    {
+        var start = _offset - _current.Length;
+        Advance();
+        Require("(");
+        var depth = 1;
+        while (depth > 0)
+        {
+            if (_current.Length == 0)
+            {
+                throw new FormatException("Unterminated struct target.");
+            }
+
+            depth += _current switch { "(" => 1, ")" => -1, _ => 0 };
+            Advance();
+        }
+
+        while (_current == "[")
+        {
+            Advance();
+            if (_current != "]")
+            {
+                Advance();
+            }
+
+            Require("]");
+        }
+
+        var declaration = text[start..(_offset - _current.Length)];
+        var column = new SqlColumn($"result {declaration}", [], []);
+        object? Read(T row) => column.ConvertValue(input(row));
+        return column.Structure is { } structure ? structure.Bind<T>(Read) : SqlDeclaredReader<T>.Bind(Read, declaration);
     }
 
     /// <summary>Reads optional decimal precision and scale.</summary>
