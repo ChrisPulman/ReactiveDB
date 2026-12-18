@@ -22,6 +22,9 @@ internal sealed class SqlExpression<T>(
     /// <summary>Maximum operand count per expression.</summary>
     private const int MaximumOperands = 256;
 
+    /// <summary>Error for a nonconstant first operand.</summary>
+    private const string ConstantError = "CONSTANT_OR_NULL requires a constant first operand.";
+
     /// <summary>Volatile functions prohibited inside tolerant expressions.</summary>
     private static readonly FrozenSet<string> VolatileFunctions = new[]
     {
@@ -87,6 +90,12 @@ internal sealed class SqlExpression<T>(
 
     /// <summary>Tracks tolerant expression binding scope.</summary>
     private int _tryDepth;
+
+    /// <summary>Tracks binding of a required constant expression.</summary>
+    private int _constantDepth;
+
+    /// <summary>Constant-scope depth at which each lambda parameter was introduced.</summary>
+    private Dictionary<string, int>? _constantLocals;
 
     /// <summary>Gets the enclosing lateral scope for otherwise unresolved names.</summary>
     internal SqlCorrelation? Outer { get; init; }
@@ -498,6 +507,7 @@ internal sealed class SqlExpression<T>(
         var column = SqlStructReader<T>.Resolve(columns, symbol);
         if (column is not null)
         {
+            EnsureConstantColumn(symbol);
             Reference?.Invoke(symbol);
             return column;
         }
@@ -506,12 +516,14 @@ internal sealed class SqlExpression<T>(
         {
             if (ContextAtom(symbol) is { } context)
             {
+                EnsureConstant(SqlClock.Keyword(symbol) is not null);
                 return context;
             }
 
             var identifier = symbol.Length != 0 && (char.IsLetter(symbol[0]) || symbol[0] == '_');
             if (CaptureScope(identifier, symbol) is { } outer)
             {
+                EnsureConstant(true);
                 return outer.Capture<T>(symbol);
             }
 
@@ -619,6 +631,12 @@ internal sealed class SqlExpression<T>(
         var upper = name.ToUpperInvariant();
         ValidateTryFunction(upper);
 
+        if (_constantDepth > 0)
+        {
+            EnsureConstant(VolatileFunctions.Contains(upper) || IsReduction(upper)
+                || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC" || SqlClock.Function(upper) is not null);
+        }
+
         return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper) : ContextCall(name, upper);
     }
 
@@ -719,7 +737,7 @@ internal sealed class SqlExpression<T>(
         _tryDepth += upper == "TRY" ? 1 : 0;
         try
         {
-            return BindOrdinary(upper, Arguments(")"));
+            return BindOrdinary(upper, upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")"));
         }
         finally
         {
@@ -742,9 +760,36 @@ internal sealed class SqlExpression<T>(
     /// <exception cref="FormatException">Scalar subquery child.</exception>
     private void ValidateTryOperand()
     {
-        if (_tryDepth > 0 && (_current.Equals("SELECT", StringComparison.OrdinalIgnoreCase) || IsSubqueryOperand(_current)))
+        if ((_tryDepth > 0 || _constantDepth > 0) && (_current.Equals("SELECT", StringComparison.OrdinalIgnoreCase) || IsSubqueryOperand(_current)))
         {
-            throw new FormatException("TRY cannot contain a scalar subquery.");
+            throw new FormatException(_constantDepth > 0 ? ConstantError : "TRY cannot contain a scalar subquery.");
+        }
+    }
+
+    /// <summary>Rejects a nonconstant construct in a constant-only scope.</summary>
+    /// <param name="nonconstant">Whether the construct depends on a row or volatile state.</param>
+    /// <exception cref="FormatException">A constant expression is required.</exception>
+    private void EnsureConstant(bool nonconstant)
+    {
+        if (_constantDepth > 0 && nonconstant)
+        {
+            throw new FormatException(ConstantError);
+        }
+    }
+
+    /// <summary>Checks whether a name is local to the active constant expression.</summary>
+    /// <param name="symbol">Resolved name.</param>
+    /// <returns>Whether the current scope introduced the lambda parameter.</returns>
+    private bool IsConstantLocal(string symbol) =>
+        _constantLocals is not null && _constantLocals.TryGetValue(symbol, out var depth) && depth == _constantDepth;
+
+    /// <summary>Rejects a captured column when binding a constant expression.</summary>
+    /// <param name="symbol">Resolved column name.</param>
+    private void EnsureConstantColumn(string symbol)
+    {
+        if (_constantDepth > 0)
+        {
+            EnsureConstant(!IsConstantLocal(symbol));
         }
     }
 
@@ -755,6 +800,7 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> BindOrdinary(string name, List<Func<T, object?>> args)
     {
         const int pair = 2;
+        EnsureConstant(name == "AGE" && args.Count == 1);
         if (name == "XOR" && args.Count == pair)
         {
             return row => SqlBits.Binary(args[0](row), args[1](row), name);
@@ -875,6 +921,8 @@ internal sealed class SqlExpression<T>(
             _offset = start,
             _remaining = _remaining,
             _tryDepth = _tryDepth,
+            _constantDepth = _constantDepth,
+            _constantLocals = ConstantLocals(names),
             Outer = Outer,
             LocalName = LocalName,
             Reference = Reference is null ? null : symbol =>
@@ -887,6 +935,27 @@ internal sealed class SqlExpression<T>(
         };
         parser.Advance();
         return parser;
+    }
+
+    /// <summary>Copies visible constant-scope locals and adds the new lambda parameters.</summary>
+    /// <param name="names">Names introduced by the lambda.</param>
+    /// <returns>Local names and their binding depths, or null outside a constant scope.</returns>
+    private Dictionary<string, int>? ConstantLocals(string[] names)
+    {
+        if (_constantDepth == 0)
+        {
+            return null;
+        }
+
+        var locals = _constantLocals is null
+            ? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, int>(_constantLocals, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
+        {
+            locals[name] = _constantDepth;
+        }
+
+        return locals;
     }
 
     /// <summary>Continues after a nested lambda with the remaining operand budget.</summary>
@@ -953,6 +1022,34 @@ internal sealed class SqlExpression<T>(
         }
 
         Require(close);
+        return args;
+    }
+
+    /// <summary>Reads the first argument in a constant-only binding scope.</summary>
+    /// <returns>Bound readers in source order.</returns>
+    private List<Func<T, object?>> ConstantOrNullArguments()
+    {
+        var args = new List<Func<T, object?>>();
+        if (_current != ")")
+        {
+            _constantDepth++;
+            try
+            {
+                args.Add(Value());
+            }
+            finally
+            {
+                _constantDepth--;
+            }
+
+            while (_current == ",")
+            {
+                Advance();
+                args.Add(Value());
+            }
+        }
+
+        Require(")");
         return args;
     }
 
