@@ -1,0 +1,3 @@
+# JSON stream inference
+
+QueryJsonAutoAsync(sampleSize, maxObjectBytes, sql, cancellationToken) samples a positive bounded prefix and replays it once without seeking. Reader calls read_json_auto('input'), read_json('input') and read_ndjson_auto('input') bind the caller-owned stream. Columns follow first appearance in the sample. Missing fields are null; later unknown fields are ignored. Duplicate names use the last value, case insensitively. Integers, decimals, floating numbers, strings and booleans retain CLR primitive values; nested arrays and objects are independent JsonElement values. Parser depth is bounded by System.Text.Json's default. Nonobject records fail. Both record bytes and sample count are bounded; SQL operators can have their own buffering requirements.
