@@ -1,0 +1,1 @@
+Comparison quantifiers accept a single-column subquery. ANY and SOME reduce comparisons with SQL OR; ALL reduces them with SQL AND. Empty inputs yield false for ANY/SOME and true for ALL, including a NULL left operand. Unknown results remain NULL in projections and are rejected by WHERE. A decisive true for ANY/SOME or false for ALL overrides unknown comparisons.
