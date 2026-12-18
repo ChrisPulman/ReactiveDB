@@ -15,6 +15,7 @@ internal static class SqlTypeInspection
     /// <exception cref="FormatException">Incorrect argument count.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args) => name switch
     {
+        "REPLACE_TYPE" => SqlReplaceType.Bind(args),
         "CAST_TO_TYPE" => SqlCastToType.Bind(args),
         _ => Inspect(name, args),
     };
