@@ -24,10 +24,11 @@ internal static class SqlTemporalSeries
     /// <param name="alias">Output column alias.</param>
     /// <param name="projection">Projection syntax.</param>
     /// <param name="queries">Bound subqueries.</param>
+    /// <param name="ordinality">Whether to append source row numbers.</param>
     /// <param name="token">Scan cancellation.</param>
     /// <returns>Projected lazy timestamps.</returns>
     /// <exception cref="FormatException">Invalid arguments or step.</exception>
-    internal static SqlResult Bind(string arguments, string name, string alias, Match projection, SqlSubqueries? queries, CancellationToken token)
+    internal static SqlResult Bind(string arguments, string name, string alias, Match projection, SqlSubqueries? queries, bool ordinality, CancellationToken token)
     {
         const int argumentCount = 3;
         var parts = SqlGrammar.Split(arguments);
@@ -47,14 +48,13 @@ internal static class SqlTemporalSeries
                 throw new FormatException("Temporal series require an interval step.");
             }
 
-            var positive = step.Months > 0 || step.Days > 0 || step.Microseconds > 0;
-            var negative = step.Months < 0 || step.Days < 0 || step.Microseconds < 0;
-            if (positive == negative)
-            {
-                throw new FormatException("Temporal series steps must be nonzero with consistent component signs.");
-            }
-
+            var positive = Direction(step);
             source = Enumerate(start, stop, step, positive, name == "generate_series", token);
+        }
+
+        if (ordinality)
+        {
+            return SqlOrdinality.Bind(source, name, alias, projection, queries, "TIMESTAMP", token);
         }
 
         var columns = new Dictionary<string, Func<DateTime, object?>> { [alias.Length == 0 ? name : alias] = SqlDeclaredReader<DateTime>.Bind(static value => value, "TIMESTAMP") };
