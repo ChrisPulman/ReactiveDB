@@ -51,6 +51,7 @@ internal sealed class SqlWindowProjection<T>
     {
         var outer = Scope(queries);
         order = SqlProjection.OutputOrder(order, names);
+        Declarations = Declare(names);
         _names = names;
         _readers = new Func<T, object?>?[names.Length];
         var outputs = new Dictionary<string, Func<Dictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -89,6 +90,9 @@ internal sealed class SqlWindowProjection<T>
 
     /// <summary>Gets final output ordering.</summary>
     internal SqlOrder[] Order { get; }
+
+    /// <summary>Gets declared result types by output position, independent of observed rows.</summary>
+    internal string?[]? Declarations { get; }
 
     /// <summary>Materializes filtered rows once for all orderings.</summary>
     /// <param name="source">Asynchronous source.</param>
@@ -227,6 +231,26 @@ internal sealed class SqlWindowProjection<T>
     /// <returns>Enclosing scope.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static SqlCorrelation? Scope(SqlSubqueries? queries) => queries?.Outer;
+
+    /// <summary>Declares outputs that are exactly one windowed conditional count.</summary>
+    /// <param name="names">Aliased output expressions.</param>
+    /// <returns>Declared types by output position, or null when none are known.</returns>
+    private static string?[]? Declare(string[] names)
+    {
+        string?[]? types = null;
+        for (var index = 0; index < names.Length; index++)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(names[index]);
+            var input = alias.Success ? alias.Groups["input"].Value : names[index];
+            if (SqlWindowExpressions.Find(input) is [var operand] && operand.Start == 0 && operand.Length == input.Length
+                && SqlCountIf.Supports(SqlGrammar.WindowCall.Match(input).Groups["function"].Value))
+            {
+                (types ??= new string?[names.Length])[index] = SqlCountIf.Declaration;
+            }
+        }
+
+        return types;
+    }
 
     /// <summary>Binds composed scalar outputs.</summary>
     /// <param name="input">Expression.</param>
