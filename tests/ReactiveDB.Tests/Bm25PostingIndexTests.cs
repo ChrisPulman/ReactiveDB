@@ -112,4 +112,20 @@ public sealed class Bm25PostingIndexTests
         await Assert.That(results[0].Key).IsEqualTo(Fourth);
         await Assert.That(results[Third].Key).IsEqualTo(1);
     }
+
+    /// <summary>Retains source order for equal scores split across an odd-sized merge.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task StableAcrossRuns()
+    {
+        KeyValuePair<object, IReadOnlyList<string>>[] documents =
+            [new("first", ["a"]), new("middle", ["a", "b"]), new("second", ["a"]), new("long", ["a", "b", "b"]), new("third", ["a"])];
+        var index = new Bm25PostingIndex(documents, CancellationToken.None);
+        var results = index.Search([["a"]], false, DefaultK, DefaultB, CancellationToken.None);
+        await Assert.That(results[0].Key).IsEqualTo("first");
+        await Assert.That(results[1].Key).IsEqualTo("second");
+        await Assert.That(results[Second].Key).IsEqualTo("third");
+        await Assert.That(results[Third].Key).IsEqualTo("middle");
+        await Assert.That(results[Fourth].Key).IsEqualTo("long");
+    }
 }

@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Immutable positional posting snapshot with positive BM25 relevance scores.</summary>
 internal sealed class Bm25PostingIndex
 {
+    /// <summary>Number of sorted runs combined by each merge.</summary>
+    private const int MergeFanIn = 2;
+
     /// <summary>Document keys in stable source order.</summary>
     private readonly object[] _keys;
 
@@ -177,22 +180,74 @@ internal sealed class Bm25PostingIndex
     /// <returns>The computed result.</returns>
     private static List<KeyValuePair<object, double>> StableRank(List<KeyValuePair<object, double>> results, CancellationToken cancellationToken)
     {
-        var ranked = new PriorityQueue<KeyValuePair<object, double>, (double Score, int Ordinal)>(results.Count);
-        for (var ordinal = 0; ordinal < results.Count; ordinal++)
+        var hits = CollectionsMarshal.AsSpan(results);
+        for (var index = 1; index < hits.Length; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var result = results[ordinal];
-            ranked.Enqueue(result, (-result.Value, ordinal));
-        }
+            if (hits[index - 1].Value >= hits[index].Value)
+            {
+                continue;
+            }
 
-        results.Clear();
-        while (ranked.TryDequeue(out var result, out _))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            results.Add(result);
+            var pool = System.Buffers.ArrayPool<KeyValuePair<object, double>>.Shared;
+            var buffer = pool.Rent(hits.Length / MergeFanIn);
+            try
+            {
+                MergeRank(hits, buffer, cancellationToken);
+            }
+            finally
+            {
+                pool.Return(buffer, clearArray: true);
+            }
+
+            break;
         }
 
         return results;
+    }
+
+    /// <summary>Stably merges descending runs using scratch space for only the left half.</summary>
+    /// <param name="hits">Contiguous source-ordered hits.</param>
+    /// <param name="scratch">Reusable merge storage.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    private static void MergeRank(Span<KeyValuePair<object, double>> hits, Span<KeyValuePair<object, double>> scratch, CancellationToken cancellationToken)
+    {
+        if (hits.Length <= 1)
+        {
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var middle = hits.Length / MergeFanIn;
+        MergeRank(hits[..middle], scratch, cancellationToken);
+        MergeRank(hits[middle..], scratch, cancellationToken);
+        if (hits[middle - 1].Value >= hits[middle].Value)
+        {
+            return;
+        }
+
+        hits[..middle].CopyTo(scratch);
+        var left = 0;
+        var right = middle;
+        var output = 0;
+        while (left < middle && right < hits.Length)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (scratch[left].Value >= hits[right].Value)
+            {
+                hits[output] = scratch[left];
+                left++;
+            }
+            else
+            {
+                hits[output] = hits[right];
+                right++;
+            }
+
+            output++;
+        }
+
+        scratch[left..middle].CopyTo(hits[output..]);
     }
 
     /// <summary>Scores matching document ordinals.</summary>
