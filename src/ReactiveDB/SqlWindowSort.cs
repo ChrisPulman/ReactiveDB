@@ -18,8 +18,9 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs
     /// <summary>Sorts results with stable source-position ties.</summary>
     /// <param name="source">Source rows.</param>
     /// <param name="results">Window outputs.</param>
+    /// <param name="token">Query cancellation observed before each row's keys are read.</param>
     /// <returns>Ordered outputs.</returns>
-    internal List<Dictionary<string, object?>> Apply(List<T> source, List<Dictionary<string, object?>> results)
+    internal List<Dictionary<string, object?>> Apply(List<T> source, List<Dictionary<string, object?>> results, CancellationToken token)
     {
         var keys = new object?[order.Length][];
         for (var term = 0; term < order.Length; term++)
@@ -30,6 +31,7 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs
         var indices = new int[source.Count];
         for (var i = 0; i < source.Count; i++)
         {
+            token.ThrowIfCancellationRequested();
             indices[i] = i;
             for (var j = 0; j < order.Length; j++)
             {
