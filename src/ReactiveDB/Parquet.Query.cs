@@ -21,7 +21,7 @@ public static partial class Parquet
 
     /// <summary>Recognizes quoted tokens and input functions.</summary>
     private static readonly Regex ParquetQueryPattern = new(
-        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan|parquet_file_metadata|parquet_metadata)\\s*\\(\\s*'input'\\s*\\)",
+        "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\b(?:read_parquet|parquet_scan|parquet_file_metadata|parquet_metadata|parquet_schema|parquet_kv_metadata)\\s*\\(\\s*'input'\\s*\\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -36,6 +36,23 @@ public static partial class Parquet
     {
         ArgumentNullException.ThrowIfNull(sql);
         var rows = ReadAsync(source, cancellationToken);
+        var (bound, function) = BindParquetSource(sql);
+        return function?.ToUpperInvariant() switch
+        {
+            null => throw new FormatException("Expected a Parquet function over the input stream."),
+            "PARQUET_FILE_METADATA" => QueryMetadataAsync(source, bound, true, cancellationToken),
+            "PARQUET_METADATA" => QueryMetadataAsync(source, bound, false, cancellationToken),
+            "PARQUET_SCHEMA" or "PARQUET_KV_METADATA" => throw new FormatException("Use the dedicated metadata query API."),
+            _ => ExecuteParquetQueryAsync(source, rows, bound, cancellationToken),
+        };
+    }
+
+    /// <summary>Binds scoped caller stream sources.</summary>
+    /// <param name="sql">The SQL query.</param>
+    /// <returns>The bound SQL and function.</returns>
+    /// <exception cref="FormatException">A source is invalid or mixed.</exception>
+    private static (string Bound, string? Function) BindParquetSource(string sql)
+    {
         string? function = null;
         var normalized = SqlComments.Normalize(sql);
         var tokens = ParquetTokens.Matches(normalized);
@@ -72,13 +89,7 @@ public static partial class Parquet
             throw new FormatException("Expected a Parquet function over the input stream.");
         }
 
-        return function?.ToUpperInvariant() switch
-        {
-            null => throw new FormatException("Expected a Parquet function over the input stream."),
-            "PARQUET_FILE_METADATA" => QueryMetadataAsync(source, bound, true, cancellationToken),
-            "PARQUET_METADATA" => QueryMetadataAsync(source, bound, false, cancellationToken),
-            _ => ExecuteParquetQueryAsync(source, rows, bound, cancellationToken),
-        };
+        return (bound, function);
     }
 
     /// <summary>Finds scoped local relation visibility positions.</summary>
