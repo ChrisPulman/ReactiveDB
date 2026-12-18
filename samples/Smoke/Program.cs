@@ -201,13 +201,15 @@ try
     _ = await recovered.ExecuteSqlAsync("INSERT INTO details (code) VALUES (1)", CancellationToken.None).ConfigureAwait(false);
     _ = await recovered.ExecuteSqlAsync("UPDATE details SET quantity = DEFAULT WHERE code = 1", CancellationToken.None).ConfigureAwait(false);
     var matches = await recovered.Current.QuerySql("SELECT code FROM units WHERE code = 1", CancellationToken.None).CountAsync().ConfigureAwait(false);
+    var plan = recovered.Current.QuerySql("EXPLAIN SELECT code FROM details WHERE code IN (1, 1, -1, NULL) LIMIT 1", CancellationToken.None);
+    var candidates = await plan.FirstAsync(static row => row["explain_key"] is "scan_candidate_rows").ConfigureAwait(false);
     _ = await recovered.ExecuteSqlAsync("DROP INDEX copied_id", CancellationToken.None).ConfigureAwait(false);
     var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
     var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
     const int expectedDetails = 2;
-    if (!await Smoke.PortableChecks.VerifyAsync(directory.FullName).ConfigureAwait(false)
+    if (candidates["explain_value"] is not "2" || !await Smoke.PortableChecks.VerifyAsync(directory.FullName).ConfigureAwait(false)
         || !await Smoke.DurableChecks.VerifyWritesAsync(recovered, expectedDetails).ConfigureAwait(false) || matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
     {
         return 1;
