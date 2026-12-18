@@ -4,39 +4,53 @@ ReactiveDB remains under development. Production readiness requires evidence for
 
 This file contains open work only. Each task gets its own worktree, agent and reviewable PR. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
 
+## Issue and milestone tracking
+
+Each readiness ID has one corresponding GitHub issue. Track child work in that issue's checklist. Use `Refs #number` in PRs that contribute to an issue; use `Closes #number` only when completion has been verified and the task is removed from this file. The eight historical closures remain preserved in GitHub.
+
+Milestone counts represent readiness requirements, not effort:
+
+- [M1 Durability & Recovery](https://github.com/ChrisPulman/ReactiveDB/milestone/1): R07, R08 (2 requirements)
+- [M2 API & Platform Stability](https://github.com/ChrisPulman/ReactiveDB/milestone/2): R10, R12, R13 (3 requirements)
+- [M3 SQL Feature Parity](https://github.com/ChrisPulman/ReactiveDB/milestone/3): R14, R15 (2 requirements)
+- [M4 Database Engine](https://github.com/ChrisPulman/ReactiveDB/milestone/4): R16–R18 (3 requirements)
+- [M5 Data Interoperability](https://github.com/ChrisPulman/ReactiveDB/milestone/5): R19 (1 requirement)
+- [M6 Performance & Security](https://github.com/ChrisPulman/ReactiveDB/milestone/6): R20–R22 (3 requirements)
+- [M7 Production Release](https://github.com/ChrisPulman/ReactiveDB/milestone/7): R23–R25 (3 requirements)
+
 ## Recovery and correctness blockers
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R07 | Establish power-loss durability | Define when a write is durably acknowledged, audit flush and replacement behavior, and verify the contract with filesystem and machine interruption experiments. Publish platform-specific guarantees and limitations with reproducible evidence. |
-| R08 | Stabilize the storage format and upgrades | Version the checkpoint and journal formats. Keep fixtures from released versions and verify forward rejection, supported migration, rollback protection and recovery of interrupted migrations. |
+| R07 | Establish power-loss durability ([#326](https://github.com/ChrisPulman/ReactiveDB/issues/326)) | Define when a write is durably acknowledged, audit flush and replacement behavior, and verify the contract with filesystem and machine interruption experiments. Publish platform-specific guarantees and limitations with reproducible evidence. |
+| R08 | Stabilize the storage format and upgrades ([#327](https://github.com/ChrisPulman/ReactiveDB/issues/327)) | Version the checkpoint and journal formats. Keep fixtures from released versions and verify forward rejection, supported migration, rollback protection and recovery of interrupted migrations. |
 
 ## API and platform blockers
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R10 | Audit asynchronous execution | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
-| R12 | Establish the supported platform matrix | Publish supported operating systems and CPU architectures. Execute build, TUnit, persistence recovery and Native AOT checks for every claimed combination on .NET 10 and .NET 11 with analyzer versions 5.6.2 and zero warnings. |
-| R13 | Stabilize the public API | Review ownership, thread safety, exceptions, nullability, source-generated serialization and disposal. Add API compatibility checks and compile all documented examples against packaged assemblies. |
+| R10 | Audit asynchronous execution ([#328](https://github.com/ChrisPulman/ReactiveDB/issues/328)) | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
+| R12 | Establish the supported platform matrix ([#329](https://github.com/ChrisPulman/ReactiveDB/issues/329)) | Publish supported operating systems and CPU architectures. Execute build, TUnit, persistence recovery and Native AOT checks for every claimed combination on .NET 10 and .NET 11 with analyzer versions 5.6.2 and zero warnings. |
+| R13 | Stabilize the public API ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)) | Review ownership, thread safety, exceptions, nullability, source-generated serialization and disposal. Add API compatibility checks and compile all documented examples against packaged assemblies. |
 
 ## Complete engine scope blockers
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R14 | Build and close the SQL conformance inventory | Inventory statements, expressions, transactions, catalog behavior, joins, aggregates, windows and recursion. Implement missing grammar identified by the inventory. Each inventory entry has executable semantic and error tests. |
-| R15 | Complete types and scalar and aggregate functions | Inventory type conversion, precision, overflow, null semantics, collations, temporal behavior and nested types. Implement missing functions and check type inference for nested results in empty or all-null queries. Verify edge cases and persisted round trips. |
-| R16 | Implement page-based storage | Define and implement page layout, allocation, reclamation and integrity validation. Verify large data, crash recovery and compatibility with the documented file contract. |
-| R17 | Implement and validate query optimization | Add plan inspection and correctness-preserving optimization with statistics and indexes. Test equivalent results across optimized and reference execution paths and representative data distributions. |
-| R18 | Complete vectorized execution | Implement the execution operators needed for the full query scope. Demonstrate result equivalence, cancellation and allocation behavior for scalar and vectorized paths. |
-| R19 | Complete interchange and extension capabilities | Inventory required import, export and extension features, including Parquet. Implement pure C# Native AOT-compatible paths and test schema fidelity, invalid input, round trips and platform support. |
+| R14 | Build and close the SQL conformance inventory ([#331](https://github.com/ChrisPulman/ReactiveDB/issues/331)) | Inventory statements, expressions, transactions, catalog behavior, joins, aggregates, windows and recursion. Implement missing grammar identified by the inventory. Each inventory entry has executable semantic and error tests. |
+| R15 | Complete types and scalar and aggregate functions ([#332](https://github.com/ChrisPulman/ReactiveDB/issues/332)) | Inventory type conversion, precision, overflow, null semantics, collations, temporal behavior and nested types. Implement missing functions and check type inference for nested results in empty or all-null queries. Verify edge cases and persisted round trips. |
+| R16 | Implement page-based storage ([#333](https://github.com/ChrisPulman/ReactiveDB/issues/333)) | Define and implement page layout, allocation, reclamation and integrity validation. Verify large data, crash recovery and compatibility with the documented file contract. |
+| R17 | Implement and validate query optimization ([#334](https://github.com/ChrisPulman/ReactiveDB/issues/334)) | Add plan inspection and correctness-preserving optimization with statistics and indexes. Test equivalent results across optimized and reference execution paths and representative data distributions. |
+| R18 | Complete vectorized execution ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)) | Implement the execution operators needed for the full query scope. Demonstrate result equivalence, cancellation and allocation behavior for scalar and vectorized paths. |
+| R19 | Complete interchange and extension capabilities ([#336](https://github.com/ChrisPulman/ReactiveDB/issues/336)) | Inventory required import, export and extension features, including Parquet. Implement pure C# Native AOT-compatible paths and test schema fidelity, invalid input, round trips and platform support. |
 
 ## Performance, security and release blockers
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R20 | Establish representative performance gates | Record reproducible microbenchmarks and end-to-end read, write, join, aggregation and recovery workloads. Measure latency, throughput and allocations across dataset sizes. Agree workload-specific acceptance limits from requirements and keep regression evidence in CI artifacts. |
-| R21 | Run sustained resource and capacity tests | Exercise long-lived readers, writers and watches with bounded memory and file growth. Verify behavior near supported data and resource limits and document measured capacity. |
-| R22 | Complete security review and malformed-input testing | Review SQL, CSV, snapshot and journal trust boundaries, file paths and dependencies. Fuzz parsers with bounded execution and retain regressions. Resolve findings and publish the security reporting process and supported-version policy. |
-| R23 | Complete release supply-chain verification | Rehearse the signed release workflow with actual repository configuration. Verify package and embedded assembly signatures, symbols, provenance and dependency inventory. Test a clean install of the exact signed artifact before publication. |
-| R24 | Provide operational guidance and diagnostics | Document safe backup, recovery, integrity checking, storage growth, failure handling and version upgrades. Expose diagnostics sufficient to identify slow queries and persistence failures without revealing sensitive row values. Validate runbooks through automated drills. |
-| R25 | Complete release acceptance | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |
+| R20 | Establish representative performance gates ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)) | Record reproducible microbenchmarks and end-to-end read, write, join, aggregation and recovery workloads. Measure latency, throughput and allocations across dataset sizes. Agree workload-specific acceptance limits from requirements and keep regression evidence in CI artifacts. |
+| R21 | Run sustained resource and capacity tests ([#338](https://github.com/ChrisPulman/ReactiveDB/issues/338)) | Exercise long-lived readers, writers and watches with bounded memory and file growth. Verify behavior near supported data and resource limits and document measured capacity. |
+| R22 | Complete security review and malformed-input testing ([#339](https://github.com/ChrisPulman/ReactiveDB/issues/339)) | Review SQL, CSV, snapshot and journal trust boundaries, file paths and dependencies. Fuzz parsers with bounded execution and retain regressions. Resolve findings and publish the security reporting process and supported-version policy. |
+| R23 | Complete release supply-chain verification ([#340](https://github.com/ChrisPulman/ReactiveDB/issues/340)) | Rehearse the signed release workflow with actual repository configuration. Verify package and embedded assembly signatures, symbols, provenance and dependency inventory. Test a clean install of the exact signed artifact before publication. |
+| R24 | Provide operational guidance and diagnostics ([#341](https://github.com/ChrisPulman/ReactiveDB/issues/341)) | Document safe backup, recovery, integrity checking, storage growth, failure handling and version upgrades. Expose diagnostics sufficient to identify slow queries and persistence failures without revealing sensitive row values. Validate runbooks through automated drills. |
+| R25 | Complete release acceptance ([#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)) | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |
