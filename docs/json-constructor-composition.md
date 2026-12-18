@@ -1,0 +1,9 @@
+# JSON constructor composition
+
+JSON constructors retain the SQL `JSON` declaration while exposing JSON text as a CLR string. `json_array(json('{"x":1}'))` produces `[{"x":1}]`; `json_array('{"x":1}')` produces `["{\"x\":1}"]`. Constructors inspect the argument's SQL declaration, never its character content, to decide whether to embed a document.
+
+The declaration is retained by `json`, `to_json`, `json_quote`, `row_to_json`, `array_to_json`, `json_object`, `json_array`, `json_merge_patch`, `json_deep_merge`, `json_merge_patch_diff`, `json_normalize`, `json_strip_nulls`, and the document editing functions. `json_pretty` returns `VARCHAR`, so its formatted output is quoted when passed to a constructor. Direct derived projections retain this metadata, including multiple projection levels. Explicit casts to `VARCHAR` restore string serialization; casts to `JSON` validate string contents and permit document embedding. Non-string casts reuse constructor serialization for supported SQL values. `TRY_CAST` returns SQL NULL for malformed or unsupported input. Postfix `::JSON` uses the same conversion.
+
+Nested document embedding preserves duplicate object keys. JSON `null` remains the non-null text `null`; SQL NULL remains a null CLR value. Both become a JSON null element when placed in an array, but `IS NULL` distinguishes them before serialization. Existing merge and delta algorithms retain their own object-key and null handling.
+
+This support applies to arguments whose expression readers carry the `JSON` declaration. Arbitrary text, untyped CLR strings, and document text inside untyped CLR collections remain strings. JSON extraction, aggregates, user functions, and other expressions only participate when they independently retain a JSON declaration; constructors do not infer document identity from text.

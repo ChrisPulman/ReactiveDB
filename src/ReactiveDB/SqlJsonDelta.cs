@@ -23,38 +23,40 @@ internal static class SqlJsonDelta
             throw new FormatException("Invalid JSON delta argument count.");
         }
 
-        return row =>
-        {
-            JsonNode? result = null;
-            var isSqlNull = true;
-            for (var index = 0; index < args.Count; index++)
+        return SqlDeclaredReader<T>.Bind(
+            row =>
             {
-                var value = args[index](row);
-                if (value is null)
+                JsonNode? result = null;
+                var isSqlNull = true;
+                for (var index = 0; index < args.Count; index++)
                 {
-                    if (diff && index > 0)
+                    var value = args[index](row);
+                    if (value is null)
                     {
-                        return null;
+                        if (diff && index > 0)
+                        {
+                            return null;
+                        }
+
+                        result = null;
+                        isSqlNull = true;
+                        continue;
                     }
 
-                    result = null;
-                    isSqlNull = true;
-                    continue;
+                    var patch = Parse(value);
+                    if (index == 0 || isSqlNull)
+                    {
+                        result = patch;
+                        isSqlNull = false;
+                        continue;
+                    }
+
+                    result = diff ? Difference(result, patch) : Merge(result, patch);
                 }
 
-                var patch = Parse(value);
-                if (index == 0 || isSqlNull)
-                {
-                    result = patch;
-                    isSqlNull = false;
-                    continue;
-                }
-
-                result = diff ? Difference(result, patch) : Merge(result, patch);
-            }
-
-            return isSqlNull ? null : result?.ToJsonString() ?? "null";
-        };
+                return isSqlNull ? null : result?.ToJsonString() ?? "null";
+            },
+            "JSON");
     }
 
     /// <summary>Parses a bounded JSON document.</summary>

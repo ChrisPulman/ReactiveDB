@@ -37,7 +37,7 @@ internal static class SqlJsonCompact
             throw new FormatException($"{name} requires one argument.");
         }
 
-        return row => Format(args[0](row), name == "JSON_PRETTY");
+        return SqlDeclaredReader<T>.Bind(row => Format(args[0](row), name == "JSON_PRETTY"), name == "JSON" ? name : "VARCHAR");
     }
 
     /// <summary>Parses and formats a JSON document.</summary>
