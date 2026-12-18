@@ -92,9 +92,13 @@ public static partial class Parquet
     /// <summary>Enumerates validated row groups in file order.</summary>
     /// <param name="source">The readable, seekable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
+    /// <param name="exclude">Optional conservative group exclusion predicate.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(Stream source, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
+        Stream source,
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        Func<Dictionary<int, object>, bool>? exclude = null)
     {
         var (metadata, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
         var schema = ReadSchema(metadata);
@@ -111,6 +115,12 @@ public static partial class Parquet
                 throw new FormatException("Invalid row group dimensions.");
             }
 
+            total = checked(total + rows);
+            if (exclude?.Invoke(group) == true)
+            {
+                continue;
+            }
+
             var columns = new object?[chunks.Count][];
             var names = new string[chunks.Count];
             for (var column = 0; column < chunks.Count; column++)
@@ -123,8 +133,6 @@ public static partial class Parquet
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return ReadRow(names, columns, row);
             }
-
-            total = checked(total + rows);
         }
 
         if (total != ReadNumber(metadata, ReadValue3))
