@@ -189,6 +189,7 @@ public static class SqlExtensions
             {
                 _window = BindWindow(grouped, qualify, order, definitions, queries, distinct is not null);
                 _order = _window.Order;
+                CastTypes = _window.Declarations;
             }
             else if (qualify.Length != 0)
             {
@@ -198,6 +199,7 @@ public static class SqlExtensions
             {
                 _aggregate = new(_names, group, _mapping, order, having, SqlComparison.Values, queries);
                 _order = _aggregate.Order;
+                CastTypes = _aggregate.Declarations;
             }
             else
             {
