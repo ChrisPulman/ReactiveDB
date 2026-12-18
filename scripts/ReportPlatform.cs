@@ -52,7 +52,8 @@ var root = Path.GetPathRoot(Environment.CurrentDirectory) ?? throw new InvalidOp
 var report = new System.Text.StringBuilder($"## Platform: {args[0]}\n\n```text\nOS: {RuntimeInformation.OSDescription}\n"
     + $"OS CPU: {RuntimeInformation.OSArchitecture}\nProcess CPU: {RuntimeInformation.ProcessArchitecture}\n"
     + $"RID: {RuntimeInformation.RuntimeIdentifier}\nRuntime: {RuntimeInformation.FrameworkDescription}\n"
-    + $"Filesystem: {new DriveInfo(root).DriveFormat}\nCulture: {CultureInfo.CurrentCulture.Name}\nZone: {TimeZoneInfo.Local.Id}\n```\n");
+    + $"Filesystem: {new DriveInfo(root).DriveFormat}\nCulture: {CultureInfo.CurrentCulture.Name}\nZone: {TimeZoneInfo.Local.Id}\n"
+    + $"libc: {DescribeLibc()}\n```\n");
 
 foreach (var tool in new[] { "dotnet", "clang", "cmake" })
 {
@@ -99,3 +100,24 @@ if (os != expected.Item1 || RuntimeInformation.OSArchitecture != expected.Item2
 {
     throw new InvalidOperationException("Native OS, CPU, process or RID mismatch.");
 }
+
+// Records the observed C library; a hosted image does not establish a minimum supported version.
+static string DescribeLibc()
+{
+    if (!OperatingSystem.IsLinux())
+    {
+        return "not applicable";
+    }
+
+    try
+    {
+        return $"glibc {Marshal.PtrToStringUTF8(GetGlibcVersion())}";
+    }
+    catch (EntryPointNotFoundException)
+    {
+        return "non-glibc; version unavailable";
+    }
+}
+
+[DllImport("libc", EntryPoint = "gnu_get_libc_version")]
+static extern IntPtr GetGlibcVersion();
