@@ -6,17 +6,17 @@ This file contains open work only. Each task gets its own worktree, agent and re
 
 ## Issue and milestone tracking
 
-Each readiness ID has one corresponding GitHub issue. Track child work in that issue's checklist. Use `Refs #number` in PRs that contribute to an issue; use `Closes #number` only when completion has been verified and the task is removed from this file. The eight historical closures remain preserved in GitHub.
+The [milestone dashboard](https://github.com/ChrisPulman/ReactiveDB/milestones) counts one issue per readiness requirement, including the eight requirements verified before tracking began. Each requirement counts equally, regardless of implementation effort. Track smaller steps in the issue checklist and link the supporting test or review evidence there.
 
-Milestone counts represent readiness requirements, not effort:
+Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR that records final verification and removes the completed requirement from this file. Assign the issue to its milestone and leave the PR milestone empty to avoid counting the same work twice.
 
-- [M1 Durability & Recovery](https://github.com/ChrisPulman/ReactiveDB/milestone/1): R07, R08 (2 requirements)
-- [M2 API & Platform Stability](https://github.com/ChrisPulman/ReactiveDB/milestone/2): R10, R12, R13 (3 requirements)
-- [M3 SQL Feature Parity](https://github.com/ChrisPulman/ReactiveDB/milestone/3): R14, R15 (2 requirements)
-- [M4 Database Engine](https://github.com/ChrisPulman/ReactiveDB/milestone/4): R16–R18 (3 requirements)
-- [M5 Data Interoperability](https://github.com/ChrisPulman/ReactiveDB/milestone/5): R19 (1 requirement)
-- [M6 Performance & Security](https://github.com/ChrisPulman/ReactiveDB/milestone/6): R20–R22 (3 requirements)
-- [M7 Production Release](https://github.com/ChrisPulman/ReactiveDB/milestone/7): R23–R25 (3 requirements)
+- [M1 – Durability & Recovery](https://github.com/ChrisPulman/ReactiveDB/milestone/1)
+- [M2 – API & Platform Stability](https://github.com/ChrisPulman/ReactiveDB/milestone/2)
+- [M3 – SQL Feature Parity](https://github.com/ChrisPulman/ReactiveDB/milestone/3)
+- [M4 – Database Engine](https://github.com/ChrisPulman/ReactiveDB/milestone/4)
+- [M5 – Data Interoperability](https://github.com/ChrisPulman/ReactiveDB/milestone/5)
+- [M6 – Performance & Security](https://github.com/ChrisPulman/ReactiveDB/milestone/6)
+- [M7 – Production Release](https://github.com/ChrisPulman/ReactiveDB/milestone/7)
 
 ## Recovery and correctness blockers
 
