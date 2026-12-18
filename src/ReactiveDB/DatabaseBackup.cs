@@ -18,8 +18,11 @@ public static class DatabaseBackup
     /// <param name="path">Destination file; extensionless paths receive .dbrx.</param>
     /// <param name="schema">Serialization registrations for typed tables.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>Completion of durable staging and atomic publication.</returns>
-    /// <remarks>Large snapshots are serialized on the thread pool; registered codecs must not rely on the caller's thread.</remarks>
+    /// <returns>Completion of staging and publication.</returns>
+    /// <remarks>
+    /// Publication does not guarantee that the backup survives machine or power loss.
+    /// Large snapshots are serialized on the thread pool; registered codecs must not rely on the caller's thread.
+    /// </remarks>
     public static async ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
