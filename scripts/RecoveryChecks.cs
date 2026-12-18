@@ -10,6 +10,67 @@ namespace RecoveryDrill;
 /// <summary>Assertions for the disposable recovery fixtures.</summary>
 internal static class RecoveryChecks
 {
+    /// <summary>Measures published file growth and verifies pruning without changing the commit.</summary>
+    /// <param name="path">Path to a disposable restored checkpoint.</param>
+    /// <param name="schema">Schema to use for recovery.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Completion of the drill.</returns>
+    /// <exception cref="InvalidOperationException">Checkpointing did not preserve the commit or prune its WAL.</exception>
+    internal static async Task VerifyCheckpointGrowthAsync(string path, DatabaseSchema schema, CancellationToken token)
+    {
+        const int Writes = 8;
+        var checkpointBytes = new FileInfo(path).Length;
+        var wal = $"{path}.wal";
+        long version;
+        await using (var database = await DatabaseFile.OpenAsync(path, schema, token))
+        {
+            for (var index = 0; index < Writes; index++)
+            {
+                await database.ExecuteSqlAsync("INSERT INTO drill SELECT MAX(id) + 1, 'growth fixture' FROM drill", token);
+            }
+
+            var segments = Directory.GetFiles(wal);
+            if (segments.Length != Writes || new FileInfo(path).Length != checkpointBytes)
+            {
+                throw new InvalidOperationException("The writes did not grow the WAL independently of the checkpoint.");
+            }
+
+            long journalBytes = 0;
+            foreach (var segment in segments)
+            {
+                journalBytes += new FileInfo(segment).Length;
+            }
+
+            version = database.Current.Version;
+            await database.CheckpointAsync(token);
+            if (Directory.Exists(wal) && Directory.GetFiles(wal).Length != 0)
+            {
+                throw new InvalidOperationException("Checkpoint did not prune the covered WAL segments.");
+            }
+
+            await Console.Out.WriteLineAsync($"Growth fixture: old checkpoint={checkpointBytes} bytes, {Writes} WAL segments={journalBytes} bytes, new checkpoint={new FileInfo(path).Length} bytes.");
+        }
+
+        var recovered = await DatabaseIntegrity.CheckAsync(path, schema, token);
+        var count = 0;
+        await foreach (var row in recovered.QuerySql("SELECT id, value FROM drill ORDER BY id", token))
+        {
+            count++;
+            var expected = count switch { 1 => "checkpoint", 2 => "journal", _ => "growth fixture" };
+            if (Convert.ToInt64(row["id"]) != count || !Equals(row["value"], expected))
+            {
+                throw new InvalidOperationException("Post-checkpoint integrity recovered unexpected rows.");
+            }
+        }
+
+        if (count != Writes + 2 || recovered.Version != version)
+        {
+            throw new InvalidOperationException("Checkpointing changed the recovered version or row count.");
+        }
+
+        await Console.Out.WriteLineAsync("PASS: checkpoint pruned the WAL without losing recovered rows or changing the version.");
+    }
+
     /// <summary>Verifies that a denied journal write leaves a recoverable database and can be retried.</summary>
     /// <param name="path">Path to the disposable source checkpoint.</param>
     /// <param name="segment">Path to its only published journal segment.</param>

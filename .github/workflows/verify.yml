@@ -95,3 +95,15 @@ jobs:
       - name: Run operational recovery drill
         if: inputs.releaseVersion == ''
         run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+      - name: Drill abrupt writer termination
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/AbruptWriterRecovery.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+      - name: Drill bounded managed heap exhaustion
+        if: inputs.releaseVersion == ''
+        run: dotnet run --project scripts/ManagedHeapRecoveryDrill/ManagedHeapRecoveryDrill.csproj -c Release -f "$TFM" -p:TreatWarningsAsErrors=true
+      - name: Drill isolated Linux ENOSPC
+        if: inputs.releaseVersion == '' && runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: bash scripts/run-disk-full-drill.sh --hosted-runner "$TFM"
+      - name: Rehearse rollback with the pinned released Native AOT package
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
