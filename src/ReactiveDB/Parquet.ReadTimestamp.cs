@@ -13,6 +13,12 @@ public static partial class Parquet
     /// <summary>Timestamp format constant 100.</summary>
     private const int TimestampNumber100 = 100;
 
+    /// <summary>The signed wide timestamp carrier width.</summary>
+    private const int TimestampWideWidth = 12;
+
+    /// <summary>The bit width of the low word.</summary>
+    private const int TimestampLowBits = 64;
+
     /// <summary>Converts timestamp annotations to CLR timestamps while preserving wall-clock semantics.</summary>
     /// <param name="field">The column schema.</param>
     /// <param name="physical">The physical type.</param>
@@ -31,12 +37,12 @@ public static partial class Parquet
             return false;
         }
 
-        if (physical != ReadValue2)
+        if (physical != ReadValue2 && (physical != ReadValue7 || !field.ContainsKey(ReadLogicalTypeField) || ReadNumber(field, ReadValue2) != TimestampWideWidth))
         {
-            throw new FormatException("Timestamps require INT64 storage.");
+            throw new FormatException("Timestamps require INT64 or modern twelve-byte fixed storage.");
         }
 
-        ReadTimestampValues(values, unit, utc);
+        ReadTimestampValues(values, unit, utc, physical);
 
         return true;
     }
@@ -67,8 +73,9 @@ public static partial class Parquet
     /// <param name="values">Physical values.</param>
     /// <param name="unit">Time unit.</param>
     /// <param name="utc">Whether values represent UTC instants.</param>
+    /// <param name="physical">The physical carrier.</param>
     /// <exception cref="FormatException">Values exceed supported bounds.</exception>
-    private static void ReadTimestampValues(object?[] values, int unit, bool utc)
+    private static void ReadTimestampValues(object?[] values, int unit, bool utc, long physical)
     {
         for (var index = 0; index < values.Length; index++)
         {
@@ -77,12 +84,9 @@ public static partial class Parquet
                 continue;
             }
 
-            if (values[index] is not long value)
-            {
-                throw new FormatException("Invalid timestamp value.");
-            }
+            var value = ReadTimestampInteger(values[index]!, physical);
 
-            var delta = unit switch { 1 => (Int128)value * TimeSpan.TicksPerMillisecond, ReadValue2 => (Int128)value * TimestampNumber10, _ => value / TimestampNumber100 };
+            var delta = unit switch { 1 => value * TimeSpan.TicksPerMillisecond, ReadValue2 => value * TimestampNumber10, _ => value / TimestampNumber100 };
             var ticks = delta + DateTime.UnixEpoch.Ticks;
             if (ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks)
             {
@@ -91,6 +95,27 @@ public static partial class Parquet
 
             values[index] = new DateTime((long)ticks, utc ? DateTimeKind.Utc : DateTimeKind.Unspecified);
         }
+    }
+
+    /// <summary>Decodes the signed physical timestamp integer.</summary>
+    /// <param name="value">The physical value.</param>
+    /// <param name="physical">The physical carrier.</param>
+    /// <returns>The signed unit count.</returns>
+    /// <exception cref="FormatException">The value is malformed.</exception>
+    private static Int128 ReadTimestampInteger(object value, long physical)
+    {
+        if (physical == ReadValue2 && value is long narrow)
+        {
+            return narrow;
+        }
+
+        if (physical == ReadValue7 && value is byte[] bytes && bytes.Length == TimestampWideWidth)
+        {
+            return ((Int128)System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(sizeof(long))) << TimestampLowBits)
+                | System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+        }
+
+        throw new FormatException("Invalid timestamp value.");
     }
 
     /// <summary>Parses the modern timestamp union.</summary>
