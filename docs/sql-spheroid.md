@@ -1,3 +1,8 @@
 # Point spheroid measurements
 
-The internal binder supports ST_Distance_Spheroid(point, point [, ellipsoid]) and ST_DWithin_Spheroid(point, point, threshold [, ellipsoid]). Coordinates explicitly use longitude X and latitude Y in degrees. Distances and thresholds use metres. WGS84 is the default; GRS80 is also supported. NULL arguments propagate NULL. Empty point distance is NULL and empty point proximity is false. Thresholds must be finite and nonnegative. This binder has no SQL registration yet.
+After [loading spatial](spatial-load-bindings.md), supply point coordinates in degrees with longitude X and latitude Y.
+
+- `ST_Distance_Spheroid(point, point [, ellipsoid])` returns metres or NULL for an empty point.
+- `ST_DWithin_Spheroid(point, point, threshold [, ellipsoid])` checks proximity in metres. An empty point returns false. The threshold must be finite and nonnegative.
+
+The default ellipsoid is `'WGS84'`. You can also pass `'GRS80'`. SQL NULL propagates.

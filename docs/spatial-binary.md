@@ -1,6 +1,6 @@
 # Binary geometry functions
 
-These internal expression adapters require separate registration with the loaded spatial extension. The reader consumes a span of input bytes synchronously and retains only the parsed geometry.
+These SQL functions are available after [loading spatial](spatial-load-bindings.md). The reader consumes a span of input bytes synchronously and retains only the parsed geometry.
 
 `ST_GeomFromWKB(blob)` parses a binary value into a geometry. `ST_AsWKB(geometry)` and its alias `ST_AsBinary(geometry)` return a binary value in little-endian WKB. Each function takes one argument and propagates null. Invalid values and malformed binary data raise a format error.
 
