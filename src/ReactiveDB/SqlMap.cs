@@ -81,6 +81,10 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         {
             case "SWITCH":
                 return BindSwitch(args);
+            case "JSON_DEEP_MERGE":
+                return SqlJsonDelta.Bind(args, false);
+            case "JSON_MERGE_PATCH_DIFF":
+                return SqlJsonDelta.Bind(args, true);
             case "JSON_MERGE_PATCH":
                 return SqlJsonMergePatch.Bind(args);
             case "MAP_ENTRIES" or "MAP_FROM_ENTRIES":
