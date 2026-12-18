@@ -4,6 +4,7 @@
 // See the LICENSE file in the project root for full license information.
 
 #:package System.Security.Cryptography.Pkcs
+#:include PortablePdbIdentity.cs
 
 using System.Diagnostics;
 using System.IO.Compression;
@@ -11,6 +12,7 @@ using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Xml.Linq;
+using ReactiveDB.Verification;
 
 const int expectedBinaries = 2;
 
@@ -96,13 +98,16 @@ try
     foreach (var framework in new[] { "net10.0", "net11.0" })
     {
         var library = package.GetEntry($"lib/{framework}/ReactiveDB.dll");
-        if (library is null || symbols.GetEntry($"lib/{framework}/ReactiveDB.pdb") is not { Length: > 0 })
+        var symbol = symbols.GetEntry($"lib/{framework}/ReactiveDB.pdb");
+        if (library is null || symbol is not { Length: > 0 })
         {
             throw new InvalidDataException($"Missing library or symbols for {framework}.");
         }
 
         var path = Path.Combine(temp.FullName, $"ReactiveDB.{framework}.dll");
+        var symbolPath = Path.ChangeExtension(path, ".pdb");
         library.ExtractToFile(path);
+        symbol.ExtractToFile(symbolPath);
 
         // /tw reports missing timestamps as warnings. Treat warnings (exit code 2) as failures.
         _ = Run(signTool, "verify", "/pa", "/tw", path);
@@ -132,11 +137,36 @@ try
         {
             throw new CryptographicException($"Unexpected signer for {framework}.");
         }
+
+        using var symbolStream = File.OpenRead(symbolPath);
+        if (!PortablePdbIdentity.Matches(pe, symbolStream))
+        {
+            throw new InvalidDataException($"The portable symbols do not match the assembly for {framework}.");
+        }
     }
 }
 finally
 {
     temp.Delete(recursive: true);
+}
+
+if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
+{
+    File.AppendAllText(summaryPath, $"""
+        ### Verified release artifact SHA-256
+
+        | Artifact | SHA-256 |
+        | --- | --- |
+        | `{Path.GetFileName(prefix)}.nupkg` | `{HashFile($"{prefix}.nupkg")}` |
+        | `{Path.GetFileName(prefix)}.snupkg` | `{HashFile($"{prefix}.snupkg")}` |
+
+        """);
+}
+
+static string HashFile(string path)
+{
+    using var stream = File.OpenRead(path);
+    return Convert.ToHexString(SHA256.HashData(stream));
 }
 
 static string Required(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
