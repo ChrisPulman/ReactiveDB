@@ -94,6 +94,29 @@ public sealed class StatementActivationTests
         }
     }
 
+    /// <summary>Checks spatial visibility and sequence rollback in the returning query path.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task SequenceProjection()
+    {
+        const string create = "CREATE SEQUENCE s START 1";
+        const string query = "SELECT nextval('s') AS id, ST_X(ST_Point(1,2)) AS x FROM range(1)";
+        var plain = new DatabaseTransaction(new DatabaseSnapshot(0, ImmutableDictionary<string, ITableState>.Empty), false);
+        _ = await plain.ExecuteSqlAsync(create, CancellationToken.None);
+        await Assert.That(async () => await plain.ExecuteReturningAsync(query, CancellationToken.None)).Throws<FormatException>();
+        var first = await plain.ExecuteReturningAsync("SELECT nextval('s') AS id FROM range(1)", CancellationToken.None);
+        await Assert.That(first[0]["id"]).IsEqualTo(1L);
+
+        var snapshot = await LoadedAsync();
+        await using var dispatcher = snapshot.Extensions!.Dispatcher.ConfigureAwait(false);
+        var active = new DatabaseTransaction(snapshot, false);
+        _ = await active.ExecuteSqlAsync(create, CancellationToken.None);
+        var rows = await active.ExecuteReturningAsync(query, CancellationToken.None);
+        await Assert.That(rows.Count).IsEqualTo(1);
+        await Assert.That(rows[0]["id"]).IsEqualTo(1L);
+        await Assert.That(rows[0]["x"]).IsEqualTo(1D);
+    }
+
     /// <summary>Retains service ownership across transactions and dynamically discovered schemas.</summary>
     /// <returns>Completion.</returns>
     [Test]
