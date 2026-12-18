@@ -8,7 +8,7 @@ using System.Text;
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Exercises authenticated future formats through actual database recovery.</summary>
+/// <summary>Exercises checksummed future formats through actual database recovery.</summary>
 public sealed class ForwardVersionRejectionTests
 {
     /// <summary>Unsupported page version and paged case selector.</summary>
@@ -84,7 +84,7 @@ public sealed class ForwardVersionRejectionTests
         }
     }
 
-    /// <summary>Independently encodes authenticated future envelopes.</summary>
+    /// <summary>Independently encodes checksummed future envelopes.</summary>
     /// <param name="payload">JSON payload.</param>
     /// <param name="kind">Fixture representation.</param>
     /// <returns>Encoded bytes.</returns>
