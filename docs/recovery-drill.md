@@ -15,6 +15,8 @@ The same command exercises concurrent ownership and a damaged backup digest. Whi
 
 It also copies the valid source checkpoint and WAL into a separate disposable damaged database, truncates one byte from the published journal segment, and runs integrity checking. The check must fail with `InvalidDataException` while leaving both corrupted-copy files byte-for-byte unchanged for forensic inspection. The clean source remains intact and reopens normally. This is a corruption-handling drill, not a process-termination or power-loss test.
 
+A separate typed checkpoint starts with one committed row. Opening it without its source-generated schema registration must fail with `InvalidOperationException` and leave the checkpoint bytes unchanged, with no journal or staging file. The `.lock` sidecar may remain. Retrying with the registration must recover the same version and row.
+
 ## Operational recovery
 
 1. Capture an immutable committed `DatabaseFile.Current` and pass it with the matching `DatabaseSchema` to `DatabaseBackup.WriteAsync`. Store the standalone backup separately from the live volume and record its capture time and version. A backup excludes commits made after the captured snapshot.

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 #:project ../src/ReactiveDB/ReactiveDB.csproj
+using System.Text.Json.Serialization;
 using ReactiveDB;
 
 const int UsageError = 2;
@@ -140,6 +141,8 @@ try
         await VerifyAsync(await DatabaseIntegrity.CheckAsync(restored, schema, token));
     }
 
+    await VerifyRegistrationRecoveryAsync(root, token);
+
     foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
     {
         await Console.Out.WriteLineAsync($"{Path.GetRelativePath(root, file)}: {new FileInfo(file).Length} bytes");
@@ -157,6 +160,52 @@ finally
 {
     Directory.Delete(root, recursive: true);
     await Console.Out.WriteLineAsync($"Removed drill directory: {root}");
+}
+
+static async Task VerifyRegistrationRecoveryAsync(string root, CancellationToken token)
+{
+    const int ExpectedKey = 42;
+    var path = Path.Combine(root, "typed.dbrx");
+    var definition = new TableDefinition<int, int>("typed", static value => value);
+    var schema = new DatabaseSchema().Register(definition, RecoveryDrill.DrillJsonContext.Default.Int32Array);
+    long version;
+    await using (var database = await DatabaseFile.OpenAsync(path, schema, token))
+    {
+        version = await database.WriteAsync(
+            async (transaction, cancellationToken) =>
+            {
+                await transaction.Create(definition).InsertAsync([ExpectedKey], cancellationToken);
+            },
+            token);
+    }
+
+    var original = await File.ReadAllBytesAsync(path, token);
+    try
+    {
+        await using var unexpected = await DatabaseFile.OpenAsync(path, new(), token);
+        throw new IOException("Open unexpectedly accepted an unregistered typed table.");
+    }
+    catch (InvalidOperationException)
+    {
+        var afterFailure = await File.ReadAllBytesAsync(path, token);
+        using var staging = Directory.EnumerateFiles(root, "typed.dbrx.*.tmp").GetEnumerator();
+        if (!original.AsSpan().SequenceEqual(afterFailure) || Path.Exists($"{path}.wal") || staging.MoveNext())
+        {
+            throw new InvalidOperationException("Failed open changed the typed checkpoint or left journal or staging files.");
+        }
+    }
+
+    await using var reopened = await DatabaseFile.OpenAsync(path, schema, token);
+    var snapshot = reopened.Current;
+    var rows = snapshot.Open(definition).Current.Rows;
+    if (snapshot.Version != version || rows.Count != 1 || !rows.TryGetValue(ExpectedKey, out var value) || value != ExpectedKey)
+    {
+        throw new InvalidOperationException("Retry with the registered schema did not recover the typed row and version.");
+    }
+
+    await Console.Out.WriteLineAsync(
+        "PASS: missing registration rejected (InvalidOperationException); checkpoint unchanged and retry recovered the typed row.".AsMemory(),
+        token);
 }
 
 // Checks the complete recovered row set.
@@ -177,5 +226,14 @@ static async Task VerifyAsync(DatabaseSnapshot snapshot)
     if (count != ExpectedCount)
     {
         throw new InvalidOperationException("Recovered row count differs from the commit.");
+    }
+}
+
+namespace RecoveryDrill
+{
+    /// <summary>Source-generated metadata for the typed checkpoint drill.</summary>
+    [JsonSerializable(typeof(int[]))]
+    internal sealed partial class DrillJsonContext : JsonSerializerContext
+    {
     }
 }
