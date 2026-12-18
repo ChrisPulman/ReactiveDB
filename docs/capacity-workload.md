@@ -8,7 +8,7 @@ JSON metrics report commits, recovered rows, snapshot reads, watch notifications
 
 ## Sampled resource use
 
-A single sampler runs every 50 milliseconds from database creation until the workload stops, then takes a final sample after writers, readers, watches, and checkpoints drain, before the database closes. Each sample records:
+A single sampler starts with the reader, watch, and checkpoint tasks after the table is created. It runs every 50 milliseconds until the workload stops, then takes a final sample after writers, readers, watches, and checkpoints drain, before the database closes. Recovery after reopen is not sampled. Each sample records:
 
 - `GC.GetTotalMemory(false)` (live managed heap plus garbage awaiting collection; no collection is forced).
 - `Environment.WorkingSet`.
@@ -51,3 +51,22 @@ The following trials ran on 2026-12-18 on a Windows machine with 16 logical proc
 | Mean / maximum write milliseconds | 4.37 / 158.10 | 4.76 / 696.43 |
 
 The `.dbrx` file and managed memory grew with the committed rows, consistent with an in-memory row set and an unbounded insert workload. Sampled journal size remained between about 16 and 19 KB across both durations, which suggests checkpoints reclaimed segments in this workload. The 120-second total storage peak exceeded the sum of the file and journal peaks, indicating transient checkpoint output. Two runs are not enough to establish a trend, bound, or capacity limit.
+
+## Relation to the release methodology
+
+[Technical specification section 24.3](../TechnicalSpecification.md#243-performance-and-capacity-methodology) and acceptance case BUILD-04 in section 24.5 define the qualification target. This workload provides partial evidence only.
+
+Recorded workload parameters:
+
+- Dataset: one `BIGINT PRIMARY KEY` table. Writers claim unique keys from a shared increasing counter; conflicts abandon keys, leaving gaps. No nulls, duplicates, or skew. The table is unbounded.
+- Concurrency: the writer count argument, a `COUNT(*)` snapshot reader every 10 milliseconds, one watch, and a checkpoint every 250 milliseconds.
+- Durability mode: the default `DatabaseFile.OpenAsync` path with an empty `DatabaseSchema`; the script selects no alternative setting.
+- Not recorded: cache state, memory allowance, and power policy.
+
+The following section 24.3 and BUILD-04 requirements remain outside this workload:
+
+- The sampler keeps maxima only; it emits no time series. It does not sample handles, thread-pool delay, queue depth, or retained generations.
+- Latency covers completed writes only. It reports mean and maximum, not p50/p95/p99, and it is not sampled independently of completed requests, so stalls can be hidden.
+- It does not pin a snapshot, stall a subscriber, release pressure sources in turn, or demonstrate storage reclamation after release (BUILD-04). It does not exceed resident memory.
+- Recovery checks the row count after graceful reopen. It does not compare row checksums, verify watch consistency at the end, measure reopen latency, kill the process, or test power loss.
+- No agreed per-profile limits exist to compare against. These figures come from development hardware and must not be read as service levels.
