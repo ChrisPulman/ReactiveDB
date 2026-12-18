@@ -17,6 +17,6 @@ public class SqlOffsetPartsBenchmarks
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyDictionary<string, object?>> Extract() => new Database().Current.QuerySql(
-        "SELECT date_part('timezone', TIMETZ '18:19:16.210987-07:30:45') AS offset, extract(microseconds FROM TIMETZ '18:19:16.210987-07:30:45') AS fraction",
+        "SELECT date_part('timezone', TIMETZ '18:19:16.210987-07:30:45') AS zone, extract(microseconds FROM TIMETZ '18:19:16.210987-07:30:45') AS fraction",
         CancellationToken.None).SingleAsync();
 }
