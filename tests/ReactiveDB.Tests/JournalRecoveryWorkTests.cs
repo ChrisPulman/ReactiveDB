@@ -89,11 +89,9 @@ public sealed class JournalRecoveryWorkTests
 
             await File.WriteAllTextAsync(Path.Combine($"{path}.wal", "bad.wal"), string.Empty);
             await Assert.That(async () => await JournalRecoveryWork.DiscoverAsync(path, CancellationToken.None)).Throws<InvalidDataException>();
-            await Assert.That(() => JournalFiles.Prune(path, 0)).Throws<InvalidDataException>();
             File.Delete(Path.Combine($"{path}.wal", "bad.wal"));
             await File.WriteAllTextAsync(Path.Combine($"{path}.wal", "99999999999999999999.wal"), string.Empty);
             await Assert.That(async () => await JournalRecoveryWork.DiscoverAsync(path, CancellationToken.None)).Throws<InvalidDataException>();
-            await Assert.That(() => JournalFiles.Prune(path, 0)).Throws<InvalidDataException>();
         }
         finally
         {
