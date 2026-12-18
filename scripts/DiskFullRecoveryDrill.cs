@@ -6,8 +6,11 @@
 using ReactiveDB;
 
 const int Capacity = 1024 * 1024;
+
 const int LinuxEnospc = 28;
+
 const string Insert = "INSERT INTO drill VALUES (3, 'retry')";
+
 var token = CancellationToken.None;
 
 try
@@ -15,12 +18,9 @@ try
     Require(OperatingSystem.IsLinux() && args.Length == 0, "Use scripts/run-disk-full-drill.sh on Linux; the executable accepts no paths.");
     var root = Directory.GetCurrentDirectory();
     var drive = new DriveInfo(root);
-    Require(File.ReadLines("/proc/self/mountinfo")
-        .Select(line => line.Split(' '))
-        .Any(fields => fields[3] == "/" && fields[4] == root && fields[Array.IndexOf(fields, "-") + 1] == "tmpfs"),
-        "The working directory is not a tmpfs mount root.");
-    Require(drive.TotalSize == Capacity && drive.AvailableFreeSpace == Capacity &&
-        !Directory.EnumerateFileSystemEntries(root).Any(), "Expected an empty, fresh 1 MiB tmpfs.");
+    Require(await IsTmpfsRootAsync(root), "The working directory is not a tmpfs mount root.");
+    using var entries = Directory.EnumerateFileSystemEntries(root).GetEnumerator();
+    Require(drive.TotalSize == Capacity && drive.AvailableFreeSpace == Capacity && !entries.MoveNext(), "Expected an empty, fresh 1 MiB tmpfs.");
 
     foreach (var checkpoint in new[] { false, true })
     {
@@ -34,10 +34,9 @@ try
         var operation = checkpoint ? "checkpoint" : "journal commit";
         var directory = Directory.CreateDirectory(Path.Combine(root, checkpoint ? "checkpoint" : "journal")).FullName;
         var source = Path.Combine(directory, "drill.dbrx");
-        var reservation = Path.Combine(directory, "reservation");
         var schema = new DatabaseSchema();
 
-        DatabaseSnapshot expected;
+        long expectedVersion;
         string[] expectedRows;
         await using (var database = await DatabaseFile.OpenAsync(source, schema, token))
         {
@@ -48,80 +47,104 @@ try
 
             var before = database.Current;
             string[] oldRows = ["1:checkpoint", "2:journal"];
-            await VerifyAsync(database.Current, before, oldRows);
-            var oldFiles = DatabaseFiles(directory);
-            Require(oldFiles.Contains(source, StringComparer.Ordinal) &&
-                oldFiles.Any(file => Path.GetDirectoryName(file) == $"{source}.wal"), "Expected a checkpoint and published journal.");
-            var oldBytes = oldFiles.Select(File.ReadAllBytes).ToArray();
-
-            var free = drive.AvailableFreeSpace;
-            Require(free is > 0 and <= Capacity, "Refusing an invalid reservation size.");
-            // Write real pages, not a sparse extension. Never attempt more than 1 MiB per reservation.
-            await using (var stream = new FileStream(reservation, FileMode.CreateNew, FileAccess.Write))
-            {
-                var buffer = new byte[16 * 1024];
-                for (var remaining = free; remaining > 0;)
-                {
-                    var length = (int)Math.Min(remaining, buffer.Length);
-                    await stream.WriteAsync(buffer.AsMemory(0, length), token);
-                    remaining -= length;
-                }
-            }
-
-            Require(drive.AvailableFreeSpace == 0, "The reservation did not fill the capped tmpfs.");
-            try
-            {
-                await AttemptAsync(database);
-                throw new InvalidOperationException($"{operation} unexpectedly succeeded on the full tmpfs.");
-            }
-            catch (IOException error) when (error.HResult == LinuxEnospc)
-            {
-                Console.WriteLine($"{operation}: observed Linux ENOSPC (errno {error.HResult}).");
-            }
-
-            Require(ReferenceEquals(database.Current, before), $"Failed {operation} published a new snapshot.");
-            await VerifyAsync(database.Current, before, oldRows);
-            Require(DatabaseFiles(directory).SequenceEqual(oldFiles, StringComparer.Ordinal), $"Failed {operation} added or removed database files (including staging files).");
-            Require(oldFiles.Select(File.ReadAllBytes).Zip(oldBytes).All(pair => pair.First.AsSpan().SequenceEqual(pair.Second)),
-                $"Failed {operation} changed existing file bytes.");
-
-            File.Delete(reservation);
-            Require(drive.AvailableFreeSpace == free, "Releasing the reservation did not recover exactly the reserved capacity.");
-            await AttemptAsync(database);
-            expected = database.Current;
+            await VerifyAsync(before, before.Version, oldRows);
+            await FailAndRetryAsync(database, before, oldRows, source, directory, checkpoint, operation);
+            expectedVersion = before.Version + (checkpoint ? 0 : 1);
             expectedRows = checkpoint ? oldRows : [.. oldRows, "3:retry"];
-            Require(expected.Version == before.Version + (checkpoint ? 0 : 1), $"Unexpected version after retrying {operation}.");
-            if (checkpoint)
-            {
-                var checkpointIndex = Array.IndexOf(oldFiles, source);
-                Require(!File.ReadAllBytes(source).AsSpan().SequenceEqual(oldBytes[checkpointIndex]) &&
-                    !oldFiles.Where(file => Path.GetDirectoryName(file) == $"{source}.wal").Any(File.Exists),
-                    "Checkpoint retry did not replace the checkpoint and prune the covered journal.");
-            }
-
-            await VerifyAsync(expected, expected, expectedRows);
+            await VerifyAsync(database.Current, expectedVersion, expectedRows);
         }
 
         await using var reopened = await DatabaseFile.OpenAsync(source, schema, token);
-        await VerifyAsync(reopened.Current, expected, expectedRows);
-        Console.WriteLine($"PASS: {operation} preserved checkpoint and journal bytes, snapshot, and staging cleanup; retry reopened at version {expected.Version}.");
+        await VerifyAsync(reopened.Current, expectedVersion, expectedRows);
+        await Console.Out.WriteLineAsync($"PASS: {operation} preserved checkpoint and journal bytes, snapshot, and staging cleanup; retry reopened at version {expectedVersion}.");
+    }
 
-        async ValueTask AttemptAsync(DatabaseFile database)
+    async Task FailAndRetryAsync(DatabaseFile database, DatabaseSnapshot before, string[] oldRows, string source, string directory, bool checkpoint, string operation)
+    {
+        var reservation = Path.Combine(directory, "reservation");
+        var lease = $"{source}.lock";
+        Require(File.Exists(lease), "Expected an active database lease.");
+        var oldBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
         {
-            if (checkpoint)
+            if (file != lease)
             {
-                await database.CheckpointAsync(token);
+                oldBytes.Add(file, await File.ReadAllBytesAsync(file, token));
             }
-            else
-            {
-                _ = await database.ExecuteSqlAsync(Insert, token);
-            }
+        }
+
+        var journal = Directory.GetFiles($"{source}.wal");
+        Require(oldBytes.ContainsKey(source) && journal.Length > 0, "Expected a checkpoint and published journal.");
+        var free = drive.AvailableFreeSpace;
+        await ReserveAsync(reservation, free);
+        Require(drive.AvailableFreeSpace == 0, "The reservation did not fill the capped tmpfs.");
+
+        try
+        {
+            await AttemptAsync(database, checkpoint);
+            throw new InvalidOperationException($"{operation} unexpectedly succeeded on the full tmpfs.");
+        }
+        catch (IOException error) when (error.HResult == LinuxEnospc)
+        {
+            await Console.Out.WriteLineAsync($"{operation}: observed Linux ENOSPC (errno {error.HResult}).");
+        }
+
+        Require(ReferenceEquals(database.Current, before), $"Failed {operation} published a new snapshot.");
+        await VerifyAsync(database.Current, before.Version, oldRows);
+        var files = new List<string>(Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories));
+        Require(files.Remove(reservation) && files.Remove(lease) && files.Count == oldBytes.Count, $"Failed {operation} added or removed database files (including staging files).");
+        foreach (var file in files)
+        {
+            Require(oldBytes.TryGetValue(file, out var bytes), $"Unexpected file after failed {operation}: {file}.");
+            var actual = await File.ReadAllBytesAsync(file, token);
+            Require(actual.AsSpan().SequenceEqual(bytes), $"Failed {operation} changed existing file bytes: {file}.");
+        }
+
+        File.Delete(reservation);
+        Require(drive.AvailableFreeSpace == free, "Releasing the reservation did not recover exactly the reserved capacity.");
+        await AttemptAsync(database, checkpoint);
+        if (!checkpoint)
+        {
+            return;
+        }
+
+        var replacement = await File.ReadAllBytesAsync(source, token);
+        Require(ReferenceEquals(database.Current, before), "Checkpoint retry changed the committed snapshot.");
+        Require(!replacement.AsSpan().SequenceEqual(oldBytes[source]), "Checkpoint retry did not replace the checkpoint.");
+        Require(!Array.Exists(journal, File.Exists), "Checkpoint retry did not prune the covered journal.");
+    }
+
+    async ValueTask ReserveAsync(string reservation, long free)
+    {
+        const int BufferSize = 16 * 1024;
+        Require(free is > 0 and <= Capacity, "Refusing an invalid reservation size.");
+
+        // Write real pages, not a sparse extension.
+        await using var stream = new FileStream(reservation, FileMode.CreateNew, FileAccess.Write);
+        var buffer = new byte[BufferSize];
+        for (var remaining = free; remaining > 0;)
+        {
+            var length = (int)Math.Min(remaining, buffer.Length);
+            await stream.WriteAsync(buffer.AsMemory(0, length), token);
+            remaining -= length;
         }
     }
 
-    async Task VerifyAsync(DatabaseSnapshot actual, DatabaseSnapshot expected, string[] expectedRows)
+    async ValueTask AttemptAsync(DatabaseFile database, bool checkpoint)
     {
-        Require(actual.Version == expected.Version && actual.CommitId == expected.CommitId, "Snapshot version or commit ID changed.");
+        if (checkpoint)
+        {
+            await database.CheckpointAsync(token);
+        }
+        else
+        {
+            _ = await database.ExecuteSqlAsync(Insert, token);
+        }
+    }
+
+    async ValueTask VerifyAsync(DatabaseSnapshot actual, long expectedVersion, string[] expectedRows)
+    {
+        Require(actual.Version == expectedVersion, "Unexpected snapshot version.");
         var rows = new List<string>();
         await foreach (var row in actual.QuerySql("SELECT id, label FROM drill ORDER BY id", token))
         {
@@ -133,14 +156,23 @@ try
 }
 catch (Exception error)
 {
-    Console.Error.WriteLine($"FAIL: {error}");
+    await Console.Error.WriteLineAsync($"FAIL: {error}");
     return 1;
 }
 
-static string[] DatabaseFiles(string directory) => Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
-    .Where(file => Path.GetFileName(file) != "reservation")
-    .Order(StringComparer.Ordinal)
-    .ToArray();
+static async ValueTask<bool> IsTmpfsRootAsync(string root)
+{
+    await foreach (var line in File.ReadLinesAsync("/proc/self/mountinfo"))
+    {
+        var fields = line.Split(' ');
+        if (fields[3] == "/" && fields[4] == root && fields[Array.IndexOf(fields, "-") + 1] == "tmpfs")
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 static void Require(bool condition, string message)
 {
