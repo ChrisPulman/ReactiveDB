@@ -28,7 +28,9 @@ public sealed class StaticExtensionCatalogSnapshotTests
             return new object();
         },
             static _ => ValueTask.CompletedTask);
-        var old = dispatcher.CaptureCatalog();
+        var statement = dispatcher.CaptureStatement();
+        var old = dispatcher.CaptureCatalog(statement);
+        await Assert.That(() => dispatcher.CaptureCatalog(null!)).Throws<ArgumentNullException>();
         var loading = dispatcher.TryExecuteAsync("INSTALL AND LOAD sample", CancellationToken.None).AsTask();
         await entered.Task;
         await Assert.That(dispatcher.CaptureCatalog()[0].Installed).IsFalse();
@@ -43,6 +45,8 @@ public sealed class StaticExtensionCatalogSnapshotTests
         await Assert.That(dispatcher.CaptureCatalog()[0].Installed).IsFalse();
         await Assert.That(old[0].Installed).IsFalse();
         await Assert.That(loaded[0].Loaded).IsTrue();
+        await Assert.That(dispatcher.CaptureCatalog(statement)[0].Loaded).IsFalse();
+        await Assert.That(statement.Loaded.Count).IsEqualTo(0);
     }
 
     /// <summary>Failed activation preserves the committed installation view.</summary>

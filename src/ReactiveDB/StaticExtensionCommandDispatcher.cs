@@ -46,11 +46,22 @@ internal sealed class StaticExtensionCommandDispatcher<TContext, TService> : IAs
 
     /// <summary>Captures catalog metadata and one coherent published lifecycle state.</summary>
     /// <returns>Immutable rows in validated dependency order.</returns>
-    internal ImmutableArray<ExtensionCatalogRow> CaptureCatalog()
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ImmutableArray<ExtensionCatalogRow> CaptureCatalog() => CaptureCatalog(CaptureStatement());
+
+    /// <summary>Projects metadata from a previously captured publication.</summary>
+    /// <param name="snapshot">Publication shared with statement service dispatch.</param>
+    /// <returns>Immutable catalog rows in validated plan order.</returns>
+    internal ImmutableArray<ExtensionCatalogRow> CaptureCatalog(StaticExtensionLifecycle<StaticExtensionDescriptor<TContext, TService>, TService>.LifecycleSnapshot snapshot)
     {
-        var snapshot = _lifecycle.CaptureSnapshot();
+        ArgumentNullException.ThrowIfNull(snapshot);
         return _plan.CaptureCatalog(snapshot.Installed, snapshot.Loaded.Keys, ImmutableDictionary<string, ExtensionCatalogFailure>.Empty);
     }
+
+    /// <summary>Captures an existing immutable lifecycle publication without allocation.</summary>
+    /// <returns>One coherent service and installation snapshot.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal StaticExtensionLifecycle<StaticExtensionDescriptor<TContext, TService>, TService>.LifecycleSnapshot CaptureStatement() => _lifecycle.CaptureSnapshot();
 
     /// <summary>Executes recognized extension SQL and leaves unrelated SQL to its caller.</summary>
     /// <param name="sql">One SQL statement.</param>
