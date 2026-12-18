@@ -11,9 +11,6 @@ namespace ReactiveDB;
 /// <summary>Encodes scalar tuples as binary comparable SQL sort keys.</summary>
 internal static class SqlSortKey
 {
-    /// <summary>Fixed numeric width accommodates every finite binary64 value scaled by decimal precision.</summary>
-    private const int NumericWidth = 144;
-
     /// <summary>Value and qualifier pair width.</summary>
     private const int Pair = 2;
 
@@ -38,28 +35,21 @@ internal static class SqlSortKey
             throw new FormatException("CREATE_SORT_KEY requires value and order pairs.");
         }
 
-        return row =>
-        {
-            var values = new object?[args.Count];
-            for (var index = 0; index < values.Length; index++)
-            {
-                values[index] = args[index](row);
-            }
-
-            return Create(values);
-        };
+        return row => Create(args, row);
     }
 
     /// <summary>Encodes independent column directions and null placement.</summary>
-    /// <param name="args">Alternating values and qualifiers.</param>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Alternating value and qualifier readers.</param>
+    /// <param name="row">Current row.</param>
     /// <returns>Owned SQL binary key.</returns>
     /// <exception cref="InvalidOperationException">Invalid qualifier or unsupported value.</exception>
-    private static Blob Create(object?[] args)
+    private static Blob Create<T>(List<Func<T, object?>> args, T row)
     {
         List<byte> output = [];
-        for (var index = 0; index < args.Length; index += Pair)
+        for (var index = 0; index < args.Count; index += Pair)
         {
-            Append(output, args[index], args[index + 1]);
+            Append(output, args[index](row), args[index + 1](row));
         }
 
         return new(output.ToArray());
@@ -86,7 +76,26 @@ internal static class SqlSortKey
         }
 
         output.Add((byte)(first ? Pair : 1));
-        AppendPayload(output, Payload(value), qualifier.StartsWith("DESC", StringComparison.Ordinal));
+        AppendValue(output, value, qualifier.StartsWith("DESC", StringComparison.Ordinal));
+    }
+
+    /// <summary>Writes self delimiting scalar payloads without escaping fixed domains.</summary>
+    /// <param name="output">Destination.</param>
+    /// <param name="value">Non-null scalar.</param>
+    /// <param name="descending">Reverse scalar order.</param>
+    private static void AppendValue(List<byte> output, object value, bool descending)
+    {
+        var payload = Payload(value);
+        if (value is string or Blob)
+        {
+            AppendPayload(output, payload, descending);
+            return;
+        }
+
+        foreach (var item in payload)
+        {
+            output.Add(descending ? (byte)~item : item);
+        }
     }
 
     /// <summary>Escapes payload bytes so prefixes sort before longer values.</summary>
@@ -135,7 +144,7 @@ internal static class SqlSortKey
 
     /// <summary>Encodes normalized numbers including infinities and NaN.</summary>
     /// <param name="value">Numeric scalar.</param>
-    /// <returns>Fixed width signed magnitude shifted into unsigned order.</returns>
+    /// <returns>Ordered sign, length and magnitude.</returns>
     private static byte[] Number(object value)
     {
         BigInteger integer;
@@ -156,12 +165,35 @@ internal static class SqlSortKey
             integer = value is Int128 wide ? (BigInteger)wide * Scale : DecimalInteger(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
         }
 
-        const int BitsPerByte = 8;
-        var bytes = new byte[NumericWidth + 1];
-        bytes[0] = 1;
-        integer += BigInteger.One << ((NumericWidth * BitsPerByte) - 1);
-        var payload = integer.ToByteArray(true, true);
-        payload.CopyTo(bytes, bytes.Length - payload.Length);
+        return Magnitude(integer);
+    }
+
+    /// <summary>Frames scaled integers with sign and ordered byte length.</summary>
+    /// <param name="integer">Exact scaled number.</param>
+    /// <returns>Self delimiting ordered scalar.</returns>
+    private static byte[] Magnitude(BigInteger integer)
+    {
+        const byte zero = 2;
+        const byte positive = 3;
+        if (integer.IsZero)
+        {
+            return [zero];
+        }
+
+        var negative = integer.Sign < 0;
+        var magnitude = BigInteger.Abs(integer).ToByteArray(true, true);
+        var bytes = new byte[magnitude.Length + Pair];
+        bytes[0] = negative ? (byte)1 : positive;
+        bytes[1] = (byte)magnitude.Length;
+        magnitude.CopyTo(bytes, Pair);
+        if (negative)
+        {
+            for (var index = 1; index < bytes.Length; index++)
+            {
+                bytes[index] = (byte)~bytes[index];
+            }
+        }
+
         return bytes;
     }
 
@@ -170,8 +202,8 @@ internal static class SqlSortKey
     /// <returns>Category byte.</returns>
     private static byte Nonfinite(double value)
     {
-        const byte nan = 4;
-        const byte infinity = 3;
+        const byte nan = 5;
+        const byte infinity = 4;
         if (double.IsNaN(value))
         {
             return nan;
@@ -185,7 +217,9 @@ internal static class SqlSortKey
     /// <returns>Integer at the shared scale.</returns>
     private static BigInteger DecimalInteger(decimal value)
     {
-        var parts = decimal.GetBits(value);
+        const int partCount = 4;
+        Span<int> parts = stackalloc int[partCount];
+        _ = decimal.GetBits(value, parts);
         const int word = 32;
         const int scaleShift = 16;
         const int scaleMask = 255;
