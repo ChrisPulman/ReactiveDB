@@ -1,0 +1,43 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Binds logical type constructors.</summary>
+internal sealed partial class SqlExpression<T>
+{
+    /// <summary>Reads a logical type constructor.</summary>
+    /// <returns>Type-valued reader.</returns>
+    private Func<T, object?> MakeType()
+    {
+        Advance();
+        var readers = new List<Func<T, object?>> { Value() };
+        var names = new List<string>();
+        while (_current == ",")
+        {
+            Advance();
+            if (text.AsSpan(_offset).TrimStart().StartsWith(":="))
+            {
+                names.Add(SqlStruct.Name(_current));
+                Advance();
+                Require(":");
+                Require("=");
+            }
+
+            readers.Add(Value());
+        }
+
+        Require(")");
+        return row =>
+        {
+            var values = new object?[readers.Count];
+            for (var index = 0; index < readers.Count; index++)
+            {
+                values[index] = readers[index](row);
+            }
+
+            return SqlMakeType.Create(values, names);
+        };
+    }
+}

@@ -647,40 +647,6 @@ internal sealed partial class SqlExpression<T>(
         return SqlDateParts.Bind("DATE_PART", new List<Func<T, object?>> { _ => unit, source })!;
     }
 
-    /// <summary>Reads a logical type constructor.</summary>
-    /// <returns>Type-valued reader.</returns>
-    private Func<T, object?> MakeType()
-    {
-        Advance();
-        var readers = new List<Func<T, object?>> { Value() };
-        var names = new List<string>();
-        while (_current == ",")
-        {
-            Advance();
-            if (text.AsSpan(_offset).TrimStart().StartsWith(":="))
-            {
-                names.Add(SqlStruct.Name(_current));
-                Advance();
-                Require(":");
-                Require("=");
-            }
-
-            readers.Add(Value());
-        }
-
-        Require(")");
-        return row =>
-        {
-            var values = new object?[readers.Count];
-            for (var index = 0; index < readers.Count; index++)
-            {
-                values[index] = readers[index](row);
-            }
-
-            return SqlMakeType.Create(values, names);
-        };
-    }
-
     /// <summary>Reads an ordinary function call.</summary>
     /// <param name="name">Function.</param>
     /// <returns>Reader.</returns>
