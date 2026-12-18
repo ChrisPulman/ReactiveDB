@@ -155,16 +155,18 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="filter">SQL predicate.</param>
     /// <param name="compare">SQL value comparison.</param>
     /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <param name="sink">Optional consumer of each completed output.</param>
     /// <returns>One result per group or a single global result.</returns>
     internal ValueTask<List<Dictionary<string, object?>>> ReduceAsync(
         IAsyncEnumerable<T> source,
         Func<T, bool?>? filter,
         Comparison<object?> compare,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<Dictionary<string, object?>>? sink = null)
     {
         if (_sets is not null)
         {
-            return ScanSetsAsync(source, filter, compare, cancellationToken);
+            return ScanSetsAsync(source, filter, compare, sink, cancellationToken);
         }
 
         if (source is SqlSeries series && filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan)
@@ -183,10 +185,10 @@ internal sealed partial class SqlAggregate<T>
                 values[index] = series.Reduce(operation, item.Quantile);
             }
 
-            return new([Project(values)]);
+            return new(EmitSingle(Project(values), sink));
         }
 
-        return ScanAsync(source, filter, compare, cancellationToken);
+        return ScanAsync(source, filter, compare, sink, cancellationToken);
     }
 
     /// <summary>Initializes scope bindings and resolves output ordering.</summary>
@@ -393,137 +395,6 @@ internal sealed partial class SqlAggregate<T>
         }
 
         return bindings;
-    }
-
-    /// <summary>Reduces inputs requiring a full row scan.</summary>
-    /// <param name="source">Input rows.</param>
-    /// <param name="filter">Optional filter.</param>
-    /// <param name="compare">SQL comparison.</param>
-    /// <param name="cancellationToken">Scan cancellation.</param>
-    /// <returns>Completed groups.</returns>
-    private async ValueTask<List<Dictionary<string, object?>>> ScanAsync(
-        IAsyncEnumerable<T> source,
-        Func<T, bool?>? filter,
-        Comparison<object?> compare,
-        CancellationToken cancellationToken)
-    {
-        var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.Instance);
-        var key = new object?[_keys.Count];
-        if (_keys.Count == 0)
-        {
-            groups.Add(key, new State[_items.Count]);
-        }
-
-        await using var cursor = source.GetAsyncEnumerator(cancellationToken);
-        while (await cursor.MoveNextAsync().ConfigureAwait(false))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var row = cursor.Current;
-            if (filter is not null && filter(row) != true)
-            {
-                continue;
-            }
-
-            ReadKeys(row, key);
-            key = Accumulate(groups, key, row, compare);
-        }
-
-        var results = new List<Dictionary<string, object?>>(groups.Count);
-        var values = new object?[_keys.Count + _items.Count];
-        foreach (var entry in groups)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            entry.Key.CopyTo(values, 0);
-            Complete(values, entry.Value, results);
-        }
-
-        return results;
-    }
-
-    /// <summary>Accumulates independent grouping alternatives in one pass.</summary>
-    /// <param name="source">Source rows.</param>
-    /// <param name="filter">Optional row filter.</param>
-    /// <param name="compare">Value comparison.</param>
-    /// <param name="token">Scan cancellation.</param>
-    /// <returns>Completed groups in declaration order.</returns>
-    private async ValueTask<List<Dictionary<string, object?>>> ScanSetsAsync(
-        IAsyncEnumerable<T> source,
-        Func<T, bool?>? filter,
-        Comparison<object?> compare,
-        CancellationToken token)
-    {
-        var buckets = Array.ConvertAll(_sets!, positions => new Bucket(positions, _items.Count));
-        var values = new object?[_keys.Count + _items.Count + 1];
-        await using var cursor = source.GetAsyncEnumerator(token);
-        while (await cursor.MoveNextAsync().ConfigureAwait(false))
-        {
-            token.ThrowIfCancellationRequested();
-            var row = cursor.Current;
-            if (filter is not null && filter(row) != true)
-            {
-                continue;
-            }
-
-            ReadKeys(row, values);
-            foreach (var bucket in buckets)
-            {
-                var key = bucket.Key;
-                for (var index = 0; index < key.Length; index++)
-                {
-                    key[index] = values[bucket.Positions[index]];
-                }
-
-                bucket.Key = Accumulate(bucket.Groups, key, row, compare);
-            }
-        }
-
-        return ProjectSets(buckets, values, token);
-    }
-
-    /// <summary>Fills inactive grouping columns with null and preserves one mask per set.</summary>
-    /// <param name="buckets">Accumulated groups.</param>
-    /// <param name="values">Reusable projection buffer.</param>
-    /// <param name="token">Scan cancellation.</param>
-    /// <returns>Projected rows.</returns>
-    private List<Dictionary<string, object?>> ProjectSets(Bucket[] buckets, object?[] values, CancellationToken token)
-    {
-        var results = new List<Dictionary<string, object?>>();
-        for (var set = 0; set < buckets.Length; set++)
-        {
-            var bucket = buckets[set];
-            Array.Clear(values, 0, _keys.Count);
-            values[^1] = set;
-            foreach (var entry in bucket.Groups)
-            {
-                token.ThrowIfCancellationRequested();
-                for (var index = 0; index < entry.Key.Length; index++)
-                {
-                    values[bucket.Positions[index]] = entry.Key[index];
-                }
-
-                Complete(values, entry.Value, results);
-            }
-        }
-
-        return results;
-    }
-
-    /// <summary>Finishes one group and applies HAVING.</summary>
-    /// <param name="values">Key and result slots.</param>
-    /// <param name="states">Reduction states.</param>
-    /// <param name="results">Accepted output rows.</param>
-    private void Complete(object?[] values, State[] states, List<Dictionary<string, object?>> results)
-    {
-        for (var index = 0; index < _items.Count; index++)
-        {
-            var item = _items[index];
-            values[_keys.Count + index] = SqlPairedStats.Supports(item.Operation) ? states[index].Selected : Finish(item, states[index]);
-        }
-
-        if (_having is null || _having(values) == true)
-        {
-            results.Add(Project(values));
-        }
     }
 
     /// <summary>Allocates a slot for one scalar reduction.</summary>
@@ -1494,33 +1365,5 @@ internal sealed partial class SqlAggregate<T>
         private bool Accept(in Projection item, object? value) =>
             (value is not null || item.Operation is FirstOperation or LastOperation or ListOperation)
             && (!item.Distinct || item.Operation is SqlEntropy.Name or SqlApproxDistinct.Name || (_seen ??= []).Add(value));
-    }
-
-    /// <summary>Per-enumeration state for one grouping alternative.</summary>
-    private sealed class Bucket
-    {
-        /// <summary>Initializes a new instance of the <see cref="Bucket"/> class.</summary>
-        /// <param name="positions">Active key positions.</param>
-        /// <param name="count">Number of reductions.</param>
-        internal Bucket(int[] positions, int count)
-        {
-            Positions = positions;
-            var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.Instance);
-            Groups = groups;
-            Key = new object?[positions.Length];
-            if (positions.Length == 0)
-            {
-                Groups.Add(Key, new State[count]);
-            }
-        }
-
-        /// <summary>Gets the active grouping expressions.</summary>
-        internal int[] Positions { get; }
-
-        /// <summary>Gets or sets the scratch key for insertion.</summary>
-        internal object?[] Key { get; set; }
-
-        /// <summary>Gets the distinct active keys and their accumulators.</summary>
-        internal Dictionary<object?[], State[]> Groups { get; }
     }
 }
