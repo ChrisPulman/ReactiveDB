@@ -35,8 +35,13 @@ internal sealed record SqlExtensionCommand(string Name, bool Install, bool Load,
     internal static bool TryParse(string sql, out SqlExtensionCommand? command)
     {
         ArgumentNullException.ThrowIfNull(sql);
-        var text = RemoveComments(sql);
         command = null;
+        if (IsUnrelated(sql))
+        {
+            return false;
+        }
+
+        var text = RemoveComments(sql);
         if (!Probe.IsMatch(text))
         {
             return false;
@@ -69,6 +74,16 @@ internal sealed record SqlExtensionCommand(string Name, bool Install, bool Load,
 
         command = new(name, match.Groups["install"].Success, match.Groups["load"].Success, match.Groups["force"].Success);
         return true;
+    }
+
+    /// <summary>Rejects ordinary leading SQL keywords without creating a trivia buffer.</summary>
+    /// <param name="sql">Original statement.</param>
+    /// <returns>Whether the prefix excludes extension syntax.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool IsUnrelated(string sql)
+    {
+        var leading = sql.AsSpan().TrimStart();
+        return !leading.IsEmpty && char.IsAsciiLetter(leading[0]) && !Probe.IsMatch(sql);
     }
 
     /// <summary>Checks the static identifier alphabet.</summary>

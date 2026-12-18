@@ -28,6 +28,8 @@ public sealed class SqlExtensionCommandTests
 
         await Assert.That(SqlExtensionCommand.TryParse("SELECT 1", out _)).IsFalse();
         await Assert.That(SqlExtensionCommand.TryParse(string.Empty, out _)).IsFalse();
+        await Assert.That(SqlExtensionCommand.TryParse(" /* trivia */ SELECT 1", out _)).IsFalse();
+        await Assert.That(SqlExtensionCommand.TryParse("  SELECT 'unterminated", out _)).IsFalse();
         await Assert.That(SqlExtensionCommand.TryParse("LOAD abc_12", out _)).IsTrue();
         _ = SqlExtensionCommand.TryParse("FORCE INSTALL spatial", out var forced);
         await Assert.That(forced!.Force).IsTrue();
