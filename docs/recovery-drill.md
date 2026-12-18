@@ -11,6 +11,8 @@ The executable uses only a unique temporary directory and accepts no paths. It w
 
 Success prints `PASS` and exits zero; any verification failure exits nonzero. The final cleanup removes only the directory created by that run, including on failure. A cleanup error also fails the process. This is a repeatable API recovery exercise, not an abrupt process or power loss simulation.
 
+The same command exercises a damaged backup digest with an in-memory copy. Restore must report `InvalidDataException`, leave no destination checkpoint, journal, or staging file, and preserve the source's two committed rows. The destination's `.lock` sidecar may remain. Retrying at the same path with the untouched backup must succeed, and reopening it must recover both rows.
+
 ## Operational recovery
 
 1. Capture an immutable committed `DatabaseFile.Current` and pass it with the matching `DatabaseSchema` to `DatabaseBackup.WriteAsync`. Store the standalone backup separately from the live volume and record its capture time and version. A backup excludes commits made after the captured snapshot.

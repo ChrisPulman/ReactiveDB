@@ -44,6 +44,27 @@ try
         await DatabaseBackup.WriteAsync(database.Current, backup, schema, token);
     }
 
+    var damagedBytes = await File.ReadAllBytesAsync(backup, token);
+    damagedBytes[0] ^= 1;
+    await using (var damaged = new MemoryStream(damagedBytes, writable: false))
+    {
+        try
+        {
+            await DatabaseRestore.RestoreAsync(damaged, restored, schema, token);
+            throw new InvalidOperationException("Restore accepted a damaged backup digest.");
+        }
+        catch (InvalidDataException)
+        {
+            using var staging = Directory.EnumerateFiles(root, "restored.dbrx.*.tmp").GetEnumerator();
+            if (File.Exists(restored) || Path.Exists($"{restored}.wal") || staging.MoveNext())
+            {
+                throw new InvalidOperationException("Rejected restore left a checkpoint, journal or staging file.");
+            }
+
+            await Console.Out.WriteLineAsync("PASS: damaged backup digest rejected (InvalidDataException); only the destination lock sidecar may remain.");
+        }
+    }
+
     await VerifyAsync(await DatabaseIntegrity.CheckAsync(source, schema, token));
     await using (var reopened = await DatabaseFile.OpenAsync(source, schema, token))
     {
