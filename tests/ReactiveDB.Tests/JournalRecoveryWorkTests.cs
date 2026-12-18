@@ -33,6 +33,29 @@ public sealed class JournalRecoveryWorkTests
         await Assert.That(parsed.RootElement.GetInt32()).IsEqualTo(1);
     }
 
+    /// <summary>Cancellation raised while hashing a staged payload prevents creating the staging file.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task CancellationDuringStagingHashSkipsFile()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var temporary = Path.Combine(directory.FullName, "staged.tmp");
+        try
+        {
+            using var cancellation = new CancellationTokenSource();
+            using var owner = new CancellingMemory(cancellation);
+            await Assert.That(async () => await DatabaseFile.WriteFileAsync(temporary, owner.Memory, cancellation.Token)).Throws<OperationCanceledException>();
+            await Assert.That(File.Exists(temporary)).IsFalse();
+            await DatabaseFile.WriteFileAsync(temporary, "1"u8.ToArray(), CancellationToken.None);
+            var bytes = await File.ReadAllBytesAsync(temporary);
+            await Assert.That(CryptographicOperations.FixedTimeEquals(bytes.AsSpan(0, SHA256.HashSizeInBytes), SHA256.HashData("1"u8))).IsTrue();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Checks empty, partial and multiple hash batches.</summary>
     /// <param name="length">Payload size.</param>
     /// <returns>Assertion completion.</returns>
