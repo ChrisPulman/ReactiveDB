@@ -41,6 +41,17 @@ try
             throw new InvalidOperationException("Expected a published journal segment.");
         }
 
+        try
+        {
+            _ = await DatabaseIntegrity.CheckAsync(source, schema, token);
+            throw new InvalidOperationException("Integrity check unexpectedly acquired an occupied database lease.");
+        }
+        catch (IOException)
+        {
+            await VerifyAsync(database.Current);
+            await Console.Out.WriteLineAsync("PASS: active writer lease rejected offline integrity check (IOException).");
+        }
+
         await DatabaseBackup.WriteAsync(database.Current, backup, schema, token);
     }
 
