@@ -38,6 +38,7 @@ internal record struct SqlInferredType
         [typeof(Interval)] = "INTERVAL",
         [typeof(DateOnly)] = "DATE",
         [typeof(TimeOnly)] = "TIME",
+        [typeof(TimeWithOffset)] = "TIME WITH TIME ZONE",
         [typeof(DateTime)] = "TIMESTAMP",
         [typeof(DateTimeOffset)] = "TIMESTAMPTZ",
     }.ToFrozenDictionary();

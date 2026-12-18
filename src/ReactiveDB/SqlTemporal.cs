@@ -65,6 +65,7 @@ internal static class SqlTemporal
     /// <returns>Formatted text.</returns>
     internal static string? Format(object value) => value switch
     {
+        TimeWithOffset clock => clock.ToString(),
         DateOnly date => date.ToString(Calendar, CultureInfo.InvariantCulture),
         TimeOnly time => time.ToString(Clock, CultureInfo.InvariantCulture),
         DateTime instant => instant.ToString(Combined, CultureInfo.InvariantCulture),

@@ -28,13 +28,13 @@ internal static class SqlCast
     /// <returns>Conversion returning null on failure.</returns>
     /// <exception cref="FormatException">Unsupported SQL type.</exception>
     internal static Func<object, object?> Resolve(string name) =>
-        Conversions.TryGetValue(name, out var convert) ? convert.Convert : throw new FormatException($"Unsupported cast target '{name}'.");
+        Conversions.TryGetValue(Normalize(name), out var convert) ? convert.Convert : throw new FormatException($"Unsupported cast target '{name}'.");
 
     /// <summary>Gets the canonical type name shared by aliases.</summary>
     /// <param name="alias">Non-decimal type identifier.</param>
     /// <returns>Canonical SQL name.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlTypeInfo Canonical(string alias) => Conversions[alias].Type;
+    internal static SqlTypeInfo Canonical(string alias) => Conversions[Normalize(alias)].Type;
 
     /// <summary>Rounds before checking the available integer digits.</summary>
     /// <param name="width">Total decimal digits.</param>
@@ -68,6 +68,12 @@ internal static class SqlCast
         };
     }
 
+    /// <summary>Normalizes whitespace in multiword SQL type aliases.</summary>
+    /// <param name="name">Type declaration.</param>
+    /// <returns>Normalized alias.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Normalize(string name) => string.Join(" ", name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     /// <summary>Registers all aliases against statically referenced conversion routines.</summary>
     /// <returns>Case-insensitive lookup.</returns>
     private static FrozenDictionary<string, (SqlTypeInfo Type, Func<object, object?> Convert)> CreateConversions()
@@ -94,6 +100,7 @@ internal static class SqlCast
         Register(SqlJsonCast.Convert, new("JSON"));
         Register(SqlInterval.Convert, new("INTERVAL"));
         Register(SqlTemporal.Date, new("DATE", TimePrecision: 0));
+        Register(SqlTimeWithOffset.Convert, new("TIME WITH TIME ZONE", TimePrecision: 6), "TIMETZ");
         Register(SqlTemporal.Time, new("TIME", TimePrecision: fractionalSeconds));
         Register(SqlTemporal.Timestamp, new("TIMESTAMP", TimePrecision: fractionalSeconds), "DATETIME");
         Register(SqlDateZone.Convert, new("TIMESTAMP WITH TIME ZONE", TimePrecision: fractionalSeconds), "TIMESTAMPTZ");
