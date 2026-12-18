@@ -29,6 +29,32 @@ public sealed class JsonCleanTests
         await Assert.That(row["result"]).IsEqualTo(expected);
     }
 
+    /// <summary>Sorts a wide object supplied in reverse order.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task WideReverse()
+    {
+        const int count = 512;
+        var input = new System.Text.StringBuilder("{");
+        var expected = new System.Text.StringBuilder("{");
+        for (var index = 0; index < count; index++)
+        {
+            if (index > 0)
+            {
+                _ = input.Append(',');
+                _ = expected.Append(',');
+            }
+
+            _ = input.Append('"').Append((count - index - 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture)).Append("\":1");
+            _ = expected.Append('"').Append(index.ToString("D4", System.Globalization.CultureInfo.InvariantCulture)).Append("\":1");
+        }
+
+        _ = input.Append('}');
+        _ = expected.Append('}');
+        var reader = SqlJsonClean.Bind<int>("JSON_NORMALIZE", [_ => input.ToString()])!;
+        await Assert.That(reader(0)).IsEqualTo(expected.ToString());
+    }
+
     /// <summary>Rejects extra parameters and malformed documents.</summary>
     /// <param name="expression">Invalid expression.</param>
     /// <returns>Completion.</returns>

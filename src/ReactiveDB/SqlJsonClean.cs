@@ -66,25 +66,29 @@ internal static class SqlJsonClean
     /// <param name="value">Object to enumerate.</param>
     /// <param name="normalize">Whether to sort keys.</param>
     /// <returns>Ordered members.</returns>
-    private static List<JsonProperty> Properties(JsonElement value, bool normalize)
+    private static IEnumerable<JsonProperty> Properties(JsonElement value, bool normalize)
     {
-        var properties = new List<JsonProperty>();
-        var keys = new List<byte[]>();
+        if (!normalize)
+        {
+            return value.EnumerateObject();
+        }
+
+        var members = new List<(byte[] Key, int Ordinal, JsonProperty Property)>();
         foreach (var property in value.EnumerateObject())
         {
-            var position = properties.Count;
-            if (normalize)
-            {
-                var key = Encoding.UTF8.GetBytes(property.Name);
-                while (position > 0 && keys[position - 1].AsSpan().SequenceCompareTo(key) > 0)
-                {
-                    position--;
-                }
+            members.Add((Encoding.UTF8.GetBytes(property.Name), members.Count, property));
+        }
 
-                keys.Insert(position, key);
-            }
-
-            properties.Insert(position, property);
+        var ordered = members.ToArray();
+        Array.Sort(ordered, static (left, right) =>
+        {
+            var comparison = left.Key.AsSpan().SequenceCompareTo(right.Key);
+            return comparison == 0 ? left.Ordinal.CompareTo(right.Ordinal) : comparison;
+        });
+        var properties = new JsonProperty[ordered.Length];
+        for (var index = 0; index < ordered.Length; index++)
+        {
+            properties[index] = ordered[index].Property;
         }
 
         return properties;
