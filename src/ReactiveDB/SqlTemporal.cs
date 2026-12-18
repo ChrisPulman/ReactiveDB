@@ -41,7 +41,9 @@ internal static class SqlTemporal
     /// <returns>Time of day or null.</returns>
     internal static object? Time(object value) => value switch
     {
-        TimeOnly => value,
+        TimeOnly or SqlEndOfDay => value,
+        TimeWithOffset clock => clock.LocalMicroseconds == TimeSpan.MicrosecondsPerDay ? default(SqlEndOfDay) : new TimeOnly(clock.LocalMicroseconds * TimeSpan.TicksPerMicrosecond),
+        string boundary when boundary.Trim() == "24:00:00" => default(SqlEndOfDay),
         DateTime instant => TimeOnly.FromDateTime(instant),
         DateTimeOffset instant => TimeOnly.FromDateTime(instant.UtcDateTime),
         string text when TimeOnly.TryParseExact(text.Trim(), Times, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
@@ -65,6 +67,7 @@ internal static class SqlTemporal
     /// <returns>Formatted text.</returns>
     internal static string? Format(object value) => value switch
     {
+        SqlEndOfDay boundary => boundary.ToString(),
         TimeWithOffset clock => clock.ToString(),
         DateOnly date => date.ToString(Calendar, CultureInfo.InvariantCulture),
         TimeOnly time => time.ToString(Clock, CultureInfo.InvariantCulture),

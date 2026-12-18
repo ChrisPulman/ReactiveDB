@@ -12,10 +12,17 @@ internal static class SqlTimeWithOffset
     /// <returns>Offset clock or null.</returns>
     internal static object? Convert(object value) => value switch
     {
+        SqlEndOfDay => new TimeWithOffset(TimeSpan.MicrosecondsPerDay, 0),
         TimeWithOffset => value,
+        TimeOnly clock => new TimeWithOffset(clock.Ticks / TimeSpan.TicksPerMicrosecond, 0),
         string text when TimeWithOffset.TryParse(text, out var parsed) => parsed,
         _ => null,
     };
+
+    /// <summary>Normalizes the end of day boundary to the shared clock type.</summary>
+    /// <param name="value">Scalar value.</param>
+    /// <returns>The inference type.</returns>
+    internal static Type ClockType(object value) => value is SqlEndOfDay ? typeof(TimeOnly) : value.GetType();
 
     /// <summary>Binds the sortable key function.</summary>
     /// <typeparam name="T">Row type.</typeparam>
