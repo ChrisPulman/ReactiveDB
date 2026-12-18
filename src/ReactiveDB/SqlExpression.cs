@@ -388,49 +388,6 @@ internal sealed partial class SqlExpression<T>(
         }
     }
 
-    /// <summary>Applies postfix type conversions in written order.</summary>
-    /// <returns>Converted scalar.</returns>
-    private Func<T, object?> Factor()
-    {
-        var value = Primary();
-        while (_current is "::" or "[" or "!" || Is("AT"))
-        {
-            ConsumeTerm();
-
-            if (Is("AT"))
-            {
-                Advance();
-                Require("TIME");
-                Require("ZONE");
-                value = SqlTimezone.Bind([Primary(), value]);
-                continue;
-            }
-
-            if (_current == "!")
-            {
-                var operand = value;
-                Advance();
-                value = row => SqlIntegerMath.Factorial(operand(row));
-                continue;
-            }
-
-            var index = _current == "[";
-            Advance();
-            if (index)
-            {
-                var source = value;
-                var key = Value();
-                value = row => SqlMap.Index(source(row), key(row));
-                Require("]");
-                continue;
-            }
-
-            value = Cast(value, false);
-        }
-
-        return value;
-    }
-
     /// <summary>Resolves unary operators, grouping, functions and atomic operands.</summary>
     /// <returns>Bound operand.</returns>
     /// <exception cref="FormatException">Invalid operand or excessive nesting.</exception>

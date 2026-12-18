@@ -1,0 +1,52 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Attaches comparison metadata without changing projected text.</summary>
+/// <typeparam name="T">Input row type.</typeparam>
+/// <param name="source">Underlying scalar accessor.</param>
+/// <param name="collation">Explicit text comparison policy.</param>
+internal sealed class SqlCollatedReader<T>(Func<T, object?> source, SqlCollation collation)
+{
+    /// <summary>Gets the explicit text comparison policy.</summary>
+    internal SqlCollation Collation => collation;
+
+    /// <summary>Resolves operand metadata once while binding a comparison.</summary>
+    /// <param name="left">Left accessor.</param>
+    /// <param name="right">Right accessor.</param>
+    /// <param name="fallback">Default value comparison.</param>
+    /// <returns>Comparison honoring explicit collation and null ordering.</returns>
+    internal static Comparison<object?> Compare(Func<T, object?> left, Func<T, object?> right, Comparison<object?> fallback)
+    {
+        var first = left.Target as SqlCollatedReader<T>;
+        var second = right.Target as SqlCollatedReader<T>;
+        if (first is null && second is null)
+        {
+            return fallback;
+        }
+
+        var policy = SqlCollation.Resolve(first?.Collation, second?.Collation);
+        return (x, y) =>
+        {
+            if (x is null || y is null)
+            {
+                return fallback(x, y);
+            }
+
+            return x is string a && y is string b ? policy.Compare(a, b) : throw new FormatException("COLLATE requires text operands.");
+        };
+    }
+
+    /// <summary>Reads the original text, preserving SQL nulls.</summary>
+    /// <param name="row">Input row.</param>
+    /// <returns>Unmodified text or null.</returns>
+    /// <exception cref="FormatException">The input is not text.</exception>
+    internal object? Read(T row) => source(row) switch
+    {
+        null => null,
+        string text => text,
+        _ => throw new FormatException("COLLATE requires text."),
+    };
+}
