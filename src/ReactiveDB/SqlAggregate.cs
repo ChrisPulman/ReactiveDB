@@ -1078,7 +1078,7 @@ internal sealed partial class SqlAggregate<T>
                 return new("SUM", row => evaluate(row) is { } value ? (Int128)Convert.ToInt64(value) : null, distinct, filter);
             }
 
-            return new(operation == "BOOL_AND" ? "MIN" : "MAX", row => SqlComparison.Box(evaluate(row)), distinct, filter);
+            return new(operation == "BOOL_AND" ? "MIN" : "MAX", SqlDeclaredReader<T>.Bind(row => SqlComparison.Box(evaluate(row)), "BOOLEAN"), distinct, filter);
         }
 
         /// <summary>Disables endpoint reductions when evaluating a transformed argument.</summary>

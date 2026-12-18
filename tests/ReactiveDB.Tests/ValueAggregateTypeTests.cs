@@ -145,6 +145,51 @@ public sealed class ValueAggregateTypeTests
         }
     }
 
+    /// <summary>Declares Boolean reductions through recovery and nesting without changing three-valued results.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task Boolean()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "flags.dbrx");
+        const string expected = "BOOLEAN, BOOLEAN, STRUCT(a BOOLEAN), BOOLEAN[]";
+        try
+        {
+            await using (var file = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                _ = await file.ExecuteSqlAsync("CREATE TABLE source (flag BOOLEAN, n INTEGER)", CancellationToken.None);
+                _ = await file.ExecuteSqlAsync("INSERT INTO source VALUES (NULL, NULL)", CancellationToken.None);
+                _ = await file.ExecuteSqlAsync(
+                    "CREATE TABLE reduced AS SELECT bool_and(flag) AS every, bool_or(n > 0) FILTER (WHERE n IS NOT NULL) AS some, "
+                    + "struct_pack(a := bool_and(flag)) AS nested, [bool_or(flag)] AS listed FROM source",
+                    CancellationToken.None);
+            }
+
+            await using (var replayed = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                await Assert.That(await TypesAsync(replayed.Current, Reduced)).IsEqualTo(expected);
+                await replayed.CheckpointAsync(CancellationToken.None);
+            }
+
+            await using var recovered = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+            await Assert.That(await TypesAsync(recovered.Current, Reduced)).IsEqualTo(expected);
+            var empty = await recovered.Current.QuerySql("SELECT every, some FROM reduced", CancellationToken.None).SingleAsync();
+            await Assert.That(empty["every"]).IsNull();
+            await Assert.That(empty["some"]).IsNull();
+            await Assert.That(async () => await recovered.ExecuteSqlAsync("INSERT INTO reduced (every) VALUES ('x')", CancellationToken.None)).Throws<FormatException>();
+
+            _ = await recovered.ExecuteSqlAsync("INSERT INTO source VALUES (true, 1), (false, -1), (NULL, 2)", CancellationToken.None);
+            var row = await recovered.Current.QuerySql("SELECT bool_and(flag) AS every, bool_or(flag) AS some, bool_or(n < -5) AS none FROM source", CancellationToken.None).SingleAsync();
+            await Assert.That((bool?)row["every"]).IsFalse();
+            await Assert.That((bool?)row["some"]).IsTrue();
+            await Assert.That((bool?)row["none"]).IsFalse();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     /// <summary>Reads persisted column declarations in ordinal order.</summary>
     /// <param name="snapshot">Catalog snapshot to inspect.</param>
     /// <param name="table">Table name.</param>
