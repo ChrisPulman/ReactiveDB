@@ -86,6 +86,11 @@ internal static class JournalFiles
         var prefix = new byte[sizeof(long)];
         await stream.ReadExactlyAsync(prefix, cancellationToken).ConfigureAwait(false);
         stream.Position = 0;
+        if (CheckpointPageFile.IsFormat3(prefix))
+        {
+            return await CheckpointPageFile.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+        }
+
         var paged = CheckpointPages.IsPaged(prefix);
         ReadOnlyMemory<byte> payload;
         if (paged)
