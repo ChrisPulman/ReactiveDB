@@ -116,7 +116,7 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         if (_transform == "noaccent")
         {
             var builder = new StringBuilder();
-            foreach (var rune in value.Normalize(NormalizationForm.FormD).EnumerateRunes())
+            foreach (var rune in UnicodeCanonical.Decompose(value).EnumerateRunes())
             {
                 if (Rune.GetUnicodeCategory(rune) != UnicodeCategory.NonSpacingMark)
                 {
@@ -128,7 +128,7 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         }
         else if (_transform == "nfc")
         {
-            value = value.Normalize(NormalizationForm.FormC);
+            value = UnicodeCanonical.Compose(value);
         }
 
         return _case ? value.ToLowerInvariant() : value;
