@@ -18,6 +18,11 @@ internal interface ITableState : ISqlSource
     /// <summary>Gets a value indicating whether SQL can construct new rows.</summary>
     bool CanInsert { get; }
 
+    /// <summary>Estimates rows encoded by a checkpoint or tracked journal.</summary>
+    /// <param name="journal">Whether tracked changes determine the payload.</param>
+    /// <returns>Number of rows or changed keys requiring serialization.</returns>
+    int SerializationWork(bool journal);
+
     /// <summary>Creates a private view over the current immutable index.</summary>
     /// <param name="trackChanges">Track affected primary keys for journal writes.</param>
     /// <returns>An independently writable table.</returns>

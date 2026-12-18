@@ -96,6 +96,7 @@ internal static class SqlCast
         Register(SqlTemporal.Date, new("DATE", TimePrecision: 0));
         Register(SqlTemporal.Time, new("TIME", TimePrecision: fractionalSeconds));
         Register(SqlTemporal.Timestamp, new("TIMESTAMP", TimePrecision: fractionalSeconds), "DATETIME");
+        Register(SqlDateZone.Convert, new("TIMESTAMP WITH TIME ZONE", TimePrecision: fractionalSeconds), "TIMESTAMPTZ");
         Register(Identifier, new("UUID"));
         Register(SqlUuidConversion.Blob, new("BLOB"), "BINARY", "VARBINARY", "BYTEA");
         return types.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);

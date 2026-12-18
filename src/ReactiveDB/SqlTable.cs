@@ -53,6 +53,10 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     bool ITableState.CanInsert => true;
 
     /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    int ITableState.SerializationWork(bool journal) => ((ITableState)Data).SerializationWork(journal);
+
+    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) =>
         new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges)) { Indexes = Indexes, Lookups = Lookups };

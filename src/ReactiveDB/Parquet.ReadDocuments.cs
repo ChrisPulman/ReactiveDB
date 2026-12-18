@@ -52,7 +52,7 @@ public static partial class Parquet
     /// <param name="values">Decoded values.</param>
     /// <returns>Whether an early conversion handled the field.</returns>
     private static bool ReadDocumentsOrPrimitives(Dictionary<int, object> field, long physical, object?[] values) =>
-        ReadDocuments(field, physical, values) || ReadDecimal(field, physical, values) || ReadConvertDate(field, physical, values);
+        ReadDocuments(field, physical, values) || ReadFutureOrScalarLogical(field, physical, values);
 
     /// <summary>Identifies a document annotation without accepting conflicts.</summary>
     /// <param name="converted">Legacy annotation.</param>
