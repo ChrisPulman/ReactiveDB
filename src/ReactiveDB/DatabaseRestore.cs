@@ -50,7 +50,8 @@ public static class DatabaseRestore
             }
 
             using var document = await JournalFiles.ReadAsync(temporary, cancellationToken).ConfigureAwait(false);
-            _ = SqlRelations.Restore(schema.Read(document.RootElement, cancellationToken), cancellationToken);
+            var checkpoint = schema.Read(document.RootElement, cancellationToken);
+            _ = await SqlRelations.RestoreAsync(checkpoint, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, path);
         }

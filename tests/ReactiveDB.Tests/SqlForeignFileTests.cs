@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
+
 namespace ReactiveDB.Tests;
 
 /// <summary>Exercises recovery of SQL foreign-key constraints.</summary>
@@ -12,6 +14,60 @@ public sealed class SqlForeignFileTests
 
     /// <summary>Value accepted after removing the dependency.</summary>
     private const int MissingParent = 99;
+
+    /// <summary>Cancels at the first row batch and rebuilds all duplicate counts when retried.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CancelledRelationRecoveryReleasesLeaseAndCanRetry() => WithPathAsync(async path =>
+    {
+        await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+        {
+            _ = await database.ExecuteSqlAsync("CREATE TABLE parent (id BIGINT PRIMARY KEY)", CancellationToken.None);
+            _ = await database.ExecuteSqlAsync("CREATE TABLE child (id BIGINT PRIMARY KEY, parent_id BIGINT REFERENCES parent(id))", CancellationToken.None);
+            _ = await database.ExecuteSqlAsync("INSERT INTO parent VALUES (1)", CancellationToken.None);
+            _ = await database.ExecuteSqlAsync("INSERT INTO child SELECT i, 1 FROM generate_series(1, 600) AS t(i)", CancellationToken.None);
+            await database.CheckpointAsync(CancellationToken.None);
+        }
+
+        var checkpoint = await File.ReadAllBytesAsync(path);
+        using var cancellation = new CancellationTokenSource();
+        await Assert.That(async () =>
+        {
+            await using var opened = await DatabaseFile.OpenCoreAsync(path, new(), DatabaseFile.WriteFileAsync, cancellation.Token, cancellation.Cancel);
+        }).Throws<OperationCanceledException>();
+        await Assert.That(cancellation.IsCancellationRequested).IsTrue();
+        await Assert.That((await File.ReadAllBytesAsync(path)).SequenceEqual(checkpoint)).IsTrue();
+
+        await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+        _ = await reopened.ExecuteSqlAsync("DELETE FROM child WHERE id > 1", CancellationToken.None);
+        await Assert.That(async () => await reopened.ExecuteSqlAsync("DELETE FROM parent", CancellationToken.None)).Throws<InvalidOperationException>();
+        _ = await reopened.ExecuteSqlAsync("DELETE FROM child", CancellationToken.None);
+        await Assert.That(await reopened.ExecuteSqlAsync("DELETE FROM parent", CancellationToken.None)).IsEqualTo(1L);
+    });
+
+    /// <summary>Catalogs without relations also yield after a bounded number of tables.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    public async Task CancelsBetweenCatalogBatchesWithoutChildRows()
+    {
+        const int batchSize = 256;
+        var table = new Table<int, int>(static row => row);
+        var tables = ImmutableDictionary.CreateBuilder<string, ITableState>(StringComparer.Ordinal);
+        for (var index = 0; index < batchSize; index++)
+        {
+            tables.Add($"table{index}", table);
+        }
+
+        using var cancellation = new CancellationTokenSource();
+        var singleBatch = new DatabaseSnapshot(0, tables.ToImmutable());
+        await Assert.That(await SqlRelations.RestoreAsync(singleBatch, cancellation.Token, cancellation.Cancel)).IsSameReferenceAs(singleBatch);
+
+        tables.Add("overflow", table);
+        var snapshot = new DatabaseSnapshot(0, tables.ToImmutable());
+        await Assert.That(async () => await SqlRelations.RestoreAsync(snapshot, cancellation.Token, cancellation.Cancel)).Throws<OperationCanceledException>();
+        await Assert.That(await SqlRelations.RestoreAsync(snapshot, CancellationToken.None)).IsSameReferenceAs(snapshot);
+    }
 
     /// <summary>Restores foreign keys through journal replay and checkpoints.</summary>
     /// <param name="parentDefinition">The referenced key definition.</param>

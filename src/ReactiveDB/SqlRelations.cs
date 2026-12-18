@@ -22,14 +22,40 @@ internal static class SqlRelations
             {
                 foreach (var reference in child.Layout.References)
                 {
-                    var parent = (SqlTable)snapshot.Tables[reference.Parent];
-                    var bound = SqlRelation.Bind(pair.Key, child.Layout, reference, parent.Layout);
+                    var (bound, parent) = Bind(snapshot, pair.Key, child, reference);
                     relations = relations.Add(bound.Restore(child, parent, token));
                 }
             }
         }
 
-        return relations.IsEmpty ? snapshot : new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = relations, Sequences = snapshot.Sequences };
+        return WithRelations(snapshot, relations);
+    }
+
+    /// <summary>Validates recovered relations while yielding across catalog and row batches.</summary>
+    /// <param name="snapshot">Final recovered catalog.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    /// <param name="onBatch">Optional observer at the recovery batch boundary.</param>
+    /// <returns>Snapshot with validated reverse indexes.</returns>
+    internal static async ValueTask<DatabaseSnapshot> RestoreAsync(DatabaseSnapshot snapshot, CancellationToken token, Action? onBatch = null)
+    {
+        var work = new RelationRecoveryWork(onBatch, token);
+        var relations = snapshot.Relations.ToBuilder();
+        foreach (var pair in snapshot.Tables)
+        {
+            await work.CheckpointAsync().ConfigureAwait(false);
+            if (pair.Value is SqlTable child)
+            {
+                foreach (var reference in child.Layout.References)
+                {
+                    await work.CheckpointAsync().ConfigureAwait(false);
+                    var (bound, parent) = Bind(snapshot, pair.Key, child, reference);
+                    relations.Add(await bound.RestoreAsync(child, parent, work).ConfigureAwait(false));
+                }
+            }
+        }
+
+        token.ThrowIfCancellationRequested();
+        return WithRelations(snapshot, relations.ToImmutable());
     }
 
     /// <summary>Removes outgoing dependencies and restricts incoming ones.</summary>
@@ -101,4 +127,23 @@ internal static class SqlRelations
 
         return relations;
     }
+
+    /// <summary>Binds a recovered declaration to its parent table.</summary>
+    /// <param name="snapshot">Recovered catalog.</param>
+    /// <param name="name">Declaring table name.</param>
+    /// <param name="child">Declaring table.</param>
+    /// <param name="reference">Declared reference.</param>
+    /// <returns>Bound relation and its parent table.</returns>
+    private static (SqlRelation Bound, SqlTable Parent) Bind(DatabaseSnapshot snapshot, string name, SqlTable child, SqlReference reference)
+    {
+        var parent = (SqlTable)snapshot.Tables[reference.Parent];
+        return (SqlRelation.Bind(name, child.Layout, reference, parent.Layout), parent);
+    }
+
+    /// <summary>Attaches validated relations without changing snapshot identity.</summary>
+    /// <param name="snapshot">Recovered snapshot.</param>
+    /// <param name="relations">Validated reverse indexes.</param>
+    /// <returns>Snapshot with its validated relations.</returns>
+    private static DatabaseSnapshot WithRelations(DatabaseSnapshot snapshot, ImmutableArray<SqlRelation> relations) =>
+        relations.IsEmpty ? snapshot : new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = relations, Sequences = snapshot.Sequences };
 }

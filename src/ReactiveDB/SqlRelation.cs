@@ -77,6 +77,29 @@ internal sealed record SqlRelation(string Child, string Parent, SqlUniqueIndex P
         return this with { Counts = counts.ToImmutable() };
     }
 
+    /// <summary>Builds the reverse index using the shared recovery work budget.</summary>
+    /// <param name="child">Recovered child table.</param>
+    /// <param name="parent">Recovered parent table.</param>
+    /// <param name="work">Catalog and row batch checkpoints.</param>
+    /// <returns>Validated relationship.</returns>
+    internal async ValueTask<SqlRelation> RestoreAsync(SqlTable child, SqlTable parent, RelationRecoveryWork work)
+    {
+        var counts = Counts.ToBuilder();
+        foreach (var pair in child.Data.Current.Rows)
+        {
+            if (work.Advance())
+            {
+                // Freeze the current batch so finalization does not walk every recovered key.
+                _ = counts.ToImmutable();
+                await work.YieldAsync().ConfigureAwait(false);
+            }
+
+            Add(counts, pair.Value, parent);
+        }
+
+        return this with { Counts = counts.ToImmutable() };
+    }
+
     /// <summary>Revalidates changed child rows and updates reference counts.</summary>
     /// <param name="before">Old child rows.</param>
     /// <param name="after">New child rows.</param>
