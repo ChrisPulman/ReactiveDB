@@ -24,7 +24,7 @@ internal static class SqlPrecision
     /// <exception cref="FormatException">Unsupported arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
-        if (name is not ("ROUND" or "ROUND_EVEN" or "ROUND_BANKERS" or "TRUNC"))
+        if (name is not ("ROUND" or "ROUND_EVEN" or "ROUND_BANKERS" or "ROUNDBANKERS" or "TRUNC"))
         {
             return SqlTryExpression.Bind(name, args) ?? SqlTypeInspection.Bind(name, args);
         }
@@ -114,6 +114,7 @@ internal static class SqlPrecision
     /// <param name="precision">Decimal places.</param>
     /// <param name="mode">Rounding policy.</param>
     /// <returns>Exact result.</returns>
+    /// <exception cref="OverflowException">The rounded result exceeds the decimal range.</exception>
     private static decimal Fixed(decimal number, int precision, MidpointRounding mode)
     {
         const int limit = 28;
@@ -124,6 +125,12 @@ internal static class SqlPrecision
 
         if (precision < -limit)
         {
+            const decimal halfNextPower = 50000000000000000000000000000M;
+            if (precision == -limit - 1 && Increment(mode, decimal.Abs(number).CompareTo(halfNextPower), false))
+            {
+                throw new OverflowException("Rounded value exceeds the decimal range.");
+            }
+
             return decimal.Zero;
         }
 
