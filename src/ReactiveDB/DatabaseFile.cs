@@ -106,47 +106,29 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return command.Affected;
     }
 
-    /// <summary>Runs the transaction once and publishes only after the commit file is durable.</summary>
-    /// <param name="write">All operations in the transaction.</param>
-    /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
-    /// <returns>The committed database version.</returns>
-    /// <exception cref="InvalidOperationException">The transaction was based on a stale snapshot.</exception>
+    /// <summary>Runs and measures one durable transaction.</summary>
+    /// <param name="write">Transaction callback.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Committed version.</returns>
     public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(write);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
-        cancellationToken.ThrowIfCancellationRequested();
-        var before = Current;
-        var transaction = new DatabaseTransaction(before, true);
-        await write(transaction, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        var after = transaction.Freeze();
-        var initial = before.Version == 0;
-        var destination = initial ? _path : JournalFiles.Destination(_path, after.Version);
-        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+        var started = PersistenceMetrics.Start();
+        var outcome = "failure";
         try
         {
-            await StageAsync(temporary, after, initial ? null : transaction, false, cancellationToken).ConfigureAwait(false);
-            lock (_gate)
-            {
-                ObjectDisposedException.ThrowIf(_closed, this);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(before, _current))
-                {
-                    throw new InvalidOperationException("Transaction conflict. The database has advanced since this transaction started.");
-                }
-
-                File.Move(temporary, destination);
-                Volatile.Write(ref _current, after);
-                before.Changed.SetResult();
-            }
+            var version = await WriteStorageAsync(write, cancellationToken).ConfigureAwait(false);
+            outcome = "success";
+            return version;
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "canceled";
+            throw;
         }
         finally
         {
-            File.Delete(temporary);
+            PersistenceMetrics.Complete(started, "commit", outcome);
         }
-
-        return after.Version;
     }
 
     /// <summary>Consolidates the latest committed version and removes superseded journal segments.</summary>
@@ -286,11 +268,78 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return schema.Read(document.RootElement, cancellationToken);
     }
 
+    /// <summary>Runs the transaction once and publishes only after the commit file is durable.</summary>
+    /// <param name="write">All operations in the transaction.</param>
+    /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
+    /// <returns>The committed database version.</returns>
+    /// <exception cref="InvalidOperationException">The transaction was based on a stale snapshot.</exception>
+    private async ValueTask<long> WriteStorageAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
+        cancellationToken.ThrowIfCancellationRequested();
+        var before = Current;
+        var transaction = new DatabaseTransaction(before, true);
+        await write(transaction, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var after = transaction.Freeze();
+        var initial = before.Version == 0;
+        var destination = initial ? _path : JournalFiles.Destination(_path, after.Version);
+        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await StageAsync(temporary, after, initial ? null : transaction, false, cancellationToken).ConfigureAwait(false);
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(before, _current))
+                {
+                    throw new InvalidOperationException("Transaction conflict. The database has advanced since this transaction started.");
+                }
+
+                File.Move(temporary, destination);
+                Volatile.Write(ref _current, after);
+                before.Changed.SetResult();
+            }
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+
+        return after.Version;
+    }
+
+    /// <summary>Measures checkpoint publication.</summary>
+    /// <param name="paged">Whether to frame pages.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Completion of publication.</returns>
+    private async ValueTask CheckpointCoreAsync(bool paged, CancellationToken cancellationToken)
+    {
+        var started = PersistenceMetrics.Start();
+        var outcome = "failure";
+        try
+        {
+            await CheckpointStorageAsync(paged, cancellationToken).ConfigureAwait(false);
+            outcome = "success";
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "canceled";
+            throw;
+        }
+        finally
+        {
+            PersistenceMetrics.Complete(started, "checkpoint", outcome);
+        }
+    }
+
     /// <summary>Publishes the selected checkpoint representation.</summary>
     /// <param name="paged">Whether to use page framing.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Completion of publication.</returns>
-    private async ValueTask CheckpointCoreAsync(bool paged, CancellationToken cancellationToken)
+    private async ValueTask CheckpointStorageAsync(bool paged, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         cancellationToken.ThrowIfCancellationRequested();
