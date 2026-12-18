@@ -2,7 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 
 namespace ReactiveDB;
@@ -36,8 +36,8 @@ internal static class ParquetFileChecksum
             return ParquetFileChecksumStatus.Malformed;
         }
 
-        var algorithm = checksum[..separator];
-        if (algorithm == "ETAG")
+        var algorithm = checksum.AsSpan(0, separator);
+        if (algorithm.SequenceEqual("ETAG"))
         {
             return ParquetFileChecksumStatus.Opaque;
         }
@@ -59,14 +59,17 @@ internal static class ParquetFileChecksum
             return ParquetFileChecksumStatus.NoInlineData;
         }
 
-        var actual = Compute(inline, algorithm);
-        return digest.SequenceEqual(actual) ? ParquetFileChecksumStatus.Verified : ParquetFileChecksumStatus.Mismatch;
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        var count = Compute(inline, algorithm, hash);
+        Span<char> actual = stackalloc char[ShaDigits];
+        _ = Convert.TryToHexStringLower(hash[..count], actual, out var written);
+        return digest.SequenceEqual(actual[..written]) ? ParquetFileChecksumStatus.Verified : ParquetFileChecksumStatus.Mismatch;
     }
 
     /// <summary>Gets the required digest length for supported algorithms.</summary>
     /// <param name="algorithm">Case-sensitive token name.</param>
     /// <returns>Hexadecimal length, or zero for unsupported algorithms.</returns>
-    private static int GetDigits(string algorithm) => algorithm switch
+    private static int GetDigits(ReadOnlySpan<char> algorithm) => algorithm switch
     {
         "SHA-256" => ShaDigits,
         "CRC32" or "CRC32C" => CrcDigits,
@@ -76,13 +79,19 @@ internal static class ParquetFileChecksum
     /// <summary>Computes a supported checksum in its specified textual encoding.</summary>
     /// <param name="inline">Inline content.</param>
     /// <param name="algorithm">Validated algorithm name.</param>
-    /// <returns>The lowercase digest.</returns>
-    private static string Compute(byte[] inline, string algorithm) => algorithm switch
+    /// <param name="destination">Digest output buffer.</param>
+    /// <returns>The number of digest bytes written.</returns>
+    private static int Compute(ReadOnlySpan<byte> inline, ReadOnlySpan<char> algorithm, Span<byte> destination)
     {
-        "SHA-256" => Convert.ToHexStringLower(SHA256.HashData(inline)),
-        "CRC32" => ParquetGzip.Checksum(inline).ToString("x8", CultureInfo.InvariantCulture),
-        _ => Crc32C(inline).ToString("x8", CultureInfo.InvariantCulture),
-    };
+        if (algorithm.SequenceEqual("SHA-256"))
+        {
+            return SHA256.HashData(inline, destination);
+        }
+
+        var crc = algorithm.SequenceEqual("CRC32") ? ParquetGzip.Checksum(inline) : Crc32C(inline);
+        BinaryPrimitives.WriteUInt32BigEndian(destination, crc);
+        return sizeof(uint);
+    }
 
     /// <summary>Validates exact lowercase hexadecimal digest syntax.</summary>
     /// <param name="digest">Digest text.</param>
