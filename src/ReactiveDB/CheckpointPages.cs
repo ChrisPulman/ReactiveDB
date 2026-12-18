@@ -53,7 +53,7 @@ internal static class CheckpointPages
         var totalLength = (long)payload.Length + SHA256.HashSizeInBytes;
         var count = checked((int)((totalLength + Capacity - 1) / Capacity));
         _ = JournalFiles.ValidateLength((long)count * PageSize);
-        var digest = SHA256.HashData(payload.Span);
+        var digest = await JournalRecoveryWork.HashAsync(payload, cancellationToken).ConfigureAwait(false);
         await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, PageSize, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.WriteThrough);
         var page = new byte[PageSize];
         for (var index = 0; index < count; index++)
@@ -120,7 +120,9 @@ internal static class CheckpointPages
             page.AsSpan(HeaderSize, length).CopyTo(payload.AsSpan(offset));
         }
 
-        if (payload.Length <= SHA256.HashSizeInBytes || !SHA256.HashData(payload.AsSpan(SHA256.HashSizeInBytes)).AsSpan().SequenceEqual(payload.AsSpan(0, SHA256.HashSizeInBytes)))
+        if (payload.Length <= SHA256.HashSizeInBytes
+            || !(await JournalRecoveryWork.HashAsync(payload.AsMemory(SHA256.HashSizeInBytes), cancellationToken).ConfigureAwait(false))
+                .AsSpan().SequenceEqual(payload.AsSpan(0, SHA256.HashSizeInBytes)))
         {
             throw new InvalidDataException("Invalid checkpoint image checksum.");
         }
