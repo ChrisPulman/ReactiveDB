@@ -43,7 +43,7 @@ internal static class StorageExchangeFiles
     private const int TypedRowsIndex = 2;
 
     /// <summary>Format-3 superblock size.</summary>
-    private const int Format3PageSize = 16384;
+    private const int Format3PageSize = 16_384;
 
     /// <summary>Format-3 superblock digest offset.</summary>
     private const int Format3DigestOffset = 128;
@@ -122,15 +122,18 @@ internal static class StorageExchangeFiles
     /// <param name="checkpoint">Active commit sequence.</param>
     /// <param name="final">Latest committed sequence.</param>
     /// <returns>Description of the verified journal chain.</returns>
+    /// <exception cref="InvalidDataException">Invalid file length or retained WAL boundary.</exception>
     private static async Task<string> InspectAllocatedAsync(string path, byte[] bytes, long checkpoint, long final)
     {
-        if (bytes.Length <= 2 * Format3PageSize || bytes.Length % Format3PageSize != 0)
+        const int superblockSlots = 2;
+        const ulong activeGeneration = 2;
+        if (bytes.Length <= superblockSlots * Format3PageSize || bytes.Length % Format3PageSize != 0)
         {
             throw new InvalidDataException("Invalid allocated checkpoint file length.");
         }
 
         var prior = ReadAllocatedSlot(bytes.AsSpan(0, Format3PageSize), 1, checkpoint - 1);
-        var active = ReadAllocatedSlot(bytes.AsSpan(Format3PageSize, Format3PageSize), 2, checkpoint);
+        var active = ReadAllocatedSlot(bytes.AsSpan(Format3PageSize, Format3PageSize), activeGeneration, checkpoint);
         var retained = Path.Combine($"{path}.wal", $"{checkpoint:D20}.wal");
         var (commit, _) = await CheckSegmentAsync(retained, checkpoint, prior);
         if (commit != active)
@@ -147,6 +150,7 @@ internal static class StorageExchangeFiles
     /// <param name="generation">Expected generation.</param>
     /// <param name="sequence">Expected sequence.</param>
     /// <returns>Its commit identity.</returns>
+    /// <exception cref="InvalidDataException">Invalid superblock framing or digest.</exception>
     private static Guid ReadAllocatedSlot(Span<byte> slot, ulong generation, long sequence)
     {
         const int generationOffset = 32;
