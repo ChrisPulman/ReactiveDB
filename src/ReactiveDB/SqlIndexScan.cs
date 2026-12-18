@@ -144,7 +144,11 @@ internal static class SqlIndexScan
         else if (Array.Find(table.Lookups, lookup => lookup.Projection.Positions.Length == 1 && lookup.Projection.Positions[0] == offset) is { } lookup)
         {
             SqlExplain.Record("scan", "lookup index IN");
-            return GroupAsync(rows, LookupOwners(lookup.Groups, keys), token);
+            using var probe = keys.GetEnumerator();
+            _ = probe.MoveNext();
+            return keys.Count == 1
+                ? GroupAsync(rows, lookup.Groups.GetValueOrDefault(probe.Current, ImmutableHashSet<object>.Empty), token)
+                : LookupOwners(rows, lookup.Groups, keys, token).ToAsyncEnumerable();
         }
         else
         {
@@ -154,31 +158,31 @@ internal static class SqlIndexScan
         return GroupAsync(rows, owners.ToImmutable(), token);
     }
 
-    /// <summary>Combines distinct lookup groups while retaining the first immutable set.</summary>
+    /// <summary>Streams disjoint captured lookup groups without materializing their union.</summary>
+    /// <param name="rows">Captured rows.</param>
     /// <param name="groups">Captured owner groups.</param>
     /// <param name="keys">Distinct typed keys.</param>
-    /// <returns>Matching owners.</returns>
-    private static ImmutableHashSet<object> LookupOwners(ImmutableDictionary<object, ImmutableHashSet<object>> groups, HashSet<object> keys)
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Matching rows.</returns>
+    private static IEnumerable<SqlRecord> LookupOwners(
+        Records rows,
+        ImmutableDictionary<object, ImmutableHashSet<object>> groups,
+        HashSet<object> keys,
+        CancellationToken token)
     {
-        var groupOwners = ImmutableHashSet<object>.Empty;
-        ImmutableHashSet<object>.Builder? mergedOwners = null;
+        token.ThrowIfCancellationRequested();
         foreach (var key in keys)
         {
+            token.ThrowIfCancellationRequested();
             if (groups.TryGetValue(key, out var group))
             {
-                if (groupOwners.IsEmpty)
+                foreach (var identity in group)
                 {
-                    groupOwners = group;
-                }
-                else
-                {
-                    mergedOwners ??= groupOwners.ToBuilder();
-                    mergedOwners.UnionWith(group);
+                    token.ThrowIfCancellationRequested();
+                    yield return rows[identity];
                 }
             }
         }
-
-        return mergedOwners?.ToImmutable() ?? groupOwners;
     }
 
     /// <summary>Converts non-null list constants to index keys.</summary>
