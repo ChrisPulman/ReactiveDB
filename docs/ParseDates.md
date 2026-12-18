@@ -30,3 +30,5 @@ SELECT strptime('2024-07-02 America/New_York', '%Y-%m-%d %Z');
 ```
 
 Each bound expression retains two translated formats in a thread-safe cache. Changing layouts replace the older entry without retaining an unbounded set.
+
+Timezone layouts cache a cursor that follows the complete format. Numeric offsets are located independently of adjacent literal letters such as `T` or `UTC`. Named timezone fields have a maximum length of 255 characters. Oversized fields fail before timestamp text is normalized. Suffix disambiguation checks at most 255 bounded candidates against the original input, then normalizes timestamp text once for the selected boundary.

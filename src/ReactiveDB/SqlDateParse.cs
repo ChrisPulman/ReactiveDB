@@ -185,10 +185,14 @@ internal sealed class SqlDateParse
     /// <returns>Timestamp or null for invalid data.</returns>
     private static object? Read(Layout cached, string text)
     {
-        var directive = SqlDateZone.Directive(cached.Format);
-        if (directive >= 0)
+        if (cached.Selection is { } selection)
         {
-            return SqlDateZone.Parse(text, cached.Format, directive, (input, format) => (DateTime?)Read(cached with { Format = format }, input));
+            return SqlDateZone.Parse(
+                text,
+                cached.Format,
+                SqlDateZone.Directive(cached.Format),
+                selection,
+                (input, format) => (DateTime?)Read(cached with { Format = format, Selection = null }, input));
         }
 
         var pattern = cached.Pattern;
@@ -268,7 +272,9 @@ internal sealed class SqlDateParse
         if (cached?.Format != format)
         {
             var prior = Volatile.Read(ref _previous);
-            cached = prior?.Format == format ? prior : new(format, Pattern(format, out var hasYear, out var nanos, out var calendar), hasYear, nanos, calendar);
+            cached = prior?.Format == format
+                ? prior
+                : new(format, Pattern(format, out var hasYear, out var nanos, out var calendar), hasYear, nanos, calendar, SqlDateZone.Selection(format));
             Volatile.Write(ref _previous, Volatile.Read(ref _last));
             Volatile.Write(ref _last, cached);
         }
@@ -283,5 +289,6 @@ internal sealed class SqlDateParse
     /// <param name="Year">Whether a year occurs.</param>
     /// <param name="Nanos">Whether trailing nanoseconds occur.</param>
     /// <param name="Calendar">Whether the layout contains calendar offsets.</param>
-    private sealed record Layout(string Format, string Pattern, bool Year, bool Nanos, bool Calendar);
+    /// <param name="Selection">Cached timezone token selector.</param>
+    private sealed record Layout(string Format, string Pattern, bool Year, bool Nanos, bool Calendar, SqlDateZoneSelection? Selection);
 }
