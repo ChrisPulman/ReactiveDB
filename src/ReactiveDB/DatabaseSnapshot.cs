@@ -56,9 +56,7 @@ public sealed class DatabaseSnapshot
     /// <returns>Projected rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
-            ? SqlSequenceQuery.Result(row).Rows
-            : CatalogQuery.Execute(sql, ResolveSource, cancellationToken, sequences: SqlSequenceBindings.Bind(sql, Sequences, null, RandomState), random: RandomState).Rows;
+        QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken);
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
@@ -71,6 +69,16 @@ public sealed class DatabaseSnapshot
         ArgumentNullException.ThrowIfNull(definition);
         return (Table<TKey, TRow>)Tables[definition.Name].Fork(false);
     }
+
+    /// <summary>Creates the uninstrumented query.</summary>
+    /// <param name="sql">SQL statement.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Query rows.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken) =>
+        SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
+            ? SqlSequenceQuery.Result(row).Rows
+            : CatalogQuery.Execute(sql, ResolveSource, cancellationToken, sequences: SqlSequenceBindings.Bind(sql, Sequences, null, RandomState), random: RandomState).Rows;
 
     /// <summary>Resolves virtual relations without adding them to the persisted catalog.</summary>
     /// <param name="name">SQL input identifier.</param>
