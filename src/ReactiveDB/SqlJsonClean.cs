@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -47,13 +48,13 @@ internal static class SqlJsonClean
         try
         {
             using var document = JsonDocument.Parse(SqlMath.Text(source)!);
-            using var stream = new MemoryStream();
+            var stream = new ArrayBufferWriter<byte>();
             using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
             {
                 Write(writer, document.RootElement, normalize);
             }
 
-            return Encoding.UTF8.GetString(stream.ToArray());
+            return Encoding.UTF8.GetString(stream.WrittenSpan);
         }
         catch (JsonException error)
         {
@@ -68,16 +69,19 @@ internal static class SqlJsonClean
     private static List<JsonProperty> Properties(JsonElement value, bool normalize)
     {
         var properties = new List<JsonProperty>();
+        var keys = new List<byte[]>();
         foreach (var property in value.EnumerateObject())
         {
             var position = properties.Count;
             if (normalize)
             {
                 var key = Encoding.UTF8.GetBytes(property.Name);
-                while (position > 0 && Encoding.UTF8.GetBytes(properties[position - 1].Name).AsSpan().SequenceCompareTo(key) > 0)
+                while (position > 0 && keys[position - 1].AsSpan().SequenceCompareTo(key) > 0)
                 {
                     position--;
                 }
+
+                keys.Insert(position, key);
             }
 
             properties.Insert(position, property);

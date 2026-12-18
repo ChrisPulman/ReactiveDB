@@ -18,3 +18,8 @@ SELECT json_normalize('{"b":2,"a":1}');
 SELECT json_strip_nulls('{"a":[null,{"b":null,"c":1}]}');
 -- {"a":[null,{"c":1}]}
 ```
+
+JSON constructor composition currently follows the shared SQL representation: JSON
+results are strings. Consequently, json_array(json_normalize('[1]')) currently
+produces ["[1]"] instead of [[1]]. Correcting this requires shared JSON
+type metadata and constructor changes beyond these cleanup functions.
