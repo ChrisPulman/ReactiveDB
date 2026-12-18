@@ -12,6 +12,9 @@ namespace ReactiveDB;
 internal sealed class StaticExtensionCommandDispatcher<TContext, TService> : IAsyncDisposable
     where TService : class
 {
+    /// <summary>Validated immutable descriptor metadata.</summary>
+    private readonly ImmutableArray<StaticExtensionDescriptor<TContext, TService>> _plan;
+
     /// <summary>Owns activation and publication for the validated registry plan.</summary>
     private readonly StaticExtensionLifecycle<StaticExtensionDescriptor<TContext, TService>, TService> _lifecycle;
 
@@ -27,7 +30,8 @@ internal sealed class StaticExtensionCommandDispatcher<TContext, TService> : IAs
         Func<TService, ValueTask> dispose)
     {
         ArgumentNullException.ThrowIfNull(registry);
-        _lifecycle = new(registry.CreatePlan(engineVersion), static entry => entry.Id, static entry => entry.Dependencies, activate, dispose);
+        _plan = registry.CreatePlan(engineVersion);
+        _lifecycle = new(_plan, static entry => entry.Id, static entry => entry.Dependencies, activate, dispose);
     }
 
     /// <summary>Gets services published after completed activation.</summary>
@@ -39,6 +43,25 @@ internal sealed class StaticExtensionCommandDispatcher<TContext, TService> : IAs
     /// <inheritdoc />
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask DisposeAsync() => _lifecycle.DisposeAsync();
+
+    /// <summary>Captures catalog metadata and one coherent published lifecycle state.</summary>
+    /// <returns>Immutable rows in validated dependency order.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ImmutableArray<ExtensionCatalogRow> CaptureCatalog() => CaptureCatalog(CaptureStatement());
+
+    /// <summary>Projects metadata from a previously captured publication.</summary>
+    /// <param name="snapshot">Publication shared with statement service dispatch.</param>
+    /// <returns>Immutable catalog rows in validated plan order.</returns>
+    internal ImmutableArray<ExtensionCatalogRow> CaptureCatalog(StaticExtensionLifecycle<StaticExtensionDescriptor<TContext, TService>, TService>.LifecycleSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return _plan.CaptureCatalog(snapshot.Installed, snapshot.Loaded.Keys, ImmutableDictionary<string, ExtensionCatalogFailure>.Empty);
+    }
+
+    /// <summary>Captures an existing immutable lifecycle publication without allocation.</summary>
+    /// <returns>One coherent service and installation snapshot.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal StaticExtensionLifecycle<StaticExtensionDescriptor<TContext, TService>, TService>.LifecycleSnapshot CaptureStatement() => _lifecycle.CaptureSnapshot();
 
     /// <summary>Executes recognized extension SQL and leaves unrelated SQL to its caller.</summary>
     /// <param name="sql">One SQL statement.</param>

@@ -1,0 +1,1 @@
+Catalog capture reads one immutable lifecycle publication for installed and loaded flags. Validated descriptor metadata is retained in dependency order. In-flight and failed activations leave the previous publication visible; disposal clears both flags atomically. Previously captured rows remain immutable.
