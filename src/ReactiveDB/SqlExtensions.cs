@@ -198,6 +198,7 @@ public static class SqlExtensions
             {
                 _aggregate = new(_names, group, _mapping, order, having, SqlComparison.Values, queries);
                 _order = _aggregate.Order;
+                CastTypes = _aggregate.Declarations();
             }
             else
             {

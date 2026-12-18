@@ -125,7 +125,7 @@ internal sealed partial class SqlAggregate<T>
 
             var item = _binder.Bind(expression, columns, filter);
             var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
-            return reductions[(expression, filter)] = SqlJsonAggregate.Wrap(expression, read);
+            return reductions[(expression, filter)] = SqlDeclaredReader<object?[]>.Bind(SqlJsonAggregate.Wrap(expression, read), item.Declaration());
         }
     }
 
@@ -189,6 +189,25 @@ internal sealed partial class SqlAggregate<T>
         }
 
         return ScanAsync(source, filter, compare, sink, cancellationToken);
+    }
+
+    /// <summary>Finds output declarations known without reading any group.</summary>
+    /// <returns>Positional declarations, or null when no output type is known.</returns>
+    internal string?[]? Declarations()
+    {
+        string?[]? types = null;
+        for (var index = 0; index < _outputs.Length; index++)
+        {
+            if (SqlCastReader<object?[]>.TypeOf(_outputs[index].Read.Target) is not { } type)
+            {
+                continue;
+            }
+
+            types ??= new string?[_outputs.Length];
+            types[index] = type;
+        }
+
+        return types;
     }
 
     /// <summary>Initializes scope bindings and resolves output ordering.</summary>
@@ -1094,6 +1113,11 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
         internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
+
+        /// <summary>Derives a list result type from the argument so empty and all-null groups keep their element type.</summary>
+        /// <returns>Element list declaration, or null when the argument type is unknown.</returns>
+        internal string? Declaration() =>
+            Operation == ListOperation && SqlCastReader<T>.TypeOf(Read.Target) is { } element ? $"{element}[]" : null;
     }
 
     /// <summary>Stores a running reduction.</summary>
