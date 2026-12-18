@@ -91,16 +91,16 @@ public static partial class Parquet
         var compressed = ReadNumber(detail, ReadValue7);
         var dataOffset = ReadNumber(detail, ReadDataOffsetField);
         long? dictionaryOffset = detail.ContainsKey(ReadDictionaryOffsetField) ? ReadNumber(detail, ReadDictionaryOffsetField) : null;
+        dictionaryOffset = dictionaryOffset == 0 ? null : dictionaryOffset;
         var start = dictionaryOffset ?? dataOffset;
-        ValidateColumnMetadata(path.Length, encodings.Length, values, uncompressed, compressed, start);
-        ValidateColumnMetadataOffsets(compressed, start, dataOffset, dictionaryOffset, footerStart);
+        ValidateColumnMetadata(path.Length, values, uncompressed, compressed, start);
+        ValidateColumnMetadataOffsets(compressed, start, dataOffset, dictionaryOffset, footerStart, values);
 
         return new(groupIndex, Array.AsReadOnly(path), ReadNumber(detail, ReadValue4), compressed, uncompressed, values, dataOffset, dictionaryOffset, Array.AsReadOnly(encodings));
     }
 
     /// <summary>Validates counts and chunk boundaries.</summary>
     /// <param name="pathCount">Path component count.</param>
-    /// <param name="encodingCount">Encoding count.</param>
     /// <param name="values">Value count.</param>
     /// <param name="uncompressed">Uncompressed size.</param>
     /// <param name="compressed">Compressed size.</param>
@@ -108,14 +108,12 @@ public static partial class Parquet
     /// <exception cref="FormatException">Metadata is invalid.</exception>
     private static void ValidateColumnMetadata(
         int pathCount,
-        int encodingCount,
         long values,
         long uncompressed,
         long compressed,
         long start)
     {
         if (pathCount == 0
-            || encodingCount == 0
             || values < 0
             || uncompressed < 0
             || compressed < 0
@@ -131,9 +129,16 @@ public static partial class Parquet
     /// <param name="dataOffset">Data page offset.</param>
     /// <param name="dictionaryOffset">Dictionary offset.</param>
     /// <param name="footerStart">Footer boundary.</param>
+    /// <param name="values">Encoded value count.</param>
     /// <exception cref="FormatException">Offsets are invalid.</exception>
-    private static void ValidateColumnMetadataOffsets(long compressed, long start, long dataOffset, long? dictionaryOffset, long footerStart)
+    private static void ValidateColumnMetadataOffsets(long compressed, long start, long dataOffset, long? dictionaryOffset, long footerStart, long values)
     {
+        if (dataOffset == 0 && values == 0)
+        {
+            dataOffset = start;
+            dictionaryOffset = null;
+        }
+
         if (dataOffset >= footerStart
             || compressed > footerStart - start
             || dataOffset - start >= compressed

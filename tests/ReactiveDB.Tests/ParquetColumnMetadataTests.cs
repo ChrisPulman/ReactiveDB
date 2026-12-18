@@ -75,6 +75,36 @@ public sealed class ParquetColumnMetadataTests
     /// <summary>Fixture wire constant 127.</summary>
     private const int Wire127 = 127;
 
+    /// <summary>Empty encoding inventories and zero dictionary sentinels retain readable metadata.</summary>
+    /// <param name="sentinel">Whether to write the dictionary sentinel.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task LegacyMetadata(bool sentinel)
+    {
+        const int emptyEncodings = 19;
+        const int zeroDictionary = 20;
+        await using var stream = Fixture(sentinel ? zeroDictionary : emptyEncodings);
+        var columns = await Parquet.ReadColumnMetadataAsync(stream, default);
+        await Assert.That(columns.Count).IsEqualTo(1);
+        await Assert.That(columns[0].DictionaryPageOffset).IsNull();
+        await Assert.That(columns[0].Encodings.Count).IsEqualTo(sentinel ? 1 : 0);
+    }
+
+    /// <summary>A dictionary-only zero-value chunk does not require a data page.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DictionaryOnlyMetadata()
+    {
+        const int dictionaryOnly = 21;
+        await using var stream = Fixture(dictionaryOnly);
+        var columns = await Parquet.ReadColumnMetadataAsync(stream, default);
+        await Assert.That(columns[0].NumValues).IsEqualTo(0L);
+        await Assert.That(columns[0].DataPageOffset).IsEqualTo(0L);
+        await Assert.That(columns[0].DictionaryPageOffset).IsEqualTo(Wire4L);
+    }
+
     /// <summary>Reads metadata even when page payload is invalid.</summary>
     /// <param name="mode">Dictionary fixture selector.</param>
     /// <returns>Test completion.</returns>
@@ -182,6 +212,7 @@ public sealed class ParquetColumnMetadataTests
     /// <param name="mode">Mutation.</param>
     private static void Mutate(Dictionary<int, object> detail, int mode)
     {
+        MutateLegacy(detail, mode);
         switch (mode)
         {
             case Wire16:
@@ -212,7 +243,7 @@ public sealed class ParquetColumnMetadataTests
 
             case Wire7:
                 {
-                    detail[Wire2] = new List<object>();
+                    detail[Wire2] = new List<object> { "invalid" };
                     break;
                 }
 
@@ -242,13 +273,39 @@ public sealed class ParquetColumnMetadataTests
         }
     }
 
+    /// <summary>Applies legacy writer metadata omissions.</summary>
+    /// <param name="detail">Column metadata.</param>
+    /// <param name="mode">Fixture selector.</param>
+    private static void MutateLegacy(Dictionary<int, object> detail, int mode)
+    {
+        const int emptyEncodings = 19;
+        const int zeroDictionary = 20;
+        const int dictionaryOnly = 21;
+        if (mode == emptyEncodings)
+        {
+            detail[Wire2] = new List<object>();
+        }
+        else if (mode == zeroDictionary)
+        {
+            detail[Wire11] = 0L;
+        }
+        else if (mode == dictionaryOnly)
+        {
+            detail[Wire5] = 0L;
+            detail[Wire9] = 0L;
+            detail[Wire11] = Wire4L;
+        }
+    }
+
     /// <summary>Creates group metadata.</summary>
     /// <param name="chunk">Column chunk.</param>
     /// <param name="mode">Mutation.</param>
     /// <returns>File metadata.</returns>
     private static Dictionary<int, object> Groups(Dictionary<int, object> chunk, int mode)
     {
-        var group = new Dictionary<int, object> { [1] = new List<object> { chunk }, [Wire3] = mode == Wire9 ? -1L : 1L };
+        const int dictionaryOnly = 21;
+        var rows = mode == dictionaryOnly ? 0L : 1L;
+        var group = new Dictionary<int, object> { [1] = new List<object> { chunk }, [Wire3] = mode == Wire9 ? -1L : rows };
         var groups = new List<object>();
         if (mode == Wire14)
         {
@@ -256,7 +313,7 @@ public sealed class ParquetColumnMetadataTests
         }
 
         groups.Add(group);
-        return new Dictionary<int, object> { [Wire3] = mode == Wire11 ? 0L : 1L, [Wire4] = groups };
+        return new Dictionary<int, object> { [Wire3] = mode == Wire11 ? 0L : rows, [Wire4] = groups };
     }
 
     /// <summary>Writes explicit compact field identifiers without delta headers.</summary>
