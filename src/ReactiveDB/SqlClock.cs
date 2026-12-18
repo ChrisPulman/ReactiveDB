@@ -21,6 +21,9 @@ internal sealed class SqlClock(DateTime instant, string query)
     /// <summary>Hidden timestamp binding.</summary>
     private const string StampKey = "\0timestamp";
 
+    /// <summary>Hidden local timestamp binding.</summary>
+    private const string LocalStampKey = "\0localtimestamp";
+
     /// <summary>Fast rejection for ordinary queries.</summary>
     private static readonly SearchValues<string> Candidates = SearchValues.Create(
         ["current_", "localtime", "today", "now", "transaction_timestamp", "age"],
@@ -28,12 +31,15 @@ internal sealed class SqlClock(DateTime instant, string query)
 
     /// <summary>Skips quoted literals and matches whole clock expressions.</summary>
     private static readonly Regex Expressions = new(
-        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:current_query|age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
+        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:current_query|current_localtime|current_localtimestamp|age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Box once for all rows.</summary>
     private readonly object _timestamp = instant;
+
+    /// <summary>UTC wall time without an offset or kind.</summary>
+    private readonly object _localTimestamp = DateTime.SpecifyKind(instant, DateTimeKind.Unspecified);
 
     /// <summary>UTC calendar date.</summary>
     private readonly object _date = DateOnly.FromDateTime(instant);
@@ -68,7 +74,8 @@ internal sealed class SqlClock(DateTime instant, string query)
     {
         "CURRENT_DATE" => DateKey,
         "CURRENT_TIME" or "LOCALTIME" => TimeKey,
-        "CURRENT_TIMESTAMP" or "LOCALTIMESTAMP" => StampKey,
+        "CURRENT_TIMESTAMP" => StampKey,
+        "LOCALTIMESTAMP" => LocalStampKey,
         _ => null,
     };
 
@@ -79,8 +86,9 @@ internal sealed class SqlClock(DateTime instant, string query)
     {
         "CURRENT_QUERY" => "\0query",
         "TODAY" => DateKey,
-        "GET_CURRENT_TIME" => TimeKey,
+        "GET_CURRENT_TIME" or "CURRENT_LOCALTIME" => TimeKey,
         "NOW" or "TRANSACTION_TIMESTAMP" or "GET_CURRENT_TIMESTAMP" => StampKey,
+        "CURRENT_LOCALTIMESTAMP" => LocalStampKey,
         _ => null,
     };
 
@@ -101,5 +109,6 @@ internal sealed class SqlClock(DateTime instant, string query)
         columns[DateKey] = _ => _date;
         columns[TimeKey] = _ => _time;
         columns[StampKey] = _ => _timestamp;
+        columns[LocalStampKey] = _ => _localTimestamp;
     }
 }
