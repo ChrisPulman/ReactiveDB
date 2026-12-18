@@ -18,6 +18,7 @@ public static class Csv
     /// <param name="reader">CSV input.</param>
     /// <param name="cancellationToken">Cancels reads and parsing.</param>
     /// <returns>Records in input order.</returns>
+    /// <exception cref="FormatException">Malformed quoting detected during enumeration.</exception>
     public static IAsyncEnumerable<string?[]> ReadAsync(TextReader reader, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
@@ -29,6 +30,7 @@ public static class Csv
     /// <param name="options">Delimiter and quote configuration.</param>
     /// <param name="cancellationToken">Cancels parsing.</param>
     /// <returns>Records in input order.</returns>
+    /// <exception cref="FormatException">Malformed quoting detected during enumeration.</exception>
     public static IAsyncEnumerable<string?[]> ReadAsync(TextReader reader, CsvOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
