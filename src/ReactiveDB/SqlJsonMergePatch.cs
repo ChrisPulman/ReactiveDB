@@ -22,41 +22,43 @@ internal static class SqlJsonMergePatch
             throw new FormatException("JSON_MERGE_PATCH requires at least two arguments.");
         }
 
-        return row =>
-        {
-            JsonNode? result = null;
-            var isSqlNull = true;
-            for (var i = 0; i < args.Count; i++)
+        return SqlDeclaredReader<T>.Bind(
+            row =>
             {
-                var value = args[i](row);
-                if (value is null)
+                JsonNode? result = null;
+                var isSqlNull = true;
+                for (var i = 0; i < args.Count; i++)
                 {
-                    result = null;
-                    isSqlNull = true;
-                    continue;
+                    var value = args[i](row);
+                    if (value is null)
+                    {
+                        result = null;
+                        isSqlNull = true;
+                        continue;
+                    }
+
+                    if (value is not string json)
+                    {
+                        throw new FormatException("JSON_MERGE_PATCH requires JSON strings.");
+                    }
+
+                    JsonNode? patch;
+                    try
+                    {
+                        patch = JsonNode.Parse(json);
+                    }
+                    catch (JsonException exception)
+                    {
+                        throw new FormatException("Invalid JSON document.", exception);
+                    }
+
+                    result = isSqlNull || result is not JsonObject ? patch : Merge(result, patch);
+                    isSqlNull = false;
                 }
 
-                if (value is not string json)
-                {
-                    throw new FormatException("JSON_MERGE_PATCH requires JSON strings.");
-                }
-
-                JsonNode? patch;
-                try
-                {
-                    patch = JsonNode.Parse(json);
-                }
-                catch (JsonException exception)
-                {
-                    throw new FormatException("Invalid JSON document.", exception);
-                }
-
-                result = isSqlNull || result is not JsonObject ? patch : Merge(result, patch);
-                isSqlNull = false;
-            }
-
-            return isSqlNull ? null : result?.ToJsonString() ?? "null";
-        };
+                return isSqlNull ? null : result?.ToJsonString() ?? "null";
+            },
+            "JSON");
     }
 
     /// <summary>Applies a single patch.</summary>

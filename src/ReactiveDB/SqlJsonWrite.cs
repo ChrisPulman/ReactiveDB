@@ -46,30 +46,29 @@ internal static class SqlJsonWrite
             throw new FormatException("Invalid JSON constructor argument count.");
         }
 
-        return row =>
-        {
-            var values = new object?[args.Count];
-            for (var i = 0; i < args.Count; i++)
+        return SqlDeclaredReader<T>.Bind(
+            row =>
             {
-                values[i] = args[i](row);
-            }
+                var values = new object?[args.Count];
+                for (var i = 0; i < args.Count; i++)
+                {
+                    var value = args[i](row);
+                    values[i] = value is not null && string.Equals(SqlCastReader<T>.TypeOf(args[i].Target), "JSON", StringComparison.OrdinalIgnoreCase) && (name != ObjectFunction || i % PairSize != 0)
+                        ? JsonElement.Parse(SqlMath.Text(value)!)
+                        : value;
+                }
 
-            return Create(name, values);
-        };
+                return Create(name, values);
+            },
+            "JSON");
     }
-
-    /// <summary>Validates constructor arity.</summary>
-    /// <param name="name">Constructor.</param>
-    /// <param name="count">Argument count.</param>
-    /// <returns>Whether invalid.</returns>
-    private static bool InvalidCount(string name, int count) => name == ObjectFunction ? count % PairSize != 0 : name != ArrayFunction && count != 1;
 
     /// <summary>Creates a JSON result.</summary>
     /// <param name="name">Constructor.</param>
     /// <param name="values">Values.</param>
     /// <returns>JSON text or SQL null.</returns>
     /// <exception cref="FormatException">Invalid operand.</exception>
-    private static string? Create(string name, object?[] values)
+    internal static string? Create(string name, object?[] values)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
@@ -114,6 +113,12 @@ internal static class SqlJsonWrite
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
+    /// <summary>Validates constructor arity.</summary>
+    /// <param name="name">Constructor.</param>
+    /// <param name="count">Argument count.</param>
+    /// <returns>Whether invalid.</returns>
+    private static bool InvalidCount(string name, int count) => name == ObjectFunction ? count % PairSize != 0 : name != ArrayFunction && count != 1;
+
     /// <summary>Writes a supported SQL value.</summary>
     /// <param name="writer">JSON writer.</param>
     /// <param name="value">SQL value.</param>
@@ -125,6 +130,12 @@ internal static class SqlJsonWrite
             case null:
             {
                 writer.WriteNullValue();
+                break;
+            }
+
+            case JsonElement document:
+            {
+                document.WriteTo(writer);
                 break;
             }
 
