@@ -81,10 +81,13 @@ public sealed class Format3IdentityTests
         }
     }
 
-    /// <summary>Takes the identity from a valid slot 1 rather than the unchecked bytes of a torn slot 0.</summary>
+    /// <summary>Takes the identity from a valid slot 1 rather than the unchecked bytes of a torn or zeroed slot 0.</summary>
+    /// <param name="zeroed">Whether slot 0 is fully zeroed instead of torn.</param>
     /// <returns>Assertion completion.</returns>
     [Test]
-    public async Task TornSlotZeroPreservesSelectedSlotOneIdentity()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task TornSlotZeroPreservesSelectedSlotOneIdentity(bool zeroed)
     {
         var directory = Directory.CreateTempSubdirectory();
         var path = Path.Combine(directory.FullName, "torn.dbrx");
@@ -99,9 +102,9 @@ public sealed class Format3IdentityTests
 
             var identity = await IdentityAsync(path);
             var decoy = Guid.NewGuid();
-            await TearSlotZeroAsync(path, decoy);
+            await TearSlotZeroAsync(path, decoy, zeroed);
             var torn = await File.ReadAllBytesAsync(path);
-            await Assert.That(new Guid(torn.AsSpan(IdentityOffset, GuidSize))).IsEqualTo(decoy);
+            await Assert.That(new Guid(torn.AsSpan(IdentityOffset, GuidSize))).IsEqualTo(zeroed ? Guid.Empty : decoy);
             await Assert.That(HasDigest(torn[..PageSize], SuperblockDigestOffset)).IsFalse();
             await Assert.That(await IdentityAsync(path)).IsEqualTo(identity);
             await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
@@ -128,8 +131,9 @@ public sealed class Format3IdentityTests
     /// <summary>Promotes a copy of slot 0 to a newer slot 1, then tears slot 0 with a decoy identity and a stale digest.</summary>
     /// <param name="path">Generation 3 file.</param>
     /// <param name="decoy">Identity written only into the torn slot.</param>
+    /// <param name="zeroed">Whether to zero slot 0 entirely.</param>
     /// <returns>Completion of the rewrite.</returns>
-    private static async Task TearSlotZeroAsync(string path, Guid decoy)
+    private static async Task TearSlotZeroAsync(string path, Guid decoy, bool zeroed)
     {
         var bytes = await File.ReadAllBytesAsync(path);
         var slot = bytes.AsSpan(PageSize, PageSize);
@@ -141,6 +145,11 @@ public sealed class Format3IdentityTests
         _ = SHA256.HashData(slot, actual);
         actual.CopyTo(digest);
         _ = decoy.TryWriteBytes(bytes.AsSpan(IdentityOffset));
+        if (zeroed)
+        {
+            bytes.AsSpan(0, PageSize).Clear();
+        }
+
         await File.WriteAllBytesAsync(path, bytes);
     }
 
