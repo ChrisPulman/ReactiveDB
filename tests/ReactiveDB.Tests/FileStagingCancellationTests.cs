@@ -133,6 +133,13 @@ public sealed class FileStagingCancellationTests
     public async Task MissingWriterIsRejected() =>
         await Assert.That(static async () => await DatabaseFile.OpenCoreAsync("unused.dbrx", new(), null!, CancellationToken.None)).Throws<ArgumentNullException>();
 
+    /// <summary>A missing paged staging writer fails before taking the database lease.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public async Task MissingPageWriterIsRejected() =>
+        await Assert.That(static async () => await DatabaseFile.OpenCoreAsync("unused.dbrx", new(), DatabaseFile.WriteFileAsync, null!, CancellationToken.None)).Throws<ArgumentNullException>();
+
     /// <summary>Completes durable output before requesting cancellation.</summary>
     /// <param name="temporary">Staged destination.</param>
     /// <param name="payload">Serialized database.</param>

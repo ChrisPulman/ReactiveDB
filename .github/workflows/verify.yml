@@ -59,6 +59,9 @@ jobs:
         run: dotnet run --file scripts/TestCoverageGate.cs
       - name: Verify exact library coverage
         run: dotnet run --file scripts/VerifyCoverage.cs -- tests/ReactiveDB.Tests/bin/Release/${{ matrix.framework }}/TestResults/coverage.xml
+      - name: Check package API compatibility tool fixture
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: dotnet run --file scripts/TestCheckApi.cs -- --maximum-parallel-tests 1
       # The solution build compiles both targets. Pack its outputs once without rebuilding.
       - name: Pack release library and portable symbols
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
