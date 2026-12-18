@@ -22,3 +22,11 @@ The same command exercises a damaged backup digest with an in-memory copy. Resto
 5. Run integrity on the restored location, reopen it, and compare complete application content and expected version before redirecting application traffic. Keep the original until application verification and retention requirements are satisfied.
 
 On permission, lock, capacity, cancellation, or checksum errors, stop promotion, preserve the backup and original files, resolve the cause, and retry into another fresh location. The drill's disposable data is intentionally cleaned; production incident evidence should be retained separately.
+
+## Upgrade rehearsal
+
+1. Stop writes. Record the current package version, database version and commit ID, and take a standalone backup. Close all handles, then preserve an offline copy of the checkpoint **and** its adjacent `.wal` directory. Do not copy the checkpoint alone if committed journal segments exist.
+2. With the candidate package and matching schema registrations, run integrity and reopen the offline copy. Compare version, commit ID and application-level invariants with the source. Rehearse required writes and checkpointing only on the copy, then close, reopen and verify again. The [legacy fixtures](legacy-persistence-fixtures.md) demonstrate specific readable formats, not a blanket downgrade guarantee.
+3. Keep the original artifacts and the old package through the rollback window. Reopening the preserved pair with the old package returns to its captured commit; it does not recover writes made after cutover. Do not pair an old checkpoint with a newer journal or assume an older package reads a checkpoint written by a newer one. In particular, do not enable `CheckpointPagedAsync` as part of a routine package upgrade unless its readers are qualified separately.
+
+Allow space on the live volume for the existing checkpoint, journal segments and a staged replacement checkpoint at the same time. Track their file lengths and volume free space; a successful checkpoint can prune covered segments, but should not be used as an emergency response after free space is exhausted. For triage, correlate [query metrics](query-metrics.md) and [persistence metrics](persistence-metrics.md) with the incident window without collecting SQL text or row values.
