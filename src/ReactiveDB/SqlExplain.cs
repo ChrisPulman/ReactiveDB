@@ -47,9 +47,17 @@ internal static class SqlExplain
     /// <param name="sequences">Sequence bindings.</param>
     /// <param name="instant">Transaction time.</param>
     /// <param name="token">Cancellation token.</param>
+    /// <param name="bindings">Captured extension services.</param>
     /// <returns>Explain rows, or null for ordinary statements.</returns>
     /// <exception cref="FormatException">The input is not an EXPLAIN SELECT.</exception>
-    internal static SqlResult? Bind(string sql, Func<string, ISqlSource> resolve, int depth, SqlSequenceBindings? sequences, SqlTransactionContext? instant, CancellationToken token)
+    internal static SqlResult? Bind(
+        string sql,
+        Func<string, ISqlSource> resolve,
+        int depth,
+        SqlSequenceBindings? sequences,
+        SqlTransactionContext? instant,
+        CancellationToken token,
+        SqlStatementBindings? bindings = null)
     {
         ArgumentNullException.ThrowIfNull(sql);
         ArgumentNullException.ThrowIfNull(resolve);
@@ -91,7 +99,7 @@ internal static class SqlExplain
         Capture.Value = rows;
         try
         {
-            result = CatalogQuery.Execute(text.ToString(), resolve, token, depth, sequences, instant);
+            result = CatalogQuery.Execute(text.ToString(), resolve, token, depth, sequences, instant, bindings: bindings);
             Record("result", string.Join(", ", result.Names));
         }
         finally

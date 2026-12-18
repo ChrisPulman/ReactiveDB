@@ -28,9 +28,10 @@ internal static class SqlDescribe
     /// <param name="sql">Statement text.</param>
     /// <param name="resolve">Captured catalog lookup.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="bindings">Captured extension services.</param>
     /// <returns>Schema result or null for a regular query.</returns>
     /// <exception cref="FormatException">Malformed description.</exception>
-    internal static SqlResult? Bind(string sql, Func<string, ISqlSource> resolve, CancellationToken token)
+    internal static SqlResult? Bind(string sql, Func<string, ISqlSource> resolve, CancellationToken token, SqlStatementBindings? bindings = null)
     {
         var text = sql.AsSpan().TrimStart();
         if (!text.StartsWith("SHOW", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("DESC", StringComparison.OrdinalIgnoreCase))
@@ -66,7 +67,7 @@ internal static class SqlDescribe
             return Describe(Definition((ITableState)resolve(match.Groups["name"].Value), resolve));
         }
 
-        var input = CatalogQuery.Execute(query.Value, resolve, token);
+        var input = CatalogQuery.Execute(query.Value, resolve, token, bindings: bindings);
         return input.Rows is SqlDeferred pending ? pending.Then(result => Describe(Projection(result))) : Describe(Projection(input));
 
         SqlResult Describe(IEnumerable<object?[]> rows) => Fields.Bind(rows, SqlGrammar.Parse("SELECT * FROM description"), token);

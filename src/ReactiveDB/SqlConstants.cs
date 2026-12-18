@@ -46,6 +46,9 @@ internal ref struct SqlConstants
     /// <summary>Clock for expressions in VALUES rows.</summary>
     private SqlClock? _clock;
 
+    /// <summary>Immutable extension services for VALUES expressions.</summary>
+    private SqlStatementBindings? _bindings;
+
     /// <summary>Whether any field must run at enumeration time.</summary>
     private bool _deferred;
 
@@ -81,6 +84,7 @@ internal ref struct SqlConstants
 
         parser._outer = queries?.Outer;
         parser._clock = queries?.Clock;
+        parser._bindings = queries?.Bindings;
         var rows = parser.ReadRows(false, cancellationToken);
         var columns = new Dictionary<string, Func<object?[], object?>>(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < rows[0].Length; index++)
@@ -430,6 +434,7 @@ internal ref struct SqlConstants
         var length = SqlGrammar.FieldLength(start, depth);
         var columns = new Dictionary<string, Func<int, object?>>();
         _clock?.Map(columns);
+        _bindings?.Map(columns);
         var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), columns, predicate: true) { Outer = _outer };
         var read = parser.Bind();
         _rest = start[length..].TrimStart();

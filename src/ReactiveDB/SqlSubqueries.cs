@@ -13,7 +13,8 @@ namespace ReactiveDB;
 /// <param name="parameters">Qualified references to the enclosing row.</param>
 /// <param name="sequences">Counter bindings visible in this query scope.</param>
 /// <param name="time">Temporal values for this query.</param>
-internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequenceBindings? sequences = null, SqlClock? time = null)
+/// <param name="bindings">Captured immutable extension services.</param>
+internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequenceBindings? sequences = null, SqlClock? time = null, SqlStatementBindings? bindings = null)
 {
     /// <summary>Existence predicate.</summary>
     private const string Exists = "EXISTS";
@@ -34,6 +35,9 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Dependent sources by generated relation name.</summary>
     private Dictionary<string, SqlLateral>? _lateral;
 
+    /// <summary>Gets the immutable extension services.</summary>
+    internal SqlStatementBindings? Bindings => bindings;
+
     /// <summary>Gets the shared temporal values.</summary>
     internal SqlClock? Clock { get; } = time;
 
@@ -47,9 +51,10 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <param name="parameters">Correlated operands.</param>
     /// <param name="sequences">Counter functions.</param>
     /// <param name="clock">Temporal bindings.</param>
+    /// <param name="bindings">Captured extension services.</param>
     /// <returns>Optional scope data.</returns>
-    internal static SqlSubqueries? Create(SqlCorrelation? parameters, SqlSequenceBindings? sequences, SqlClock? clock) =>
-        parameters is null && sequences is null && clock is null ? null : new(parameters, sequences, clock);
+    internal static SqlSubqueries? Create(SqlCorrelation? parameters, SqlSequenceBindings? sequences, SqlClock? clock, SqlStatementBindings? bindings = null) =>
+        parameters is null && sequences is null && clock is null && bindings is null ? null : new(parameters, sequences, clock, bindings);
 
     /// <summary>Finds an expression preceding the first derived input.</summary>
     /// <param name="text">Query block.</param>
@@ -202,6 +207,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         parameters?.Map(columns);
         sequences?.Map(columns);
         Clock?.Map(columns);
+        bindings?.Map(columns);
         foreach (var slot in _slots)
         {
             if (slot.Correlation is null)

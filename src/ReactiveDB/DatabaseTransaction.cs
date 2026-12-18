@@ -241,19 +241,23 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal SqlResult BindSql(string sql, CancellationToken token) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
-            : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState), started: Started, random: Basis.RandomState);
+            : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState), started: Started, random: Basis.RandomState, bindings: Basis.Extensions?.Capture());
 
     /// <summary>Creates a query binder for one mutation.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Statement-local bindings.</returns>
-    internal SqlScope WriteScope(string sql, CancellationToken token) =>
-        new(
+    internal SqlScope WriteScope(string sql, CancellationToken token)
+    {
+        var bindings = Basis.Extensions?.Capture();
+        return new(
             sql,
-            statement => CatalogQuery.Bind(statement, new(ResolveSource, 0, Started), token),
+            statement => CatalogQuery.Bind(statement, new(ResolveSource, 0, Started, Basis.RandomState, bindings), token),
             SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState),
             SqlClock.Bind(sql, Started),
-            token);
+            token,
+            bindings);
+    }
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>
@@ -265,7 +269,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             catalog[pair.Key] = pair.Value.Fork(false);
         }
 
-        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState) { Relations = Relations, Sequences = Sequences };
+        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState) { Relations = Relations, Sequences = Sequences, Extensions = Basis.Extensions };
     }
 
     /// <summary>Checks both staged and unchanged catalog names.</summary>
@@ -367,7 +371,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             throw new InvalidOperationException("View already exists.");
         }
 
-        _writes[name] = await SqlView.CreateAsync(groups["query"].Value, groups["labels"].Value, Lookup, token).ConfigureAwait(false);
+        _writes[name] = await SqlView.CreateAsync(groups["query"].Value, groups["labels"].Value, Lookup, token, Basis.Extensions?.Capture()).ConfigureAwait(false);
 
         ISqlSource Lookup(string source) => name.Equals(source, StringComparison.OrdinalIgnoreCase)
             ? throw new FormatException("A view cannot reference itself.")

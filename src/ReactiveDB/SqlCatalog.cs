@@ -9,4 +9,10 @@ namespace ReactiveDB;
 /// <param name="Depth">Enclosing view count.</param>
 /// <param name="Started">Transaction start when available.</param>
 /// <param name="Random">Connection random owner.</param>
-internal readonly record struct SqlCatalog(Func<string, ISqlSource> Resolve, int Depth, SqlTransactionContext? Started = default, SqlConnectionRandom? Random = null);
+/// <param name="Bindings">Captured extension services.</param>
+internal readonly record struct SqlCatalog(
+    Func<string, ISqlSource> Resolve,
+    int Depth,
+    SqlTransactionContext? Started = default,
+    SqlConnectionRandom? Random = null,
+    SqlStatementBindings? Bindings = null);
