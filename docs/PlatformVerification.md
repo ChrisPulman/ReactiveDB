@@ -2,7 +2,7 @@
 
 Both net10.0 and net11.0 run on Ubuntu x64/arm64, Windows x64/arm64 and macOS arm64/Intel. Existing build, coverage and Native AOT package consumer checks remain enabled in all 12 jobs.
 
-The platform report rejects OS, OS/process architecture and RID mismatches before testing. Job summaries record filesystem, culture, time zone, runtime, observed C library and toolchain information. On Linux the report reads the glibc version from `gnu_get_libc_version`; other C libraries are reported as non-glibc without a version. These checks establish evidence for hosted images, not minimum OS or libc support.
+The platform report rejects OS, OS/process architecture and RID mismatches before testing. Job summaries record filesystem, culture, time zone, runtime, observed C library and toolchain information. On Linux the report records `ldd --version` output through the same checked process probe as the toolchain, without native calls. glibc exits successfully; musl prints its version with a non-zero exit, which is recorded rather than rejected. These checks establish evidence for hosted images, not minimum OS or libc support.
 
 Every job runs persistence recovery twice: the TUnit suite includes the repeated process recovery cycles, and the Native AOT Smoke consumer reopens its database and replays journal writes that were never checkpointed.
 
