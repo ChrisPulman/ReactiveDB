@@ -172,6 +172,11 @@ internal static class SqlCompound
     {
         sql = ExpandTable(sql);
 
+        if (SqlJsonTable.Bind(sql, queries, cancellationToken) is { } json)
+        {
+            return json;
+        }
+
         if (SqlJoinChain.Locate(sql) is { } joins)
         {
             return SqlJoinChain.Bind(sql, joins, bind, queries, cancellationToken);

@@ -1,0 +1,362 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Binds constant JSON traversal relations.</summary>
+internal static class SqlJsonTable
+{
+    /// <summary>Virtual row identifier column.</summary>
+    private const string RowId = "rowid";
+
+    /// <summary>Finds a JSON source while skipping quoted SQL literals.</summary>
+    private static readonly Regex Source = new(
+        @"'(?:[^']|'')*'|\bFROM\s+(?<function>json_each|json_tree)\s*\(\s*(?<json>NULL|'(?:[^']|'')*')(?:\s*,\s*(?<root>NULL|'(?:[^']|'')*'))?\s*\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Visible output names in their defined order.</summary>
+    private static readonly string[] Names = ["key", "value", "type", "atom", "id", "parent", "fullkey", "path"];
+
+    /// <summary>Binds a traversal source without embedding argument values in SQL.</summary>
+    /// <param name="sql">Selection text.</param>
+    /// <param name="queries">Bound subqueries.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>A bound traversal or null for another source.</returns>
+    internal static SqlResult? Bind(string sql, SqlSubqueries? queries, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        for (var source = Source.Match(sql); source.Success; source = source.NextMatch())
+        {
+            if (!source.Groups["function"].Success)
+            {
+                continue;
+            }
+
+            var name = source.Groups["function"].Value;
+            var statement = Projection(SqlGrammar.Parse(string.Concat(sql.AsSpan(0, source.Index), "FROM ", name, sql.AsSpan(source.Index + source.Length))));
+            var columns = Columns();
+            var root = source.Groups["root"];
+            var rows = Read(Literal(source.Groups["json"].Value), root.Success ? Literal(root.Value) : "$", name.Equals("json_tree", StringComparison.OrdinalIgnoreCase), token);
+            var qualified = new Dictionary<string, Func<Row, object?>>(columns, StringComparer.OrdinalIgnoreCase);
+            SqlProjection.Qualify(statement, columns, qualified);
+            return SqlExtensions.Bind(rows, statement, qualified, token, Names, queries);
+        }
+
+        return null;
+    }
+
+    /// <summary>Expands qualified stars while excluding virtual fields.</summary>
+    /// <param name="statement">Selection over the replacement source name.</param>
+    /// <returns>Selection with visible qualified fields.</returns>
+    /// <exception cref="FormatException">Unsupported joins or column aliases.</exception>
+    private static Match Projection(Match statement)
+    {
+        if (statement.Groups["right"].Success || statement.Groups["column"].Success)
+        {
+            throw new FormatException("JSON table joins and column alias lists are not supported.");
+        }
+
+        var qualifier = SqlProjection.Source(statement, false);
+        var selection = statement.Groups["select"];
+        var terms = SqlGrammar.Split(selection.Value);
+        for (var index = 0; index < terms.Length; index++)
+        {
+            if (!terms[index].StartsWith($"{qualifier}.*", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var fields = new string[Names.Length];
+            for (var field = 0; field < fields.Length; field++)
+            {
+                fields[field] = $"{qualifier}.{Names[field]}";
+            }
+
+            var selected = new SqlStar(Names, fields).Select(terms[index]);
+            var output = new string[selected.Count];
+            for (var field = 0; field < output.Length; field++)
+            {
+                output[field] = $"{selected[field].Value} AS {selected[field].Name}";
+            }
+
+            terms[index] = string.Join(",", output);
+        }
+
+        return SqlGrammar.Parse(string.Concat(statement.ValueSpan[..selection.Index], string.Join(",", terms), statement.ValueSpan[(selection.Index + selection.Length)..]));
+    }
+
+    /// <summary>Creates typed accessors including virtual columns.</summary>
+    /// <returns>Unqualified input mapping.</returns>
+    private static Dictionary<string, Func<Row, object?>> Columns()
+    {
+        var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
+        string[] names = [.. Names, "json", "root", RowId];
+        foreach (var column in names)
+        {
+            var type = column switch
+            {
+                "value" or "atom" or "json" => "JSON",
+                "id" or "parent" => "UBIGINT",
+                RowId => "BIGINT",
+                _ => "VARCHAR",
+            };
+            columns.Add(column, SqlDeclaredReader<Row>.Bind(row => row[column], type));
+        }
+
+        return columns;
+    }
+
+    /// <summary>Decodes a validated SQL literal.</summary>
+    /// <param name="text">Literal token.</param>
+    /// <returns>Unescaped string or SQL null.</returns>
+    private static string? Literal(string text) => text.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? null : text[1..^1].Replace("''", "'", StringComparison.Ordinal);
+
+    /// <summary>Owns the parsed document until traversal completes or is disposed.</summary>
+    /// <param name="json">Constant document.</param>
+    /// <param name="root">Optional selection path.</param>
+    /// <param name="tree">Whether to include recursive descendants.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Materialized column values with no escaping document references.</returns>
+    private static async IAsyncEnumerable<Row> Read(string? json, string? root, bool tree, [EnumeratorCancellation] CancellationToken token)
+    {
+        await Task.CompletedTask.ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (json is null || root is null)
+        {
+            yield break;
+        }
+
+        using var document = Parse(json);
+        var selected = SqlJsonInspect.ResolvePath(document.RootElement, root);
+        if (selected is null)
+        {
+            yield break;
+        }
+
+        var next = 1UL;
+        var rowid = 0L;
+        var first = new Node(document.RootElement, null, 0, null, "$", "$", 0);
+        foreach (var node in Select(Walk(first, () => next++, token), selected.Value, tree))
+        {
+            yield return Values(node, json, root, rowid);
+            rowid++;
+        }
+    }
+
+    /// <summary>Selects the requested subtree while retaining original parse identifiers.</summary>
+    /// <param name="nodes">Original document traversal.</param>
+    /// <param name="selected">Selected root value.</param>
+    /// <param name="tree">Whether to include descendants recursively.</param>
+    /// <returns>Selected rows.</returns>
+    private static IEnumerable<Node> Select(IEnumerable<Node> nodes, JsonElement selected, bool tree)
+    {
+        using var iterator = nodes.GetEnumerator();
+        _ = iterator.MoveNext();
+        while (!iterator.Current.Element.Equals(selected))
+        {
+            // ResolvePath returns an element owned by this exact document.
+            _ = iterator.MoveNext();
+        }
+
+        foreach (var node in Subtree(iterator, tree))
+        {
+            yield return node;
+        }
+    }
+
+    /// <summary>Emits the selected root and its requested descendants.</summary>
+    /// <param name="iterator">Traversal positioned at the selected root.</param>
+    /// <param name="tree">Whether to include all descendants.</param>
+    /// <returns>Selected subtree rows.</returns>
+    private static IEnumerable<Node> Subtree(IEnumerator<Node> iterator, bool tree)
+    {
+        var root = iterator.Current;
+        if (tree || root.Element.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+        {
+            yield return root with { Key = null, Parent = null, Path = root.Fullkey };
+        }
+
+        while (iterator.MoveNext() && iterator.Current.Depth > root.Depth)
+        {
+            var child = iterator.Current;
+            if (tree || child.Depth == root.Depth + 1)
+            {
+                yield return tree ? child : child with { Parent = null };
+            }
+        }
+    }
+
+    /// <summary>Materializes independent column values for a traversal node.</summary>
+    /// <param name="node">Scoped traversal node.</param>
+    /// <param name="json">Original JSON argument.</param>
+    /// <param name="root">Original path argument.</param>
+    /// <param name="rowid">Output row number.</param>
+    /// <returns>Projected input row.</returns>
+    private static Dictionary<string, object?> Values(in Node node, string json, string root, long rowid)
+    {
+        var value = Serialize(node.Element);
+        return new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["key"] = node.Key,
+            ["value"] = value,
+            ["type"] = Type(node.Element),
+            ["atom"] = node.Element.ValueKind is JsonValueKind.Object or JsonValueKind.Array or JsonValueKind.Null ? null : value,
+            ["id"] = node.Id,
+            ["parent"] = node.Parent,
+            ["fullkey"] = node.Fullkey,
+            ["path"] = node.Path,
+            ["json"] = json,
+            ["root"] = root,
+            [RowId] = rowid,
+        };
+    }
+
+    /// <summary>Wraps JSON parser errors in the SQL error contract.</summary>
+    /// <param name="json">Document text.</param>
+    /// <returns>Owned document.</returns>
+    /// <exception cref="FormatException">Malformed JSON.</exception>
+    private static JsonDocument Parse(string json)
+    {
+        try
+        {
+            return JsonDocument.Parse(json);
+        }
+        catch (JsonException error)
+        {
+            throw new FormatException("Invalid JSON document.", error);
+        }
+    }
+
+    /// <summary>Visits values in parse order, counting object keys in identifiers.</summary>
+    /// <param name="node">Current value and position.</param>
+    /// <param name="next">Identifier allocator.</param>
+    /// <param name="token">Traversal cancellation.</param>
+    /// <returns>Depth first nodes.</returns>
+    private static IEnumerable<Node> Walk(Node node, Func<ulong> next, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        yield return node;
+        foreach (var child in Children(node, next))
+        {
+            foreach (var descendant in Walk(child, next, token))
+            {
+                yield return descendant;
+            }
+        }
+    }
+
+    /// <summary>Allocates immediate child identifiers in document order.</summary>
+    /// <param name="node">Parent value and position.</param>
+    /// <param name="next">Identifier allocator.</param>
+    /// <returns>Immediate children.</returns>
+    private static IEnumerable<Node> Children(Node node, Func<ulong> next)
+    {
+        if (node.Element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in node.Element.EnumerateObject())
+            {
+                _ = next();
+                yield return new(property.Value, property.Name, next(), node.Id, $"{node.Fullkey}.{Escape(property.Name)}", node.Fullkey, node.Depth + 1);
+            }
+        }
+        else if (node.Element.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in node.Element.EnumerateArray())
+            {
+                var member = index.ToString(CultureInfo.InvariantCulture);
+                index++;
+                yield return new(item, member, next(), node.Id, $"{node.Fullkey}[{member}]", node.Fullkey, node.Depth + 1);
+            }
+        }
+    }
+
+    /// <summary>Quotes property names containing JSONPath punctuation.</summary>
+    /// <param name="member">Object key.</param>
+    /// <returns>Escaped path component.</returns>
+    private static string Escape(string member)
+    {
+        foreach (var character in member)
+        {
+            if (!char.IsLetterOrDigit(character) && character != '_')
+            {
+                return $"\"{JsonEncodedText.Encode(member)}\"";
+            }
+        }
+
+        return member.Length == 0 ? "\"\"" : member;
+    }
+
+    /// <summary>Reports the scalar or container SQL type.</summary>
+    /// <param name="element">JSON value.</param>
+    /// <returns>SQL type name.</returns>
+    private static string Type(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            return "OBJECT";
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            return "ARRAY";
+        }
+
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            return "VARCHAR";
+        }
+
+        if (element.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return "BOOLEAN";
+        }
+
+        return element.ValueKind == JsonValueKind.Null ? "NULL" : NumericType(element);
+    }
+
+    /// <summary>Reports the exact integral or floating JSON numeric type.</summary>
+    /// <param name="element">JSON number.</param>
+    /// <returns>Numeric SQL type.</returns>
+    private static string NumericType(JsonElement element)
+    {
+        if (element.TryGetUInt64(out _))
+        {
+            return "UBIGINT";
+        }
+
+        return element.TryGetInt64(out _) ? "BIGINT" : "DOUBLE";
+    }
+
+    /// <summary>Materializes JSON text without reflection or document lifetime dependencies.</summary>
+    /// <param name="element">Value to write.</param>
+    /// <returns>Compact JSON.</returns>
+    private static string Serialize(JsonElement element)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            element.WriteTo(writer);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    /// <summary>A value and its position in the original document.</summary>
+    /// <param name="Element">Scoped JSON value.</param>
+    /// <param name="Key">Relative key.</param>
+    /// <param name="Id">Parse order identifier.</param>
+    /// <param name="Parent">Parent identifier.</param>
+    /// <param name="Fullkey">Value path.</param>
+    /// <param name="Path">Parent path.</param>
+    /// <param name="Depth">Container nesting depth.</param>
+    private readonly record struct Node(JsonElement Element, string? Key, ulong Id, ulong? Parent, string Fullkey, string Path, int Depth);
+}
