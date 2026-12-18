@@ -26,11 +26,16 @@ internal sealed class ExtensionSemanticVersion : IComparable<ExtensionSemanticVe
     /// <summary>Initializes a new instance of the <see cref="ExtensionSemanticVersion"/> class.</summary>
     /// <param name="release">Release components.</param>
     /// <param name="prerelease">Prerelease identifiers.</param>
-    private ExtensionSemanticVersion(BigInteger[] release, string[] prerelease)
+    /// <param name="text">Original version text.</param>
+    private ExtensionSemanticVersion(BigInteger[] release, string[] prerelease, string text)
     {
+        Text = text;
         _release = release;
         _prerelease = prerelease;
     }
+
+    /// <summary>Gets the original validated text, including build metadata.</summary>
+    internal string Text { get; }
 
     /// <summary>Compares semantic version precedence.</summary>
     /// <param name="other">Other version.</param>
@@ -96,7 +101,7 @@ internal sealed class ExtensionSemanticVersion : IComparable<ExtensionSemanticVe
             release[i] = BigInteger.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        return new(release, prerelease);
+        return new(release, prerelease, value);
     }
 
     /// <summary>Checks numeric identifiers.</summary>
