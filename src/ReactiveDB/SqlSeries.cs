@@ -11,13 +11,14 @@ namespace ReactiveDB;
 /// <param name="start">First value.</param>
 /// <param name="step">Nonzero increment.</param>
 /// <param name="bound">Exclusive bound in extended precision.</param>
-internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnumerable<long>
+/// <param name="column">Name of the generated column.</param>
+internal sealed partial class SqlSeries(long start, long step, Int128 bound, string column) : IAsyncEnumerable<long>
 {
     /// <inheritdoc/>
     public async IAsyncEnumerator<long> GetAsyncEnumerator(CancellationToken cancellationToken = default)
     {
         await Task.CompletedTask.ConfigureAwait(false);
-        for (var current = (Int128)start; step > 0 ? current < bound : current > bound; current += step)
+        for (var current = (Int128)start; Within(current); current += step)
         {
             cancellationToken.ThrowIfCancellationRequested();
             yield return (long)current;
@@ -55,13 +56,14 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             return SqlTemporalSeries.Bind(arguments, name, alias, projection, queries, ordinality, cancellationToken);
         }
 
-        var values = Create(arguments, name);
+        var column = alias.Length == 0 ? name : alias;
+        var values = Create(arguments, name, column);
         if (ordinality)
         {
             return SqlOrdinality.Bind(values, name, alias, projection, queries, "BIGINT", cancellationToken);
         }
 
-        var columns = new Dictionary<string, Func<long, object?>> { [alias.Length == 0 ? name : alias] = SqlDeclaredReader<long>.Bind(static value => value, "BIGINT") };
+        var columns = new Dictionary<string, Func<long, object?>> { [column] = SqlDeclaredReader<long>.Bind(static value => value, "BIGINT") };
         return SqlExtensions.Bind(values, projection, columns, cancellationToken, queries: queries);
     }
 
@@ -144,8 +146,9 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
     /// <summary>Creates an integral progression from constant bounds.</summary>
     /// <param name="arguments">Source arguments.</param>
     /// <param name="name">Function name.</param>
+    /// <param name="column">Name of the generated column.</param>
     /// <returns>The unprojected progression.</returns>
-    private static SqlSeries Create(string arguments, string name)
+    private static SqlSeries Create(string arguments, string name, string column)
     {
         var bounds = Bounds(arguments);
         var exclusive = (Int128)bounds.Stop;
@@ -154,7 +157,7 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
             exclusive += Math.Sign(bounds.Step);
         }
 
-        return new(bounds.Start, bounds.Step, exclusive);
+        return new(bounds.Start, bounds.Step, exclusive, column);
     }
 
     /// <summary>Parses signed 64-bit bounds and a nonzero step.</summary>
@@ -199,6 +202,11 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
     /// <param name="name">Normalized function name.</param>
     /// <returns>Whether the name represents a series.</returns>
     private static bool IsSeries(string name) => name is "range" or "generate_series";
+
+    /// <summary>Checks an extended-precision position against the exclusive endpoint.</summary>
+    /// <param name="current">Current position.</param>
+    /// <returns>Whether the position belongs to the series.</returns>
+    private bool Within(Int128 current) => step > 0 ? current < bound : current > bound;
 
     /// <summary>Evaluates a nonempty progression from its first and last terms.</summary>
     /// <param name="operation">Normalized aggregate name.</param>

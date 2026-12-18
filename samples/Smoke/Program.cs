@@ -105,6 +105,12 @@ const string generatedSql = "WITH source(id) AS (VALUES (0), (1) UNION ALL SELEC
 
 var generated = await database.Current.QuerySql(generatedSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
 
+const string batchFilterSql = "SELECT COUNT(*) AS n FROM range(515) t(i) WHERE i BETWEEN 259 AND 514";
+
+const long expectedBatchCount = 256L;
+
+var batchFilter = await database.Current.QuerySql(batchFilterSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
 const string scalarQuery = "SELECT ABS(SUM(CAST(i AS INT) * i) FILTER (WHERE i > 0)) AS squares, LIST(i ORDER BY i DESC) AS items,"
     + " STRING_AGG(i, ',' ORDER BY i DESC) AS digits, FIRST(i ORDER BY i) AS head,"
     + " CASE WHEN COUNT(*) = 3 THEN IF(MAX(i)::DECIMAL(5,2) = 2, TRY_CAST('bad' AS INT) IS NULL, FALSE) ELSE FALSE END AS valid FROM range(3) t(i)"
@@ -128,7 +134,7 @@ _ = await Csv.WriteAsync(Csv.ReadAsync(csv, CancellationToken.None), output, Can
 
 if (scalar["digits"] is not "2,1,0" || scalar["head"] is not 0L
     || scalar["valid"] is not true || scalar["items"] is not IReadOnlyList<object?> { Count: expectedItems }
-    || scalar["squares"] is not expectedSquares || generated["total"] is not expectedTotal || output.ToString() != "a,\"b,c\"\n")
+    || scalar["squares"] is not expectedSquares || generated["total"] is not expectedTotal || batchFilter["n"] is not expectedBatchCount || output.ToString() != "a,\"b,c\"\n")
 {
     return 1;
 }
