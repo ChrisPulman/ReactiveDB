@@ -198,7 +198,7 @@ internal static class SqlCompound
 
         if (!statement.Groups["right"].Success)
         {
-            return SqlSeries.Bind(statement, false, statement, cancellationToken, queries);
+            return SqlHistogramTable.Source(statement, bind, queries, cancellationToken);
         }
 
         var all = SqlGrammar.Parse("SELECT * FROM input");

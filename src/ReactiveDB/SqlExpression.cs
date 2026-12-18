@@ -13,7 +13,7 @@ namespace ReactiveDB;
 /// <param name="columns">Input bindings.</param>
 /// <param name="predicate">Whether unknown identifiers are invalid predicate syntax.</param>
 /// <param name="aggregate">Binder for reductions in group expressions.</param>
-internal sealed class SqlExpression<T>(
+internal sealed partial class SqlExpression<T>(
     string text,
     Dictionary<string, Func<T, object?>> columns,
     bool predicate = false,
@@ -453,6 +453,20 @@ internal sealed class SqlExpression<T>(
     /// <exception cref="FormatException">Invalid literal.</exception>
     private Func<T, object?> CompletePrimary(string symbol)
     {
+        if (symbol == "{")
+        {
+            return StructPack("{");
+        }
+
+        return _current == "{" && symbol.Equals("MAP", StringComparison.OrdinalIgnoreCase) ? MapLiteral() : KeywordPrimary(symbol);
+    }
+
+    /// <summary>Resolves keyword and scalar expressions.</summary>
+    /// <param name="symbol">First token.</param>
+    /// <returns>Bound selector.</returns>
+    /// <exception cref="FormatException">Invalid typed literal.</exception>
+    private Func<T, object?> KeywordPrimary(string symbol)
+    {
         if (symbol.Equals("INTERVAL", StringComparison.OrdinalIgnoreCase))
         {
             var literal = _current == "(" || SqlGrammar.ScalarLiteral.IsMatch(_current);
@@ -830,56 +844,6 @@ internal sealed class SqlExpression<T>(
     {
         var today = columns[SqlClock.Function("TODAY")!];
         return row => SqlCalendarAge.Calculate(today(row), source(row));
-    }
-
-    /// <summary>Reads named struct constructor or modification fields.</summary>
-    /// <param name="function">Function.</param>
-    /// <returns>Constructor.</returns>
-    /// <exception cref="FormatException">Invalid or duplicate fields.</exception>
-    private Func<T, object?> StructPack(string function)
-    {
-        Advance();
-        Func<T, object?>? source = null;
-        if (function is not ("STRUCT_PACK" or "UNION_VALUE"))
-        {
-            source = Value();
-            Require(",");
-        }
-
-        var names = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var readers = new List<Func<T, object?>>();
-        do
-        {
-            var name = SqlStruct.Name(_current);
-            if (!seen.Add(name))
-            {
-                throw new FormatException("Struct field names must be unique.");
-            }
-
-            names.Add(name);
-            Advance();
-            Require(":");
-            Require("=");
-            readers.Add(Value());
-            if (_current != ",")
-            {
-                break;
-            }
-
-            Advance();
-        }
-        while (true);
-
-        Require(")");
-        if (function == "UNION_VALUE")
-        {
-            return SqlUnion.Pack(names, readers);
-        }
-
-        return source is null
-            ? SqlStructEdit.Pack(names, readers)
-            : SqlStructEdit.Patch(source, names, readers, function == "STRUCT_INSERT");
     }
 
     /// <summary>Binds an ordinary list or a projection whose parameters follow its body.</summary>

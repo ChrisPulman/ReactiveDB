@@ -74,7 +74,7 @@ internal static class SqlList
 
         if (name is "LIST_VALUE" or "LIST_PACK")
         {
-            return SqlDeclaredReader<T>.Bind(row => Pack(args, row), CollectionType(args, false));
+            return BindPack(args);
         }
 
         if (name is "LIST_RESIZE" or "ARRAY_RESIZE")
@@ -107,6 +107,18 @@ internal static class SqlList
     /// <returns>The element or null for a missing index.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static object? Index(object? source, object? position) => Extract(source, position);
+
+    /// <summary>Retains literal list values alongside the collection declaration.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="args">Element readers.</param>
+    /// <returns>List reader with optional constant metadata.</returns>
+    private static Func<T, object?> BindPack<T>(List<Func<T, object?>> args)
+    {
+        var declaration = CollectionType(args, false);
+        return declaration is not null && args.TrueForAll(static read => read.Target is SqlLiteralReader<T>)
+            ? new SqlDeclaredReader<T>(row => Pack(args, row), declaration) { Constant = Pack(args, default!) }.Read
+            : SqlDeclaredReader<T>.Bind(row => Pack(args, row), declaration);
+    }
 
     /// <summary>Binds concatenation and remaining list functions.</summary>
     /// <typeparam name="T">Row type.</typeparam>

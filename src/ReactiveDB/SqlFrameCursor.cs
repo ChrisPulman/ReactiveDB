@@ -88,7 +88,8 @@ internal sealed class SqlFrameCursor(SqlWindowBounds bounds, int[] indices, obje
     /// <exception cref="FormatException">Non-numeric ordering key.</exception>
     private int Boundary(ref int cursor, int first, int current, int end, long group, long offset, bool upper)
     {
-        if (offset == 0)
+        var calendar = upper ? bounds.UpperInterval : bounds.LowerInterval;
+        if (offset == 0 && !calendar.HasValue)
         {
             return current;
         }
@@ -104,6 +105,21 @@ internal sealed class SqlFrameCursor(SqlWindowBounds bounds, int[] indices, obje
             return current;
         }
 
+        return calendar is { } interval
+            ? CalendarBoundary(ref cursor, value, interval, offset, end, upper)
+            : NumericBoundary(ref cursor, value, offset, end, upper);
+    }
+
+    /// <summary>Moves a numeric range boundary using exact decimal key distances.</summary>
+    /// <param name="cursor">Saved position.</param>
+    /// <param name="value">Current ordering key.</param>
+    /// <param name="offset">Signed distance.</param>
+    /// <param name="end">Partition end.</param>
+    /// <param name="upper">Whether equal keys are included.</param>
+    /// <returns>First position beyond the boundary search.</returns>
+    /// <exception cref="FormatException">The key is not numeric.</exception>
+    private int NumericBoundary(ref int cursor, object value, long offset, int end, bool upper)
+    {
         if (!SqlComparison.IsNumber(value))
         {
             throw new FormatException("RANGE offsets require a numeric order key.");
@@ -116,6 +132,47 @@ internal sealed class SqlFrameCursor(SqlWindowBounds bounds, int[] indices, obje
         }
 
         return cursor;
+    }
+
+    /// <summary>Moves a calendar boundary using the same month-end rules as scalar arithmetic.</summary>
+    /// <param name="cursor">Saved position.</param>
+    /// <param name="value">Current ordering key.</param>
+    /// <param name="interval">Calendar distance.</param>
+    /// <param name="direction">Signed direction in sort order.</param>
+    /// <param name="end">Partition end.</param>
+    /// <param name="upper">Whether equal keys are included.</param>
+    /// <returns>First position beyond the boundary search.</returns>
+    /// <exception cref="FormatException">The key is not a date or timestamp.</exception>
+    private int CalendarBoundary(ref int cursor, object value, Interval interval, long direction, int end, bool upper)
+    {
+        if (value is not (DateOnly or DateTime))
+        {
+            throw new FormatException("Calendar RANGE offsets require a date or timestamp order key.");
+        }
+
+        var target = SqlCalendarMath.Binary(value, interval, (direction < 0) != order.Descending ? "-" : "+");
+        while (cursor < end && CalendarBefore(Key(cursor), target, upper))
+        {
+            cursor++;
+        }
+
+        return cursor;
+    }
+
+    /// <summary>Compares a candidate date or timestamp to the calendar threshold.</summary>
+    /// <param name="key">Candidate ordering key.</param>
+    /// <param name="target">Calendar threshold.</param>
+    /// <param name="upper">Whether equal keys are included.</param>
+    /// <returns>Whether to advance.</returns>
+    private bool CalendarBefore(object? key, object target, bool upper)
+    {
+        if (key is null)
+        {
+            return order.NullsFirst;
+        }
+
+        var comparison = SqlComparison.Compare(SqlComparison.PromoteDate(key), target);
+        return comparison == 0 ? upper : (comparison < 0) != order.Descending;
     }
 
     /// <summary>Skips whole peer groups without materializing a boundary array.</summary>

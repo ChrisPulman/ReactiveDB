@@ -45,7 +45,7 @@ internal sealed class SqlColumn
     internal SqlColumn(string text, List<string> checks, List<SqlReference> references, int depth, bool align = false)
     {
         var original = text;
-        var composite = SqlStructType.Take(ref text, depth, align);
+        var composite = SqlMapType.TakeComposite(ref text, depth, align);
         var match = Declaration.Match(text);
         if (!match.Success)
         {
