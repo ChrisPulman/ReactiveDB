@@ -10,6 +10,12 @@ namespace RecoveryDrill;
 /// <summary>Assertions for the disposable recovery fixtures.</summary>
 internal static class RecoveryChecks
 {
+    /// <summary>Value written before the baseline checkpoint.</summary>
+    private const string CheckpointRow = "checkpoint";
+
+    /// <summary>Value written to the first journal segment.</summary>
+    private const string JournalRow = "journal";
+
     /// <summary>Measures published file growth and verifies pruning without changing the commit.</summary>
     /// <param name="path">Path to a disposable restored checkpoint.</param>
     /// <param name="schema">Schema to use for recovery.</param>
@@ -51,24 +57,35 @@ internal static class RecoveryChecks
             await Console.Out.WriteLineAsync($"Growth fixture: old checkpoint={checkpointBytes} bytes, {Writes} WAL segments={journalBytes} bytes, new checkpoint={new FileInfo(path).Length} bytes.");
         }
 
-        var recovered = await DatabaseIntegrity.CheckAsync(path, schema, token);
+        await VerifyGrowthRowsAsync(await DatabaseIntegrity.CheckAsync(path, schema, token), version, Writes, token);
+        await Console.Out.WriteLineAsync("PASS: checkpoint pruned the WAL without losing recovered rows or changing the version.");
+    }
+
+    /// <summary>Checks every row and the version recovered after WAL pruning.</summary>
+    /// <param name="recovered">Integrity-checked checkpoint.</param>
+    /// <param name="version">Version before checkpointing.</param>
+    /// <param name="writes">Number of rows added to the baseline.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Completion of the check.</returns>
+    /// <exception cref="InvalidOperationException">The recovered version or rows differ.</exception>
+    private static async Task VerifyGrowthRowsAsync(DatabaseSnapshot recovered, long version, int writes, CancellationToken token)
+    {
+        const int BaselineRows = 2;
         var count = 0;
         await foreach (var row in recovered.QuerySql("SELECT id, value FROM drill ORDER BY id", token))
         {
             count++;
-            var expected = count switch { 1 => "checkpoint", 2 => "journal", _ => "growth fixture" };
+            var expected = count switch { 1 => CheckpointRow, BaselineRows => JournalRow, _ => "growth fixture" };
             if (Convert.ToInt64(row["id"]) != count || !Equals(row["value"], expected))
             {
                 throw new InvalidOperationException("Post-checkpoint integrity recovered unexpected rows.");
             }
         }
 
-        if (count != Writes + 2 || recovered.Version != version)
+        if (count != writes + BaselineRows || recovered.Version != version)
         {
             throw new InvalidOperationException("Checkpointing changed the recovered version or row count.");
         }
-
-        await Console.Out.WriteLineAsync("PASS: checkpoint pruned the WAL without losing recovered rows or changing the version.");
     }
 
     /// <summary>Verifies that a denied journal write leaves a recoverable database and can be retried.</summary>
@@ -131,7 +148,7 @@ internal static class RecoveryChecks
     internal static async Task VerifyAsync(DatabaseSnapshot snapshot, bool includePermissionRetry = false)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        string[] expected = includePermissionRetry ? ["checkpoint", "journal", "permission retry"] : ["checkpoint", "journal"];
+        string[] expected = includePermissionRetry ? [CheckpointRow, JournalRow, "permission retry"] : [CheckpointRow, JournalRow];
         var count = 0;
         await foreach (var row in snapshot.QuerySql("SELECT id, value FROM drill ORDER BY id", CancellationToken.None))
         {
