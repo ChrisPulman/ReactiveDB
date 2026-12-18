@@ -26,8 +26,9 @@ internal static class SqlOrdinality
         }
 
         var names = alias.Split(',', StringSplitOptions.TrimEntries);
+        const int maximumColumns = 2;
         var ordinalName = names.Length > 1 ? names[1] : "ordinality";
-        if (names[0].Equals(ordinalName, StringComparison.OrdinalIgnoreCase))
+        if (names.Length > maximumColumns || names[0].Equals(ordinalName, StringComparison.OrdinalIgnoreCase))
         {
             throw new FormatException("Invalid series column aliases.");
         }

@@ -36,7 +36,12 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
     {
         var groups = statement.Groups;
         var name = groups[right ? "right" : "table"].Value.ToLowerInvariant();
-        if (name is not ("range" or "generate_series"))
+        if (name == "sql_tokenize")
+        {
+            return SqlTokenize.Bind(statement, right, projection, queries, cancellationToken);
+        }
+
+        if (!IsSeries(name))
         {
             throw new FormatException("Unsupported table function.");
         }
@@ -189,6 +194,11 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
         var step = count == maximum ? bounds[stepIndex] : 1;
         return step != 0 ? (bounds[0], bounds[1], step, false) : throw new FormatException("Series step cannot be zero.");
     }
+
+    /// <summary>Recognizes the integral series source names.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <returns>Whether the name represents a series.</returns>
+    private static bool IsSeries(string name) => name is "range" or "generate_series";
 
     /// <summary>Evaluates a nonempty progression from its first and last terms.</summary>
     /// <param name="operation">Normalized aggregate name.</param>
