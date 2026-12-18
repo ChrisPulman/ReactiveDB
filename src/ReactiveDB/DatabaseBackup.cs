@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace ReactiveDB;
@@ -68,7 +67,7 @@ public static class DatabaseBackup
             schema.Write(writer, snapshot, cancellationToken);
         }
 
-        var digest = SHA256.HashData(payload.WrittenSpan);
+        var digest = await JournalRecoveryWork.HashAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
         await destination.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
         await destination.WriteAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
         await destination.FlushAsync(cancellationToken).ConfigureAwait(false);

@@ -73,6 +73,63 @@ public sealed class SqlDescribeTests
         await Assert.That(async () => await db.Current.QuerySql("SHOW TABLES FROM missing", token).ToArrayAsync(token)).Throws<KeyNotFoundException>();
     }
 
+    /// <summary>Bare SHOW lists the same visible relations as SHOW TABLES.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task BareShow()
+    {
+        var db = new Database();
+        var token = CancellationToken.None;
+        var empty = db.Current;
+        _ = await db.ExecuteSqlAsync(Create, token);
+        _ = await db.ExecuteSqlAsync("CREATE VIEW products AS SELECT sku FROM stock", token);
+        await Assert.That(await empty.QuerySql("SHOW", token).AnyAsync(token)).IsFalse();
+        var rows = await db.Current.QuerySql(" show ; ", token).ToArrayAsync(token);
+        const int expectedCount = 2;
+        await Assert.That(rows.Length).IsEqualTo(expectedCount);
+        await Assert.That(rows[0]["name"]).IsEqualTo("products");
+        await Assert.That(rows[1]["name"]).IsEqualTo(Stock);
+    }
+
+    /// <summary>Schema discovery uses the same catalog as information_schema.</summary>
+    /// <param name="sql">Discovery statement.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("SHOW SCHEMAS")]
+    [Arguments("show schemas from ReactiveDB;")]
+    [Arguments("SHOW SCHEMAS FROM \"ReactiveDB\"")]
+    public async Task Schemas(string sql)
+    {
+        var snapshot = new Database().Current;
+        var token = CancellationToken.None;
+        var rows = await snapshot.QuerySql(sql, token).ToArrayAsync(token);
+        const int expectedCount = 2;
+        await Assert.That(rows.Length).IsEqualTo(expectedCount);
+        await Assert.That(rows[0]["schema_name"]).IsEqualTo("information_schema");
+        await Assert.That(rows[1]["schema_name"]).IsEqualTo("main");
+    }
+
+    /// <summary>Rejects malformed schema listings before enumeration.</summary>
+    /// <param name="sql">Invalid statement.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("SHOW SCHEMAS FROM")]
+    [Arguments("SHOW SCHEMAS FROM reactiveDB.main")]
+    [Arguments("SHOW SCHEMAS FROM \"reactivedb")]
+    [Arguments("SHOW SCHEMAS FROM \"\"")]
+    public async Task InvalidSchemaListing(string sql) =>
+        await Assert.That(() => new Database().Current.QuerySql(sql, CancellationToken.None)).Throws<FormatException>();
+
+    /// <summary>Reports a decoded unknown database rather than failing to parse its spelling.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task UnknownSchemaDatabase()
+    {
+        const string sql = "SHOW SCHEMAS FROM \"other.db\"\"name\"";
+        var error = await Assert.That(static () => new Database().Current.QuerySql(sql, CancellationToken.None)).Throws<KeyNotFoundException>();
+        await Assert.That(error?.Message ?? string.Empty).Contains("other.db\"name");
+    }
+
     /// <summary>Lists SQL tables and inspects individual constraints in declaration order.</summary>
     /// <returns>Test completion.</returns>
     [Test]

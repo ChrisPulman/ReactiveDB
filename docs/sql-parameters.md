@@ -5,6 +5,10 @@
 Call `.Query(database.Current)` or `.Query(transaction)` to enumerate results, or `.ExecuteAsync(database)` / `.ExecuteAsync(transaction)` for writes. Cancellation tokens are accepted by both operations. Values remain typed CLR scalars; values never become SQL source text. Bindings copy argument collections and support concurrent reuse and deferred enumeration.
 
 ```csharp
+using ReactiveDB;
+
+var database = new Database();
+await database.ExecuteSqlAsync("CREATE TABLE people (id INTEGER, name VARCHAR)", CancellationToken.None);
 var insert = SqlParameters.Prepare("INSERT INTO people VALUES ($1, $2)");
 await insert.Bind(1, "O'Brien").ExecuteAsync(database);
 var query = SqlParameters.Prepare("SELECT name FROM people WHERE id = ?");

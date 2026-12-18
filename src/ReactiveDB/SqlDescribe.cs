@@ -11,7 +11,9 @@ internal static class SqlDescribe
 {
     /// <summary>One catalog object or a query after the description keyword.</summary>
     private static readonly Regex Command = new(
-        @"\A\s*(?:SHOW\s+(?:(?<list>TABLES)(?:\s+FROM\s+(?<scope>\w+(?:\.\w+)?))?|(?<all>ALL\s+TABLES)|(?<databases>DATABASES))|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
+        @"\A\s*(?:SHOW(?<list>(?:\s+TABLES(?:\s+FROM\s+(?<scope>\w+(?:\.\w+)?))?)?)"
+        + """|SHOW\s+(?:(?<all>ALL\s+TABLES)|(?<databases>DATABASES)|(?<schemas>SCHEMAS)(?:\s+FROM\s+(?<database>\w+|"(?:[^"]|"")+"))?)"""
+        + @"|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -59,6 +61,11 @@ internal static class SqlDescribe
         if (match.Groups["databases"].Success)
         {
             return new SqlResult(Databases, Listing(Databases, [[SqlInformation.Catalog]], token).ToAsyncEnumerable());
+        }
+
+        if (match.Groups["schemas"].Success)
+        {
+            return ListSchemas(match.Groups["database"].Value, resolve, token);
         }
 
         var query = match.Groups["query"];
@@ -133,6 +140,23 @@ internal static class SqlDescribe
         };
 
         return CatalogQuery.Execute(sql, new(resolve, 0), token);
+    }
+
+    /// <summary>Lists schemas in the current database or validates an explicit database name.</summary>
+    /// <param name="scope">Optional database identifier.</param>
+    /// <param name="resolve">Captured catalog.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Sorted schema names.</returns>
+    /// <exception cref="KeyNotFoundException">Unknown database.</exception>
+    private static SqlResult ListSchemas(string scope, Func<string, ISqlSource> resolve, CancellationToken token)
+    {
+        var database = SqlIdentifier.Decode(scope);
+        if (database.Length != 0 && !database.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new KeyNotFoundException($"Unknown database '{database}'.");
+        }
+
+        return CatalogQuery.Execute("SELECT CAST(schema_name AS VARCHAR) AS schema_name FROM information_schema.schemata ORDER BY schema_name", new(resolve, 0), token);
     }
 
     /// <summary>Reads column types without copying source constraints to a projection.</summary>

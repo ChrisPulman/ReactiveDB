@@ -5,7 +5,6 @@
 using System.Buffers;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
@@ -226,6 +225,21 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
     }
 
+    /// <summary>Writes a checksum and payload to the unpublished destination.</summary>
+    /// <param name="temporary">Unique staging path.</param>
+    /// <param name="payload">Serialized database or journal segment.</param>
+    /// <param name="cancellationToken">Cancels hashing batches and output.</param>
+    /// <returns>Completion of the write-through flush.</returns>
+    internal static async ValueTask WriteFileAsync(string temporary, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
+    {
+        var digest = await JournalRecoveryWork.HashAsync(payload, cancellationToken).ConfigureAwait(false);
+        const FileOptions options = FileOptions.Asynchronous | FileOptions.WriteThrough;
+        await using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, options);
+        await stream.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Prunes captured paths while retaining exclusive ownership for each bounded batch.</summary>
     /// <param name="segments">Ordered paths discovered before publication.</param>
     /// <param name="version">Published checkpoint version.</param>
@@ -247,22 +261,6 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         }
-    }
-
-    /// <summary>Writes a checksum and payload to the unpublished destination.</summary>
-    /// <param name="temporary">Unique staging path.</param>
-    /// <param name="payload">Serialized database or journal segment.</param>
-    /// <param name="cancellationToken">Cancels output.</param>
-    /// <returns>Completion of the write-through flush.</returns>
-    private static async ValueTask WriteFileAsync(string temporary, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var digest = SHA256.HashData(payload.Span);
-        const FileOptions options = FileOptions.Asynchronous | FileOptions.WriteThrough;
-        await using var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, options);
-        await stream.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
-        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
-        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Verifies the entire payload before invoking user-supplied codecs.</summary>

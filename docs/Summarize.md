@@ -3,6 +3,8 @@
 `SUMMARIZE` scans its input once and returns one row per column in projection order. Each enumeration starts a new scan. The first summary row becomes available after the input has been read.
 
 ```csharp
+using ReactiveDB;
+
 var snapshot = new Database().Current;
 const string sql = "SUMMARIZE SELECT value FROM (VALUES (1), (3), (5), (NULL)) t(value)";
 await foreach (var field in snapshot.QuerySql(sql, CancellationToken.None))

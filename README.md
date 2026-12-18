@@ -62,7 +62,7 @@ The first run prints `Notebook = 3`. Run it again in the same directory to see `
 
 Use a [sequence](docs/Queries.md#sequences) to assign a new key to each delivery. This example continues with the open inventory file. Each subscription inserts one row and returns its assigned key.
 
-```csharp
+```csharp fragment: continues the open inventory file example
 await file.ExecuteSqlAsync("CREATE SEQUENCE IF NOT EXISTS delivery_ids", CancellationToken.None);
 await file.ExecuteSqlAsync(
     "CREATE TABLE IF NOT EXISTS deliveries " +
@@ -77,7 +77,7 @@ Use [`DEFAULT` in an individual field](docs/Queries.md#using-column-defaults) to
 
 To reserve several IDs in one transaction, subscribe to a sequence query. Each subscription advances the counter again, even if you never insert the reserved IDs.
 
-```csharp
+```csharp fragment: uses the open inventory file and delivery sequence from the previous examples
 var reserve = file.ExecuteReturningSignal(
     "SELECT nextval('delivery_ids') AS id, i AS position FROM range(3) t(i)");
 var reserved = await reserve.CollectArrayAsync();
@@ -87,7 +87,7 @@ var reserved = await reserve.CollectArrayAsync();
 
 Append this code to the inventory example. The [view](docs/Queries.md#views) stores the query in `stock.dbrx`. Subscribing to the creation signal runs the statement. Each call to `file.Current.QuerySql` reads a fresh snapshot.
 
-```csharp
+```csharp fragment: uses the open file, inventory table, and token from the first example
 var define = file.ExecuteSqlSignal(
     "CREATE VIEW IF NOT EXISTS low_stock AS " +
     "SELECT product, quantity FROM inventory WHERE quantity < 5");
@@ -105,7 +105,7 @@ Use the same snapshot to list tables and views, then inspect the inventory colum
 
 Use [`SHOW ALL TABLES`](docs/ShowCatalog.md) for column names and types across all relations. `SHOW DATABASES` lists available databases, and `SHOW TABLES FROM main` lists names in the main schema.
 
-```csharp
+```csharp fragment: uses the open file, inventory table, and token from the first example
 var catalog = file.Current;
 var names = await catalog.QuerySql("SHOW TABLES", token).ToSignal().CollectArrayAsync();
 foreach (var entry in names)
@@ -127,7 +127,7 @@ To browse all columns, start with [`FROM inventory LIMIT 10`](docs/Queries.md#st
 
 ### Read and write typed rows
 
-The next two C# blocks form a separate program. Paste them into `Program.cs` in order. The later file and CSV examples are independent.
+Start a new `Program.cs` with this example. Append the catalog and SQL write examples in order to continue working with the same data. The later file and CSV examples are independent.
 
 ```csharp
 using ReactiveDB;
@@ -156,7 +156,7 @@ Each subscription to `InsertInto` attempts a fresh atomic batch. A duplicate key
 
 Define column selectors once when creating a named table. These selectors keep query binding free of reflection. This example uses the `orders` table above.
 
-```csharp
+```csharp fragment: continues the program using the typed orders table above
 var db = new Database();
 var sales = new TableDefinition<int, (int Id, string Region, decimal Total)>(
     "sales", static row => row.Id)
@@ -190,7 +190,7 @@ The result contains East with 22 and West with 8. Use `tx.Open(sales)` for furth
 
 Continue with the same `db`. The row factory above converts named SQL values into a typed row. Each call to `ExecuteSqlAsync` commits one statement and returns the affected row count.
 
-```csharp
+```csharp fragment: uses the database and typed sales definition from the catalog example
 var inserted = await db.ExecuteSqlAsync(
     "INSERT INTO sales (id, region, amount) VALUES (4, 'West', 15.50)",
     CancellationToken.None);
@@ -204,7 +204,7 @@ Creating the signal leaves the database unchanged. Each subscription runs the st
 
 To keep the larger amount when an order already exists, use `ON CONFLICT`. The following statement compares the proposed amount with the stored amount. Running it twice returns one affected row the first time and zero the second.
 
-```csharp
+```csharp fragment: uses the database and sale inserted by the previous write example
 var changed = await db.ExecuteSqlAsync(
     "INSERT INTO sales VALUES (4, 'West', 18.50) " +
     "ON CONFLICT (id) DO UPDATE SET amount = excluded.amount " +
@@ -217,7 +217,7 @@ Console.WriteLine(changed);
 
 A [common table expression](docs/Queries.md#named-queries-in-writes) gives a query a name for one statement. Here the update adds a credit only to sales with a matching ID. Each subscription applies the credits again.
 
-```csharp
+```csharp fragment: uses the database and populated sales table from the catalog example
 var credits = db.ExecuteReturningSignal("""
     WITH adjustments(id, credit) AS (VALUES (1, 2.50), (2, 1.25))
     UPDATE sales AS t SET amount = t.amount + a.credit
@@ -232,7 +232,7 @@ var credited = await credits.CollectArrayAsync();
 
 Use [`MERGE INTO`](docs/Queries.md#merging-rows) to update existing sales and insert missing ones in one transaction. The signal emits one result per changed row when you subscribe.
 
-```csharp
+```csharp fragment: uses the database and populated sales table from the catalog example
 var applied = await db.ExecuteReturningSignal("""
     MERGE INTO sales AS t
     USING (VALUES (1, 'East', 21.50), (5, 'West', 9.25)) AS s(id, region, amount)
@@ -252,7 +252,7 @@ foreach (var row in applied)
 
 Use [`UPDATE … FROM` and `DELETE … USING`](docs/Queries.md#joining-a-write-to-another-source) to change rows using another table or query. For example, apply a set of adjustments and collect the revised amounts in one subscription.
 
-```csharp
+```csharp fragment: uses the database and populated sales table from the catalog example
 var revised = await db.ExecuteReturningSignal(
     "UPDATE sales AS t SET amount = t.amount + s.delta " +
     "FROM (VALUES (1, 2), (2, 5)) AS s(id, delta) " +
@@ -261,7 +261,7 @@ var revised = await db.ExecuteReturningSignal(
 
 Use `RETURNING` to read values from the same operation. This example updates order 4 and then subscribes to a delete that emits the removed order.
 
-```csharp
+```csharp fragment: uses the database and sale updated by the ON CONFLICT example
 var updated = await db.ExecuteReturningAsync(
     "UPDATE sales SET amount = amount + 1 WHERE id = 4 RETURNING id, amount AS total",
     CancellationToken.None);
@@ -277,6 +277,8 @@ The signal runs the statement once per subscription. A second subscription here 
 ## File-backed databases
 
 A new path such as `numbers` becomes `numbers.dbrx`. Existing extensionless databases and explicit filenames keep their original names. Use `DatabaseFile.FileExtension` when building file picker filters. The following example is a separate complete console program.
+
+`DatabaseFile.OpenAsync` returns a handle that owns an exclusive sidecar lock. Use `await using` to release it before reopening the file. The typed schema uses source-generated JSON metadata for the stored row array. SQL rows expose nullable `object?` values; a projected SQL `NULL` is represented by `null`.
 
 `DatabaseFile` exposes the same snapshot, transaction and watch operations as `Database`. Tables created with SQL store their own declarations. Register each C# table created with `tx.Create` using its primary key selector, optional SQL column bindings and source-generated JSON array metadata. Registering a definition makes it available for recovery. A transaction must still create the actual table.
 
@@ -487,6 +489,8 @@ Node 2 ends up at distance 2 because the route through node 3 costs less than th
 Use `Unnest` on a typed stream to retain each source row and the one-based position of each element. Null and empty lists produce no rows.
 
 ```csharp
+using ReactiveDB;
+
 int[][] readings = [[12, 15], [], [18]];
 await foreach (var item in readings.ToAsyncEnumerable().Unnest(static row => row, CancellationToken.None))
 {
@@ -547,6 +551,9 @@ INTO NAME month VALUE sales;
 A typed stream can do the same without SQL. With `using ReactiveDB;` and `using ReactiveUI.Primitives;`, the following example collects both measurements from a cold signal.
 
 ```csharp
+using ReactiveDB;
+using ReactiveUI.Primitives;
+
 (int Store, int Jan, int Feb)[] stores = [(7, 120, 135)];
 (string Name, Func<(int Store, int Jan, int Feb), int> Read)[] months =
     [("jan", static s => s.Jan), ("feb", static s => s.Feb)];

@@ -3,6 +3,9 @@
 `Database.ExecuteSqlAsync` and `DatabaseFile.ExecuteSqlAsync` accept `INSTALL spatial`, `LOAD spatial`, and `INSTALL AND LOAD spatial`. Each command returns zero affected rows. Installation records availability; loading activates the statically compiled spatial service for that database. No downloads or dynamic assemblies are involved.
 
 ```csharp
+using ReactiveDB;
+
+var cancellationToken = CancellationToken.None;
 var database = new Database();
 await database.ExecuteSqlAsync("INSTALL AND LOAD spatial", cancellationToken);
 var rows = database.Current.QuerySql("SELECT ST_X(ST_Point(1, 2)) AS x", cancellationToken);

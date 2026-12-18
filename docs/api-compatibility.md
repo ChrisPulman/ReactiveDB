@@ -50,3 +50,26 @@ published and no release workflows are modified.
 The command and baseline direction follow Microsoft's
 [ApiCompat CLI documentation](https://learn.microsoft.com/en-us/dotnet/fundamentals/apicompat/global-tool)
 and [package validation overview](https://learn.microsoft.com/en-us/dotnet/fundamentals/apicompat/package-validation/overview).
+
+## Compile documented C# examples
+
+After building the solution in Release, run the same package-based checks as
+the verification workflow:
+
+```text
+dotnet run --file scripts/VerifyDocumentedExamples.cs -- net10.0
+dotnet run --file scripts/VerifyDocumentedExamples.cs -- net11.0
+```
+
+The verifier packs the Release assemblies into a temporary local feed. It
+compiles each C# fenced block in the root README and top-level `docs/*.md` as an
+independent console app with implicit usings, nullable analysis, AOT
+compatibility analyzers, and warnings as errors. Each app references the exact
+local ReactiveDB package, not the source project. The check compiles examples
+without running them; the separate Native AOT smoke consumer publishes and runs
+a packaged application.
+
+Prefer complete examples with explicit package namespace imports. For a
+continuation that depends on an earlier example or surrounding host code, append
+`fragment: <specific reason>` after the `csharp` fence language. The verifier
+reports every excluded fragment with its file, line, and reason.
