@@ -93,9 +93,16 @@ internal sealed class SqlUnpivot
     {
         var sourceTypes = SourceTypes();
         var types = new string?[names.Length];
-        for (var i = 0; i < retained.Length; i++)
+        var output = 0;
+        for (var i = 0; i < _source.Names.Length; i++)
         {
-            types[i] = sourceTypes[Array.IndexOf(_source.Names, retained[i])];
+            if (_used.Contains(_source.Names[i]))
+            {
+                continue;
+            }
+
+            types[output] = sourceTypes[i];
+            output++;
         }
 
         types[retained.Length] = "VARCHAR";
@@ -205,8 +212,9 @@ internal sealed class SqlUnpivot
                 }
             }
 
-            ordinals[i] = _columns.ContainsKey(group[i]) ? _positions[field] : -1;
-            group[i] = _source.Names[_positions[field]];
+            var ordinal = _positions[field];
+            ordinals[i] = direct is null ? -1 : ordinal;
+            group[i] = _source.Names[ordinal];
             _ = _used.Add(field);
         }
 
