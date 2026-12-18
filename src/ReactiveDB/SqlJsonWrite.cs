@@ -194,15 +194,15 @@ internal static class SqlJsonWrite
                 break;
             }
 
+            case SqlMap map:
+            {
+                WriteMap(writer, map);
+                break;
+            }
+
             case IEnumerable items:
             {
-                writer.WriteStartArray();
-                foreach (var item in items)
-                {
-                    Write(writer, item);
-                }
-
-                writer.WriteEndArray();
+                WriteArray(writer, items);
                 break;
             }
 
@@ -217,5 +217,52 @@ internal static class SqlJsonWrite
                 throw new FormatException("Unsupported JSON value type.");
             }
         }
+    }
+
+    /// <summary>Writes ordered map properties.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="map">Ordered map.</param>
+    /// <exception cref="FormatException">Invalid or colliding keys.</exception>
+    private static void WriteMap(Utf8JsonWriter writer, SqlMap map)
+    {
+        writer.WriteStartObject();
+        var names = map.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+        for (var index = 0; index < map.Count; index++)
+        {
+            var entry = map[index];
+            var key = entry.Key;
+            var name = key switch
+            {
+                Int128 integerKey => integerKey.ToString(CultureInfo.InvariantCulture),
+                string textKey => textKey,
+                bool booleanKey => booleanKey ? "true" : "false",
+                IConvertible scalar when Type.GetTypeCode(key.GetType()) is >= TypeCode.SByte and <= TypeCode.Decimal => scalar.ToString(CultureInfo.InvariantCulture),
+                _ => throw new FormatException("Unsupported JSON map key type."),
+            };
+
+            if (names is not null && !names.Add(name))
+            {
+                throw new FormatException("Map keys produce duplicate JSON property names.");
+            }
+
+            writer.WritePropertyName(name);
+            Write(writer, entry.Value);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Writes array elements recursively.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="items">Elements.</param>
+    private static void WriteArray(Utf8JsonWriter writer, IEnumerable items)
+    {
+        writer.WriteStartArray();
+        foreach (var item in items)
+        {
+            Write(writer, item);
+        }
+
+        writer.WriteEndArray();
     }
 }

@@ -21,7 +21,7 @@ internal static class SqlIntegerMath
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
         var factorial = name == "FACTORIAL";
-        if (!factorial && name is not ("GCD" or "LCM" or "GREATEST_COMMON_DIVISOR" or "LEAST_COMMON_MULTIPLE"))
+        if (!IsIntegerFunction(name))
         {
             return SqlBitStrings.Bind(name, args);
         }
@@ -38,7 +38,9 @@ internal static class SqlIntegerMath
         }
 
         var lcm = name is "LCM" or "LEAST_COMMON_MULTIPLE";
-        return row => Binary(args[0](row), args[1](row), lcm);
+        return name == "BINOM"
+            ? row => SqlBinomial.Calculate(args[0](row), args[1](row))
+            : row => Binary(args[0](row), args[1](row), lcm);
     }
 
     /// <summary>Computes factorial within signed 128-bit range.</summary>
@@ -60,6 +62,11 @@ internal static class SqlIntegerMath
 
         return Factorials[(int)number];
     }
+
+    /// <summary>Identifies integral arithmetic names.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Whether the name is handled here.</returns>
+    private static bool IsIntegerFunction(string name) => name is "FACTORIAL" or "BINOM" or "GCD" or "LCM" or "GREATEST_COMMON_DIVISOR" or "LEAST_COMMON_MULTIPLE";
 
     /// <summary>Boxes each immutable factorial once for reuse across rows.</summary>
     /// <returns>Values from zero factorial through 33 factorial.</returns>

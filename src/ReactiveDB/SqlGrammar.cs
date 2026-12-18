@@ -25,11 +25,11 @@ internal static class SqlGrammar
 
     /// <summary>Supported functions shared by the projection detector and aggregate binder.</summary>
     internal const string ReductionNames = "json_group_structure|json_group_array|json_group_object|histogram_exact|histogram|approx_top_k|approx_count_distinct|"
-        + "entropy|fsum|sumkahan|favg|geomean|geometric_mean|countif|count_if|count|sum|avg|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
+        + "entropy|fsum|sumkahan|kahan_sum|favg|geomean|geometric_mean|countif|count_if|count|sum|avg|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
         + "list|array_agg|bool_and|bool_or|bitstring_agg|bit_and|bit_or|bit_xor|string_agg|group_concat|listagg";
 
     /// <summary>All reductions, including sample and population statistics.</summary>
-    internal const string AggregateNames = $"{ReductionNames}|var_pop|var_samp|variance|stddev_pop|stddev_samp|stddev|{SqlPairedStats.Names}|{SqlArgExtrema.Names}|quantile|"
+    internal const string AggregateNames = $"{ReductionNames}|var_pop|variance_pop|var_samp|var_sample|variance|stddev_pop|stddev_samp|stddev|{SqlPairedStats.Names}|{SqlArgExtrema.Names}|quantile|"
         + "approx_quantile|reservoir_quantile|quantile_cont|quantile_disc|skewness|kurtosis|kurtosis_pop";
 
     /// <summary>Aggregate identifiers recognized in group filters.</summary>
@@ -144,7 +144,7 @@ internal static class SqlGrammar
         + @"(?:\s+QUALIFY\s+(?<qualify>(?:[^';]|'(?:[^']|'')*')+?))?"
         + @"(?:\s+USING\s+SAMPLE\b\s*(?<sample>[\w.,()%\s]+?))?"
         + @"(?:\s+ORDER\s+BY\s+(?<order>(?:[\w\s,.]|\((?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*\))+?))?"
-        + @"(?:\s+LIMIT\s+(?<limit>\d+|(?:\d+(?:\.\d*)?|\.\d+)\s*%))?(?:\s+OFFSET\s+(?<offset>\d+))?\s*;?\s*\z",
+        + @"(?:\s+LIMIT\s+(?<limit>\d+|(?:\d+(?:\.\d*)?|\.\d+)\s*%))?(?:\s+OFFSET\s+(?<offset>\d+)(?:\s+ROWS?)?)?(?:\s+FETCH\s+(?:FIRST|NEXT)\s+(?<fetch>\d+)\s+ROWS?\s+(?<fetchmode>ONLY|WITH\s+TIES))?\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

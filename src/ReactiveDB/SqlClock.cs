@@ -31,7 +31,7 @@ internal sealed class SqlClock(SqlTransactionContext context, string query)
 
     /// <summary>Skips quoted literals and matches whole clock expressions.</summary>
     private static readonly Regex Expressions = new(
-        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:txid_current|current_query|current_localtime|current_localtimestamp|age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
+        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:txid_current|current_query_id|current_query|current_localtime|current_localtimestamp|age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -85,6 +85,7 @@ internal sealed class SqlClock(SqlTransactionContext context, string query)
     internal static string? Function(string name) => name switch
     {
         "TXID_CURRENT" => "\0txid",
+        "CURRENT_QUERY_ID" => "\0queryid",
         "CURRENT_QUERY" => "\0query",
         "TODAY" => DateKey,
         "GET_CURRENT_TIME" or "CURRENT_LOCALTIME" => TimeKey,
@@ -107,7 +108,8 @@ internal sealed class SqlClock(SqlTransactionContext context, string query)
     internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
     {
         columns["\0txid"] = _ => context.Identity;
-        columns["\0query"] = _ => query;
+        columns["\0query"] = _ => context.Query ?? query;
+        columns["\0queryid"] = _ => context.QueryIdentity;
         columns[DateKey] = _ => _date;
         columns[TimeKey] = _ => _time;
         columns[StampKey] = _ => _timestamp;

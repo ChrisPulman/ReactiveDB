@@ -38,7 +38,7 @@ internal sealed class SqlDistinct<T>(
     internal async IAsyncEnumerable<Row> Run(
         IAsyncEnumerable<T> source,
         Func<T, bool?>? filter,
-        (int Offset, int Limit) page,
+        (int Offset, int Limit, bool WithTies) page,
         [EnumeratorCancellation] CancellationToken token)
     {
         if (page.Limit == 0)
@@ -93,7 +93,7 @@ internal sealed class SqlDistinct<T>(
         }
 
         winners.Sort(Compare);
-        var count = Math.Min(page.Limit, winners.Count - page.Offset);
+        var count = PageCount(winners, page);
         for (var i = 0; i < count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -138,6 +138,44 @@ internal sealed class SqlDistinct<T>(
         }
 
         return slot;
+    }
+
+    /// <summary>Includes all peers of the boundary after duplicate elimination.</summary>
+    /// <param name="winners">Ordered distinct rows.</param>
+    /// <param name="page">Requested page.</param>
+    /// <returns>Retained row count.</returns>
+    private int PageCount(List<Winner> winners, (int Offset, int Limit, bool WithTies) page)
+    {
+        var count = Math.Min(page.Limit, winners.Count - page.Offset);
+        if (!page.WithTies || count <= 0)
+        {
+            return count;
+        }
+
+        var end = page.Offset + count;
+        while (end < winners.Count && Peers(winners[end - 1], winners[end]))
+        {
+            end++;
+        }
+
+        return end - page.Offset;
+    }
+
+    /// <summary>Compares ordering keys without source positions.</summary>
+    /// <param name="left">First retained row.</param>
+    /// <param name="right">Second retained row.</param>
+    /// <returns>Whether the rows have equal ordering keys.</returns>
+    private bool Peers(Winner left, Winner right)
+    {
+        for (var index = 0; index < order.Length; index++)
+        {
+            if (order[index].Compare(left.Sort[index], right.Sort[index]) != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Evaluates volatile expressions once per accepted row.</summary>
