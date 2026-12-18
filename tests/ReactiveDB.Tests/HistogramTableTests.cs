@@ -26,6 +26,7 @@ public sealed class HistogramTableTests
     {
         await GroupingAssertions.CheckAsync("WITH t AS (SELECT i FROM range(1,5) r(i)) SELECT * FROM histogram_values(t,i,2,'equi-width')", [[First, Pair], [Last, Pair]]);
         await GroupingAssertions.CheckAsync("WITH t AS (SELECT 'x' AS i) SELECT * FROM histogram(t,i)", [["x", 1UL, "█"]]);
+        await GroupingAssertions.CheckAsync("WITH t AS (SELECT i FROM (VALUES (4),(1),(2),(3)) v(i)) SELECT * FROM histogram_values(t,i,2,'equi-width')", [[First, Pair], [Last, Pair]]);
         await GroupingAssertions.CheckAsync("WITH t AS (SELECT NULL AS i) SELECT * FROM histogram_values(t,i)", []);
     }
 
@@ -63,6 +64,12 @@ public sealed class HistogramTableTests
     /// <returns>Completion.</returns>
     [Test]
     [Arguments("t")]
+    [Arguments("t,i,2,auto")]
+    [Arguments("t,i,2,'auto")]
+    [Arguments("t,i,2,auto'")]
+    [Arguments("'t,i")]
+    [Arguments("t',i")]
+    [Arguments("'''t''',i")]
     [Arguments("t,i,2,'auto',3")]
     [Arguments("t,i,1000001")]
     [Arguments("'',i")]

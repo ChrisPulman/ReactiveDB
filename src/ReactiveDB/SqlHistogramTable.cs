@@ -39,6 +39,18 @@ internal static class SqlHistogramTable
     /// <summary>Visualization output names.</summary>
     private static readonly string[] VisualNames = ["bin", Counter, "bar"];
 
+    /// <summary>Matches complete bare or quoted identifiers.</summary>
+    private static readonly Regex IdentifierPattern = new(
+        @"\A(?:'(?<name>[\p{L}\p{Nd}_]+)'|(?<name>[\p{L}\p{Nd}_]+))\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Matches complete quoted technique names.</summary>
+    private static readonly Regex TechniquePattern = new(
+        @"\A'(?<technique>auto|sample|equi-height|equi-width|equi-width-nice)'\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Dispatches a generated source.</summary>
     /// <param name="statement">Selection.</param>
     /// <param name="bind">Scoped binder.</param>
@@ -86,12 +98,18 @@ internal static class SqlHistogramTable
     /// <exception cref="FormatException">Unknown technique.</exception>
     private static string Technique(string[] args)
     {
-        var technique = args.Length == MaximumArguments ? args[3].Trim().Trim('\'').ToLowerInvariant() : "auto";
-        if (technique is not ("auto" or "sample" or "equi-height" or Width or "equi-width-nice"))
+        if (args.Length < MaximumArguments)
+        {
+            return "auto";
+        }
+
+        var match = TechniquePattern.Match(args[3].Trim());
+        if (!match.Success)
         {
             throw new FormatException("Invalid histogram technique.");
         }
 
+        var technique = match.Groups["technique"].Value.ToLowerInvariant();
         return technique;
     }
 
@@ -132,8 +150,12 @@ internal static class SqlHistogramTable
             }
         }
 
-        data.Sort(SqlComparison.Compare);
-        var boundaries = Boundaries(data, count, technique);
+        if (technique == "equi-height")
+        {
+            data.Sort(SqlComparison.Compare);
+        }
+
+        var boundaries = Boundaries(data, count, technique, cancellation);
         var state = data.Count == 0 ? null : new SqlHistogram(data[0], boundaries, Exact(data[0], technique));
         foreach (var value in data)
         {
@@ -164,8 +186,9 @@ internal static class SqlHistogramTable
     /// <param name="data">Sorted observations.</param>
     /// <param name="count">Requested bins.</param>
     /// <param name="technique">Binning technique.</param>
+    /// <param name="token">Cancellation.</param>
     /// <returns>Boundaries.</returns>
-    private static IList? Boundaries(List<object> data, int count, string technique)
+    private static IList? Boundaries(List<object> data, int count, string technique, CancellationToken token)
     {
         IList? boundaries = null;
         if (data.Count > 0)
@@ -183,7 +206,8 @@ internal static class SqlHistogramTable
 
             if (technique is Width or "equi-width-nice" || technique == "auto")
             {
-                var generator = SqlEquiBins.Bind<object>([_ => data[0], _ => data[^1], _ => count, _ => technique != Width]);
+                var (minimum, maximum) = Extrema(data, token);
+                var generator = SqlEquiBins.Bind<object>([_ => minimum, _ => maximum, _ => count, _ => technique != Width]);
                 boundaries = (IList)generator(data)!;
             }
             else
@@ -201,24 +225,48 @@ internal static class SqlHistogramTable
         return boundaries;
     }
 
+    /// <summary>Finds endpoints without sorting width observations.</summary>
+    /// <param name="data">Nonempty observations.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Minimum and maximum values.</returns>
+    private static (object Minimum, object Maximum) Extrema(List<object> data, CancellationToken token)
+    {
+        var minimum = data[0];
+        var maximum = minimum;
+        for (var index = 1; index < data.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var value = data[index];
+            if (SqlComparison.Compare(value, minimum) < 0)
+            {
+                minimum = value;
+            }
+
+            if (SqlComparison.Compare(value, maximum) > 0)
+            {
+                maximum = value;
+            }
+        }
+
+        return (minimum, maximum);
+    }
+
     /// <summary>Validates a source or column identifier.</summary>
     /// <param name="text">SQL argument.</param>
     /// <returns>Validated identifier.</returns>
     /// <exception cref="FormatException">Invalid identifier.</exception>
     private static string Identifier(string text)
     {
-        var value = text.Trim().Trim('\'');
-        if (value.Length == 0 || value.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+        var match = IdentifierPattern.Match(text.Trim());
+        if (!match.Success)
         {
             throw new FormatException("Expected a histogram source or column identifier.");
         }
 
-        foreach (var character in value)
+        var value = match.Groups["name"].Value;
+        if (value.Equals("NULL", StringComparison.OrdinalIgnoreCase))
         {
-            if (!char.IsLetterOrDigit(character) && character != '_')
-            {
-                throw new FormatException("Invalid histogram identifier.");
-            }
+            throw new FormatException("Expected a histogram source or column identifier.");
         }
 
         return value;
