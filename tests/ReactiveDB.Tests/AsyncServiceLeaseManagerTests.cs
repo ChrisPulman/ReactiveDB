@@ -67,6 +67,7 @@ public sealed class AsyncServiceLeaseManagerTests
         await retirement;
         await Assert.That(count).IsEqualTo(1);
     }
+
     /// <summary>Cleanup failure remains separate from successful reader execution.</summary>
     /// <returns>The test task.</returns>
     [Test]
