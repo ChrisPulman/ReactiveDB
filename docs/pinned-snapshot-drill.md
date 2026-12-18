@@ -56,6 +56,14 @@ The following trials ran on 2026-12-18 on a Windows machine with 16 logical proc
 
 The `.dbrx` steps occur when the round number gains a digit (round 10), lengthening each payload by one byte. For example, 20,000 rows add exactly 20,000 bytes. The largest within-run spread of per-round managed memory was 0.6% (100,000-row run, final round). The two pins share all rows except row 1, so retention corresponds to approximately one complete version of this table: about 304 managed bytes per row, linear across 20,000 and 100,000 rows.
 
+## Relation to the sustained capacity workload
+
+The [sustained capacity workload](capacity-workload.md) (`scripts/capacity.cs`, sampling added in #542) cannot detect pinning. Its watch consumer reads each notification immediately. Its reader takes a fresh `file.Current` every 10 milliseconds and drops it after one `COUNT(*)`. No snapshot outlives one read, and no subscriber stalls. Its sampled trials report managed memory and `.dbrx` growth, but every write is an insert into an unbounded table. That growth therefore reflects the live row set and cannot be separated from retention by held snapshots.
+
+This drill isolates that question. It keeps the row count fixed, rewrites every row so each version differs from the pinned one, and forces collections so retained versions are measurable. The 304 bytes per row applies only to this drill's schema. It must not be used to interpret the capacity workload's `BIGINT`-only figures. Together, the two exercises still do not cover long-lived pins or stalled subscribers under concurrent writers, which BUILD-04 requires.
+
+`WatchAsync` yields `Current`, then awaits that snapshot's `Changed` task and reads `Current` again. A suspended enumerator therefore holds the one snapshot it last yielded. Collection of every intermediate version while that snapshot was held shows that an older version does not keep newer versions reachable.
+
 ## Limitations
 
 - Measurements cover only this schema, payload size and single-writer sequence. They do not establish a supported capacity, a memory limit, or a service level.
