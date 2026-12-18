@@ -47,6 +47,36 @@ It also checks malformed archives, missing files, and argument failures. Fixture
 are created in a temporary directory and deleted after the test. No packages are
 published and no release workflows are modified.
 
+The [Verify workflow](../.github/workflows/verify.yml) runs this fixture once per
+pull request in the Windows .NET 11 lane. It does not run in release-source
+verification of older commits, and it does not compare against any published
+package. The CI step therefore proves that the checker accepts additive changes
+and rejects per-framework member removal; it is not a release-baseline gate.
+
+## Released package comparison evidence
+
+A manual comparison was run on 2026-12-18 against the latest published release:
+
+| Input | Details |
+| --- | --- |
+| Baseline | `ReactiveDB` `0.0.1-alpha.3` from `https://api.nuget.org/v3-flatcontainer/reactivedb/0.0.1-alpha.3/reactivedb.0.0.1-alpha.3.nupkg`, listed and published 2026-12-18 |
+| Baseline digest | SHA-512 (Base64) `4WU2Ti2iYzXILfPP/orvlHImvG2f4pQ50MLK7KU/x/7+m1jJIdAgdk6TkBcPISmMOkWJjOwA8qsEvmncA14BMg==`, matching the nuget.org catalog `packageHash`; SHA-256 `EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114` |
+| Baseline contracts | `lib/net10.0/ReactiveDB.dll` and `lib/net11.0/ReactiveDB.dll` |
+| Candidate | `main` at `b746f7484bd3576e24c72c5ce091a96ee3f2427d`, packed with .NET SDK 11.0.100 using `dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release -warnaserror -p:ContinuousIntegrationBuild=true` |
+| Candidate assemblies | SHA-256 `net10.0` `1B38466882DBD00B69EFF793C795E9799E094FC56471638CB77642074EA5DC8D`, `net11.0` `21BD97859BC23915F5A0AAF96F9EC0B2286CA69022822A3CE10DB00CF9FAA81F`; identical across two packs, although the `.nupkg` archive bytes differ |
+| Tool | `Microsoft.DotNet.ApiCompat.Tool` `11.0.101` from `.config/dotnet-tools.json` |
+
+`dotnet run --file scripts/CheckApi.cs -- <0.0.1-alpha.3.nupkg> <candidate.nupkg>`
+exited with code 0 and reported no breaking changes. Swapping the arguments also
+reported none, consistent with the source diff from tag `v0.0.1-alpha.3` touching
+no public declarations. No suppressions were used.
+
+Only three versions have been published, all `0.0.1-alpha` prereleases. This
+evidence covers one released baseline at one commit; later commits need a fresh
+comparison. Choosing which release becomes the compatibility baseline, and
+whether CI should enforce it, is a separate release-policy decision. The
+limits listed above still apply: this is not evidence of full API stability.
+
 The command and baseline direction follow Microsoft's
 [ApiCompat CLI documentation](https://learn.microsoft.com/en-us/dotnet/fundamentals/apicompat/global-tool)
 and [package validation overview](https://learn.microsoft.com/en-us/dotnet/fundamentals/apicompat/package-validation/overview).
