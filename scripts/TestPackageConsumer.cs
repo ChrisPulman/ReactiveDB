@@ -6,6 +6,8 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 const int ExistingPackageArgumentCount = 3;
@@ -113,6 +115,11 @@ try
     await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", configuration, runtime, strict, "-o", output);
     await RunAsync(Path.Combine(output, OperatingSystem.IsWindows() ? "Smoke.exe" : "Smoke"));
     await Console.Out.WriteLineAsync($"Verified ReactiveDB {version} on {framework} from the local package.");
+    if (args.Length == ExistingPackageArgumentCount
+        && Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
+    {
+        await RecordDependenciesAsync(Path.Combine(root.FullName, "obj", "project.assets.json"), summaryPath, framework, localHash);
+    }
 }
 finally
 {
@@ -126,6 +133,36 @@ static async Task<byte[]> HashAsync(string path)
 {
     await using var stream = File.OpenRead(path);
     return await SHA256.HashDataAsync(stream);
+}
+
+static async Task RecordDependenciesAsync(string assetsPath, string summaryPath, string framework, byte[] packageHash)
+{
+    await using var stream = File.OpenRead(assetsPath);
+    using var assets = await JsonDocument.ParseAsync(stream);
+    var report = new StringBuilder();
+    _ = report.AppendLine($"### Restored package inventory ({framework})")
+        .AppendLine()
+        .AppendLine($"ReactiveDB artifact SHA-256: `{Convert.ToHexString(packageHash)}`")
+        .AppendLine()
+        .AppendLine("| Package/version | NuGet SHA-512 |")
+        .AppendLine("| --- | --- |");
+    foreach (var library in assets.RootElement.GetProperty("libraries").EnumerateObject())
+    {
+        if (!library.Value.GetProperty("type").ValueEquals("package"))
+        {
+            continue;
+        }
+
+        var hash = library.Value.GetProperty("sha512").GetString();
+        if (string.IsNullOrEmpty(hash))
+        {
+            throw new InvalidDataException($"Missing restored package hash for {library.Name}.");
+        }
+
+        _ = report.AppendLine($"| `{library.Name}` | `{hash}` |");
+    }
+
+    await File.AppendAllTextAsync(summaryPath, report.AppendLine().ToString());
 }
 
 static async Task RunAsync(string executable, params string[] arguments)
