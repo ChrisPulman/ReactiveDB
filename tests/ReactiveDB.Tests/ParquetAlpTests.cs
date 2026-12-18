@@ -10,6 +10,9 @@ public sealed class ParquetAlpTests
     /// <summary>Binary32 physical type.</summary>
     private const string FloatType = "FLOAT";
 
+    /// <summary>Binary64 physical type.</summary>
+    private const string DoubleType = "DOUBLE";
+
     /// <summary>Wire fixture constant 2.</summary>
     private const int Wire2 = 2;
 
@@ -59,8 +62,13 @@ public sealed class ParquetAlpTests
     {
         byte[] single = [0, 0, Wire3, Wire2, 0, 0, 0, Wire4, 0, 0, 0, 0, 0, 0, 0, Wire5, 0, 0, 0, 1, Wire2];
         await Assert.That(ParquetAlp.Decode(FloatType, single, Wire2)).IsEquivalentTo(ExpectedSingle);
+        byte[] page = [0x15, 0, 0x15, (byte)(single.Length * Wire2), 0x15, (byte)(single.Length * Wire2), 0x2c, 0x15, Wire4, 0x15, Wire20, 0x15, 6, 0x15, 6, 0, 0, .. single];
+        var pageValues = ParquetPages.Decode(page, FloatType, 0, false, 0, Wire2, default);
+        await Assert.That(pageValues.Length).IsEqualTo(Wire2);
+        await Assert.That(pageValues[0]).IsEqualTo(ExpectedSingle[0]);
+        await Assert.That(pageValues[1]).IsEqualTo(ExpectedSingle[1]);
         byte[] doubles = [0, 0, Wire3, Wire2, 0, 0, 0, Wire4, 0, 0, 0, 1, 0, 0, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0];
-        await Assert.That(ParquetAlp.Decode("DOUBLE", doubles, Wire2)).IsEquivalentTo(ExpectedDouble);
+        await Assert.That(ParquetAlp.Decode(DoubleType, doubles, Wire2)).IsEquivalentTo(ExpectedDouble);
         await Assert.That(ParquetAlp.Decode(FloatType, [0, 0, Wire3, 0, 0, 0, 0], 0)).IsEmpty();
     }
 
@@ -87,6 +95,27 @@ public sealed class ParquetAlpTests
         fixture[valueOffset] = 0;
         await Assert.That(ParquetAlp.Decode(FloatType, fixture, 1).Length).IsEqualTo(1);
         await Assert.That(static () => ParquetAlp.Decode(FloatType, [0, 0, Wire3, 0, 0, 0, 0, 0], 0)).Throws<FormatException>();
+    }
+
+    /// <summary>Covers multiple vectors and binary64 exception bits without external files.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task MultipleVectorsAndDoubleException()
+    {
+        const int count = 9;
+        const int vectorBytes = 13;
+        const int firstOffset = 8;
+        const int secondOffset = firstOffset + vectorBytes;
+        const long bits = -2_250_843_415_974_143L;
+        byte[] vector = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        byte[] page = [0, 0, Wire3, count, 0, 0, 0, firstOffset, 0, 0, 0, secondOffset, 0, 0, 0, .. vector, .. vector];
+        var values = ParquetAlp.Decode(DoubleType, page, count);
+        await Assert.That(values.Length).IsEqualTo(count);
+        await Assert.That((double)values[firstOffset - 1]).IsEqualTo(0D);
+        await Assert.That((double)values[firstOffset]).IsEqualTo(0D);
+        byte[] exceptional = [0, 0, Wire3, 1, 0, 0, 0, Wire4, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0xEF, 0xBE, 0xAD, 0xDE, 0x00, 0xF8, 0xFF];
+        var decoded = ParquetAlp.Decode(DoubleType, exceptional, 1);
+        await Assert.That(BitConverter.DoubleToInt64Bits((double)decoded[0])).IsEqualTo(bits);
     }
 
     /// <summary>Checks an optional external independently generated file.</summary>
