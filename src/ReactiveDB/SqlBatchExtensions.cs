@@ -9,6 +9,28 @@ namespace ReactiveDB;
 /// <summary>Atomic SQL script execution.</summary>
 public static class SqlBatchExtensions
 {
+    /// <summary>Classifies statements for batch framing.</summary>
+    private enum TransactionControl
+    {
+        /// <summary>An ordinary statement.</summary>
+        None = 0,
+
+        /// <summary>A frame opener.</summary>
+        Begin = 1,
+
+        /// <summary>A frame closer that publishes the batch.</summary>
+        Commit = 2,
+
+        /// <summary>A frame closer that discards the batch.</summary>
+        Rollback = 3,
+
+        /// <summary>A malformed transaction control.</summary>
+        Invalid = 4,
+
+        /// <summary>A frame opener that requires the TRANSACTION keyword.</summary>
+        Start = 5,
+    }
+
     /// <summary>Extensions for an in-memory database.</summary>
     /// <param name="database">The target database.</param>
     extension(Database database)
@@ -80,23 +102,96 @@ public static class SqlBatchExtensions
     /// <summary>Validates and removes optional transaction framing.</summary>
     /// <param name="statements">Script statements.</param>
     /// <returns>Whether rollback was requested.</returns>
-    /// <exception cref="ArgumentException">Framing is incomplete.</exception>
+    /// <exception cref="ArgumentException">Framing is malformed or incomplete.</exception>
     private static bool Unframe(List<string> statements)
     {
-        if (statements.Count == 0 || !(statements[0].Equals("BEGIN", StringComparison.OrdinalIgnoreCase) || statements[0].Equals("BEGIN TRANSACTION", StringComparison.OrdinalIgnoreCase)))
+        var framed = false;
+        for (var i = 0; i < statements.Count; i++)
         {
-            return false;
+            var control = GetTransactionControl(statements[i]);
+            if (control == TransactionControl.None)
+            {
+                continue;
+            }
+
+            if (control == TransactionControl.Begin && i == 0)
+            {
+                framed = true;
+                continue;
+            }
+
+            if (framed && i == statements.Count - 1 && control is TransactionControl.Commit or TransactionControl.Rollback)
+            {
+                statements.RemoveAt(i);
+                statements.RemoveAt(0);
+                return control == TransactionControl.Rollback;
+            }
+
+            throw new ArgumentException("Invalid transaction control: an opener must be first and COMMIT, ROLLBACK or ABORT must close the frame.", nameof(statements));
         }
 
-        statements.RemoveAt(0);
-        if (statements.Count == 0 || !(statements[^1].Equals("COMMIT", StringComparison.OrdinalIgnoreCase) || statements[^1].Equals("ROLLBACK", StringComparison.OrdinalIgnoreCase)))
+        if (framed)
         {
-            throw new ArgumentException("A framed script requires COMMIT or ROLLBACK.", nameof(statements));
+            throw new ArgumentException("A framed script requires COMMIT, ROLLBACK or ABORT.", nameof(statements));
         }
 
-        var rollback = statements[^1].Equals("ROLLBACK", StringComparison.OrdinalIgnoreCase);
-        statements.RemoveAt(statements.Count - 1);
-        return rollback;
+        return false;
+    }
+
+    /// <summary>Recognizes transaction controls by their leading unquoted keyword and remaining tokens.</summary>
+    /// <param name="statement">A trimmed statement with comments removed.</param>
+    /// <returns>The control kind, if any.</returns>
+    private static TransactionControl GetTransactionControl(ReadOnlySpan<char> statement)
+    {
+        var end = LeadingWordLength(statement);
+        var control = GetControlKeyword(statement[..end]);
+        var suffix = statement[end..].TrimStart();
+        return control switch
+        {
+            TransactionControl.Begin when suffix.IsEmpty => TransactionControl.Begin,
+            TransactionControl.Begin or TransactionControl.Start => suffix.Equals("TRANSACTION", StringComparison.OrdinalIgnoreCase) ? TransactionControl.Begin : TransactionControl.Invalid,
+            TransactionControl.Commit or TransactionControl.Rollback when !suffix.IsEmpty => TransactionControl.Invalid,
+            _ => control,
+        };
+    }
+
+    /// <summary>Classifies the leading word of a statement.</summary>
+    /// <param name="keyword">The leading word.</param>
+    /// <returns>The control kind, if any.</returns>
+    private static TransactionControl GetControlKeyword(ReadOnlySpan<char> keyword)
+    {
+        if (keyword.Equals("BEGIN", StringComparison.OrdinalIgnoreCase))
+        {
+            return TransactionControl.Begin;
+        }
+
+        if (keyword.Equals("START", StringComparison.OrdinalIgnoreCase))
+        {
+            return TransactionControl.Start;
+        }
+
+        if (keyword.Equals("COMMIT", StringComparison.OrdinalIgnoreCase))
+        {
+            return TransactionControl.Commit;
+        }
+
+        return keyword.Equals("ROLLBACK", StringComparison.OrdinalIgnoreCase) || keyword.Equals("ABORT", StringComparison.OrdinalIgnoreCase)
+            ? TransactionControl.Rollback
+            : TransactionControl.None;
+    }
+
+    /// <summary>Finds the end of the leading unquoted SQL word.</summary>
+    /// <param name="statement">The statement.</param>
+    /// <returns>The number of leading word characters.</returns>
+    private static int LeadingWordLength(ReadOnlySpan<char> statement)
+    {
+        var end = 0;
+        while (end < statement.Length && (char.IsLetterOrDigit(statement[end]) || statement[end] == '_'))
+        {
+            end++;
+        }
+
+        return end;
     }
 
     /// <summary>Splits scripts outside comments and quoted text.</summary>
