@@ -13,6 +13,9 @@ public sealed class ArrowIpcTests
     /// <summary>Rows in the third independent batch.</summary>
     private const int WideRows = 11;
 
+    /// <summary>Fractional offset of the generated required double values.</summary>
+    private const double Half64 = 0.5;
+
     /// <summary>Byte count of the end-of-stream marker.</summary>
     private const int EndMarkerBytes = 8;
 
@@ -52,6 +55,32 @@ public sealed class ArrowIpcTests
         await AssertExpectedAsync(await ReadAllAsync(stream, CancellationToken.None));
     }
 
+    /// <summary>Reads HALF, SINGLE and DOUBLE values bit for bit, including signed zero, extremes, NaN payloads, infinities and nulls.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task ReadsIndependentFloatingPoint()
+    {
+        ushort[] halves = [0x8000, 0x0000, 0x7BFF, 0xFBFF, 0x0001, 0x7E01, 0x7C00, 0xFC00];
+        uint[] singles = [0x8000_0000, 0, 0x7F7F_FFFF, 0xFF7F_FFFF, 1, 0x7FC0_0001, 0x7F80_0000, 0xFF80_0000];
+        ulong[] doubles = [0x8000_0000_0000_0000, 0, 0x7FEF_FFFF_FFFF_FFFF, 0xFFEF_FFFF_FFFF_FFFF, 1, 0x7FF8_0000_0000_0001, 0x7FF0_0000_0000_0000, 0xFFF0_0000_0000_0000];
+        await using var stream = new MemoryStream(await ReadFixtureAsync("floats.arrows"));
+        var rows = await ReadAllAsync(stream, CancellationToken.None);
+        await Assert.That(rows.Count).IsEqualTo(halves.Length + 1);
+        for (var row = 0; row < halves.Length; row++)
+        {
+            await Assert.That(BitConverter.HalfToUInt16Bits((Half)rows[row]["f16"]!)).IsEqualTo(halves[row]);
+            await Assert.That(BitConverter.SingleToUInt32Bits((float)rows[row]["f32"]!)).IsEqualTo(singles[row]);
+            await Assert.That(BitConverter.DoubleToUInt64Bits((double)rows[row]["f64"]!)).IsEqualTo(doubles[row]);
+            await Assert.That(rows[row]["required"]).IsEqualTo(row + Half64);
+        }
+
+        var last = rows[halves.Length];
+        await Assert.That(last["f16"]).IsNull();
+        await Assert.That(last["f32"]).IsNull();
+        await Assert.That(last["f64"]).IsNull();
+        await Assert.That(last["required"]).IsEqualTo(halves.Length + Half64);
+    }
+
     /// <summary>Reads a schema followed directly by the end-of-stream marker.</summary>
     /// <returns>The assertion task.</returns>
     [Test]
@@ -68,7 +97,7 @@ public sealed class ArrowIpcTests
     [Test]
     [Arguments("primitives.arrow", "file format")]
     [Arguments("zstd.arrows", "Compressed")]
-    [Arguments("float64.arrows", "FloatingPoint")]
+    [Arguments("date32.arrows", "Date")]
     [Arguments("dictionary.arrows", "Dictionary-encoded")]
     [Arguments("large-utf8.arrows", "LargeUtf8")]
     public async Task RejectsUnsupportedFeatures(string name, string message)

@@ -43,6 +43,21 @@ public static partial class ArrowIpc
     /// <summary>Type union value for Int.</summary>
     private const byte IntType = 2;
 
+    /// <summary>Type union value for FloatingPoint.</summary>
+    private const byte FloatingPointType = 3;
+
+    /// <summary>FloatingPoint table precision field.</summary>
+    private const int FloatingPointPrecisionField = 0;
+
+    /// <summary>Precision enumeration value for IEEE 754 binary16.</summary>
+    private const short HalfPrecision = 0;
+
+    /// <summary>Precision enumeration value for IEEE 754 binary64.</summary>
+    private const short DoublePrecision = 2;
+
+    /// <summary>Byte width of a binary16 value; each higher precision doubles it.</summary>
+    private const int HalfWidth = 2;
+
     /// <summary>Type union value for Utf8.</summary>
     private const byte Utf8Type = 5;
 
@@ -109,11 +124,12 @@ public static partial class ArrowIpc
         }
 
         var typeType = field.ReadByte(FieldTypeTypeField);
-        var (width, signed) = typeType switch
+        var (width, signed, floating) = typeType switch
         {
             IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
-            Utf8Type => (ArrowIpcField.Utf8Width, false),
-            BoolType => (ArrowIpcField.BooleanWidth, false),
+            FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
+            Utf8Type => (ArrowIpcField.Utf8Width, false, false),
+            BoolType => (ArrowIpcField.BooleanWidth, false, false),
             _ => throw new NotSupportedException(
                 $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),
         };
@@ -123,16 +139,26 @@ public static partial class ArrowIpc
             throw new FormatException($"Primitive Arrow field '{name}' has child fields.");
         }
 
-        return new(name, field.ReadBool(FieldNullableField), width, signed);
+        return new(name, field.ReadBool(FieldNullableField), width, signed, floating);
     }
 
     /// <summary>Reads a supported integer type.</summary>
     /// <param name="type">The Int table.</param>
     /// <param name="name">The field name for diagnostics.</param>
-    /// <returns>The byte width and signedness.</returns>
+    /// <returns>The byte width, signedness and a false floating-point flag.</returns>
     /// <exception cref="FormatException">The integer type is malformed.</exception>
-    private static (int Width, bool Signed) ReadInteger(ArrowFlatTable? type, string name) =>
+    private static (int Width, bool Signed, bool Floating) ReadInteger(ArrowFlatTable? type, string name) =>
         type is { } table && table.ReadInt32(IntBitWidthField) is var bits && bits is >= BitsPerByte and <= MaximumIntegerBits && int.IsPow2(bits)
-            ? (bits / BitsPerByte, table.ReadBool(IntSignedField))
+            ? (bits / BitsPerByte, table.ReadBool(IntSignedField), false)
             : throw new FormatException($"Invalid Arrow integer type for field '{name}'.");
+
+    /// <summary>Reads a HALF, SINGLE or DOUBLE floating-point type.</summary>
+    /// <param name="type">The FloatingPoint table.</param>
+    /// <param name="name">The field name for diagnostics.</param>
+    /// <returns>The 2, 4 or 8 byte width, a false signedness flag and a true floating-point flag.</returns>
+    /// <exception cref="FormatException">The table is absent or its precision is not HALF, SINGLE or DOUBLE.</exception>
+    private static (int Width, bool Signed, bool Floating) ReadFloatingPoint(ArrowFlatTable? type, string name) =>
+        type is { } table && table.ReadInt16(FloatingPointPrecisionField) is var precision && precision is >= HalfPrecision and <= DoublePrecision
+            ? (HalfWidth << precision, false, true)
+            : throw new FormatException($"Invalid Arrow floating-point precision for field '{name}'.");
 }

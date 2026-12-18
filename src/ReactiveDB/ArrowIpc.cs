@@ -65,6 +65,7 @@ public static partial class ArrowIpc
     /// <exception cref="NotSupportedException">The stream uses a valid Arrow feature outside the supported subset.</exception>
     /// <remarks>
     /// Supported fields are top-level nullable or non-nullable signed and unsigned integers of 8, 16, 32 and 64 bits,
+    /// HALF, SINGLE and DOUBLE floating-point values as <see cref="Half"/>, <see cref="float"/> and <see cref="double"/>,
     /// Booleans and UTF-8 strings with 32-bit offsets. Dictionary encoding, body compression, nested types, big-endian
     /// data and the Arrow IPC file format raise <see cref="NotSupportedException"/>.
     /// </remarks>

@@ -9,10 +9,11 @@ These binary fixtures were written by the independent Apache Arrow C# implementa
 | `eos-only.arrows` | 8 | `72a4fa3544e43a836ffcb268ce06ccdbc55d44d5e6b1b1c19216a53ea98301fd` | Stream: an end-of-stream marker with no schema. |
 | `primitives.arrow` | 3042 | `3c50bc7e6e877015345df940d1b0cfb803255e85561cfafe46f6cf7dd5a3de21` | IPC file format containing the first primitive batch. |
 | `zstd.arrows` | 1832 | `690216f6087fd4682ed88346fd2fbfeb573a4923ae8877214154eaece23d1637` | Stream: the first primitive batch with ZSTD body compression. |
-| `float64.arrows` | 400 | `90e3ec2f946a44d9cf6ba0009f969be75ff67dbd34491b7a60e361f35cd132df` | Stream: one nullable `FloatingPoint` field. |
+| `floats.arrows` | 1392 | `5ac5fefa14d9598910f9d5baa0ee0fc5eec7dc37911ba8d2aaca64b9212c8c4e` | Stream: nullable HALF, SINGLE and DOUBLE fields plus a non-nullable DOUBLE field; a 9-row batch with negative and positive zero, maximum, minimum, smallest subnormal, quiet NaN with payload 1, both infinities and a null row, then an empty batch. |
+| `date32.arrows` | 392 | `234d420fcbbd07c1d2f8ff5256078715a89dda2122d21e454cd0d9113b799135` | Stream: one nullable `Date` (DAY) field, used as an unsupported-type fixture. |
 | `dictionary.arrows` | 664 | `bfc4e5f65b73590a40f894d00bebc010c0a339f6e813017a307e342ec28eab4b` | Stream: one dictionary-encoded UTF-8 field. |
 | `large-utf8.arrows` | 400 | `06294fca8e9b5abd09a432246a64d681e497e015fcc7a9a7ab7c1bf63af42b14` | Stream: one `LargeUtf8` field. |
 
-The generator also writes `smoke.arrows` (792 bytes, SHA-256 `5ba6978561fe39fb3ceb782ae23a1c6a802ee7905c61bf415c833d9623aa73fd`): an `id` Int32, `label` Utf8 and `flag` Bool stream with two rows. Its base64 text is embedded in `samples/Smoke/PortableChecks.cs` for the packaged Native AOT consumer.
+The generator also writes `smoke.arrows` (1176 bytes, SHA-256 `2433583be2650fc6481e4f4151ca97af043cdcc8d5f6389c19b7793c9deb5980`): an `id` Int32, `label` Utf8, `flag` Bool, `ratio` DOUBLE and `scale` SINGLE stream with two rows, including negative zero, NaN, positive infinity and a null float. Its base64 text is embedded in `samples/Smoke/PortableChecks.cs` for the packaged Native AOT consumer.
 
 Apache Arrow is licensed under the Apache License, Version 2.0. The fixture bytes are generated data rather than copied Apache Arrow source.

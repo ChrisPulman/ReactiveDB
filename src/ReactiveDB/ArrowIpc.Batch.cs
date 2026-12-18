@@ -74,6 +74,7 @@ public static partial class ArrowIpc
             {
                 ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
                 ArrowIpcField.Utf8Width => ReadStrings(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
+                _ when field.Floating => ReadFloats(validity, data, rows, field),
                 _ => ReadIntegers(validity, data, rows, field),
             };
             buffer += field.BufferCount;
@@ -225,6 +226,43 @@ public static partial class ArrowIpc
                 (sizeof(int), false) => BinaryPrimitives.ReadUInt32LittleEndian(value),
                 (_, true) => BinaryPrimitives.ReadInt64LittleEndian(value),
                 _ => (object)BinaryPrimitives.ReadUInt64LittleEndian(value),
+            };
+        }
+
+        return values;
+    }
+
+    /// <summary>Decodes little-endian IEEE 754 values, preserving every bit pattern including signed zero and NaN payloads.</summary>
+    /// <param name="validity">The validated bitmap.</param>
+    /// <param name="data">The value buffer.</param>
+    /// <param name="rows">The array length.</param>
+    /// <param name="field">The floating-point field.</param>
+    /// <returns>Boxed <see cref="Half"/>, <see cref="float"/> or <see cref="double"/> values with nulls.</returns>
+    /// <exception cref="FormatException">The value buffer is too short.</exception>
+    private static object?[] ReadFloats(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, ArrowIpcField field)
+    {
+        var width = field.ByteWidth;
+        if (data.Length < (long)rows * width)
+        {
+            throw new FormatException($"Arrow floating-point buffer for field '{field.Name}' is too short.");
+        }
+
+        var values = new object?[rows];
+        var valid = validity.Span;
+        var bytes = data.Span;
+        for (var row = 0; row < rows; row++)
+        {
+            if (IsNull(valid, row))
+            {
+                continue;
+            }
+
+            var value = bytes.Slice(row * width, width);
+            values[row] = width switch
+            {
+                ShortWidth => BinaryPrimitives.ReadHalfLittleEndian(value),
+                sizeof(float) => BinaryPrimitives.ReadSingleLittleEndian(value),
+                _ => (object)BinaryPrimitives.ReadDoubleLittleEndian(value),
             };
         }
 

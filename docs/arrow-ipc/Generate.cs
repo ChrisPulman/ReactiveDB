@@ -88,8 +88,28 @@ using (var writer = new ArrowFileWriter(stream, schema, leaveOpen: true))
     writer.WriteEnd();
 }
 
-var floats = new Schema.Builder().Field(f => f.Name("value").DataType(DoubleType.Default).Nullable(true)).Build();
-WriteStream("float64.arrows", floats, [new RecordBatch(floats, [new DoubleArray.Builder().Append(1.5).AppendNull().Build()], 2)]);
+var floats = new Schema.Builder()
+    .Field(f => f.Name("f16").DataType(HalfFloatType.Default).Nullable(true))
+    .Field(f => f.Name("f32").DataType(FloatType.Default).Nullable(true))
+    .Field(f => f.Name("f64").DataType(DoubleType.Default).Nullable(true))
+    .Field(f => f.Name("required").DataType(DoubleType.Default).Nullable(false))
+    .Build();
+var f16 = new HalfFloatArray.Builder();
+foreach (var v in new Half[] { BitConverter.UInt16BitsToHalf(0x8000), Half.Zero, Half.MaxValue, Half.MinValue, Half.Epsilon, BitConverter.UInt16BitsToHalf(0x7E01), Half.PositiveInfinity, Half.NegativeInfinity }) f16.Append(v);
+f16.AppendNull();
+var f32 = new FloatArray.Builder();
+foreach (var v in new[] { -0.0f, 0.0f, float.MaxValue, float.MinValue, float.Epsilon, BitConverter.Int32BitsToSingle(0x7FC00001), float.PositiveInfinity, float.NegativeInfinity }) f32.Append(v);
+f32.AppendNull();
+var f64 = new DoubleArray.Builder();
+foreach (var v in new[] { -0.0, 0.0, double.MaxValue, double.MinValue, double.Epsilon, BitConverter.Int64BitsToDouble(0x7FF8000000000001), double.PositiveInfinity, double.NegativeInfinity }) f64.Append(v);
+f64.AppendNull();
+var required = new DoubleArray.Builder();
+for (var x = 0; x < 9; x++) required.Append(x + 0.5);
+var emptyFloats = new RecordBatch(floats, [new HalfFloatArray.Builder().Build(), new FloatArray.Builder().Build(), new DoubleArray.Builder().Build(), new DoubleArray.Builder().Build()], 0);
+WriteStream("floats.arrows", floats, [new RecordBatch(floats, [f16.Build(), f32.Build(), f64.Build(), required.Build()], 9), emptyFloats]);
+
+var dates = new Schema.Builder().Field(f => f.Name("day").DataType(Date32Type.Default).Nullable(true)).Build();
+WriteStream("date32.arrows", dates, [new RecordBatch(dates, [new Date32Array.Builder().Append(new DateTime(2024, 2, 29)).AppendNull().Build()], 2)]);
 
 var dictionaryType = new DictionaryType(Int32Type.Default, StringType.Default, false);
 var dictSchema = new Schema.Builder().Field(f => f.Name("tag").DataType(dictionaryType).Nullable(true)).Build();
@@ -103,11 +123,15 @@ var smoke = new Schema.Builder()
     .Field(f => f.Name("id").DataType(Int32Type.Default).Nullable(false))
     .Field(f => f.Name("label").DataType(StringType.Default).Nullable(true))
     .Field(f => f.Name("flag").DataType(BooleanType.Default).Nullable(true))
+    .Field(f => f.Name("ratio").DataType(DoubleType.Default).Nullable(true))
+    .Field(f => f.Name("scale").DataType(FloatType.Default).Nullable(true))
     .Build();
 WriteStream("smoke.arrows", smoke, [new RecordBatch(smoke, [
     new Int32Array.Builder().Append(1).Append(2).Build(),
     new StringArray.Builder().Append("東京").AppendNull().Build(),
-    new BooleanArray.Builder().Append(true).Append(false).Build()], 2)]);
+    new BooleanArray.Builder().Append(true).Append(false).Build(),
+    new DoubleArray.Builder().Append(-0.0).Append(double.PositiveInfinity).Build(),
+    new FloatArray.Builder().Append(float.NaN).AppendNull().Build()], 2)]);
 
 foreach (var file in Directory.GetFiles(output).Order())
 {

@@ -19,6 +19,12 @@ public sealed class ArrowIpcValidationTests
     /// <summary>Type union value for Utf8.</summary>
     private const byte Utf8 = 5;
 
+    /// <summary>Byte width of a binary16 value.</summary>
+    private const int HalfWidth = 2;
+
+    /// <summary>Type union value for FloatingPoint.</summary>
+    private const byte FloatingPoint = 3;
+
     /// <summary>Type union value for Bool.</summary>
     private const byte Bool = 6;
 
@@ -187,6 +193,54 @@ public sealed class ArrowIpcValidationTests
         await AssertFailsAsync<FormatException>(SchemaFrame(field), "integer type");
     }
 
+    /// <summary>Rejects floating-point types without a HALF, SINGLE or DOUBLE precision.</summary>
+    /// <param name="precision">The declared precision.</param>
+    /// <param name="hasType">Whether the FloatingPoint type table is present.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments((short)1, false)]
+    [Arguments((short)-1, true)]
+    [Arguments((short)3, true)]
+    public async Task RejectsFloatingPointTypes(short precision, bool hasType)
+    {
+        var field = FloatField(precision, true);
+        if (!hasType)
+        {
+            _ = field.Remove(TypeField);
+        }
+
+        await AssertFailsAsync<FormatException>(SchemaFrame(field), "floating-point precision");
+    }
+
+    /// <summary>Reads an absent precision as the FlatBuffers default, HALF.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task ReadsDefaultHalfPrecision()
+    {
+        const ushort one = 0x3C00;
+        var field = Field(Name, FloatingPoint, false);
+        var body = new byte[Slot];
+        BinaryPrimitives.WriteUInt16LittleEndian(body, one);
+        byte[] bytes = [.. SchemaFrame(field), .. BatchFrame(Batch(1, [1, 0], [0, 0, 0, Slot]), body)];
+        await using var stream = new MemoryStream(bytes);
+        var rows = await ArrowIpcTests.ReadAllAsync(stream, CancellationToken.None);
+        await Assert.That(rows[0][Name]).IsEqualTo(Half.One);
+    }
+
+    /// <summary>Rejects a floating-point value buffer shorter than its declared width requires.</summary>
+    /// <param name="precision">The declared precision.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments((short)0)]
+    [Arguments((short)1)]
+    [Arguments((short)2)]
+    public async Task RejectsShortFloatingPointBuffer(short precision)
+    {
+        var width = HalfWidth << precision;
+        byte[] bytes = [.. SchemaFrame(FloatField(precision, false)), .. BatchFrame(Batch(Rows, [Rows, 0], [0, 0, 0, width + 1L]), new byte[StringBody])];
+        await AssertFailsAsync<FormatException>(bytes, "floating-point buffer");
+    }
+
     /// <summary>Reads a field whose optional name is absent as the empty name.</summary>
     /// <returns>The assertion task.</returns>
     [Test]
@@ -311,6 +365,17 @@ public sealed class ArrowIpcValidationTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static Task AssertIntBatchAsync(SortedDictionary<int, object> batch, byte[] body, bool nullable, string fragment) =>
         AssertFailsAsync<FormatException>([.. SchemaFrame(IntField(Name, Int32Bits, nullable)), .. BatchFrame(batch, body)], fragment);
+
+    /// <summary>Creates a floating-point field with an explicit precision.</summary>
+    /// <param name="precision">The declared precision.</param>
+    /// <param name="nullable">Whether nulls are allowed.</param>
+    /// <returns>The field table.</returns>
+    private static SortedDictionary<int, object> FloatField(short precision, bool nullable)
+    {
+        var field = Field(Name, FloatingPoint, nullable);
+        ((SortedDictionary<int, object>)field[TypeField])[0] = precision;
+        return field;
+    }
 
     /// <summary>Reads a stream and expects a specific failure.</summary>
     /// <typeparam name="TException">The expected exception type.</typeparam>

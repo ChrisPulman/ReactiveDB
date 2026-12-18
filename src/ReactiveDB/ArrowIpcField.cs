@@ -7,9 +7,10 @@ namespace ReactiveDB;
 /// <summary>Describes one supported top-level Arrow IPC field.</summary>
 /// <param name="Name">The field name.</param>
 /// <param name="Nullable">Whether the schema permits null values.</param>
-/// <param name="ByteWidth">The integer byte width, 0 for Boolean and -1 for UTF-8.</param>
+/// <param name="ByteWidth">The integer or floating-point byte width, 0 for Boolean and -1 for UTF-8.</param>
 /// <param name="Signed">Whether an integer field is signed.</param>
-internal readonly record struct ArrowIpcField(string Name, bool Nullable, int ByteWidth, bool Signed)
+/// <param name="Floating">Whether the field holds IEEE 754 floating-point values.</param>
+internal readonly record struct ArrowIpcField(string Name, bool Nullable, int ByteWidth, bool Signed, bool Floating)
 {
     /// <summary>Byte width marker for bit-packed Boolean values.</summary>
     internal const int BooleanWidth = 0;
