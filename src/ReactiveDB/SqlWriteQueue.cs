@@ -62,25 +62,28 @@ public sealed class SqlWriteQueue : ISqlExecutor, IAsyncDisposable
     /// <returns>The draining operation.</returns>
     private async Task DrainAsync()
     {
-        await foreach (var command in _commands.Reader.ReadAllAsync().ConfigureAwait(false))
+        while (await _commands.Reader.WaitToReadAsync().ConfigureAwait(false))
         {
-            try
+            while (_commands.Reader.TryRead(out var command))
             {
-                if (!command.TryStart())
+                try
                 {
-                    continue;
-                }
+                    if (!command.TryStart())
+                    {
+                        continue;
+                    }
 
-                var affected = await _executor.ExecuteSqlAsync(command.Sql, command.CancellationToken).ConfigureAwait(false);
-                command.Completion.SetResult(affected);
-            }
-            catch (OperationCanceledException exception)
-            {
-                command.Completion.SetCanceled(exception.CancellationToken);
-            }
-            catch (Exception exception)
-            {
-                command.Completion.SetException(exception);
+                    var affected = await _executor.ExecuteSqlAsync(command.Sql, command.CancellationToken).ConfigureAwait(false);
+                    command.Completion.SetResult(affected);
+                }
+                catch (OperationCanceledException exception)
+                {
+                    command.Completion.SetCanceled(exception.CancellationToken);
+                }
+                catch (Exception exception)
+                {
+                    command.Completion.SetException(exception);
+                }
             }
         }
     }
