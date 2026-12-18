@@ -13,7 +13,7 @@ namespace ReactiveDB;
 /// <param name="columns">Input bindings.</param>
 /// <param name="predicate">Whether unknown identifiers are invalid predicate syntax.</param>
 /// <param name="aggregate">Binder for reductions in group expressions.</param>
-internal sealed class SqlExpression<T>(
+internal sealed partial class SqlExpression<T>(
     string text,
     Dictionary<string, Func<T, object?>> columns,
     bool predicate = false,
@@ -213,11 +213,27 @@ internal sealed class SqlExpression<T>(
             return SqlConditional<T>.Bind(args, row => args[0](row) ?? args[1](row));
         }
 
+        if (name == "CREATE_SORT_KEY")
+        {
+            return SqlSortKey.Bind(args);
+        }
+
         return name == "NEXTAFTER" && args.Count == pair
             ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
-            : SqlEnumFunctions.Bind(name, args) ?? SqlUuid.Bind(name, args) ?? SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args)
-                ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
+            : BindSpecializedFunction(name, args);
     }
+
+    /// <summary>Resolves specialized scalar families before the core functions.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Reusable function selector.</returns>
+    private static Func<T, object?> BindSpecializedFunction(string name, List<Func<T, object?>> args) =>
+        SqlEnumFunctions.Bind(name, args)
+        ?? SqlUuid.Bind(name, args)
+        ?? SqlPrecision.Bind(name, args)
+        ?? SqlQuotient.Bind(name, args)
+        ?? SqlDateParse.Bind(name, args)
+        ?? ScalarFunction(name, args);
 
     /// <summary>Binds the core scalar function vocabulary.</summary>
     /// <param name="name">Normalized function.</param>
@@ -448,6 +464,20 @@ internal sealed class SqlExpression<T>(
     /// <returns>Bound value.</returns>
     /// <exception cref="FormatException">Invalid literal.</exception>
     private Func<T, object?> CompletePrimary(string symbol)
+    {
+        if (symbol == "{")
+        {
+            return StructPack("{");
+        }
+
+        return _current == "{" && symbol.Equals("MAP", StringComparison.OrdinalIgnoreCase) ? MapLiteral() : KeywordPrimary(symbol);
+    }
+
+    /// <summary>Resolves keyword and scalar expressions.</summary>
+    /// <param name="symbol">First token.</param>
+    /// <returns>Bound selector.</returns>
+    /// <exception cref="FormatException">Invalid typed literal.</exception>
+    private Func<T, object?> KeywordPrimary(string symbol)
     {
         if (symbol.Equals("INTERVAL", StringComparison.OrdinalIgnoreCase))
         {
@@ -828,56 +858,6 @@ internal sealed class SqlExpression<T>(
         return row => SqlCalendarAge.Calculate(today(row), source(row));
     }
 
-    /// <summary>Reads named struct constructor or modification fields.</summary>
-    /// <param name="function">Function.</param>
-    /// <returns>Constructor.</returns>
-    /// <exception cref="FormatException">Invalid or duplicate fields.</exception>
-    private Func<T, object?> StructPack(string function)
-    {
-        Advance();
-        Func<T, object?>? source = null;
-        if (function is not ("STRUCT_PACK" or "UNION_VALUE"))
-        {
-            source = Value();
-            Require(",");
-        }
-
-        var names = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var readers = new List<Func<T, object?>>();
-        do
-        {
-            var name = SqlStruct.Name(_current);
-            if (!seen.Add(name))
-            {
-                throw new FormatException("Struct field names must be unique.");
-            }
-
-            names.Add(name);
-            Advance();
-            Require(":");
-            Require("=");
-            readers.Add(Value());
-            if (_current != ",")
-            {
-                break;
-            }
-
-            Advance();
-        }
-        while (true);
-
-        Require(")");
-        if (function == "UNION_VALUE")
-        {
-            return SqlUnion.Pack(names, readers);
-        }
-
-        return source is null
-            ? SqlStructEdit.Pack(names, readers)
-            : SqlStructEdit.Patch(source, names, readers, function == "STRUCT_INSERT");
-    }
-
     /// <summary>Binds an ordinary list or a projection whose parameters follow its body.</summary>
     /// <returns>List constructor or comprehension reader.</returns>
     /// <exception cref="FormatException">Invalid comprehension signature or expression.</exception>
@@ -1084,6 +1064,11 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> Cast(Func<T, object?> input, bool tolerant)
     {
         var name = _current;
+        if (Is("STRUCT"))
+        {
+            return StructCast(input);
+        }
+
         var numeric = Is("DECIMAL") || Is("NUMERIC");
         Advance();
         var scalar = numeric ? DecimalType(out name) : SqlCast.Resolve(name);
@@ -1103,6 +1088,44 @@ internal sealed class SqlExpression<T>(
         var convert = SqlListType.Bind(scalar, text.AsSpan(start, end - start), tolerant);
         var declaration = start == end ? name : name + string.Concat(text[start..end].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return new SqlCastReader<T>(input, convert, declaration, tolerant).Read;
+    }
+
+    /// <summary>Reads a named composite cast target.</summary>
+    /// <param name="input">Input reader.</param>
+    /// <returns>Typed record or list reader.</returns>
+    /// <exception cref="FormatException">Invalid target declaration.</exception>
+    private Func<T, object?> StructCast(Func<T, object?> input)
+    {
+        var start = _offset - _current.Length;
+        Advance();
+        Require("(");
+        var depth = 1;
+        while (depth > 0)
+        {
+            if (_current.Length == 0)
+            {
+                throw new FormatException("Unterminated struct target.");
+            }
+
+            depth += _current switch { "(" => 1, ")" => -1, _ => 0 };
+            Advance();
+        }
+
+        while (_current == "[")
+        {
+            Advance();
+            if (_current != "]")
+            {
+                Advance();
+            }
+
+            Require("]");
+        }
+
+        var declaration = text[start..(_offset - _current.Length)];
+        var column = new SqlColumn($"result {declaration}", [], []);
+        object? Read(T row) => column.ConvertValue(input(row));
+        return column.Structure is { } structure ? structure.Bind<T>(Read) : SqlDeclaredReader<T>.Bind(Read, declaration);
     }
 
     /// <summary>Reads optional decimal precision and scale.</summary>

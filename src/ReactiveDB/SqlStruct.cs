@@ -59,7 +59,8 @@ internal static class SqlStruct
     {
         if (name is not ("STRUCT_EXTRACT" or "STRUCT_EXTRACT_AT"))
         {
-            return SqlStructOperations.Bind(name, args) ?? SqlUnion.Bind(name, args) ?? SqlJsonWrite.Bind(name, args) ?? SqlJsonInspect.Bind(name, args) ?? SqlStructEdit.Bind(name, args);
+            return SqlStructRemap.Bind(name, args) ?? SqlStructOperations.Bind(name, args) ?? SqlUnion.Bind(name, args)
+                ?? SqlJsonWrite.Bind(name, args) ?? SqlJsonInspect.Bind(name, args) ?? SqlStructEdit.Bind(name, args);
         }
 
         if (args.Count != 2)

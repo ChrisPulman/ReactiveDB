@@ -17,7 +17,7 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
 {
     /// <summary>Frame suffix outside quoted literals.</summary>
     private static readonly Regex Clause = new(
-        @"\A(?<prefix>(?:[^']|'(?:[^']|'')*')*?)(?:\A|\s+)(?<unit>ROWS|RANGE|GROUPS)\s+(?:(?:BETWEEN\s+(?<start>.+?)\s+AND\s+(?<end>.+?))|(?<single>(?:CURRENT|UNBOUNDED|\d+)\s+.+?))(?:\s+EXCLUDE\s+(?<exclude>CURRENT\s+ROW|GROUP|TIES|NO\s+OTHERS))?\z",
+        @"\A(?<prefix>(?:[^']|'(?:[^']|'')*')*?)(?:\A|\s+)(?<unit>ROWS|RANGE|GROUPS)\s+(?:(?:BETWEEN\s+(?<start>.+?)\s+AND\s+(?<end>.+?))|(?<single>(?:CURRENT|UNBOUNDED|INTERVAL|\d+)\s+.+?))(?:\s+EXCLUDE\s+(?<exclude>CURRENT\s+ROW|GROUP|TIES|NO\s+OTHERS))?\z",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -28,7 +28,13 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
         TimeSpan.FromSeconds(1));
 
     /// <summary>Gets a value indicating whether the frame uses key distances.</summary>
-    internal bool NeedsKey => !Rows && !Groups && HasDistance;
+    internal bool NeedsKey => !Rows && !Groups && (HasDistance || LowerInterval.HasValue || UpperInterval.HasValue);
+
+    /// <summary>Gets the calendar displacement at the leading edge.</summary>
+    internal Interval? LowerInterval { get; private init; }
+
+    /// <summary>Gets the calendar displacement at the trailing edge.</summary>
+    internal Interval? UpperInterval { get; private init; }
 
     /// <summary>Gets a value indicating whether either boundary has a finite nonzero offset.</summary>
     private bool HasDistance => Lower is not (long.MinValue or 0) || Upper is not (long.MaxValue or 0);
@@ -49,15 +55,16 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
         var unit = match.Groups["unit"].Value.ToUpperInvariant();
         var groups = unit == "GROUPS";
         var single = match.Groups["single"];
-        var start = ParseEndpoint(single.Success ? single.Value : match.Groups["start"].Value, groups);
-        var end = single.Success ? 0 : ParseEndpoint(match.Groups["end"].Value, groups);
+        var start = ParseEndpoint(single.Success ? single.Value : match.Groups["start"].Value, unit == "RANGE", groups, out var lowerInterval);
+        Interval? upperInterval = null;
+        var end = single.Success ? 0 : ParseEndpoint(match.Groups["end"].Value, unit == "RANGE", groups, out upperInterval);
         if (start == long.MaxValue || end == long.MinValue || Math.Sign(start) > Math.Sign(end))
         {
             throw new FormatException("Invalid frame boundary order.");
         }
 
         var exclusion = match.Groups["exclude"];
-        return new(unit == "ROWS", groups, start, end, exclusion.Success ? char.ToUpperInvariant(exclusion.ValueSpan[0]) : 'N');
+        return new(unit == "ROWS", groups, start, end, exclusion.Success ? char.ToUpperInvariant(exclusion.ValueSpan[0]) : 'N') { LowerInterval = lowerInterval, UpperInterval = upperInterval };
     }
 
     /// <summary>Intersects the exclusion with the current frame.</summary>
@@ -94,11 +101,21 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
 
     /// <summary>Converts a frame endpoint to a signed displacement.</summary>
     /// <param name="text">Endpoint syntax.</param>
+    /// <param name="range">Whether calendar offsets are permitted.</param>
     /// <param name="groups">Whether offsets count peer groups.</param>
+    /// <param name="interval">Calendar displacement when specified.</param>
     /// <returns>Displacement or unbounded sentinel.</returns>
     /// <exception cref="FormatException">Invalid or unsupported frame endpoint.</exception>
-    private static long ParseEndpoint(string text, bool groups)
+    private static long ParseEndpoint(string text, bool range, bool groups, out Interval? interval)
     {
+        interval = null;
+        if (text.StartsWith("INTERVAL", StringComparison.OrdinalIgnoreCase))
+        {
+            var endpoint = SqlWindowInterval.Parse(text, range);
+            interval = endpoint.Interval;
+            return endpoint.Direction;
+        }
+
         var match = Endpoint.Match(text);
         if (match.Groups["current"].Success)
         {

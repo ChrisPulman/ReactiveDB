@@ -19,7 +19,7 @@ internal sealed class SqlDateParse
         ['d'] = "dd", ['m'] = "MM", ['y'] = "yy", ['Y'] = "yyyy", ['H'] = "HH", ['I'] = "hh",
         ['p'] = "tt", ['M'] = "mm", ['S'] = "ss", ['g'] = "fff", ['f'] = "ffffff", ['n'] = "fffffff",
         ['x'] = "yyyy-MM-dd", ['T'] = "HH:mm:ss", ['X'] = "HH:mm:ss", ['c'] = "yyyy-MM-dd HH:mm:ss",
-        ['%'] = "\\%",
+        ['%'] = "\\%", ['z'] = "\\!", ['Z'] = "\\!",
     }.ToFrozenDictionary();
 
     /// <summary>Invariant two-digit years pivot at 69.</summary>
@@ -51,7 +51,17 @@ internal sealed class SqlDateParse
         }
 
         var parser = new SqlDateParse();
-        return row => parser.Parse(args[0](row), args[1](row), tolerant);
+        string? declaration = null;
+        if (args[1].Target is SqlLiteralReader<T> { Value: string format })
+        {
+            declaration = SqlDateZone.Directive(format) >= 0 ? "TIMESTAMPTZ" : "TIMESTAMP";
+        }
+        else if (args[1].Target is SqlDeclaredReader<T> { Constant: IList formats })
+        {
+            declaration = SqlDateZone.Aware(formats) ? "TIMESTAMPTZ" : "TIMESTAMP";
+        }
+
+        return SqlDeclaredReader<T>.Bind(row => parser.Parse(args[0](row), args[1](row), tolerant), declaration);
     }
 
     /// <summary>Translates supported codes while escaping literal text.</summary>
@@ -173,8 +183,14 @@ internal sealed class SqlDateParse
     /// <param name="cached">Translated pattern.</param>
     /// <param name="text">Source text.</param>
     /// <returns>Timestamp or null for invalid data.</returns>
-    private static DateTime? Read(Layout cached, string text)
+    private static object? Read(Layout cached, string text)
     {
+        var directive = SqlDateZone.Directive(cached.Format);
+        if (directive >= 0)
+        {
+            return SqlDateZone.Parse(text, cached.Format, directive, (input, format) => (DateTime?)Read(cached with { Format = format }, input));
+        }
+
         var pattern = cached.Pattern;
         var year = cached.Year;
         text = cached.Nanos ? Nanoseconds(text) : text;
@@ -198,7 +214,7 @@ internal sealed class SqlDateParse
     /// <param name="tolerant">Return null for unmatched input.</param>
     /// <returns>Timestamp or null.</returns>
     /// <exception cref="FormatException">Invalid layout or unmatched strict input.</exception>
-    private DateTime? Parse(object? input, object? formats, bool tolerant)
+    private object? Parse(object? input, object? formats, bool tolerant)
     {
         if (input is null || formats is null)
         {
@@ -219,24 +235,21 @@ internal sealed class SqlDateParse
     /// <param name="tolerant">Ignore data mismatches.</param>
     /// <returns>Parsed timestamp.</returns>
     /// <exception cref="FormatException">Invalid formats or unmatched strict input.</exception>
-    private DateTime? ParseList(string text, object formats, bool tolerant)
+    private object? ParseList(string text, object formats, bool tolerant)
     {
         if (formats is not IList list || formats is byte[] || list.Count == 0)
         {
             throw new FormatException("Expected a nonempty format list.");
         }
 
+        var aware = SqlDateZone.Aware(list);
         for (var i = 0; i < list.Count; i++)
         {
-            if (list[i] is not string format)
-            {
-                throw new FormatException("Format list elements must be text.");
-            }
-
+            var format = (string)list[i]!;
             var value = Finish(text, format, true);
             if (value is not null)
             {
-                return value;
+                return aware && value is DateTime timestamp ? new DateTimeOffset(DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)) : value;
             }
         }
 
@@ -249,7 +262,7 @@ internal sealed class SqlDateParse
     /// <param name="tolerant">Ignore data mismatch.</param>
     /// <returns>Timestamp or null.</returns>
     /// <exception cref="FormatException">Unmatched strict input.</exception>
-    private DateTime? Finish(string text, string format, bool tolerant)
+    private object? Finish(string text, string format, bool tolerant)
     {
         var cached = Volatile.Read(ref _last);
         if (cached?.Format != format)

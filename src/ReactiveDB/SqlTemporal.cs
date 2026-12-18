@@ -31,6 +31,7 @@ internal static class SqlTemporal
     {
         DateOnly => value,
         DateTime instant => DateOnly.FromDateTime(instant),
+        DateTimeOffset instant => DateOnly.FromDateTime(instant.UtcDateTime),
         string text when DateOnly.TryParseExact(text.AsSpan().Trim(), Calendar, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
         _ => null,
     };
@@ -42,6 +43,7 @@ internal static class SqlTemporal
     {
         TimeOnly => value,
         DateTime instant => TimeOnly.FromDateTime(instant),
+        DateTimeOffset instant => TimeOnly.FromDateTime(instant.UtcDateTime),
         string text when TimeOnly.TryParseExact(text.Trim(), Times, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
         _ => null,
     };
@@ -52,6 +54,7 @@ internal static class SqlTemporal
     internal static object? Timestamp(object value) => value switch
     {
         DateTime => value,
+        DateTimeOffset instant => instant.UtcDateTime,
         DateOnly date => date.ToDateTime(TimeOnly.MinValue),
         string text when DateTime.TryParseExact(text.Trim(), Timestamps, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
         _ => null,
@@ -65,6 +68,7 @@ internal static class SqlTemporal
         DateOnly date => date.ToString(Calendar, CultureInfo.InvariantCulture),
         TimeOnly time => time.ToString(Clock, CultureInfo.InvariantCulture),
         DateTime instant => instant.ToString(Combined, CultureInfo.InvariantCulture),
+        DateTimeOffset instant => instant.ToUniversalTime().ToString($"{Combined}zzz", CultureInfo.InvariantCulture),
         _ => SqlMath.Text(value),
     };
 }

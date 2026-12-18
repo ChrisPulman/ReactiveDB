@@ -5,7 +5,7 @@
 namespace ReactiveDB;
 
 /// <summary>Decodes flat physical column chunks.</summary>
-internal static class ParquetPages
+internal static partial class ParquetPages
 {
     /// <summary>Physical signed integer type.</summary>
     private const string Int32Type = "INT32";

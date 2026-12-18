@@ -553,7 +553,7 @@ ORDER BY team, place
 - `LAG(value, offset, fallback)` and `LEAD(value, offset, fallback)` look backward and forward. The offset defaults to one. The fallback defaults to null and applies only outside the partition. Use nonnegative integer literals for offsets and positive integer literals for bucket counts and ordinals.
 - `FIRST_VALUE`, `LAST_VALUE` and `NTH_VALUE(value, n)` default to the frame from the partition start through all peers of the current row. Without ordering the frame covers the whole partition. Positions start at one.
 - Window queries buffer filtered input in memory. Identical window specifications reuse sorted indices. Ties preserve input order within the window. Add a unique final window key for deterministic row numbers across different input orders.
-- Use standalone window calls in the select list. To rank grouped results, put the grouping in a derived table. Interval offsets are currently unsupported.
+- Use standalone window calls in the select list. To rank grouped results, put the grouping in a derived table. For date and timestamp ordering keys, see [calendar offsets in RANGE frames](window-calendar-interval.md).
 
 ### Named windows and null handling
 
