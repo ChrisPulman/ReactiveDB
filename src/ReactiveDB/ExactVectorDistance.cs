@@ -7,6 +7,29 @@ namespace ReactiveDB;
 /// <summary>Distance arithmetic for validated exact search vectors.</summary>
 internal static class ExactVectorDistance
 {
+    /// <summary>Validates owned and query vectors.</summary>
+    /// <param name="vector">Vector to validate.</param>
+    /// <param name="dimension">Required vector dimension.</param>
+    /// <exception cref="ArgumentException">Invalid vector or arguments.</exception>
+    /// <exception cref="ArgumentNullException">Null argument.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Invalid bound or metric.</exception>
+    internal static void Validate(float[] vector, int dimension)
+    {
+        ArgumentNullException.ThrowIfNull(vector);
+        if (vector.Length != dimension)
+        {
+            throw new ArgumentException("Vector dimension mismatch.", nameof(vector));
+        }
+
+        foreach (var component in vector)
+        {
+            if (!float.IsFinite(component))
+            {
+                throw new ArgumentException("Vector components must be finite.", nameof(vector));
+            }
+        }
+    }
+
     /// <summary>Computes distances using double accumulation for finite single precision inputs.</summary>
     /// <param name="left">Query.</param>
     /// <param name="right">Candidate.</param>
