@@ -37,9 +37,12 @@ public static partial class Parquet
             }
 
             totalRows += rows;
+            var columnIndex = 0;
             foreach (var chunkValue in ReadList(group, 1))
             {
-                result.Add(ReadColumnMetadataChunk(chunkValue, groupIndex, footerStart));
+                var column = ReadColumnMetadataChunk(chunkValue, groupIndex, footerStart) with { ColumnId = columnIndex };
+                columnIndex++;
+                result.Add(DecodeMetadataStatistics(column, metadata));
             }
 
             groupIndex++;
@@ -98,6 +101,7 @@ public static partial class Parquet
 
         return new(groupIndex, Array.AsReadOnly(path), ReadNumber(detail, ReadValue4), compressed, uncompressed, values, dataOffset, dictionaryOffset, Array.AsReadOnly(encodings))
         {
+            PhysicalType = detail.ContainsKey(1) ? ReadNumber(detail, 1) : null,
             Statistics = detail.TryGetValue(ReadMinimumFileBytes, out var statistics) ? ParquetColumnStatistics.Parse(ReadStruct(statistics), values) : null,
         };
     }

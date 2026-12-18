@@ -26,6 +26,24 @@ public sealed record ParquetColumnMetadata(
     long? DictionaryPageOffset,
     IReadOnlyList<long> Encodings)
 {
+    /// <summary>Gets the zero based column position within its row group.</summary>
+    public int ColumnId { get; init; }
+
+    /// <summary>Gets the decoded legacy lower bound when its schema and representation are supported.</summary>
+    public object? Minimum { get; init; }
+
+    /// <summary>Gets the decoded legacy upper bound when its schema and representation are supported.</summary>
+    public object? Maximum { get; init; }
+
+    /// <summary>Gets the decoded effective lower bound when its schema and representation are supported.</summary>
+    public object? MinimumValue { get; init; }
+
+    /// <summary>Gets the decoded effective upper bound when its schema and representation are supported.</summary>
+    public object? MaximumValue { get; init; }
+
     /// <summary>Gets optional stored column statistics; null means the structure was absent.</summary>
     public ParquetColumnStatistics? Statistics { get; init; }
+
+    /// <summary>Gets the stored physical type when present.</summary>
+    internal long? PhysicalType { get; init; }
 }
