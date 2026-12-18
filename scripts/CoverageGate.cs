@@ -14,6 +14,7 @@ internal static class CoverageGate
     /// <param name="path">Report path.</param>
     /// <param name="projectName">Library name.</param>
     /// <returns>Exact counts.</returns>
+    /// <exception cref="InvalidDataException">Incomplete instrumentation.</exception>
     internal static string Verify(string path, string projectName = "ReactiveDB")
     {
         var document = new XmlDocument { XmlResolver = null };
@@ -33,6 +34,8 @@ internal static class CoverageGate
         long branches = 0;
         foreach (XmlElement line in lines)
         {
+            try
+            {
             Require(long.TryParse(line.GetAttribute("hits"), out var hits) && hits > 0, "Uncovered line.");
             if (string.Equals(line.GetAttribute("branch"), "true", StringComparison.OrdinalIgnoreCase))
             {
@@ -41,6 +44,13 @@ internal static class CoverageGate
             else
             {
                 Require(string.Equals(line.GetAttribute("branch"), "false", StringComparison.OrdinalIgnoreCase), "Missing branch metadata.");
+            }
+            }
+            catch (InvalidDataException error)
+            {
+                var file = ((XmlElement?)line.ParentNode?.ParentNode)?.GetAttribute("filename");
+                var number = line.GetAttribute("number");
+                throw new InvalidDataException($"{file}:{number}: {error.Message}", error);
             }
         }
 

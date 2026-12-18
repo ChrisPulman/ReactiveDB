@@ -7,7 +7,7 @@
 using ReactiveDB.Verification;
 
 const string valid = """
-<coverage><packages><package name="ReactiveDB"><classes><class><lines>
+<coverage><packages><package name="ReactiveDB"><classes><class filename="src/Example.cs"><lines>
 <line number="1" hits="1" branch="false" />
 <line number="2" hits="1" branch="true" condition-coverage="100% (2/2)">
 <conditions><condition coverage="100%" /></conditions></line>
@@ -51,6 +51,12 @@ try
         catch (Exception error) when (error is IOException or System.Xml.XmlException or InvalidDataException)
         {
             rejected = true;
+            if (error is InvalidDataException && value is not null
+                && (error.Message.Contains("Uncovered line", StringComparison.Ordinal) || error.Message.Contains("Incomplete branch", StringComparison.Ordinal))
+                && !error.Message.StartsWith("src/Example.cs:", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Missing source location diagnostic.", error);
+            }
         }
 
         if (!rejected)
