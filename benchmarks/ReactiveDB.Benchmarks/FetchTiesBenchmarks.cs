@@ -16,12 +16,12 @@ public class FetchTiesBenchmarks
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Task<IReadOnlyDictionary<string, object?>[]> WithTies() =>
-        new Database().Current.QuerySql("SELECT i FROM range(4096) t(i) ORDER BY i%16 OFFSET 10 ROWS FETCH FIRST 10 ROWS WITH TIES", CancellationToken.None).ToArrayAsync().AsTask();
+        new Database().Current.QuerySql("SELECT i,i%16 AS k FROM range(4096) t(i) ORDER BY k OFFSET 10 ROWS FETCH FIRST 10 ROWS WITH TIES", CancellationToken.None).ToArrayAsync().AsTask();
 
     /// <summary>Reads a fixed page from the same ordering.</summary>
     /// <returns>Query rows.</returns>
     [Benchmark(Baseline = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Task<IReadOnlyDictionary<string, object?>[]> Only() =>
-        new Database().Current.QuerySql("SELECT i FROM range(4096) t(i) ORDER BY i%16 OFFSET 10 ROWS FETCH FIRST 10 ROWS ONLY", CancellationToken.None).ToArrayAsync().AsTask();
+        new Database().Current.QuerySql("SELECT i,i%16 AS k FROM range(4096) t(i) ORDER BY k OFFSET 10 ROWS FETCH FIRST 10 ROWS ONLY", CancellationToken.None).ToArrayAsync().AsTask();
 }
