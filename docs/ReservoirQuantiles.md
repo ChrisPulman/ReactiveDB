@@ -36,6 +36,8 @@ SELECT list_reservoir_quantile([1, 2, 3, 4], 0.5),
 For a typed numeric stream, pass the fraction, sample size and cancellation token to `ReservoirQuantileAsync`. The result has the input numeric type and is nullable for an empty stream.
 
 ```csharp
+using ReactiveDB;
+
 var readings = new[] { 4, 1, 3, 2 }.ToAsyncEnumerable();
 int? median = await readings.ReservoirQuantileAsync(0.5m, 8192, CancellationToken.None);
 // median is 2

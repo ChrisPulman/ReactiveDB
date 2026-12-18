@@ -197,6 +197,11 @@ DROP VIEW IF EXISTS low_stock;
 Use `ALTER TABLE` on SQL-created tables. Each successful statement returns zero. The following migration adds a reorder threshold to the [stock table](#creating-tables), changes the default for future inserts and widens the quantity type. Run all three statements in one transaction so they commit together.
 
 ```csharp
+using ReactiveDB;
+
+var db = new Database();
+await db.ExecuteSqlAsync("CREATE TABLE stock (quantity INTEGER)", CancellationToken.None);
+await db.ExecuteSqlAsync("INSERT INTO stock VALUES (3)", CancellationToken.None);
 await db.WriteAsync(static async (tx, token) =>
 {
     await tx.ExecuteSqlAsync("ALTER TABLE stock ADD COLUMN IF NOT EXISTS reorder_at INTEGER DEFAULT 5", token);
@@ -473,6 +478,8 @@ The two East rows with a null product mean different things. A level of 0 means 
 Pass one key selector per grouping to `AggregateBySets`. A null selector requests a grand total, with a default key and its own set index. The seed factory runs independently for every group.
 
 ```csharp
+using ReactiveDB;
+
 string[] data = ["Ax", "ax", "Ay"];
 Func<string, string>?[] selectors = [static row => row, static row => row[..1], null];
 var summaries = data.ToAsyncEnumerable().AggregateBySets(
@@ -672,6 +679,8 @@ SELECT x, y FROM range(3) a(x) POSITIONAL JOIN range(2) b(y);
 For async sequences, pass projections for a pair, an unmatched left item and an unmatched right item. An omitted side projection (`null`) in `AsOfJoin` drops those unmatched items. Here the constant partition key places all values in one group and `default` selects the standard comparers.
 
 ```csharp
+using ReactiveDB;
+
 var left = new[] { 1, 2 }.ToAsyncEnumerable();
 var right = new[] { 2 }.ToAsyncEnumerable();
 var token = CancellationToken.None;
@@ -775,6 +784,8 @@ The right query can read preceding aliases, including those in a join chain. For
 With C# streams, the right selector receives the left item and the active cancellation token. Supply a second projection to keep unmatched items, or pass `null` to omit them.
 
 ```csharp
+using ReactiveDB;
+
 var left = new[] { 1, 2 }.ToAsyncEnumerable();
 var rows = left.LateralJoin(
     static (x, _) => Enumerable.Range(0, x).ToAsyncEnumerable(),
@@ -808,6 +819,8 @@ Use scalar expressions, `EXISTS`, `IN` or quantified comparisons in ordinary and
 The asynchronous `LateralJoin` overload accepts a predicate returning `ValueTask<bool>`. The third argument to the predicate is the active enumeration token. This example checks a stream of allowed values before returning a pair.
 
 ```csharp
+using ReactiveDB;
+
 var allowed = new[] { 1, 3 }.ToAsyncEnumerable();
 var source = new[] { 1, 2 }.ToAsyncEnumerable();
 var matches = source.LateralJoin(
@@ -1029,6 +1042,9 @@ PIVOT (SUM(n) FOR category IN ('a', 'b'));
 The typed operation returns only occupied cells. Each subscription creates fresh accumulators. Use `TryGetValue` on `Cells` when a category may be missing. This example uses `ReactiveDB` and `ReactiveUI.Primitives`.
 
 ```csharp
+using ReactiveDB;
+using ReactiveUI.Primitives;
+
 (string Region, string Month, int Sales)[] input =
     [("east", "jan", 10), ("east", "jan", 20), ("west", "feb", 40)];
 

@@ -20,6 +20,8 @@ SELECT list_approx_top_k([1, 2, 1, NULL, 3], 2),
 The typed async stream extension returns `ValueTask<IReadOnlyList<T>?>` and reads the stream once.
 
 ```csharp
+using ReactiveDB;
+
 int?[] values = [1, 2, 1, null, 3];
 IReadOnlyList<int?>? popular = await values.ToAsyncEnumerable()
     .ApproxTopKAsync(2, CancellationToken.None);

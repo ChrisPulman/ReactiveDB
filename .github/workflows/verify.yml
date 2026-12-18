@@ -82,3 +82,5 @@ jobs:
           if-no-files-found: error
       - name: Publish and run an isolated Native AOT package consumer
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
+      - name: Compile documented C# examples against the local package
+        run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
