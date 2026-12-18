@@ -268,6 +268,11 @@ internal static class ParquetNestedRows
             result.Add(child.Row.Name, Read(child, columns, ranges, cancellationToken));
         }
 
+        if (node.Row.LogicalType == ParquetFileReference.LogicalType)
+        {
+            ParquetFileReference.Validate(result);
+        }
+
         return new(result);
     }
 
