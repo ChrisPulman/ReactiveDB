@@ -61,9 +61,17 @@ jobs:
       - name: Pack release library and portable symbols
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -o packages
+      - uses: actions/checkout@v7
+        if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
       - name: Validate release package and symbol outputs
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
-        run: dotnet run --file scripts/VerifyReleaseOutputs.cs -- packages "$MinVerVersionOverride"
+        env:
+          SOURCE_SHA: ${{ inputs.sourceSha }}
+        run: dotnet run --file release-tools/scripts/VerifyReleaseOutputs.cs -- packages "$MinVerVersionOverride" "$SOURCE_SHA"
       - uses: actions/upload-artifact@v7
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         with:

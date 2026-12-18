@@ -4,10 +4,11 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.IO.Compression;
+using System.Xml.Linq;
 
-if (args is not [var directory, var version])
+if (args is not [var directory, var version, var sourceSha] || !IsCommitSha(sourceSha))
 {
-    throw new ArgumentException("Specify the package directory and release version.");
+    throw new ArgumentException("Specify the package directory, release version and full source commit SHA.");
 }
 
 foreach (var extension in new[] { "nupkg", "snupkg" })
@@ -19,9 +20,21 @@ foreach (var extension in new[] { "nupkg", "snupkg" })
     }
 
     using var archive = ZipFile.OpenRead(Path.Combine(directory, name));
-    if (archive.GetEntry("ReactiveDB.nuspec") is null)
+
+    using var manifest = archive.GetEntry("ReactiveDB.nuspec")?.Open()
+        ?? throw new InvalidDataException($"Missing package metadata in {name}.");
+
+    var package = XElement.Load(manifest);
+
+    var ns = package.Name.Namespace;
+
+    var metadata = package.Element(ns + "metadata");
+    if (package.Name.LocalName != "package"
+        || (string?)metadata?.Element(ns + "id") != "ReactiveDB"
+        || (string?)metadata.Element(ns + "version") != version
+        || !string.Equals((string?)metadata.Element(ns + "repository")?.Attribute("commit"), sourceSha, StringComparison.OrdinalIgnoreCase))
     {
-        throw new InvalidDataException("Missing package metadata.");
+        throw new InvalidDataException($"The package identity, version or source commit in {name} does not match the release candidate.");
     }
 
     foreach (var framework in new[] { "net10.0", "net11.0" })
@@ -32,4 +45,24 @@ foreach (var extension in new[] { "nupkg", "snupkg" })
             throw new InvalidDataException($"Missing {framework} package content.");
         }
     }
+}
+
+static bool IsCommitSha(string value)
+{
+    const int sha1HexLength = 40;
+    const int sha256HexLength = 64;
+    if (value.Length is not (sha1HexLength or sha256HexLength))
+    {
+        return false;
+    }
+
+    foreach (var character in value)
+    {
+        if (!char.IsAsciiHexDigit(character))
+        {
+            return false;
+        }
+    }
+
+    return true;
 }

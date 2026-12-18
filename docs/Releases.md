@@ -7,7 +7,7 @@ Run **Actions → BuildDeploy → Run workflow** from the default branch. Pushes
 3. Leave **sourceRef** empty for the selected workflow commit or specify a reviewed branch, tag or SHA. The run summary records the resolved SHA and version.
 4. Review the signed package and symbols in the **signed-nuget** artifact. The signature verification job records SHA-256 checksums for both files in that run's summary. For publication, dispatch again with **verifyOnly** unchecked. Specify the rehearsal SHA to build the same source. The version is calculated again from current tags; review the new run's checksums, since it signs a new package.
 
-The release runs the Windows, Linux and macOS checks for both target frameworks. It packs the tested Windows build once. SafeSign uses one Certum session to sign the embedded DLLs and then the NuGet package. Windows checks the package signature, certificate fingerprint, Authenticode timestamps and package identity. It also checks that each portable PDB in the `.snupkg` matches the debug identity of the corresponding signed DLL. The `.snupkg` follows the standard unsigned symbol publishing path.
+The release runs the Windows, Linux and macOS checks for both target frameworks. It packs the tested Windows build once and checks that both package manifests name the resolved source commit before signing. SafeSign uses one Certum session to sign the embedded DLLs and then the NuGet package. Windows checks the package signature, certificate fingerprint, Authenticode timestamps and package identity. It also checks that each portable PDB in the `.snupkg` matches the debug identity of the corresponding signed DLL. The `.snupkg` follows the standard unsigned symbol publishing path.
 
 ## Release configuration
 
