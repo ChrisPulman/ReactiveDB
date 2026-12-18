@@ -99,7 +99,7 @@ internal ref struct SqlConstants
     /// <param name="started">Transaction start.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Bound positional rows or null for a general query.</returns>
-    internal static SqlResult? Insert(string sql, DateTime started, CancellationToken token)
+    internal static SqlResult? Insert(string sql, SqlTransactionContext? started, CancellationToken token)
     {
         const string verb = "VALUES";
         var input = sql.AsSpan().TrimStart();

@@ -8,9 +8,9 @@ using System.Text.RegularExpressions;
 namespace ReactiveDB;
 
 /// <summary>Immutable UTC values shared by all consumers of one SQL clock.</summary>
-/// <param name="instant">Transaction or statement start.</param>
+/// <param name="context">Transaction or statement context.</param>
 /// <param name="query">Original statement text.</param>
-internal sealed class SqlClock(DateTime instant, string query)
+internal sealed class SqlClock(SqlTransactionContext context, string query)
 {
     /// <summary>Hidden date binding.</summary>
     private const string DateKey = "\0date";
@@ -26,32 +26,32 @@ internal sealed class SqlClock(DateTime instant, string query)
 
     /// <summary>Fast rejection for ordinary queries.</summary>
     private static readonly SearchValues<string> Candidates = SearchValues.Create(
-        ["current_", "localtime", "today", "now", "transaction_timestamp", "age"],
+        ["txid_current", "current_", "localtime", "today", "now", "transaction_timestamp", "age"],
         StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Skips quoted literals and matches whole clock expressions.</summary>
     private static readonly Regex Expressions = new(
-        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:current_query|current_localtime|current_localtimestamp|age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
+        @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:txid_current|current_query|current_localtime|current_localtimestamp|age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Box once for all rows.</summary>
-    private readonly object _timestamp = instant;
+    private readonly object _timestamp = context.Started;
 
     /// <summary>UTC wall time without an offset or kind.</summary>
-    private readonly object _localTimestamp = DateTime.SpecifyKind(instant, DateTimeKind.Unspecified);
+    private readonly object _localTimestamp = DateTime.SpecifyKind(context.Started, DateTimeKind.Unspecified);
 
     /// <summary>UTC calendar date.</summary>
-    private readonly object _date = DateOnly.FromDateTime(instant);
+    private readonly object _date = DateOnly.FromDateTime(context.Started);
 
     /// <summary>UTC time of day.</summary>
-    private readonly object _time = TimeOnly.FromDateTime(instant);
+    private readonly object _time = TimeOnly.FromDateTime(context.Started);
 
     /// <summary>Captures a clock only when the SQL contains an unquoted clock expression.</summary>
     /// <param name="sql">Source text.</param>
     /// <param name="started">Transaction start, if available.</param>
     /// <returns>Shared clock or null.</returns>
-    internal static SqlClock? Bind(string sql, DateTime started)
+    internal static SqlClock? Bind(string sql, SqlTransactionContext? started)
     {
         if (sql.AsSpan().ContainsAny(Candidates))
         {
@@ -59,7 +59,7 @@ internal sealed class SqlClock(DateTime instant, string query)
             {
                 if (sql[match.Index] != '\'')
                 {
-                    return new(started == default ? TimeProvider.System.GetUtcNow().UtcDateTime : started, sql);
+                    return new(started ?? new SqlTransactionContext(), sql);
                 }
             }
         }
@@ -84,6 +84,7 @@ internal sealed class SqlClock(DateTime instant, string query)
     /// <returns>Internal binding name.</returns>
     internal static string? Function(string name) => name switch
     {
+        "TXID_CURRENT" => "\0txid",
         "CURRENT_QUERY" => "\0query",
         "TODAY" => DateKey,
         "GET_CURRENT_TIME" or "CURRENT_LOCALTIME" => TimeKey,
@@ -98,13 +99,14 @@ internal sealed class SqlClock(DateTime instant, string query)
     /// <param name="started">Transaction start.</param>
     /// <param name="columns">Expression bindings.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static void MapWrite<T>(string sql, DateTime started, Dictionary<string, Func<T, object?>> columns) => Bind(sql, started)?.Map(columns);
+    internal static void MapWrite<T>(string sql, SqlTransactionContext? started, Dictionary<string, Func<T, object?>> columns) => Bind(sql, started)?.Map(columns);
 
     /// <summary>Exposes hidden readers after column expansion.</summary>
     /// <typeparam name="T">Input row.</typeparam>
     /// <param name="columns">Expression bindings.</param>
     internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
     {
+        columns["\0txid"] = _ => context.Identity;
         columns["\0query"] = _ => query;
         columns[DateKey] = _ => _date;
         columns[TimeKey] = _ => _time;

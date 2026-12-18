@@ -217,7 +217,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <param name="started">Transaction start.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Number of accepted input rows.</returns>
-    private async ValueTask<long> InsertAsync(GroupCollection groups, SqlResult source, DateTime started, CancellationToken token)
+    private async ValueTask<long> InsertAsync(GroupCollection groups, SqlResult source, SqlTransactionContext? started, CancellationToken token)
     {
         var conflict = groups["conflict"].Value;
         var skip = groups["skip"].Success;
@@ -358,7 +358,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <param name="started">Transaction start.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Inserted and updated row count.</returns>
-    private long Merge(GroupCollection groups, List<TRow> batch, DateTime started, CancellationToken token)
+    private long Merge(GroupCollection groups, List<TRow> batch, SqlTransactionContext? started, CancellationToken token)
     {
         var bindings = new Dictionary<string, Func<(TRow Stored, TRow Proposed), object?>>(StringComparer.OrdinalIgnoreCase);
         var target = groups[nameof(table)].Value;

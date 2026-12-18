@@ -38,7 +38,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <param name="sequences">Optional sequence bindings.</param>
     /// <param name="started">Transaction start when available.</param>
     /// <returns>Reusable result stream.</returns>
-    internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token, SqlSequenceBindings? sequences = null, DateTime started = default)
+    internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token, SqlSequenceBindings? sequences = null, SqlTransactionContext? started = default)
     {
         ArgumentNullException.ThrowIfNull(sql);
         sql = SqlComments.Normalize(sql);
