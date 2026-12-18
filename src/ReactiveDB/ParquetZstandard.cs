@@ -15,8 +15,8 @@ internal static class ParquetZstandard
         ArgumentNullException.ThrowIfNull(data);
         const int maximumPageBytes = 67_108_864;
         ArgumentOutOfRangeException.ThrowIfGreaterThan(data.Length, maximumPageBytes);
-        using var compressor = new ZstdSharp.Compressor();
-        return compressor.Wrap(data).ToArray();
+        using var compressor = new Encoder();
+        return compressor.Compress(data);
     }
 
     /// <summary>Decodes into an explicitly bounded page buffer.</summary>
@@ -45,6 +45,53 @@ internal static class ParquetZstandard
         catch (ZstdSharp.ZstdException exception)
         {
             throw new InvalidDataException("Invalid Zstandard page.", exception);
+        }
+    }
+
+    /// <summary>Owns reusable bounded compression resources for one export.</summary>
+    internal sealed class Encoder : IDisposable
+    {
+        /// <summary>Private compressor state.</summary>
+        private readonly ZstdSharp.Compressor _compressor = new();
+
+        /// <summary>Current pooled output buffer.</summary>
+        private byte[]? _scratch;
+
+        /// <summary>Clears and releases compression resources.</summary>
+        public void Dispose()
+        {
+            _compressor.Dispose();
+            if (_scratch is null)
+            {
+                return;
+            }
+
+            System.Buffers.ArrayPool<byte>.Shared.Return(_scratch, clearArray: true);
+            _scratch = null;
+        }
+
+        /// <summary>Compresses an independent page.</summary>
+        /// <param name="data">Plain page bytes.</param>
+        /// <returns>Exact frame bytes.</returns>
+        internal byte[] Compress(byte[] data)
+        {
+            ArgumentNullException.ThrowIfNull(data);
+            const int maximumPageBytes = 67_108_864;
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(data.Length, maximumPageBytes);
+            var bound = ZstdSharp.Compressor.GetCompressBound(data.Length);
+            if (_scratch is null || _scratch.Length < bound)
+            {
+                var next = System.Buffers.ArrayPool<byte>.Shared.Rent(bound);
+                if (_scratch is not null)
+                {
+                    System.Buffers.ArrayPool<byte>.Shared.Return(_scratch, clearArray: true);
+                }
+
+                _scratch = next;
+            }
+
+            var written = _compressor.Wrap(data, _scratch);
+            return _scratch.AsSpan(0, written).ToArray();
         }
     }
 }

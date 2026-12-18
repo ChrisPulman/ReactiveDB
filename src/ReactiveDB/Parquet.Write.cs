@@ -161,7 +161,8 @@ public static partial class Parquet
             _ = WriteType(c.Value);
         }
 
-        var writer = new WriteOutput(columns, destination, compression, writePageChecksums, dictionaryEncoding, cancellationToken);
+        using var compressor = compression == ParquetCompression.Zstandard ? new ParquetZstandard.Encoder() : null;
+        var writer = new WriteOutput(columns, destination, compression, writePageChecksums, dictionaryEncoding, compressor, cancellationToken);
         return await writer.Run(rows).ConfigureAwait(false);
     }
 
@@ -349,6 +350,7 @@ public static partial class Parquet
     /// <param name="compression">Page codec.</param>
     /// <param name="writePageChecksums">Whether to emit stored page checksums.</param>
     /// <param name="dictionaryEncoding">Whether to dictionary encode repeated strings.</param>
+    /// <param name="compressor">Optional export-owned Zstandard compressor.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     private sealed class WriteOutput(
         KeyValuePair<string, Type>[] columns,
@@ -356,6 +358,7 @@ public static partial class Parquet
         ParquetCompression compression,
         bool writePageChecksums,
         bool dictionaryEncoding,
+        ParquetZstandard.Encoder? compressor,
         CancellationToken cancellationToken)
     {
         /// <summary>Accumulated row group metadata.</summary>
@@ -413,7 +416,7 @@ public static partial class Parquet
         /// <returns>Stored bytes.</returns>
         private byte[] Compress(byte[] body) => compression switch
         {
-            ParquetCompression.Zstandard => ParquetZstandard.Compress(body),
+            ParquetCompression.Zstandard => compressor!.Compress(body),
             ParquetCompression.Brotli => ParquetBrotli.Compress(body),
             ParquetCompression.Lz4Raw => ParquetLz4.Compress(body),
             ParquetCompression.Gzip => ParquetGzip.Compress(body),
