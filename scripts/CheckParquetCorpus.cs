@@ -16,8 +16,6 @@ const int Incomplete = 3;
 
 const int TimeoutSeconds = 30;
 
-const string NullCell = "<null>";
-
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
 if (args.Length != 1 || string.IsNullOrWhiteSpace(args[0]))
@@ -109,7 +107,7 @@ try
             }
 
             stage = "rows";
-            var expected = Fixture(name);
+            var expected = ReactiveDB.Tools.CheckParquetCorpus.Fixture(name);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await foreach (var row in Parquet.ReadAsync(stream, token))
             {
@@ -118,7 +116,7 @@ try
                     throw new InvalidDataException("Empty row.");
                 }
 
-                var names = FixtureColumns(name);
+                var names = ReactiveDB.Tools.CheckParquetCorpus.FixtureColumns(name);
                 if (names is not null && !row.Keys.SequenceEqual(names, StringComparer.Ordinal))
                 {
                     throw new InvalidDataException($"Known fixture columns differ at row {count}.");
@@ -127,7 +125,7 @@ try
                 var cells = new List<string>();
                 foreach (var cell in row.Values)
                 {
-                    cells.Add(Key(cell));
+                    cells.Add(ReactiveDB.Tools.CheckParquetCorpus.Key(cell));
                 }
 
                 var value = string.Join("|", cells);
@@ -190,65 +188,125 @@ static async Task<List<IReadOnlyDictionary<string, object?>>> Collect(IAsyncEnum
     return result;
 }
 
-// Normalize the explicitly checked fixture values without losing signed half zero.
-static string Key(object? value) => value switch
+namespace ReactiveDB.Tools
 {
-    null => NullCell,
-    byte[] bytes => Convert.ToHexString(bytes),
-    bool boolean => boolean ? "true" : "false",
-    IReadOnlyDictionary<string, object?> fields => "{" + string.Join(",", fields.Select(pair => pair.Key + ":" + NestedKey(pair.Value))) + "}",
-    IEnumerable<KeyValuePair<object, object?>> entries => "map[" + string.Join(",", entries.Select(pair => NestedKey(pair.Key) + ":" + NestedKey(pair.Value))) + "]",
-    IEnumerable items when value is not string => "[" + string.Join(",", items.Cast<object?>().Select(NestedKey)) + "]",
-    Half half => Half.IsNaN(half) ? "NaN" : BitConverter.HalfToUInt16Bits(half).ToString("X4", CultureInfo.InvariantCulture),
-    _ => Convert.ToString(value, CultureInfo.InvariantCulture)!,
-};
+    /// <summary>Compares typed Parquet cells with reference data.</summary>
+    file static class CheckParquetCorpus
+    {
+        /// <summary>Represents a null cell in the reference data.</summary>
+        private const string NullCell = "<null>";
 
-// Tag nested strings so numeric text and the null marker cannot impersonate typed leaves.
-static string NestedKey(object? value) => value is string text ? $"s:{text.Length}:{text}" : Key(value);
+        /// <summary>Normalize the explicitly checked fixture values without losing signed half zero.</summary>
+        /// <param name="value">Cell to format.</param>
+        /// <returns>Canonical text for comparison with the fixture.</returns>
+        internal static string Key(object? value) => value switch
+        {
+            null => NullCell,
+            byte[] bytes => Convert.ToHexString(bytes),
+            bool boolean => boolean ? "true" : "false",
+            IReadOnlyDictionary<string, object?> fields => PairKeys(fields, "{", '}'),
+            IEnumerable<KeyValuePair<object, object?>> entries => PairKeys(entries, "map[", ']'),
+            IEnumerable items when value is not string => ItemKeys(items),
+            Half half => Half.IsNaN(half) ? "NaN" : BitConverter.HalfToUInt16Bits(half).ToString("X4", CultureInfo.InvariantCulture),
+            _ => Convert.ToString(value, CultureInfo.InvariantCulture)!,
+        };
 
-// Known cells from the Apache Parquet testing corpus; other files check structure and counts.
-static string[]? Fixture(string name) => name switch
-{
-    "old_list_structure.parquet" => ["[[1,2],[3,4]]"],
-    "null_list.parquet" => ["[]"],
-    "list_columns.parquet" => ["[1,2,3]|[s:3:abc,s:3:efg,s:3:hij]", "[<null>,1]|<null>", "[4]|[s:3:efg,<null>,s:3:hij,s:3:xyz]"],
-    "nested_lists.snappy.parquet" => [
-        "[[[s:1:a,s:1:b],[s:1:c]],[<null>,[s:1:d]]]|1",
-        "[[[s:1:a,s:1:b],[s:1:c,s:1:d]],[<null>,[s:1:e]]]|1",
-        "[[[s:1:a,s:1:b],[s:1:c,s:1:d],[s:1:e]],[<null>,[s:1:f]]]|1"],
-    "nested_maps.snappy.parquet" => [
-        "map[s:1:a:map[1:true,2:false]]|1|1",
-        "map[s:1:b:map[1:true]]|1|1",
-        "map[s:1:c:<null>]|1|1",
-        "map[s:1:d:map[]]|1|1",
-        "map[s:1:e:map[1:true]]|1|1",
-        "map[s:1:f:map[3:true,4:false,5:true]]|1|1"],
-    "map_no_value.parquet" => [
-        "map[1:<null>,2:<null>,3:<null>]|[1,2,3]|[1,2,3]",
-        "map[4:<null>,5:<null>,6:<null>]|[4,5,6]|[4,5,6]",
-        "map[7:<null>,8:<null>,9:<null>]|[7,8,9]|[7,8,9]"],
-    "repeated_primitive_no_list.parquet" => [
-        "[0,1,2,3]|[s:3:foo,s:4:zero,s:3:one,s:3:two]|{Int32_list_in_group:[0,1,2,3],String_list_in_group:[s:3:foo,s:4:zero,s:3:one,s:3:two]}",
-        "[]|[s:5:three]|{Int32_list_in_group:[],String_list_in_group:[s:5:three]}",
-        "[4]|[s:4:four]|{Int32_list_in_group:[4],String_list_in_group:[s:4:four]}",
-        "[5,6,7,8]|[s:4:five,s:3:six,s:5:seven,s:5:eight]|{Int32_list_in_group:[5,6,7,8],String_list_in_group:[s:4:five,s:3:six,s:5:seven,s:5:eight]}"],
-    "single_nan.parquet" => [NullCell],
-    "float16_zeros_and_nans.parquet" => [NullCell, "0000", "NaN"],
-    "float16_nonzeros_and_nans.parquet" => [NullCell, "3C00", "C000", "NaN", "0000", "BC00", "8000", "4000"],
-    "json.parquet" => ["{\"a\":1}", "{\"a\":1,\"b\":null}", "[1,null,3]", NullCell],
-    "bson.parquet" => ["0C0000001061000100000000", "0F000000106100010000000A620000", NullCell],
-    _ => null,
-};
+        /// <summary>Known cells from the Apache Parquet testing corpus; other files check structure and counts.</summary>
+        /// <param name="name">Reference file name.</param>
+        /// <returns>Expected data or null for files without this check.</returns>
+        internal static string[]? Fixture(string name) => name switch
+        {
+            "old_list_structure.parquet" => ["[[1,2],[3,4]]"],
+            "null_list.parquet" => ["[]"],
+            "list_columns.parquet" => ["[1,2,3]|[s:3:abc,s:3:efg,s:3:hij]", "[<null>,1]|<null>", "[4]|[s:3:efg,<null>,s:3:hij,s:3:xyz]"],
+            "nested_lists.snappy.parquet" => [
+                "[[[s:1:a,s:1:b],[s:1:c]],[<null>,[s:1:d]]]|1",
+                "[[[s:1:a,s:1:b],[s:1:c,s:1:d]],[<null>,[s:1:e]]]|1",
+                "[[[s:1:a,s:1:b],[s:1:c,s:1:d],[s:1:e]],[<null>,[s:1:f]]]|1"],
+            "nested_maps.snappy.parquet" => [
+                "map[s:1:a:map[1:true,2:false]]|1|1",
+                "map[s:1:b:map[1:true]]|1|1",
+                "map[s:1:c:<null>]|1|1",
+                "map[s:1:d:map[]]|1|1",
+                "map[s:1:e:map[1:true]]|1|1",
+                "map[s:1:f:map[3:true,4:false,5:true]]|1|1"],
+            "map_no_value.parquet" => [
+                "map[1:<null>,2:<null>,3:<null>]|[1,2,3]|[1,2,3]",
+                "map[4:<null>,5:<null>,6:<null>]|[4,5,6]|[4,5,6]",
+                "map[7:<null>,8:<null>,9:<null>]|[7,8,9]|[7,8,9]"],
+            "repeated_primitive_no_list.parquet" => [
+                "[0,1,2,3]|[s:3:foo,s:4:zero,s:3:one,s:3:two]|{Int32_list_in_group:[0,1,2,3],String_list_in_group:[s:3:foo,s:4:zero,s:3:one,s:3:two]}",
+                "[]|[s:5:three]|{Int32_list_in_group:[],String_list_in_group:[s:5:three]}",
+                "[4]|[s:4:four]|{Int32_list_in_group:[4],String_list_in_group:[s:4:four]}",
+                "[5,6,7,8]|[s:4:five,s:3:six,s:5:seven,s:5:eight]|{Int32_list_in_group:[5,6,7,8],String_list_in_group:[s:4:five,s:3:six,s:5:seven,s:5:eight]}"],
+            "single_nan.parquet" => [NullCell],
+            "float16_zeros_and_nans.parquet" => [NullCell, "0000", "NaN"],
+            "float16_nonzeros_and_nans.parquet" => [NullCell, "3C00", "C000", "NaN", "0000", "BC00", "8000", "4000"],
+            "json.parquet" => ["{\"a\":1}", "{\"a\":1,\"b\":null}", "[1,null,3]", NullCell],
+            "bson.parquet" => ["0C0000001061000100000000", "0F000000106100010000000A620000", NullCell],
+            _ => null,
+        };
 
-// Preserve top-level field names and their schema order for nested reference fixtures.
-static string[]? FixtureColumns(string name) => name switch
-{
-    "old_list_structure.parquet" => ["a"],
-    "null_list.parquet" => ["emptylist"],
-    "list_columns.parquet" => ["int64_list", "utf8_list"],
-    "nested_lists.snappy.parquet" => ["a", "b"],
-    "nested_maps.snappy.parquet" => ["a", "b", "c"],
-    "map_no_value.parquet" => ["my_map", "my_map_no_v", "my_list"],
-    "repeated_primitive_no_list.parquet" => ["Int32_list", "String_list", "group_of_lists"],
-    _ => null,
-};
+        /// <summary>Preserve top-level field names and their schema order for nested reference fixtures.</summary>
+        /// <param name="name">Reference file name.</param>
+        /// <returns>Expected data or null for files without this check.</returns>
+        internal static string[]? FixtureColumns(string name) => name switch
+        {
+            "old_list_structure.parquet" => ["a"],
+            "null_list.parquet" => ["emptylist"],
+            "list_columns.parquet" => ["int64_list", "utf8_list"],
+            "nested_lists.snappy.parquet" => ["a", "b"],
+            "nested_maps.snappy.parquet" => ["a", "b", "c"],
+            "map_no_value.parquet" => ["my_map", "my_map_no_v", "my_list"],
+            "repeated_primitive_no_list.parquet" => ["Int32_list", "String_list", "group_of_lists"],
+            _ => null,
+        };
+
+        /// <summary>Formats struct fields and map entries in source order.</summary>
+        /// <typeparam name="TKey">Field name or typed map key.</typeparam>
+        /// <param name="entries">Ordered key and value pairs.</param>
+        /// <param name="prefix">Opening delimiter.</param>
+        /// <param name="suffix">Closing delimiter.</param>
+        /// <returns>Canonical text for comparison with the fixture.</returns>
+        private static string PairKeys<TKey>(IEnumerable<KeyValuePair<TKey, object?>> entries, string prefix, char suffix)
+        {
+            var result = new StringBuilder(prefix);
+            foreach (var entry in entries)
+            {
+                if (result.Length > prefix.Length)
+                {
+                    _ = result.Append(',');
+                }
+
+                var key = typeof(TKey) == typeof(string) ? (string)(object)entry.Key! : NestedKey(entry.Key);
+                _ = result.Append(key).Append(':').Append(NestedKey(entry.Value));
+            }
+
+            return result.Append(suffix).ToString();
+        }
+
+        /// <summary>Formats list elements in source order.</summary>
+        /// <param name="items">Ordered list elements.</param>
+        /// <returns>Canonical text for comparison with the fixture.</returns>
+        private static string ItemKeys(IEnumerable items)
+        {
+            var result = new StringBuilder("[");
+            foreach (var item in items)
+            {
+                if (result.Length > 1)
+                {
+                    _ = result.Append(',');
+                }
+
+                _ = result.Append(NestedKey(item));
+            }
+
+            return result.Append(']').ToString();
+        }
+
+        /// <summary>Tag nested strings so numeric text and the null marker cannot impersonate typed leaves.</summary>
+        /// <param name="value">Cell to format.</param>
+        /// <returns>Canonical text for comparison with the fixture.</returns>
+        private static string NestedKey(object? value) => value is string text ? $"s:{text.Length}:{text}" : Key(value);
+    }
+}
