@@ -169,7 +169,7 @@ internal sealed partial class SqlAggregate<T>
             return ScanSetsAsync(source, filter, compare, sink, cancellationToken);
         }
 
-        if (source is SqlSeries series && filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan)
+        if (filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan && SqlSeries.Reducible(source) is { } series)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var values = new object?[_items.Count];
