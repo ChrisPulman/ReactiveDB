@@ -109,6 +109,11 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
         }
     }
 
+    /// <summary>Captures both lifecycle collections from one atomic publication.</summary>
+    /// <returns>The immutable published lifecycle state.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal LifecycleSnapshot CaptureSnapshot() => Volatile.Read(ref _snapshot);
+
     /// <summary>Executes static installation or loading for one explicit identifier.</summary>
     /// <param name="name">Catalog identifier.</param>
     /// <param name="install">Whether installation was requested.</param>
@@ -255,5 +260,5 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
     /// <summary>One atomic database extension state.</summary>
     /// <param name="Loaded">Published services.</param>
     /// <param name="Installed">Successfully installed identifiers.</param>
-    private sealed record LifecycleSnapshot(ImmutableDictionary<string, TService> Loaded, ImmutableHashSet<string> Installed);
+    internal sealed record LifecycleSnapshot(ImmutableDictionary<string, TService> Loaded, ImmutableHashSet<string> Installed);
 }
