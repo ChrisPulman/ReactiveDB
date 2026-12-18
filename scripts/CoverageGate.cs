@@ -14,6 +14,7 @@ internal static class CoverageGate
     /// <param name="path">Report path.</param>
     /// <param name="projectName">Library name.</param>
     /// <returns>Exact counts.</returns>
+    /// <exception cref="InvalidDataException">Incomplete instrumentation.</exception>
     internal static string Verify(string path, string projectName = "ReactiveDB")
     {
         var document = new XmlDocument { XmlResolver = null };
@@ -33,20 +34,35 @@ internal static class CoverageGate
         long branches = 0;
         foreach (XmlElement line in lines)
         {
-            Require(long.TryParse(line.GetAttribute("hits"), out var hits) && hits > 0, "Uncovered line.");
-            if (string.Equals(line.GetAttribute("branch"), "true", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                branches = checked(branches + Branches(line));
+                Require(long.TryParse(line.GetAttribute("hits"), out var hits) && hits > 0, "Uncovered line.");
+                if (string.Equals(line.GetAttribute("branch"), "true", StringComparison.OrdinalIgnoreCase))
+                {
+                    branches = checked(branches + Branches(line));
+                }
+                else
+                {
+                    Require(string.Equals(line.GetAttribute("branch"), "false", StringComparison.OrdinalIgnoreCase), "Missing branch metadata.");
+                }
             }
-            else
+            catch (InvalidDataException error)
             {
-                Require(string.Equals(line.GetAttribute("branch"), "false", StringComparison.OrdinalIgnoreCase), "Missing branch metadata.");
+                var file = ((XmlElement?)line.ParentNode?.ParentNode)?.GetAttribute("filename");
+                var number = line.GetAttribute("number");
+                throw new InvalidDataException($"{Location(file, "<unknown file>")}:{Location(number, "<unknown line>")}: {error.Message}", error);
             }
         }
 
         Require(branches > 0, "Missing branch instrumentation.");
         return $"{projectName} verified {lines.Count} covered lines and {branches} covered branches.";
     }
+
+    /// <summary>Supplies a diagnostic fallback for missing report metadata.</summary>
+    /// <param name="value">Reported location.</param>
+    /// <param name="fallback">Explicit unknown label.</param>
+    /// <returns>The location or fallback.</returns>
+    private static string Location(string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value;
 
     /// <summary>Requires complete counts and individual condition details.</summary>
     /// <param name="line">Instrumented branch line.</param>

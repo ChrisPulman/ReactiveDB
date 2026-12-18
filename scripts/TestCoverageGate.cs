@@ -7,7 +7,7 @@
 using ReactiveDB.Verification;
 
 const string valid = """
-<coverage><packages><package name="ReactiveDB"><classes><class><lines>
+<coverage><packages><package name="ReactiveDB"><classes><class filename="src/Example.cs"><lines>
 <line number="1" hits="1" branch="false" />
 <line number="2" hits="1" branch="true" condition-coverage="100% (2/2)">
 <conditions><condition coverage="100%" /></conditions></line>
@@ -51,12 +51,31 @@ try
         catch (Exception error) when (error is IOException or System.Xml.XmlException or InvalidDataException)
         {
             rejected = true;
+            if (error is InvalidDataException && value is not null
+                && (error.Message.Contains("Uncovered line", StringComparison.Ordinal) || error.Message.Contains("Incomplete branch", StringComparison.Ordinal))
+                && !error.Message.StartsWith(error.Message.Contains("Uncovered line", StringComparison.Ordinal) ? "src/Example.cs:1:" : "src/Example.cs:2:", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Missing source location diagnostic.", error);
+            }
         }
 
         if (!rejected)
         {
             throw new InvalidOperationException("Accepted incomplete coverage.");
         }
+    }
+
+    var missingLocation = valid.Replace(" filename=\"src/Example.cs\"", string.Empty, StringComparison.Ordinal)
+        .Replace(" number=\"1\"", string.Empty, StringComparison.Ordinal)
+        .Replace("hits=\"1\"", "hits=\"0\"", StringComparison.Ordinal);
+    File.WriteAllText(path, missingLocation);
+    try
+    {
+        _ = CoverageGate.Verify(path);
+        throw new InvalidOperationException("Accepted uncovered line without location metadata.");
+    }
+    catch (InvalidDataException error) when (error.Message == "<unknown file>:<unknown line>: Uncovered line.")
+    {
     }
 
     File.WriteAllText(path, valid);
