@@ -159,6 +159,8 @@ public static partial class Parquet
             SchemaBson => "BsonType()",
             SchemaUuid => "UUIDType()",
             SchemaHalf => "Float16Type()",
+            SchemaFile => "FileType()",
+            SchemaFiniteVector => $"FiniteVectorType(num_elements={ReadNumber(fields, 1)})",
             _ => throw new FormatException("Unsupported logical schema annotation.")
         };
     }

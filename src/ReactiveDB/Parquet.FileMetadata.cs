@@ -66,6 +66,7 @@ public static partial class Parquet
             }
 
             remaining.Push(remaining.Pop() - 1);
+            ValidateSchemaReferenceAnnotation(schema, index);
             leaves += CountFileMetadataElement(ReadStruct(schema[index]), index, schema.Count, remaining);
         }
 
