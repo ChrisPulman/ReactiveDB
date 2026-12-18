@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Dependent document traversal resets for each input row.</summary>
 public sealed class JsonLateralTests
 {
+    /// <summary>Unsigned JSON numeric declaration.</summary>
+    private const string UnsignedType = "UBIGINT";
+
     /// <summary>Second input row identifier.</summary>
     private const int SecondRow = 2;
 
@@ -27,6 +30,28 @@ public sealed class JsonLateralTests
         await GroupingAssertions.CheckAsync(
             "SELECT e.n,j.value FROM (VALUES (1,'[10]'),(2,'[]'),(3,NULL)) e(n,doc) LEFT JOIN LATERAL json_each(e.doc) j ON true ORDER BY e.n",
             [[1, "10"], [SecondRow, null], [ThirdRow, null]]);
+    }
+
+    /// <summary>Checks hidden columns, wildcard visibility and null extension.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task VirtualColumns()
+    {
+        await GroupingAssertions.CheckAsync(
+            "WITH q AS (SELECT * FROM json_each('1')) SELECT * FROM q",
+            [[null, "1", UnsignedType, "1", 0UL, null, "$", "$"]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT q.rowid,typeof(q.value),typeof(q.id) FROM (SELECT * FROM json_each('1')) q",
+            [[0L, "JSON", UnsignedType]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT j.json,j.root,j.rowid FROM (VALUES ('[1]'),(NULL)) e(doc) LEFT JOIN json_tree(e.doc) j ON true WHERE j.rowid = 0 OR j.rowid IS NULL",
+            [["[1]", "$", 0L], [null, null, null]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT j.* FROM (VALUES ('1')) e(doc), json_each(e.doc) j",
+            [[null, "1", UnsignedType, "1", 0UL, null, "$", "$"]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT j.root,j.rowid FROM (VALUES ('[1]','$[0]')) e(doc,p), json_tree(e.doc,e.p) j WHERE j.root = '$[0]'",
+            [["$[0]", 0L]]);
     }
 
     /// <summary>Checks bound paths, missing members, invalid values and cancellation.</summary>
@@ -53,10 +78,9 @@ public sealed class JsonLateralTests
             await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
         }
 
-        await Assert.That(static async () => await new Database().Current.QuerySql(
-            "SELECT j.rowid FROM (VALUES (1,'[1]')) e(rowid,doc), json_each(e.doc) j",
-            CancellationToken.None).ToArrayAsync()).Throws<ArgumentException>();
-
+        await GroupingAssertions.CheckAsync(
+            "SELECT j.rowid,j.json,j.root FROM (VALUES (1,'[1]'),(2,'[2]')) e(rowid,doc), json_each(e.doc) j WHERE j.rowid = 0 ORDER BY e.rowid",
+            [[0L, "[1]", "$"], [0L, "[2]", "$"]]);
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         await Assert.That(async () => await new Database().Current.QuerySql(

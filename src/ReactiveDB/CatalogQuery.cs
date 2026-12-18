@@ -45,9 +45,9 @@ internal static class CatalogQuery
             (sql, resolve) = SqlTableInfo.Prepare(sql, resolve);
         }
 
-        var result = SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
+        var result = SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
             ?? SqlDescribe.Bind(sql, resolve, cancellationToken)
-            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant);
+            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant));
         return root
             ? SqlStatementRows.Bind(result, () => Execute(sql, resolve, cancellationToken, depth, sequences, (started ?? instant).Statement(sql)), cancellationToken)
             : result;
@@ -96,6 +96,8 @@ internal static class CatalogQuery
         var condition = statement.Groups["condition"].Value;
         var lateral = queries?.Lateral(statement);
         var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral);
+        SqlVirtualColumns.Join(right, statement, schema);
+
         queries?.Map(schema.Scope);
         if (lateral is not null)
         {

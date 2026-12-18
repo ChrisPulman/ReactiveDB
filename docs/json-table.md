@@ -23,4 +23,4 @@ FROM (VALUES (1, '[10]'), (2, '[20]')) AS e(n, doc),
 
 Arguments are bound expressions; JSON payloads are never substituted into query text. Wildcard path expansion and column alias lists remain unsupported.
 
-Lateral sources currently expose the eight visible columns only. Explicit references to their virtual json, root and rowid fields are rejected; they are available on standalone function sources. Dependent id values restart for each document.
+Lateral sources expose json, root and rowid through explicit qualified projections and filters. Wildcards retain the eight visible columns. Dependent rowid values restart at zero for each document; left joins produce NULL virtual values for missing traversal rows.

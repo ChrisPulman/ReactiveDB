@@ -13,6 +13,9 @@ namespace ReactiveDB;
 /// <param name="Structs">Ordered field readers for struct-valued columns.</param>
 internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? CastTypes = null, ISqlStruct?[]? Structs = null)
 {
+    /// <summary>Gets virtual fields excluded from wildcard output.</summary>
+    internal Dictionary<string, string>? Hidden { get; init; }
+
     /// <summary>Applies the default integer type to untyped null elements.</summary>
     /// <param name="type">Bound declaration.</param>
     /// <returns>Usable catalog type.</returns>
