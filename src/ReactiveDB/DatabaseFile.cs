@@ -39,6 +39,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Writes one unpublished file before atomic publication.</summary>
     private readonly Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> _writeFile;
 
+    /// <summary>Writes one unpublished paged checkpoint before atomic publication.</summary>
+    private readonly Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> _writePages;
+
     /// <summary>Owns static services for this open file handle.</summary>
     private readonly DatabaseExtensions _extensions = DatabaseExtensionFactory.Create();
 
@@ -57,13 +60,21 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="schema">Serialization mappings.</param>
     /// <param name="snapshot">Recovered data.</param>
     /// <param name="writeFile">Writer for unpublished payloads.</param>
-    private DatabaseFile(string path, SafeFileHandle lease, DatabaseSchema schema, DatabaseSnapshot snapshot, Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile)
+    /// <param name="writePages">Writer for unpublished paged checkpoints.</param>
+    private DatabaseFile(
+        string path,
+        SafeFileHandle lease,
+        DatabaseSchema schema,
+        DatabaseSnapshot snapshot,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages)
     {
         _path = path;
         _lease = lease;
         _schema = schema;
         _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = snapshot.Relations, Sequences = snapshot.Sequences, Extensions = _extensions };
         _writeFile = writeFile;
+        _writePages = writePages;
     }
 
     /// <summary>Gets the default extension for database checkpoint files.</summary>
@@ -201,15 +212,32 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="writeFile">Writer for temporary files.</param>
     /// <param name="cancellationToken">Cancels recovery.</param>
     /// <returns>Open file database.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ValueTask<DatabaseFile> OpenCoreAsync(
+        string path,
+        DatabaseSchema schema,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
+        CancellationToken cancellationToken) =>
+        OpenCoreAsync(path, schema, writeFile, CheckpointPages.WriteAsync, cancellationToken);
+
+    /// <summary>Acquires a lease and binds both staging writers for this database only.</summary>
+    /// <param name="path">Checkpoint path.</param>
+    /// <param name="schema">Registered mappings.</param>
+    /// <param name="writeFile">Writer for temporary files.</param>
+    /// <param name="writePages">Writer for temporary paged checkpoints.</param>
+    /// <param name="cancellationToken">Cancels recovery.</param>
+    /// <returns>Open file database.</returns>
     internal static async ValueTask<DatabaseFile> OpenCoreAsync(
         string path,
         DatabaseSchema schema,
         Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(writeFile);
+        ArgumentNullException.ThrowIfNull(writePages);
         cancellationToken.ThrowIfCancellationRequested();
         var fullPath = Path.GetFullPath(path);
         if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
@@ -226,7 +254,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
             var restored = SqlRelations.Restore(recovered, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            return new(fullPath, lease, schema, restored, writeFile);
+            return new(fullPath, lease, schema, restored, writeFile, writePages);
         }
         catch
         {
@@ -425,7 +453,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         cancellationToken.ThrowIfCancellationRequested();
         if (layout == CheckpointLayout.Paged)
         {
-            await CheckpointPages.WriteAsync(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+            await _writePages(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
         }
         else if (layout == CheckpointLayout.Format3)
         {
