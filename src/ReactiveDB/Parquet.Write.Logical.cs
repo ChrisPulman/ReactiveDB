@@ -56,6 +56,7 @@ public static partial class Parquet
     /// <returns>Physical value.</returns>
     private static object? WritePhysicalValue(object? value) => value switch
     {
+        Guid uuid => uuid.ToByteArray(true),
         byte[] binary => binary.AsSpan().ToArray(),
         sbyte number => (int)number,
         byte number => (int)number,
@@ -72,13 +73,17 @@ public static partial class Parquet
     /// <param name="type">CLR type.</param>
     private static void WriteLogicalAnnotation(WriteCompact element, Type type)
     {
-        if (type != typeof(DateOnly) && !WriteLogicalAnnotations.ContainsKey(type))
+        if (type != typeof(Guid) && type != typeof(DateOnly) && !WriteLogicalAnnotations.ContainsKey(type))
         {
             return;
         }
 
         var logical = new WriteCompact();
-        if (type == typeof(DateOnly))
+        if (type == typeof(Guid))
+        {
+            logical.Struct(Logical14, [0]);
+        }
+        else if (type == typeof(DateOnly))
         {
             element.Int(WriteValue6, WriteValue6);
             logical.Struct(WriteValue6, [0]);
