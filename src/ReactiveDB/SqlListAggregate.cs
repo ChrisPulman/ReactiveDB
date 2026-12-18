@@ -91,6 +91,11 @@ internal static class SqlListAggregate
             return row => Named(args, row);
         }
 
+        if (name == "ARRAY_MAD")
+        {
+            return Direct(args, "MAD");
+        }
+
         const string prefix = "LIST_";
         return name == "LIST_COUNT" || !name.StartsWith(prefix, StringComparison.Ordinal) || !Operations.TryGetValue(name[prefix.Length..], out var operation)
             ? null
