@@ -89,3 +89,6 @@ jobs:
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
+      - name: Run operational recovery drill
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true

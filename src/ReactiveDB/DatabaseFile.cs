@@ -125,10 +125,11 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return command.Affected;
     }
 
-    /// <summary>Runs and measures one durable transaction.</summary>
+    /// <summary>Runs and measures one file-backed transaction.</summary>
     /// <param name="write">Transaction callback.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Committed version.</returns>
+    /// <remarks>A successful commit confirms publication, not survival after machine or power loss.</remarks>
     public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
     {
         var started = PersistenceMetrics.Start();
@@ -313,7 +314,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return schema.Read(document.RootElement, cancellationToken);
     }
 
-    /// <summary>Runs the transaction once and publishes only after the commit file is durable.</summary>
+    /// <summary>Runs the transaction once and publishes only after its complete commit file is staged.</summary>
     /// <param name="write">All operations in the transaction.</param>
     /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
     /// <returns>The committed database version.</returns>

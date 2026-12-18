@@ -313,7 +313,7 @@ Subsequent commits write one checksummed segment per transaction to a sibling `.
 
 Call `await file.CheckpointAsync(CancellationToken.None);` periodically to consolidate a snapshot and prune covered segments. Concurrent commits beyond the snapshot remain available for replay. Closing alone leaves the journal in place. For a backup, pause writes, checkpoint, close and copy the database file. If you skip compaction, copy both the closed database file and its matching `.wal` directory together.
 
-The catalog stays in memory. Recovery buffers one file at a time, and compaction buffers a complete checkpoint. ReactiveDB uses its own UTF-8 JSON formats with SHA-256 prefixes. It reads legacy `ReactiveDB/1` checkpoints and writes `ReactiveDB/Checkpoint2` checkpoints and `ReactiveDB/WAL1` segments. Older builds cannot replay these segments. Atomic replacement depends on the local filesystem. Recovery after power loss has not been verified.
+The catalog stays in memory. Recovery buffers one file at a time, and compaction buffers a complete checkpoint. ReactiveDB uses its own UTF-8 JSON formats with SHA-256 prefixes. It reads legacy `ReactiveDB/1` checkpoints and writes `ReactiveDB/Checkpoint2` checkpoints and `ReactiveDB/WAL1` segments. Older builds cannot replay these segments. Atomic replacement depends on the local filesystem. A successful file-backed commit does not currently promise survival after machine or power loss; see the [persistence durability boundary](docs/durability.md) and open [R07](https://github.com/ChrisPulman/ReactiveDB/issues/326).
 
 Use the [query guide](docs/Queries.md) for expressions, joins, grouping, sorting, set operations and limits.
 
