@@ -7,6 +7,15 @@ namespace ReactiveDB;
 /// <summary>Shares a database's extension lifetime across its immutable table versions.</summary>
 internal sealed class DatabaseExtensions
 {
+    /// <summary>Serializes replacement of the statement capture cache.</summary>
+    private readonly Lock _captureLock = new();
+
+    /// <summary>Last observed immutable lifecycle state.</summary>
+    private object? _state;
+
+    /// <summary>Statement inputs associated with the last observed state.</summary>
+    private ExtensionStatementCapture? _capture;
+
     /// <summary>Initializes a new instance of the <see cref="DatabaseExtensions"/> class.</summary>
     /// <param name="dispatcher">Database-owned static command dispatcher.</param>
     internal DatabaseExtensions(StaticExtensionCommandDispatcher<object, SqlStatementBindings> dispatcher)
@@ -22,4 +31,21 @@ internal sealed class DatabaseExtensions
     /// <returns>Immutable spatial service, or null before activation.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal SqlStatementBindings? Capture() => Dispatcher.Loaded.GetValueOrDefault("spatial");
+
+    /// <summary>Captures one atomic activation boundary for all statement inputs.</summary>
+    /// <returns>Immutable services and deferred metadata.</returns>
+    internal ExtensionStatementCapture CaptureStatement()
+    {
+        var state = Dispatcher.CaptureStatement();
+        lock (_captureLock)
+        {
+            if (!ReferenceEquals(state, _state))
+            {
+                _capture = new(state.Loaded.GetValueOrDefault("spatial"), () => Dispatcher.CaptureCatalog(state));
+                _state = state;
+            }
+
+            return _capture!;
+        }
+    }
 }

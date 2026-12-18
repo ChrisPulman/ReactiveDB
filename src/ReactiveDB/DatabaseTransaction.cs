@@ -238,14 +238,17 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <param name="token">Query cancellation.</param>
     /// <returns>Bound source.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal SqlResult BindSql(string sql, CancellationToken token) =>
-        SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
+    internal SqlResult BindSql(string sql, CancellationToken token)
+    {
+        var capture = Basis.Extensions?.CaptureStatement();
+        return SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
             : CatalogQuery.Execute(
                 sql,
-                new(ResolveSource, 0, Started, Basis.RandomState, Basis.Extensions?.Capture()),
+                new(CaptureSource(capture), 0, Started, Basis.RandomState, capture?.Bindings),
                 token,
                 SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState));
+    }
 
     /// <summary>Creates a query binder for one mutation.</summary>
     /// <param name="sql">Statement text.</param>
@@ -253,10 +256,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <returns>Statement-local bindings.</returns>
     internal SqlScope WriteScope(string sql, CancellationToken token)
     {
-        var bindings = Basis.Extensions?.Capture();
+        var capture = Basis.Extensions?.CaptureStatement();
+        var resolve = CaptureSource(capture);
+        var bindings = capture?.Bindings;
         return new(
             sql,
-            statement => CatalogQuery.Bind(statement, new(ResolveSource, 0, Started, Basis.RandomState, bindings), token),
+            statement => CatalogQuery.Bind(statement, new(resolve, 0, Started, Basis.RandomState, bindings), token),
             SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState),
             SqlClock.Bind(sql, Started),
             token,
@@ -287,6 +292,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal bool Contains(string name) => _writes.ContainsKey(name) || _originals.ContainsKey(name);
 
     /// <summary>Captures virtual relation contents before returning a query stream.</summary>
+    /// <param name="capture">Atomic statement state.</param>
+    /// <returns>Statement-local resolver.</returns>
+    private Func<string, ISqlSource> CaptureSource(ExtensionStatementCapture? capture) =>
+        name => name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase) ? capture?.Catalog ?? new SqlExtensionCatalog([]) : ResolveSource(name);
+
+    /// <summary>Resolves a staged table or built-in metadata relation.</summary>
     /// <param name="name">SQL input identifier.</param>
     /// <returns>Staged source.</returns>
     private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, _originals.SetItems(_writes), Sequences) : Resolve(name);
@@ -380,11 +391,13 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             throw new InvalidOperationException("View already exists.");
         }
 
-        _writes[name] = await SqlView.CreateAsync(groups["query"].Value, groups["labels"].Value, Lookup, token, Basis.Extensions?.Capture()).ConfigureAwait(false);
+        var capture = Basis.Extensions?.CaptureStatement();
+        var resolve = CaptureSource(capture);
+        _writes[name] = await SqlView.CreateAsync(groups["query"].Value, groups["labels"].Value, Lookup, token, capture?.Bindings).ConfigureAwait(false);
 
         ISqlSource Lookup(string source) => name.Equals(source, StringComparison.OrdinalIgnoreCase)
             ? throw new FormatException("A view cannot reference itself.")
-            : ResolveSource(source);
+            : resolve(source);
     }
 
     /// <summary>Builds the replacement before making it visible, including for self-referencing queries.</summary>

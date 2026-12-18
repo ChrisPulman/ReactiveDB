@@ -78,17 +78,28 @@ public sealed class DatabaseSnapshot
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Query rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken) =>
-        SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
+    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken)
+    {
+        var capture = Extensions?.CaptureStatement();
+        return SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
             : CatalogQuery.Execute(
                 sql,
-                new(ResolveSource, 0, Random: RandomState, Bindings: Extensions?.Capture()),
+                new(CaptureSource(capture), 0, Random: RandomState, Bindings: capture?.Bindings),
                 cancellationToken,
                 SqlSequenceBindings.Bind(sql, Sequences, null, RandomState)).Rows;
+    }
 
     /// <summary>Resolves virtual relations without adding them to the persisted catalog.</summary>
-    /// <param name="name">SQL input identifier.</param>
+    /// <param name="capture">Atomic statement state.</param>
     /// <returns>Queryable source.</returns>
+    private Func<string, ISqlSource> CaptureSource(ExtensionStatementCapture? capture) =>
+        name => name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase)
+            ? capture?.Catalog ?? new SqlExtensionCatalog([])
+            : ResolveSource(name);
+
+    /// <summary>Resolves a built-in metadata relation or stored table.</summary>
+    /// <param name="name">SQL source identifier.</param>
+    /// <returns>Snapshot source.</returns>
     private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences) : Tables[name];
 }
