@@ -37,4 +37,7 @@ public sealed record ParquetSchemaRow(
 
     /// <summary>Gets the complete logical annotation label.</summary>
     internal string? QueryLogicalType { get; init; }
+
+    /// <summary>Gets the validated finite vector length.</summary>
+    internal long? VectorLength { get; init; }
 }

@@ -75,7 +75,12 @@ public static partial class Parquet
             scale,
             SchemaOptionalNumber(element, ReadValue6),
             logical,
-            SchemaOptionalNumber(element, fieldIdField)) { QueryChildCount = SchemaOptionalNumber(element, ReadValue5), QueryLogicalType = SchemaLogicalLabel(element) });
+            SchemaOptionalNumber(element, fieldIdField))
+        {
+            VectorLength = logical == SchemaFiniteVector ? ReadNumber(ReadStruct(ReadStruct(element[ReadLogicalTypeField])[SchemaFiniteVector]), 1) : null,
+            QueryChildCount = SchemaOptionalNumber(element, ReadValue5),
+            QueryLogicalType = SchemaLogicalLabel(element),
+        });
         for (long child = 0; child < children; child++)
         {
             ReadSchemaRows(schema, ref index, currentPath, rows, cancellationToken);
