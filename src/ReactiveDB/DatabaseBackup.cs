@@ -19,6 +19,7 @@ public static class DatabaseBackup
     /// <param name="schema">Serialization registrations for typed tables.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Completion of durable staging and atomic publication.</returns>
+    /// <remarks>Large snapshots are serialized on the thread pool; registered codecs must not rely on the caller's thread.</remarks>
     public static async ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -50,6 +51,7 @@ public static class DatabaseBackup
     /// <param name="cancellationToken">Cancels serialization and output; partial output may remain.</param>
     /// <returns>Completion of checkpoint output and flushing.</returns>
     /// <exception cref="ArgumentException">The destination is not writable.</exception>
+    /// <remarks>For large snapshots, serialization and stream output do not resume on the caller's context.</remarks>
     public static async ValueTask WriteToStreamAsync(DatabaseSnapshot snapshot, Stream destination, DatabaseSchema schema, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -60,7 +62,12 @@ public static class DatabaseBackup
             throw new ArgumentException("The destination must be writable.", nameof(destination));
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
+        if (StagingWork.RequiresYield(snapshot, null, cancellationToken))
+        {
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
         var payload = new ArrayBufferWriter<byte>();
         await using (var writer = new Utf8JsonWriter(payload))
         {
