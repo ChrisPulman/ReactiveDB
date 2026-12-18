@@ -7,6 +7,15 @@ namespace ReactiveDB.Tests;
 /// <summary>Wildcard selection retains traversal locations.</summary>
 public sealed class JsonWildcardTableTests
 {
+    /// <summary>First nested leaf identifier.</summary>
+    private const ulong FirstLeaf = 2;
+
+    /// <summary>Second subtree identifier.</summary>
+    private const ulong SecondRoot = 3;
+
+    /// <summary>Second nested leaf identifier.</summary>
+    private const ulong SecondLeaf = 4;
+
     /// <summary>Checks array, object and dependent selections.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -21,6 +30,9 @@ public sealed class JsonWildcardTableTests
         await GroupingAssertions.CheckAsync(
             "SELECT j.value,j.root FROM (VALUES ('[1,2]')) e(doc), json_tree(e.doc, '$[*]') j",
             [["1", "$[*]"], ["2", "$[*]"]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT id,parent,fullkey FROM json_tree('[[1],[2]]', '$[*]')",
+            [[1UL, null, "$[0]"], [FirstLeaf, 1UL, "$[0][0]"], [SecondRoot, null, "$[1]"], [SecondLeaf, SecondRoot, "$[1][0]"]]);
         await GroupingAssertions.CheckAsync("SELECT * FROM json_tree('[]', '$[*]')", []);
     }
 }

@@ -314,35 +314,36 @@ internal static class SqlJsonTable
         var next = 1UL;
         var rowid = 0L;
         var first = new Node(document.RootElement, null, 0, null, "$", "$", 0);
-        foreach (var match in matches ?? [selected!.Value])
+        foreach (var node in Select(Walk(first, () => next++, token), selected, matches, tree))
         {
-            next = 1UL;
-            foreach (var node in Select(Walk(first, () => next++, token), match, tree))
-            {
-                yield return Values(node, json, root, rowid);
-                rowid++;
-            }
+            yield return Values(node, json, root, rowid);
+            rowid++;
         }
     }
 
-    /// <summary>Selects the requested subtree while retaining original parse identifiers.</summary>
+    /// <summary>Selects ordered subtrees in one document traversal.</summary>
     /// <param name="nodes">Original document traversal.</param>
-    /// <param name="selected">Selected root value.</param>
+    /// <param name="selected">Single selected root, if no wildcard exists.</param>
+    /// <param name="matches">Ordered wildcard roots, or null for a single root.</param>
     /// <param name="tree">Whether to include descendants recursively.</param>
     /// <returns>Selected rows.</returns>
-    private static IEnumerable<Node> Select(IEnumerable<Node> nodes, JsonElement selected, bool tree)
+    private static IEnumerable<Node> Select(IEnumerable<Node> nodes, JsonElement? selected, List<JsonElement>? matches, bool tree)
     {
         using var iterator = nodes.GetEnumerator();
         _ = iterator.MoveNext();
-        while (!iterator.Current.Element.Equals(selected))
+        var count = matches?.Count ?? 1;
+        for (var index = 0; index < count; index++)
         {
-            // ResolvePath returns an element owned by this exact document.
-            _ = iterator.MoveNext();
-        }
+            var target = matches is null ? selected!.Value : matches[index];
+            while (!iterator.Current.Element.Equals(target))
+            {
+                _ = iterator.MoveNext();
+            }
 
-        foreach (var node in Subtree(iterator, tree))
-        {
-            yield return node;
+            foreach (var node in Subtree(iterator, tree))
+            {
+                yield return node;
+            }
         }
     }
 
