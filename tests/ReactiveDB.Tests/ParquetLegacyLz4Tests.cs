@@ -33,4 +33,30 @@ public sealed class ParquetLegacyLz4Tests
             await Assert.That(() => ParquetLegacyLz4.Decompress(Convert.FromHexString(hex), FixtureLength)).Throws<FormatException>();
         }
     }
+
+    /// <summary>Many small chunks allocate only the page destination.</summary>
+    /// <returns>Assertion task.</returns>
+    [Test]
+    public async Task ManySmallChunks()
+    {
+        const int ChunkCount = 4096;
+        const byte CompressedLength = 2;
+        const int AllocationSlack = 256;
+        await using var stream = new MemoryStream();
+        stream.Write([0, 0, 0x10, 0]);
+        for (var index = 0; index < ChunkCount; index++)
+        {
+            stream.Write([0, 0, 0, CompressedLength, 0x10, 0x61]);
+        }
+
+        var page = stream.ToArray();
+        _ = ParquetLegacyLz4.Decompress(page, ChunkCount);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var decoded = ParquetLegacyLz4.Decompress(page, ChunkCount);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var expected = new byte[ChunkCount];
+        expected.AsSpan().Fill(0x61);
+        await Assert.That(decoded).IsEquivalentTo(expected);
+        await Assert.That(allocated).IsLessThan(ChunkCount + AllocationSlack);
+    }
 }

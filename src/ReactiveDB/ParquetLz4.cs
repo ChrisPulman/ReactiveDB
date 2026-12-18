@@ -76,20 +76,20 @@ internal static class ParquetLz4
     {
         ArgumentNullException.ThrowIfNull(compressed);
         ArgumentOutOfRangeException.ThrowIfNegative(expectedLength);
-        return DecompressBounded(compressed, expectedLength, true);
+        var output = new byte[expectedLength];
+        _ = DecompressBounded(compressed, output, true);
+        return output;
     }
 
     /// <summary>Decodes one raw block within a bounded destination.</summary>
     /// <param name="compressed">Raw bytes.</param>
-    /// <param name="expectedLength">Output bound.</param>
+    /// <param name="output">Output destination.</param>
     /// <param name="exact">Whether the bound must be filled.</param>
-    /// <returns>Decoded bytes.</returns>
+    /// <returns>Decoded byte count.</returns>
     /// <exception cref="FormatException">Invalid compressed block.</exception>
-    internal static byte[] DecompressBounded(byte[] compressed, int expectedLength, bool exact)
+    internal static int DecompressBounded(ReadOnlySpan<byte> compressed, Span<byte> output, bool exact)
     {
-        ArgumentNullException.ThrowIfNull(compressed);
-        ArgumentOutOfRangeException.ThrowIfNegative(expectedLength);
-        var output = new byte[expectedLength];
+        var expectedLength = output.Length;
         var input = 0;
         var written = 0;
         while (input < compressed.Length)
@@ -102,14 +102,14 @@ internal static class ParquetLz4
                 throw new FormatException("Truncated LZ4 literals.");
             }
 
-            compressed.AsSpan(input, literals).CopyTo(output.AsSpan(written));
+            compressed.Slice(input, literals).CopyTo(output[written..]);
             input += literals;
             written += literals;
             if (input == compressed.Length)
             {
                 ValidateLength(written, expectedLength, exact);
 
-                return output[..written];
+                return written;
             }
 
             if (compressed.Length - input < OffsetBytes)
@@ -175,7 +175,7 @@ internal static class ParquetLz4
     /// <param name="bound">Maximum length.</param>
     /// <returns>Length.</returns>
     /// <exception cref="FormatException">Invalid length.</exception>
-    private static int ReadLength(byte[] data, ref int position, int length, int bound)
+    private static int ReadLength(ReadOnlySpan<byte> data, ref int position, int length, int bound)
     {
         if (length == LengthMask)
         {

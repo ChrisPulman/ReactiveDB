@@ -7,7 +7,7 @@ namespace ReactiveDB;
 /// <summary>Bounded legacy LZ4 page framing.</summary>
 internal static class ParquetLegacyLz4
 {
-    /// <summary>Length prefix width.</summary>
+    /// <summary>Legacy LZ4 wire codec identifier.</summary>
     internal const int Codec = 5;
 
     /// <summary>Length prefix width.</summary>
@@ -21,24 +21,26 @@ internal static class ParquetLegacyLz4
     {
         ArgumentNullException.ThrowIfNull(compressed);
         ArgumentOutOfRangeException.ThrowIfNegative(expectedLength);
+        var output = new byte[expectedLength];
         try
         {
-            return DecodeFramed(compressed, expectedLength);
+            DecodeFramed(compressed, output);
         }
         catch (FormatException)
         {
-            return ParquetLz4.Decompress(compressed, expectedLength);
+            _ = ParquetLz4.DecompressBounded(compressed, output, true);
         }
+
+        return output;
     }
 
     /// <summary>Decodes length prefixed blocks and chunks.</summary>
     /// <param name="compressed">Page bytes.</param>
-    /// <param name="expectedLength">Exact output length.</param>
-    /// <returns>Decoded page.</returns>
+    /// <param name="output">Output destination.</param>
     /// <exception cref="FormatException">Invalid framing.</exception>
-    private static byte[] DecodeFramed(byte[] compressed, int expectedLength)
+    private static void DecodeFramed(byte[] compressed, Span<byte> output)
     {
-        var output = new byte[expectedLength];
+        var expectedLength = output.Length;
         var input = 0;
         var written = 0;
         while (input < compressed.Length)
@@ -58,14 +60,13 @@ internal static class ParquetLegacyLz4
                     throw new FormatException("Invalid LZ4 chunk length.");
                 }
 
-                var chunk = ParquetLz4.DecompressBounded(compressed.AsSpan(input, chunkLength).ToArray(), blockEnd - written, false);
-                if (chunk.Length == 0)
+                var chunk = ParquetLz4.DecompressBounded(compressed.AsSpan(input, chunkLength), output.Slice(written, blockEnd - written), false);
+                if (chunk == 0)
                 {
                     throw new FormatException("Empty LZ4 chunk.");
                 }
 
-                chunk.CopyTo(output, written);
-                written += chunk.Length;
+                written += chunk;
                 input += chunkLength;
             }
         }
@@ -74,8 +75,6 @@ internal static class ParquetLegacyLz4
         {
             throw new FormatException("LZ4 page length mismatch.");
         }
-
-        return output;
     }
 
     /// <summary>Reads a big endian length prefix.</summary>
