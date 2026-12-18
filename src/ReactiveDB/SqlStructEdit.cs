@@ -34,7 +34,7 @@ internal static class SqlStructEdit
 
         if (name != "STRUCT_CONCAT")
         {
-            return null;
+            return SqlRow.Bind(name, args);
         }
 
         if (args.Count == 0)
