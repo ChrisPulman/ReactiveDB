@@ -569,17 +569,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
             relation = Resolve(name);
         }
 
-        var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < relation.Names.Length; i++)
-        {
-            var column = relation.Names[i];
-            object? Read(Row row) => row[column];
-            columns.Add(column, relation.Origin?.Structs?[i] is { } fields
-                ? fields.Rebind(Read)
-                : SqlDeclaredReader<Row>.Bind(Read, relation.Origin?.CastTypes?[i]));
-        }
-
-        return SqlExtensions.Bind(relation.Rows, statement, columns, cancellationToken, queries: queries);
+        return SqlVirtualColumns.Select(relation, statement, queries, cancellationToken);
 
         SqlResult Resolve(string table) => tables.TryGetValue(table, out var local) ? local : Physical(SqlGrammar.Parse($"SELECT * FROM {table}"));
     }

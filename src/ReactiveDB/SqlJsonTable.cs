@@ -16,6 +16,12 @@ internal static class SqlJsonTable
     /// <summary>Maximum number of traversal arguments.</summary>
     private const int MaximumArguments = 2;
 
+    /// <summary>Text SQL declaration.</summary>
+    private const string StringType = "VARCHAR";
+
+    /// <summary>Signed integer SQL declaration.</summary>
+    private const string SignedType = "BIGINT";
+
     /// <summary>Virtual row identifier column.</summary>
     private const string RowId = "rowid";
 
@@ -65,7 +71,17 @@ internal static class SqlJsonTable
             var rows = ReadBound(jsonArgument, rootArgument, name.Equals("json_tree", StringComparison.OrdinalIgnoreCase), token);
             var qualified = new Dictionary<string, Func<Row, object?>>(columns, StringComparer.OrdinalIgnoreCase);
             SqlProjection.Qualify(statement, columns, qualified);
-            return SqlExtensions.Bind(rows, statement, qualified, token, Names, queries);
+            var result = SqlExtensions.Bind(rows, statement, qualified, token, Names, queries);
+            return SqlVirtualColumns.Bare(statement)
+                ? result with
+                {
+                    Rows = rows,
+                    Origin = new(null, statement, Array.ConvertAll(Names, Declaration))
+                    {
+                        Hidden = new(StringComparer.OrdinalIgnoreCase) { ["json"] = "JSON", ["root"] = StringType, [RowId] = SignedType },
+                    },
+                }
+                : result;
         }
 
         return null;
@@ -104,43 +120,11 @@ internal static class SqlJsonTable
         return sql;
     }
 
-    /// <summary>Binds an argument without putting document values into SQL.</summary>
-    /// <param name="text">Argument expression.</param>
-    /// <param name="queries">Enclosing parameters.</param>
-    /// <returns>Bound scalar reader.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Func<int, object?> Argument(string text, SqlSubqueries? queries) =>
-        new SqlExpression<int>(text, [], predicate: true) { Outer = queries?.Outer }.Bind();
-
-    /// <summary>Reads argument cells anew for every dependent scan.</summary>
-    /// <param name="json">Document reader.</param>
-    /// <param name="root">Path reader.</param>
-    /// <param name="tree">Recursive mode.</param>
-    /// <param name="token">Scan cancellation.</param>
-    /// <returns>Traversal rows.</returns>
-    /// <exception cref="FormatException">An argument has an invalid type.</exception>
-    private static async IAsyncEnumerable<Row> ReadBound(Func<int, object?> json, Func<int, object?> root, bool tree, [EnumeratorCancellation] CancellationToken token)
-    {
-        await Task.CompletedTask.ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        var document = json(0);
-        var path = root(0);
-        if (document is not null and not string || path is not null and not string)
-        {
-            throw new FormatException("JSON table arguments must be text or NULL.");
-        }
-
-        foreach (var row in Read((string?)document, (string?)path, tree, token))
-        {
-            yield return row;
-        }
-    }
-
     /// <summary>Expands qualified stars while excluding virtual fields.</summary>
     /// <param name="statement">Selection over the replacement source name.</param>
     /// <returns>Selection with visible qualified fields.</returns>
     /// <exception cref="FormatException">Unsupported joins or column aliases.</exception>
-    private static Match Projection(Match statement)
+    internal static Match Projection(Match statement)
     {
         if (statement.Groups["right"].Success || statement.Groups["column"].Success)
         {
@@ -176,6 +160,38 @@ internal static class SqlJsonTable
         return SqlGrammar.Parse(string.Concat(statement.ValueSpan[..selection.Index], string.Join(",", terms), statement.ValueSpan[(selection.Index + selection.Length)..]));
     }
 
+    /// <summary>Binds an argument without putting document values into SQL.</summary>
+    /// <param name="text">Argument expression.</param>
+    /// <param name="queries">Enclosing parameters.</param>
+    /// <returns>Bound scalar reader.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Func<int, object?> Argument(string text, SqlSubqueries? queries) =>
+        new SqlExpression<int>(text, [], predicate: true) { Outer = queries?.Outer }.Bind();
+
+    /// <summary>Reads argument cells anew for every dependent scan.</summary>
+    /// <param name="json">Document reader.</param>
+    /// <param name="root">Path reader.</param>
+    /// <param name="tree">Recursive mode.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Traversal rows.</returns>
+    /// <exception cref="FormatException">An argument has an invalid type.</exception>
+    private static async IAsyncEnumerable<Row> ReadBound(Func<int, object?> json, Func<int, object?> root, bool tree, [EnumeratorCancellation] CancellationToken token)
+    {
+        await Task.CompletedTask.ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        var document = json(0);
+        var path = root(0);
+        if (document is not null and not string || path is not null and not string)
+        {
+            throw new FormatException("JSON table arguments must be text or NULL.");
+        }
+
+        foreach (var row in Read((string?)document, (string?)path, tree, token))
+        {
+            yield return row;
+        }
+    }
+
     /// <summary>Creates typed accessors including virtual columns.</summary>
     /// <returns>Unqualified input mapping.</returns>
     private static Dictionary<string, Func<Row, object?>> Columns()
@@ -184,18 +200,23 @@ internal static class SqlJsonTable
         string[] names = [.. Names, "json", "root", RowId];
         foreach (var column in names)
         {
-            var type = column switch
-            {
-                "value" or "atom" or "json" => "JSON",
-                "id" or "parent" => "UBIGINT",
-                RowId => "BIGINT",
-                _ => "VARCHAR",
-            };
+            var type = Declaration(column);
             columns.Add(column, SqlDeclaredReader<Row>.Bind(row => row[column], type));
         }
 
         return columns;
     }
+
+    /// <summary>Gets the declaration of a traversal column.</summary>
+    /// <param name="column">Traversal field.</param>
+    /// <returns>SQL declaration.</returns>
+    private static string Declaration(string column) => column switch
+    {
+        "value" or "atom" or "json" => "JSON",
+        "id" or "parent" => "UBIGINT",
+        RowId => SignedType,
+        _ => StringType,
+    };
 
     /// <summary>Owns the parsed document until traversal completes or is disposed.</summary>
     /// <param name="json">Constant document.</param>
@@ -410,7 +431,7 @@ internal static class SqlJsonTable
             return "UBIGINT";
         }
 
-        return element.TryGetInt64(out _) ? "BIGINT" : "DOUBLE";
+        return element.TryGetInt64(out _) ? SignedType : "DOUBLE";
     }
 
     /// <summary>Materializes JSON text without reflection or document lifetime dependencies.</summary>

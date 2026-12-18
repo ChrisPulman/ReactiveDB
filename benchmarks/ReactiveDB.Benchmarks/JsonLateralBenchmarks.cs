@@ -16,6 +16,6 @@ public class JsonLateralBenchmarks
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyDictionary<string, object?>[]> Documents() =>
         new Database().Current.QuerySql(
-            "SELECT e.n,j.value FROM (VALUES (1,'[10,11]'),(2,'[20,21]')) e(n,doc), json_each(e.doc) j",
+            "SELECT e.n,j.value,j.json,j.root,j.rowid FROM (VALUES (1,'[10,11]'),(2,'[20,21]')) e(n,doc), json_each(e.doc) j",
             CancellationToken.None).ToArrayAsync();
 }
