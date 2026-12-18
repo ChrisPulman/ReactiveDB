@@ -7,6 +7,12 @@ namespace ReactiveDB.Tests;
 /// <summary>Verifies valid reference annotations using independent compact metadata.</summary>
 public sealed class ParquetReferencePositiveTests
 {
+    /// <summary>File logical annotation tag.</summary>
+    private const int FileTag = 19;
+
+    /// <summary>Finite vector logical annotation tag.</summary>
+    private const int VectorTag = 20;
+
     /// <summary>Reads independently encoded valid vector element schemas.</summary>
     /// <param name="element">The compact element structure.</param>
     /// <returns>The verification task.</returns>
@@ -27,7 +33,7 @@ public sealed class ParquetReferencePositiveTests
     public async Task ReadsValidVectorElements(string element)
     {
         const string prefix = "1502194C480172150200350218016715025C0C281506000000350418046C697374150200";
-        await VerifyAsync(prefix + element + "1600190C00", 20, "FiniteVectorType(num_elements=3)");
+        await VerifyAsync($"{prefix}{element}1600190C00", VectorTag, "FiniteVectorType(num_elements=3)");
     }
 
     /// <summary>Reads string, binary, and integer fields of a file reference.</summary>
@@ -46,7 +52,7 @@ public sealed class ParquetReferencePositiveTests
     public async Task ReadsValidFileFields(string field)
     {
         const string prefix = "1502193C480172150200350218016715025C0C26000000";
-        await VerifyAsync(prefix + field + "1600190C00", 19, "FileType()");
+        await VerifyAsync($"{prefix}{field}1600190C00", FileTag, "FileType()");
     }
 
     /// <summary>Checks both schema entry points against a raw footer.</summary>
