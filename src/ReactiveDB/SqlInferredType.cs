@@ -39,6 +39,7 @@ internal record struct SqlInferredType
         [typeof(DateOnly)] = "DATE",
         [typeof(TimeOnly)] = "TIME",
         [typeof(DateTime)] = "TIMESTAMP",
+        [typeof(DateTimeOffset)] = "TIMESTAMPTZ",
     }.ToFrozenDictionary();
 
     /// <summary>Scalar element type across all input rows.</summary>
