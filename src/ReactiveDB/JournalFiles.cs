@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -78,7 +79,16 @@ internal static class JournalFiles
     /// <param name="cancellationToken">Cancels file input.</param>
     /// <returns>Owned JSON document with a verified payload.</returns>
     /// <exception cref="InvalidDataException">Truncated or corrupted file.</exception>
-    internal static async ValueTask<JsonDocument> ReadAsync(string path, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ValueTask<JsonDocument> ReadAsync(string path, CancellationToken cancellationToken) => ReadAsync(path, null, cancellationToken);
+
+    /// <summary>Checks the entire file before invoking a codec.</summary>
+    /// <param name="path">Journal segment or checkpoint.</param>
+    /// <param name="identity">Receives a verified generation 3 superblock database identity; unchanged for other formats.</param>
+    /// <param name="cancellationToken">Cancels file input.</param>
+    /// <returns>Owned JSON document with a verified payload.</returns>
+    /// <exception cref="InvalidDataException">Truncated or corrupted file.</exception>
+    internal static async ValueTask<JsonDocument> ReadAsync(string path, StrongBox<Guid>? identity, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, useAsync: true);
@@ -89,7 +99,7 @@ internal static class JournalFiles
         var paged = CheckpointPages.IsPaged(prefix);
         if (CheckpointPageFile.IsFormat3(prefix) || (!paged && await CheckpointPageFile.HasSecondarySuperblockAsync(stream, cancellationToken).ConfigureAwait(false)))
         {
-            return await CheckpointPageFile.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+            return await CheckpointPageFile.ReadAsync(stream, identity, cancellationToken).ConfigureAwait(false);
         }
 
         ReadOnlyMemory<byte> payload;
