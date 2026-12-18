@@ -34,6 +34,10 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     bool ITableState.CanInsert => false;
 
     /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    int ITableState.SerializationWork(bool journal) => 0;
+
+    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) => this;
 

@@ -212,6 +212,10 @@ public sealed class Table<TKey, TRow> : ITableState
     bool ITableState.CanInsert => _factory is not null;
 
     /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    int ITableState.SerializationWork(bool journal) => journal && ChangedKeys is not null ? ChangedKeys.Count : Current.Rows.Count;
+
+    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) => new Table<TKey, TRow>(this, trackChanges);
 
