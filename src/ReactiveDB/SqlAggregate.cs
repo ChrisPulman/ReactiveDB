@@ -34,6 +34,10 @@ internal sealed partial class SqlAggregate<T>
     /// <summary>Product of non-null numeric inputs.</summary>
     private const string ProductOperation = "PRODUCT";
 
+    /// <summary>Reductions whose result is one of the accepted argument values.</summary>
+    private static readonly System.Collections.Frozen.FrozenSet<string> ValueOperations =
+        System.Collections.Frozen.FrozenSet.ToFrozenSet(["MIN", "MAX", FirstOperation, LastOperation, "ANY_VALUE", ModeOperation], StringComparer.Ordinal);
+
     /// <summary>Unique reductions shared by the select list and group filter.</summary>
     private readonly List<Projection> _items = [];
 
@@ -125,7 +129,7 @@ internal sealed partial class SqlAggregate<T>
 
             var item = _binder.Bind(expression, columns, filter);
             var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
-            return reductions[(expression, filter)] = SqlJsonAggregate.Wrap(expression, read);
+            return reductions[(expression, filter)] = SqlDeclaredReader<object?[]>.Bind(SqlJsonAggregate.Wrap(expression, read), Declaration(expression, item));
         }
     }
 
@@ -189,6 +193,25 @@ internal sealed partial class SqlAggregate<T>
         }
 
         return ScanAsync(source, filter, compare, sink, cancellationToken);
+    }
+
+    /// <summary>Finds output declarations known without reading any group.</summary>
+    /// <returns>Positional declarations, or null when no output type is known.</returns>
+    internal string?[]? Declarations()
+    {
+        string?[]? types = null;
+        for (var index = 0; index < _outputs.Length; index++)
+        {
+            if (SqlCastReader<object?[]>.TypeOf(_outputs[index].Read.Target) is not { } type)
+            {
+                continue;
+            }
+
+            types ??= new string?[_outputs.Length];
+            types[index] = type;
+        }
+
+        return types;
     }
 
     /// <summary>Initializes scope bindings and resolves output ordering.</summary>
@@ -302,6 +325,12 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="operation">Normalized name.</param>
     /// <returns>Whether to preserve an explicit local ordering.</returns>
     private static bool OrderedNumber(string operation) => operation == ProductOperation || SqlPreciseTotal.Supports(operation) || SqlMoments.Supports(operation);
+
+    /// <summary>Finds a reduction's static result type, leaving JSON documents to their own finalizer.</summary>
+    /// <param name="expression">Aggregate call.</param>
+    /// <param name="item">Bound reduction.</param>
+    /// <returns>Result declaration or null.</returns>
+    private static string? Declaration(string expression, in Projection item) => SqlJsonAggregate.Supports(expression) ? null : item.Declaration();
 
     /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
     /// <param name="expression">Unaliased projection.</param>
@@ -1049,7 +1078,7 @@ internal sealed partial class SqlAggregate<T>
                 return new("SUM", row => evaluate(row) is { } value ? (Int128)Convert.ToInt64(value) : null, distinct, filter);
             }
 
-            return new(operation == "BOOL_AND" ? "MIN" : "MAX", row => SqlComparison.Box(evaluate(row)), distinct, filter);
+            return new(operation == "BOOL_AND" ? "MIN" : "MAX", SqlDeclaredReader<T>.Bind(row => SqlComparison.Box(evaluate(row)), "BOOLEAN"), distinct, filter);
         }
 
         /// <summary>Disables endpoint reductions when evaluating a transformed argument.</summary>
@@ -1094,6 +1123,19 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
         internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
+
+        /// <summary>Derives result types fixed by the operation or preserved from the argument so empty and all-null groups keep their declared type.</summary>
+        /// <returns>Result declaration, or null when the argument type or operation result type is unknown.</returns>
+        internal string? Declaration()
+        {
+            if (Operation == TextOperation)
+            {
+                return "VARCHAR";
+            }
+
+            var input = ValueOperations.Contains(Operation) || Operation == ListOperation ? SqlCastReader<T>.TypeOf(Read.Target) : null;
+            return input is null || Operation != ListOperation ? input : $"{input}[]";
+        }
     }
 
     /// <summary>Stores a running reduction.</summary>
