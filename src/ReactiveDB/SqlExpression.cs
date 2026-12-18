@@ -1077,6 +1077,11 @@ internal sealed partial class SqlExpression<T>(
     private Func<T, object?> Cast(Func<T, object?> input, bool tolerant)
     {
         var name = _current;
+        if (Is("MAP"))
+        {
+            return MapCast(input, tolerant);
+        }
+
         if (Is("STRUCT"))
         {
             return StructCast(input);

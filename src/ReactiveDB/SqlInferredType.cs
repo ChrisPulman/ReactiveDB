@@ -48,6 +48,9 @@ internal record struct SqlInferredType
     /// <summary>Recursively inferred structure fields.</summary>
     private Dictionary<string, SqlInferredType>? _fields;
 
+    /// <summary>Recursively inferred map key and value types.</summary>
+    private SqlInferredType[]? _map;
+
     /// <summary>Maximum decimal scale.</summary>
     private int _scale;
 
@@ -115,7 +118,11 @@ internal record struct SqlInferredType
     {
         var type = _type ?? typeof(int);
         string scalar;
-        if (type == typeof(SqlStructValue))
+        if (type == typeof(SqlMap))
+        {
+            scalar = $"MAP({_map![0].Declaration()}, {_map[1].Declaration()})";
+        }
+        else if (type == typeof(SqlStructValue))
         {
             scalar = StructureDeclaration();
         }
@@ -157,7 +164,7 @@ internal record struct SqlInferredType
 
         if (value is ReadOnlyCollection<object?> list)
         {
-            if (nesting >= SqlListType.MaximumDepth || (_type is not null && depth >= _depth))
+            if (nesting >= SqlListType.MaximumDepth || InvalidListDepth(depth))
             {
                 throw new FormatException("Invalid list nesting in query result.");
             }
@@ -176,6 +183,13 @@ internal record struct SqlInferredType
             throw new FormatException("Inconsistent list dimensions in query result.");
         }
 
+        if (value is SqlMap map)
+        {
+            ObserveMap(map, nesting);
+
+            return;
+        }
+
         if (value is SqlStructValue structure)
         {
             ObserveStructure(structure, nesting);
@@ -187,6 +201,31 @@ internal record struct SqlInferredType
         if (value is decimal number)
         {
             _scale = Math.Max(_scale, number.Scale);
+        }
+    }
+
+    /// <summary>Checks scalar and collection dimension conflicts.</summary>
+    /// <param name="depth">Current dimension.</param>
+    /// <returns>Whether dimensions conflict.</returns>
+    private readonly bool InvalidListDepth(int depth) => _type is not null && depth >= _depth;
+
+    /// <summary>Combines observed map children.</summary>
+    /// <param name="map">Map entries.</param>
+    /// <param name="nesting">Composite depth.</param>
+    /// <exception cref="FormatException">Excessive nesting.</exception>
+    private void ObserveMap(SqlMap map, int nesting)
+    {
+        if (nesting >= SqlListType.MaximumDepth)
+        {
+            throw new FormatException("Composite nesting exceeds the supported depth.");
+        }
+
+        _type = CommonType(_type, typeof(SqlMap));
+        _map ??= new SqlInferredType[2];
+        foreach (var entry in map)
+        {
+            _map[0].Observe(entry.Key, 0, nesting + 1);
+            _map[1].Observe(entry.Value, 0, nesting + 1);
         }
     }
 
