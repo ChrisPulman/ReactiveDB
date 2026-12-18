@@ -13,7 +13,7 @@ internal static class SqlComments
     internal static string Normalize(string sql)
     {
         ArgumentNullException.ThrowIfNull(sql);
-        return string.Create(sql.Length, sql, static (result, text) =>
+        return !HasPotentialComment(sql) ? sql : string.Create(sql.Length, sql, static (result, text) =>
         {
             text.AsSpan().CopyTo(result);
             for (var i = 0; i < text.Length; i++)
@@ -32,6 +32,28 @@ internal static class SqlComments
                 }
             }
         });
+    }
+
+    /// <summary>Checks for a possible comment opener without parsing literals.</summary>
+    /// <param name="sql">SQL text.</param>
+    /// <returns>Whether an opener may occur in the text.</returns>
+    private static bool HasPotentialComment(string sql)
+    {
+        var span = sql.AsSpan();
+        var i = span.IndexOfAny('-', '/');
+        while (i >= 0 && i + 1 < span.Length)
+        {
+            span = span[i..];
+            if (span[0] == '-' ? span[1] == '-' : span[1] == '*')
+            {
+                return true;
+            }
+
+            span = span[1..];
+            i = span.IndexOfAny('-', '/');
+        }
+
+        return false;
     }
 
     /// <summary>Finds the end of quoted text.</summary>
