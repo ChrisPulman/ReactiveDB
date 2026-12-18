@@ -32,9 +32,11 @@ try
     await using (var database = await DatabaseFile.OpenAsync(source, schema, token))
     {
         await database.ExecuteSqlAsync("CREATE TABLE drill (id INTEGER PRIMARY KEY, value VARCHAR)", token);
+        await database.ExecuteSqlAsync("INSERT INTO drill VALUES (1, 'checkpoint')", token);
         await database.CheckpointAsync(token);
-        await database.ExecuteSqlAsync("INSERT INTO drill VALUES (1, 'checkpoint plus journal')", token);
-        if (!Directory.Exists($"{source}.wal") || !Directory.EnumerateFiles($"{source}.wal").GetEnumerator().MoveNext())
+        await database.ExecuteSqlAsync("INSERT INTO drill VALUES (2, 'journal')", token);
+        using var segments = Directory.EnumerateFiles($"{source}.wal").GetEnumerator();
+        if (!segments.MoveNext())
         {
             throw new InvalidOperationException("Expected a published journal segment.");
         }
@@ -94,17 +96,18 @@ finally
 static async Task VerifyAsync(DatabaseSnapshot snapshot)
 {
     ArgumentNullException.ThrowIfNull(snapshot);
+    const int ExpectedCount = 2;
     var count = 0;
     await foreach (var row in snapshot.QuerySql("SELECT id, value FROM drill ORDER BY id", CancellationToken.None))
     {
         count++;
-        if (Convert.ToInt64(row["id"]) != 1 || !Equals(row["value"], "checkpoint plus journal"))
+        if (Convert.ToInt64(row["id"]) != count || !Equals(row["value"], count == 1 ? "checkpoint" : "journal"))
         {
             throw new InvalidOperationException("Recovered row content differs from the commit.");
         }
     }
 
-    if (count != 1)
+    if (count != ExpectedCount)
     {
         throw new InvalidOperationException("Recovered row count differs from the commit.");
     }
