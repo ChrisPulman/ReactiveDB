@@ -1,12 +1,17 @@
+#!/usr/bin/env dotnet
 // Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
+
+#:include HostedPlatformRelease.cs
 
 using System.Diagnostics;
 
 using System.Globalization;
 
 using System.Runtime.InteropServices;
+
+using ReactiveDB.Verification;
 
 if (args.Length != 1 || string.IsNullOrWhiteSpace(args[0]))
 {
@@ -47,9 +52,17 @@ if (OperatingSystem.IsMacOS())
     os = mac;
 }
 
+var release = (os, expected.Item1) switch
+{
+    (linux, linux) => HostedPlatformRelease.VerifyUbuntu(await File.ReadAllLinesAsync("/etc/os-release")),
+    (mac, mac) => HostedPlatformRelease.VerifyMacOS(await ReadMacProductVersionAsync()),
+    _ => null,
+};
+
 var root = Path.GetPathRoot(Environment.CurrentDirectory) ?? throw new InvalidOperationException("Missing workspace root.");
 
 var report = new System.Text.StringBuilder($"## Platform: {args[0]}\n\n```text\nOS: {RuntimeInformation.OSDescription}\n"
+    + (release is null ? string.Empty : $"OS release: {release}\n")
     + $"OS CPU: {RuntimeInformation.OSArchitecture}\nProcess CPU: {RuntimeInformation.ProcessArchitecture}\n"
     + $"RID: {RuntimeInformation.RuntimeIdentifier}\nRuntime: {RuntimeInformation.FrameworkDescription}\n"
     + $"Filesystem: {new DriveInfo(root).DriveFormat}\nCulture: {CultureInfo.CurrentCulture.Name}\nZone: {TimeZoneInfo.Local.Id}\n```\n");
@@ -106,4 +119,20 @@ if (os != expected.Item1 || RuntimeInformation.OSArchitecture != expected.Item2
     || !RuntimeInformation.RuntimeIdentifier.EndsWith($"-{expected.Item2.ToString().ToLowerInvariant()}", StringComparison.Ordinal))
 {
     throw new InvalidOperationException("Native OS, CPU, process or RID mismatch.");
+}
+
+static async Task<string> ReadMacProductVersionAsync()
+{
+    const string tool = "/usr/bin/sw_vers";
+    var start = new ProcessStartInfo(tool, "-productVersion") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    using var process = Process.Start(start) ?? throw new InvalidOperationException($"Cannot start {tool}.");
+    var output = process.StandardOutput.ReadToEndAsync();
+    var error = process.StandardError.ReadToEndAsync();
+    var status = await process.WaitForExitStatusAsync(CancellationToken.None);
+    if (status.ExitCode != 0)
+    {
+        throw new InvalidOperationException($"{tool} failed with exit {status.ExitCode}: {await error}");
+    }
+
+    return (await output).Trim();
 }
