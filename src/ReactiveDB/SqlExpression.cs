@@ -651,6 +651,15 @@ internal sealed class SqlExpression<T>(
     private Func<T, object?> CatalogCall(string name)
     {
         Advance();
+        if (name == "IN_SEARCH_PATH")
+        {
+            var catalog = Value();
+            Require(",");
+            var schema = Value();
+            Require(")");
+            return row => SqlCatalogFunctions.InSearchPath(catalog(row), schema(row));
+        }
+
         if (name == "CURRENT_SCHEMAS")
         {
             var include = Value();
