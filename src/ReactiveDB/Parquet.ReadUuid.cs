@@ -20,7 +20,7 @@ public static partial class Parquet
     /// <param name="values">The decoded values.</param>
     internal static void ReadUuidOrConvert(Dictionary<int, object> field, long physical, int width, object?[] values)
     {
-        if (!ReadFloat16(field, physical, width, values) && !ReadUuid(field, physical, width, values))
+        if (!ReadFutureLogical(field, physical, values) && !ReadFloat16(field, physical, width, values) && !ReadUuid(field, physical, width, values))
         {
             ReadConvert(field, physical, values);
         }
