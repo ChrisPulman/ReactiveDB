@@ -213,6 +213,11 @@ internal sealed class SqlExpression<T>(
             return SqlConditional<T>.Bind(args, row => args[0](row) ?? args[1](row));
         }
 
+        if (name == "CREATE_SORT_KEY")
+        {
+            return SqlSortKey.Bind(args);
+        }
+
         return name == "NEXTAFTER" && args.Count == pair
             ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
             : SqlUuid.Bind(name, args) ?? SqlPrecision.Bind(name, args) ?? SqlQuotient.Bind(name, args) ?? SqlDateParse.Bind(name, args) ?? ScalarFunction(name, args);
