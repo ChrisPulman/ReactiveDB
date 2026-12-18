@@ -253,6 +253,7 @@ internal sealed class SqlScope(string sql, Func<Match, SqlResult> bind, SqlSeque
     /// <returns>Executable selection.</returns>
     private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
+        text = SqlJsonTable.Expand(text);
         var queries = SqlSubqueries.Create(parameters, sequences, clock);
         while (true)
         {
