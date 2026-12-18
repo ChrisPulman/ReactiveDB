@@ -29,6 +29,7 @@ internal static class CatalogQuery
         SqlSequenceBindings? sequences = null,
         SqlTransactionContext? started = default)
     {
+        (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
         var instant = started ?? new SqlTransactionContext();
         if (sql.Contains("table_info", StringComparison.OrdinalIgnoreCase))
         {

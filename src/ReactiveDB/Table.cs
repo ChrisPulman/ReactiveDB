@@ -209,6 +209,9 @@ public sealed class Table<TKey, TRow> : ITableState
     IEnumerable<string> ITableState.ColumnNames => _columns.Keys;
 
     /// <inheritdoc/>
+    long? ITableState.RowCount => Current.Rows.Count;
+
+    /// <inheritdoc/>
     bool ITableState.CanInsert => _factory is not null;
 
     /// <inheritdoc/>
