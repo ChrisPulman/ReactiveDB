@@ -189,7 +189,7 @@ public static partial class Parquet
         var values = nonNull.ToArray();
         using var bodyStream = new MemoryStream();
         bodyStream.Write(ParquetRle.Encode(levels, 1, true));
-        bodyStream.Write(ParquetPlain.Encode(type, values));
+        bodyStream.Write(ParquetPlain.Encode(type, values, type == "FIXED_LEN_BYTE_ARRAY" ? Logical16 : 0));
         return bodyStream.ToArray();
     }
 
@@ -269,6 +269,11 @@ public static partial class Parquet
     private static (int Id, string Name) WriteType(Type type)
     {
         ArgumentNullException.ThrowIfNull(type);
+        if (type == typeof(Guid))
+        {
+            return (WriteValue7, "FIXED_LEN_BYTE_ARRAY");
+        }
+
         if (type == typeof(bool))
         {
             return (0, "BOOLEAN");
@@ -540,6 +545,11 @@ public static partial class Parquet
             {
                 var element = new WriteCompact();
                 element.Int(1, WriteType(c.Value).Id);
+                if (c.Value == typeof(Guid))
+                {
+                    element.Int(WriteValue2, Logical16);
+                }
+
                 element.Int(WriteValue3, 1);
                 element.Binary(WriteValue4, c.Key);
                 if (c.Value == typeof(string))
