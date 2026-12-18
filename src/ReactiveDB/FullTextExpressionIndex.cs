@@ -55,7 +55,9 @@ internal sealed class FullTextExpressionIndex
         IReadOnlyList<IReadOnlyList<(string Text, int Position)>> empty = [];
         _ = _index.Search(empty, false, k1, b, cancellationToken);
         var matches = Evaluate(query, k1, b, cancellationToken);
-        var result = new List<KeyValuePair<object, double>>();
+        var result = new List<KeyValuePair<object, double>>(matches.Count);
+        var ordered = true;
+        var previous = double.PositiveInfinity;
         foreach (var key in _keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -64,16 +66,39 @@ internal sealed class FullTextExpressionIndex
                 continue;
             }
 
-            var position = result.Count;
-            while (position > 0 && result[position - 1].Value < score)
-            {
-                position--;
-            }
+            result.Add(new(key, score));
+            ordered &= previous >= score;
+            previous = score;
+        }
 
-            result.Insert(position, new(key, score));
+        if (!ordered)
+        {
+            Rank(result, cancellationToken);
         }
 
         return result;
+    }
+
+    /// <summary>Ranks unordered hits using source ordinals to resolve ties.</summary>
+    /// <param name="result">Source ordered hits, rewritten in relevance order.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    private static void Rank(List<KeyValuePair<object, double>> result, CancellationToken cancellationToken)
+    {
+        var queue = new PriorityQueue<object, (double Score, int Ordinal)>(result.Count);
+        for (var ordinal = 0; ordinal < result.Count; ordinal++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var hit = result[ordinal];
+            queue.Enqueue(hit.Key, (-hit.Value, ordinal));
+        }
+
+        var position = 0;
+        while (queue.TryDequeue(out var key, out var priority))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            result[position] = new(key, -priority.Score);
+            position++;
+        }
     }
 
     /// <summary>Analyzes text while retaining original word positions.</summary>
@@ -82,13 +107,15 @@ internal sealed class FullTextExpressionIndex
     /// <returns>Normalized positional terms.</returns>
     private (string Text, int Position)[] Analyze(string text, CancellationToken cancellationToken)
     {
-        var terms = new List<(string Text, int Position)>();
-        foreach (var token in _tokenizer.Tokenize(text, cancellationToken))
+        var tokens = _tokenizer.Tokenize(text, cancellationToken);
+        var terms = new (string Text, int Position)[tokens.Count];
+        for (var index = 0; index < tokens.Count; index++)
         {
-            terms.Add((token.Text, token.Position));
+            var token = tokens[index];
+            terms[index] = (token.Text, token.Position);
         }
 
-        return terms.ToArray();
+        return terms;
     }
 
     /// <summary>Evaluates one expression subtree.</summary>

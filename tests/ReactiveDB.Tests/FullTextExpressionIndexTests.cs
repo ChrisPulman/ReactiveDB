@@ -76,8 +76,8 @@ public sealed class FullTextExpressionIndexTests
         await Assert.That(Keys(hits, false)).IsEqualTo("1,2");
         var combined = index.Search(FullTextQueryParser.Parse("cat OR cat", CancellationToken.None), 0, 0, CancellationToken.None);
         await Assert.That(combined[0].Value).IsEqualTo(hits[0].Value * Second);
-        var unequal = new FullTextExpressionIndex([new(1, CatDog), new(Second, Cat)], tokenizer, CancellationToken.None);
-        await Assert.That(unequal.Search(term, 1, 1, CancellationToken.None)[0].Key).IsEqualTo(Second);
+        var unequal = new FullTextExpressionIndex([new(1, CatDog), new(Second, Cat), new(Third, Cat)], tokenizer, CancellationToken.None);
+        await Assert.That(Keys(unequal.Search(term, 1, 1, CancellationToken.None), false)).IsEqualTo("2,3,1");
         var empty = new FullTextExpressionIndex([], tokenizer, CancellationToken.None);
         await Assert.That(empty.Search(term, 0, 0, CancellationToken.None).Count).IsEqualTo(0);
     }
