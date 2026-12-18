@@ -22,7 +22,8 @@ public sealed class ParquetZstandardReuseTests
             var data = new byte[length];
             data.AsSpan().Fill(value);
             var actual = compressor.Compress(data);
-            await Assert.That(actual).IsEquivalentTo(ParquetZstandard.Compress(data));
+            using var independent = new ZstdSharp.Compressor();
+            await Assert.That(actual).IsEquivalentTo(independent.Wrap(data).ToArray());
             await Assert.That(ParquetZstandard.Decompress(actual, length)).IsEquivalentTo(data);
         }
     }
