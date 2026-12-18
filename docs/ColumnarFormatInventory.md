@@ -36,4 +36,3 @@ Sections 18.7–18.8 require IPC framing/FlatBuffers, compression negotiation, b
 ## Validation method
 
 Validate each backticked repository path exists and each named method occurs in its stated test file. Acceptance IDs are taken directly from chapter 18 (14 distinct IDs). Review source bodies for the narrower claims above, especially flat-schema rejection, input-stream query binding, checksum corruption and atomic export cancellation. Run git diff --check before committing. Reference validation is a documentation check and supplies no runtime coverage percentage.
-
