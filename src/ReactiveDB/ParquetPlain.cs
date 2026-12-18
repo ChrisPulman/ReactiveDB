@@ -171,17 +171,51 @@ internal static class ParquetPlain
     /// <param name="value">Exactly twelve little-endian bytes.</param>
     /// <returns>A timestamp with unspecified time zone.</returns>
     /// <exception cref="FormatException">The Julian day or time of day is outside the supported range.</exception>
-    private static DateTime DecodeInt96(ReadOnlySpan<byte> value)
+    private static object DecodeInt96(ReadOnlySpan<byte> value)
     {
         var nanoseconds = BinaryPrimitives.ReadUInt64LittleEndian(value);
         var day = BinaryPrimitives.ReadUInt32LittleEndian(value[Octet..]);
-        if (day is < FirstJulianDay or > LastJulianDay || nanoseconds >= NanosecondsPerDay)
+        if (day > int.MaxValue)
+        {
+            return DecodeOverflow(value);
+        }
+
+        if (nanoseconds >= NanosecondsPerDay)
         {
             throw new FormatException("Invalid INT96 timestamp.");
         }
 
+        if (day is < FirstJulianDay or > LastJulianDay)
+        {
+            return NanosecondTimestamp.FromJulianDay((int)day, (long)nanoseconds, false);
+        }
+
         var ticks = (((long)day - FirstJulianDay) * TimeSpan.TicksPerDay) + (long)(nanoseconds / NanosecondsPerTick);
-        return new(ticks, DateTimeKind.Unspecified);
+        return new DateTime(ticks, DateTimeKind.Unspecified);
+    }
+
+    /// <summary>Validates a reversible legacy microsecond overflow representation.</summary>
+    /// <param name="value">The encoded components.</param>
+    /// <returns>The exact naive timestamp.</returns>
+    /// <exception cref="FormatException">The representation is not canonical.</exception>
+    private static NanosecondTimestamp DecodeOverflow(ReadOnlySpan<byte> value)
+    {
+        const int epochDay = 2_440_588;
+        const long microsPerDay = 86_400_000_000;
+        const int nanosPerMicro = 1000;
+        const int longBits = 64;
+        var day = BinaryPrimitives.ReadInt32LittleEndian(value[Octet..]);
+        var nanos = BinaryPrimitives.ReadInt64LittleEndian(value);
+        var micros = (((Int128)day - epochDay) * microsPerDay) + (nanos / nanosPerMicro) + (Int128.One << longBits);
+        var wrapped = micros + ((Int128)epochDay * microsPerDay) - (Int128.One << longBits);
+        if (nanos is > 0 or <= -(long)NanosecondsPerDay || nanos % nanosPerMicro != 0
+            || Int128.Clamp(micros, 0, long.MaxValue) != micros || Int128.Clamp(wrapped, long.MinValue, long.MaxValue) != wrapped
+            || wrapped / microsPerDay != day || wrapped % microsPerDay * nanosPerMicro != nanos)
+        {
+            throw new FormatException("Invalid INT96 timestamp.");
+        }
+
+        return NanosecondTimestamp.FromEpochMicroseconds(micros, false);
     }
 
     /// <summary>Packs boolean values without stream seeks.</summary>

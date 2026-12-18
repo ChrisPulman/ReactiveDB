@@ -41,8 +41,6 @@ public sealed class ParquetInt96Tests
     /// <param name="nanos">Nanoseconds within the day.</param>
     /// <returns>The assertion task.</returns>
     [Test]
-    [Arguments(1_721_425U, 0UL)]
-    [Arguments(5_373_485U, 0UL)]
     [Arguments(uint.MaxValue, 0UL)]
     [Arguments(2_440_588U, 86_400_000_000_000UL)]
     [Arguments(2_440_588U, ulong.MaxValue)]
@@ -72,6 +70,62 @@ public sealed class ParquetInt96Tests
     {
         var values = ParquetPages.Decode(Convert.FromHexString(hex), TimestampType, 0, false, 0, 1, default);
         await Assert.That(values[0]).IsEqualTo(DateTime.SpecifyKind(DateTime.UnixEpoch, DateTimeKind.Unspecified));
+    }
+
+    /// <summary>Preserves exact epoch nanoseconds beyond the CLR calendar.</summary>
+    /// <param name="day">The Julian day.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments(0U)]
+    [Arguments(1_721_425U)]
+    [Arguments(5_373_485U)]
+    [Arguments(2_147_483_647U)]
+    public async Task ExtendedDays(uint day)
+    {
+        const ulong nanos = 199;
+        const long nanosPerDay = 86_400_000_000_000;
+        const int epochDay = 2_440_588;
+        var value = (NanosecondTimestamp)ParquetPlain.Decode(TimestampType, Payload(day, nanos), 1)[0];
+        await Assert.That(value.NanosecondsSinceUnixEpoch).IsEqualTo((((Int128)day - epochDay) * nanosPerDay) + nanos);
+        await Assert.That(value.IsAdjustedToUtc).IsFalse();
+    }
+
+    /// <summary>Checks canonical overflow recovery and malformed representations.</summary>
+    /// <param name="day">Signed encoded day.</param>
+    /// <param name="nanos">Signed encoded nanoseconds.</param>
+    /// <param name="valid">Whether recovery is canonical.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments(-105_862_232, -32_509_551_616_000L, true)]
+    [Arguments(-105_862_232, 1L, false)]
+    [Arguments(-105_862_232, -86_400_000_000_000L, false)]
+    [Arguments(-105_862_232, -1L, false)]
+    [Arguments(-1, 0L, false)]
+    [Arguments(int.MinValue, 0L, false)]
+    [Arguments(-106_751_991, 0L, true)]
+    [Arguments(-106_751_992, 0L, false)]
+    public async Task OverflowComponents(int day, long nanos, bool valid)
+    {
+        const int epochDay = 2_440_588;
+        const long microsPerDay = 86_400_000_000;
+        const int longBits = 64;
+        const int nanosPerMicro = 1000;
+        const int width = 12;
+        const int dayOffset = 8;
+        var bytes = new byte[width];
+        BinaryPrimitives.WriteInt64LittleEndian(bytes, nanos);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(dayOffset), day);
+        if (valid)
+        {
+            var value = (NanosecondTimestamp)ParquetPlain.Decode(TimestampType, bytes, 1)[0];
+            var expectedMicros = (((Int128)day - epochDay) * microsPerDay) + (nanos / nanosPerMicro) + (Int128.One << longBits);
+            await Assert.That(value.NanosecondsSinceUnixEpoch).IsEqualTo(expectedMicros * nanosPerMicro);
+            await Assert.That(value.IsAdjustedToUtc).IsFalse();
+        }
+        else
+        {
+            await Assert.That(() => ParquetPlain.Decode(TimestampType, bytes, 1)).Throws<FormatException>();
+        }
     }
 
     /// <summary>Creates an independent little-endian timestamp fixture.</summary>
