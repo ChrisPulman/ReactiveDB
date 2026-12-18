@@ -209,7 +209,14 @@ public sealed class Table<TKey, TRow> : ITableState
     IEnumerable<string> ITableState.ColumnNames => _columns.Keys;
 
     /// <inheritdoc/>
+    long? ITableState.RowCount => Current.Rows.Count;
+
+    /// <inheritdoc/>
     bool ITableState.CanInsert => _factory is not null;
+
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    int ITableState.SerializationWork(bool journal) => journal && ChangedKeys is not null ? ChangedKeys.Count : Current.Rows.Count;
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

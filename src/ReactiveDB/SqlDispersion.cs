@@ -19,7 +19,7 @@ internal sealed class SqlDispersion
     /// <param name="operation">Uppercase aggregate name.</param>
     /// <returns>Whether to use a second moment.</returns>
     internal static bool Supports(string operation) =>
-        operation is "VAR_POP" or "VAR_SAMP" or "VARIANCE" or "STDDEV_POP" or "STDDEV_SAMP" or "STDDEV";
+        operation is "VAR_POP" or "VARIANCE_POP" or "VAR_SAMP" or "VAR_SAMPLE" or "VARIANCE" or "STDDEV_POP" or "STDDEV_SAMP" or "STDDEV";
 
     /// <summary>Evaluates the second moment of a nonempty arithmetic progression.</summary>
     /// <param name="operation">Requested statistic.</param>

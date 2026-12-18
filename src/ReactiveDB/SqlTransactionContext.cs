@@ -11,8 +11,19 @@ internal sealed class SqlTransactionContext
     private static ulong _next;
 
     /// <summary>Gets the UTC transaction start.</summary>
-    internal DateTime Started { get; } = TimeProvider.System.GetUtcNow().UtcDateTime;
+    internal DateTime Started { get; private init; } = TimeProvider.System.GetUtcNow().UtcDateTime;
 
     /// <summary>Gets the unique unsigned identity, independent of wall time.</summary>
-    internal ulong Identity { get; } = Interlocked.Increment(ref _next);
+    internal ulong Identity { get; private init; } = Interlocked.Increment(ref _next);
+
+    /// <summary>Gets the unsigned identifier shared by one statement.</summary>
+    internal ulong QueryIdentity { get; } = Interlocked.Increment(ref _next);
+
+    /// <summary>Gets the original statement text, when this is a statement context.</summary>
+    internal string? Query { get; private init; }
+
+    /// <summary>Creates a statement while preserving the enclosing transaction.</summary>
+    /// <param name="sql">Original command text.</param>
+    /// <returns>Independent statement values.</returns>
+    internal SqlTransactionContext Statement(string sql) => new() { Started = Started, Identity = Identity, Query = sql };
 }

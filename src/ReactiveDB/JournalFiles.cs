@@ -31,7 +31,7 @@ internal static class JournalFiles
     internal static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        foreach (var (version, file) in Segments(path, cancellationToken))
+        foreach (var (version, file) in await JournalRecoveryWork.DiscoverAsync(path, cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (version <= snapshot.Version)
@@ -92,7 +92,7 @@ internal static class JournalFiles
             var bytes = new byte[ValidateLength(stream.Length)];
             await stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
             const int size = SHA256.HashSizeInBytes;
-            if (!SHA256.HashData(bytes.AsSpan(size)).AsSpan().SequenceEqual(bytes.AsSpan(0, size)))
+            if (!(await JournalRecoveryWork.HashAsync(bytes.AsMemory(size), cancellationToken).ConfigureAwait(false)).AsSpan().SequenceEqual(bytes.AsSpan(0, size)))
             {
                 throw new InvalidDataException("Incomplete or corrupt ReactiveDB checkpoint or journal segment.");
             }
@@ -100,14 +100,7 @@ internal static class JournalFiles
             payload = bytes.AsMemory(size);
         }
 
-        try
-        {
-            return JsonDocument.Parse(payload);
-        }
-        catch (JsonException exception)
-        {
-            throw new InvalidDataException("Malformed ReactiveDB checkpoint or journal payload.", exception);
-        }
+        return JournalRecoveryWork.Parse(payload, cancellationToken);
     }
 
     /// <summary>Checks the framing and runtime array limit before allocating a file buffer.</summary>

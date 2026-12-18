@@ -20,7 +20,7 @@ internal static class SqlListOperations
     private static readonly string[] Names =
     [
         "LIST_GRADE_UP", "ARRAY_GRADE_UP", "GRADE_UP", "LIST_SORT", "ARRAY_SORT", "LIST_REVERSE_SORT", "ARRAY_REVERSE_SORT",
-        "LIST_DISTINCT", "ARRAY_DISTINCT", "LIST_UNIQUE", "ARRAY_UNIQUE", "LIST_ZIP", "ARRAY_ZIP",
+        "UNPIVOT_LIST", "LIST_DISTINCT", "ARRAY_DISTINCT", "LIST_UNIQUE", "ARRAY_UNIQUE", "LIST_ZIP", "ARRAY_ZIP",
     ];
 
     /// <summary>Shares numeric equality and hashing with scalar SQL joins.</summary>
@@ -39,6 +39,11 @@ internal static class SqlListOperations
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?> Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "UNPIVOT_LIST")
+        {
+            return row => Unpivot(args, row);
+        }
+
         if (name is "LIST_ZIP" or "ARRAY_ZIP")
         {
             return SqlListZip.Bind(args);
@@ -60,6 +65,33 @@ internal static class SqlListOperations
 
         var countOnly = name.EndsWith("UNIQUE", StringComparison.Ordinal);
         return row => args[0](row) is { } source ? Distinct(SqlList.List(source), countOnly) : null;
+    }
+
+    /// <summary>Constructs a list with a common SQL element type.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="args">Element readers.</param>
+    /// <param name="row">Source row.</param>
+    /// <returns>Converted list.</returns>
+    /// <exception cref="FormatException">Incompatible source types.</exception>
+    private static object Unpivot<T>(List<Func<T, object?>> args, T row)
+    {
+        var items = new object?[args.Count];
+        for (var index = 0; index < items.Length; index++)
+        {
+            items[index] = args[index](row);
+        }
+
+        var values = Array.AsReadOnly(items);
+        try
+        {
+            SqlInferredType type = default;
+            type.Observe(values, 0);
+            return new SqlColumn($"value {type.Declaration()}", [], []).ConvertValue(values)!;
+        }
+        catch (FormatException error)
+        {
+            throw new FormatException("UNPIVOT_LIST cannot combine source types; use an explicit CAST.", error);
+        }
     }
 
     /// <summary>Gets valid arity.</summary>

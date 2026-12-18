@@ -311,6 +311,13 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, bool paged, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (StagingWork.RequiresYield(snapshot, transaction, cancellationToken))
+        {
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            cancellationToken.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
+        }
+
         var payload = new ArrayBufferWriter<byte>();
         await using (var writer = new Utf8JsonWriter(payload))
         {

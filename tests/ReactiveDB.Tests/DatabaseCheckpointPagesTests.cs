@@ -156,11 +156,18 @@ public sealed class DatabaseCheckpointPagesTests
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(lengthOffset), capacity);
         _ = SHA256.HashData(page.AsSpan(0, signedSize), page.AsSpan(signedSize));
         await using var stream = new DeclaredLengthStream(page, (long)frameCount * pageSize);
+
+        // Warm cryptography and stream paths before measuring steady-state allocation.
+        var warmup = DatabaseCheckpointPages.ReadAsync(stream, 0, CancellationToken.None);
+        await Assert.That(warmup.IsCompletedSuccessfully).IsTrue();
+        await Assert.That((await warmup).Length).IsEqualTo(capacity - SHA256.HashSizeInBytes);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        var result = await DatabaseCheckpointPages.ReadAsync(stream, 0, CancellationToken.None);
+        var operation = DatabaseCheckpointPages.ReadAsync(stream, 0, CancellationToken.None);
+        var completedSynchronously = operation.IsCompletedSuccessfully;
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        await Assert.That(result.Length).IsEqualTo(capacity - SHA256.HashSizeInBytes);
-        await Assert.That(allocated < allocationLimit).IsTrue();
+        await Assert.That(completedSynchronously).IsTrue();
+        await Assert.That((await operation).Length).IsEqualTo(capacity - SHA256.HashSizeInBytes);
+        await Assert.That(allocated).IsLessThan(allocationLimit);
     }
 
     /// <summary>Exposes a large physical length without allocating the full image.</summary>
