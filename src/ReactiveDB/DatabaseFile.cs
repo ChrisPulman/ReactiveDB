@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 
 namespace ReactiveDB;
@@ -26,6 +27,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 
     /// <summary>Serializes file replacement and handle release only.</summary>
     private readonly Lock _gate = new();
+
+    /// <summary>Excludes replacement and disposal while an in-place checkpoint owns the file.</summary>
+    private readonly Channel<byte> _checkpointPublication = Channel.CreateUnbounded<byte>();
 
     /// <summary>Destination on the same volume as its staged checkpoints.</summary>
     private readonly string _path;
@@ -81,6 +85,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         _writeFile = writeFile;
         _writePages = writePages;
         _identity = identity;
+        _ = _checkpointPublication.Writer.TryWrite(0);
     }
 
     /// <summary>Gets the default extension for database checkpoint files.</summary>
@@ -186,7 +191,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Completion of publication and cleanup.</returns>
     /// <remarks>
-    /// The file carries the complete checkpoint image in a checksummed overflow-page chain under a dual-slot superblock.
+    /// Subsequent checkpoints reuse immutable data pages and retain the prior generation and its recovery journal.
     /// It is opt-in: other checkpoints and commits keep their representation, and older packages cannot open it.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -215,11 +220,19 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <returns>Completion of handle release.</returns>
     public async ValueTask DisposeAsync()
     {
-        lock (_gate)
+        _ = await _checkpointPublication.Reader.ReadAsync().ConfigureAwait(false);
+        try
         {
-            Volatile.Write(ref _closed, true);
-            _lease.Dispose();
-            _ = _current.Changed.TrySetResult();
+            lock (_gate)
+            {
+                Volatile.Write(ref _closed, true);
+                _lease.Dispose();
+                _ = _current.Changed.TrySetResult();
+            }
+        }
+        finally
+        {
+            _ = _checkpointPublication.Writer.TryWrite(0);
         }
 
         await _extensions.Dispatcher.DisposeAsync().ConfigureAwait(false);
@@ -435,26 +448,65 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         try
         {
             var segments = await JournalRecoveryWork.DiscoverAsync(_path, cancellationToken).ConfigureAwait(false);
-            await StageAsync(temporary, snapshot, null, layout, cancellationToken).ConfigureAwait(false);
-            lock (_gate)
+            ReadOnlyMemory<byte> payload = default;
+            if (layout == CheckpointLayout.Format3)
             {
-                ObjectDisposedException.ThrowIf(_closed, this);
-                cancellationToken.ThrowIfCancellationRequested();
+                payload = await SerializeAsync(snapshot, null, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await StageAsync(temporary, snapshot, null, layout, cancellationToken).ConfigureAwait(false);
+            }
+
+            long pruneThrough;
+            _ = await _checkpointPublication.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
                 if (_compactedVersion > snapshot.Version)
                 {
                     return;
                 }
 
-                File.Move(temporary, _path, overwrite: true);
+                pruneThrough = await PublishCheckpointAsync(temporary, snapshot, layout, payload, cancellationToken).ConfigureAwait(false);
                 _compactedVersion = snapshot.Version;
             }
+            finally
+            {
+                _ = _checkpointPublication.Writer.TryWrite(0);
+            }
 
-            await PruneCheckpointAsync(segments, snapshot.Version).ConfigureAwait(false);
+            await PruneCheckpointAsync(segments, pruneThrough).ConfigureAwait(false);
         }
         finally
         {
             File.Delete(temporary);
         }
+    }
+
+    /// <summary>Publishes an in-place checkpoint or replaces the prior format with a staged file.</summary>
+    /// <param name="temporary">Staging path.</param>
+    /// <param name="snapshot">Checkpoint commit.</param>
+    /// <param name="layout">Requested representation.</param>
+    /// <param name="payload">Encoded image for an allocated checkpoint.</param>
+    /// <param name="token">Cancels before publishing.</param>
+    /// <returns>Safe WAL prune boundary.</returns>
+    private async ValueTask<long> PublishCheckpointAsync(string temporary, DatabaseSnapshot snapshot, CheckpointLayout layout, ReadOnlyMemory<byte> payload, CancellationToken token)
+    {
+        if (layout == CheckpointLayout.Format3)
+        {
+            var boundary = await CheckpointPageFile.UpdateAllocatedAsync(_path, payload, snapshot.Version, snapshot.CommitId, _identity, token).ConfigureAwait(false);
+            if (boundary is { } retained)
+            {
+                return retained;
+            }
+
+            await CheckpointPageFile.CreateAllocatedAsync(temporary, payload, snapshot.Version, snapshot.CommitId, _identity, token).ConfigureAwait(false);
+        }
+
+        token.ThrowIfCancellationRequested();
+        File.Move(temporary, _path, overwrite: true);
+        return snapshot.Version;
     }
 
     /// <summary>Writes a checksum and complete payload to a unique sibling file.</summary>
@@ -465,6 +517,24 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="cancellationToken">Cancels staging.</param>
     /// <returns>Completion of the write-through output.</returns>
     private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CheckpointLayout layout, CancellationToken cancellationToken)
+    {
+        var payload = await SerializeAsync(snapshot, transaction, cancellationToken).ConfigureAwait(false);
+        if (layout == CheckpointLayout.Paged)
+        {
+            await _writePages(temporary, payload, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await _writeFile(temporary, payload, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Serializes a snapshot or journal without holding the publication gate.</summary>
+    /// <param name="snapshot">Proposed state.</param>
+    /// <param name="transaction">Optional journal change tracker.</param>
+    /// <param name="cancellationToken">Cancels serialization.</param>
+    /// <returns>Encoded payload.</returns>
+    private async ValueTask<ReadOnlyMemory<byte>> SerializeAsync(DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (StagingWork.RequiresYield(snapshot, transaction, cancellationToken))
@@ -488,17 +558,6 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (layout == CheckpointLayout.Paged)
-        {
-            await _writePages(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
-        }
-        else if (layout == CheckpointLayout.Format3)
-        {
-            await CheckpointPageFile.WriteAsync(temporary, payload.WrittenMemory, snapshot.Version, snapshot.CommitId, _identity, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            await _writeFile(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
-        }
+        return payload.WrittenMemory;
     }
 }
