@@ -29,7 +29,7 @@ internal static class SqlJsonCompact
     {
         if (name is not ("JSON" or "JSON_PRETTY"))
         {
-            return SqlTextPadding.Bind(name, args);
+            return SqlJsonClean.Bind(name, args);
         }
 
         if (args.Count != 1)
