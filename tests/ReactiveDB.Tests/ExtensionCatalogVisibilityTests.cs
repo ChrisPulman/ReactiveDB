@@ -15,6 +15,22 @@ public sealed class ExtensionCatalogVisibilityTests
     /// <summary>Catalog query shared by snapshot and transaction checks.</summary>
     private const string Query = "SELECT * FROM information_schema.extensions";
 
+    /// <summary>Sequence projections share the catalog and spatial services of the executing statement.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task SequenceReadsActivatedCatalog()
+    {
+        var database = new Database();
+        const string sql = "SELECT nextval('s') AS id, ST_X(ST_Point(1,2)) AS x, extension_name FROM information_schema.extensions WHERE loaded = TRUE";
+        _ = await database.ExecuteSqlAsync("CREATE SEQUENCE s START 1", CancellationToken.None);
+        _ = await database.ExecuteSqlAsync("INSTALL AND LOAD spatial", CancellationToken.None);
+        var rows = await database.ExecuteReturningAsync(sql, CancellationToken.None);
+        await Assert.That(rows.Count).IsEqualTo(1);
+        await Assert.That(rows[0]["extension_name"]).IsEqualTo("spatial");
+        await Assert.That(rows[0]["x"]).IsEqualTo(1D);
+        await Assert.That(rows[0]["id"]).IsEqualTo(1L);
+    }
+
     /// <summary>Deferred and repeated enumeration keeps its original activation capture.</summary>
     /// <returns>Completion.</returns>
     [Test]
