@@ -81,7 +81,78 @@ internal sealed class SqlUnpivot
             }
         }
 
-        return new(names, Expand(retained, token));
+        return Project(retained, names, token);
+    }
+
+    /// <summary>Resolves output declarations and conversions.</summary>
+    /// <param name="retained">Carried fields.</param>
+    /// <param name="names">Output names.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Bound result.</returns>
+    private SqlResult Project(string[] retained, string[] names, CancellationToken token)
+    {
+        var sourceTypes = SourceTypes();
+        var types = new string?[names.Length];
+        var output = 0;
+        for (var i = 0; i < _source.Names.Length; i++)
+        {
+            if (_used.Contains(_source.Names[i]))
+            {
+                continue;
+            }
+
+            types[output] = sourceTypes[i];
+            output++;
+        }
+
+        types[retained.Length] = "VARCHAR";
+        for (var i = 0; i < _syntax.Values.Length; i++)
+        {
+            var common = (string?)"NULL";
+            foreach (var entry in _entries)
+            {
+                common = SqlSetType.Common(common, entry.Ordinals[i] < 0 ? null : sourceTypes[entry.Ordinals[i]]);
+            }
+
+            types[retained.Length + 1 + i] = common;
+            Promote(i, common);
+        }
+
+        return new(names, Expand(retained, token), new(null, Match.Empty, types));
+    }
+
+    /// <summary>Converts all groups to one value position's common domain.</summary>
+    /// <param name="index">Value position.</param>
+    /// <param name="common">Common declaration.</param>
+    private void Promote(int index, string? common)
+    {
+        if (common is null || common == "NULL")
+        {
+            return;
+        }
+
+        var convert = SqlSetType.Converter(common);
+        foreach (var entry in _entries)
+        {
+            var selector = entry.Selectors[index];
+            entry.Selectors[index] = row => SqlSetPlan.ConvertCell(selector(row), convert);
+        }
+    }
+
+    /// <summary>Reads declared source types without enumerating rows.</summary>
+    /// <returns>Source declarations.</returns>
+    private string?[] SourceTypes()
+    {
+        var sourceTypes = SqlTableSource.DeclaredTypes(_source.Names.Length, _source.Origin);
+        if (_source.Origin?.CastTypes is { } casts)
+        {
+            for (var i = 0; i < sourceTypes.Length; i++)
+            {
+                sourceTypes[i] = casts[i] ?? sourceTypes[i];
+            }
+        }
+
+        return sourceTypes;
     }
 
     /// <summary>Expands a dynamic column list or binds one explicit entry.</summary>
@@ -118,6 +189,7 @@ internal sealed class SqlUnpivot
         }
 
         var selectors = new Func<Row, object?>[group.Length];
+        var ordinals = new int[group.Length];
         for (var i = 0; i < group.Length; i++)
         {
             var field = group[i];
@@ -140,11 +212,13 @@ internal sealed class SqlUnpivot
                 }
             }
 
-            group[i] = _source.Names[_positions[field]];
+            var ordinal = _positions[field];
+            ordinals[i] = direct is null ? -1 : ordinal;
+            group[i] = _source.Names[ordinal];
             _ = _used.Add(field);
         }
 
-        _entries.Add(new(label.Length == 0 ? string.Join('_', group) : label, selectors));
+        _entries.Add(new(label.Length == 0 ? string.Join('_', group) : label, selectors, ordinals));
     }
 
     /// <summary>Streams each input once and preserves group order.</summary>
@@ -204,5 +278,6 @@ internal sealed class SqlUnpivot
     /// <summary>One label and the value expressions for a row.</summary>
     /// <param name="Label">Output name.</param>
     /// <param name="Selectors">Bound inputs.</param>
-    private readonly record struct Entry(string Label, Func<Row, object?>[] Selectors);
+    /// <param name="Ordinals">Source positions.</param>
+    private readonly record struct Entry(string Label, Func<Row, object?>[] Selectors, int[] Ordinals);
 }
