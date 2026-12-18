@@ -30,7 +30,7 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
             {
                 "ROW_NUMBER" => static f => (long)(f.Position - f.Start + 1),
                 "RANK" => static f => (long)(f.First - f.Start + 1),
-                "DENSE_RANK" => static f => f.Dense,
+                "DENSE_RANK" or "RANK_DENSE" => static f => f.Dense,
                 "PERCENT_RANK" => static f => f.End - f.Start == 1 ? 0D : (double)(f.First - f.Start) / (f.End - f.Start - 1),
                 "CUME_DIST" => static f => (double)(f.After - f.Start) / (f.End - f.Start),
                 _ => throw new FormatException("Expected a ranking function without arguments."),

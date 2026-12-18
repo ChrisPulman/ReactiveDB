@@ -32,12 +32,17 @@ internal static class SqlJsonInspect
     /// <exception cref="FormatException">Invalid input.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (SqlJsonEdit.IsFunction(name))
+        {
+            return SqlJsonEdit.Bind(name, args);
+        }
+
         if (SqlJsonRead.IsFunction(name))
         {
             return SqlJsonRead.Bind(name, args);
         }
 
-        if (name is not (ValidFunction or StructureFunction or "JSON_TYPE" or "JSON_ARRAY_LENGTH"))
+        if (!IsInspection(name))
         {
             return null;
         }
@@ -231,44 +236,44 @@ internal static class SqlJsonInspect
     /// <exception cref="FormatException">Invalid input.</exception>
     private static string Token(JsonElement root, string path, ref int offset)
     {
-            string token;
-            if (path[offset] == '[')
+        string token;
+        if (path[offset] == '[')
+        {
+            var end = path.IndexOf(']', offset);
+            if (end < 0)
             {
-                var end = path.IndexOf(']', offset);
-                if (end < 0)
-                {
-                    throw new FormatException(InvalidPath);
-                }
-
-                token = path[(offset + 1)..end];
-                if (path.StartsWith('$'))
-                {
-                    ValidateIndex(token);
-                }
-
-                if (IsBackward(root, token, out var backward))
-                {
-                    token = (root.GetArrayLength() + backward).ToString(CultureInfo.InvariantCulture);
-                }
-
-                offset = end + 1;
-            }
-            else if (offset < path.Length && path[offset] == '"')
-            {
-                token = QuotedToken(path, ref offset);
-            }
-            else
-            {
-                var start = offset;
-                while (offset < path.Length && path[offset] != '.' && path[offset] != '[')
-                {
-                    offset++;
-                }
-
-                token = path[start..offset];
+                throw new FormatException(InvalidPath);
             }
 
-            return token;
+            token = path[(offset + 1)..end];
+            if (path.StartsWith('$'))
+            {
+                ValidateIndex(token);
+            }
+
+            if (IsBackward(root, token, out var backward))
+            {
+                token = (root.GetArrayLength() + backward).ToString(CultureInfo.InvariantCulture);
+            }
+
+            offset = end + 1;
+        }
+        else if (offset < path.Length && path[offset] == '"')
+        {
+            token = QuotedToken(path, ref offset);
+        }
+        else
+        {
+            var start = offset;
+            while (offset < path.Length && path[offset] != '.' && path[offset] != '[')
+            {
+                offset++;
+            }
+
+            token = path[start..offset];
+        }
+
+        return token;
     }
 
     /// <summary>Validates a bracketed numeric index.</summary>
@@ -333,4 +338,9 @@ internal static class SqlJsonInspect
         JsonValueKind.Array => int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index < value.GetArrayLength() ? value[index] : null,
         _ => null,
     };
+
+    /// <summary>Recognizes inspection functions.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Whether supported.</returns>
+    private static bool IsInspection(string name) => name is ValidFunction or StructureFunction or "JSON_TYPE" or "JSON_ARRAY_LENGTH";
 }

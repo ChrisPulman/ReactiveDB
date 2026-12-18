@@ -14,7 +14,7 @@ internal static class SqlTextSlice
     private const int WithLength = 3;
 
     /// <summary>Shared length for a substring with no upper bound.</summary>
-    private static readonly object ToEnd = int.MaxValue;
+    private static readonly object ToEnd = (long)uint.MaxValue;
 
     /// <summary>Resolves scalar functions and their arities once for the projection.</summary>
     /// <typeparam name="T">Source row.</typeparam>
@@ -88,8 +88,8 @@ internal static class SqlTextSlice
 
         var text = SqlMath.Text(value)!;
         var size = Size(text, graphemes);
-        var n = Convert.ToInt32(count, CultureInfo.InvariantCulture);
-        var keep = Math.Clamp(n < 0 ? size + n : n, 0, size);
+        var n = Convert.ToInt64(count, CultureInfo.InvariantCulture);
+        var keep = (int)Math.Clamp(n < 0 ? size + n : n, 0, size);
         return right ? Extract(text, size - keep, size, graphemes) : Extract(text, 0, keep, graphemes);
     }
 
@@ -108,11 +108,11 @@ internal static class SqlTextSlice
 
         var text = SqlMath.Text(value)!;
         var size = Size(text, graphemes);
-        var position = (long)Convert.ToInt32(offset, CultureInfo.InvariantCulture);
+        var position = (Int128)Convert.ToInt64(offset, CultureInfo.InvariantCulture);
         var start = position < 0 ? size + position : position - 1;
-        var end = start + Convert.ToInt32(length, CultureInfo.InvariantCulture);
-        var first = (int)Math.Clamp(Math.Min(start, end), 0, size);
-        var last = (int)Math.Clamp(Math.Max(start, end), 0, size);
+        var end = start + Convert.ToInt64(length, CultureInfo.InvariantCulture);
+        var first = (int)Int128.Clamp(Int128.Min(start, end), 0, size);
+        var last = (int)Int128.Clamp(Int128.Max(start, end), 0, size);
         return Extract(text, first, last, graphemes);
     }
 
