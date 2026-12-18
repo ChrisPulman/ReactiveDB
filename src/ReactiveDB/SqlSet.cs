@@ -24,7 +24,9 @@ internal static class SqlSet
         var names = left.Names;
         if (byName)
         {
-            var known = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+            var known = ValidateNames(left.Names);
+            ValidateRightNames(right.Names);
+
             var merged = new List<string>(names);
             foreach (var name in right.Names)
             {
@@ -91,6 +93,34 @@ internal static class SqlSet
     /// <returns>Aligned rows.</returns>
     internal static IAsyncEnumerable<Row> Align(SqlResult source, string[] names, bool byName, CancellationToken cancellationToken) =>
         source.Names.AsSpan().SequenceEqual(names) ? source.Rows : Remap(source.Rows, names, byName ? names : source.Names, cancellationToken);
+
+    /// <summary>Validates multiple right labels without allocating for singleton projections.</summary>
+    /// <param name="names">Right operand labels.</param>
+    private static void ValidateRightNames(string[] names)
+    {
+        if (names.Length > 1)
+        {
+            _ = ValidateNames(names);
+        }
+    }
+
+    /// <summary>Rejects ambiguous operand labels before aligning streams.</summary>
+    /// <param name="names">Operand projection labels.</param>
+    /// <returns>The validated unique labels.</returns>
+    /// <exception cref="FormatException">An operand repeats a label.</exception>
+    private static HashSet<string> ValidateNames(string[] names)
+    {
+        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
+        {
+            if (!unique.Add(name))
+            {
+                throw new FormatException("BY NAME set operands require unique column names.");
+            }
+        }
+
+        return unique;
+    }
 
     /// <summary>Compares projected values, treating two nulls as equal for set operations.</summary>
     /// <param name="names">Shared row layout.</param>
