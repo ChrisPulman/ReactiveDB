@@ -21,6 +21,9 @@ internal static class SqlTemporalConstructor
     /// <summary>Number of components in a date or time.</summary>
     private const int Three = 3;
 
+    /// <summary>Nanoseconds in one CLR tick.</summary>
+    private const int NanosecondsPerTick = 100;
+
     /// <summary>Recognizes constructor names.</summary>
     /// <param name="name">Uppercase SQL name.</param>
     /// <returns>Whether supported.</returns>
@@ -111,21 +114,34 @@ internal static class SqlTemporalConstructor
                 return Timestamp(name, values, local);
             }
 
-            var n = Convert.ToInt64(values[0], CultureInfo.InvariantCulture);
-            const long nanosecondsPerTick = 100;
-            var ticks = name switch
-            {
-                "MAKE_TIMESTAMP_MS" => checked(n * TimeSpan.TicksPerMillisecond),
-                "MAKE_TIMESTAMP_NS" => n / nanosecondsPerTick,
-                _ => checked(n * TimeSpan.TicksPerMicrosecond),
-            };
-            var timestamp = DateTime.UnixEpoch.AddTicks(ticks);
-            return name == AwareName ? new DateTimeOffset(timestamp) : (object)DateTime.SpecifyKind(timestamp, DateTimeKind.Unspecified);
+            return EpochTimestamp(name, values[0]);
         }
         catch (Exception error) when (error is ArgumentException or OverflowException or InvalidCastException or TimeZoneNotFoundException or InvalidTimeZoneException)
         {
             throw new FormatException("Invalid temporal constructor value.", error);
         }
+    }
+
+    /// <summary>Constructs a timestamp from its signed epoch count.</summary>
+    /// <param name="name">Constructor name.</param>
+    /// <param name="value">Integral epoch count.</param>
+    /// <returns>Exact timestamp scalar.</returns>
+    private static object EpochTimestamp(string name, object value)
+    {
+        var n = value is Int128 wide ? checked((long)wide) : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+        if (name == "MAKE_TIMESTAMP_NS" && n % NanosecondsPerTick != 0)
+        {
+            return new NanosecondTimestamp(n, false);
+        }
+
+        var ticks = name switch
+        {
+            "MAKE_TIMESTAMP_MS" => checked(n * TimeSpan.TicksPerMillisecond),
+            "MAKE_TIMESTAMP_NS" => n / NanosecondsPerTick,
+            _ => checked(n * TimeSpan.TicksPerMicrosecond),
+        };
+        var timestamp = DateTime.UnixEpoch.AddTicks(ticks);
+        return name == AwareName ? new DateTimeOffset(timestamp) : (object)DateTime.SpecifyKind(timestamp, DateTimeKind.Unspecified);
     }
 
     /// <summary>Applies a zone to calendar components.</summary>
