@@ -448,6 +448,20 @@ internal sealed class SqlExpression<T>(
     /// <exception cref="FormatException">Invalid literal.</exception>
     private Func<T, object?> CompletePrimary(string symbol)
     {
+        if (symbol == "{")
+        {
+            return StructPack("{");
+        }
+
+        return _current == "{" && symbol.Equals("MAP", StringComparison.OrdinalIgnoreCase) ? MapLiteral() : KeywordPrimary(symbol);
+    }
+
+    /// <summary>Resolves keyword and scalar expressions.</summary>
+    /// <param name="symbol">First token.</param>
+    /// <returns>Bound selector.</returns>
+    /// <exception cref="FormatException">Invalid typed literal.</exception>
+    private Func<T, object?> KeywordPrimary(string symbol)
+    {
         if (symbol.Equals("INTERVAL", StringComparison.OrdinalIgnoreCase))
         {
             var literal = _current == "(" || SqlGrammar.ScalarLiteral.IsMatch(_current);
@@ -818,26 +832,82 @@ internal sealed class SqlExpression<T>(
         return row => SqlCalendarAge.Calculate(today(row), source(row));
     }
 
+    /// <summary>Reads alternating map key and value expressions.</summary>
+    /// <returns>A map constructor using the ordinary list coercion rules.</returns>
+    private Func<T, object?> MapLiteral()
+    {
+        Advance();
+        if (Is("}"))
+        {
+            Advance();
+            return Function("MAP", []);
+        }
+
+        var keys = new List<Func<T, object?>>();
+        var values = new List<Func<T, object?>>();
+        do
+        {
+            keys.Add(Value());
+            Require(":");
+            values.Add(Value());
+            if (!Is(","))
+            {
+                break;
+            }
+
+            Advance();
+        }
+        while (true);
+
+        Require("}");
+        const string list = "LIST_VALUE";
+        return Function("MAP", [Function(list, keys), Function(list, values)]);
+    }
+
+    /// <summary>Decodes a field name in a struct literal.</summary>
+    /// <returns>The unescaped name.</returns>
+    private string LiteralField() => _current switch
+    {
+        [('\'' or '"') and var quote, .., _] => _current[1..^1].Replace(string.Concat(quote, quote), quote.ToString(), StringComparison.Ordinal),
+        _ => SqlStruct.Name(_current),
+    };
+
     /// <summary>Reads named struct constructor or modification fields.</summary>
     /// <param name="function">Function.</param>
     /// <returns>Constructor.</returns>
     /// <exception cref="FormatException">Invalid or duplicate fields.</exception>
     private Func<T, object?> StructPack(string function)
     {
-        Advance();
+        var literal = function == "{";
+        if (!literal)
+        {
+            Advance();
+        }
+
         Func<T, object?>? source = null;
-        if (function is not ("STRUCT_PACK" or "UNION_VALUE"))
+        if (function is not ("STRUCT_PACK" or "UNION_VALUE" or "{"))
         {
             source = Value();
             Require(",");
         }
 
+        return StructFields(function, literal, source);
+    }
+
+    /// <summary>Binds a field list for constructors and updates.</summary>
+    /// <param name="function">Constructor or update name.</param>
+    /// <param name="literal">Whether braces enclose the fields.</param>
+    /// <param name="source">Existing record for an update.</param>
+    /// <returns>Record reader.</returns>
+    /// <exception cref="FormatException">Duplicate field name.</exception>
+    private Func<T, object?> StructFields(string function, bool literal, Func<T, object?>? source)
+    {
         var names = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var readers = new List<Func<T, object?>>();
         do
         {
-            var name = SqlStruct.Name(_current);
+            var name = literal ? LiteralField() : SqlStruct.Name(_current);
             if (!seen.Add(name))
             {
                 throw new FormatException("Struct field names must be unique.");
@@ -846,7 +916,11 @@ internal sealed class SqlExpression<T>(
             names.Add(name);
             Advance();
             Require(":");
-            Require("=");
+            if (!literal)
+            {
+                Require("=");
+            }
+
             readers.Add(Value());
             if (_current != ",")
             {
@@ -857,7 +931,7 @@ internal sealed class SqlExpression<T>(
         }
         while (true);
 
-        Require(")");
+        Require(literal ? "}" : ")");
         if (function == "UNION_VALUE")
         {
             return SqlUnion.Pack(names, readers);
