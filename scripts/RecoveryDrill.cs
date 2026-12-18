@@ -1,11 +1,14 @@
+#!/usr/bin/env dotnet
 // Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #:project ../src/ReactiveDB/ReactiveDB.csproj
+#:include RecoveryChecks.cs
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ReactiveDB;
+using static RecoveryDrill.RecoveryChecks;
 
 const int UsageError = 2;
 
@@ -144,6 +147,11 @@ try
 
     await VerifyRegistrationRecoveryAsync(root, token);
 
+    if (!OperatingSystem.IsWindows() && OperatingSystem.IsLinux())
+    {
+        await VerifyJournalPermissionRecoveryAsync(source, segmentPath, schema, token);
+    }
+
     foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
     {
         await Console.Out.WriteLineAsync($"{Path.GetRelativePath(root, file)}: {new FileInfo(file).Length} bytes");
@@ -254,27 +262,6 @@ static async Task VerifyCheckpointCancellationAsync(
     await Console.Out.WriteLineAsync(
         "PASS: checkpoint cancelled during row encoding (OperationCanceledException); original checkpoint and row preserved.".AsMemory(),
         token);
-}
-
-// Checks the complete recovered row set.
-static async Task VerifyAsync(DatabaseSnapshot snapshot)
-{
-    ArgumentNullException.ThrowIfNull(snapshot);
-    const int ExpectedCount = 2;
-    var count = 0;
-    await foreach (var row in snapshot.QuerySql("SELECT id, value FROM drill ORDER BY id", CancellationToken.None))
-    {
-        count++;
-        if (Convert.ToInt64(row["id"]) != count || !Equals(row["value"], count == 1 ? "checkpoint" : "journal"))
-        {
-            throw new InvalidOperationException("Recovered row content differs from the commit.");
-        }
-    }
-
-    if (count != ExpectedCount)
-    {
-        throw new InvalidOperationException("Recovered row count differs from the commit.");
-    }
 }
 
 namespace RecoveryDrill

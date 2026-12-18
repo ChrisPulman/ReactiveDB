@@ -82,3 +82,6 @@ jobs:
           if-no-files-found: error
       - name: Publish and run an isolated Native AOT package consumer
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
+      - name: Run operational recovery drill
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
