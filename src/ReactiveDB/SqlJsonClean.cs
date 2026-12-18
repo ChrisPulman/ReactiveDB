@@ -30,7 +30,7 @@ internal static class SqlJsonClean
             throw new FormatException($"{name} requires one argument.");
         }
 
-        return row => Clean(args[0](row), name == "JSON_NORMALIZE");
+        return SqlDeclaredReader<T>.Bind(row => Clean(args[0](row), name == "JSON_NORMALIZE"), "JSON");
     }
 
     /// <summary>Transforms a JSON document without converting numeric tokens.</summary>
