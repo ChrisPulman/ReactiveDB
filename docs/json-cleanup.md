@@ -19,7 +19,6 @@ SELECT json_strip_nulls('{"a":[null,{"b":null,"c":1}]}');
 -- {"a":[null,{"c":1}]}
 ```
 
-JSON constructor composition currently follows the shared SQL representation: JSON
-results are strings. Consequently, json_array(json_normalize('[1]')) currently
-produces ["[1]"] instead of [[1]]. Correcting this requires shared JSON
-type metadata and constructor changes beyond these cleanup functions.
+Cleanup functions retain the SQL `JSON` declaration, including through direct
+derived projections. `json_array(json_normalize('[1]'))` produces `[[1]]`.
+Plain VARCHAR values containing JSON text remain quoted strings in constructors.
