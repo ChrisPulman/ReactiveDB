@@ -304,8 +304,9 @@ internal static class SqlJsonTable
         }
 
         using var document = Parse(json);
-        var selected = SqlJsonInspect.ResolvePath(document.RootElement, root);
-        if (selected is null)
+        var matches = SqlJsonWildcard.Resolve(document.RootElement, root);
+        var selected = matches is null ? SqlJsonInspect.ResolvePath(document.RootElement, root) : null;
+        if (matches is null && selected is null)
         {
             yield break;
         }
@@ -313,10 +314,14 @@ internal static class SqlJsonTable
         var next = 1UL;
         var rowid = 0L;
         var first = new Node(document.RootElement, null, 0, null, "$", "$", 0);
-        foreach (var node in Select(Walk(first, () => next++, token), selected.Value, tree))
+        foreach (var match in matches ?? [selected!.Value])
         {
-            yield return Values(node, json, root, rowid);
-            rowid++;
+            next = 1UL;
+            foreach (var node in Select(Walk(first, () => next++, token), match, tree))
+            {
+                yield return Values(node, json, root, rowid);
+                rowid++;
+            }
         }
     }
 
