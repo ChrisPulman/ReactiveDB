@@ -140,7 +140,8 @@ public sealed class ParquetBloomProbeTests
         await Assert.ThrowsAsync<ArgumentNullException>(() => ConsumeSql(stream, null!));
         await Assert.ThrowsAsync<FormatException>(() => ConsumeSql(stream, "SELECT 'parquet_bloom_probe(''input'')'"));
         await Assert.ThrowsAsync<FormatException>(() => ConsumeSql(stream, "SELECT 1"));
-        await Assert.ThrowsAsync<FormatException>(() => ConsumeSql(stream, "SELECT \"might_contain\" FROM parquet_bloom_probe('input')"));
+        await Assert.ThrowsAsync<FormatException>(() => ConsumeSql(stream, "SELECT \"might_contain FROM parquet_bloom_probe('input')"));
+        await ConsumeSql(stream, "SELECT \"might_contain\" FROM parquet_bloom_probe('input')");
     }
 
     /// <summary>Inspections return independently owned filters.</summary>

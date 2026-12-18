@@ -74,6 +74,11 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
     /// <returns>Field selector when the struct schema is known.</returns>
     internal static Func<T, object?>? Resolve(IReadOnlyDictionary<string, Func<T, object?>> columns, string symbol)
     {
+        if (symbol is ['"', .., '"'])
+        {
+            return columns.GetValueOrDefault(SqlIdentifier.Decode(symbol));
+        }
+
         if (columns.TryGetValue(symbol, out var read))
         {
             return read;
