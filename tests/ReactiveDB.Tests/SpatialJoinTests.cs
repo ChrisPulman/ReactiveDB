@@ -19,6 +19,24 @@ public sealed class SpatialJoinTests
     /// <summary>Outer coordinate.</summary>
     private const int Ten = 10;
 
+    /// <summary>Interleaved scans must keep independent candidates and clear them for empty probes.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task IndependentEnumerators()
+    {
+        KeyValuePair<int, SpatialEnvelope>[] rows = [new(Two, new(1, 1, Two, Two)), new(1, new(0, 0, 1, 1))];
+        var index = new SpatialEnvelopeIndex<int>(rows, CancellationToken.None);
+        KeyValuePair<int, SpatialEnvelope>[] probes = [new(Three, new(0, 0, Two, Two)), new(Nine, new(Nine, Nine, Ten, Ten))];
+        var pairs = SpatialJoin.Execute(probes, index, static (_, _) => true, CancellationToken.None);
+        using var first = pairs.GetEnumerator();
+        await Assert.That(first.MoveNext()).IsTrue();
+        await Assert.That(first.Current).IsEqualTo((Three, 1));
+        await Assert.That(pairs.Collect().Count).IsEqualTo(Two);
+        await Assert.That(first.MoveNext()).IsTrue();
+        await Assert.That(first.Current).IsEqualTo((Three, Two));
+        await Assert.That(first.MoveNext()).IsFalse();
+    }
+
     /// <summary>Checks scan equivalence, boundary contact and false positives.</summary>
     /// <returns>Completion.</returns>
     [Test]

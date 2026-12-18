@@ -31,13 +31,16 @@ internal static class SpatialJoin
         IEnumerable<(TLeft Left, TRight Right)> Iterate()
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var candidates = new List<int>();
             foreach (var probe in left)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ArgumentNullException.ThrowIfNull(probe.Key);
-                foreach (var candidate in right.Search(probe.Value, cancellationToken))
+                right.SearchIndices(probe.Value, candidates, cancellationToken);
+                foreach (var position in candidates)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    var candidate = right.KeyAt(position);
                     var matches = predicate(probe.Key, candidate);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (matches)
