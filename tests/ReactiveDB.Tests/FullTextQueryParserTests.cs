@@ -52,4 +52,19 @@ public sealed class FullTextQueryParserTests
         await Assert.That(static () => FullTextQueryParser.Parse("a", new(true))).Throws<OperationCanceledException>();
         await Assert.That(FullTextQueryParser.Parse("alpha beta", CancellationToken.None).Right!.Text).IsEqualTo("beta");
     }
+
+    /// <summary>Bounds output height even when parser recursion stays shallow.</summary>
+    /// <param name="separator">Explicit or implicit boolean separator.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(" OR ")]
+    [Arguments(" ")]
+    public async Task FlatChainsAreBounded(string separator)
+    {
+        const int LargeTermCount = 100_000;
+        var excessive = string.Join(separator, Enumerable.Repeat("x", LargeTermCount));
+        await Assert.That(() => FullTextQueryParser.Parse(excessive, CancellationToken.None)).Throws<FormatException>();
+        var boundary = string.Join(separator, Enumerable.Repeat("x", NestingLimit));
+        await Assert.That(FullTextQueryParser.Parse(boundary, CancellationToken.None).Height).IsEqualTo(NestingLimit);
+    }
 }

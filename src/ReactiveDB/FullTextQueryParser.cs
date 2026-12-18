@@ -59,6 +59,23 @@ internal sealed class FullTextQueryParser
         return result;
     }
 
+    /// <summary>Creates a node while bounding the resulting tree height.</summary>
+    /// <param name="kind">Operator.</param>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <returns>Bounded syntax node.</returns>
+    /// <exception cref="FormatException">Tree height exceeds the limit.</exception>
+    private static FullTextQueryNode CreateNode(string kind, FullTextQueryNode left, FullTextQueryNode? right)
+    {
+        var node = new FullTextQueryNode(kind, string.Empty, left, right);
+        if (node.Height > MaximumDepth)
+        {
+            throw new FormatException("Search tree height limit exceeded.");
+        }
+
+        return node;
+    }
+
     /// <summary>Parses an expression at a minimum precedence.</summary>
     /// <param name="minimum">Precedence.</param>
     /// <param name="depth">Depth.</param>
@@ -89,7 +106,7 @@ internal sealed class FullTextQueryParser
                 Next();
             }
 
-            left = new(operation, string.Empty, left, Expression(precedence + 1, depth + 1));
+            left = CreateNode(operation, left, Expression(precedence + 1, depth + 1));
         }
     }
 
@@ -105,7 +122,7 @@ internal sealed class FullTextQueryParser
         Next();
         if (token == "NOT")
         {
-            left = new("NOT", string.Empty, Expression(NotPrecedence, depth + 1), null);
+            left = CreateNode("NOT", Expression(NotPrecedence, depth + 1), null);
         }
         else if (token == "(")
         {

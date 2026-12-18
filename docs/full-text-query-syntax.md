@@ -8,3 +8,5 @@ and missing operands throw FormatException. Nesting is limited to 64 expression
 levels, including unary operators. Cancellation is checked while scanning and
 building nodes. Syntax nodes expose Kind, Text, Left and Right for ranking
 integration; parsing does not execute SQL or tokenize documents.
+
+Output syntax trees are also limited to height 64, including flat boolean chains.

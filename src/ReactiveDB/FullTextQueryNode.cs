@@ -9,4 +9,8 @@ namespace ReactiveDB;
 /// <param name="Text">Text.</param>
 /// <param name="Left">Left.</param>
 /// <param name="Right">Right.</param>
-internal sealed record FullTextQueryNode(string Kind, string Text, FullTextQueryNode? Left, FullTextQueryNode? Right);
+internal sealed record FullTextQueryNode(string Kind, string Text, FullTextQueryNode? Left, FullTextQueryNode? Right)
+{
+    /// <summary>Gets the height of this syntax subtree.</summary>
+    internal int Height { get; } = 1 + Math.Max(Left?.Height ?? 0, Right?.Height ?? 0);
+}
