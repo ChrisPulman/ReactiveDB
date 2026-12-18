@@ -669,7 +669,9 @@ This returns offsets of 10 and 12 for sensor a and a null for sensor b. With mat
 | `l.t <= r.t` | Earliest at or after | `AtOrAfter` |
 | `l.t < r.t` | Earliest after | `After` |
 
-The right input is indexed once per enumeration. Equal times select the first eligible right row in input order. Null times never match. Use `IS NOT DISTINCT FROM` on a partition key to match two null keys. Use `LEFT`, `RIGHT` or `FULL` after `ASOF` to keep unmatched rows on the specified sides. `ASOF SEMI JOIN` and `ASOF ANTI JOIN` select left rows with and without a match, respectively.
+The right input is indexed once per enumeration. Equal times select the first eligible right row in the right input's encounter order, in every direction. `VALUES` lists and derived tables with `ORDER BY` have a defined encounter order. Tables, views and other inputs without `ORDER BY` promise no row order, so the winner among their tied rows is unspecified. To choose one deterministically, order the right input by the time and a complete tie breaker, for example `(SELECT * FROM quotes ORDER BY tick, seq DESC) q`, or deduplicate it first. Null times never match. Use `IS NOT DISTINCT FROM` on a partition key to match two null keys. Use `LEFT`, `RIGHT` or `FULL` after `ASOF` to keep unmatched rows on the specified sides. `ASOF SEMI JOIN` and `ASOF ANTI JOIN` select left rows with and without a match, respectively.
+
+The ON condition must contain exactly one ordering comparison and may add `=` or `IS NOT DISTINCT FROM` comparisons between columns of opposite inputs, joined by `AND`. Other conditions fail with a `FormatException` such as `Invalid ASOF condition 'a.t >= b.t OR a.k = b.k': Unsupported predicate at 'OR'; combine comparisons with AND.`
 
 `POSITIONAL JOIN` streams both inputs and fills missing columns with nulls until the longer input ends. Specify the order inside each input when pairing depends on a particular sort order.
 
