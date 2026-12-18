@@ -36,7 +36,7 @@ internal static class SqlByteSize
             return SqlStringFormat.Bind(args);
         }
 
-        if (name is not ("FORMAT_BYTES" or "FORMATREADABLESIZE"))
+        if (name is not ("FORMAT_BYTES" or "FORMATREADABLESIZE" or "PARSE_FORMATTED_BYTES"))
         {
             return null;
         }
@@ -44,6 +44,11 @@ internal static class SqlByteSize
         if (args.Count != 1)
         {
             throw new FormatException($"{name} requires one argument.");
+        }
+
+        if (name == "PARSE_FORMATTED_BYTES")
+        {
+            return row => args[0](row) is { } input ? SqlParseFormattedBytes.Parse(input) : null;
         }
 
         return row => args[0](row) is { } value ? Format(Convert.ToInt64(value, CultureInfo.InvariantCulture)) : null;
