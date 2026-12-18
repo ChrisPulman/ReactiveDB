@@ -10,11 +10,22 @@ internal static class SqlExplain
     /// <summary>Binding-local diagnostics, isolated between concurrent callers.</summary>
     private static readonly AsyncLocal<List<object?[]>?> Capture = new();
 
-    /// <summary>Records a planner decision when diagnostics are requested.</summary>
-    /// <param name="key">Operator category.</param>
-    /// <param name="value">Actual bound decision.</param>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static void Record(string key, string value) => Capture.Value?.Add([key, value]);
+    /// <summary>Gets a value indicating whether to compute plan-only diagnostics.</summary>
+    internal static bool IsCapturing => Capture.Value is not null;
+
+    /// <summary>Records the bound access path and its exact snapshot candidate count.</summary>
+    /// <param name="path">Selected access path.</param>
+    /// <param name="candidates">Rows available before residual processing or early termination.</param>
+    internal static void Scan(string path, int candidates)
+    {
+        if (Capture.Value is not { } rows)
+        {
+            return;
+        }
+
+        rows.Add(["scan", path]);
+        rows.Add(["scan_candidate_rows", candidates.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+    }
 
     /// <summary>Captures already bound pipeline fields without formatting ordinary queries.</summary>
     /// <param name="names">Projection labels.</param>
@@ -26,18 +37,18 @@ internal static class SqlExplain
     /// <param name="window">Whether window processing is bound.</param>
     internal static void Plan(string[] names, bool filter, int order, int limit, int offset, bool aggregate, bool window)
     {
-        if (Capture.Value is null)
+        if (Capture.Value is not { } rows)
         {
             return;
         }
 
-        Record("projection", string.Join(", ", names));
-        Record("filter", filter.ToString());
-        Record("order", order.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Record("limit", limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Record("offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Record("aggregate", aggregate.ToString());
-        Record("window", window.ToString());
+        rows.Add(["projection", string.Join(", ", names)]);
+        rows.Add(["filter", filter.ToString()]);
+        rows.Add(["order", order.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        rows.Add(["limit", limit.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        rows.Add(["offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        rows.Add(["aggregate", aggregate.ToString()]);
+        rows.Add(["window", window.ToString()]);
     }
 
     /// <summary>Binds a SELECT and returns its recorded decisions.</summary>
@@ -100,7 +111,7 @@ internal static class SqlExplain
         try
         {
             result = CatalogQuery.Execute(text.ToString(), new(resolve, depth, instant, Bindings: bindings), token, sequences);
-            Record("result", string.Join(", ", result.Names));
+            rows.Add(["result", string.Join(", ", result.Names)]);
         }
         finally
         {
