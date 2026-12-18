@@ -218,6 +218,13 @@ internal static class ParquetPages
         return (levels, Expand(body[definitions..], compressed ? codec : 0, rawSize - definitions));
     }
 
+    /// <summary>Reads the encoding from the appropriate data page header.</summary>
+    /// <param name="page">Data page header.</param>
+    /// <param name="kind">Page version.</param>
+    /// <returns>The value encoding identifier.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static int ValueEncoding(Dictionary<int, object> page, int kind) => Number(page, kind == 0 ? Tag2 : Tag4);
+
     /// <summary>Decodes physical values.</summary>
     /// <param name="page">The page value.</param>
     /// <param name="kind">The kind value.</param>
@@ -263,13 +270,6 @@ internal static class ParquetPages
 
         return decoded;
     }
-
-    /// <summary>Reads the encoding from the appropriate data page header.</summary>
-    /// <param name="page">Data page header.</param>
-    /// <param name="kind">Page version.</param>
-    /// <returns>The value encoding identifier.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static int ValueEncoding(Dictionary<int, object> page, int kind) => Number(page, kind == 0 ? Tag2 : Tag4);
 
     /// <summary>Checks dictionary prerequisites.</summary>
     /// <param name="encoding">The encoding input.</param>
