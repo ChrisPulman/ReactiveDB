@@ -9,7 +9,7 @@ namespace ReactiveDB.Benchmarks;
 /// <summary>Measures bounded checkpoint page reads.</summary>
 [MemoryDiagnoser]
 [System.Diagnostics.DebuggerDisplay("Checkpoint page read")]
-public sealed class CheckpointPageReadBenchmarks : IDisposable
+public class CheckpointPageReadBenchmarks : IDisposable
 {
     /// <summary>Input page stream.</summary>
     private MemoryStream _stream = null!;
@@ -38,11 +38,25 @@ public sealed class CheckpointPageReadBenchmarks : IDisposable
     /// <summary>Releases the fixture stream.</summary>
     [GlobalCleanup]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _stream.Dispose();
+    public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
 
     /// <summary>Materializes the requested payload.</summary>
     /// <returns>The page payload.</returns>
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<ReadOnlyMemory<byte>> ReadPage() => DatabaseCheckpointPages.ReadAsync(_stream, 0, CancellationToken.None);
+
+    /// <summary>Releases the fixture stream when disposing.</summary>
+    /// <param name="disposing">Whether managed resources should be released.</param>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _stream?.Dispose();
+        }
+    }
 }
