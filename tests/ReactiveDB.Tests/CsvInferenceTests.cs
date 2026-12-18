@@ -99,4 +99,35 @@ public sealed class CsvInferenceTests
 
         await Assert.That(reader.Read()).IsEqualTo(-1);
     }
+
+    /// <summary>Resolves case-insensitive collisions in generated fallback names.</summary>
+    /// <param name="header">Original names.</param>
+    /// <param name="first">Retained first name.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("column1,column1", "column1")]
+    [Arguments("COLUMN1,", "COLUMN1")]
+    public async Task UniqueGeneratedNames(string header, string first)
+    {
+        using var reader = new StringReader($"{header}\r\n1,2\r\n");
+        var rows = await reader.QueryCsvAutoAsync(Query, CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo(1);
+        await Assert.That(rows[0][first]).IsEqualTo(1L);
+        const long second = 2;
+        await Assert.That(rows[0]["column1_"]).IsEqualTo(second);
+    }
+
+    /// <summary>Continues resolving collisions until the generated name is unique.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task RepeatedGeneratedCollision()
+    {
+        using var reader = new StringReader("column2,column2_,column2\r\n1,2,3\r\n");
+        var rows = await reader.QueryCsvAutoAsync(Query, CancellationToken.None).ToArrayAsync();
+        const long second = 2;
+        const long third = 3;
+        await Assert.That(rows[0]["column2"]).IsEqualTo(1L);
+        await Assert.That(rows[0]["column2_"]).IsEqualTo(second);
+        await Assert.That(rows[0]["column2__"]).IsEqualTo(third);
+    }
 }

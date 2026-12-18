@@ -42,8 +42,9 @@ public static partial class CsvQueryExtensions
         var complete = prefix.Length == sampleLimit ? CompleteSample(prefix) : prefix;
         using var sampleReader = new StringReader(complete);
         var records = await Csv.ReadAsync(sampleReader, options, token).ToArrayAsync(token).ConfigureAwait(false);
-        var schema = InferSchema(records);
-        if (HasInferredHeader(records))
+        var header = HasInferredHeader(records);
+        var schema = InferSchema(records, header);
+        if (header)
         {
             await using var writer = new StringWriter(CultureInfo.InvariantCulture);
             var names = new List<string?>(schema.Keys).ToArray();
@@ -61,8 +62,9 @@ public static partial class CsvQueryExtensions
 
     /// <summary>Creates ordered converters for sampled records.</summary>
     /// <param name="records">Sample rows.</param>
+    /// <param name="header">Whether the first row contains names.</param>
     /// <returns>Schema.</returns>
-    private static Dictionary<string, Func<string, object?>> InferSchema(string?[][] records)
+    private static Dictionary<string, Func<string, object?>> InferSchema(string?[][] records, bool header)
     {
         var schema = new Dictionary<string, Func<string, object?>>(StringComparer.OrdinalIgnoreCase);
         if (records.Length == 0)
@@ -71,7 +73,6 @@ public static partial class CsvQueryExtensions
         }
 
         var width = records[0].Length;
-        var header = HasInferredHeader(records);
         for (var column = 0; column < width; column++)
         {
             var type = InferColumn(records, column, header ? 1 : 0);
@@ -79,6 +80,15 @@ public static partial class CsvQueryExtensions
             if (string.IsNullOrWhiteSpace(name) || schema.ContainsKey(name))
             {
                 name = $"column{column}";
+            }
+
+            var stem = name;
+            var suffixLength = 0;
+            while (schema.ContainsKey(name))
+            {
+                suffixLength++;
+                string suffix = new('_', suffixLength);
+                name = string.Concat(stem, suffix);
             }
 
             schema.Add(name, value => ConvertInferred(value, type));
