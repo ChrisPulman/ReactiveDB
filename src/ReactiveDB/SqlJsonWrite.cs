@@ -226,19 +226,21 @@ internal static class SqlJsonWrite
     private static void WriteMap(Utf8JsonWriter writer, SqlMap map)
     {
         writer.WriteStartObject();
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in map)
+        var names = map.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+        for (var index = 0; index < map.Count; index++)
         {
+            var entry = map[index];
             var key = entry.Key;
             var name = key switch
             {
+                Int128 integerKey => integerKey.ToString(CultureInfo.InvariantCulture),
                 string textKey => textKey,
                 bool booleanKey => booleanKey ? "true" : "false",
                 IConvertible scalar when Type.GetTypeCode(key.GetType()) is >= TypeCode.SByte and <= TypeCode.Decimal => scalar.ToString(CultureInfo.InvariantCulture),
                 _ => throw new FormatException("Unsupported JSON map key type."),
             };
 
-            if (!names.Add(name))
+            if (names is not null && !names.Add(name))
             {
                 throw new FormatException("Map keys produce duplicate JSON property names.");
             }

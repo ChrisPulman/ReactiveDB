@@ -13,6 +13,8 @@ public sealed class MapJsonProjectionTests
     /// <returns>Completion.</returns>
     [Test]
     [Arguments("to_json(map())", "{}")]
+    [Arguments("to_json(map([CAST('170141183460469231731687303715884105727' AS HUGEINT)],[1]))", "{\"170141183460469231731687303715884105727\":1}")]
+    [Arguments("to_json(map([CAST('-170141183460469231731687303715884105728' AS HUGEINT)],[1]))", "{\"-170141183460469231731687303715884105728\":1}")]
     [Arguments("to_json(map(['b','a'],[2,1]))", "{\"b\":2,\"a\":1}")]
     [Arguments("to_json(map([2,1],[NULL,3]))", "{\"2\":null,\"1\":3}")]
     [Arguments("to_json(map([true,false],[1,2]))", "{\"true\":1,\"false\":2}")]
