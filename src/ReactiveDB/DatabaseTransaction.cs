@@ -46,7 +46,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     public DatabaseSnapshot Basis { get; }
 
     /// <summary>Gets the UTC instant shared by all SQL statements in this transaction.</summary>
-    internal DateTime Started { get; } = TimeProvider.System.GetUtcNow().UtcDateTime;
+    internal SqlTransactionContext Started { get; } = new();
 
     /// <summary>Gets the staging handles with their transaction-local change sets.</summary>
     internal IReadOnlyDictionary<string, ITableState> Writes => _writes;

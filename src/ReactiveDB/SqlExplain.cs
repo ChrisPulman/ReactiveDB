@@ -49,7 +49,7 @@ internal static class SqlExplain
     /// <param name="token">Cancellation token.</param>
     /// <returns>Explain rows, or null for ordinary statements.</returns>
     /// <exception cref="FormatException">The input is not an EXPLAIN SELECT.</exception>
-    internal static SqlResult? Bind(string sql, Func<string, ISqlSource> resolve, int depth, SqlSequenceBindings? sequences, DateTime instant, CancellationToken token)
+    internal static SqlResult? Bind(string sql, Func<string, ISqlSource> resolve, int depth, SqlSequenceBindings? sequences, SqlTransactionContext? instant, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(sql);
         ArgumentNullException.ThrowIfNull(resolve);

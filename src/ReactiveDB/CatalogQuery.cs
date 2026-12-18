@@ -27,9 +27,9 @@ internal static class CatalogQuery
         CancellationToken cancellationToken,
         int depth = 0,
         SqlSequenceBindings? sequences = null,
-        DateTime started = default)
+        SqlTransactionContext? started = default)
     {
-        var instant = started == default ? TimeProvider.System.GetUtcNow().UtcDateTime : started;
+        var instant = started ?? new SqlTransactionContext();
         if (sql.Contains("table_info", StringComparison.OrdinalIgnoreCase))
         {
             (sql, resolve) = SqlTableInfo.Prepare(sql, resolve);

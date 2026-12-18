@@ -26,7 +26,7 @@ internal sealed class SqlReturning<T>
     /// <param name="rows">Destination for projected values.</param>
     /// <param name="started">Transaction start.</param>
     /// <exception cref="InvalidOperationException">A wildcard requires mapped columns.</exception>
-    internal SqlReturning(Match command, IReadOnlyDictionary<string, Func<T, object?>> columns, List<Row> rows, DateTime started)
+    internal SqlReturning(Match command, IReadOnlyDictionary<string, Func<T, object?>> columns, List<Row> rows, SqlTransactionContext? started)
     {
         var bindings = new Dictionary<string, Func<T, object?>>(columns, StringComparer.OrdinalIgnoreCase);
         if (command.Groups["merge"].Success)
