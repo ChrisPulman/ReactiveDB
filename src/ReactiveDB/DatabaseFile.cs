@@ -114,10 +114,11 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return command.Affected;
     }
 
-    /// <summary>Runs and measures one durable transaction.</summary>
+    /// <summary>Runs and measures one file-backed transaction.</summary>
     /// <param name="write">Transaction callback.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Committed version.</returns>
+    /// <remarks>A successful commit confirms publication, not survival after machine or power loss.</remarks>
     public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
     {
         var started = PersistenceMetrics.Start();
