@@ -146,11 +146,32 @@ static async Task RecordDependenciesAsync(string assetsPath, string summaryPath,
 {
     await using var stream = File.OpenRead(assetsPath);
     using var assets = await JsonDocument.ParseAsync(stream);
+    var rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+    var nativeRuntimePack = $"Microsoft.NETCore.App.Runtime.NativeAOT.{rid}";
+    string? nativeRuntimeVersion = null;
+    foreach (var dependency in assets.RootElement.GetProperty("project").GetProperty("frameworks").GetProperty(framework).GetProperty("downloadDependencies").EnumerateArray())
+    {
+        if (!dependency.GetProperty("name").ValueEquals(nativeRuntimePack))
+        {
+            continue;
+        }
+
+        nativeRuntimeVersion = dependency.GetProperty("version").GetString();
+        break;
+    }
+
+    if (string.IsNullOrEmpty(nativeRuntimeVersion))
+    {
+        throw new InvalidDataException($"Missing Native AOT runtime pack {nativeRuntimePack} for {framework}.");
+    }
+
     var report = new StringBuilder();
     _ = report.AppendLine()
         .AppendLine($"### Restored package inventory ({framework})")
         .AppendLine()
         .AppendLine($"ReactiveDB artifact SHA-256: `{Convert.ToHexString(packageHash)}`")
+        .AppendLine()
+        .AppendLine($"Native AOT runtime pack: `{nativeRuntimePack}` `{nativeRuntimeVersion}`")
         .AppendLine()
         .AppendLine("| Package/version | NuGet SHA-512 |")
         .AppendLine("| --- | --- |");
