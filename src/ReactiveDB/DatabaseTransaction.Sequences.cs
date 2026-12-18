@@ -65,12 +65,21 @@ public sealed partial class DatabaseTransaction
     /// <param name="output">Projected rows.</param>
     /// <param name="cancellationToken">Statement cancellation.</param>
     /// <returns>Affected rows.</returns>
-    internal ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    internal async ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
-        var before = Sequences;
-        return before.IsEmpty
-            ? ExecuteStatementAsync(sql, output, cancellationToken)
-            : GuardAsync(before, sql, output, cancellationToken);
+        var transaction = Started;
+        Started = transaction.Statement(sql);
+        try
+        {
+            var before = Sequences;
+            return before.IsEmpty
+                ? await ExecuteStatementAsync(sql, output, cancellationToken).ConfigureAwait(false)
+                : await GuardAsync(before, sql, output, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            Started = transaction;
+        }
     }
 
     /// <summary>Finishes a sequence query within the current transaction.</summary>

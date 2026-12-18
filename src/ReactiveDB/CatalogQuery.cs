@@ -31,14 +31,26 @@ internal static class CatalogQuery
     {
         (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
         var instant = started ?? new SqlTransactionContext();
+        var root = instant.Query is null;
+        if (root)
+        {
+            instant = instant.Statement(sql);
+            var original = resolve;
+            var sources = new System.Collections.Concurrent.ConcurrentDictionary<string, ISqlSource>(StringComparer.OrdinalIgnoreCase);
+            resolve = name => sources.GetOrAdd(name, static (key, source) => source(key) is ITableState table ? table.Fork(false) : source(key), original);
+        }
+
         if (sql.Contains("table_info", StringComparison.OrdinalIgnoreCase))
         {
             (sql, resolve) = SqlTableInfo.Prepare(sql, resolve);
         }
 
-        return SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
+        var result = SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
             ?? SqlDescribe.Bind(sql, resolve, cancellationToken)
             ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant), cancellationToken), cancellationToken, sequences, instant);
+        return root
+            ? SqlStatementRows.Bind(result, () => Execute(sql, resolve, cancellationToken, depth, sequences, (started ?? instant).Statement(sql)), cancellationToken)
+            : result;
     }
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>
