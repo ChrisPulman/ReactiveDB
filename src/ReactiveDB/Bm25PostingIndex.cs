@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Immutable positional posting snapshot with positive BM25 relevance scores.</summary>
 internal sealed class Bm25PostingIndex
 {
+    /// <summary>Number of sorted runs combined by each merge.</summary>
+    private const int MergeFanIn = 2;
+
     /// <summary>Document keys in stable source order.</summary>
     private readonly object[] _keys;
 
@@ -82,7 +85,7 @@ internal sealed class Bm25PostingIndex
     internal IReadOnlyList<KeyValuePair<object, double>> Search(IReadOnlyList<IReadOnlyList<string>> phrases, bool conjunctive, double k1, double b, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(phrases);
-        List<IReadOnlyList<(string Text, int Position)>> converted = [];
+        var converted = new List<IReadOnlyList<(string Text, int Position)>>(phrases.Count);
         foreach (var phrase in phrases)
         {
             converted.Add(ConvertTokens(phrase));
@@ -120,7 +123,7 @@ internal sealed class Bm25PostingIndex
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var frequencies = new List<Dictionary<int, int>>();
+        var frequencies = new List<Dictionary<int, int>>(phrases.Count);
         foreach (var phrase in phrases)
         {
             ArgumentNullException.ThrowIfNull(phrase);
@@ -162,7 +165,7 @@ internal sealed class Bm25PostingIndex
     private static List<(string Text, int Position)> ConvertTokens(IReadOnlyList<string> tokens)
     {
         ArgumentNullException.ThrowIfNull(tokens);
-        List<(string Text, int Position)> converted = [];
+        var converted = new List<(string Text, int Position)>(tokens.Count);
         for (var position = 0; position < tokens.Count; position++)
         {
             converted.Add((tokens[position], position));
@@ -172,24 +175,79 @@ internal sealed class Bm25PostingIndex
     }
 
     /// <summary>Orders results stably without changing equal-score source order.</summary>
-    /// <param name="results">The results value.</param>
+    /// <param name="results">Results in source order.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>The computed result.</returns>
-    private static List<KeyValuePair<object, double>> StableRank(List<KeyValuePair<object, double>> results)
+    private static List<KeyValuePair<object, double>> StableRank(List<KeyValuePair<object, double>> results, CancellationToken cancellationToken)
     {
-        for (var i = 1; i < results.Count; i++)
+        var hits = CollectionsMarshal.AsSpan(results);
+        for (var index = 1; index < hits.Length; index++)
         {
-            var current = results[i];
-            var j = i;
-            while (j > 0 && results[j - 1].Value < current.Value)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (hits[index - 1].Value >= hits[index].Value)
             {
-                results[j] = results[j - 1];
-                j--;
+                continue;
             }
 
-            results[j] = current;
+            var pool = System.Buffers.ArrayPool<KeyValuePair<object, double>>.Shared;
+            var buffer = pool.Rent(hits.Length / MergeFanIn);
+            try
+            {
+                MergeRank(hits, buffer, cancellationToken);
+            }
+            finally
+            {
+                pool.Return(buffer, clearArray: true);
+            }
+
+            break;
         }
 
         return results;
+    }
+
+    /// <summary>Stably merges descending runs using scratch space for only the left half.</summary>
+    /// <param name="hits">Contiguous source-ordered hits.</param>
+    /// <param name="scratch">Reusable merge storage.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    private static void MergeRank(Span<KeyValuePair<object, double>> hits, Span<KeyValuePair<object, double>> scratch, CancellationToken cancellationToken)
+    {
+        if (hits.Length <= 1)
+        {
+            return;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var middle = hits.Length / MergeFanIn;
+        MergeRank(hits[..middle], scratch, cancellationToken);
+        MergeRank(hits[middle..], scratch, cancellationToken);
+        if (hits[middle - 1].Value >= hits[middle].Value)
+        {
+            return;
+        }
+
+        hits[..middle].CopyTo(scratch);
+        var left = 0;
+        var right = middle;
+        var output = 0;
+        while (left < middle && right < hits.Length)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (scratch[left].Value >= hits[right].Value)
+            {
+                hits[output] = scratch[left];
+                left++;
+            }
+            else
+            {
+                hits[output] = hits[right];
+                right++;
+            }
+
+            output++;
+        }
+
+        scratch[left..middle].CopyTo(hits[output..]);
     }
 
     /// <summary>Scores matching document ordinals.</summary>
@@ -227,7 +285,7 @@ internal sealed class Bm25PostingIndex
             }
         }
 
-        return StableRank(results);
+        return StableRank(results, cancellationToken);
     }
 
     /// <summary>Finds positional phrase frequencies.</summary>

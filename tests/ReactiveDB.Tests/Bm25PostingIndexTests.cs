@@ -97,4 +97,35 @@ public sealed class Bm25PostingIndexTests
         var tied = new Bm25PostingIndex((IEnumerable<KeyValuePair<object, IReadOnlyList<string>>>)[new(Second, ["a"]), new(1, ["a"])], CancellationToken.None);
         await Assert.That(tied.Search([["a"]], true, 1, 1, CancellationToken.None)[0].Key).IsEqualTo(Second);
     }
+
+    /// <summary>Orders ascending source scores by relevance and preserves equal-score source ties.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task AscendingScores()
+    {
+        KeyValuePair<object, IReadOnlyList<string>>[] documents =
+            [new(1, ["a", "b", "b", "b"]), new(Second, ["a", "b", "b"]), new(Third, ["a", "b"]), new(Fourth, ["a"])];
+        var index = new Bm25PostingIndex(documents, CancellationToken.None);
+        var results = index.Search([["a"]], false, DefaultK, DefaultB, CancellationToken.None);
+        await Assert.That(results[1].Key).IsEqualTo(Third);
+        await Assert.That(results[Second].Key).IsEqualTo(Second);
+        await Assert.That(results[0].Key).IsEqualTo(Fourth);
+        await Assert.That(results[Third].Key).IsEqualTo(1);
+    }
+
+    /// <summary>Retains source order for equal scores split across an odd-sized merge.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task StableAcrossRuns()
+    {
+        KeyValuePair<object, IReadOnlyList<string>>[] documents =
+            [new("first", ["a"]), new("middle", ["a", "b"]), new("second", ["a"]), new("long", ["a", "b", "b"]), new("third", ["a"])];
+        var index = new Bm25PostingIndex(documents, CancellationToken.None);
+        var results = index.Search([["a"]], false, DefaultK, DefaultB, CancellationToken.None);
+        await Assert.That(results[0].Key).IsEqualTo("first");
+        await Assert.That(results[1].Key).IsEqualTo("second");
+        await Assert.That(results[Second].Key).IsEqualTo("third");
+        await Assert.That(results[Third].Key).IsEqualTo("middle");
+        await Assert.That(results[Fourth].Key).IsEqualTo("long");
+    }
 }
