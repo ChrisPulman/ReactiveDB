@@ -13,6 +13,9 @@ internal static class ParquetPages
     /// <summary>Parquet BYTE_STREAM_SPLIT encoding identifier.</summary>
     private const int ByteStreamSplitEncoding = 9;
 
+    /// <summary>Adaptive lossless floating point encoding identifier.</summary>
+    private const int AlpEncoding = 10;
+
     /// <summary>Wire format constant Tag2.</summary>
     private const int Tag2 = 2;
 
@@ -244,6 +247,10 @@ internal static class ParquetPages
         else if (encoding == ByteStreamSplitEncoding)
         {
             decoded = ParquetByteStreamSplit.Decode(type, values, present, width);
+        }
+        else if (encoding == AlpEncoding)
+        {
+            decoded = ParquetAlp.Decode(type, values, present);
         }
         else if (IsDictionaryEncoding(encoding, dictionary, values))
         {
