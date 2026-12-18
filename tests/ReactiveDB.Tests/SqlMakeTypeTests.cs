@@ -26,6 +26,22 @@ public sealed class SqlMakeTypeTests
         }
     }
 
+    /// <summary>Materializes TYPE results without losing their declaration.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task Materializes()
+    {
+        const long expectedRows = 3;
+        var database = new Database();
+        await Assert.That(await database.ExecuteSqlAsync("CREATE TABLE types AS SELECT make_type('DECIMAL',10,2) AS value FROM range(3)", CancellationToken.None)).IsEqualTo(expectedRows);
+        await foreach (var row in database.Current.QuerySql("SELECT value FROM types", CancellationToken.None))
+        {
+            await Assert.That(((SqlLogicalType)row["value"]!).Name).IsEqualTo("DECIMAL(10,2)");
+        }
+
+        await Assert.That(async () => await database.ExecuteSqlAsync("INSERT INTO types VALUES (1)", CancellationToken.None)).Throws<InvalidCastException>();
+    }
+
     /// <summary>Rejects malformed parameters.</summary>
     /// <param name="expression">Invalid expression.</param>
     /// <returns>Test completion.</returns>
