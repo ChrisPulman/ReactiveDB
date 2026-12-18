@@ -91,10 +91,10 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         var key = Key(obj).AsSpan();
         Span<byte> buffer = stackalloc byte[(HashBlockLength * MaximumBytesPerCharacter) + HashWordLength - 1];
         var pending = 0;
-        while (!key.IsEmpty)
+        while (key.Length > HashBlockLength)
         {
-            var length = Math.Min(key.Length, HashBlockLength);
-            if (key.Length > HashBlockLength && char.IsHighSurrogate(key[length - 1]))
+            var length = HashBlockLength;
+            if (char.IsHighSurrogate(key[length - 1]))
             {
                 // Keep surrogate pairs together across encoding blocks.
                 length--;
@@ -110,7 +110,8 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
             key = key[length..];
         }
 
-        hash.AddBytes(buffer[..pending]);
+        var finalLength = pending + Encoding.UTF8.GetBytes(key, buffer[pending..]);
+        hash.AddBytes(buffer[..finalLength]);
         return hash.ToHashCode();
     }
 
