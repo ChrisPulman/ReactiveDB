@@ -257,7 +257,15 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="item">Bound projection.</param>
     /// <param name="state">Accumulated values.</param>
     /// <returns>Final scalar value.</returns>
-    private static object? Finish(in Projection item, State state) => item.Operation switch
+    private static object? Finish(in Projection item, State state) => item.Operation == "LTTB"
+        ? ((SqlLttb?)state.Selected)?.Result(item.ArgLimit, CancellationToken.None) ?? []
+        : FinishValue(item, state);
+
+    /// <summary>Finishes ordinary aggregate values.</summary>
+    /// <param name="item">Projection.</param>
+    /// <param name="state">State.</param>
+    /// <returns>Result.</returns>
+    private static object? FinishValue(in Projection item, State state) => item.Operation switch
     {
         CountOperation => state.Count,
         SqlBitStringAggregate.Name => ((SqlBitStringAggregate?)state.Selected)?.Result(),
@@ -707,6 +715,12 @@ internal sealed partial class SqlAggregate<T>
                 return BindArgExtrema(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
+            if (operation == "LTTB")
+            {
+                RequiresScan = true;
+                return BindLttb(argument, columns, distinct, predicate, order);
+            }
+
             if (Paired(operation, argument))
             {
                 RequiresScan = true;
@@ -1000,6 +1014,25 @@ internal sealed partial class SqlAggregate<T>
             return new(operation, Argument(argument, columns), distinct, filter);
         }
 
+        /// <summary>Binds triangle sampling arguments.</summary>
+        /// <param name="argument">Arguments.</param>
+        /// <param name="columns">Bindings.</param>
+        /// <param name="distinct">Distinct modifier.</param>
+        /// <param name="predicate">Filter.</param>
+        /// <param name="order">Ordering.</param>
+        /// <returns>Projection.</returns>
+        /// <exception cref="FormatException">Unsupported arguments.</exception>
+        private Projection BindLttb(string argument, Dictionary<string, Func<T, object?>> columns, bool distinct, Func<T, bool?>? predicate, string? order)
+        {
+            var parts = SqlGrammar.Split(argument);
+            if (distinct || parts.Length != SqlLttb.Minimum || (order is not null && !string.Equals(order.Trim(), parts[0], StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new FormatException("LTTB requires x, y, n and optional ORDER BY x.");
+            }
+
+            return new("LTTB", Argument(parts[0], columns), false, predicate, Second: Argument(parts[1], columns), ArgLimit: SqlLttb.BindCount(parts[2]));
+        }
+
         /// <summary>Binds Boolean reductions through numeric or ordered accumulators.</summary>
         /// <param name="operation">Function name.</param>
         /// <param name="argument">Predicate expression.</param>
@@ -1107,38 +1140,13 @@ internal sealed partial class SqlAggregate<T>
         public void Add(in Projection item, T row, Comparison<object?> compare)
         {
             var value = item.Read(row);
-            if (SqlHistogram.Supports(item.Operation))
+            if (item.Operation == "LTTB")
             {
-                AddHistogram(item, value, row);
+                ((SqlLttb)(Selected ??= new SqlLttb())).Add(value, item.Second!(row));
                 return;
             }
 
-            if (item.Second is { } second)
-            {
-                AddPair(item, value, second(row), row);
-                return;
-            }
-
-            if (!Accept(item, value))
-            {
-                return;
-            }
-
-            var operation = item.Operation;
-            Count++;
-            if (item.Terms is not null)
-            {
-                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, operation == ModeOperation));
-                ordered.Add(row, value, operation is not (FirstOperation or LastOperation or "ANY_VALUE"), operation == LastOperation);
-            }
-            else if (item.IsDispersion)
-            {
-                ((SqlDispersion)(Selected ??= new SqlDispersion())).Add(value!, Count);
-            }
-            else
-            {
-                AddUnordered(item, value, compare);
-            }
+            AddValue(item, value, row, compare);
         }
 
         /// <summary>Removes a previously counted input from a sliding numeric aggregate.</summary>
@@ -1194,6 +1202,47 @@ internal sealed partial class SqlAggregate<T>
             }
 
             AddStatisticPair(item, y, x, row);
+        }
+
+        /// <summary>Accumulates ordinary aggregates.</summary>
+        /// <param name="item">Projection.</param>
+        /// <param name="value">Input.</param>
+        /// <param name="row">Row.</param>
+        /// <param name="compare">Comparator.</param>
+        private void AddValue(in Projection item, object? value, T row, Comparison<object?> compare)
+        {
+            if (SqlHistogram.Supports(item.Operation))
+            {
+                AddHistogram(item, value, row);
+                return;
+            }
+
+            if (item.Second is { } second)
+            {
+                AddPair(item, value, second(row), row);
+                return;
+            }
+
+            if (!Accept(item, value))
+            {
+                return;
+            }
+
+            var operation = item.Operation;
+            Count++;
+            if (item.Terms is not null)
+            {
+                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, operation == ModeOperation));
+                ordered.Add(row, value, operation is not (FirstOperation or LastOperation or "ANY_VALUE"), operation == LastOperation);
+            }
+            else if (item.IsDispersion)
+            {
+                ((SqlDispersion)(Selected ??= new SqlDispersion())).Add(value!, Count);
+            }
+            else
+            {
+                AddUnordered(item, value, compare);
+            }
         }
 
         /// <summary>Accumulates paired statistics and value-associated extrema.</summary>

@@ -75,7 +75,7 @@ internal sealed partial class SqlAggregate<T>
         {
             cancellationToken.ThrowIfCancellationRequested();
             entry.Key.CopyTo(values, 0);
-            Complete(values, entry.Value, results, sink);
+            Complete(values, entry.Value, results, sink, cancellationToken);
         }
 
         return results;
@@ -145,7 +145,7 @@ internal sealed partial class SqlAggregate<T>
                     values[bucket.Positions[index]] = entry.Key[index];
                 }
 
-                Complete(values, entry.Value, results, sink);
+                Complete(values, entry.Value, results, sink, token);
             }
         }
 
@@ -157,11 +157,18 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="states">Reduction states.</param>
     /// <param name="results">Accepted output rows.</param>
     /// <param name="sink">Optional completed output consumer.</param>
-    private void Complete(object?[] values, State[] states, List<Dictionary<string, object?>> results, Action<Dictionary<string, object?>>? sink)
+    /// <param name="cancellationToken">Completion cancellation.</param>
+    private void Complete(object?[] values, State[] states, List<Dictionary<string, object?>> results, Action<Dictionary<string, object?>>? sink, CancellationToken cancellationToken)
     {
         for (var index = 0; index < _items.Count; index++)
         {
             var item = _items[index];
+            if (item.Operation == "LTTB")
+            {
+                values[_keys.Count + index] = ((SqlLttb?)states[index].Selected)?.Result(item.ArgLimit, cancellationToken) ?? [];
+                continue;
+            }
+
             values[_keys.Count + index] = SqlPairedStats.Supports(item.Operation) ? states[index].Selected : Finish(item, states[index]);
         }
 
