@@ -143,12 +143,8 @@ internal static class SqlIndexScan
         }
         else if (Array.Find(table.Lookups, lookup => lookup.Projection.Positions.Length == 1 && lookup.Projection.Positions[0] == offset) is { } lookup)
         {
-            foreach (var key in keys)
-            {
-                owners.UnionWith(lookup.Groups.GetValueOrDefault(key, ImmutableHashSet<object>.Empty));
-            }
-
             SqlExplain.Record("scan", "lookup index IN");
+            return GroupAsync(rows, LookupOwners(lookup.Groups, keys), token);
         }
         else
         {
@@ -156,6 +152,33 @@ internal static class SqlIndexScan
         }
 
         return GroupAsync(rows, owners.ToImmutable(), token);
+    }
+
+    /// <summary>Combines distinct lookup groups while retaining the first immutable set.</summary>
+    /// <param name="groups">Captured owner groups.</param>
+    /// <param name="keys">Distinct typed keys.</param>
+    /// <returns>Matching owners.</returns>
+    private static ImmutableHashSet<object> LookupOwners(ImmutableDictionary<object, ImmutableHashSet<object>> groups, HashSet<object> keys)
+    {
+        var groupOwners = ImmutableHashSet<object>.Empty;
+        ImmutableHashSet<object>.Builder? mergedOwners = null;
+        foreach (var key in keys)
+        {
+            if (groups.TryGetValue(key, out var group))
+            {
+                if (groupOwners.IsEmpty)
+                {
+                    groupOwners = group;
+                }
+                else
+                {
+                    mergedOwners ??= groupOwners.ToBuilder();
+                    mergedOwners.UnionWith(group);
+                }
+            }
+        }
+
+        return mergedOwners?.ToImmutable() ?? groupOwners;
     }
 
     /// <summary>Converts non-null list constants to index keys.</summary>
