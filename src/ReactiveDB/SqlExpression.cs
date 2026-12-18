@@ -841,7 +841,7 @@ internal sealed partial class SqlExpression<T>(
             return row => SqlBits.Binary(args[0](row), args[1](row), name);
         }
 
-        return SqlError.Bind(name, args) ?? (name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args, columns));
+        return SqlStatementBindings.Bind(name, args, columns) ?? SqlError.Bind(name, args) ?? (name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args, columns));
     }
 
     /// <summary>Computes age from the UTC date captured by the transaction clock.</summary>
@@ -901,7 +901,9 @@ internal sealed partial class SqlExpression<T>(
     /// <returns>Parser positioned at the first token.</returns>
     private SqlExpression<SqlLambda> LambdaScope(int start, string[] names, bool reduce)
     {
-        var parser = new SqlExpression<SqlLambda>(text, SqlLambda.Scope(columns, names, reduce))
+        var scope = SqlLambda.Scope(columns, names, reduce);
+        SqlStatementBindings.Capture(columns)?.Map(scope);
+        var parser = new SqlExpression<SqlLambda>(text, scope)
         {
             _offset = start,
             _remaining = _remaining,

@@ -65,7 +65,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         }
 
         var context = SqlSequenceBindings.Bind(definition, SqlSequence.Empty, null, catalog.Random);
-        var input = CatalogQuery.Execute(definition, catalog.Resolve, cancellationToken, catalog.Depth + 1, context, catalog.Started, catalog.Random);
+        var input = CatalogQuery.Execute(definition, catalog with { Depth = catalog.Depth + 1 }, cancellationToken, context);
         if (input.Rows is SqlDeferred pending)
         {
             input = new(names, ReadDynamic(pending, cancellationToken));
@@ -88,7 +88,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             bindings.Add(names[index], row => row[source]);
         }
 
-        return SqlExtensions.Bind(input.Rows, statement, bindings, cancellationToken);
+        return SqlExtensions.Bind(input.Rows, statement, bindings, cancellationToken, queries: SqlSubqueries.Create(null, null, null, catalog.Bindings));
     }
 
     /// <summary>Resolves the projection before a definition becomes visible.</summary>
@@ -96,11 +96,12 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     /// <param name="labels">Optional public column list.</param>
     /// <param name="resolve">Staged sources.</param>
     /// <param name="token">Binding cancellation.</param>
+    /// <param name="bindings">Captured extension services.</param>
     /// <returns>Validated definition.</returns>
     /// <exception cref="FormatException">Duplicate labels or incompatible widths.</exception>
-    internal static async ValueTask<SqlView> CreateAsync(string query, string labels, Func<string, ISqlSource> resolve, CancellationToken token)
+    internal static async ValueTask<SqlView> CreateAsync(string query, string labels, Func<string, ISqlSource> resolve, CancellationToken token, SqlStatementBindings? bindings = null)
     {
-        var result = CatalogQuery.Execute(query, resolve, token, 1);
+        var result = CatalogQuery.Execute(query, new(resolve, 1, Bindings: bindings), token);
         string[]? categories = null;
         if (result.Rows is SqlDeferred pending)
         {

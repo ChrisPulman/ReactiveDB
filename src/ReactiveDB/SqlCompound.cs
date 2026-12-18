@@ -142,7 +142,7 @@ internal static class SqlCompound
             columns.Add(name, row => row[name]);
         }
 
-        return SqlExtensions.Bind(result.Rows, SqlGrammar.Parse($"SELECT * FROM combined {text[tail..]}"), columns, cancellationToken) with { Origin = result.Origin };
+        return SqlExtensions.Bind(result.Rows, SqlGrammar.Parse($"SELECT * FROM combined {text[tail..]}"), columns, cancellationToken, queries: queries) with { Origin = result.Origin };
     }
 
     /// <summary>Normalizes TABLE and source-first operands to ordinary projections.</summary>

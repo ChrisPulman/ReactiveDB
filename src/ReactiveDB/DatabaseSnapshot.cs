@@ -35,6 +35,9 @@ public sealed class DatabaseSnapshot
     /// <summary>Gets the connection random stream shared across catalog versions.</summary>
     internal SqlConnectionRandom RandomState { get; }
 
+    /// <summary>Gets the database-owned extension activation scope.</summary>
+    internal DatabaseExtensions? Extensions { get; init; }
+
     /// <summary>Gets the committed sequence state.</summary>
     internal ImmutableDictionary<string, SqlSequence> Sequences { get; init; } = SqlSequence.Empty;
 
@@ -78,7 +81,11 @@ public sealed class DatabaseSnapshot
     private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
-            : CatalogQuery.Execute(sql, ResolveSource, cancellationToken, sequences: SqlSequenceBindings.Bind(sql, Sequences, null, RandomState), random: RandomState).Rows;
+            : CatalogQuery.Execute(
+                sql,
+                new(ResolveSource, 0, Random: RandomState, Bindings: Extensions?.Capture()),
+                cancellationToken,
+                SqlSequenceBindings.Bind(sql, Sequences, null, RandomState)).Rows;
 
     /// <summary>Resolves virtual relations without adding them to the persisted catalog.</summary>
     /// <param name="name">SQL input identifier.</param>

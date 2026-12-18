@@ -14,7 +14,7 @@ public sealed class SqlExtensionCatalogTests
     {
         const string version = "1.0.0";
         ISqlSource source = new SqlExtensionCatalog([new("sample", version, true, true, false, ["base"], ["scalar"], version, "2.0.0", ExtensionCatalogFailure.None)]);
-        var result = CatalogQuery.Execute("SELECT * FROM information_schema.extensions WHERE installed = TRUE", _ => source, CancellationToken.None);
+        var result = CatalogQuery.Execute("SELECT * FROM information_schema.extensions WHERE installed = TRUE", new(_ => source, 0), CancellationToken.None);
         var rows = await result.Rows.ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(1);
         var row = rows[0];
@@ -22,10 +22,10 @@ public sealed class SqlExtensionCatalogTests
         await Assert.That(row["extension_version"]).IsEqualTo(version);
         await Assert.That((bool)row["loaded"]!).IsFalse();
         await Assert.That(row["failure_code"]).IsEqualTo("None");
-        var filtered = CatalogQuery.Execute("SELECT extension_name AS name FROM information_schema.extensions WHERE loaded = TRUE", _ => source, CancellationToken.None);
+        var filtered = CatalogQuery.Execute("SELECT extension_name AS name FROM information_schema.extensions WHERE loaded = TRUE", new(_ => source, 0), CancellationToken.None);
         await Assert.That((await filtered.Rows.ToArrayAsync()).Length).IsEqualTo(0);
         ISqlSource empty = new SqlExtensionCatalog([]);
-        var emptyRows = await CatalogQuery.Execute("SELECT * FROM information_schema.extensions", _ => empty, CancellationToken.None).Rows.ToArrayAsync();
+        var emptyRows = await CatalogQuery.Execute("SELECT * FROM information_schema.extensions", new(_ => empty, 0), CancellationToken.None).Rows.ToArrayAsync();
         await Assert.That(emptyRows.Length).IsEqualTo(0);
         await Assert.That(static () => new SqlExtensionCatalog(default)).Throws<ArgumentException>();
         await Assert.That(static () => new SqlExtensionCatalog([null!])).Throws<ArgumentNullException>();

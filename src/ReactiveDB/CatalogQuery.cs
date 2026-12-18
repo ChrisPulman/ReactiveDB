@@ -13,24 +13,15 @@ internal static class CatalogQuery
 {
     /// <summary>Resolves the input tables and builds a relational pipeline.</summary>
     /// <param name="sql">Statement text.</param>
-    /// <param name="resolve">Table resolver for one catalog snapshot.</param>
+    /// <param name="catalog">Table resolver, nesting depth and captured statement services.</param>
     /// <param name="cancellationToken">Cancels enumeration.</param>
-    /// <param name="depth">Number of enclosing view definitions.</param>
     /// <param name="sequences">Optional transaction or snapshot counter bindings.</param>
-    /// <param name="started">Transaction start when available.</param>
-    /// <param name="random">Connection random owner.</param>
     /// <returns>Projected rows.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlResult Execute(
-        string sql,
-        Func<string, ISqlSource> resolve,
-        CancellationToken cancellationToken,
-        int depth = 0,
-        SqlSequenceBindings? sequences = null,
-        SqlTransactionContext? started = default,
-        SqlConnectionRandom? random = null)
+    internal static SqlResult Execute(string sql, in SqlCatalog catalog, CancellationToken cancellationToken, SqlSequenceBindings? sequences = null)
     {
+        var (resolve, depth, started, random, bindings) = catalog;
         (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
         var instant = started ?? new SqlTransactionContext();
         var root = instant.Query is null;
@@ -47,11 +38,11 @@ internal static class CatalogQuery
             (sql, resolve) = SqlTableInfo.Prepare(sql, resolve);
         }
 
-        var result = SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken)
-            ?? SqlDescribe.Bind(sql, resolve, cancellationToken)
-            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant, random), cancellationToken), cancellationToken, sequences, instant));
+        var result = SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken, bindings)
+            ?? SqlDescribe.Bind(sql, resolve, cancellationToken, bindings)
+            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant, random, bindings), cancellationToken), cancellationToken, sequences, instant, bindings));
         return root
-            ? SqlStatementRows.Bind(result, () => Execute(sql, resolve, cancellationToken, depth, sequences, (started ?? instant).Statement(sql), random), cancellationToken)
+            ? SqlStatementRows.Bind(result, () => Execute(sql, new(resolve, depth, (started ?? instant).Statement(sql), random, bindings), cancellationToken, sequences), cancellationToken)
             : result;
     }
 

@@ -19,5 +19,5 @@ public class ExtensionCatalogRelationBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyDictionary<string, object?>[]> Query() =>
-        CatalogQuery.Execute("SELECT extension_name FROM information_schema.extensions WHERE installed = TRUE", _ => _source, CancellationToken.None).Rows.ToArrayAsync();
+        CatalogQuery.Execute("SELECT extension_name FROM information_schema.extensions WHERE installed = TRUE", new(_ => _source, 0), CancellationToken.None).Rows.ToArrayAsync();
 }
