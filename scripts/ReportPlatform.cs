@@ -11,6 +11,10 @@ using System.Globalization;
 
 using System.Runtime.InteropServices;
 
+using System.Runtime.Versioning;
+
+using Microsoft.Win32;
+
 using ReactiveDB.Verification;
 
 if (args.Length != 1 || string.IsNullOrWhiteSpace(args[0]))
@@ -56,6 +60,7 @@ var release = (os, expected.Item1) switch
 {
     (linux, linux) => HostedPlatformRelease.VerifyUbuntu(await File.ReadAllLinesAsync("/etc/os-release")),
     (mac, mac) => HostedPlatformRelease.VerifyMacOS(await ReadMacProductVersionAsync()),
+    (windows, windows) when OperatingSystem.IsWindows() => HostedPlatformRelease.VerifyWindows(expected.Item2 == Architecture.X64, ReadWindowsInstallationType(), Environment.OSVersion.Version.Build),
     _ => null,
 };
 
@@ -135,4 +140,12 @@ static async Task<string> ReadMacProductVersionAsync()
     }
 
     return (await output).Trim();
+}
+
+[SupportedOSPlatform("windows")]
+static string? ReadWindowsInstallationType()
+{
+    // Microsoft documents this value for distinguishing Server Core; reading it does not require elevation.
+    using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    return key?.GetValue("InstallationType") as string;
 }

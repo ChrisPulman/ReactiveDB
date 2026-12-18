@@ -50,4 +50,33 @@ public sealed class HostedPlatformReleaseTests
     [Arguments("")]
     public async Task RejectsUnqualifiedMacOSMajor(string productVersion) =>
         await Assert.That(() => HostedPlatformRelease.VerifyMacOS(productVersion)).Throws<InvalidOperationException>();
+
+    /// <summary>Accepts the qualified Windows roles and builds observed in hosted qualification.</summary>
+    /// <param name="server">Whether Windows Server is expected.</param>
+    /// <param name="installationType">The InstallationType registry value.</param>
+    /// <param name="build">The OS build number.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true, "Server", 26_100)]
+    [Arguments(false, "Client", 26_200)]
+    public async Task AcceptsQualifiedWindowsRelease(bool server, string installationType, int build) =>
+        await Assert.That(HostedPlatformRelease.VerifyWindows(server, installationType, build)).IsEqualTo($"Windows {installationType} build {build}");
+
+    /// <summary>Rejects role swaps, Server Core, missing roles and adjacent build lines.</summary>
+    /// <param name="server">Whether Windows Server is expected.</param>
+    /// <param name="installationType">The InstallationType registry value.</param>
+    /// <param name="build">The OS build number.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true, "Client", 26_100)]
+    [Arguments(true, "Server Core", 26_100)]
+    [Arguments(true, "server", 26_100)]
+    [Arguments(true, null, 26_100)]
+    [Arguments(true, "Server", 20_348)]
+    [Arguments(true, "Server", 26_200)]
+    [Arguments(false, "Server", 26_200)]
+    [Arguments(false, "Client", 26_100)]
+    [Arguments(false, "Client", 26_300)]
+    public async Task RejectsUnqualifiedWindowsRelease(bool server, string? installationType, int build) =>
+        await Assert.That(() => HostedPlatformRelease.VerifyWindows(server, installationType, build)).Throws<InvalidOperationException>();
 }

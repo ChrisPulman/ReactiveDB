@@ -7,6 +7,9 @@ namespace ReactiveDB.Verification;
 /// <summary>Checks release metadata against the qualified hosted-image release lines.</summary>
 internal static class HostedPlatformRelease
 {
+    /// <summary>The placeholder reported for absent release metadata.</summary>
+    private const string Missing = "<missing>";
+
     /// <summary>Verifies the distribution and release from Linux /etc/os-release.</summary>
     /// <param name="lines">The operating system release metadata.</param>
     /// <returns>The observed distribution and release.</returns>
@@ -31,7 +34,7 @@ internal static class HostedPlatformRelease
 
         if (id != "ubuntu" || version != expectedVersion)
         {
-            throw new InvalidOperationException($"Expected Ubuntu {expectedVersion} in /etc/os-release; found ID='{id ?? "<missing>"}', VERSION_ID='{version ?? "<missing>"}'.");
+            throw new InvalidOperationException($"Expected Ubuntu {expectedVersion} in /etc/os-release; found ID='{id ?? Missing}', VERSION_ID='{version ?? Missing}'.");
         }
 
         return $"{id} {version}";
@@ -50,6 +53,25 @@ internal static class HostedPlatformRelease
         }
 
         return productVersion;
+    }
+
+    /// <summary>Verifies the Windows installation role and OS build qualified for a hosted runner.</summary>
+    /// <param name="server">Whether the runner is qualified as Windows Server rather than a Windows client.</param>
+    /// <param name="installationType">The InstallationType registry value.</param>
+    /// <param name="build">The OS build number reported by .NET.</param>
+    /// <returns>The observed installation role and build.</returns>
+    /// <exception cref="InvalidOperationException">The role or build does not match the qualified release line.</exception>
+    internal static string VerifyWindows(bool server, string? installationType, int build)
+    {
+        const int serverBuild = 26_100;
+        const int clientBuild = 26_200;
+        var (expectedType, expectedBuild) = server ? ("Server", serverBuild) : ("Client", clientBuild);
+        if (!string.Equals(installationType, expectedType, StringComparison.Ordinal) || build != expectedBuild)
+        {
+            throw new InvalidOperationException($"Expected Windows InstallationType '{expectedType}' build {expectedBuild}; found '{installationType ?? Missing}' build {build}.");
+        }
+
+        return $"Windows {installationType} build {build}";
     }
 
     /// <summary>Reads an optionally quoted release field, rejecting duplicate declarations.</summary>
