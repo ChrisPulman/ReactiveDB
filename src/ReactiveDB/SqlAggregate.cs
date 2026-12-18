@@ -862,6 +862,11 @@ internal sealed partial class SqlAggregate<T>
             return BindOrdering(item, argument, order, columns);
         }
 
+        /// <summary>Identifies reductions that accept a complete Boolean predicate.</summary>
+        /// <param name="operation">Function name.</param>
+        /// <returns>Whether predicate binding applies.</returns>
+        private static bool IsBoolean(string operation) => operation is "COUNTIF" or "COUNT_IF" or "BOOL_AND" or "BOOL_OR";
+
         /// <summary>Checks JSON aggregate names.</summary>
         /// <param name="operation">Aggregate name.</param>
         /// <returns>Whether JSON aggregation applies.</returns>
@@ -1105,11 +1110,10 @@ internal sealed partial class SqlAggregate<T>
                 return new(operation, static _ => Wildcard, false, filter);
             }
 
-            if (operation is "BOOL_AND" or "BOOL_OR")
+            if (IsBoolean(operation))
             {
                 RequiresScan = true;
-                var evaluate = new SqlPredicate<T>(new SqlExpression<T>(argument, columns, true) { Outer = Outer }, SqlComparison.Values, false).Bind();
-                return new(operation == "BOOL_AND" ? "MIN" : "MAX", row => SqlComparison.Box(evaluate(row)), distinct, filter);
+                return BindBoolean(operation, argument, columns, distinct, filter);
             }
 
             operation = operation switch
@@ -1123,6 +1127,24 @@ internal sealed partial class SqlAggregate<T>
             RequiresScan |= SqlPreciseTotal.Supports(operation) || NeedsRows(operation);
 
             return new(operation, Argument(argument, columns), distinct, filter);
+        }
+
+        /// <summary>Binds Boolean reductions through numeric or ordered accumulators.</summary>
+        /// <param name="operation">Function name.</param>
+        /// <param name="argument">Predicate expression.</param>
+        /// <param name="columns">Input bindings.</param>
+        /// <param name="distinct">Whether to deduplicate inputs.</param>
+        /// <param name="filter">Aggregate row filter.</param>
+        /// <returns>Bound Boolean reduction.</returns>
+        private Projection BindBoolean(string operation, string argument, Dictionary<string, Func<T, object?>> columns, bool distinct, Func<T, bool?>? filter)
+        {
+            var evaluate = new SqlPredicate<T>(new SqlExpression<T>(argument, columns, true) { Outer = Outer }, SqlComparison.Values, false).Bind();
+            if (operation is "COUNTIF" or "COUNT_IF")
+            {
+                return new("SUM", row => evaluate(row) is { } value ? (Int128)Convert.ToInt64(value) : null, distinct, filter);
+            }
+
+            return new(operation == "BOOL_AND" ? "MIN" : "MAX", row => SqlComparison.Box(evaluate(row)), distinct, filter);
         }
 
         /// <summary>Disables endpoint reductions when evaluating a transformed argument.</summary>
