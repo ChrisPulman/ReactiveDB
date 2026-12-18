@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Provides copy-on-write isolation for heterogeneous catalog entries.</summary>
 internal interface ITableState : ISqlSource
 {
+    /// <summary>Gets the captured base row count, or null for a view.</summary>
+    long? RowCount { get; }
+
     /// <summary>Gets SQL-visible column names in declaration order.</summary>
     IEnumerable<string> ColumnNames { get; }
 

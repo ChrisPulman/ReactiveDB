@@ -47,6 +47,9 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     IEnumerable<string> ITableState.ColumnNames => Layout.Selectors.Keys;
 
     /// <inheritdoc/>
+    long? ITableState.RowCount => Data.Current.Rows.Count;
+
+    /// <inheritdoc/>
     bool ITableState.CanInsert => true;
 
     /// <inheritdoc/>

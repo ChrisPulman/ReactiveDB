@@ -31,6 +31,9 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     IEnumerable<string> ITableState.ColumnNames => names;
 
     /// <inheritdoc/>
+    long? ITableState.RowCount => null;
+
+    /// <inheritdoc/>
     bool ITableState.CanInsert => false;
 
     /// <inheritdoc/>

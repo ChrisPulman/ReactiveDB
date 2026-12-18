@@ -12,7 +12,7 @@ namespace ReactiveDB;
 /// <param name="source">Qualified relation name.</param>
 /// <param name="tables">Visible tables and views.</param>
 /// <param name="sequences">Visible counters.</param>
-internal sealed class SqlInformation(string source, ImmutableDictionary<string, ITableState> tables, ImmutableDictionary<string, SqlSequence> sequences) : ISqlSource
+internal sealed partial class SqlInformation(string source, ImmutableDictionary<string, ITableState> tables, ImmutableDictionary<string, SqlSequence> sequences) : ISqlSource
 {
     /// <summary>Single embedded catalog name.</summary>
     internal const string Catalog = "reactivedb";
@@ -81,7 +81,9 @@ internal sealed class SqlInformation(string source, ImmutableDictionary<string, 
         }
 
         var name = source[(source.IndexOf('.') + 1)..].ToUpperInvariant();
-        return name switch
+        return name is "REACTIVEDB_TABLES" or "REACTIVEDB_COLUMNS"
+            ? BindNative(name == "REACTIVEDB_COLUMNS", statement, cancellationToken)
+            : name switch
         {
             "TABLES" => SqlExtensions.Bind(Entries(statement).ToAsyncEnumerable(), statement, Tables, cancellationToken),
             "COLUMNS" => Columns.Bind(ColumnRows(statement), statement, cancellationToken),
