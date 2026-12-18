@@ -38,6 +38,36 @@ public sealed class AsyncServiceLeaseManagerTests
         await Assert.That(count).IsEqualTo(1);
     }
 
+    /// <summary>Released readers can reacquire a live service before final retirement.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    public async Task ReleaseBeforeRetirementAllowsReacquisition()
+    {
+        var count = 0;
+        var service = new object();
+        var owner = new AsyncServiceLeaseManager<object>(service, _ =>
+        {
+            count++;
+            return ValueTask.CompletedTask;
+        });
+
+        var initial = owner.Acquire();
+        await initial.DisposeAsync();
+        await Assert.That(count).IsEqualTo(0);
+
+        var first = owner.Acquire();
+        var last = owner.Acquire();
+        await Assert.That(first.Service).IsSameReferenceAs(service);
+        var retirement = owner.DisposeAsync().AsTask();
+        await Assert.That(retirement.IsCompleted).IsFalse();
+        await first.DisposeAsync();
+        await Assert.That(count).IsEqualTo(0);
+        await Assert.That(retirement.IsCompleted).IsFalse();
+        await last.DisposeAsync();
+        await retirement;
+        await Assert.That(count).IsEqualTo(1);
+    }
+
     /// <summary>Cleanup failure remains separate from successful reader execution.</summary>
     /// <returns>The test task.</returns>
     [Test]
