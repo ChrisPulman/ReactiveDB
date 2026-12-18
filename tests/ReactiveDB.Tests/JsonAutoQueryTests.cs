@@ -7,6 +7,12 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks bounded JSON schema discovery.</summary>
 public sealed class JsonAutoQueryTests
 {
+    /// <summary>JSON reader query.</summary>
+    private const string AutoSql = "SELECT * FROM read_json('input')";
+
+    /// <summary>Exact fractional sample.</summary>
+    private const decimal Fraction = 1.5M;
+
     /// <summary>Sample prefix length.</summary>
     private const int SampleSize = 2;
 
@@ -54,7 +60,7 @@ public sealed class JsonAutoQueryTests
     [Test]
     public async Task Guards()
     {
-        const string sql = "SELECT * FROM read_json('input')";
+        const string sql = AutoSql;
         await using var stream = new MemoryStream("null"u8.ToArray());
         await Assert.That(static () => ((Stream)null!).QueryJsonAutoAsync(1, Limit, sql, CancellationToken.None)).Throws<ArgumentNullException>();
         await Assert.That(() => stream.QueryJsonAutoAsync(1, Limit, null!, CancellationToken.None)).Throws<ArgumentNullException>();
@@ -72,7 +78,7 @@ public sealed class JsonAutoQueryTests
     public async Task Empty()
     {
         await using var stream = new MemoryStream("[]"u8.ToArray());
-        var rows = await stream.QueryJsonAutoAsync(1, Limit, "SELECT * FROM read_json('input')", CancellationToken.None).ToArrayAsync();
+        var rows = await stream.QueryJsonAutoAsync(1, Limit, AutoSql, CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(0);
     }
 
@@ -84,7 +90,41 @@ public sealed class JsonAutoQueryTests
         await using var stream = new MemoryStream("[{\"v\":1}]"u8.ToArray());
         using var first = new CancellationTokenSource();
         using var second = new CancellationTokenSource();
-        var rows = await stream.QueryJsonAutoAsync(1, Limit, "SELECT * FROM read_json('input')", first.Token).ToArrayAsync(second.Token);
+        var rows = await stream.QueryJsonAutoAsync(1, Limit, AutoSql, first.Token).ToArrayAsync(second.Token);
         await Assert.That(rows.Length).IsEqualTo(1);
+    }
+
+    /// <summary>Numeric widening is frozen for replay and subsequent rows.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task NumericSchema()
+    {
+        await using var stream = new MemoryStream("[{\"v\":1},{\"v\":1.5},{\"v\":2}]"u8.ToArray());
+        var rows = await stream.QueryJsonAutoAsync(SampleSize, Limit, AutoSql, CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows[0]["v"]).IsEqualTo(1M);
+        await Assert.That(rows[LastRow]["v"]).IsEqualTo((decimal)SampleSize);
+    }
+
+    /// <summary>Mixed and null-only columns retain JSON and late incompatible scalars fail.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task FrozenCategories()
+    {
+        var column = new JsonAutoColumn("v");
+        column.Observe(null);
+        column.Observe(1L);
+        column.Observe((long)SampleSize);
+        column.Observe(Fraction);
+        column.Observe(true);
+        foreach (var item in new object[] { "x", true, false, 1L, Fraction, System.Text.Json.JsonElement.Parse("{}") })
+        {
+            await Assert.That(column.Read(new Dictionary<string, object?> { ["v"] = item }) is System.Text.Json.JsonElement).IsTrue();
+        }
+
+        var nullColumn = new JsonAutoColumn("v");
+        await Assert.That(nullColumn.Read(new Dictionary<string, object?> { ["v"] = false }) is System.Text.Json.JsonElement).IsTrue();
+        var integer = new JsonAutoColumn("v");
+        integer.Observe(1L);
+        await Assert.That(() => integer.Read(new Dictionary<string, object?> { ["v"] = true })).Throws<System.Text.Json.JsonException>();
     }
 }

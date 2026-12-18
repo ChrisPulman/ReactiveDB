@@ -78,6 +78,7 @@ public static class JsonAutoQueryExtensions
     {
         await using var cursor = new JsonObjectStream(limit, newline).Read(stream, cancellationToken).GetAsyncEnumerator(cancellationToken);
         var sample = new List<IReadOnlyDictionary<string, object?>>();
+        var schema = new Dictionary<string, JsonAutoColumn>(StringComparer.OrdinalIgnoreCase);
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
         while (sample.Count < sampleSize && await cursor.MoveNextAsync().ConfigureAwait(false))
         {
@@ -85,7 +86,14 @@ public static class JsonAutoQueryExtensions
             sample.Add(row);
             foreach (var name in row.Keys)
             {
-                _ = columns.TryAdd(name, value => value.TryGetValue(name, out var item) ? item : null);
+                if (!schema.TryGetValue(name, out var column))
+                {
+                    column = new(name);
+                    schema.Add(name, column);
+                    columns.Add(name, column.Read);
+                }
+
+                column.Observe(row[name]);
             }
         }
 
@@ -147,8 +155,8 @@ public static class JsonAutoQueryExtensions
         JsonValueKind.False => false,
         JsonValueKind.String => value.GetString(),
         JsonValueKind.Number when value.TryGetInt64(out var integer) => integer,
-        JsonValueKind.Number when value.TryGetDecimal(out var number) => number,
-        JsonValueKind.Number => value.GetDouble(),
+        JsonValueKind.Number when value.TryGetDecimal(out var number) && number.ToString(System.Globalization.CultureInfo.InvariantCulture) == value.GetRawText() => number,
+        JsonValueKind.Number => value.Clone(),
         _ => value.Clone()
     };
 }
