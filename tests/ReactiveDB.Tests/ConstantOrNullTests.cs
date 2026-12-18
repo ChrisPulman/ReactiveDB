@@ -79,8 +79,28 @@ public sealed class ConstantOrNullTests
     [Arguments("SELECT constant_or_null(age(DATE '2000-01-01'), 1)")]
     [Arguments("SELECT constant_or_null((SELECT 1), 1)")]
     [Arguments("SELECT constant_or_null(sum(i), 1) FROM range(2) t(i)")]
+    [Arguments("SELECT constant_or_null([x + i FOR x IN [1]], 1) FROM range(2) t(i)")]
+    [Arguments("SELECT constant_or_null(list_transform([1], t -> t.i), 1) FROM range(2) t(i)")]
+    [Arguments("SELECT constant_or_null(list_transform([1], x -> constant_or_null(x, 1)), 1)")]
+    [Arguments("SELECT list_transform([1], x -> constant_or_null(x, 1))")]
     public async Task NonConstant(string sql) =>
         await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
+
+    /// <summary>Allows lambda locals introduced inside the constant expression, including nested scopes.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task ConstantLambdas()
+    {
+        const int two = 2;
+        const int four = 4;
+        const int nine = 9;
+        await GroupingAssertions.CheckAsync(
+            "SELECT constant_or_null([x + 1 FOR x IN [1,2]], 1)[1], "
+            + "constant_or_null(list_transform([1,2], x -> x * 2), 1)[2], "
+            + "constant_or_null([[x+y FOR y IN [3]] FOR x IN [1]], 1)[1][1], "
+            + "constant_or_null(list_transform([1], x -> constant_or_null(9, x)), 1)[1]",
+            [[two, four, four, nine]]);
+    }
 
     /// <summary>Checks argument evaluation order and dispatch for unrelated functions.</summary>
     /// <returns>Completion.</returns>

@@ -91,6 +91,9 @@ internal sealed class SqlExpression<T>(
     /// <summary>Tracks binding of a required constant expression.</summary>
     private int _constantDepth;
 
+    /// <summary>Constant-scope depth at which each lambda parameter was introduced.</summary>
+    private Dictionary<string, int>? _constantLocals;
+
     /// <summary>Gets the enclosing lateral scope for otherwise unresolved names.</summary>
     internal SqlCorrelation? Outer { get; init; }
 
@@ -501,7 +504,7 @@ internal sealed class SqlExpression<T>(
         var column = SqlStructReader<T>.Resolve(columns, symbol);
         if (column is not null)
         {
-            EnsureConstant(true);
+            EnsureConstantColumn(symbol);
             Reference?.Invoke(symbol);
             return column;
         }
@@ -625,8 +628,11 @@ internal sealed class SqlExpression<T>(
         var upper = name.ToUpperInvariant();
         ValidateTryFunction(upper);
 
-        EnsureConstant(VolatileFunctions.Contains(upper) || IsReduction(upper)
-            || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC" || SqlClock.Function(upper) is not null);
+        if (_constantDepth > 0)
+        {
+            EnsureConstant(VolatileFunctions.Contains(upper) || IsReduction(upper)
+                || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC" || SqlClock.Function(upper) is not null);
+        }
 
         return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper) : ContextCall(name, upper);
     }
@@ -768,6 +774,22 @@ internal sealed class SqlExpression<T>(
         }
     }
 
+    /// <summary>Checks whether a name is local to the active constant expression.</summary>
+    /// <param name="symbol">Resolved name.</param>
+    /// <returns>Whether the current scope introduced the lambda parameter.</returns>
+    private bool IsConstantLocal(string symbol) =>
+        _constantLocals is not null && _constantLocals.TryGetValue(symbol, out var depth) && depth == _constantDepth;
+
+    /// <summary>Rejects a captured column when binding a constant expression.</summary>
+    /// <param name="symbol">Resolved column name.</param>
+    private void EnsureConstantColumn(string symbol)
+    {
+        if (_constantDepth > 0)
+        {
+            EnsureConstant(!IsConstantLocal(symbol));
+        }
+    }
+
     /// <summary>Resolves bitwise and implicit calendar arguments before ordinary scalar dispatch.</summary>
     /// <param name="name">Function identifier.</param>
     /// <param name="args">Argument readers.</param>
@@ -897,6 +919,7 @@ internal sealed class SqlExpression<T>(
             _remaining = _remaining,
             _tryDepth = _tryDepth,
             _constantDepth = _constantDepth,
+            _constantLocals = ConstantLocals(names),
             Outer = Outer,
             LocalName = LocalName,
             Reference = Reference is null ? null : symbol =>
@@ -909,6 +932,27 @@ internal sealed class SqlExpression<T>(
         };
         parser.Advance();
         return parser;
+    }
+
+    /// <summary>Copies visible constant-scope locals and adds the new lambda parameters.</summary>
+    /// <param name="names">Names introduced by the lambda.</param>
+    /// <returns>Local names and their binding depths, or null outside a constant scope.</returns>
+    private Dictionary<string, int>? ConstantLocals(string[] names)
+    {
+        if (_constantDepth == 0)
+        {
+            return null;
+        }
+
+        var locals = _constantLocals is null
+            ? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, int>(_constantLocals, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
+        {
+            locals[name] = _constantDepth;
+        }
+
+        return locals;
     }
 
     /// <summary>Continues after a nested lambda with the remaining operand budget.</summary>
