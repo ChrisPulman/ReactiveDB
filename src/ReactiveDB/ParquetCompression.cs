@@ -17,4 +17,6 @@ public enum ParquetCompression
     Brotli = 3,
     /// <summary>Raw LZ4 blocks.</summary>
     Lz4Raw = 4,
+    /// <summary>Zstandard frames.</summary>
+    Zstandard = 5,
 }
