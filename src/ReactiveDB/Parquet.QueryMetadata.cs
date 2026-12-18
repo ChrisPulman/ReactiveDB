@@ -20,56 +20,53 @@ public static partial class Parquet
     /// <returns>Selected rows.</returns>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryMetadataAsync(Stream source, string sql, bool file, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var names = file
-            ? new[] { MetadataFileName, "created_by", "num_rows", "num_row_groups", "format_version", "num_columns" }
-            : new[]
-            {
-                MetadataFileName, "row_group_id", "path_in_schema", "compression", "num_values", "data_page_offset", "dictionary_page_offset",
-                "total_compressed_size", "total_uncompressed_size",
-            };
-        var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in names)
-        {
-            columns.Add(name, row => row[name]);
-        }
-
-        var rows = MetadataRowsAsync(source, file, cancellationToken);
-        await foreach (var row in rows.QuerySql(sql, columns, cancellationToken).ConfigureAwait(false))
+        var rows = file
+            ? QueryFileMetadata(await ReadFileMetadataAsync(source, cancellationToken).ConfigureAwait(false), sql, cancellationToken)
+            : QueryColumnMetadata(await ReadColumnMetadataAsync(source, cancellationToken).ConfigureAwait(false), sql, cancellationToken);
+        await foreach (var row in rows.ConfigureAwait(false))
         {
             yield return row;
         }
     }
 
-    /// <summary>Materializes existing typed metadata as stable SQL rows.</summary>
-    /// <param name="source">Caller-owned source.</param>
-    /// <param name="file">Whether to read file metadata.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Metadata rows.</returns>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> MetadataRowsAsync(Stream source, bool file, [EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <summary>Projects a single file record using the ordinary stream binder.</summary>
+    /// <param name="metadata">Validated file metadata.</param>
+    /// <param name="sql">Bound query.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Selected rows.</returns>
+    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryFileMetadata(ParquetFileMetadata metadata, string sql, CancellationToken token)
     {
-        if (file)
+        var columns = new Dictionary<string, Func<ParquetFileMetadata, object?>>(StringComparer.OrdinalIgnoreCase)
         {
-            var metadata = await ReadFileMetadataAsync(source, cancellationToken).ConfigureAwait(false);
-            yield return new Dictionary<string, object?>
-            {
-                [MetadataFileName] = "input", ["created_by"] = metadata.CreatedBy, ["num_rows"] = metadata.RowCount,
-                ["num_row_groups"] = (long)metadata.RowGroupCount, ["format_version"] = (long)metadata.Version, ["num_columns"] = (long)metadata.ColumnCount,
-            };
-        }
-        else
+            [MetadataFileName] = static _ => "input",
+            ["created_by"] = static row => row.CreatedBy,
+            ["num_rows"] = static row => row.RowCount,
+            ["num_row_groups"] = static row => (long)row.RowGroupCount,
+            ["format_version"] = static row => (long)row.Version,
+            ["num_columns"] = static row => (long)row.ColumnCount,
+        };
+        return new[] { metadata }.ToAsyncEnumerable().QuerySql(sql, columns, token);
+    }
+
+    /// <summary>Reads projected fields directly from the captured column chunks.</summary>
+    /// <param name="metadata">Validated column metadata in row group order.</param>
+    /// <param name="sql">Bound query.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Selected rows.</returns>
+    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryColumnMetadata(IReadOnlyList<ParquetColumnMetadata> metadata, string sql, CancellationToken token)
+    {
+        var columns = new Dictionary<string, Func<ParquetColumnMetadata, object?>>(StringComparer.OrdinalIgnoreCase)
         {
-            var metadataRows = await ReadColumnMetadataAsync(source, cancellationToken).ConfigureAwait(false);
-            for (var index = 0; index < metadataRows.Count; index++)
-            {
-                var metadata = metadataRows[index];
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return new Dictionary<string, object?>
-                {
-                    [MetadataFileName] = "input", ["row_group_id"] = (long)metadata.RowGroupIndex, ["path_in_schema"] = string.Join(", ", metadata.Path),
-                    ["compression"] = metadata.Codec, ["num_values"] = metadata.NumValues, ["data_page_offset"] = metadata.DataPageOffset,
-                    ["dictionary_page_offset"] = metadata.DictionaryPageOffset, ["total_compressed_size"] = metadata.CompressedSize, ["total_uncompressed_size"] = metadata.UncompressedSize,
-                };
-            }
-        }
+            [MetadataFileName] = static _ => "input",
+            ["row_group_id"] = static row => (long)row.RowGroupIndex,
+            ["path_in_schema"] = static row => string.Join(", ", row.Path),
+            ["compression"] = static row => row.Codec,
+            ["num_values"] = static row => row.NumValues,
+            ["data_page_offset"] = static row => row.DataPageOffset,
+            ["dictionary_page_offset"] = static row => row.DictionaryPageOffset,
+            ["total_compressed_size"] = static row => row.CompressedSize,
+            ["total_uncompressed_size"] = static row => row.UncompressedSize,
+        };
+        return metadata.ToAsyncEnumerable().QuerySql(sql, columns, token);
     }
 }

@@ -15,20 +15,23 @@ public sealed class ParquetMetadataQueryTests
         const string metadataSql = "SELECT * FROM parquet_metadata('input')";
         await using var stream = new MemoryStream();
         await Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["i"] = typeof(int) }, stream, default);
-        await foreach (var row in stream.QueryParquetAsync("SELECT num_rows AS total FROM parquet_file_metadata('input') WHERE format_version > 0", default))
-        {
-            await Assert.That(row["total"]).IsEqualTo(1L);
-        }
+        var file = await stream.QueryParquetAsync("SELECT * FROM parquet_file_metadata('input') WHERE format_version > 0", default).SingleAsync();
+        await Assert.That(file["num_rows"]).IsEqualTo(1L);
+        await Assert.That(file["num_columns"]).IsEqualTo(1L);
+        var count = await stream.QueryParquetAsync("SELECT COUNT(*) AS total FROM parquet_metadata('input') WHERE num_values = 1", default).SingleAsync();
+        await Assert.That(Convert.ToInt64(count["total"])).IsEqualTo(1L);
+        var column = await stream.QueryParquetAsync(metadataSql, default).SingleAsync();
+        await Assert.That(column["path_in_schema"]).IsEqualTo("i");
+        await Assert.That(column["dictionary_page_offset"]).IsNull();
+        var empty = await stream.QueryParquetAsync("SELECT * FROM parquet_metadata('input') WHERE num_values = 0", default).ToArrayAsync();
+        await Assert.That(empty).IsEmpty();
+        const string mixed = "SELECT * FROM parquet_file_metadata('input') f JOIN read_parquet('input') d ON true";
+        await Assert.That(async () => await stream.QueryParquetAsync(mixed, default).ToArrayAsync()).Throws<FormatException>();
 
-        await foreach (var row in stream.QueryParquetAsync("SELECT COUNT(*) AS total FROM parquet_metadata('input') WHERE num_values = 1", default))
-        {
-            await Assert.That(Convert.ToInt64(row["total"])).IsEqualTo(1L);
-        }
-
-        await foreach (var row in stream.QueryParquetAsync(metadataSql, default))
-        {
-            await Assert.That(row["path_in_schema"]).IsEqualTo("i");
-        }
+        const string repeated = "SELECT num_rows FROM parquet_file_metadata('input') UNION ALL SELECT num_rows FROM PARQUET_FILE_METADATA ('input')";
+        var repeatedRows = await stream.QueryParquetAsync(repeated, default).ToArrayAsync();
+        const int expectedRows = 2;
+        await Assert.That(repeatedRows.Length).IsEqualTo(expectedRows);
 
         using var first = new CancellationTokenSource();
         using var second = new CancellationTokenSource();
