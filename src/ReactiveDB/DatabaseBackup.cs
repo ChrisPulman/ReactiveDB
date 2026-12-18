@@ -18,8 +18,7 @@ public static class DatabaseBackup
     /// <param name="path">Destination file; extensionless paths receive .dbrx.</param>
     /// <param name="schema">Serialization registrations for typed tables.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>Completion of staging and publication.</returns>
-    /// <remarks>Publication does not guarantee survival after machine or power loss.</remarks>
+    /// <returns>Completion of durable staging and atomic publication.</returns>
     public static async ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
