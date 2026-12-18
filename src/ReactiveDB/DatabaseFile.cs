@@ -42,6 +42,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Owns static services for this open file handle.</summary>
     private readonly DatabaseExtensions _extensions = DatabaseExtensionFactory.Create();
 
+    /// <summary>Generation 3 superblock database identity selected at open, or assigned for this instance.</summary>
+    private readonly Guid _identity;
+
     /// <summary>Last fully committed state.</summary>
     private DatabaseSnapshot _current;
 
@@ -57,13 +60,15 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="schema">Serialization mappings.</param>
     /// <param name="snapshot">Recovered data.</param>
     /// <param name="writeFile">Writer for unpublished payloads.</param>
-    private DatabaseFile(string path, SafeFileHandle lease, DatabaseSchema schema, DatabaseSnapshot snapshot, Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile)
+    /// <param name="identity">Database identity for generation 3 checkpoints.</param>
+    private DatabaseFile(string path, SafeFileHandle lease, DatabaseSchema schema, DatabaseSnapshot snapshot, Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile, Guid identity)
     {
         _path = path;
         _lease = lease;
         _schema = schema;
         _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = snapshot.Relations, Sequences = snapshot.Sequences, Extensions = _extensions };
         _writeFile = writeFile;
+        _identity = identity;
     }
 
     /// <summary>Gets the default extension for database checkpoint files.</summary>
@@ -220,13 +225,14 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         try
         {
+            var identity = new StrongBox<Guid>(Guid.NewGuid());
             var snapshot = File.Exists(fullPath)
-                ? await RecoverAsync(fullPath, schema, cancellationToken).ConfigureAwait(false)
+                ? await RecoverAsync(fullPath, schema, identity, cancellationToken).ConfigureAwait(false)
                 : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
             var restored = SqlRelations.Restore(recovered, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            return new(fullPath, lease, schema, restored, writeFile);
+            return new(fullPath, lease, schema, restored, writeFile, identity.Value);
         }
         catch
         {
@@ -276,12 +282,13 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Verifies the entire payload before invoking user-supplied codecs.</summary>
     /// <param name="path">Checkpoint source.</param>
     /// <param name="schema">Recovery registrations.</param>
+    /// <param name="identity">Receives a verified generation 3 database identity.</param>
     /// <param name="cancellationToken">Cancels reading and index creation.</param>
     /// <returns>Fully recovered snapshot.</returns>
     /// <exception cref="InvalidDataException">Checksum mismatch or incomplete header.</exception>
-    private static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, CancellationToken cancellationToken)
+    private static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, StrongBox<Guid> identity, CancellationToken cancellationToken)
     {
-        using var document = await JournalFiles.ReadAsync(path, cancellationToken).ConfigureAwait(false);
+        using var document = await JournalFiles.ReadAsync(path, identity, cancellationToken).ConfigureAwait(false);
         return schema.Read(document.RootElement, cancellationToken);
     }
 
@@ -429,7 +436,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
         else if (layout == CheckpointLayout.Format3)
         {
-            await CheckpointPageFile.WriteAsync(temporary, payload.WrittenMemory, snapshot.Version, snapshot.CommitId, cancellationToken).ConfigureAwait(false);
+            await CheckpointPageFile.WriteAsync(temporary, payload.WrittenMemory, snapshot.Version, snapshot.CommitId, _identity, cancellationToken).ConfigureAwait(false);
         }
         else
         {

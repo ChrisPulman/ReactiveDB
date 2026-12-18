@@ -14,6 +14,8 @@ The file contains 16384-byte pages. Pages 0 and 1 are superblock slots with magi
 
 Data pages start at page 2 with magic `RDBXP003` and the 96-byte header from 04.4. Each page uses kind 4 (overflow value), no flags, allocation incarnation 1, creation generation 1 and owner 1. Its page digest covers the whole page with the digest bytes zeroed. Payloads are uncompressed, so encoded and decoded lengths are equal. Every overflow payload starts with a two-byte version (1) and six reserved zero bytes. The first page also stores the eight-byte image length and the image's SHA-256 digest. Pages link through their next-page reference, and the last page uses the null reference.
 
+The random database identity is assigned once per open database. Opening a generation 3 file carries the identity of the selected superblock only after its image is verified. Every generation 3 checkpoint published by that open database, including concurrent attempts, writes the same identity, so it stays stable across consecutive checkpoints, commits and reopening. A new database, or one opened from a legacy or `RDBPAGE1` file, receives a fresh identity that its first generation 3 checkpoint records. Identity preservation is not guaranteed across legacy or paged checkpoints, backup and restore, or independent copies. No public API exposes it, and it does not yet provide the lineage, WAL or failover semantics of TechnicalSpecification 03.1.
+
 Recovery rejects a file before it parses the image unless all of these checks pass:
 
 - The file length is a whole number of pages and at least three pages.

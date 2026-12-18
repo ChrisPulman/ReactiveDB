@@ -114,7 +114,7 @@ public sealed class Format3CheckpointTests
             await Assert.That((ulong)original.Length).IsEqualTo(FixturePages * PageSize);
             await Assert.That(await ReadsAsync(path, original)).IsTrue();
             var empty = Path.Combine(directory.FullName, "empty");
-            await Assert.That(async () => await CheckpointPageFile.WriteAsync(empty, ReadOnlyMemory<byte>.Empty, Sequence, Commit, CancellationToken.None)).Throws<ArgumentException>();
+            await Assert.That(async () => await CheckpointPageFile.WriteAsync(empty, ReadOnlyMemory<byte>.Empty, Sequence, Commit, Commit, CancellationToken.None)).Throws<ArgumentException>();
             await using (var stream = File.OpenRead(path))
             {
                 await Assert.That(async () => (await CheckpointPageFile.ReadAsync(stream, new(true))).Dispose()).Throws<OperationCanceledException>();
@@ -368,7 +368,7 @@ public sealed class Format3CheckpointTests
     private static async Task<byte[]> FixtureAsync(string path, byte[] payload)
     {
         File.Delete(path);
-        await CheckpointPageFile.WriteAsync(path, payload, Sequence, Commit, CancellationToken.None);
+        await CheckpointPageFile.WriteAsync(path, payload, Sequence, Commit, Commit, CancellationToken.None);
         return await File.ReadAllBytesAsync(path);
     }
 
