@@ -61,6 +61,28 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         return result;
     }
 
+    /// <summary>Searches the list, preserving unknown if no match is found and a comparison was unknown.</summary>
+    /// <param name="value">Left operand.</param>
+    /// <param name="list">Bound list expressions.</param>
+    /// <param name="comparisons">Bound comparison policies for the list elements.</param>
+    /// <param name="row">Input row.</param>
+    /// <returns>SQL membership result.</returns>
+    private static bool? Contains(object? value, List<Func<T, object?>> list, Comparison<object?>[] comparisons, T row)
+    {
+        bool? found = false;
+        for (var index = 0; index < list.Count; index++)
+        {
+            var other = list[index](row);
+            found |= value is null || other is null ? null : comparisons[index](value, other) == 0;
+            if (found == true)
+            {
+                break;
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>Combines factors, skipping the right side when the left side is false.</summary>
     /// <param name="first">Optional bound scalar at the start of the first comparison.</param>
     /// <returns>The AND expression.</returns>
@@ -129,7 +151,8 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         {
             Require("FROM");
             var other = scalar.Operand(embedded);
-            return row => (compare(left(row), other(row)) != 0) != invert;
+            var comparison = SqlCollatedReader<T>.Compare(left, other, compare);
+            return row => (comparison(left(row), other(row)) != 0) != invert;
         }
 
         if (Take("NULL") || Take("UNKNOWN"))
@@ -159,10 +182,15 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
             var lower = scalar.Operand(embedded);
             Require("AND");
             var upper = scalar.Operand(embedded);
+            var lowerComparison = SqlCollatedReader<T>.Compare(left, lower, compare);
+            var upperComparison = SqlCollatedReader<T>.Compare(left, upper, compare);
             return row =>
             {
                 var value = left(row);
-                return (Test(value, lower(row), atLeast) & Test(value, upper(row), atMost)) ^ negate;
+                var low = lower(row);
+                var high = upper(row);
+                return ((value is null || low is null ? (bool?)null : atLeast(lowerComparison(value, low)))
+                    & (value is null || high is null ? (bool?)null : atMost(upperComparison(value, high)))) ^ negate;
             };
         }
 
@@ -190,7 +218,13 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
             }
             while (Take(","));
             Require(")");
-            return row => Contains(left(row), list, row) ^ negate;
+            var comparisons = new Comparison<object?>[list.Count];
+            for (var index = 0; index < list.Count; index++)
+            {
+                comparisons[index] = SqlCollatedReader<T>.Compare(left, list[index], compare);
+            }
+
+            return row => Contains(left(row), list, comparisons, row) ^ negate;
         }
 
         return Binary(left);
@@ -258,36 +292,14 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         }
 
         var right = scalar.Operand(embedded);
-        return row => Test(left(row), right(row), operation);
-    }
-
-    /// <summary>Searches the list, preserving unknown if no match is found and a comparison was unknown.</summary>
-    /// <param name="value">Left operand.</param>
-    /// <param name="list">Bound list expressions.</param>
-    /// <param name="row">Input row.</param>
-    /// <returns>SQL membership result.</returns>
-    private bool? Contains(object? value, List<Func<T, object?>> list, T row)
-    {
-        bool? found = false;
-        foreach (var item in list)
+        var comparison = SqlCollatedReader<T>.Compare(left, right, compare);
+        return row =>
         {
-            found |= Test(value, item(row), static order => order == 0);
-            if (found == true)
-            {
-                break;
-            }
-        }
-
-        return found;
+            var first = left(row);
+            var second = right(row);
+            return first is null || second is null ? null : operation(comparison(first, second));
+        };
     }
-
-    /// <summary>Compares two operands with SQL null propagation.</summary>
-    /// <param name="left">First value.</param>
-    /// <param name="right">Second value.</param>
-    /// <param name="operation">Comparison operator.</param>
-    /// <returns>Comparison result or unknown.</returns>
-    private bool? Test(object? left, object? right, Func<int, bool> operation) =>
-        left is null || right is null ? null : operation(compare(left, right));
 
     /// <summary>Checks the current token.</summary>
     /// <param name="expected">Keyword or punctuation.</param>

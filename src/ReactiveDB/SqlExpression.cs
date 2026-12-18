@@ -393,9 +393,15 @@ internal sealed partial class SqlExpression<T>(
     private Func<T, object?> Factor()
     {
         var value = Primary();
-        while (_current is "::" or "[" or "!" || Is("AT"))
+        while (_current is "::" or "[" or "!" || Is("AT") || Is("COLLATE"))
         {
             ConsumeTerm();
+
+            if (Is("COLLATE"))
+            {
+                value = Collate(value);
+                continue;
+            }
 
             if (Is("AT"))
             {
@@ -429,6 +435,23 @@ internal sealed partial class SqlExpression<T>(
         }
 
         return value;
+    }
+
+    /// <summary>Binds an explicit comparison policy to a raw text accessor.</summary>
+    /// <param name="value">Unmodified text accessor.</param>
+    /// <returns>Accessor carrying comparison metadata.</returns>
+    /// <exception cref="FormatException">A collation name is missing.</exception>
+    private Func<T, object?> Collate(Func<T, object?> value)
+    {
+        Advance();
+        if (_current.Length == 0)
+        {
+            throw new FormatException("Expected a collation name.");
+        }
+
+        var collation = SqlCollation.Parse(_current);
+        Advance();
+        return new SqlCollatedReader<T>(value, collation).Read;
     }
 
     /// <summary>Resolves unary operators, grouping, functions and atomic operands.</summary>
