@@ -32,7 +32,6 @@ public sealed class QueryMetricsTests
     {
         const string DurationName = "reactivedb.query.duration";
         const string SensitiveValue = "private-bound-row";
-        const string SensitiveIdentifier = "private_missing_column";
         var measurements = new List<(string Name, double Value, KeyValuePair<string, object?>[] Tags)>();
         using var listener = new MeterListener
         {
@@ -56,9 +55,10 @@ public sealed class QueryMetricsTests
 
         await Assert.That(async () =>
         {
-            await using var cursor = snapshot.QuerySql($"SELECT {SensitiveIdentifier}", CancellationToken.None).GetAsyncEnumerator();
+            const string InvalidCast = "SELECT CAST(payload AS BIGINT) FROM (VALUES ('private-invalid-value')) AS data(payload)";
+            await using var cursor = snapshot.QuerySql(InvalidCast, CancellationToken.None).GetAsyncEnumerator();
             _ = await cursor.MoveNextAsync();
-        }).Throws<Exception>();
+        }).Throws<FormatException>();
 
         var expected = new HashSet<(string, object?)>
         {
