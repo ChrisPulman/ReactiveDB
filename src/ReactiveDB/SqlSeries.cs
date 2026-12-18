@@ -43,19 +43,19 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
 
         var arguments = groups[right ? "rightArgs" : "args"].Value;
         var alias = groups[right ? "rightColumn" : "column"].Value;
+        var ordinality = groups[right ? "rightOrdinality" : "ordinality"].Success;
+        SqlOrdinality.Validate(alias, ordinality);
         if (SqlTemporalSeries.Applies(arguments))
         {
-            return SqlTemporalSeries.Bind(arguments, name, alias, projection, queries, cancellationToken);
+            return SqlTemporalSeries.Bind(arguments, name, alias, projection, queries, ordinality, cancellationToken);
         }
 
-        var bounds = Bounds(arguments);
-        var exclusive = (Int128)bounds.Stop;
-        if (name == "generate_series" && !bounds.IsNull)
+        var values = Create(arguments, name);
+        if (ordinality)
         {
-            exclusive += Math.Sign(bounds.Step);
+            return SqlOrdinality.Bind(values, name, alias, projection, queries, "BIGINT", cancellationToken);
         }
 
-        var values = new SqlSeries(bounds.Start, bounds.Step, exclusive);
         var columns = new Dictionary<string, Func<long, object?>> { [alias.Length == 0 ? name : alias] = SqlDeclaredReader<long>.Bind(static value => value, "BIGINT") };
         return SqlExtensions.Bind(values, projection, columns, cancellationToken, queries: queries);
     }
@@ -134,6 +134,22 @@ internal sealed class SqlSeries(long start, long step, Int128 bound) : IAsyncEnu
         }
 
         return operation == "PRODUCT" ? SqlProduct.Series(start, step, count) : ReduceEndpoints(operation, count);
+    }
+
+    /// <summary>Creates an integral progression from constant bounds.</summary>
+    /// <param name="arguments">Source arguments.</param>
+    /// <param name="name">Function name.</param>
+    /// <returns>The unprojected progression.</returns>
+    private static SqlSeries Create(string arguments, string name)
+    {
+        var bounds = Bounds(arguments);
+        var exclusive = (Int128)bounds.Stop;
+        if (name == "generate_series" && !bounds.IsNull)
+        {
+            exclusive += Math.Sign(bounds.Step);
+        }
+
+        return new(bounds.Start, bounds.Step, exclusive);
     }
 
     /// <summary>Parses signed 64-bit bounds and a nonzero step.</summary>
