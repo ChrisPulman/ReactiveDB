@@ -1,0 +1,83 @@
+# Linux publication barrier probe
+
+Preliminary evidence for [R07 (#326)](https://github.com/ChrisPulman/ReactiveDB/issues/326). This standalone probe records which Linux system calls a strict local-filesystem publication sequence needs and whether a given kernel and filesystem accept them. It does not change `DatabaseFile`, add a public strict mode, change default runtime semantics or complete R07.
+
+## Run
+
+From a Linux checkout with a .NET 10 or .NET 11 SDK and the Native AOT prerequisites (`clang` and `zlib` development files):
+
+```sh
+dotnet run scripts/LinuxPublicationBarrierProbe.cs -p:TargetFramework=net11.0 -- /path/to/existing/directory
+dotnet publish scripts/LinuxPublicationBarrierProbe.cs -p:TargetFramework=net10.0 -o artifacts/barrier-net10
+artifacts/barrier-net10/LinuxPublicationBarrierProbe /path/to/existing/directory
+```
+
+Each argument must be an existing absolute directory; with no arguments the probe uses the temporary directory. In each parent it creates one `reactivedb-barrier-<guid>` child, refuses to reuse an existing name, works only inside that child and removes only that child, including after failure. It needs no privileges, writes a few hundred bytes and never powers off or suspends a machine or VM.
+
+Exit codes: `0` every target passed on a qualified filesystem; `1` a call or verification failed; `2` invalid arguments; `3` unsupported platform, architecture or filesystem.
+
+## Mechanism
+
+The probe binds `open`, `fsync` and `close` from the platform C library with source-generated `LibraryImport`. It needs no third-party package or native binary, and Native AOT publication produces no trimming or AOT warnings. It opens directories with `O_RDONLY | O_DIRECTORY | O_CLOEXEC` and calls `fsync` once per barrier. `O_DIRECTORY` differs by architecture: `0x10000` on x86 and x64, and `0x4000` on Arm and Arm64. Before trusting the value, the probe opens a regular file with it and requires `ENOTDIR`. Other architectures report `UNSUPPORTED` before any barrier is attempted.
+
+Managed directory handles are not used: `File.OpenHandle` on a directory throws `UnauthorizedAccessException` on Windows and WSL.
+
+## Sequence and required barriers
+
+The sequence models runtime publication paths: checkpoint, new journal directory, journal segment, checkpoint replacement, then pruning.
+
+| Step | Operation | Barrier | Reason |
+|---|---|---|---|
+| 1 | Create the database directory | `fsync(new directory)`, then `fsync(parent)` | `mkdir` adds an entry to the parent. The new entry is durable only after the parent is synchronized. |
+| 2 | Stage the initial checkpoint at a unique sibling | `FileStream.Flush(true)` | Data and inode reach stable storage before the name is published. |
+| 3 | `File.Move(temporary, checkpoint)` | `fsync(database directory)` | A rename changes only the directory. Without this barrier, the old namespace may return after power loss. |
+| 4 | Create `<checkpoint>.wal` for the first time | `fsync(journal)`, then `fsync(database directory)` | The runtime's `Directory.CreateDirectory` in `JournalFiles.Destination` creates this directory lazily. Segments in it are unreachable after power loss if the parent entry is lost. |
+| 5 | Stage, flush and publish a segment | `fsync(journal)` | Commit acknowledgement depends on the segment name, not just its data. |
+| 6 | Stage, flush and `File.Move(..., overwrite: true)` over the checkpoint | `fsync(database directory)` | A same-directory replacement is atomic in the namespace. It is durable only after the parent barrier. |
+| 7 | Delete covered segments | `fsync(journal)` | Pruning is ordered strictly after step 6. |
+
+A directory that already exists and has been synchronized does not need its parent synchronized again. The parent barrier is required only when a step creates, renames or removes an entry.
+
+## Observed contract
+
+These system calls are from `strace` on the Native AOT binaries, with paths shortened:
+
+```text
+openat(..., "probe.dbrx.<guid>.tmp", O_WRONLY|O_CREAT|O_EXCL|O_NOCTTY|O_CLOEXEC, 0666) = 6
+fsync(6) = 0                                    # FileStream.Flush(true)
+lstat("probe.dbrx") = -1 ENOENT                 # File.Move(no overwrite) existence check
+rename("probe.dbrx.<guid>.tmp", "probe.dbrx") = 0
+openat(..., "database", O_RDONLY|O_CLOEXEC|O_DIRECTORY) = 6
+fsync(6) = 0                                    # directory barrier
+rename("probe.dbrx.<guid>.tmp", "probe.dbrx") = 0  # File.Move(overwrite: true), no existence check
+```
+
+- `FileStream.Flush(true)` issues `fsync`, not `fdatasync`.
+- Both `File.Move` overloads issue a single same-directory `rename(2)`. No copy or `link`/`unlink` fallback was observed, because source and destination share a directory and a filesystem.
+- `File.Move` without overwrite checks with `lstat` and then calls `rename`. This is check-then-act, not `renameat2(RENAME_NOREPLACE)`. Exclusion therefore depends on the database lease, not on the system call.
+- `rename(2)` is atomic in the namespace. A failure or crash leaves the old or the new name, but that says nothing about durability until the directory barrier succeeds.
+
+## Failure semantics
+
+If a directory barrier fails after `rename` or `unlink` has made a change visible, the outcome is **indeterminate**. The new name may or may not survive power loss. The probe reports `INDETERMINATE` with the `errno`, does not report success and does not retry. A retried `fsync` may return success after the kernel has discarded the dirty state. A strict implementation must surface the failure to the caller as unconfirmed, not as success or as a clean rollback. It must not retry automatically. It must not prune covered WAL segments until the barrier on the new checkpoint's directory (step 6) succeeds. A checkpoint whose namespace barrier has not been confirmed cannot be used to delete the journal history that might still be needed to rebuild it.
+
+`EINVAL`, `EOPNOTSUPP` and `EROFS` are reported as `UNSUPPORTED`. Other errors, such as `EIO` or `ENOSPC`, are reported as `FAIL`. Real `fsync` failures were not injected, because doing so safely needs a faulting block device or device-mapper target and therefore privileges.
+
+## Qualified filesystems
+
+Only `ext4`, `xfs` and `btrfs` are qualified. On every other type, including `tmpfs`, `ramfs`, `9p` (WSL `drvfs`), FUSE, NFS, SMB and `virtiofs`, the probe still runs every call but reports `UNSUPPORTED`. `tmpfs` returns success from `fsync` without any persistence. Network and virtualized filesystems delegate the barrier to another host whose guarantees the probe cannot observe.
+
+## Recorded evidence
+
+| Environment | Build | Target | Result |
+|---|---|---|---|
+| WSL2 Fedora 45, kernel 6.18.58.1-microsoft-standard-WSL2, linux-x64 | Native AOT .NET 11.0.0-rc.3.26522.148 and .NET 10.0.14 | `/home` on `ext4` (`data=ordered,discard`) | `PASS` for all calls, exit 0 |
+| Same | Same | `/tmp` on `tmpfs` | All calls succeeded; `UNSUPPORTED`, exit 3 |
+| Same | Same | `/mnt/c` on `9p` (`drvfs`) | All calls succeeded; `UNSUPPORTED`, exit 3 |
+| Windows 11 x64 | JIT .NET 11.0.0 | n/a | `UNSUPPORTED: platform is not Linux`, exit 3 |
+
+Not verified: Arm64 Linux, `xfs`, `btrfs`, bare-metal Linux and macOS. The Arm64 `O_DIRECTORY` value comes from Linux UAPI headers and is checked by the self-test at run time, not on hardware here.
+
+## Limitations
+
+A successful system call shows only that the kernel accepted the request. It is not evidence of physical durability. The WSL2 `ext4` volume is a virtual disk on a Windows host. Its flush reaches the hypervisor and host storage stack, and drive write caches and controller behavior remain outside the probe's view. Process exit, `PASS` and successful ReactiveDB API calls are not power-loss evidence. R07 still requires machine-interruption experiments on qualified hardware before any durability guarantee is published.
