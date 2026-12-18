@@ -235,6 +235,29 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
     }
 
+    /// <summary>Prunes captured paths while retaining exclusive ownership for each bounded batch.</summary>
+    /// <param name="segments">Ordered paths discovered before publication.</param>
+    /// <param name="version">Published checkpoint version.</param>
+    /// <returns>Completion of cleanup, or a successful stop after disposal.</returns>
+    internal async ValueTask PruneCheckpointAsync(SortedDictionary<long, string> segments, long version)
+    {
+        ArgumentNullException.ThrowIfNull(segments);
+        ArgumentOutOfRangeException.ThrowIfNegative(version);
+        using IEnumerator<KeyValuePair<long, string>> iterator = segments.GetEnumerator();
+        while (true)
+        {
+            lock (_gate)
+            {
+                if (_closed || !JournalFiles.Prune(iterator, version))
+                {
+                    return;
+                }
+            }
+
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        }
+    }
+
     /// <summary>Writes a checksum and payload to the unpublished destination.</summary>
     /// <param name="temporary">Unique staging path.</param>
     /// <param name="payload">Serialized database or journal segment.</param>
@@ -280,6 +303,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         var temporary = $"{_path}.{Guid.NewGuid():N}.tmp";
         try
         {
+            var segments = await JournalRecoveryWork.DiscoverAsync(_path, cancellationToken).ConfigureAwait(false);
             await StageAsync(temporary, snapshot, null, paged, cancellationToken).ConfigureAwait(false);
             lock (_gate)
             {
@@ -292,8 +316,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 
                 File.Move(temporary, _path, overwrite: true);
                 _compactedVersion = snapshot.Version;
-                JournalFiles.Prune(_path, snapshot.Version);
             }
+
+            await PruneCheckpointAsync(segments, snapshot.Version).ConfigureAwait(false);
         }
         finally
         {

@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -52,20 +51,26 @@ internal static class JournalFiles
         return snapshot;
     }
 
-    /// <summary>Removes segments covered by the replacement checkpoint.</summary>
-    /// <param name="path">Database checkpoint.</param>
+    /// <summary>Removes one bounded batch of captured segments covered by a published checkpoint.</summary>
+    /// <param name="segments">Ordered discovery captured before checkpoint publication.</param>
     /// <param name="version">Highest checkpointed transaction.</param>
-    internal static void Prune(string path, long version)
+    /// <returns>Whether another batch may remain.</returns>
+    internal static bool Prune(IEnumerator<KeyValuePair<long, string>> segments, long version)
     {
-        foreach (var (number, file) in Segments(path, CancellationToken.None))
+        ArgumentNullException.ThrowIfNull(segments);
+        ArgumentOutOfRangeException.ThrowIfNegative(version);
+        const int batchSize = 64;
+        for (var count = 0; count < batchSize; count++)
         {
-            if (number > version)
+            if (!segments.MoveNext() || segments.Current.Key > version)
             {
-                break;
+                return false;
             }
 
-            File.Delete(file);
+            File.Delete(segments.Current.Value);
         }
+
+        return true;
     }
 
     /// <summary>Checks the entire file before invoking a codec.</summary>
@@ -115,35 +120,5 @@ internal static class JournalFiles
         }
 
         return (int)length;
-    }
-
-    /// <summary>Enumerates only published segments in commit order. Staging files end in .tmp.</summary>
-    /// <param name="path">Database checkpoint.</param>
-    /// <param name="cancellationToken">Cancels discovery during recovery.</param>
-    /// <returns>Version and full path of each segment.</returns>
-    /// <exception cref="InvalidDataException">Malformed segment name.</exception>
-    private static SortedDictionary<long, string> Segments(string path, CancellationToken cancellationToken)
-    {
-        var directory = $"{path}.wal";
-        var files = new SortedDictionary<long, string>();
-        if (!Directory.Exists(directory))
-        {
-            return files;
-        }
-
-        foreach (var file in Directory.EnumerateFiles(directory, "*.wal"))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var name = Path.GetFileNameWithoutExtension(file);
-            const int digits = 20;
-            if (name.Length != digits || !long.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var version))
-            {
-                throw new InvalidDataException("Invalid ReactiveDB journal segment name.");
-            }
-
-            files.Add(version, file);
-        }
-
-        return files;
     }
 }
