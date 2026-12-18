@@ -283,6 +283,7 @@ internal sealed partial class SqlAggregate<T>
         _ when state.Selected is SqlPreciseTotal precise => precise.Result(item.Operation, state.Count),
         _ when state.Selected is SqlDispersion statistic => statistic.Result(item.Operation, state.Count),
         _ when state.Selected is SqlMoments moments => moments.Result(item.Operation, state.Count),
+        SqlDecimalAverage.Name => ((SqlDecimalAverage)state.Selected!).Result(state.Count),
         "SUM" => state.Sum.Value,
         "AVG" => state.Sum.Average(state.Count),
         ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
@@ -995,7 +996,7 @@ internal sealed partial class SqlAggregate<T>
                 _ => operation,
             };
 
-            RequiresScan |= SqlPreciseTotal.Supports(operation) || NeedsRows(operation);
+            RequiresScan |= operation == SqlDecimalAverage.Name || SqlPreciseTotal.Supports(operation) || NeedsRows(operation);
 
             return new(operation, Argument(argument, columns), distinct, filter);
         }
@@ -1264,34 +1265,6 @@ internal sealed partial class SqlAggregate<T>
             else
             {
                 AddBitwiseOrStatistic(item, value, compare);
-            }
-        }
-
-        /// <summary>Accumulates numeric or order statistics.</summary>
-        /// <param name="item">Projection.</param>
-        /// <param name="value">Input.</param>
-        /// <param name="compare">Comparator.</param>
-        private void AddStatistic(in Projection item, object? value, Comparison<object?> compare)
-        {
-            if (item.Operation == SqlApproxDistinct.Name)
-            {
-                ((SqlApproxDistinct)(Selected ??= new SqlApproxDistinct())).Add(value!);
-            }
-            else if (item.Operation == SqlEntropy.Name)
-            {
-                ((SqlEntropy)(Selected ??= new SqlEntropy())).Add(value!);
-            }
-            else if (SqlPreciseTotal.Supports(item.Operation))
-            {
-                ((SqlPreciseTotal)(Selected ??= new SqlPreciseTotal())).Add(value!, item.Operation);
-            }
-            else if (SqlMoments.Supports(item.Operation))
-            {
-                ((SqlMoments)(Selected ??= new SqlMoments())).Add(value!, Count);
-            }
-            else
-            {
-                AddOrderStatistic(item, value, compare);
             }
         }
 
