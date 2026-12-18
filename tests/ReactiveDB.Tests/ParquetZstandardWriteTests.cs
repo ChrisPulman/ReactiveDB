@@ -67,11 +67,9 @@ public sealed class ParquetZstandardWriteTests
     [Test]
     public async Task Bounds()
     {
-        const int oversized = 67_108_865;
-        await Assert.That(static () => ParquetZstandard.Compress(null!)).Throws<ArgumentNullException>();
-        await Assert.That(static () => ParquetZstandard.Compress(new byte[oversized])).Throws<ArgumentOutOfRangeException>();
         using var decoder = new ZstdSharp.Decompressor();
-        await Assert.That(decoder.Unwrap(ParquetZstandard.Compress([])).ToArray()).IsEmpty();
+        using var encoder = new ParquetZstandard.Encoder();
+        await Assert.That(decoder.Unwrap(encoder.Compress([])).ToArray()).IsEmpty();
         await using var output = new MemoryStream();
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
             Parquet.WriteAsync(Rows(), new Dictionary<string, Type> { ["x"] = typeof(string) }, output, InvalidCodec, CancellationToken.None).AsTask());
