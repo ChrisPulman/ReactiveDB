@@ -1,0 +1,1 @@
+SqlSpatialGeoJson binds single operand ST_AsGeoJSON and ST_GeomFromGeoJSON expressions. Operands are evaluated per row, nulls propagate, and invalid types or malformed geometry fragments fail. Serialization preserves codec precision and produces geometry fragments. The SQL parser binding hook is supplied separately.
