@@ -124,6 +124,29 @@ public sealed class GeometryPointPredicatesTests
         }
     }
 
+    /// <summary>Checks integral bounds and exact fallback scales.</summary>
+    /// <param name="lower">The rectangle minimum.</param>
+    /// <param name="upper">The rectangle maximum.</param>
+    /// <param name="middle">The interior query ordinate.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(-1_099_511_627_776D, 1_099_511_627_776D, 0D)]
+    [Arguments(-1_099_511_627_777D, 1_099_511_627_777D, 0D)]
+    [Arguments(-1e300, 1e300, 0D)]
+    [Arguments(0D, 0.5D, 0.25D)]
+    [Arguments(-double.Epsilon, double.Epsilon, 0D)]
+    public async Task ExactArithmeticDomains(double lower, double upper, double middle)
+    {
+        var surface = new ManagedGeometry(GeometryKind.Polygon, GeometryDimension.XY, [], [Ring(lower, upper)]);
+        const double fraction = 0.5;
+        var degenerate = new ManagedGeometry(GeometryKind.LineString, GeometryDimension.XY, [new(0, 0, 0, 0), new(fraction, fraction, 0, 0), new(1, 1, 0, 0), new(0, 0, 0, 0)], []);
+        await Assert.That(GeometryPointPredicates.Intersects(new(GeometryKind.Polygon, GeometryDimension.XY, [], [degenerate]), Point(fraction, fraction))).IsFalse();
+        await Assert.That(GeometryPointPredicates.Contains(surface, Point(middle, middle))).IsTrue();
+        await Assert.That(GeometryPointPredicates.Contains(surface, Point(lower, middle))).IsFalse();
+        await Assert.That(GeometryPointPredicates.Intersects(surface, Point(lower, middle))).IsTrue();
+        await Assert.That(GeometryPointPredicates.Intersects(surface, Point(Math.BitDecrement(lower), middle))).IsFalse();
+    }
+
     /// <summary>Creates a square ring.</summary>
     /// <param name="lower">The lower bound.</param>
     /// <param name="upper">The upper bound.</param>

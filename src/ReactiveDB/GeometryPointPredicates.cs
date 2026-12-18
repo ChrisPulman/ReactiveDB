@@ -111,6 +111,11 @@ internal static class GeometryPointPredicates
             return 0;
         }
 
+        if (TryIntegralArea(positions, out var integralArea))
+        {
+            return integralArea == 0 ? 0 : LocateEdges(positions, point);
+        }
+
         var area = BigInteger.Zero;
         for (var index = 1; index < positions.Length; index++)
         {
@@ -181,9 +186,56 @@ internal static class GeometryPointPredicates
     /// <returns>The computed predicate result.</returns>
     private static int Orientation(in GeometryCoordinate first, in GeometryCoordinate second, in GeometryCoordinate point)
     {
+        if (IsIntegral(first) && IsIntegral(second) && IsIntegral(point))
+        {
+            var determinant = (((Int128)second.X - (Int128)first.X) * ((Int128)point.Y - (Int128)first.Y))
+                - (((Int128)second.Y - (Int128)first.Y) * ((Int128)point.X - (Int128)first.X));
+            return determinant.CompareTo(Int128.Zero);
+        }
+
         var ax = Integer(first.X);
         var ay = Integer(first.Y);
         return (((Integer(second.X) - ax) * (Integer(point.Y) - ay)) - ((Integer(second.Y) - ay) * (Integer(point.X) - ax))).Sign;
+    }
+
+    /// <summary>Accumulates bounded integral ring area without allocation.</summary>
+    /// <param name="positions">The finite ring positions.</param>
+    /// <param name="area">The doubled signed ring area.</param>
+    /// <returns>Whether bounded integral arithmetic applies.</returns>
+    private static bool TryIntegralArea(System.Collections.Immutable.ImmutableArray<GeometryCoordinate> positions, out Int128 area)
+    {
+        area = 0;
+        foreach (var position in positions)
+        {
+            if (!IsIntegral(position))
+            {
+                return false;
+            }
+        }
+
+        // Each product difference is at most 2^81; Int32 ring lengths keep the sum below 2^112.
+        for (var index = 1; index < positions.Length; index++)
+        {
+            var first = positions[index - 1];
+            var second = positions[index];
+            area += ((Int128)first.X * (Int128)second.Y) - ((Int128)second.X * (Int128)first.Y);
+        }
+
+        return true;
+    }
+
+    /// <summary>Checks the exact integer arithmetic coordinate domain.</summary>
+    /// <param name="position">The position to check.</param>
+    /// <returns>Whether both ordinates are bounded integers.</returns>
+    private static bool IsIntegral(in GeometryCoordinate position) => IsIntegralOrdinate(position.X) && IsIntegralOrdinate(position.Y);
+
+    /// <summary>Checks a finite exact integer within the conservative determinant bound.</summary>
+    /// <param name="value">The ordinate to check.</param>
+    /// <returns>Whether the ordinate is safe for integral arithmetic.</returns>
+    private static bool IsIntegralOrdinate(double value)
+    {
+        const double integralBound = 1_099_511_627_776;
+        return Math.Abs(value) <= integralBound && value.CompareTo(Math.Truncate(value)) == 0;
     }
 
     /// <summary>Expresses a finite binary64 value in common subnormal units.</summary>
