@@ -86,14 +86,9 @@ public static partial class Parquet
 
             var value = ReadTimestampInteger(values[index]!, physical);
 
-            var delta = unit switch { 1 => value * TimeSpan.TicksPerMillisecond, ReadValue2 => value * TimestampNumber10, _ => value / TimestampNumber100 };
-            var ticks = delta + DateTime.UnixEpoch.Ticks;
-            if (ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks)
-            {
-                throw new FormatException("Timestamp exceeds the supported calendar range.");
-            }
-
-            values[index] = new DateTime((long)ticks, utc ? DateTimeKind.Utc : DateTimeKind.Unspecified);
+            var nanoseconds = unit switch { 1 => value * TimeSpan.TicksPerMillisecond * TimestampNumber100, ReadValue2 => value * TimestampNumber10 * TimestampNumber100, _ => value };
+            var timestamp = new NanosecondTimestamp(nanoseconds, utc);
+            values[index] = timestamp.TryGetDateTime(out var date) ? date : timestamp;
         }
     }
 

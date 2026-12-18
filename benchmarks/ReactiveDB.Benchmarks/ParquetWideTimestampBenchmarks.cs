@@ -12,9 +12,9 @@ namespace ReactiveDB.Benchmarks;
 public class ParquetWideTimestampBenchmarks
 {
     /// <summary>Converts a wide timestamp and materializes the result.</summary>
-    /// <returns>The decoded epoch.</returns>
+    /// <returns>The exact timestamp.</returns>
     [Benchmark]
-    public long ConvertEpoch()
+    public object ConvertEpoch()
     {
         const int width = 12;
         const int physical = 7;
@@ -26,8 +26,10 @@ public class ParquetWideTimestampBenchmarks
             [2] = width,
             [logical] = new Dictionary<int, object> { [timestamp] = new Dictionary<int, object> { [1] = true, [2] = new Dictionary<int, object> { [nanos] = new Dictionary<int, object>() } } },
             };
-        object?[] values = [new byte[width]];
+        var bytes = new byte[width];
+        bytes[0] = 1;
+        object?[] values = [bytes];
         _ = Parquet.ReadConvertTimestamp(field, physical, values);
-        return ((DateTime)values[0]!).Ticks;
+        return values[0]!;
     }
 }
