@@ -16,7 +16,10 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     private readonly bool _descending = operation.Contains("MAX", StringComparison.Ordinal);
 
     /// <summary>Whether null arguments may win.</summary>
-    private readonly bool _includeNull = operation.EndsWith("_NULL", StringComparison.Ordinal);
+    private readonly bool _includeNull = operation.Contains("_NULL", StringComparison.Ordinal);
+
+    /// <summary>Whether null comparison keys rank last.</summary>
+    private readonly bool _nullsLast = operation.EndsWith("_NULLS_LAST", StringComparison.Ordinal);
 
     /// <summary>Best candidates in ascending selection order.</summary>
     private readonly List<Entry> _best = [];
@@ -116,7 +119,7 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     /// <param name="value">Ordering value.</param>
     /// <returns>Whether the pair is accepted.</returns>
     private bool Accept(object? argument, object? value) =>
-        value is not null && (argument is not null || _includeNull)
+        (_nullsLast || value is not null) && (argument is not null || _includeNull)
             && (!distinct || (_seen ??= new HashSet<object?[]>(SqlKeyComparer.Instance)).Add([argument, value]));
 
     /// <summary>Compares extrema first and then local ordering keys.</summary>
@@ -125,7 +128,7 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     /// <returns>Relative selection order.</returns>
     private int Compare(Entry left, Entry right)
     {
-        var result = _descending ? SqlComparison.Compare(right.Value, left.Value) : SqlComparison.Compare(left.Value, right.Value);
+        var result = CompareValues(left.Value, right.Value);
         if (result != 0 || terms is null)
         {
             return result;
@@ -143,9 +146,23 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
         return 0;
     }
 
+    /// <summary>Compares keys with optional null placement.</summary>
+    /// <param name="existing">Existing key.</param>
+    /// <param name="candidate">Candidate key.</param>
+    /// <returns>Selection order.</returns>
+    private int CompareValues(object? existing, object? candidate)
+    {
+        if (_nullsLast && (existing is null || candidate is null))
+        {
+            return (existing is null).CompareTo(candidate is null);
+        }
+
+        return _descending ? SqlComparison.Compare(candidate, existing) : SqlComparison.Compare(existing, candidate);
+    }
+
     /// <summary>One retained candidate.</summary>
     /// <param name="Argument">Returned value.</param>
     /// <param name="Value">Comparison value.</param>
     /// <param name="Keys">Cached tie ordering keys.</param>
-    private readonly record struct Entry(object? Argument, object Value, object?[]? Keys);
+    private readonly record struct Entry(object? Argument, object? Value, object?[]? Keys);
 }
