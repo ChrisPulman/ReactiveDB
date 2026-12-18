@@ -59,10 +59,17 @@ internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null,
     /// <summary>Describes the scalar or list element type.</summary>
     /// <param name="declaration">Declaration without list dimensions.</param>
     /// <returns>Canonical scalar metadata.</returns>
-    private static SqlTypeInfo Scalar(string declaration) =>
-        declaration.StartsWith("DECIMAL", StringComparison.OrdinalIgnoreCase) || declaration.StartsWith("NUMERIC", StringComparison.OrdinalIgnoreCase)
+    private static SqlTypeInfo Scalar(string declaration)
+    {
+        if (declaration.Equals("JSON", StringComparison.OrdinalIgnoreCase))
+        {
+            return new("JSON");
+        }
+
+        return declaration.StartsWith("DECIMAL", StringComparison.OrdinalIgnoreCase) || declaration.StartsWith("NUMERIC", StringComparison.OrdinalIgnoreCase)
             ? DecimalInfo(declaration)
             : SqlCast.Canonical(declaration);
+    }
 
     /// <summary>Reads validated fixed-point dimensions.</summary>
     /// <param name="declaration">Decimal type with optional parameters.</param>
