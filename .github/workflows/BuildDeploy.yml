@@ -133,8 +133,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
       - uses: actions/download-artifact@v8
         with:
           name: signed-nuget
@@ -149,7 +154,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           FRAMEWORK: ${{ matrix.framework }}
         shell: pwsh
-        run: dotnet run --file scripts/TestPackageConsumer.cs -- $env:FRAMEWORK "packages/ReactiveDB.$env:VERSION.nupkg" $env:VERSION
+        run: dotnet run --file release-tools/scripts/TestPackageConsumer.cs -- $env:FRAMEWORK "packages/ReactiveDB.$env:VERSION.nupkg" $env:VERSION samples/Smoke
 
   publish-nuget:
     if: ${{ !inputs.verifyOnly }}

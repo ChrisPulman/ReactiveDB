@@ -12,14 +12,22 @@ using System.Text.RegularExpressions;
 
 const int ExistingPackageArgumentCount = 3;
 
-if (args.Length is not (1 or ExistingPackageArgumentCount) || args[0] is not ("net10.0" or "net11.0"))
+const int SelectedSourceArgumentCount = 4;
+
+if (args.Length is not (1 or ExistingPackageArgumentCount or SelectedSourceArgumentCount) || args[0] is not ("net10.0" or "net11.0"))
 {
-    throw new ArgumentException("Specify net10.0 or net11.0, optionally followed by an existing package path and expected version.");
+    throw new ArgumentException("Specify net10.0 or net11.0, optionally followed by an existing package path, expected version and smoke source directory.");
 }
 
 var framework = args[0];
 
 var repository = GetRepository();
+
+var useExistingPackage = args.Length >= ExistingPackageArgumentCount;
+
+var smokeSource = args.Length == SelectedSourceArgumentCount
+    ? Path.GetFullPath(args[3])
+    : Path.Combine(repository, "samples", "Smoke");
 
 var root = Directory.CreateTempSubdirectory("reactivedb-consumer-");
 
@@ -41,7 +49,7 @@ try
     const string runtime = "--use-current-runtime";
     const string configuration = "Release";
 
-    if (args.Length == ExistingPackageArgumentCount)
+    if (useExistingPackage)
     {
         var supplied = Path.GetFullPath(args[1]);
         if (!File.Exists(supplied) || !string.Equals(Path.GetFileName(supplied), $"ReactiveDB.{args[2]}.nupkg", StringComparison.Ordinal))
@@ -69,7 +77,7 @@ try
         throw new InvalidDataException("Invalid package version.");
     }
 
-    foreach (var file in Directory.EnumerateFiles(Path.Combine(repository, "samples", "Smoke"), "*.cs"))
+    foreach (var file in Directory.EnumerateFiles(smokeSource, "*.cs"))
     {
         File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
     }
@@ -115,7 +123,7 @@ try
     await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", configuration, runtime, strict, "-o", output);
     await RunAsync(Path.Combine(output, OperatingSystem.IsWindows() ? "Smoke.exe" : "Smoke"));
     await Console.Out.WriteLineAsync($"Verified ReactiveDB {version} on {framework} from the local package.");
-    if (args.Length == ExistingPackageArgumentCount
+    if (useExistingPackage
         && Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
     {
         await RecordDependenciesAsync(Path.Combine(root.FullName, "obj", "project.assets.json"), summaryPath, framework, localHash);
@@ -140,7 +148,8 @@ static async Task RecordDependenciesAsync(string assetsPath, string summaryPath,
     await using var stream = File.OpenRead(assetsPath);
     using var assets = await JsonDocument.ParseAsync(stream);
     var report = new StringBuilder();
-    _ = report.AppendLine($"### Restored package inventory ({framework})")
+    _ = report.AppendLine()
+        .AppendLine($"### Restored package inventory ({framework})")
         .AppendLine()
         .AppendLine($"ReactiveDB artifact SHA-256: `{Convert.ToHexString(packageHash)}`")
         .AppendLine()
