@@ -2,13 +2,24 @@
 
 Both net10.0 and net11.0 run on Ubuntu x64/arm64, Windows x64/arm64 and macOS arm64/Intel. Existing build, coverage and Native AOT package consumer checks remain enabled in all 12 jobs.
 
-The platform report rejects OS, OS/process architecture and RID mismatches before testing. Job summaries record filesystem, culture, time zone, runtime, observed C library and toolchain information. On Linux the report records `ldd --version` output through the same checked process probe as the toolchain, without native calls. glibc exits successfully; musl prints its version with a non-zero exit, which is recorded rather than rejected. These checks establish evidence for hosted images, not minimum OS or libc support.
+The platform report rejects OS, OS/process architecture and RID mismatches before testing. Job summaries record filesystem, culture, time zone, runtime, observed C library and toolchain information. On Linux the report records `ldd --version` output through the same checked process probe as the toolchain, without native calls. glibc exits successfully; musl prints its version with a non-zero exit, which is recorded rather than rejected. These checks are the evidence for the supported configurations below; they do not establish support for any older OS or libc version.
 
 Every job runs persistence recovery twice: the TUnit suite includes the repeated process recovery cycles, and the Native AOT Smoke consumer reopens its database and replays journal writes that were never checkpointed.
 
 ## Support status
 
-ReactiveDB does not yet publish supported operating systems, minimum OS versions or minimum libc versions. The jobs above are verified configurations, not a support statement. Publishing supported platforms requires an owner decision and verification on the minimum versions themselves (R12, [#329](https://github.com/ChrisPulman/ReactiveDB/issues/329)).
+ReactiveDB supports exactly the configurations below for both `net10.0` and `net11.0`, JIT and Native AOT. Support is limited to what CI runs on every pull request and release: the OS version of each hosted image is the minimum, because no earlier version is tested. Each job summary records the exact OS description, runtime, RID and, on Linux, the `ldd --version` C library output.
+
+| OS (minimum verified) | Architectures | RID | Runner image | C library |
+| --- | --- | --- | --- | --- |
+| Windows Server 2025 | x64 | `win-x64` | `windows-2025-vs2026` | n/a |
+| Windows 11 | Arm64 | `win-arm64` | `windows-11-vs2026-arm64` | n/a |
+| Ubuntu 26.04 LTS | x64, Arm64 | `linux-x64`, `linux-arm64` | `ubuntu-26.04`, `ubuntu-26.04-arm` | glibc shipped with Ubuntu 26.04 |
+| macOS 26 | Arm64, x64 | `osx-arm64`, `osx-x64` | `macos-26-arm64`, `macos-26` | n/a |
+
+The images above were confirmed in [run 50296321802](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50296321802), which passed all 12 jobs for [#542](https://github.com/ChrisPulman/ReactiveDB/pull/542). Other platforms are unsupported until they are added to the matrix, including older OS versions, other Linux distributions, musl-based Linux (for example Alpine), 32-bit processes, mobile, browser and sandboxed hosts. They may work, but are not verified. The .NET runtime's own [OS support policy](https://github.com/dotnet/core/blob/main/os-lifecycle-policy.md) also applies; when a hosted image is retired, its replacement becomes the new minimum.
+
+Durability guarantees are covered separately by R07 ([#326](https://github.com/ChrisPulman/ReactiveDB/issues/326)); this table states only where the build, tests, recovery cycles and Native AOT consumer pass.
 
 The workflow runs for pull requests and releases, not for pushes to `main`. A merged commit therefore has no CI run of its own; cite the pull request or release run that tested it.
 

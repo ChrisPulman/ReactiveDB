@@ -14,7 +14,7 @@ Track the remaining release blockers in the [production readiness checklist](doc
 
 ## Installation
 
-Use a .NET 10 or .NET 11 application. When a release is available on your configured feed, install it with `dotnet add package ReactiveDB`.
+Use a .NET 10 or .NET 11 application on a [supported platform](docs/PlatformVerification.md#support-status). When a release is available on your configured feed, install it with `dotnet add package ReactiveDB`.
 
 To build the current source, install the .NET 11 SDK and run this command from the repository root.
 
