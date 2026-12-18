@@ -10,6 +10,15 @@ namespace ReactiveDB;
 /// <summary>Immutable native text collation and matching equality/hash policy.</summary>
 internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string>
 {
+    /// <summary>Maximum UTF16 code units encoded in one hash block.</summary>
+    private const int HashBlockLength = 64;
+
+    /// <summary>Maximum UTF8 bytes needed per UTF16 code unit, including replacement fallback.</summary>
+    private const int MaximumBytesPerCharacter = 3;
+
+    /// <summary>Number of bytes packed into one hash input word.</summary>
+    private const int HashWordLength = sizeof(int);
+
     /// <summary>Whether case folding is requested.</summary>
     private readonly bool _case;
 
@@ -42,7 +51,33 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
             return y is null ? 0 : -1;
         }
 
-        return y is null ? 1 : Encoding.UTF8.GetBytes(Key(x)).AsSpan().SequenceCompareTo(Encoding.UTF8.GetBytes(Key(y)));
+        if (y is null)
+        {
+            return 1;
+        }
+
+        var left = Key(x).AsSpan();
+        var right = Key(y).AsSpan();
+        var prefixLength = left.CommonPrefixLength(right);
+        if (prefixLength > 0 && char.IsHighSurrogate(left[prefixLength - 1]))
+        {
+            // A shared high surrogate can pair with different following code units.
+            prefixLength--;
+        }
+
+        var leftIndex = prefixLength;
+        var rightIndex = prefixLength;
+        while (leftIndex < left.Length && rightIndex < right.Length)
+        {
+            // UTF8 byte order is scalar order, including the supplementary planes.
+            var difference = ReadScalar(left, ref leftIndex) - ReadScalar(right, ref rightIndex);
+            if (difference != 0)
+            {
+                return difference;
+            }
+        }
+
+        return (left.Length - leftIndex).CompareTo(right.Length - rightIndex);
     }
 
     /// <inheritdoc/>
@@ -53,7 +88,29 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
     {
         ArgumentNullException.ThrowIfNull(obj);
         HashCode hash = default;
-        hash.AddBytes(Encoding.UTF8.GetBytes(Key(obj)));
+        var key = Key(obj).AsSpan();
+        Span<byte> buffer = stackalloc byte[(HashBlockLength * MaximumBytesPerCharacter) + HashWordLength - 1];
+        var pending = 0;
+        while (!key.IsEmpty)
+        {
+            var length = Math.Min(key.Length, HashBlockLength);
+            if (key.Length > HashBlockLength && char.IsHighSurrogate(key[length - 1]))
+            {
+                // Keep surrogate pairs together across encoding blocks.
+                length--;
+            }
+
+            var written = pending + Encoding.UTF8.GetBytes(key[..length], buffer[pending..]);
+
+            // Carry partial words so equivalent text hashes identically across block boundaries.
+            var alignedLength = written - (written % HashWordLength);
+            hash.AddBytes(buffer[..alignedLength]);
+            pending = written - alignedLength;
+            buffer[alignedLength..written].CopyTo(buffer);
+            key = key[length..];
+        }
+
+        hash.AddBytes(buffer[..pending]);
         return hash.ToHashCode();
     }
 
@@ -106,6 +163,24 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         }
 
         return left ?? right ?? Binary;
+    }
+
+    /// <summary>Reads a scalar with the same replacement fallback as UTF8 encoding.</summary>
+    /// <param name="text">Nonempty remaining input.</param>
+    /// <param name="index">Current position, advanced past the scalar.</param>
+    /// <returns>The scalar value or the replacement character for an unpaired surrogate.</returns>
+    private static int ReadScalar(ReadOnlySpan<char> text, ref int index)
+    {
+        var character = text[index];
+        if (!char.IsSurrogate(character))
+        {
+            index++;
+            return character;
+        }
+
+        _ = Rune.DecodeFromUtf16(text[index..], out var rune, out var consumed);
+        index += consumed;
+        return rune.Value;
     }
 
     /// <summary>Produces the shared comparison and hashing key.</summary>
