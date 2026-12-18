@@ -38,6 +38,7 @@ internal record struct SqlInferredType
         [typeof(Interval)] = "INTERVAL",
         [typeof(DateOnly)] = "DATE",
         [typeof(TimeOnly)] = "TIME",
+        [typeof(SqlEndOfDay)] = "TIME",
         [typeof(TimeWithOffset)] = "TIME WITH TIME ZONE",
         [typeof(DateTime)] = "TIMESTAMP",
         [typeof(DateTimeOffset)] = "TIMESTAMPTZ",
@@ -198,7 +199,7 @@ internal record struct SqlInferredType
             return;
         }
 
-        _type = CommonType(_type, value.GetType());
+        _type = CommonType(_type, SqlTimeWithOffset.ClockType(value));
         if (value is decimal number)
         {
             _scale = Math.Max(_scale, number.Scale);

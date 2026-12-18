@@ -100,7 +100,13 @@ internal static class SqlComparison
             return first.Count.CompareTo(second.Count);
         }
 
-        return CompareObjects(PromoteDate(left)!, PromoteDate(right)!);
+        return (left, right) switch
+        {
+            (SqlEndOfDay, TimeOnly) => 1,
+            (TimeOnly, SqlEndOfDay) => -1,
+            (SqlEndOfDay, SqlEndOfDay) => 0,
+            _ => CompareObjects(PromoteDate(left)!, PromoteDate(right)!),
+        };
     }
 
     /// <summary>Compares maps or compatible CLR values after list handling.</summary>
