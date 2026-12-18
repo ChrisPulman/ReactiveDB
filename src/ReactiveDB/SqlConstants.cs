@@ -36,7 +36,7 @@ internal ref struct SqlConstants
 
     /// <summary>Locates unquoted clauses following a standalone projection.</summary>
     private static readonly Regex Clauses = new(
-        @"'(?:[^']|'')*'|[()]|\b(?:FROM|WHERE|ORDER\s+BY|LIMIT|OFFSET)\b",
+        @"'(?:[^']|'')*'|[()]|\b(?:FROM|WHERE|ORDER\s+BY|LIMIT|OFFSET|FETCH)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -336,7 +336,7 @@ internal ref struct SqlConstants
                 continue;
             }
 
-            if (char.ToUpperInvariant(body[match.Index]) == 'F')
+            if (body.Slice(match.Index, match.Length).Equals("FROM", StringComparison.OrdinalIgnoreCase))
             {
                 if (SqlGrammar.IsDistinctPrefix(body[..match.Index]))
                 {

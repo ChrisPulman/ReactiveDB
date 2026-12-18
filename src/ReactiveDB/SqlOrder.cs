@@ -70,6 +70,77 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
         return keys;
     }
 
+    /// <summary>Validates the ordering required for boundary peers.</summary>
+    /// <param name="statement">SELECT syntax.</param>
+    /// <param name="order">Bound ordering.</param>
+    /// <returns>Whether peers are requested.</returns>
+    /// <exception cref="FormatException">Ordering is absent.</exception>
+    internal static bool WithTies(Match statement, SqlOrder[] order)
+    {
+        var ties = statement.Groups["fetchmode"].Value.StartsWith("WITH", StringComparison.OrdinalIgnoreCase);
+        if (ties && order.Length == 0)
+        {
+            throw new FormatException("WITH TIES requires ORDER BY.");
+        }
+
+        return ties;
+    }
+
+    /// <summary>Tests completed output keys without internal row positions.</summary>
+    /// <param name="order">Ordering keys.</param>
+    /// <param name="left">First output.</param>
+    /// <param name="right">Second output.</param>
+    /// <returns>Whether all keys compare equal.</returns>
+    internal static bool Peers(SqlOrder[] order, IReadOnlyDictionary<string, object?> left, IReadOnlyDictionary<string, object?> right)
+    {
+        foreach (var key in order)
+        {
+            if (key.Compare(left[key.Name], right[key.Name]) != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Retains the requested sorted page and its boundary peers.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="rows">Sorted source rows.</param>
+    /// <param name="values">Cached ordering values.</param>
+    /// <param name="order">Ordering keys.</param>
+    /// <param name="offset">Skipped count.</param>
+    /// <param name="limit">Requested count.</param>
+    /// <param name="ties">Whether to retain peers.</param>
+    internal static void TrimPeers<T>(List<(T Row, int Slot, long Position)> rows, List<object?> values, SqlOrder[] order, int offset, int limit, bool ties)
+    {
+        if (!ties || (long)offset + limit >= rows.Count)
+        {
+            return;
+        }
+
+        var end = offset + limit;
+        while (end < rows.Count && Equal(rows[end - 1].Slot, rows[end].Slot))
+        {
+            end++;
+        }
+
+        rows.RemoveRange(end, rows.Count - end);
+
+        bool Equal(int left, int right)
+        {
+            for (var index = 0; index < order.Length; index++)
+            {
+                if (order[index].Compare(values[left + index], values[right + index]) != 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
     /// <summary>Applies direction and null placement independently.</summary>
     /// <param name="first">First key.</param>
     /// <param name="second">Second key.</param>
