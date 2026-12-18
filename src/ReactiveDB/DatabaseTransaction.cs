@@ -241,14 +241,19 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal SqlResult BindSql(string sql, CancellationToken token) =>
         SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
-            : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this), started: Started);
+            : CatalogQuery.Execute(sql, ResolveSource, token, sequences: SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState), started: Started, random: Basis.RandomState);
 
     /// <summary>Creates a query binder for one mutation.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Statement-local bindings.</returns>
     internal SqlScope WriteScope(string sql, CancellationToken token) =>
-        new(sql, statement => CatalogQuery.Bind(statement, new(ResolveSource, 0, Started), token), SqlSequenceBindings.Bind(sql, Sequences, this), SqlClock.Bind(sql, Started), token);
+        new(
+            sql,
+            statement => CatalogQuery.Bind(statement, new(ResolveSource, 0, Started), token),
+            SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState),
+            SqlClock.Bind(sql, Started),
+            token);
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>
     /// <returns>A complete candidate snapshot.</returns>
@@ -260,7 +265,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             catalog[pair.Key] = pair.Value.Fork(false);
         }
 
-        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty) { Relations = Relations, Sequences = Sequences };
+        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState) { Relations = Relations, Sequences = Sequences };
     }
 
     /// <summary>Checks both staged and unchanged catalog names.</summary>

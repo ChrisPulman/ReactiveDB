@@ -56,7 +56,7 @@ internal sealed partial class SqlExpression<T>
         if (Is("}"))
         {
             Advance();
-            return Function("MAP", []);
+            return BindScalar("MAP", []);
         }
 
         var keys = new List<Func<T, object?>>();
@@ -77,7 +77,7 @@ internal sealed partial class SqlExpression<T>
 
         Require("}");
         const string list = "LIST_VALUE";
-        return Function("MAP", [Function(list, keys), Function(list, values)]);
+        return BindScalar("MAP", [BindScalar(list, keys), BindScalar(list, values)]);
     }
 
     /// <summary>Decodes a field name in a struct literal.</summary>

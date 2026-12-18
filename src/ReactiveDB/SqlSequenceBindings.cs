@@ -22,19 +22,28 @@ internal sealed class SqlSequenceBindings
     /// <summary>Functions indexed by canonical call spelling.</summary>
     private readonly Dictionary<string, Func<long>> _calls = [];
 
+    /// <summary>Connection random stream when a catalog binds this statement.</summary>
+    private SqlConnectionRandom? _random;
+
     /// <summary>Binds all literal counter names before reading the first input row.</summary>
     /// <param name="sql">SQL input.</param>
     /// <param name="sequences">Visible catalog version.</param>
     /// <param name="writer">Active transaction, if any.</param>
+    /// <param name="random">Connection random owner.</param>
     /// <returns>Bindings when this query uses counter functions.</returns>
-    internal static SqlSequenceBindings? Bind(string sql, ImmutableDictionary<string, SqlSequence> sequences, DatabaseTransaction? writer)
+    internal static SqlSequenceBindings? Bind(string sql, ImmutableDictionary<string, SqlSequence> sequences, DatabaseTransaction? writer, SqlConnectionRandom? random = null)
     {
-        if (!sql.Contains(Advance, StringComparison.OrdinalIgnoreCase) && !sql.Contains("currval", StringComparison.OrdinalIgnoreCase))
+        if (!sql.Contains("random", StringComparison.OrdinalIgnoreCase) && !sql.Contains("setseed", StringComparison.OrdinalIgnoreCase))
+        {
+            random = null;
+        }
+
+        if (random is null && !sql.Contains(Advance, StringComparison.OrdinalIgnoreCase) && !sql.Contains("currval", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
 
-        SqlSequenceBindings? result = null;
+        SqlSequenceBindings? result = random is null ? null : new() { _random = random };
         foreach (var match in Calls.EnumerateMatches(sql))
         {
             var call = sql.AsSpan(match.Index, match.Length);
@@ -84,6 +93,11 @@ internal sealed class SqlSequenceBindings
     /// <param name="columns">Scalar expression bindings.</param>
     internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
     {
+        if (_random is not null)
+        {
+            columns[SqlConnectionRandom.Key] = _random.Read;
+        }
+
         foreach (var (key, read) in _calls)
         {
             columns[key] = _ => read();

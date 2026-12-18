@@ -1,0 +1,77 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Owns the serialized random stream for a single database connection.</summary>
+internal sealed class SqlConnectionRandom
+{
+    /// <summary>Unforgeable binding label.</summary>
+    internal const string Key = "\0connection-random";
+
+    /// <summary>Serializes seed changes and draws.</summary>
+    private readonly Lock _gate = new();
+
+    /// <summary>Current generator.</summary>
+    private SqlSampleRandom _random = new(null);
+
+    /// <summary>Binds an authenticated connection scalar.</summary>
+    /// <typeparam name="T">Input type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Operands.</param>
+    /// <param name="columns">Statement bindings.</param>
+    /// <returns>A scalar or null.</returns>
+    internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args, Dictionary<string, Func<T, object?>> columns) =>
+        !columns.TryGetValue(Key, out var owner) || owner.Target is not SqlConnectionRandom state ? null : (name, args.Count) switch
+        {
+            ("RANDOM", 0) => _ => state.Next(),
+            ("SETSEED", 1) => row => state.Seed(args[0](row)),
+            _ => null,
+        };
+
+    /// <summary>Returns the connection owner to a bound scalar.</summary>
+    /// <typeparam name="T">Input type.</typeparam>
+    /// <param name="row">Ignored row.</param>
+    /// <returns>This owner.</returns>
+    internal object Read<T>(T row)
+    {
+        _ = row;
+        return this;
+    }
+
+    /// <summary>Draws the next value.</summary>
+    /// <returns>A real in the half-open unit interval.</returns>
+    internal double Next()
+    {
+        lock (_gate)
+        {
+            return _random.NextDouble();
+        }
+    }
+
+    /// <summary>Resets the stream from a finite seed in the closed unit interval.</summary>
+    /// <param name="value">Seed, or null to leave the stream unchanged.</param>
+    /// <returns>SQL null.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Seed is outside the supported range.</exception>
+    internal object? Seed(object? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        var seed = SqlTrigonometry.Number(value);
+        if (!double.IsFinite(seed) || seed < -1D || seed > 1D)
+        {
+            throw new ArgumentOutOfRangeException(nameof(value));
+        }
+
+        lock (_gate)
+        {
+            _random = new(BitConverter.DoubleToInt64Bits(seed == 0D ? 0D : seed));
+        }
+
+        return null;
+    }
+}

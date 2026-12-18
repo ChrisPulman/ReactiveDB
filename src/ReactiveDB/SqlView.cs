@@ -64,7 +64,8 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             return ((ITableState)table).Query(statement, catalog, cancellationToken);
         }
 
-        var input = CatalogQuery.Execute(definition, catalog.Resolve, cancellationToken, catalog.Depth + 1, started: catalog.Started);
+        var context = SqlSequenceBindings.Bind(definition, SqlSequence.Empty, null, catalog.Random);
+        var input = CatalogQuery.Execute(definition, catalog.Resolve, cancellationToken, catalog.Depth + 1, context, catalog.Started, catalog.Random);
         if (input.Rows is SqlDeferred pending)
         {
             input = new(names, ReadDynamic(pending, cancellationToken));
