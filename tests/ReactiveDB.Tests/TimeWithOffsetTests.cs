@@ -25,7 +25,7 @@ public sealed class TimeWithOffsetTests
 
         await Assert.That(new TimeWithOffset(0, 1).CompareTo(new(0, 0))).IsLessThan(0);
         await Assert.That(new TimeWithOffset(second, 1).CompareTo(new(0, 0))).IsLessThan(0);
-        foreach (var text in new[] { (string?)null, string.Empty, "12:00", "99:00+01", "12:00+16", "12:00+01:60", "12:00+x", "12:00+1:2:3:4" })
+        foreach (var text in new[] { (string?)null, string.Empty, "12:00", "99:00+01", "12:00+16", "12:00+01:60", "12:00+x", "12:00+1:2:3:4", "12:00+01:", "12:00+01::30", "12:00+" })
         {
             await Assert.That(TimeWithOffset.TryParse(text, out _)).IsFalse();
         }

@@ -38,6 +38,9 @@ public readonly record struct TimeWithOffset : IComparable<TimeWithOffset>, ICom
     /// <summary>Largest hour offset.</summary>
     private const int MaximumHour = 15;
 
+    /// <summary>Supported invariant clock formats.</summary>
+    private static readonly string[] ClockFormats = ["HH:mm:ss", "HH:mm:ss.FFFFFF", "HH:mm"];
+
     /// <summary>Initializes a new instance of the <see cref="TimeWithOffset"/> struct.</summary>
     /// <param name="localMicroseconds">Microseconds since midnight, including the end of day.</param>
     /// <param name="offsetSeconds">Offset seconds east of UTC.</param>
@@ -98,7 +101,7 @@ public readonly record struct TimeWithOffset : IComparable<TimeWithOffset>, ICom
         var endOfDay = clock.SequenceEqual("24:00:00") || clock.SequenceEqual("24:00:00.000000");
         if (!endOfDay && !TimeOnly.TryParseExact(
             clock,
-            ["HH:mm:ss", "HH:mm:ss.FFFFFF", "HH:mm"],
+            ClockFormats,
             System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None,
             out time))
@@ -144,16 +147,17 @@ public readonly record struct TimeWithOffset : IComparable<TimeWithOffset>, ICom
     {
         const int componentCount = 3;
         seconds = 0;
-        var parts = offset.ToString().Split(':');
-        if (parts.Length > componentCount)
+        Span<Range> parts = stackalloc Range[componentCount + 1];
+        var count = offset.Split(parts, ':');
+        if (count > componentCount)
         {
             return false;
         }
 
-        for (var i = 0; i < parts.Length; i++)
+        for (var i = 0; i < count; i++)
         {
             if (!int.TryParse(
-                parts[i],
+                offset[parts[i]],
                 System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture,
                 out var part) || part > (i == 0 ? MaximumHour : MaximumSecond))
@@ -164,7 +168,7 @@ public readonly record struct TimeWithOffset : IComparable<TimeWithOffset>, ICom
             seconds = (seconds * SecondsPerMinute) + part;
         }
 
-        for (var i = parts.Length; i < componentCount; i++)
+        for (var i = count; i < componentCount; i++)
         {
             seconds *= SecondsPerMinute;
         }
