@@ -25,7 +25,7 @@ const int Readers = 4;
 
 const int Warmups = 3;
 
-const long ScalarResult = 42;
+const int ScalarResult = 42;
 
 const int ShortSamples = 9;
 
