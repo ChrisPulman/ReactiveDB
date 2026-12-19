@@ -48,6 +48,12 @@ public sealed class ArrowIpcBinaryTests
     /// <summary>Offset buffer length of the sliced fixture.</summary>
     private const int SliceOffsetBytes = 12;
 
+    /// <summary>Binary type union identifier.</summary>
+    private const byte BinaryType = 4;
+
+    /// <summary>First aligned data buffer position.</summary>
+    private const int DataPosition = 16;
+
     /// <summary>Single maximum byte expectation.</summary>
     private static readonly byte[] MaximumByte = [byte.MaxValue];
 
@@ -56,12 +62,6 @@ public sealed class ArrowIpcBinaryTests
 
     /// <summary>Second snapshot expectation.</summary>
     private static readonly byte[] OneByte = [1];
-
-    /// <summary>Binary type union identifier.</summary>
-    private const byte BinaryType = 4;
-
-    /// <summary>First aligned data buffer position.</summary>
-    private const int DataPosition = 16;
 
     /// <summary>Arbitrary bytes including invalid UTF-8 and embedded zero.</summary>
     private static readonly byte[] Payload = [0, 255, 128, 192, 0, 254];
@@ -105,6 +105,7 @@ public sealed class ArrowIpcBinaryTests
             };
             input[index] = new Dictionary<string, object?> { [Column] = bytes, [Text] = TextValue, [Number] = index };
         }
+
         Dictionary<string, Type> schema = new() { [Column] = typeof(byte[]), [Text] = typeof(string), [Number] = typeof(int) };
         await using var stream = new MemoryStream();
         var written = file

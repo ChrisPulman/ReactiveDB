@@ -36,7 +36,11 @@ public class ArrowBinaryBenchmarks
     public async Task Setup()
     {
         var payload = new byte[PayloadBytes];
-        new Random(0).NextBytes(payload);
+        for (var offset = 0; offset < payload.Length; offset++)
+        {
+            payload[offset] = unchecked((byte)offset);
+        }
+
         _rows = new IReadOnlyDictionary<string, object?>[RowCount];
         for (var index = 0; index < _rows.Length; index++)
         {
