@@ -62,9 +62,11 @@ jobs:
       - name: Compile release version resolver
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet build scripts/ReleaseVersion.cs
-      - name: Compile release signature verifier
-        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
-        run: dotnet build scripts/VerifySignatures.cs
+      - name: Compile release signature verifiers
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest'
+        run: |
+          dotnet build scripts/VerifySignatures.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+          dotnet build scripts/VerifyPublishedRelease.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
       - name: Check signed artifact provenance rejection cases
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet run --file scripts/TestReleaseProvenance.cs
