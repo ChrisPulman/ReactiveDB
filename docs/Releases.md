@@ -41,3 +41,54 @@ Use the .NET 11 SDK from the repository root. These checks run independently of 
 - `dotnet run --file scripts/TestReleaseProvenance.cs` checks that fixture packages signed like SafeSign pass and modified metadata, files, symbols and images fail. It needs no certificate.
 
 The release workflow takes these checks from the workflow commit, even when the selected source commit predates the scripts.
+
+## Verifying a published release
+
+On Windows x64, install the .NET 10 and 11 SDKs, the Native AOT C++ build tools, and Windows SDK SignTool. Use a full clone of the repository, with the published tags available locally (`git fetch origin --tags`). The verifier resolves the public GitHub tag and uses its commit's project and smoke sources without checking out or rebuilding the library.
+
+For [ReactiveDB 0.0.1-alpha.3 on NuGet.org](https://www.nuget.org/packages/ReactiveDB/0.0.1-alpha.3), run from the repository root in PowerShell:
+
+```powershell
+dotnet run --file scripts\VerifyPublishedRelease.cs -- `
+  0.0.1-alpha.3 `
+  EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114 `
+  B2987C90EFE9CA11924919394F2E256FD6F502D8A37D5547E7BAF3DB74BC9039 `
+  B306DD8211C841AE0E98FFF3AFEDDDD4B0930FAF6259CF1BD513F04496694590 `
+  1F4B311D9ACC115C8DC8018B5A49E00FCE6DA8E2855F9F014CA6F34570BC482D
+```
+
+In order, the pins are SHA-256 digests of the **NuGet.org** `.nupkg`, the `.snupkg`, the Certum author certificate, and the NuGet.org repository certificate. For a different version, use independently recorded pins for that version; do not generate the expected pins from the download being checked. NuGet.org serves the symbol archive through its Gallery's `api/v2/symbolpackage` download, not the v3 flat container. NuGet.org countersigns the `.nupkg`, so its archive hash differs from the author-signed `.nupkg` attached to the GitHub release.
+
+The verifier requires trusted and timestamped NuGet author and NuGet.org repository signatures, then verifies Authenticode and the matching portable PDB for each DLL. It checks both nuspecs against the public tag commit and checks the library's dependency groups against the restore graph of that tagged project. For each target it then restores into an empty package cache, verifies the restored archive's SHA-256 against the pinned download, publishes the tagged smoke consumer as Native AOT, and runs it. The output lists both per-framework dependency inventories with package versions and NuGet SHA-512 hashes. This is a restore-derived inventory, not a separately published or signed SBOM.
+
+### Published artifact evidence
+
+| Version | Tagged commit | NuGet.org `.nupkg` SHA-256 | `.snupkg` SHA-256 |
+| --- | --- | --- | --- |
+| `0.0.1-alpha.1` | `e8a5a86f470cbc977c039f917d93fa814cb0b001` | `B80212BEFD46C24C47E4AE732BF8D4A1C384C1F9424445D49FE20460F564E711` | `3A5757C2998145A7559CA09B243444AD8E08FA184AE5847AD22684AC3DB7CBD8` |
+| `0.0.1-alpha.2` | `06bc86d20a3695b4cdb8e140435011d5e8835d51` | `029BBC41148613B716BCF05428BC8119A675719D8C33E7651689764A398FE36C` | `48DF6832F5F38895FB075ADC2D101DAA444CD6901A7FF87F1125BE998EB73050` |
+| `0.0.1-alpha.3` | `9dbc531bfd4b72ef3284d6e1eec6310920b8fa46` | `EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114` | `B2987C90EFE9CA11924919394F2E256FD6F502D8A37D5547E7BAF3DB74BC9039` |
+
+All three versions passed the verifier, including the exact-package Native AOT install and smoke run on both `net10.0` and `net11.0`. In all three, the author and DLL signer is `Open Source Developer Christopher Mark Pulman` (Certum); the repository countersigner is `NuGet.org Repository by Microsoft`.
+
+For `alpha.3`, the UTC timestamps are `2026-12-18T12:18:51Z` (author), `2026-12-18T12:23:32Z` (repository), `2026-12-18T12:18:48Z` (`net10.0` DLL), and `2026-12-18T12:18:49Z` (`net11.0` DLL). Both `alpha.3` dependency groups declare `ReactiveUI.Primitives` and `ReactiveUI.Primitives.Async` at `11.1.0` and `ZstdSharp.Port` at `0.9.1`. Both restores resolved those versions and `ReactiveUI.Disposables`, `ReactiveUI.Primitives.Core` and `ReactiveUI.Primitives.Async.Core` at `11.1.0`, in addition to the SDK-specific linker and AOT compiler packages. The first two alphas did not depend on `ZstdSharp.Port`.
+
+These alphas predate the workflow's signed-to-unsigned comparison from [#572](https://github.com/ChrisPulman/ReactiveDB/pull/572). Checking their public artifacts does not reconstruct the build's unsigned packages or prove the current pre-publication gate ran.
+
+### Pre-publication rehearsal evidence
+
+[Run 50411319455](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50411319455) rehearsed `0.0.1-alpha.4` with `verifyOnly: true` at source `ead7187007f8620f2df1f06ff59c5607ab34ada1`, which includes [#572](https://github.com/ChrisPulman/ReactiveDB/pull/572). All 12 build lanes passed. The Windows `net11.0` packaging lane validated both nuspecs, the release commit and the dependency groups against the library restore. Both groups declared the same three dependencies and versions recorded for `alpha.3` above. Certum signing and the [signature and provenance gate](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50411319455/job/155552741189) passed.
+
+The downloaded `signed-nuget` and `unsigned-nuget` artifacts also passed the local replay. It confirmed the symbol archive was unchanged, both PDBs matched their signed DLLs, and the package differed from the validated build only by the permitted signature changes.
+
+| Rehearsal artifact | SHA-256 |
+| --- | --- |
+| Signed `ReactiveDB.0.0.1-alpha.4.nupkg` | `9B2A3A0A5ED357D15E23177DD1FA6858E5381FA8105420A33F1AA6AEF012C0C7` |
+| `ReactiveDB.0.0.1-alpha.4.snupkg` (identical in both artifacts) | `2D572111A8E4E59589CDA2413AA2B2B0856E93C3C1CCCECA19BF77BE72DC4C32` |
+| Validated unsigned `ReactiveDB.0.0.1-alpha.4.nupkg` | `F4067FD8A22E8502078A83DB904B43550A02B8D7C4E60ACF16A98DFC0CEF6BF5` |
+
+The package and both DLLs were signed by `Open Source Developer Christopher Mark Pulman` (Certum SHA-256 fingerprint `B306DD8211C841AE0E98FFF3AFEDDDD4B0930FAF6259CF1BD513F04496694590`). Their verified UTC timestamps are `2026-12-19T00:07:22Z` (package), `2026-12-19T00:07:18Z` (`net10.0` DLL), and `2026-12-19T00:07:20Z` (`net11.0` DLL). The rehearsal package has no NuGet.org countersignature because it was not uploaded.
+
+The [net10.0](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50411319455/job/155553325735) and [net11.0](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50411319455/job/155553325747) jobs each installed this exact signed `.nupkg` into an empty package cache, checked the restored SHA-256, published and ran the Native AOT consumer, and recorded a restore inventory. Both `publish-nuget` and `create-release` were skipped.
+
+[Run 50325889536](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50325889536) rehearsed `0.0.1-alpha.4` at source `c7de8acf6ef3aaa85afe2b6be596d4f5af8bf2b5`. All 12 build lanes, Certum signing, signature verification, and both exact signed-package Native AOT install jobs succeeded. `publish-nuget` and `create-release` were skipped. The current signature verifier was also replayed locally against this run's downloaded `signed-nuget` and `unsigned-nuget` artifacts and accepted the signed-to-unsigned comparison. The signed package SHA-256 was `E245E13CA0BF3BC72DFA75CFB3273C3C9D3EB620A0121E75E9AAC95EB51DB06D`. This replay is separate from the workflow run that produced those artifacts.
