@@ -19,7 +19,7 @@ internal sealed class SqlDispersion
     /// <param name="operation">Uppercase aggregate name.</param>
     /// <returns>Whether to use a second moment.</returns>
     internal static bool Supports(string operation) =>
-        operation is "VAR_POP" or "VARIANCE_POP" or "VAR_SAMP" or "VAR_SAMPLE" or "VARIANCE" or "STDDEV_POP" or "STDDEV_SAMP" or "STDDEV";
+        operation is "VAR_POP" or "VARIANCE_POP" or "VAR_SAMP" or "VAR_SAMPLE" or "VARIANCE" or "STDDEV_POP" or "STDDEV_SAMP" or "STDDEV" or "SEM";
 
     /// <summary>Evaluates the second moment of a nonempty arithmetic progression.</summary>
     /// <param name="operation">Requested statistic.</param>
@@ -65,6 +65,11 @@ internal sealed class SqlDispersion
         }
 
         var variance = squares / divisor;
+        if (operation == "SEM")
+        {
+            return Math.Sqrt(variance) / Math.Sqrt(count);
+        }
+
         return operation.StartsWith("STDDEV", StringComparison.Ordinal) ? Math.Sqrt(variance) : variance;
     }
 }

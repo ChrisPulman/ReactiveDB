@@ -12,3 +12,8 @@ All four functions propagate null and require two numeric arguments.
 SELECT DIVIDE(-7,2), FDIV(-7,2), MOD(-7,2), FMOD(-7,2);
 -- -3, -4.0, -1, 1.0
 ```
+
+`decimal_division(a, b[, scale])` divides exact decimal or integral operands and
+returns `DECIMAL(38, scale)` (default scale: six). The constant scale must be in
+0–38. Ties round to even; division by zero and precision overflow are errors.
+Ordinary `/` still returns a floating-point quotient.

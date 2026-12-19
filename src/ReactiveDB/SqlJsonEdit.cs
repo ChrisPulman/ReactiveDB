@@ -75,7 +75,7 @@ internal static class SqlJsonEdit
         var path = Convert.ToString(pathValue, CultureInfo.InvariantCulture)!;
         var tokens = Parse(path);
         ValidateDepth(tokens);
-        var root = JsonNode.Parse(Convert.ToString(source, CultureInfo.InvariantCulture)!);
+        var root = SqlJsonText.ParseNode(Convert.ToString(source, CultureInfo.InvariantCulture)!);
         var replacement = Replacement(value, remove);
         if (tokens.Count == 0)
         {
@@ -372,7 +372,7 @@ internal static class SqlJsonEdit
     /// <param name="remove">Whether removing.</param>
     /// <returns>Parsed replacement node.</returns>
     private static JsonNode? Replacement(object value, bool remove) =>
-        remove ? null : JsonNode.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!);
+        remove ? null : SqlJsonText.ParseNode(Convert.ToString(value, CultureInfo.InvariantCulture)!);
 
     /// <summary>Applies nested edits while preserving scalar parents.</summary>
     /// <param name="parent">Container.</param>

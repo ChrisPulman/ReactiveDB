@@ -1,6 +1,7 @@
 name: Verify ReactiveDB
 on:
   pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       sourceSha:
@@ -12,7 +13,61 @@ on:
 permissions:
   contents: read
 jobs:
+  performance:
+    if: inputs.releaseVersion == '' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    name: Performance (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      MODE: ${{ github.event_name == 'workflow_dispatch' && 'long' || 'short' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: performance-main
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Record environment and build both revisions with the same harness
+        run: |
+          mkdir -p performance-results
+          git rev-parse HEAD > performance-results/candidate-commit.txt
+          git -C performance-main rev-parse HEAD > performance-results/main-commit.txt
+          dotnet --info > performance-results/sdk.txt
+          project=benchmarks/ReactiveDB.PerformanceGate/ReactiveDB.PerformanceGate.csproj
+          dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-main \
+            -p:ReactiveDbProject="$GITHUB_WORKSPACE/performance-main/src/ReactiveDB/ReactiveDB.csproj" -o gate-main
+          dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-candidate -o gate-candidate
+      - name: Measure main and candidate sequentially
+        run: |
+          dotnet gate-main/ReactiveDB.PerformanceGate.dll measure "$MODE" > performance-results/main.tsv 2> performance-results/main-host.txt
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll measure "$MODE" > performance-results/candidate.tsv 2> performance-results/candidate-host.txt
+      - name: Compare proposed performance budgets
+        run: |
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare performance-results/main.tsv performance-results/candidate.tsv "$MODE" \
+            | tee performance-results/comparison.md "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: performance-${{ matrix.os }}-${{ github.run_attempt }}
+          path: performance-results
+          if-no-files-found: error
   verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.releaseVersion != ''
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +133,9 @@ jobs:
         run: dotnet run --file scripts/TestCoverageGate.cs
       - name: Verify exact library coverage
         run: dotnet run --file scripts/VerifyCoverage.cs -- tests/ReactiveDB.Tests/bin/Release/${{ matrix.framework }}/TestResults/coverage.xml
+      - name: Verify SQL type and function inventory
+        if: inputs.releaseVersion == '' && matrix.os == 'ubuntu-latest' && matrix.framework == 'net11.0'
+        run: dotnet run --file scripts/VerifyTypeFunctionInventory.cs
       - name: Check package API compatibility tool fixture
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet run --file scripts/TestCheckApi.cs -- --maximum-parallel-tests 1
@@ -122,9 +180,25 @@ jobs:
           if-no-files-found: error
       - name: Publish and run an isolated Native AOT package consumer
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
+      - name: Kill and recover an allocated checkpoint writer in Native AOT
+        if: inputs.releaseVersion == '' && (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest')
+        run: |
+          out="$RUNNER_TEMP/allocated-checkpoint-drill"
+          dotnet publish tests/ReactiveDB.CheckpointDrill -c Release -f "$TFM" --use-current-runtime -p:PublishAot=true -warnaserror -o "$out"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            "$out/ReactiveDB.CheckpointDrill.exe"
+          else
+            "$out/ReactiveDB.CheckpointDrill"
+          fi
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
       # Single-framework drills can replace the library's multi-target restore assets.
+      - name: Rehearse rollback with the pinned released Native AOT packages
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      # R07: every lane (Linux, macOS and Windows on x64 and Arm64) has its own barrier calls, so each hard-kills a writer.
+      - name: Drill process-kill crash consistency of durable acknowledgements
+        run: dotnet run --file scripts/ProcessKillCrashTest.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
       - name: Run bounded Native AOT capacity soak
         if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest'
         run: |
@@ -141,3 +215,15 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run operational recovery drill
         run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      - name: Drill abrupt writer termination
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/AbruptWriterRecovery.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      - name: Drill bounded managed heap exhaustion
+        if: inputs.releaseVersion == ''
+        run: dotnet run --project scripts/ManagedHeapRecoveryDrill/ManagedHeapRecoveryDrill.csproj -c Release -f "$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      - name: Drill isolated Linux ENOSPC
+        if: inputs.releaseVersion == '' && runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: bash scripts/run-disk-full-drill.sh --hosted-runner "$TFM"
+      - name: Rehearse rollback with the pinned released Native AOT package
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true

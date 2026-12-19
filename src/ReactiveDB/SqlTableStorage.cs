@@ -11,6 +11,15 @@ namespace ReactiveDB;
 /// <summary>Persists SQL schemas with replacement records and stores only touched keys in later journal entries.</summary>
 internal static class SqlTableStorage
 {
+    /// <summary>Versioned decimal cell tag; the numeric version distinguishes it from stored struct fields.</summary>
+    private const string DecimalTag = "$decimal";
+
+    /// <summary>Version of the exact decimal coefficient encoding.</summary>
+    private const int DecimalVersion = 1;
+
+    /// <summary>Persisted property name of the decimal scale.</summary>
+    private const string DecimalScaleProperty = "scale";
+
     /// <summary>Version following the name and declaration.</summary>
     private const int Version = 2;
 
@@ -76,7 +85,7 @@ internal static class SqlTableStorage
     /// <returns>Recovered table.</returns>
     internal static SqlTable Read(JsonElement entry, CancellationToken token)
     {
-        var layout = new SqlLayout(entry[1].GetString()!);
+        var layout = new SqlLayout(RecoveryContent.Text(entry[1]));
         var rows = ImmutableDictionary.CreateBuilder<object, SqlRecord>();
         foreach (var item in entry[Rows].EnumerateArray())
         {
@@ -176,7 +185,7 @@ internal static class SqlTableStorage
         const int fields = 2;
         foreach (var item in definitions.EnumerateArray())
         {
-            table.AddIndex(item[0].GetString()!, item[fields].GetString()!.Split(','), item[1].GetBoolean(), token);
+            table.AddIndex(RecoveryContent.Text(item[0]), RecoveryContent.Text(item[fields]).Split(','), item[1].GetBoolean(), token);
         }
     }
 
@@ -202,6 +211,16 @@ internal static class SqlTableStorage
     /// <param name="value">Converted cell or element.</param>
     private static void WriteCell(Utf8JsonWriter writer, object? value)
     {
+        if (value is SqlExactDecimal exact)
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber(DecimalTag, DecimalVersion);
+            writer.WriteString("coefficient", exact.Coefficient.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            writer.WriteNumber(DecimalScaleProperty, exact.Scale);
+            writer.WriteEndObject();
+            return;
+        }
+
         if (value is SqlMap map)
         {
             writer.WriteStartObject();
@@ -255,6 +274,11 @@ internal static class SqlTableStorage
     {
         if (cell.ValueKind == JsonValueKind.Object)
         {
+            if (cell.TryGetProperty(DecimalTag, out var version) && version.ValueKind == JsonValueKind.Number)
+            {
+                return ReadDecimalCell(cell, version);
+            }
+
             var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
             foreach (var field in cell.EnumerateObject())
             {
@@ -278,6 +302,36 @@ internal static class SqlTableStorage
         }
 
         return items;
+    }
+
+    /// <summary>Reads the versioned coefficient and validates the SQL decimal domain.</summary>
+    /// <param name="cell">Encoded decimal cell.</param>
+    /// <param name="version">Numeric codec version.</param>
+    /// <returns>Stored decimal for declaration validation.</returns>
+    /// <exception cref="InvalidDataException">Unsupported version or coefficient encoding.</exception>
+    private static SqlExactDecimal.Stored ReadDecimalCell(JsonElement cell, JsonElement version)
+    {
+        if (!version.TryGetInt32(out var codec) || codec != DecimalVersion
+            || !TryReadDecimalScale(cell, out var scale)
+            || !cell.TryGetProperty("coefficient", out var encoded) || encoded.ValueKind != JsonValueKind.String
+            || !Int128.TryParse(encoded.GetString(), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var coefficient)
+            || SqlExactDecimal.Box(coefficient, scale) is not SqlExactDecimal exact)
+        {
+            throw new InvalidDataException("Invalid or unsupported exact decimal cell encoding.");
+        }
+
+        return new(exact);
+    }
+
+    /// <summary>Reads the stored fractional scale without accepting out-of-domain dimensions.</summary>
+    /// <param name="cell">Encoded exact decimal cell.</param>
+    /// <param name="scale">Parsed decimal scale.</param>
+    /// <returns>Whether the value contains a valid scale.</returns>
+    private static bool TryReadDecimalScale(JsonElement cell, out int scale)
+    {
+        scale = -1;
+        return cell.TryGetProperty(DecimalScaleProperty, out var scaleValue) && scaleValue.ValueKind == JsonValueKind.Number
+            && scaleValue.TryGetInt32(out scale) && scale is >= 0 and <= SqlExactDecimal.MaximumPrecision;
     }
 
     /// <summary>Encodes the identity and all cells of a single row.</summary>
@@ -338,7 +392,7 @@ internal static class SqlTableStorage
     /// <returns>Isolated table.</returns>
     private static SqlTable Restore(JsonElement entry, SqlLayout layout, ImmutableDictionary<object, SqlRecord>.Builder rows)
     {
-        var definition = new TableDefinition<object, SqlRecord>(entry[0].GetString()!, static row => row.Key);
+        var definition = new TableDefinition<object, SqlRecord>(RecoveryContent.Text(entry[0]), static row => row.Key);
         var data = new Table<object, SqlRecord>(definition, new(entry[Version].GetInt64(), rows.ToImmutable()));
         return new(layout, data);
     }

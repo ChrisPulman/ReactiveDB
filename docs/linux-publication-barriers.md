@@ -1,6 +1,6 @@
 # Linux publication barrier probe
 
-Preliminary evidence for [R07 (#326)](https://github.com/ChrisPulman/ReactiveDB/issues/326). This standalone probe records which Linux system calls a strict local-filesystem publication sequence needs and whether a given kernel and filesystem accept them. It does not change `DatabaseFile`, add a public strict mode, change default runtime semantics or complete R07.
+Preliminary evidence for [R07 (#326)](https://github.com/ChrisPulman/ReactiveDB/issues/326). This standalone probe records which Linux system calls a strict local-filesystem publication sequence needs and whether a given kernel and filesystem accept them. The probe itself does not change `DatabaseFile`. `DatabaseFile` now issues the file and directory barriers by default; see [durability.md](durability.md) for the acknowledgement contract and [power-loss-experiment.md](power-loss-experiment.md) for the machine-interruption evidence.
 
 ## Run
 
@@ -133,4 +133,4 @@ Not verified: Arm64 Linux, `xfs`, `btrfs`, bare-metal Linux, macOS, and a C libr
 
 ## Limitations
 
-A successful system call shows only that the kernel accepted the request. It is not evidence of physical durability. The WSL2 `ext4` volume is a virtual disk on a Windows host. Its flush reaches the hypervisor and host storage stack, and drive write caches and controller behavior remain outside the probe's view. Process exit, `PASS` and successful ReactiveDB API calls are not power-loss evidence. R07 still requires machine-interruption experiments on representative hardware before any durability guarantee is published.
+A successful system call shows only that the kernel accepted the request. It is not evidence of physical durability. The WSL2 `ext4` volume is a virtual disk on a Windows host. Its flush reaches the hypervisor and host storage stack, and drive write caches and controller behavior remain outside the probe's view. Process exit, `PASS` and successful ReactiveDB API calls are not power-loss evidence. The machine-interruption evidence is recorded separately in [power-loss-experiment.md](power-loss-experiment.md).

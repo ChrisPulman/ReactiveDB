@@ -1,6 +1,6 @@
 # Legacy persistence fixtures
 
-The files in `tests/ReactiveDB.Tests/Fixtures/LegacyR08` are hand-constructed, pinned test vectors, not generated at test time. Each file contains the SHA-256 digest of its UTF-8 JSON payload followed by that payload. The legacy checkpoint stores version 1 of `items` with row `(1, original)`. The journal is version 2, refers to the GUID formed from the first 16 bytes of the legacy payload digest using .NET GUID byte ordering, and adds `(2, journal)`. Its commit GUID is `11111111-2222-3333-4444-555555555555`.
+`legacy.dbrx`, `00000000000000000002.wal` and `unknown.dbrx` in `tests/ReactiveDB.Tests/Fixtures/LegacyR08` are hand-constructed, pinned test vectors, not generated at test time. Each file contains the SHA-256 digest of its UTF-8 JSON payload followed by that payload. The legacy checkpoint stores version 1 of `items` with row `(1, original)`. The journal is version 2, refers to the GUID formed from the first 16 bytes of the legacy payload digest using .NET GUID byte ordering, and adds `(2, journal)`. Its commit GUID is `11111111-2222-3333-4444-555555555555`.
 
 The recovery contract is that the public file API replays this segment over the legacy checkpoint, preserves both rows across a new checkpoint and reopen, and rejects a checksummed checkpoint with an unknown format identifier. The unknown fixture is an independent negative vector. These fixtures demonstrate the stated format compatibility; they are not captured artifacts from a previously released application.
 
@@ -15,6 +15,18 @@ These tests check the following TechnicalSpecification Chapter 04 rules:
 - 04.6: replaying the same committed boundary twice is idempotent, and redundant WAL retained after checkpoint publication is safe.
 
 This is an in-place re-encoding of the current checkpoint as `RDBPAGE1` page framing. It is not the separate sibling-database migration proposed in 04.5, the generation-3 `RDBRX003` format in 04.4, or STORAGE-14 cancellation and disk-full coverage.
+
+## Version contract
+
+The on-disk versions are independent of NuGet versions and .NET target frameworks. File-backed recovery selects the checkpoint container first, verifies its integrity and checks the versioned payload before rebuilding state:
+
+| Layer | Readable formats | Write policy |
+| --- | --- | --- |
+| Checkpoint payload | `ReactiveDB/1` (legacy, commit identity derived from the payload digest) and `ReactiveDB/Checkpoint2` (persisted commit identity) | All current checkpoint writers emit `ReactiveDB/Checkpoint2`. |
+| Checkpoint container | SHA-256-prefixed JSON; `RDBPAGE1` pages with header version 1; `RDBRX003` with the supported superblock version and feature profile | `CheckpointAsync` is digest-framed; `CheckpointPagedAsync` and `CheckpointFormat3Async` are explicit opt-ins. Opening never rewrites the format. |
+| Journal segment | SHA-256-prefixed JSON whose tag is `ReactiveDB/WAL1`; the segment records the commit sequence, commit identity and parent identity | Every checkpoint container uses the same WAL format. Replay applies the contiguous uncovered chain and ignores segments already covered by the checkpoint. |
+
+[Future-version tests](forward-version-rejection.md) cover checksummed unknown checkpoint and WAL payloads and page headers. The generation-3 tests also reject unsupported superblock versions and feature masks. Unknown required versions are not interpreted as another writable format.
 
 ## Released package fixtures
 
@@ -34,23 +46,39 @@ The result is a `ReactiveDB/Checkpoint2` checkpoint at version 2 and one `Reacti
 | `alpha1.dbrx` | 168 | `219B6528DF1832282411D9B7C2B6A0FD890E4CC16D9B8A60AB329B117C2CD7FD` |
 | `00000000000000000003.wal` | 169 | `10C7B55CC9FC4E58FBDAFB2045A676AC4F71671627B070A5BB1ABC9219954188` |
 
-ReleasedPackageFixtureTests checks these hashes. It opens the pair with the current library, expects version 3, the commit above and both rows, and expects open to leave both files byte-for-byte unchanged. It then publishes either a default or a paged (`CheckpointPagedAsync`) checkpoint, expects the segment to be pruned, and reopens with the same logical state. It also cancels `CheckpointPagedAsync` before publication through the internal paged staging writer seam, once before and once after the `RDBPAGE1` image is fully staged. The cancelled handle keeps the same snapshot, no `.tmp` file remains, and the checkpoint and segment stay byte-for-byte identical. Reopening recovers the exact state, and retrying the migration publishes `RDBPAGE1`, prunes the segment and reopens to the same state. A separately preserved copy of the original pair, the rollback route, still opens to the exact state and stays unchanged.
+The alpha.2 and alpha.3 pairs were captured by the isolated .NET 10 Native AOT consumer in the drill below, using the same statements. Alpha.2 used `CheckpointAsync`; alpha.3 used its released `CheckpointPagedAsync` API. Each fixture `.wal` is copied into the database's `.wal` directory as `00000000000000000003.wal` before opening.
+
+| Release tag | Source commit | NuGet package SHA-256 |
+| --- | --- | --- |
+| `v0.0.1-alpha.2` | `06bc86d20a3695b4cdb8e140435011d5e8835d51` | `029BBC41148613B716BCF05428BC8119A675719D8C33E7651689764A398FE36C` |
+| `v0.0.1-alpha.3` | `9dbc531bfd4b72ef3284d6e1eec6310920b8fa46` | `EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114` |
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `alpha2.dbrx` | 168 | `07A27141F8C002533A1C99D407192D267F59699122A6309255FFCC08C049C30F` |
+| `alpha2.wal` | 169 | `AEE04510192631709ABD51F21571E777675C15C3454799DEAAF8CD3019F41322` |
+| `alpha3.dbrx` | 4096 | `E59C4C9A4ADAA08C22B9659264EFA3046806D6AD5F67E38E067A0B21DDAF3ADB` |
+| `alpha3.wal` | 169 | `33F7881F19FDF4D194EE572B96C9345225ED8E068C82892101E17E2654425DAD` |
+
+The TUnit suite reads every pair without modifying it and verifies all rows, sequence 3, and the exact commit from its released WAL. For each supported upgrade it reconstructs the on-disk states before publication (including an orphaned staging image), after replacement with the covered WAL still present, and after pruning. Each restart recovers the same commit without editing the files; retrying the checkpoint prunes the covered WAL. The alpha.1 case also injects real cancellation before publication, both before and after the paged image is staged. It verifies staging cleanup and a successful reopen and retry. These are process-level recovery states, not host power-loss evidence.
+
+To reproduce a capture with new commit IDs, append `-- --capture 0.0.1-alpha.3 <new-directory>` to the first drill command below. This writes to a new directory instead of changing any pinned fixture.
 
 ## Released package rollback acceptance
 
-`scripts/ReleasedStorageRollback.cs` runs the real pinned released package in a separate process. It needs network access to nuget.org:
+`scripts/ReleasedStorageRollback.cs` runs the real pinned released package in a separate process. It runs in pull-request verification and needs network access to nuget.org:
 
 ```sh
 dotnet run --file scripts/ReleasedStorageRollback.cs -p:TargetFramework=net10.0 -p:TreatWarningsAsErrors=true
 dotnet run --file scripts/ReleasedStorageRollback.cs -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true
 ```
 
-It uses only a unique temporary directory, which it removes on exit. It checks the pinned fixture hashes, then generates a consumer with `<PackageReference Include="ReactiveDB" Version="[0.0.1-alpha.1]" />`, a `NuGet.Config` that clears every source except nuget.org, empty `Directory.*` files that stop inheritance from parent directories, and an isolated `--packages` cache. It requires the restored `.nupkg` SHA-256 above and publishes the consumer as a Native AOT executable for the running target framework. Each step uses a fresh copy of the captured pair:
+Without `--capture`, it only writes in a unique temporary directory, which it removes on exit. It checks each fixture hash and generates an isolated consumer with an exact package reference, nuget.org as its only source, and its own package cache. It requires the pinned `.nupkg` SHA-256 before publishing each consumer as a Native AOT executable for the running target framework. For each release it rehearses both checkpoint targets on independent copies:
 
 1. The released package opens the pair and reports version 3 with both rows. The checkpoint and segment stay byte-for-byte identical.
-2. A preserved copy is kept as the rollback route. The current library migrates a separate copy with `CheckpointPagedAsync`, which publishes `RDBPAGE1` and prunes the segment.
-3. The released package refuses the migrated checkpoint with `InvalidDataException` (`Incomplete or corrupt ReactiveDB checkpoint or journal segment.`). The paged bytes stay identical, and no journal segment or staged file is created.
-4. The current library reopens the paged checkpoint with the same state, without rewriting or converting it back to the legacy format.
+2. A preserved copy is kept as the rollback route. The current library publishes `RDBPAGE1` or `RDBRX003` and prunes the covered WAL.
+3. Alpha.1 and alpha.2 reject either migrated file. Alpha.3 can read `RDBPAGE1` but rejects `RDBRX003`. The old packages report unsupported containers as `InvalidDataException` (`Incomplete or corrupt ReactiveDB checkpoint or journal segment.`), not as a dedicated version error. Neither a successful read nor a rejection rewrites the migrated checkpoint, adds WAL, or stages changes.
+4. The current library reopens both checkpoint targets without rewriting them, recovering the exact logical state.
 5. The released package opens the preserved copy and reports the exact pre-migration state. That copy stays unchanged.
 
-Old and desired behavior differ. `0.0.1-alpha.1` does not recognize `RDBPAGE1`. It fails its legacy whole-file digest check and reports the file as corrupt, not as a newer format. It does not fall back to empty or partial state and does not modify the file. The current library rejects unknown future formats explicitly ([#398](https://github.com/ChrisPulman/ReactiveDB/issues/398)). Migration to `RDBPAGE1` is one-way for this release. To roll back, close all handles and restore the preserved pre-migration checkpoint and `.wal` directory together. This returns to the captured commit and drops commits made after migration. The current library rejects a restored legacy checkpoint combined with a newer journal as a journal gap (see `LegacyMigrationTests`). The acceptance covers only `0.0.1-alpha.1` and the `RDBPAGE1` migration. It does not cover later prereleases, `CheckpointFormat3Async`, or cross-framework typed exchange.
+To roll back, close all handles and restore the preserved pre-migration checkpoint and `.wal` directory together. This returns to the captured commit and does not recover post-migration writes. A successful old-package read of `RDBPAGE1` is not a blanket downgrade guarantee for later writes or data types. The current library rejects a restored legacy checkpoint paired with a newer WAL that has a gap (`LegacyMigrationTests`). See also the [cross-framework Native AOT exchange](cross-framework-storage.md) for typed table compatibility.

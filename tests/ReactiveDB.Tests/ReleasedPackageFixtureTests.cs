@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Recovers and migrates files written by the released ReactiveDB 0.0.1-alpha.1 package.</summary>
+/// <summary>Recovers and migrates files written by released ReactiveDB packages.</summary>
 public sealed class ReleasedPackageFixtureTests
 {
     /// <summary>Checkpoint written by the released package.</summary>
@@ -40,10 +40,78 @@ public sealed class ReleasedPackageFixtureTests
     [Test]
     [Arguments(CheckpointName, CheckpointSha256)]
     [Arguments(SegmentName, SegmentSha256)]
+    [Arguments("alpha2.dbrx", "07A27141F8C002533A1C99D407192D267F59699122A6309255FFCC08C049C30F")]
+    [Arguments("alpha2.wal", "AEE04510192631709ABD51F21571E777675C15C3454799DEAAF8CD3019F41322")]
+    [Arguments("alpha3.dbrx", "E59C4C9A4ADAA08C22B9659264EFA3046806D6AD5F67E38E067A0B21DDAF3ADB")]
+    [Arguments("alpha3.wal", "33F7881F19FDF4D194EE572B96C9345225ED8E068C82892101E17E2654425DAD")]
     public async Task FixtureBytesArePinned(string name, string sha256)
     {
         var bytes = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(name));
         await Assert.That(Convert.ToHexString(SHA256.HashData(bytes))).IsEqualTo(sha256);
+    }
+
+    /// <summary>Reopens real released histories before publication, after replacement and after pruning.</summary>
+    /// <param name="checkpointName">Released checkpoint.</param>
+    /// <param name="segmentName">Released WAL fixture.</param>
+    /// <param name="commitId">Commit identity after replay.</param>
+    /// <param name="format3">Whether the destination uses generation 3 instead of RDBPAGE1.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(CheckpointName, SegmentName, "94c7d0bb-90ed-432c-8965-0c34e8d29d13", false)]
+    [Arguments(CheckpointName, SegmentName, "94c7d0bb-90ed-432c-8965-0c34e8d29d13", true)]
+    [Arguments("alpha2.dbrx", "alpha2.wal", "57653244-2d82-445c-9c6f-20593916abc6", false)]
+    [Arguments("alpha2.dbrx", "alpha2.wal", "57653244-2d82-445c-9c6f-20593916abc6", true)]
+    [Arguments("alpha3.dbrx", "alpha3.wal", "fe908a14-0263-4177-ab5d-d3268200cff6", true)]
+    public async Task InterruptedMigrationRecoversReleasedHistory(string checkpointName, string segmentName, string commitId, bool format3)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, checkpointName);
+        var commit = Guid.Parse(commitId);
+        try
+        {
+            var checkpoint = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(checkpointName));
+            var segment = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(segmentName));
+            var segmentPath = await WritePairAsync(path, checkpoint, segment);
+            await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                await AssertRecoveredAsync(database.Current, commit);
+                await AssertUnchangedAsync(directory.FullName, path, checkpoint, segmentPath, segment);
+                await PublishAsync(database, format3);
+            }
+
+            var migrated = await File.ReadAllBytesAsync(path);
+            await Assert.That(Directory.GetFiles($"{path}.wal")).IsEmpty();
+            await Assert.That(System.Text.Encoding.ASCII.GetString(migrated, 0, MagicLength)).IsEqualTo(format3 ? "RDBRX003" : "RDBPAGE1");
+
+            // Before the atomic replacement the staged image is not authoritative.
+            await File.WriteAllBytesAsync(path, checkpoint);
+            await File.WriteAllBytesAsync(segmentPath, segment);
+            var stagedPath = $"{path}.{Guid.NewGuid():N}.tmp";
+            await File.WriteAllBytesAsync(stagedPath, migrated);
+            await AssertReopensUnchangedAsync(path, checkpoint, commit);
+            await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
+            await Assert.That(await File.ReadAllBytesAsync(stagedPath)).IsEquivalentTo(migrated);
+
+            // After replacement, the old segment is redundant but must not be changed by opening.
+            File.Move(stagedPath, path, overwrite: true);
+            await AssertReopensUnchangedAsync(path, migrated, commit);
+            await AssertUnchangedAsync(directory.FullName, path, migrated, segmentPath, segment);
+
+            await using (var resumed = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                await PublishAsync(resumed, format3);
+            }
+
+            var completed = await File.ReadAllBytesAsync(path);
+            await AssertReopensUnchangedAsync(path, completed, commit);
+            await Assert.That(Directory.GetFiles($"{path}.wal")).IsEmpty();
+            await Assert.That(Directory.GetFiles(directory.FullName, "*.tmp")).IsEmpty();
+            await AssertMixedRollbackRejectedAsync(path, checkpoint, completed);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     /// <summary>Opens released-package files without rewriting them, then checkpoints and migrates to paged format.</summary>
@@ -209,18 +277,75 @@ public sealed class ReleasedPackageFixtureTests
         await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
     }
 
-    /// <summary>Checks the complete logical state written by the released package.</summary>
+    /// <summary>Checks the released commit and the full ordered row set.</summary>
     /// <param name="snapshot">Recovered snapshot.</param>
+    /// <param name="commit">Expected commit identity, or null for the alpha.1 fixture.</param>
     /// <returns>Verification completion.</returns>
-    private static async Task AssertRecoveredAsync(DatabaseSnapshot snapshot)
+    private static async Task AssertRecoveredAsync(DatabaseSnapshot snapshot, Guid? commit = null)
     {
+        const int journalId = 2;
         await Assert.That(snapshot.Version).IsEqualTo(ReplayedVersion);
-        await Assert.That(snapshot.CommitId).IsEqualTo(ReplayedCommit);
+        await Assert.That(snapshot.CommitId).IsEqualTo(commit ?? ReplayedCommit);
         var rows = await snapshot.QuerySql("SELECT id, name FROM items ORDER BY id", CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(RowCount);
+        await Assert.That(rows[0]["id"]).IsEqualTo(1);
+        await Assert.That(rows[1]["id"]).IsEqualTo(journalId);
         await Assert.That(rows[0]["name"]).IsEqualTo("checkpoint");
         await Assert.That(rows[1]["name"]).IsEqualTo("journal");
         var replayed = await snapshot.QuerySql("SELECT name FROM items WHERE id = 2", CancellationToken.None).SingleAsync();
         await Assert.That(replayed["name"]).IsEqualTo("journal");
     }
+
+    /// <summary>Verifies recovery without rewriting the authoritative checkpoint.</summary>
+    /// <param name="path">Database path.</param>
+    /// <param name="checkpoint">Expected checkpoint bytes.</param>
+    /// <param name="commit">Expected commit identity.</param>
+    /// <returns>Verification completion.</returns>
+    private static async Task AssertReopensUnchangedAsync(string path, byte[] checkpoint, Guid commit)
+    {
+        await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+        await AssertRecoveredAsync(reopened.Current, commit);
+        await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(checkpoint);
+    }
+
+    /// <summary>Rejects a rollback that combines the released checkpoint with WAL written after cutover.</summary>
+    /// <param name="path">Database path.</param>
+    /// <param name="original">Released checkpoint.</param>
+    /// <param name="migrated">Checkpoint published by the current package.</param>
+    /// <returns>Verification completion.</returns>
+    private static async Task AssertMixedRollbackRejectedAsync(string path, byte[] original, byte[] migrated)
+    {
+        Guid laterCommit;
+        const long laterVersion = ReplayedVersion + 1;
+        await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+        {
+            _ = await database.ExecuteSqlAsync("INSERT INTO items VALUES (3, 'later')", CancellationToken.None);
+            laterCommit = database.Current.CommitId;
+        }
+
+        var walPath = Path.Combine($"{path}.wal", $"{laterVersion:D20}.wal");
+        var wal = await File.ReadAllBytesAsync(walPath);
+        await File.WriteAllBytesAsync(path, original);
+        await Assert.That(async () =>
+        {
+            await using var rejected = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+        }).Throws<InvalidDataException>().WithMessage("Missing checkpoint or intermediate journal segment.");
+        await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(original);
+        await Assert.That(await File.ReadAllBytesAsync(walPath)).IsEquivalentTo(wal);
+
+        await File.WriteAllBytesAsync(path, migrated);
+        await using var recovered = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+        await Assert.That(recovered.Current.Version).IsEqualTo(laterVersion);
+        await Assert.That(recovered.Current.CommitId).IsEqualTo(laterCommit);
+        var row = await recovered.Current.QuerySql("SELECT name FROM items WHERE id = 3", CancellationToken.None).SingleAsync();
+        await Assert.That(row["name"]).IsEqualTo("later");
+    }
+
+    /// <summary>Explicitly publishes the selected destination layout.</summary>
+    /// <param name="database">Open database.</param>
+    /// <param name="format3">Whether to write generation 3.</param>
+    /// <returns>Publication completion.</returns>
+    private static ValueTask PublishAsync(DatabaseFile database, bool format3) => format3
+        ? database.CheckpointFormat3Async(CancellationToken.None)
+        : database.CheckpointPagedAsync(CancellationToken.None);
 }

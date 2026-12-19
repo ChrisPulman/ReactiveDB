@@ -84,6 +84,11 @@ internal static class SqlComparison
     /// <exception cref="InvalidOperationException">Incompatible values.</exception>
     private static int CompareStructured(object left, object right, int depth)
     {
+        if (SqlExtendedTemporal.IsCalendar(left) && SqlExtendedTemporal.IsCalendar(right))
+        {
+            return SqlExtendedTemporal.Compare(left, right);
+        }
+
         if (left is IList first && left is not byte[] && right is IList second && right is not byte[])
         {
             SqlKeyComparer.CheckDepth(depth);
@@ -149,5 +154,5 @@ internal static class SqlComparison
     /// <summary>Identifies wide integral and floating-point values.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The query operation result.</returns>
-    private static bool IsWideNumber(object? value) => value is Int128 or long or ulong or float or double or decimal;
+    private static bool IsWideNumber(object? value) => value is Int128 or long or ulong or float or double or decimal or SqlExactDecimal;
 }

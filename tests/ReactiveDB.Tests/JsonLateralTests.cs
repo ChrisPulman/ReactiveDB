@@ -19,6 +19,15 @@ public sealed class JsonLateralTests
     /// <summary>First object member identifier.</summary>
     private const ulong MemberId = 2;
 
+    /// <summary>Visible JSON value column.</summary>
+    private const string ValueColumn = "value";
+
+    /// <summary>Visible columns from the named input and JSON traversal.</summary>
+    private static readonly string[] AllColumns = ["id", "json", "root", "rowid", "key", ValueColumn, "type", "atom", "id_1", "parent", "fullkey", "path"];
+
+    /// <summary>Visible JSON traversal columns without the named input.</summary>
+    private static readonly string[] JsonColumns = ["key", ValueColumn, "type", "atom", "id", "parent", "fullkey", "path"];
+
     /// <summary>Checks implicit and explicit correlation with independent documents.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -86,5 +95,56 @@ public sealed class JsonLateralTests
         await Assert.That(async () => await new Database().Current.QuerySql(
             "SELECT * FROM (VALUES ('[1]')) e(doc), json_each(e.doc) j",
             cancelled.Token).ToArrayAsync()).Throws<OperationCanceledException>();
+    }
+
+    /// <summary>Correlates named table rows with distinct paths and handles rejected ON matches.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CatalogDocuments()
+    {
+        var db = new Database();
+        _ = await db.ExecuteBatchAsync(
+            """
+            CREATE TABLE events (id INTEGER PRIMARY KEY, json VARCHAR, root VARCHAR, rowid BIGINT);
+            INSERT INTO events VALUES (1,'{"a":[10,11],"b":[20]}','$.a',100),
+                (2,'{"a":[10,11],"b":[20]}','$.b',200),(3,'{"a":[11]}','$.a',300),(4,'{}','$.missing',400);
+            """,
+            CancellationToken.None);
+        const string join = """
+             FROM events e LEFT JOIN LATERAL json_each(e.json,e.root) j ON j.value <> '11'
+            """;
+        var query = db.Current.QuerySql(
+            $"""
+            SELECT e.rowid AS outer_id,e.root AS outer_root,j.json AS inner_json,j.root AS inner_root,
+                j.rowid AS inner_id,j.value
+            {join} ORDER BY e.id
+            """,
+            CancellationToken.None);
+        var rows = await query.ToArrayAsync();
+        const string innerRoot = "inner_root";
+        const string innerId = "inner_id";
+        const int rowCount = 4;
+        await Assert.That(rows.Length).IsEqualTo(rowCount);
+        await Assert.That((rows[0][ValueColumn], rows[0][innerRoot], rows[0][innerId])).IsEqualTo(((object?)"10", (object?)"$.a", (object?)0L));
+        await Assert.That((rows[1][ValueColumn], rows[1][innerRoot], rows[1][innerId])).IsEqualTo(((object?)"20", (object?)"$.b", (object?)0L));
+        for (var index = SecondRow; index < rowCount; index++)
+        {
+            await Assert.That(rows[index][ValueColumn]).IsNull();
+            await Assert.That(rows[index][innerRoot]).IsNull();
+            await Assert.That(rows[index][innerId]).IsNull();
+        }
+
+        await Assert.That(rows[0]["inner_json"]).IsEqualTo("""{"a":[10,11],"b":[20]}""");
+        await Assert.That(rows[0]["outer_root"]).IsEqualTo("$.a");
+        const long firstRowId = 100L;
+        await Assert.That(rows[0]["outer_id"]).IsEqualTo(firstRowId);
+
+        var all = await db.Current.QuerySql($"SELECT * {join} WHERE e.id=1", CancellationToken.None).SingleAsync();
+        await Assert.That(all.Keys).IsEquivalentTo(AllColumns);
+        var qualified = await db.Current.QuerySql($"SELECT j.* {join} WHERE e.id=1", CancellationToken.None).SingleAsync();
+        await Assert.That(qualified.Keys).IsEquivalentTo(JsonColumns);
+        await Assert.That(async () => await db.Current.QuerySql(
+            "SELECT j.value FROM events e, json_each(e.json, e.missing) j",
+            CancellationToken.None).ToArrayAsync()).Throws<ArgumentException>();
     }
 }

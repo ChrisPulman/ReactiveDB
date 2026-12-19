@@ -98,7 +98,7 @@ public sealed class SetConversionTests
     [Test]
     public async Task LiteralOverflow()
     {
-        const string sql = "VALUES (10), (0.0000000000000000000000000001)";
+        const string sql = "VALUES (10), (0.00000000000000000000000000000000000001)";
         await Assert.That(static () => new Database().Current.QuerySql(sql, CancellationToken.None)).Throws<OverflowException>();
     }
 
@@ -107,7 +107,7 @@ public sealed class SetConversionTests
     [Test]
     public async Task Overflow()
     {
-        const string sql = "SELECT CAST(1000000000 AS BIGINT) AS x UNION ALL SELECT CAST(0 AS DECIMAL(28,20)) AS x";
+        const string sql = "SELECT CAST(1000000000 AS BIGINT) AS x UNION ALL SELECT CAST(0 AS DECIMAL(38,30)) AS x";
         var rows = new Database().Current.QuerySql(sql, CancellationToken.None);
         await Assert.That(async () => await rows.ToArrayAsync()).Throws<OverflowException>();
     }

@@ -46,6 +46,7 @@ public sealed class QuotientTests
             "SELECT a // b, a % b, fmod(a,b), fmod(a,2) FROM (SELECT CAST(7 AS FLOAT) AS a, CAST(2 AS FLOAT) AS b) AS data",
             [[quotient, 1F, 1F, 1D]]);
         await GroupingAssertions.CheckAsync("SELECT 1.0 % 2.0, 1.0 // 2.0, 1e0 % 2e0, 1e0 // 2e0", [[1M, half, 1D, half]]);
+        await GroupingAssertions.CheckAsync("SELECT CAST(7 AS FLOAT) % 2, 7 % CAST(2 AS FLOAT)", [[1D, 1D]]);
     }
 
     /// <summary>Ensures exact widths survive division, including values beyond double precision.</summary>

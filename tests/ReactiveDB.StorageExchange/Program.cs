@@ -41,9 +41,9 @@ const string TypedExpected = """
 var token = CancellationToken.None;
 
 if (args is not [var mode, var path, ..]
-    || !((mode == "write" && args.Length == WriteArgumentCount && args[2] is "legacy" or "paged") || (mode == "read" && args.Length == ReadArgumentCount)))
+    || !((mode == "write" && args.Length == WriteArgumentCount && args[2] is "legacy" or "paged" or "format3") || (mode == "read" && args.Length == ReadArgumentCount)))
 {
-    await Console.Error.WriteLineAsync("Usage: ReactiveDB.StorageExchange write <path> <legacy|paged> | read <path>").ConfigureAwait(false);
+    await Console.Error.WriteLineAsync("Usage: ReactiveDB.StorageExchange write <path> <legacy|paged|format3> | read <path>").ConfigureAwait(false);
     return UsageError;
 }
 
@@ -52,7 +52,7 @@ await Console.Out.WriteLineAsync($"runtime={RuntimeInformation.FrameworkDescript
 try
 {
     var report = mode == "write"
-        ? await WriteAsync(path, args[2] == "paged", token).ConfigureAwait(false)
+        ? await WriteAsync(path, args[2], token).ConfigureAwait(false)
         : await ReadAsync(path, token).ConfigureAwait(false);
     await Console.Out.WriteLineAsync(report).ConfigureAwait(false);
     return 0;
@@ -64,7 +64,7 @@ catch (Exception error) when (error is InvalidDataException or InvalidOperationE
 }
 
 // Seeds a checkpoint in the requested representation, then leaves committed journal segments after it.
-static async Task<string> WriteAsync(string path, bool paged, CancellationToken token)
+static async Task<string> WriteAsync(string path, string format, CancellationToken token)
 {
     if (File.Exists(path) || Directory.Exists($"{path}.wal"))
     {
@@ -84,6 +84,11 @@ static async Task<string> WriteAsync(string path, bool paged, CancellationToken 
         + "(3, '', 0, 2.5, NULL, 0, DATE '9999-12-31', TIMESTAMP '2000-02-29 12:00:00', NULL, NULL, 'kept')",
         token).ConfigureAwait(false);
     _ = await database.ExecuteReturningAsync("SELECT nextval('ids') AS id", token).ConfigureAwait(false);
+    if (format == "format3")
+    {
+        await database.CheckpointFormat3Async(token).ConfigureAwait(false);
+    }
+
     _ = await database.WriteAsync(
         static async (transaction, cancellation) =>
         {
@@ -96,14 +101,7 @@ static async Task<string> WriteAsync(string path, bool paged, CancellationToken 
             _ = await transaction.Create(ReadingTable.Definition).InsertAsync(rows, cancellation).ConfigureAwait(false);
         },
         token).ConfigureAwait(false);
-    if (paged)
-    {
-        await database.CheckpointPagedAsync(token).ConfigureAwait(false);
-    }
-    else
-    {
-        await database.CheckpointAsync(token).ConfigureAwait(false);
-    }
+    await CheckpointAsync(database, format, token).ConfigureAwait(false);
 
     var checkpointVersion = database.Current.Version;
     _ = await database.ExecuteSqlAsync(
@@ -126,6 +124,13 @@ static async Task<string> WriteAsync(string path, bool paged, CancellationToken 
     var typed = await ExchangeRendering.RenderTypedAsync(database.Current, token).ConfigureAwait(false);
     return Report(database.Current.Version, checkpointVersion, values, typed);
 }
+
+static ValueTask CheckpointAsync(DatabaseFile database, string format, CancellationToken token) => format switch
+{
+    "format3" => database.CheckpointFormat3Async(token),
+    "paged" => database.CheckpointPagedAsync(token),
+    _ => database.CheckpointAsync(token),
+};
 
 // Verifies the offline integrity view and a full open without issuing writes.
 static async Task<string> ReadAsync(string path, CancellationToken token)

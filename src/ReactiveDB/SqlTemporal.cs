@@ -21,31 +21,24 @@ internal static class SqlTemporal
     /// <summary>Accepted clock inputs.</summary>
     private static readonly string[] Times = [Clock, "HH:mm"];
 
-    /// <summary>Accepted timestamp inputs.</summary>
-    private static readonly string[] Timestamps = [Combined, $"{Calendar}'T'{Clock}", Calendar];
-
     /// <summary>Extracts a calendar date.</summary>
     /// <param name="value">Input scalar.</param>
     /// <returns>Calendar date or null.</returns>
-    internal static object? Date(object value) => value switch
-    {
-        DateOnly => value,
-        DateTime instant => DateOnly.FromDateTime(instant),
-        DateTimeOffset instant => DateOnly.FromDateTime(instant.UtcDateTime),
-        string text when DateOnly.TryParseExact(text.AsSpan().Trim(), Calendar, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
-        _ => null,
-    };
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static object? Date(object value) => SqlTemporalParse.Convert(value, SqlTemporalUnit.Date);
 
     /// <summary>Extracts a time of day.</summary>
     /// <param name="value">Input scalar.</param>
     /// <returns>Time of day or null.</returns>
     internal static object? Time(object value) => value switch
     {
-        TimeOnly or SqlEndOfDay => value,
+        SqlEndOfDay => value,
+        TimeOnly time => MicroClock(time.Ticks),
         TimeWithOffset clock => clock.LocalMicroseconds == TimeSpan.MicrosecondsPerDay ? default(SqlEndOfDay) : new TimeOnly(clock.LocalMicroseconds * TimeSpan.TicksPerMicrosecond),
         string boundary when boundary.Trim() == "24:00:00" => default(SqlEndOfDay),
-        DateTime instant => TimeOnly.FromDateTime(instant),
-        DateTimeOffset instant => TimeOnly.FromDateTime(instant.UtcDateTime),
+        DateTime instant => MicroClock(TimeOnly.FromDateTime(instant).Ticks),
+        DateTimeOffset instant => MicroClock(TimeOnly.FromDateTime(instant.UtcDateTime).Ticks),
+        SqlExtendedTemporal { Unit: not SqlTemporalUnit.Date, IsInfinite: false } or NanosecondTimestamp => ExtendedClock(value),
         string text when TimeOnly.TryParseExact(text.Trim(), Times, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
         _ => null,
     };
@@ -53,14 +46,8 @@ internal static class SqlTemporal
     /// <summary>Reads an unzoned timestamp or promotes a date to midnight.</summary>
     /// <param name="value">Input scalar.</param>
     /// <returns>Timestamp or null.</returns>
-    internal static object? Timestamp(object value) => value switch
-    {
-        DateTime => value,
-        DateTimeOffset instant => instant.UtcDateTime,
-        DateOnly date => date.ToDateTime(TimeOnly.MinValue),
-        string text when DateTime.TryParseExact(text.Trim(), Timestamps, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
-        _ => null,
-    };
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static object? Timestamp(object value) => SqlTemporalParse.Convert(value, SqlTemporalUnit.Microsecond);
 
     /// <summary>Formats dates, times and timestamps in invariant SQL notation.</summary>
     /// <param name="value">Input scalar.</param>
@@ -73,6 +60,24 @@ internal static class SqlTemporal
         TimeOnly time => time.ToString(Clock, CultureInfo.InvariantCulture),
         DateTime instant => instant.ToString(Combined, CultureInfo.InvariantCulture),
         DateTimeOffset instant => instant.ToUniversalTime().ToString($"{Combined}zzz", CultureInfo.InvariantCulture),
+        SqlExtendedTemporal temporal => temporal.ToString(),
+        NanosecondTimestamp temporal when SqlTemporalParse.Convert(temporal, SqlTemporalUnit.Nanosecond) is SqlExtendedTemporal exact => exact.ToString(),
         _ => SqlMath.Text(value),
     };
+
+    /// <summary>Reads the time of day without narrowing the epoch count.</summary>
+    /// <param name="value">Finite timestamp.</param>
+    /// <returns>Microsecond clock value.</returns>
+    private static TimeOnly ExtendedClock(object value)
+    {
+        var nanos = SqlExtendedTemporal.EpochNanoseconds(value);
+        var clock = nanos - (SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerDay) * SqlExtendedTemporal.NanosPerDay);
+        return new((long)(clock / SqlExtendedTemporal.NanosPerMicrosecond) * TimeSpan.TicksPerMicrosecond);
+    }
+
+    /// <summary>Normalizes an existing CLR clock to the SQL microsecond precision.</summary>
+    /// <param name="ticks">Ticks since midnight.</param>
+    /// <returns>Microsecond clock value.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static TimeOnly MicroClock(long ticks) => new(ticks - (ticks % TimeSpan.TicksPerMicrosecond));
 }

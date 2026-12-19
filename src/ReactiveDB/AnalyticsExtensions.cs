@@ -185,6 +185,7 @@ public static class AnalyticsExtensions
                 var keys = new List<TKey>();
                 await foreach (var row in source.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var key = keySelector(row);
                     if (!values.TryGetValue(key, out var value))
                     {
@@ -271,6 +272,7 @@ public static class AnalyticsExtensions
                 var values = new Dictionary<TKey, TAccumulate>(comparer);
                 await foreach (var row in source.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var key = partitionSelector(row);
                     var value = values.TryGetValue(key, out var previous) ? previous : seedFactory(key);
                     value = accumulator(value, row);

@@ -10,8 +10,8 @@ internal sealed class SqlTransactionContext
     /// <summary>Process-wide atomic identity allocator.</summary>
     private static ulong _next;
 
-    /// <summary>Gets the UTC transaction start.</summary>
-    internal DateTime Started { get; private init; } = TimeProvider.System.GetUtcNow().UtcDateTime;
+    /// <summary>Gets the UTC transaction start at SQL timestamp precision.</summary>
+    internal DateTime Started { get; private init; } = CaptureStart();
 
     /// <summary>Gets the unique unsigned identity, independent of wall time.</summary>
     internal ulong Identity { get; private init; } = Interlocked.Increment(ref _next);
@@ -26,4 +26,13 @@ internal sealed class SqlTransactionContext
     /// <param name="sql">Original command text.</param>
     /// <returns>Independent statement values.</returns>
     internal SqlTransactionContext Statement(string sql) => new() { Started = Started, Identity = Identity, Query = sql };
+
+    /// <summary>Captures the same instant for both a clock read and a timestamp write.</summary>
+    /// <returns>UTC clock at microsecond precision.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static DateTime CaptureStart()
+    {
+        var utc = TimeProvider.System.GetUtcNow().UtcDateTime;
+        return utc.AddTicks(-(utc.Ticks % TimeSpan.TicksPerMicrosecond));
+    }
 }
