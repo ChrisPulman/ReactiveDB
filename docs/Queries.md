@@ -245,8 +245,8 @@ DROP INDEX IF EXISTS stock_product;
 
 - Index names are case-insensitive and shared across the database. Dropping or replacing a table releases its index names. Creating or dropping an index returns zero affected rows. A failed build leaves the previous schema intact.
 - A unique index checks existing and future rows. Indexing `sku` above requires a non-null SKU to be unique across warehouses. Omit that index when the same SKU may occur in several warehouses. Use `ON CONFLICT (sku)` to target the new key while the index exists.
-- Point lookups use primary, unique or non-unique indexes. For a composite index, supply one equality per column joined by `AND`, in any order. For example, `WHERE product = 'Notebook' AND warehouse = 1` uses the composite primary key. The query engine still evaluates the predicate on candidates.
-- Unsupported lookup shapes, including ranges, partial keys and approximate numeric comparisons, use ordinary scans. Only simple named columns can be indexed. Use `ORDER BY` for deterministic row order.
+- Point lookups use primary, unique or non-unique indexes. For a composite index, supply one equality per column joined by `AND`, in any order. For example, `WHERE product = 'Notebook' AND warehouse = 1` uses the composite primary key. Additional simple conjuncts such as `quantity > 0` or `sku IS NOT NULL` remain residual predicates. When several indexes apply, the smallest exact candidate set is used. The query engine still evaluates the predicate on candidates. See [query optimization](query-optimization.md) and `ANALYZE`.
+- Unsupported lookup shapes, including ranges, partial keys, disjunctions and approximate numeric comparisons, use ordinary scans. Only simple named columns can be indexed. Use `ORDER BY` for deterministic row order.
 - Indexes add memory and write costs. Changes are private to the transaction until commit. Existing snapshots retain their earlier indexes and rows. A `.dbrx` file stores the declarations and rebuilds indexes on recovery.
 
 ## SQL writes
