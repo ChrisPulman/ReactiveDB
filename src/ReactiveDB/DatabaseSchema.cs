@@ -51,7 +51,7 @@ public sealed class DatabaseSchema
     internal void Write(Utf8JsonWriter writer, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
         writer.WriteStartArray();
-        writer.WriteStringValue("ReactiveDB/Checkpoint2");
+        writer.WriteStringValue(RecoveryFraming.Checkpoint);
         writer.WriteNumberValue(snapshot.Version);
         writer.WriteStringValue(snapshot.CommitId);
         SqlSequenceStorage.Write(writer, SqlSequence.Empty, snapshot.Sequences);
@@ -89,7 +89,7 @@ public sealed class DatabaseSchema
         const int identityIndex = 2;
         var firstTable = identityIndex;
         Guid identity;
-        if (root[0].ValueEquals("ReactiveDB/Checkpoint2"))
+        if (root[0].ValueEquals(RecoveryFraming.Checkpoint))
         {
             identity = root[identityIndex].GetGuid();
             firstTable++;
@@ -134,7 +134,7 @@ public sealed class DatabaseSchema
     {
         var before = transaction.Basis.Tables;
         writer.WriteStartArray();
-        writer.WriteStringValue("ReactiveDB/WAL1");
+        writer.WriteStringValue(RecoveryFraming.Journal);
         writer.WriteNumberValue(after.Version);
         writer.WriteStringValue(transaction.Basis.CommitId);
         writer.WriteStringValue(after.CommitId);
@@ -188,7 +188,7 @@ public sealed class DatabaseSchema
         RecoveryFraming.Validate(root, true, cancellationToken);
         const int parentIndex = 2;
         const int commitIndex = 3;
-        if (!root[0].ValueEquals("ReactiveDB/WAL1") || root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
+        if (!root[0].ValueEquals(RecoveryFraming.Journal) || root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
         {
             throw new InvalidDataException("Unexpected journal format, version or parent commit.");
         }

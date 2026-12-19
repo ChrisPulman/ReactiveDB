@@ -9,6 +9,15 @@ namespace ReactiveDB;
 /// <summary>Validates recovery envelopes before catalog reconstruction.</summary>
 internal static class RecoveryFraming
 {
+    /// <summary>Original readable checkpoint payload version, without a persisted commit identity.</summary>
+    internal const string LegacyCheckpoint = "ReactiveDB/1";
+
+    /// <summary>Current checkpoint payload version, shared by every checkpoint container.</summary>
+    internal const string Checkpoint = "ReactiveDB/Checkpoint2";
+
+    /// <summary>Current journal segment payload version.</summary>
+    internal const string Journal = "ReactiveDB/WAL1";
+
     /// <summary>Checks the header and each unique entry.</summary>
     /// <param name="root">Persisted root.</param>
     /// <param name="journal">Whether to accept journal deltas.</param>
@@ -56,12 +65,12 @@ internal static class RecoveryFraming
         const int legacy = 2;
         const int checkpoint = 3;
         const int segment = 4;
-        if (!journal && root[0].ValueEquals("ReactiveDB/1"))
+        if (!journal && root[0].ValueEquals(LegacyCheckpoint))
         {
             return legacy;
         }
 
-        Require(root[0].ValueEquals(journal ? "ReactiveDB/WAL1" : "ReactiveDB/Checkpoint2"));
+        Require(root[0].ValueEquals(journal ? Journal : Checkpoint));
         var first = journal ? segment : checkpoint;
         Require(root.GetArrayLength() >= first);
         Identity(root[legacy]);

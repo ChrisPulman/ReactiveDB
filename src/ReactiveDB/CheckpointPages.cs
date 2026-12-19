@@ -37,6 +37,9 @@ internal static class CheckpointPages
     /// <summary>Maximum payload per page.</summary>
     internal const int Capacity = SignedSize - HeaderSize;
 
+    /// <summary>Version of the RDBPAGE1 physical page header.</summary>
+    private const int PageVersion = 1;
+
     /// <summary>Recognizes the paged file representation.</summary>
     /// <param name="prefix">Initial file bytes.</param>
     /// <returns>Whether the file has the page magic.</returns>
@@ -60,7 +63,7 @@ internal static class CheckpointPages
         {
             Array.Clear(page);
             "RDBPAGE1"u8.CopyTo(page);
-            BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(VersionOffset), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(VersionOffset), PageVersion);
             BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(IndexOffset), index);
             BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(CountOffset), count);
             BinaryPrimitives.WriteInt64LittleEndian(page.AsSpan(TotalOffset), totalLength);
@@ -138,7 +141,7 @@ internal static class CheckpointPages
     /// <exception cref="InvalidDataException">Invalid framing or integrity.</exception>
     internal static void ValidatePage(byte[] page, int index, long count, long total)
     {
-        if (!IsPaged(page.AsSpan(0, VersionOffset)) || BinaryPrimitives.ReadInt32LittleEndian(page.AsSpan(VersionOffset)) != 1
+        if (!IsPaged(page.AsSpan(0, VersionOffset)) || BinaryPrimitives.ReadInt32LittleEndian(page.AsSpan(VersionOffset)) != PageVersion
             || BinaryPrimitives.ReadInt32LittleEndian(page.AsSpan(IndexOffset)) != index
             || BinaryPrimitives.ReadInt32LittleEndian(page.AsSpan(CountOffset)) != count
             || total <= 0 || total > Array.MaxLength || ((total + Capacity - 1) / Capacity) != count

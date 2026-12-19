@@ -23,7 +23,6 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
 | R07 | Establish power-loss durability ([#326](https://github.com/ChrisPulman/ReactiveDB/issues/326)) | Define when a write is durably acknowledged, audit flush and replacement behavior, and verify the contract with filesystem and machine interruption experiments. Publish platform-specific guarantees and limitations with reproducible evidence. |
-| R08 | Stabilize the storage format and upgrades ([#327](https://github.com/ChrisPulman/ReactiveDB/issues/327)) | Version the checkpoint and journal formats. Keep fixtures from released versions and verify forward rejection, supported migration, rollback protection and recovery of interrupted migrations. |
 
 ## API and platform blockers
 
