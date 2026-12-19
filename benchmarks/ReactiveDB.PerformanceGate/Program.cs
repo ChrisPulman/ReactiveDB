@@ -8,10 +8,9 @@ using System.Runtime.InteropServices;
 
 using ReactiveDB;
 using ReactiveDB.Benchmarks.EndToEnd;
+using ReactiveDB.PerformanceGate;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-
-const string Header = "workload\toperations\telapsed_ns\tallocated_bytes";
 
 const string Short = "short";
 
@@ -30,12 +29,6 @@ const int ScalarResult = 42;
 const int ShortSamples = 9;
 
 const int LongSamples = 25;
-
-const decimal TimeLimit = 1.15M;
-
-const decimal AllocationLimit = 1.10M;
-
-const decimal NanosecondsPerSecond = 1_000_000_000M;
 
 var output = Console.Out;
 
@@ -65,15 +58,16 @@ foreach (var size in sizes)
     }
 }
 
-if (args is ["compare", var baseline, var candidate, (Short or "long") and var comparisonMode])
+if (args is ["compare", var baseline, var candidate, (Short or "long") and var comparisonMode, var roundsText]
+    && int.TryParse(roundsText, NumberStyles.None, CultureInfo.InvariantCulture, out var rounds) && rounds > 0)
 {
-    var count = comparisonMode == Short ? ShortSamples : LongSamples;
-    return Compare(Read(baseline, count), Read(candidate, count));
+    var count = (comparisonMode == Short ? ShortSamples : LongSamples) * rounds;
+    return GateComparison.Run(baseline, candidate, count, expected, output);
 }
 
 if (args is not ["measure", (Short or "long") and var mode])
 {
-    throw new ArgumentException("Usage: measure <short|long> | compare <baseline.tsv> <candidate.tsv> <short|long>");
+    throw new ArgumentException("Usage: measure <short|long> | compare <baseline.tsv> <candidate.tsv> <short|long> <rounds>");
 }
 
 var samples = mode == Short ? ShortSamples : LongSamples;
@@ -84,7 +78,7 @@ await host.WriteLineAsync(
     $"{RuntimeInformation.FrameworkDescription}; {RuntimeInformation.OSDescription}; {RuntimeInformation.ProcessArchitecture}; "
     + $"{Environment.ProcessorCount} processors; {mode}; seed 0x{EndToEndDataset.Seed:X}").ConfigureAwait(false);
 
-await output.WriteLineAsync(Header).ConfigureAwait(false);
+await output.WriteLineAsync(GateComparison.Header).ConfigureAwait(false);
 
 await MeasureAsync("ScalarSql/1", static () => ScalarAsync("SELECT 42 AS value", ScalarResult)).ConfigureAwait(false);
 
@@ -136,88 +130,6 @@ async Task MeasureAsync(string key, Func<Task> operation)
             await output.WriteLineAsync($"{key}\t{batch}\t{elapsed}\t{allocated}").ConfigureAwait(false);
         }
     }
-}
-
-Dictionary<string, List<(decimal Ns, decimal Bytes)>> Read(string path, int count)
-{
-    using var lines = File.ReadLines(path).GetEnumerator();
-    if (!lines.MoveNext() || !string.Equals(lines.Current, Header, StringComparison.Ordinal))
-    {
-        throw new InvalidDataException($"Missing measurement header in {path}.");
-    }
-
-    var measurements = new Dictionary<string, List<(decimal Ns, decimal Bytes)>>(StringComparer.Ordinal);
-    foreach (var key in expected.Keys)
-    {
-        measurements.Add(key, []);
-    }
-
-    while (lines.MoveNext())
-    {
-        var (key, ns, bytes) = ParseSample(path, lines.Current);
-        measurements[key].Add((ns, bytes));
-    }
-
-    foreach (var (key, values) in measurements)
-    {
-        if (values.Count != count)
-        {
-            throw new InvalidDataException($"Expected {count} samples for {key} in {path}; got {values.Count}.");
-        }
-    }
-
-    return measurements;
-}
-
-(string Key, decimal Ns, decimal Bytes) ParseSample(string path, string line)
-{
-    const int Columns = 4;
-    var fields = line.Split('\t');
-    if (fields.Length != Columns || !expected.TryGetValue(fields[0], out var batch)
-        || !int.TryParse(fields[1], out var operations) || operations != batch
-        || !long.TryParse(fields[2], out var elapsed) || elapsed <= 0
-        || !long.TryParse(fields[3], out var bytes) || bytes < 0)
-    {
-        throw new InvalidDataException($"Invalid measurement in {path}: {line}");
-    }
-
-    return (fields[0], (decimal)elapsed / batch, (decimal)bytes / batch);
-}
-
-int Compare(Dictionary<string, List<(decimal Ns, decimal Bytes)>> previous, Dictionary<string, List<(decimal Ns, decimal Bytes)>> current)
-{
-    output.WriteLine("| Workload / size | Main ns/op | PR ns/op | Main op/s | PR op/s | Main B/op | PR B/op | Result |");
-    output.WriteLine("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
-    var pass = true;
-    foreach (var key in expected.Keys)
-    {
-        var (mainTime, mainBytes) = Median(previous[key]);
-        var (candidateTime, candidateBytes) = Median(current[key]);
-        var timeRegression = candidateTime > mainTime * TimeLimit;
-        var allocationRegression = candidateBytes > mainBytes * AllocationLimit;
-        var result = (timeRegression, allocationRegression) switch
-        {
-            (true, true) => "Time and allocation",
-            (true, false) => "Time",
-            (false, true) => "Allocation",
-            _ => "Pass",
-        };
-        pass &= !timeRegression && !allocationRegression;
-        output.WriteLine(
-            $"| {key} | {mainTime:F1} | {candidateTime:F1} | {NanosecondsPerSecond / mainTime:F1} "
-            + $"| {NanosecondsPerSecond / candidateTime:F1} | {mainBytes:F1} | {candidateBytes:F1} | {result} |");
-    }
-
-    return pass ? 0 : 1;
-}
-
-static (decimal Ns, decimal Bytes) Median(List<(decimal Ns, decimal Bytes)> samples)
-{
-    var middle = samples.Count >> 1;
-    samples.Sort(static (left, right) => left.Ns.CompareTo(right.Ns));
-    var elapsed = samples[middle].Ns;
-    samples.Sort(static (left, right) => left.Bytes.CompareTo(right.Bytes));
-    return (elapsed, samples[middle].Bytes);
 }
 
 static int BatchSize(string name) => name is "AppendUpdateDelete" or "ReopenAndScan" ? StorageBatch : QueryBatch;
