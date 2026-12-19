@@ -57,7 +57,7 @@ public static class SqlExtensions
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <param name="visible">Optional join wildcard projection.</param>
     /// <param name="queries">Bound subquery values.</param>
-    /// <param name="layout">Direct source table layout.</param>
+    /// <param name="scan">Source layout and whether an exact index limits the scan to one candidate.</param>
     /// <returns>Executable stream.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static SqlResult Bind<T>(
@@ -67,8 +67,9 @@ public static class SqlExtensions
         CancellationToken cancellationToken,
         string[]? visible = null,
         SqlSubqueries? queries = null,
-        SqlLayout? layout = null)
+        (SqlLayout? Layout, bool PointLookup) scan = default)
     {
+        var (layout, pointLookup) = scan;
         source = SqlSampling.Scan(source, statement, cancellationToken);
         if (queries?.RequiresApply(statement) == true)
         {
@@ -84,7 +85,7 @@ public static class SqlExtensions
             return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs));
         }
 
-        var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null, layout);
+        var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null, pointLookup ? null : layout);
         return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs));
 
         SqlOrigin? Origin(string?[]? types, ISqlStruct?[]? structs) => layout is null && types is null && structs is null ? null : new(layout, statement, types, structs);

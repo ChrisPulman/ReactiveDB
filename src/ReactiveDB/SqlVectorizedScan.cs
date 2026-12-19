@@ -2,10 +2,12 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+
 namespace ReactiveDB;
 
 /// <summary>Reads table records into reusable typed column batches for one execution.</summary>
-internal sealed class SqlVectorizedScan
+internal sealed class SqlVectorizedScan : IDisposable
 {
     /// <summary>Records per batch.</summary>
     internal const int Capacity = 2048;
@@ -25,6 +27,9 @@ internal sealed class SqlVectorizedScan
     /// <summary>Non-null row bits by slot.</summary>
     private readonly ulong[][] _validity;
 
+    /// <summary>Prevents a second return of the same column arrays.</summary>
+    private int _disposed;
+
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedScan"/> class.</summary>
     /// <param name="columns">Record offset and stored type of each slot.</param>
     internal SqlVectorizedScan((int Offset, SqlVectorizedKind Kind)[] columns)
@@ -36,14 +41,35 @@ internal sealed class SqlVectorizedScan
         for (var slot = 0; slot < columns.Length; slot++)
         {
             var real = columns[slot].Kind == SqlVectorizedKind.Double;
-            _integers[slot] = real ? [] : new long[Capacity];
-            _doubles[slot] = real ? new double[Capacity] : [];
+            _integers[slot] = real ? [] : ArrayPool<long>.Shared.Rent(Capacity);
+            _doubles[slot] = real ? ArrayPool<double>.Shared.Rent(Capacity) : [];
             _validity[slot] = new ulong[Words];
         }
     }
 
     /// <summary>Gets the number of records in the current batch.</summary>
     internal int Count { get; private set; }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        for (var slot = 0; slot < _columns.Length; slot++)
+        {
+            if (_columns[slot].Kind == SqlVectorizedKind.Double)
+            {
+                ArrayPool<double>.Shared.Return(_doubles[slot], clearArray: true);
+            }
+            else
+            {
+                ArrayPool<long>.Shared.Return(_integers[slot], clearArray: true);
+            }
+        }
+    }
 
     /// <summary>Reads the next batch of records.</summary>
     /// <param name="cursor">Record source.</param>

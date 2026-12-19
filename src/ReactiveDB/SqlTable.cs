@@ -78,8 +78,11 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken) =>
-        SqlExtensions.Bind(SqlIndexScan.Read(this, statement, cancellationToken), statement, Layout.Selectors, cancellationToken, layout: Layout);
+    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
+    {
+        var source = SqlIndexScan.Read(this, statement, cancellationToken, out var pointLookup);
+        return SqlExtensions.Bind(source, statement, Layout.Selectors, cancellationToken, scan: (Layout, pointLookup));
+    }
 
     /// <inheritdoc/>
     ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<Row>? output, CancellationToken token)

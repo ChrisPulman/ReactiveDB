@@ -62,9 +62,33 @@ public sealed class SqlVectorizedSelectTests
 
         foreach (var sql in new[] { FirstQuery, "SELECT a FROM t ORDER BY a LIMIT 1" })
         {
-            var result = SqlExtensions.Bind(Pull(layout, new int[1]), SqlGrammar.Parse(sql), layout.Selectors, query.Token, layout: layout);
+            var result = SqlExtensions.Bind(Pull(layout, new int[1]), SqlGrammar.Parse(sql), layout.Selectors, query.Token, scan: (layout, false));
             await Assert.That((await result.Rows.ToArrayAsync(enumeration.Token)).Length).IsEqualTo(1);
         }
+    }
+
+    /// <summary>Releasing mixed numeric scan columns more than once cannot return the same arrays twice.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ColumnLifetime()
+    {
+        var scan = new SqlVectorizedScan([(0, SqlVectorizedKind.Int32), (1, SqlVectorizedKind.Double)]);
+        Parallel.Invoke(scan.Dispose, scan.Dispose);
+        await Assert.That(scan.Count).IsEqualTo(0);
+    }
+
+    /// <summary>Point lookups retain result types without allocating full scan buffers.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IndexedPoint()
+    {
+        var database = new Database();
+        _ = await database.ExecuteSqlAsync("CREATE TABLE points (id INTEGER PRIMARY KEY, v DOUBLE)", CancellationToken.None);
+        _ = await database.ExecuteSqlAsync("INSERT INTO points VALUES (1, 1.0)", CancellationToken.None);
+        const string query = "SELECT v FROM points WHERE id = 1";
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(database, query, SqlVectorizedFixture.None);
+        var row = await database.Current.QuerySql(query, CancellationToken.None).SingleAsync();
+        await Assert.That(row["v"]).IsEqualTo(1D);
     }
 
     /// <summary>Consumers may stop after one row with open batches or scalar cursors.</summary>
@@ -90,7 +114,7 @@ public sealed class SqlVectorizedSelectTests
         var layout = new SqlLayout(Schema);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var query = SqlGrammar.Parse(FirstQuery);
-        var result = SqlExtensions.Bind(GatedSource(), query, layout.Selectors, CancellationToken.None, layout: direct ? layout : null);
+        var result = SqlExtensions.Bind(GatedSource(), query, layout.Selectors, CancellationToken.None, scan: (direct ? layout : null, false));
         var completion = result.Rows.ToArrayAsync().AsTask();
         await Assert.That(completion.IsCompleted).IsFalse();
         gate.SetResult();
@@ -144,7 +168,7 @@ public sealed class SqlVectorizedSelectTests
         var layout = new SqlLayout(Schema);
         var pulled = new int[1];
         var filter = filtered ? "WHERE a >= 3" : string.Empty;
-        var result = SqlExtensions.Bind(Pull(layout, pulled), SqlGrammar.Parse($"SELECT a FROM t {filter} LIMIT 2 OFFSET 1"), layout.Selectors, CancellationToken.None, layout: layout);
+        var result = SqlExtensions.Bind(Pull(layout, pulled), SqlGrammar.Parse($"SELECT a FROM t {filter} LIMIT 2 OFFSET 1"), layout.Selectors, CancellationToken.None, scan: (layout, false));
         var rows = await result.Rows.ToArrayAsync();
         const int pageSize = 2;
         const int filteredFirst = 4;
@@ -170,7 +194,7 @@ public sealed class SqlVectorizedSelectTests
         var pulled = new int[1];
         using var query = new CancellationTokenSource();
         using var enumeration = new CancellationTokenSource();
-        var result = SqlExtensions.Bind(Pull(layout, pulled), SqlGrammar.Parse("SELECT a FROM t WHERE a >= 0"), layout.Selectors, query.Token, layout: layout);
+        var result = SqlExtensions.Bind(Pull(layout, pulled), SqlGrammar.Parse("SELECT a FROM t WHERE a >= 0"), layout.Selectors, query.Token, scan: (layout, false));
         await using var cursor = result.Rows.GetAsyncEnumerator(enumeration.Token);
         if (prefix)
         {
@@ -201,7 +225,7 @@ public sealed class SqlVectorizedSelectTests
         var layout = new SqlLayout(Schema);
         var pulled = new int[1];
         using var cancellation = new CancellationTokenSource();
-        var result = SqlExtensions.Bind(Pull(layout, pulled, cancellation), SqlGrammar.Parse("SELECT a FROM t"), layout.Selectors, cancellation.Token, layout: layout);
+        var result = SqlExtensions.Bind(Pull(layout, pulled, cancellation), SqlGrammar.Parse("SELECT a FROM t"), layout.Selectors, cancellation.Token, scan: (layout, false));
         await Assert.That(async () => await result.Rows.ToArrayAsync()).Throws<OperationCanceledException>();
         await Assert.That(pulled[0]).IsEqualTo(CancelAt);
     }

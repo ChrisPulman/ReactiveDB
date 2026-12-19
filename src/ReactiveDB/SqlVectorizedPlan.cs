@@ -130,7 +130,7 @@ internal sealed partial class SqlVectorizedPlan
     internal async ValueTask<List<object?[]>> ExecuteAsync(IAsyncEnumerable<SqlRecord> source, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var scan = new SqlVectorizedScan([.. _columns]);
+        using var scan = new SqlVectorizedScan([.. _columns]);
         var run = new Run(_columns.Count, _buffers, _key >= 0);
         await using var cursor = source.GetAsyncEnumerator(token);
         bool more;

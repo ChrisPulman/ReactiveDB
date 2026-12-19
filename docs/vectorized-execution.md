@@ -113,7 +113,7 @@ What this shows:
 
 `SqlExtensions` binds a SELECT over a SQL table (`SqlTable` passes its `SqlLayout`). [Direct column projections](SqlVectorizedScans.md) can filter and page batches while preserving source order. When the query groups or aggregates, `SqlAggregate.Vectorize` builds a `SqlVectorizedPlan` if every part is supported:
 
-- The source is a direct table scan, including index candidate scans and sampling. Joins, derived tables, views, CTEs and other sources keep the row engine.
+- The source is a direct table scan, including multi-candidate index scans and sampling. Exact probes with at most one candidate avoid batch setup. Joins, derived tables, views, CTEs and other sources keep the row engine.
 - `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an INTEGER or BIGINT column and an integer literal in either order, `column BETWEEN literal AND literal`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) also accept numeric literals with fractional parts or exponents.
 - There is no `GROUP BY`, or it names exactly one INTEGER or BIGINT column. Grouping sets keep the row engine.
 - Every aggregate is `COUNT(*)` or a plain `COUNT`, `SUM`, `AVG`, `MIN` or `MAX` of an INTEGER or BIGINT column, without `DISTINCT` or `FILTER`. A global aggregate may also use `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` of a DOUBLE column.

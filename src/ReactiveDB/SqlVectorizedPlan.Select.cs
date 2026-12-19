@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+
 namespace ReactiveDB;
 
 /// <summary>Streams direct column projections through the batch predicate kernels.</summary>
@@ -49,39 +51,49 @@ internal sealed partial class SqlVectorizedPlan
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        var cursor = source.GetAsyncEnumerator(token);
         var scan = new SqlVectorizedScan([.. _columns]);
-        var records = new SqlRecord[SqlVectorizedScan.Capacity];
-        var selection = new int[SqlVectorizedScan.Capacity];
-        var scratch = new int[_buffers][];
-        for (var index = 0; index < scratch.Length; index++)
+        var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
+        var selection = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
+        var scratch = RentScratch();
+        try
         {
-            scratch[index] = new int[SqlVectorizedScan.Capacity];
-        }
-
-        await using var cursor = source.GetAsyncEnumerator(token);
-        while (limit > 0)
-        {
-            var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, (long)limit + offset);
-            var more = await scan.FillAsync(cursor, token, records, capacity).ConfigureAwait(false);
-            _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
-            var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
-            for (var index = 0; index < count; index++)
+            while (limit > 0)
             {
-                token.ThrowIfCancellationRequested();
-                if (offset > 0)
+                var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, (long)limit + offset);
+                var more = await scan.FillAsync(cursor, token, records, capacity).ConfigureAwait(false);
+                _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
+                var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
+                for (var index = 0; index < count; index++)
                 {
-                    offset--;
-                    continue;
+                    token.ThrowIfCancellationRequested();
+                    if (offset > 0)
+                    {
+                        offset--;
+                        continue;
+                    }
+
+                    yield return records[_filter is null ? index : selection[index]];
+                    limit--;
                 }
 
-                yield return records[_filter is null ? index : selection[index]];
-                limit--;
+                if (!more)
+                {
+                    yield break;
+                }
+            }
+        }
+        finally
+        {
+            scan.Dispose();
+            ArrayPool<SqlRecord>.Shared.Return(records, clearArray: true);
+            ArrayPool<int>.Shared.Return(selection, clearArray: true);
+            foreach (var buffer in scratch)
+            {
+                ArrayPool<int>.Shared.Return(buffer, clearArray: true);
             }
 
-            if (!more)
-            {
-                yield break;
-            }
+            await cursor.DisposeAsync().ConfigureAwait(false);
         }
     }
 
@@ -100,5 +112,18 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         return false;
+    }
+
+    /// <summary>Rents one selection per predicate buffer.</summary>
+    /// <returns>Selections owned by the current enumeration.</returns>
+    private int[][] RentScratch()
+    {
+        var scratch = new int[_buffers][];
+        for (var index = 0; index < scratch.Length; index++)
+        {
+            scratch[index] = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
+        }
+
+        return scratch;
     }
 }

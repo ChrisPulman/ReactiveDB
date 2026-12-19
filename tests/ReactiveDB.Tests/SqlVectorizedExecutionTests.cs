@@ -164,7 +164,7 @@ public sealed class SqlVectorizedExecutionTests
         SqlVectorization.Mode = VectorFixture.Mode(vector);
         try
         {
-            return SqlExtensions.Bind(source, SqlGrammar.Parse(sql), layout.Selectors, token, layout: layout).Rows;
+            return SqlExtensions.Bind(source, SqlGrammar.Parse(sql), layout.Selectors, token, scan: (layout, false)).Rows;
         }
         finally
         {
