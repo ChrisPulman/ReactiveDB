@@ -150,25 +150,34 @@ internal sealed class SqliteMigrationTransfer<TKey, TRow>
     /// <exception cref="InvalidDataException">The final source count differs from the expected count.</exception>
     private async ValueTask ConsumeAsync(Func<CancellationToken, ValueTask> flush, CancellationToken token)
     {
-        await foreach (var row in _source.ReadTableAsync(_sourceTable, token).ConfigureAwait(false))
+        var cursor = _source.ReadTableAsync(_sourceTable, token).GetAsyncEnumerator(token);
+        try
         {
-            token.ThrowIfCancellationRequested();
-            if (_options.ExpectedColumns is { } width && row.Values.Count != width)
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
-                throw new FormatException($"Expected {width} physical columns; found {row.Values.Count}.");
-            }
+                var row = cursor.Current;
+                token.ThrowIfCancellationRequested();
+                if (_options.ExpectedColumns is { } width && row.Values.Count != width)
+                {
+                    throw new FormatException($"Expected {width} physical columns; found {row.Values.Count}.");
+                }
 
-            if (_buffer.Count == _options.BatchRows)
-            {
-                await flush(token).ConfigureAwait(false);
-                _batches++;
-                _buffer.Clear();
-            }
+                if (_buffer.Count == _options.BatchRows)
+                {
+                    await flush(token).ConfigureAwait(false);
+                    _batches++;
+                    _buffer.Clear();
+                }
 
-            var value = _convert(row);
-            ArgumentNullException.ThrowIfNull(value);
-            _buffer.Add(value);
-            _rows++;
+                var value = _convert(row);
+                ArgumentNullException.ThrowIfNull(value);
+                _buffer.Add(value);
+                _rows++;
+            }
+        }
+        finally
+        {
+            await cursor.DisposeAsync().ConfigureAwait(false);
         }
 
         token.ThrowIfCancellationRequested();
