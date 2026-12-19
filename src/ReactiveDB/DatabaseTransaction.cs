@@ -10,7 +10,7 @@ namespace ReactiveDB;
 /// <summary>Stages catalog and table changes for one transaction. Use from one logical writer.</summary>
 /// <remarks>Use the transaction only in its write callback. Await operations sequentially before returning; the staging catalog is not thread-safe.</remarks>
 [System.Diagnostics.DebuggerDisplay("Base version = {Basis.Version}")]
-public sealed partial class DatabaseTransaction : ISqlReturningExecutor
+public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCatalogKeys
 {
     /// <summary>Conditional creation capture.</summary>
     private const string Preserve = "preserve";
@@ -294,13 +294,14 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             catalog[pair.Key] = pair.Value.Fork(false);
         }
 
-        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState)
+        var tables = catalog.ToImmutable();
+        var temporary = HasTemporary() && FindTemporary(tables);
+        return new(Basis.Version + 1, tables, _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState)
         {
             Relations = Relations,
             Sequences = Sequences,
             Extensions = Basis.Extensions,
-            Definitions = _definitions,
-            Session = Basis.Session,
+            Definitions = _definitions.HasTemporary == temporary ? _definitions : _definitions with { HasTemporary = temporary },
         };
     }
 
@@ -308,6 +309,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <param name="name">Table identifier.</param>
     /// <returns>Whether the table exists.</returns>
     internal bool Contains(string name) => _writes.ContainsKey(name) || _originals.ContainsKey(name);
+
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    bool ISqlCatalogKeys.Contains(string key) => Contains(key);
 
     /// <summary>Captures virtual relation contents before returning a query stream.</summary>
     /// <param name="capture">Atomic statement state.</param>

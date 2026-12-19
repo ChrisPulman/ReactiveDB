@@ -8,11 +8,8 @@ namespace ReactiveDB;
 
 /// <summary>Captures all table indexes at one commit boundary.</summary>
 [System.Diagnostics.DebuggerDisplay("Version = {Version}, Count = {Tables.Count}")]
-public sealed class DatabaseSnapshot
+public sealed class DatabaseSnapshot : ISqlCatalogKeys
 {
-    /// <summary>Cached result of the temporary relation scan.</summary>
-    private bool? _hasTemporary;
-
     /// <summary>Initializes a new instance of the <see cref="DatabaseSnapshot"/> class.</summary>
     /// <param name="version">Commit sequence.</param>
     /// <param name="tables">Private catalog entries.</param>
@@ -57,10 +54,13 @@ public sealed class DatabaseSnapshot
     internal SqlDefinitions Definitions { get; init; } = SqlDefinitions.Empty;
 
     /// <summary>Gets the name resolution settings of the owning handle.</summary>
-    internal SqlSession Session { get; init; } = new();
+    internal SqlSession Session => RandomState.Session;
+
+    /// <summary>Gets the search path without creating settings for a handle that never changed them.</summary>
+    internal string[] SearchPath => RandomState.SearchPath;
 
     /// <summary>Gets a value indicating whether the catalog holds a temporary relation.</summary>
-    internal bool HasTemporary => _hasTemporary ??= FindTemporary(Tables);
+    internal bool HasTemporary => Definitions.HasTemporary;
 
     /// <summary>Gets the immutable reference counts shared across transaction versions.</summary>
     internal ImmutableArray<SqlRelation> Relations { get; init; } = [];
@@ -97,21 +97,15 @@ public sealed class DatabaseSnapshot
         return (Table<TKey, TRow>)Tables[definition.Name].Fork(false);
     }
 
-    /// <summary>Scans catalog keys for a temporary relation.</summary>
-    /// <param name="tables">Catalog entries.</param>
-    /// <returns>Whether a temporary relation exists.</returns>
-    private static bool FindTemporary(ImmutableDictionary<string, ITableState> tables)
-    {
-        foreach (var key in tables.Keys)
-        {
-            if (SqlSchemaNames.IsTemporary(key))
-            {
-                return true;
-            }
-        }
+    /// <summary>Applies a USE, SET or RESET statement to the owning handle.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <returns>Whether the statement was a session setting.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool TryApplySession(string sql) => Session.TryApply(sql, Definitions);
 
-        return false;
-    }
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    bool ISqlCatalogKeys.Contains(string key) => Tables.ContainsKey(key);
 
     /// <summary>Creates the uninstrumented query.</summary>
     /// <param name="sql">SQL statement.</param>
@@ -120,7 +114,7 @@ public sealed class DatabaseSnapshot
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken)
     {
-        sql = SqlNameBinder.Bind(sql, new(Definitions, Session.Path, Tables.ContainsKey, HasTemporary));
+        sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary));
         var capture = Extensions?.CaptureStatement();
         return SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows

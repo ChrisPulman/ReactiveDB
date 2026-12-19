@@ -26,6 +26,11 @@ internal sealed class SqlSession
     /// <summary>Gets the ordered search path.</summary>
     internal string[] Path => Volatile.Read(ref _path);
 
+    /// <summary>Gets the search path of settings that may not exist yet.</summary>
+    /// <param name="session">Settings, or null when none were created.</param>
+    /// <returns>The ordered search path.</returns>
+    internal static string[] PathOf(SqlSession? session) => session?.Path ?? DefaultPath;
+
     /// <summary>Applies a USE, SET or RESET statement.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="definitions">Visible schemas.</param>
@@ -41,33 +46,7 @@ internal sealed class SqlSession
             return false;
         }
 
-        var match = Statement.Match(sql);
-        if (!match.Success)
-        {
-            return false;
-        }
-
-        var use = match.Groups["use"];
-        var value = match.Groups["value"];
-        string[] path;
-        if (use.Success)
-        {
-            var name = use.Value;
-            path = [name.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase) ? SqlInformation.Schema : Component(name, definitions)];
-        }
-        else if (value.Success)
-        {
-            var setting = value.Value is ['\'', .., '\''] ? value.Value[1..^1].Replace("''", "'", StringComparison.Ordinal) : value.Value;
-            var components = match.Groups["option"].Value.Equals("schema", StringComparison.OrdinalIgnoreCase) ? [setting] : Split(setting, ',');
-            path = components.ConvertAll(component => Component(component, definitions)).ToArray();
-        }
-        else
-        {
-            path = DefaultPath;
-        }
-
-        Volatile.Write(ref _path, path);
-        return true;
+        return Apply(sql, definitions);
     }
 
     /// <summary>Resolves one optionally catalog-qualified schema.</summary>
@@ -117,5 +96,42 @@ internal sealed class SqlSession
 
         parts.Add(text[start..]);
         return parts;
+    }
+
+    /// <summary>Applies a statement that starts like a session setting.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="definitions">Visible schemas.</param>
+    /// <returns>Whether the statement was a session setting.</returns>
+    /// <exception cref="KeyNotFoundException">An unknown catalog or schema.</exception>
+    /// <exception cref="FormatException">An empty or over-qualified path entry.</exception>
+    private bool Apply(string sql, SqlDefinitions definitions)
+    {
+        var match = Statement.Match(sql);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var use = match.Groups["use"];
+        var value = match.Groups["value"];
+        string[] path;
+        if (use.Success)
+        {
+            var name = use.Value;
+            path = [name.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase) ? SqlInformation.Schema : Component(name, definitions)];
+        }
+        else if (value.Success)
+        {
+            var setting = value.Value is ['\'', .., '\''] ? value.Value[1..^1].Replace("''", "'", StringComparison.Ordinal) : value.Value;
+            var components = match.Groups["option"].Value.Equals("schema", StringComparison.OrdinalIgnoreCase) ? [setting] : Split(setting, ',');
+            path = components.ConvertAll(component => Component(component, definitions)).ToArray();
+        }
+        else
+        {
+            path = DefaultPath;
+        }
+
+        Volatile.Write(ref _path, path);
+        return true;
     }
 }

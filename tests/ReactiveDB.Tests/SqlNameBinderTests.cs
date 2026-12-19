@@ -54,7 +54,7 @@ public sealed class SqlNameBinderTests
     [Arguments("SELECT pick(1)", "SELECT (q.p + (1))")]
     public async Task Binds(string sql, string expected)
     {
-        var scope = new SqlNameScope(Definitions, ["main"], Keys.Contains, true);
+        var scope = new SqlNameScope(Definitions, ["main"], new KeySet(Keys), true);
         await Assert.That(SqlSchemaNames.Display(SqlNameBinder.Bind(sql, scope))).IsEqualTo(expected);
     }
 
@@ -69,7 +69,7 @@ public sealed class SqlNameBinderTests
     [Arguments("CREATE TABLE n (a INTEGER)", "CREATE TABLE s.n (a INTEGER)")]
     public async Task BindsWithPath(string sql, string expected)
     {
-        var scope = new SqlNameScope(Definitions, ["s", "main"], Keys.Contains, false);
+        var scope = new SqlNameScope(Definitions, ["s", "main"], new KeySet(Keys), false);
         await Assert.That(SqlSchemaNames.Display(SqlNameBinder.Bind(sql, scope))).IsEqualTo(expected);
     }
 
@@ -79,7 +79,15 @@ public sealed class SqlNameBinderTests
     public async Task InactiveScopeSkipsBinding()
     {
         const string sql = "SELECT 1";
-        var scope = new SqlNameScope(SqlDefinitions.Empty, ["main"], Keys.Contains, false);
+        var scope = new SqlNameScope(SqlDefinitions.Empty, ["main"], new KeySet(Keys), false);
         await Assert.That(ReferenceEquals(SqlNameBinder.Bind(sql, scope), sql)).IsTrue();
+    }
+
+    /// <summary>Catalog keys backed by a set.</summary>
+    /// <param name="keys">Visible keys.</param>
+    private sealed class KeySet(ImmutableHashSet<string> keys) : ISqlCatalogKeys
+    {
+        /// <inheritdoc/>
+        public bool Contains(string key) => keys.Contains(key);
     }
 }

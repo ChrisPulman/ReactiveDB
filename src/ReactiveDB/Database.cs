@@ -38,8 +38,7 @@ public sealed class Database : ISqlReturningExecutor
             return 0;
         }
 
-        var current = Current;
-        if (current.Session.TryApply(sql, current.Definitions))
+        if (Current.TryApplySession(sql))
         {
             return 0;
         }

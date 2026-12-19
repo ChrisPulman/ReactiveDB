@@ -23,6 +23,9 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
         ImmutableDictionary.Create<string, SqlMacro>(StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>Gets a value indicating whether the catalog holds a temporary relation. It is never stored, because temporary relations are not persisted.</summary>
+    internal bool HasTemporary { get; init; }
+
     /// <summary>Gets a value indicating whether the catalog has no user schema or macro, so it can be stored in the oldest payload versions.</summary>
     internal bool IsEmpty => Schemas.IsEmpty && Macros.IsEmpty;
 

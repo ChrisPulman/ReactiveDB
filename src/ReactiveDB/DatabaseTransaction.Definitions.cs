@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -18,6 +19,22 @@ public sealed partial class DatabaseTransaction
 
     /// <summary>Staged schemas and macros.</summary>
     private SqlDefinitions _definitions;
+
+    /// <summary>Scans catalog keys for a temporary relation.</summary>
+    /// <param name="tables">Catalog entries.</param>
+    /// <returns>Whether a temporary relation exists.</returns>
+    private static bool FindTemporary(ImmutableDictionary<string, ITableState> tables)
+    {
+        foreach (var pair in tables)
+        {
+            if (SqlSchemaNames.IsTemporary(pair.Key))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Validates the catalog qualifier and the schema name.</summary>
     /// <param name="groups">Parsed statement.</param>
@@ -38,7 +55,7 @@ public sealed partial class DatabaseTransaction
 
     /// <summary>Captures the catalog and session state used to bind names.</summary>
     /// <returns>Name scope for the staged catalog.</returns>
-    private SqlNameScope NameScope() => new(_definitions, Basis.Session.Path, Contains, HasTemporary());
+    private SqlNameScope NameScope() => new(_definitions, Basis.SearchPath, this, HasTemporary());
 
     /// <summary>Checks the staged catalog for a temporary relation.</summary>
     /// <returns>Whether a temporary relation may exist.</returns>
@@ -49,9 +66,9 @@ public sealed partial class DatabaseTransaction
             return true;
         }
 
-        foreach (var key in _writes.Keys)
+        foreach (var pair in _writes)
         {
-            if (SqlSchemaNames.IsTemporary(key))
+            if (SqlSchemaNames.IsTemporary(pair.Key))
             {
                 return true;
             }

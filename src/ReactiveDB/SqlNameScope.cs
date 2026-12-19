@@ -7,9 +7,9 @@ namespace ReactiveDB;
 /// <summary>Catalog and session state used to bind relation names.</summary>
 /// <param name="Definitions">Visible schemas and macros.</param>
 /// <param name="Path">Session search path.</param>
-/// <param name="Exists">Tests a catalog key.</param>
+/// <param name="Catalog">Catalog keys.</param>
 /// <param name="HasTemporary">Whether any temporary relation may exist.</param>
-internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[] Path, Func<string, bool> Exists, bool HasTemporary)
+internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[] Path, ISqlCatalogKeys Catalog, bool HasTemporary)
 {
     /// <summary>Gets a value indicating whether the search path differs from <c>main</c>.</summary>
     internal bool PathChanged => Path is not [var only] || !only.Equals(SqlInformation.Schema, StringComparison.OrdinalIgnoreCase);
@@ -42,7 +42,7 @@ internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[
     internal string? Find(string name)
     {
         var temporary = SqlSchemaNames.TemporaryPrefix + name;
-        if (HasTemporary && Exists(temporary))
+        if (HasTemporary && Catalog.Contains(temporary))
         {
             return temporary;
         }
@@ -50,7 +50,7 @@ internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[
         foreach (var schema in Path)
         {
             var key = SqlSchemaNames.Key(schema, name);
-            if (Exists(key))
+            if (Catalog.Contains(key))
             {
                 return key;
             }
