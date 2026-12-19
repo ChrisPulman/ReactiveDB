@@ -38,6 +38,11 @@ public sealed class Database : ISqlReturningExecutor
             return 0;
         }
 
+        if (SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
+        {
+            return 0;
+        }
+
         var command = new SqlCommand(sql);
         _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
         return command.Affected;

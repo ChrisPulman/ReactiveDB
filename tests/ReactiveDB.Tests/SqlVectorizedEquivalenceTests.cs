@@ -123,6 +123,8 @@ public sealed class SqlVectorizedEquivalenceTests
         const string Batches = "vectorized_batches";
         var db = await SqlVectorizedFixture.CreateAsync(ThreeBatches);
         const string query = "SELECT k, SUM(a) AS s FROM t WHERE a > 0 GROUP BY k";
+        await Assert.That(await SqlVectorizedFixture.PlanAsync(db, $"EXPLAIN {query}", "source_rows")).IsNull();
+        await Assert.That(await SqlVectorizedFixture.PlanAsync(db, $"EXPLAIN ANALYZE {query}", "source_rows")).IsEqualTo(ThreeBatches.ToString(System.Globalization.CultureInfo.InvariantCulture));
         await Assert.That(await SqlVectorizedFixture.PlanAsync(db, $"EXPLAIN {query}", SqlVectorizedFixture.Vectorized)).IsEqualTo(SqlVectorizedFixture.FilteredGrouped);
         await Assert.That(await SqlVectorizedFixture.PlanAsync(db, $"EXPLAIN {query}", Batches)).IsNull();
         await Assert.That(await SqlVectorizedFixture.PlanAsync(db, $"EXPLAIN ANALYZE {query}", SqlVectorizedFixture.Vectorized)).IsEqualTo(SqlVectorizedFixture.FilteredGrouped);
