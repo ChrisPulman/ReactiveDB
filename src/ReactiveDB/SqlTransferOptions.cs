@@ -1,0 +1,249 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Validated options for one COPY or EXPORT DATABASE statement.</summary>
+internal sealed class SqlTransferOptions
+{
+    /// <summary>Options accepted by COPY TO.</summary>
+    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ARRAY COMPRESSION OVERWRITE";
+
+    /// <summary>Options accepted by COPY FROM.</summary>
+    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE";
+
+    /// <summary>Options accepted by EXPORT DATABASE.</summary>
+    internal const string Export = "FORMAT";
+
+    /// <summary>One option name with an optional quoted or bare value.</summary>
+    private static readonly Regex Item = new(
+        @"\A\s*(?<name>[A-Za-z_]+)(?:\s+(?<value>'(?:[^']|'')*'|[\w.+-]+))?\s*\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Gets the data format.</summary>
+    internal SqlTransferFormat Format { get; private init; }
+
+    /// <summary>Gets a value indicating whether CSV has a header record.</summary>
+    internal bool Header { get; private init; } = true;
+
+    /// <summary>Gets the CSV dialect.</summary>
+    internal CsvOptions Csv { get; private init; } = CsvOptions.Default;
+
+    /// <summary>Gets a value indicating whether JSON output is one array instead of JSON Lines.</summary>
+    internal bool Array { get; private init; }
+
+    /// <summary>Gets the Parquet page codec.</summary>
+    internal ParquetCompression Compression { get; private init; }
+
+    /// <summary>Gets a value indicating whether an existing destination is replaced.</summary>
+    internal bool Overwrite { get; private init; }
+
+    /// <summary>Creates default options for a known format.</summary>
+    /// <param name="format">Data format.</param>
+    /// <returns>Default options.</returns>
+    internal static SqlTransferOptions For(SqlTransferFormat format) => new() { Format = format };
+
+    /// <summary>Parses and validates an option list before any data is read or written.</summary>
+    /// <param name="text">Text between the option parentheses.</param>
+    /// <param name="path">Destination or source used for format inference, or null to default to CSV.</param>
+    /// <param name="allowed">Space-separated names accepted by the statement.</param>
+    /// <returns>Validated options.</returns>
+    /// <exception cref="FormatException">An option is unknown, repeated, malformed or invalid for the format.</exception>
+    internal static SqlTransferOptions Parse(string text, string? path, string allowed)
+    {
+        var values = Read(text, allowed);
+        var format = values.Remove("FORMAT", out var named) ? ParseFormat(named) : Infer(path);
+        return new SqlTransferOptions
+        {
+            Format = format,
+            Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
+            Csv = new(Character(values, "DELIMITER", format, ','), Character(values, "QUOTE", format, '"')),
+            Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
+            Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
+            Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
+        };
+    }
+
+    /// <summary>Gets the conventional file extension for a format.</summary>
+    /// <param name="format">Data format.</param>
+    /// <returns>Extension including the dot.</returns>
+    internal static string Extension(SqlTransferFormat format) => format switch
+    {
+        SqlTransferFormat.Csv => ".csv",
+        SqlTransferFormat.Json => ".json",
+        _ => ".parquet",
+    };
+
+    /// <summary>Parses a format name.</summary>
+    /// <param name="name">Format text.</param>
+    /// <returns>Data format.</returns>
+    /// <exception cref="FormatException">Unknown format.</exception>
+    internal static SqlTransferFormat ParseFormat(string name) => name.ToUpperInvariant() switch
+    {
+        "CSV" => SqlTransferFormat.Csv,
+        "JSON" => SqlTransferFormat.Json,
+        "PARQUET" => SqlTransferFormat.Parquet,
+        _ => throw new FormatException("Unsupported FORMAT. Supported formats: csv, json, parquet."),
+    };
+
+    /// <summary>Reads option names and values, rejecting unknown and repeated names.</summary>
+    /// <param name="text">Option list.</param>
+    /// <param name="allowed">Space-separated names accepted by the statement.</param>
+    /// <returns>Values by upper-case name; a bare flag is true.</returns>
+    /// <exception cref="FormatException">An option is unknown, repeated or malformed.</exception>
+    private static Dictionary<string, string> Read(string text, string allowed)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in Split(text))
+        {
+            var match = Item.Match(item);
+            if (!match.Success)
+            {
+                throw new FormatException("Malformed transfer option.");
+            }
+
+            var name = match.Groups["name"].Value.ToUpperInvariant() switch
+            {
+                "DELIM" or "SEP" => "DELIMITER",
+                var other => other,
+            };
+            if (!$" {allowed} ".Contains($" {name} ", StringComparison.Ordinal))
+            {
+                throw new FormatException($"Unsupported option '{name}'. Supported options: {allowed.Replace(" ", ", ", StringComparison.Ordinal)}.");
+            }
+
+            if (!values.TryAdd(name, Value(match.Groups["value"])))
+            {
+                throw new FormatException($"Option '{name}' is repeated.");
+            }
+        }
+
+        return values;
+    }
+
+    /// <summary>Unquotes an option value.</summary>
+    /// <param name="value">Captured value.</param>
+    /// <returns>Value text, or true for a bare flag.</returns>
+    private static string Value(Group value)
+    {
+        if (!value.Success)
+        {
+            return "true";
+        }
+
+        return value.Value.StartsWith('\'') ? value.Value[1..^1].Replace("''", "'", StringComparison.Ordinal) : value.Value;
+    }
+
+    /// <summary>Splits options at commas outside quoted values.</summary>
+    /// <param name="text">Option list.</param>
+    /// <returns>Option items.</returns>
+    private static List<string> Split(string text)
+    {
+        var items = new List<string>();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return items;
+        }
+
+        var start = 0;
+        var quoted = false;
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] == '\'')
+            {
+                quoted = !quoted;
+            }
+            else if (text[index] == ',' && !quoted)
+            {
+                items.Add(text[start..index]);
+                start = index + 1;
+            }
+        }
+
+        items.Add(text[start..]);
+        return items;
+    }
+
+    /// <summary>Infers the format from a file extension.</summary>
+    /// <param name="path">Source or destination path, or null for a database export.</param>
+    /// <returns>Data format.</returns>
+    /// <exception cref="FormatException">The extension does not identify a format.</exception>
+    private static SqlTransferFormat Infer(string? path) => Path.GetExtension(path)?.ToUpperInvariant() switch
+    {
+        null or ".CSV" => SqlTransferFormat.Csv,
+        ".JSON" or ".JSONL" or ".NDJSON" => SqlTransferFormat.Json,
+        ".PARQUET" => SqlTransferFormat.Parquet,
+        _ => throw new FormatException("Cannot infer the transfer format from the file name. Specify FORMAT csv, json or parquet."),
+    };
+
+    /// <summary>Reads a Boolean option that applies to one format.</summary>
+    /// <param name="values">Remaining options.</param>
+    /// <param name="name">Option name.</param>
+    /// <param name="owner">Format that accepts the option.</param>
+    /// <param name="format">Selected format.</param>
+    /// <param name="fallback">Default value.</param>
+    /// <returns>Option value.</returns>
+    private static bool Flag(Dictionary<string, string> values, string name, SqlTransferFormat owner, SqlTransferFormat format, bool fallback) =>
+        values.Remove(name, out var text) ? Boolean(Require(name, owner, format, text)) : fallback;
+
+    /// <summary>Reads a single-character CSV option.</summary>
+    /// <param name="values">Remaining options.</param>
+    /// <param name="name">Option name.</param>
+    /// <param name="format">Selected format.</param>
+    /// <param name="fallback">Default character.</param>
+    /// <returns>Option character.</returns>
+    /// <exception cref="FormatException">The value is not one character.</exception>
+    private static char Character(Dictionary<string, string> values, string name, SqlTransferFormat format, char fallback)
+    {
+        if (!values.Remove(name, out var text))
+        {
+            return fallback;
+        }
+
+        return Require(name, SqlTransferFormat.Csv, format, text) is { Length: 1 } single
+            ? single[0]
+            : throw new FormatException($"Option '{name}' must be one character.");
+    }
+
+    /// <summary>Parses a Parquet codec name.</summary>
+    /// <param name="name">Codec text.</param>
+    /// <param name="format">Selected format.</param>
+    /// <returns>Page codec.</returns>
+    /// <exception cref="FormatException">Unknown codec.</exception>
+    private static ParquetCompression ParseCodec(string name, SqlTransferFormat format) =>
+        Require("COMPRESSION", SqlTransferFormat.Parquet, format, name).ToUpperInvariant() switch
+        {
+            "UNCOMPRESSED" or "NONE" => ParquetCompression.Uncompressed,
+            "SNAPPY" => ParquetCompression.Snappy,
+            "GZIP" => ParquetCompression.Gzip,
+            "BROTLI" => ParquetCompression.Brotli,
+            "LZ4" or "LZ4_RAW" => ParquetCompression.Lz4Raw,
+            "ZSTD" or "ZSTANDARD" => ParquetCompression.Zstandard,
+            _ => throw new FormatException("Unsupported COMPRESSION. Supported codecs: uncompressed, snappy, gzip, brotli, lz4, zstd."),
+        };
+
+    /// <summary>Rejects an option for a format that does not use it.</summary>
+    /// <param name="name">Option name.</param>
+    /// <param name="owner">Format that accepts the option.</param>
+    /// <param name="format">Selected format.</param>
+    /// <param name="text">Option value.</param>
+    /// <returns>The value.</returns>
+    /// <exception cref="FormatException">The option does not apply.</exception>
+    private static string Require(string name, SqlTransferFormat owner, SqlTransferFormat format, string text) =>
+        owner == format ? text : throw new FormatException($"Option '{name}' does not apply to FORMAT {format.ToString().ToUpperInvariant()}.");
+
+    /// <summary>Parses a Boolean option value.</summary>
+    /// <param name="text">Value text.</param>
+    /// <returns>Parsed value.</returns>
+    /// <exception cref="FormatException">The value is not true or false.</exception>
+    private static bool Boolean(string text) => text.ToUpperInvariant() switch
+    {
+        "TRUE" => true,
+        "FALSE" => false,
+        _ => throw new FormatException("Boolean transfer options must be true or false."),
+    };
+}

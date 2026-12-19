@@ -43,7 +43,7 @@ implementation details.
 
 | Surface | Trust assumption | Existing bounds and controls | Result |
 | --- | --- | --- | --- |
-| SQL text | Untrusted text may be executed only through a read-only query API or a host-chosen catalog. The host chooses which database, tables and parameters are exposed. | SQL cannot reach the file system, processes, network or dynamic code (SEC-01). `read_csv`, `read_parquet`, `read_json`, `read_text`, `read_blob` and `glob` with paths, `FROM 'path'`, `COPY`, `EXPORT`/`IMPORT DATABASE`, `ATTACH` and `CREATE TABLE AS read_csv(...)` are rejected. `LOAD` of a path raises `NotSupportedException`, and `INSTALL`/`LOAD` of an unregistered name raises `ArgumentException`. Nesting is limited to 128 list levels and 128 compound or scope levels (`FormatException`). Regular expressions use a 1-second match timeout. | Findings F4 and F5 fixed. A regression test pins the file-system rejection. |
+| SQL text | Untrusted text may be executed only through a read-only query API or a host-chosen catalog. The host chooses which database, tables and parameters are exposed. | SQL cannot reach the file system, processes, network or dynamic code (SEC-01). `read_csv`, `read_parquet`, `read_json`, `read_text`, `read_blob` and `glob` with paths, `FROM 'path'`, `ATTACH` and `CREATE TABLE AS read_csv(...)` are rejected. `COPY` and `EXPORT`/`IMPORT DATABASE` are rejected unless the host sets `FileTransferRoot`; then they reach only local files under that directory ([sql-copy.md](sql-copy.md)). `LOAD` of a path raises `NotSupportedException`, and `INSTALL`/`LOAD` of an unregistered name raises `ArgumentException`. Nesting is limited to 128 list levels and 128 compound or scope levels (`FormatException`). Regular expressions use a 1-second match timeout. | Findings F4 and F5 fixed. A regression test pins the file-system rejection. |
 | SQL parameters | Untrusted values | Parameters are bound as typed values and are never spliced into SQL text. | No findings. |
 | CSV | Untrusted bytes | Strict dialect validation, field and record limits in [csv-read-boundaries.md](csv-read-boundaries.md). Path arguments are rejected synchronously. | No findings. |
 | JSON, JSON Lines | Untrusted bytes | `JsonLines` limits each record to `maxRecordBytes`, and the System.Text.Json depth limit applies. SQL JSON functions parse values with `JsonDocument`/`JsonNode`. | Finding F4 fixed. |
@@ -62,6 +62,13 @@ implementation details.
   names come from that path, never from SQL text or file content: the `.lock`
   file, the `.wal` directory, 20-digit journal segment names, and
   `{path}.{guid}.tmp` staging files.
+- SQL `COPY`, `EXPORT DATABASE` and `IMPORT DATABASE` are disabled by default.
+  When the host sets `Database.FileTransferRoot` or `DatabaseFile.FileTransferRoot`,
+  paths are canonicalized against that directory and must stay inside it. URLs,
+  URI schemes, network shares, globs and any symbolic link or junction below the
+  root are rejected. Outputs are staged with `FileMode.CreateNew` and published by
+  rename; existing destinations fail unless `OVERWRITE true` is given. Import
+  manifests are size-limited and may only contain `CREATE` statements.
 - The `.lock` file is held open with an exclusive handle while a database is
   open, so a second process cannot open the same file concurrently.
 - Staging files are created with `FileMode.CreateNew`, which fails if the name

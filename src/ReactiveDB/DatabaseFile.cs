@@ -70,6 +70,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Whether this file has been released.</summary>
     private bool _closed;
 
+    /// <summary>Host-granted directory for SQL file transfer.</summary>
+    private SqlFileAccess? _files;
+
     /// <summary>Initializes a new instance of the <see cref="DatabaseFile"/> class.</summary>
     /// <param name="path">Absolute file name.</param>
     /// <param name="lease">Exclusive lock handle.</param>
@@ -101,6 +104,19 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 
     /// <summary>Gets a consistent catalog at the last successful commit.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
+
+    /// <summary>Gets or sets the only directory that SQL COPY, EXPORT DATABASE and IMPORT DATABASE may read or write.</summary>
+    /// <exception cref="ArgumentException">The directory is a file-system root.</exception>
+    /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
+    /// <remarks>
+    /// Null, the default, disables SQL file access. Paths resolve relative to this directory and must stay inside it.
+    /// Remote paths, URLs, globs and links are rejected. Grant it only when the SQL text is trusted to use that directory.
+    /// </remarks>
+    public string? FileTransferRoot
+    {
+        get => Volatile.Read(ref _files)?.Root;
+        set => Volatile.Write(ref _files, SqlFileAccess.Grant(value));
+    }
 
     /// <summary>Opens an existing file or starts an empty catalog that will be created on first commit.</summary>
     /// <param name="path">Checkpoint path. New extensionless paths receive the default extension.</param>
@@ -137,6 +153,11 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         if (await _extensions.Dispatcher.TryExecuteAsync(sql, cancellationToken).ConfigureAwait(false))
         {
             return 0;
+        }
+
+        if (SqlTransfer.IsReadOnly(sql))
+        {
+            return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
         }
 
         var command = new SqlCommand(sql);
@@ -411,7 +432,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         cancellationToken.ThrowIfCancellationRequested();
         var before = Current;
-        var transaction = new DatabaseTransaction(before, true);
+        var transaction = new DatabaseTransaction(before, true) { Files = Volatile.Read(ref _files) };
         await write(transaction, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var after = transaction.Freeze();

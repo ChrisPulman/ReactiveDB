@@ -83,7 +83,8 @@ internal static class PortableChecks
         }
 
         return await CheckCatalogAsync(database.Current).ConfigureAwait(false)
-            && await CheckBackupAsync(directory, database).ConfigureAwait(false);
+            && await CheckBackupAsync(directory, database).ConfigureAwait(false)
+            && await TransferChecks.VerifyAsync(directory).ConfigureAwait(false);
     }
 
     /// <summary>Checks table and schema discovery in the packaged consumer.</summary>

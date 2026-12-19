@@ -55,7 +55,9 @@ internal static class SqlInterchangeRejection
         }
 
         var kind = string.Join(' ', match.Groups["kind"].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
-        return new NotSupportedException($"InterchangeUnsupported: {kind} is not available in this build; transfer data through caller-supplied streams and the managed import and export APIs.");
+        return new NotSupportedException(kind is "ATTACH" or "DETACH"
+            ? $"InterchangeUnsupported: {kind} is not available in this build; transfer data through caller-supplied streams and the managed import and export APIs."
+            : $"InterchangeUnsupported: {kind} is not available until the host grants a file transfer root (FileTransferRoot); otherwise transfer data through caller-supplied streams.");
     }
 
     /// <summary>Creates the diagnostic for an unknown table function.</summary>

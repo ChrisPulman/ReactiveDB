@@ -152,6 +152,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             return CollectSequenceAsync(sql, output, cancellationToken);
         }
 
+        var normalized = SqlComments.Normalize(sql);
+        if (SqlTransfer.Owns(normalized))
+        {
+            return TransferAsync(normalized, cancellationToken);
+        }
+
         var command = SqlCommand.Parse(sql, output is not null);
         var name = command.Groups[SqlCommand.TableGroup].Value;
         if (command.Groups["sequence"].Success)

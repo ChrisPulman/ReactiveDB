@@ -12,11 +12,14 @@ Paths are relative to `src/ReactiveDB/` (source) and `tests/ReactiveDB.Tests/` (
 
 ## Architectural boundary
 
-Every interchange reader is a managed C# extension over a caller-owned `Stream` or `TextReader`. The SQL source must be the literal `'input'`. The engine itself never opens a path, glob or URL.
+Every interchange reader is a managed C# extension over a caller-owned `Stream` or `TextReader`. The SQL source must be the literal `'input'`. SQL table functions never open a path, glob or URL.
+
+The only SQL statements that touch files are `COPY`, `EXPORT DATABASE` and `IMPORT DATABASE`, and only after the host sets `FileTransferRoot` on `Database` or `DatabaseFile`. They reach local files under that directory only. See [sql-copy.md](sql-copy.md). Source: `SqlTransfer.cs`, `SqlTransferOptions.cs`, `SqlTransferFiles.cs`, `SqlFileAccess.cs`, `SqlExportPlan.cs`, `DatabaseTransaction.Transfer.cs`.
 
 `SqlInterchangeRejection.cs` turns the reachable unsupported surface into stable diagnostics:
 
-- `COPY`, `EXPORT DATABASE`, `IMPORT DATABASE`, `ATTACH` and `DETACH` raise `NotSupportedException("InterchangeUnsupported: …")`.
+- `ATTACH` and `DETACH` raise `NotSupportedException("InterchangeUnsupported: …")`. `COPY`, `EXPORT DATABASE` and `IMPORT DATABASE` raise it too when no file transfer root is granted.
+- With a root, remote paths, URLs and globs raise `InterchangeUnsupported`, and paths outside the root or through a link raise `UnauthorizedAccessException` (`SqlCopyTests.RejectsRemoteAndGlobPaths`, `SqlCopyTests.ConfinesPathsToTheRoot`).
 - The SQL file readers (`read_csv*`, `read_json*`, `read_ndjson*`, `read_text`, `read_blob`, `read_parquet` and the Parquet metadata functions) raise `NotSupportedException` when they reach the database binder.
 - Format, lakehouse and connector sources (`read_avro`, `read_orc`, `read_xlsx`, `iceberg_scan`, `delta_scan`, `postgres_scan`, `mysql_scan`, `sqlite_scan`) raise `ExtensionNotBundled`.
 
@@ -29,16 +32,16 @@ None of these messages echo paths or credentials. Proof is in `InterchangeReject
 | ID | Status | Verified tests | Gap |
 | --- | --- | --- | --- |
 | IO-01 | Partial | `CsvReadBoundaryTests.QuotedFieldsAcrossReads`, `CsvDifferentialTests.SeededFragmentation`, `CsvReadBoundaryTests.FinalTerminators`, `CsvTests.Boundaries` | Splits are seeded, not exhaustive over every two-buffer split. Header use goes through `CsvDictionaries`, not SQL `header=true`. |
-| IO-02 | Partial | `CsvReadBoundaryTests.MalformedDataHasContext`, `CsvTests.InvalidInput` | The insert half needs COPY FROM, which is not supported. |
+| IO-02 | Partial | `CsvReadBoundaryTests.MalformedDataHasContext`, `CsvTests.InvalidInput`, `SqlCopyTests.FailedLoadsAreAtomic` | COPY FROM rolls back the whole statement. A width error names the record; a conversion error names the column but not the record. |
 | IO-03 | Partial | `CsvQueryTests.QueriesReader` (empty quoted vs unquoted null), `CsvInterchangeTests.RejectsReaderOptions` | SQL `header`/`columns` options are rejected rather than applied. |
 | IO-04 | Partial | `CsvInterchangeTests.RejectsValuesOutsideSample` (fixed Int64/Double/Boolean schema, then a column-named error without the value), `CsvInterchangeTests.KeepsPublishedSchemaAfterSample`, `CsvInferenceTests.BoundedReplay` | No `ignore_errors` and no reject capture. |
 | IO-05 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` | Multi-file and union-by-name reads need path binding. |
 | IO-06 | Partial | `JsonAutoQueryTests.ReplaysRows` (array mode, absent key gives null), `JsonAutoQueryTests.TypedValues` (nested array kept as one value), `JsonInterchangeTests.DistinguishesMissingFromNullInRawMode` | No full-file sampling (`sample_size = -1`). Keys first seen after the sample are dropped. |
-| IO-07 | Partial | `JsonInterchangeTests.PreservesExactNumbers` (`9007199254740993` as Int64, `1234567890.123456789` as decimal), `JsonInterchangeTests.RejectsInvalidEncoding` (invalid UTF-8, overlong, surrogate, repeated BOM), `JsonObjectStreamTests.Validates` | No relational JSON writer, so no write/reread. |
-| IO-08 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`COPY … TO`) | No COPY and no JSON array writer. |
-| IO-09 | Partial | `CsvCancellationTests.LargeFields`, `CsvInferenceTests.Guards`, `JsonObjectStreamTests.LinkedCancellation`, `ParquetWriteTests.CancelledStreamWriteLeavesOpenPartialOutput`, `ParquetExportTests.ExportPreservesDestination` | No CSV/JSON decompression, remote upload or COPY transaction. |
+| IO-07 | Partial | `JsonInterchangeTests.PreservesExactNumbers` (`9007199254740993` as Int64, `1234567890.123456789` as decimal), `JsonInterchangeTests.RejectsInvalidEncoding` (invalid UTF-8, overlong, surrogate, repeated BOM), `JsonObjectStreamTests.Validates`, `SqlCopyTests.RoundTripsEveryFormat` (`9007199254740993` and `DECIMAL(18,3)` through COPY JSON) | The 19-digit decimal is not round-tripped through COPY, because `DECIMAL(18,3)` is the widest tested column. |
+| IO-08 | Partial | `SqlCopyTests.ExportsSpecificationExamples` (header, SQL null, `[]` for an empty JSON array) | The null spelling is fixed (an empty unquoted field). There is no `NULL` option. |
+| IO-09 | Partial | `CsvCancellationTests.LargeFields`, `CsvInferenceTests.Guards`, `JsonObjectStreamTests.LinkedCancellation`, `ParquetWriteTests.CancelledStreamWriteLeavesOpenPartialOutput`, `ParquetExportTests.ExportPreservesDestination`, `SqlCopyTests.CancellationLeavesNoTrace` (no rows kept, no staged or published file), `SqlCopyTests.FailedLoadsAreAtomic` (caller transaction keeps only its other rows) | No CSV/JSON decompression or remote upload. |
 | IO-10 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` | No globs, Hive partitions or filename columns. |
-| IO-11 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`EXPORT DATABASE`, `IMPORT DATABASE`) | Native `.dbrx` stream backup is not logical export. |
+| IO-11 | Partial | `SqlDatabaseTransferTests.ExportImportRoundTrip` (foreign key, sequence, indexes, views and labeled view; identical `schema.sql` and rows after import, for CSV, JSON and Parquet), `SqlDatabaseTransferTests.ImportValidatesFilesFirst` (missing data file, nothing restored), `SqlDatabaseTransferTests.ImportConflictsRollBack`, `SqlDatabaseTransferTests.RejectsInvalidManifests` | Quoted identifiers are not supported by the DDL grammar, so the quoted-table-name case cannot be expressed. |
 | IO-12 | Partial | `BlobReadQueryTests.Binary` (zero-length content), `BlobReadQueryTests.EnumerationToken`, `BlobReadQueryTests.Invalid` | Single stream only. No glob semantics. |
 | IO-13 | Not supported | — | CSV and JSON have no compression layer, so nothing is reachable. Parquet codec corruption is covered in chapter 18. |
 | IO-14 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` (URL arguments) | No remote adapters. |
@@ -49,16 +52,16 @@ None of these messages echo paths or credentials. Proof is in `InterchangeReject
 | --- | --- | --- | --- |
 | 17.2 resolution and ownership | Partial | Caller streams stay open. Sampling replays non-seekable input once (`CsvAutoReplayReader.cs`; `CsvAutoQueryTests.FragmentedReplay`, `CsvAutoQueryTests.StopsEarly`, `CsvAutoQueryTests.LinkedCancellation`). | Paths, lists, globs, partitions and access roots are not available (rejected). |
 | 17.3 CSV read and inference | Partial | `CsvInferenceExtensions.cs`. Tests: `CsvInferenceTests.InfersScalars`, `CsvAutoQueryTests.DetectsDialect`, `CsvInterchangeTests.AmbiguousDatesRemainText` (only ISO dates infer, so `01/02/2024` stays text), `CsvInterchangeTests.RejectsValuesOutsideSample` | No SQL options: `delim`/`sep`, `nullstr`, `columns`, `types` and `sample_size` are all rejected (`CsvInterchangeTests.RejectsReaderOptions`). Decimals infer as double. No escape or comment options. No sniff output. |
-| 17.4 CSV writing | Partial | `Csv.cs`. Tests: `CsvTests.RoundTrip`, `CsvDialectTests.RoundTrip`, `CsvDictionariesTests.RoundTrip`, `CsvRoundtripGeneratedTests.GeneratedRecordsRoundtrip` | Fixed policy (null is an empty unquoted field, empty string is `""`). No null spelling, quoting, newline or temporal options, and no COPY TO. |
-| 17.5 JSON | Partial | `JsonObjectStream.cs` accepts one leading UTF-8 BOM and rejects invalid UTF-8. The parser depth bound of 64 applies to raw objects and inference alike. Tests: `JsonInterchangeTests.AcceptsLeadingByteOrderMark`, `JsonInterchangeTests.RejectsInvalidEncoding`, `JsonInterchangeTests.BoundsDepth`, `JsonObjectStreamTests.Rejects` (size bound), `JsonLinesTests.BoundedGrowth` | No relational writer or array output. Depth is not configurable. Duplicate keys resolve as case-insensitive last-wins, which is untested. |
-| 17.6 COPY and database transfer | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` | `TableIngestionExtensions.IngestAsync` is a C# API that commits per chunk. |
+| 17.4 CSV writing | Partial | `Csv.cs`, `SqlTransferFiles.cs`. Tests: `CsvTests.RoundTrip`, `CsvDialectTests.RoundTrip`, `CsvDictionariesTests.RoundTrip`, `CsvRoundtripGeneratedTests.GeneratedRecordsRoundtrip`, `SqlCopyTests.RoundTripsEveryFormat` | COPY TO supports `HEADER`, `DELIMITER` and `QUOTE`, and writes canonical `CAST … AS VARCHAR` text. Null is always an empty unquoted field. No null spelling, forced quoting, newline, temporal format, encoding or compression options. |
+| 17.5 JSON | Partial | `JsonObjectStream.cs` accepts one leading UTF-8 BOM and rejects invalid UTF-8. The parser depth bound of 64 applies to raw objects and inference alike. COPY TO writes JSON Lines or one array (`SqlCopyTests.WritesJsonValues`, NaN and infinity as text). Tests: `JsonInterchangeTests.AcceptsLeadingByteOrderMark`, `JsonInterchangeTests.RejectsInvalidEncoding`, `JsonInterchangeTests.BoundsDepth`, `JsonObjectStreamTests.Rejects` (size bound), `JsonLinesTests.BoundedGrowth` | Nested list, struct and map values cannot be written. Depth is not configurable. Duplicate keys resolve as case-insensitive last-wins, which is untested. |
+| 17.6 COPY and database transfer | Partial | `SqlCopyTests` and `SqlDatabaseTransferTests` (all tests), `samples/Smoke/TransferChecks.cs` (Native AOT) | No file-return mode, error skipping, append or partitioned writes. EXPORT covers SQL tables, indexes, sequences and views; host-registered typed tables are rejected. |
 | 17.7 remote, compression, whole file | Partial | `BlobReadQueryExtensions.cs`, `BlobReadQueryTests.TextMetadata` (strict UTF-8, byte limit) | No remote or compression support. |
 | 17.8 rejects and diagnostics | Partial | `CsvReadBoundaryTests.MalformedDataHasContext` (record and field), JSON path in `JsonAutoColumn.cs`, column-named CSV inference errors | No reject tables, `ignore_errors` or stable error-code catalog. |
 
 Counts for chapter 17:
 
-- Acceptance IDs: 0 implemented, 8 partial, 6 not supported.
-- Sections: 0 implemented, 6 partial, 1 not supported.
+- Acceptance IDs: 0 implemented, 10 partial, 4 not supported.
+- Sections: 0 implemented, 7 partial, 0 not supported.
 
 ## Chapter 19
 
@@ -106,15 +109,21 @@ Counts for chapter 19:
 - Acceptance IDs: 2 implemented, 6 partial, 6 not supported.
 - Sections: 1 implemented, 10 partial, 4 not supported.
 
-## Scope decisions required
+## Known limits
 
-These are outside a pure-C# embedded engine, or each is a large separate design. They are listed with their current tested rejection.
+Not in release scope (user decision 2026-12-19). Each keeps its tested rejection:
 
-- SQL file paths, globs, Hive partitions and remote HTTP or object storage for every reader (`InterchangeUnsupported`).
-- `COPY FROM/TO` and `EXPORT/IMPORT DATABASE` (`InterchangeUnsupported`).
-- PostgreSQL, MySQL and SQLite connectors, plus `ATTACH` (`InterchangeUnsupported` / `ExtensionNotBundled`). Managed wire-protocol drivers would be required.
-- Avro, ORC, spreadsheet, Iceberg and Delta adapters (`ExtensionNotBundled`).
-- Public scalar, aggregate and table UDF registration (EXT-04–06).
-- SQL surfaces and `.dbrx` persistence for full-text, vector and spatial indexes (EXT-08–10).
-- Pinned ICU-grade collation data (EXT-11).
-- External language workers (19.5).
+- External database connectors (PostgreSQL, MySQL, SQLite) and `ATTACH`/`DETACH` (`InterchangeUnsupported` / `ExtensionNotBundled`).
+- Avro, ORC, XLSX, Iceberg and Delta adapters (`ExtensionNotBundled`).
+- Parquet decryption (encrypted files are rejected; see [ColumnarFormatInventory](ColumnarFormatInventory.md)).
+- The Arrow C Stream bridge.
+- A public function registration API (scalar, aggregate and table UDFs, EXT-04 to EXT-06).
+- ICU locale data (EXT-11).
+- Remote and glob paths for every reader and for `COPY` (`InterchangeUnsupported`).
+
+Release scope for R19 is `COPY`/`EXPORT DATABASE`/`IMPORT DATABASE` (this inventory), Parquet writer types and Arrow IPC writing (chapter 18, separate change).
+
+Still open, for a later change:
+
+- SQL syntax and persistence for full-text, vector and spatial indexes (EXT-08 to EXT-10).
+- A per-application extension AOT test (EXT-14).
