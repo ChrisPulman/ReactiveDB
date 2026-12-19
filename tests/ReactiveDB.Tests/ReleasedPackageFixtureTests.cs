@@ -283,12 +283,12 @@ public sealed class ReleasedPackageFixtureTests
     /// <returns>Verification completion.</returns>
     private static async Task AssertRecoveredAsync(DatabaseSnapshot snapshot, Guid? commit = null)
     {
-        const long journalId = 2L;
+        const int journalId = 2;
         await Assert.That(snapshot.Version).IsEqualTo(ReplayedVersion);
         await Assert.That(snapshot.CommitId).IsEqualTo(commit ?? ReplayedCommit);
         var rows = await snapshot.QuerySql("SELECT id, name FROM items ORDER BY id", CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(RowCount);
-        await Assert.That(rows[0]["id"]).IsEqualTo(1L);
+        await Assert.That(rows[0]["id"]).IsEqualTo(1);
         await Assert.That(rows[1]["id"]).IsEqualTo(journalId);
         await Assert.That(rows[0]["name"]).IsEqualTo("checkpoint");
         await Assert.That(rows[1]["name"]).IsEqualTo("journal");
