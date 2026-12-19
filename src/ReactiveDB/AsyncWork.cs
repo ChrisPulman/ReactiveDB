@@ -18,7 +18,7 @@ internal static class AsyncWork
     /// <summary>Resumes the remaining work on the thread pool.</summary>
     /// <returns>An awaitable that always completes asynchronously.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static ThreadPoolYield Yield() => new();
+    internal static ConfiguredTaskAwaitable Yield() => Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
     /// <summary>Counts one scanned item and reports whether the scan should yield.</summary>
     /// <param name="scanned">Items scanned since the last yield.</param>
