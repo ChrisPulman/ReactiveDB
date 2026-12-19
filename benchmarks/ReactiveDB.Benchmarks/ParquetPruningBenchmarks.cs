@@ -9,6 +9,7 @@ namespace ReactiveDB.Benchmarks;
 
 /// <summary>Compares exact-statistics pruning with residual-only scanning.</summary>
 [MemoryDiagnoser]
+[System.Diagnostics.DebuggerDisplay("Comparison operator = {Operation}")]
 public class ParquetPruningBenchmarks
 {
     /// <summary>Fixture wire constant 2.</summary>
@@ -59,6 +60,10 @@ public class ParquetPruningBenchmarks
     /// <summary>Fixture equality operand.</summary>
     private const int Wire42 = 42;
 
+    /// <summary>Gets or sets the range or inequality token.</summary>
+    [Params("<", "<=", ">", ">=", "!=", "<>")]
+    public string Operation { get; set; } = ">";
+
     /// <summary>Scans both independent groups.</summary>
     /// <returns>Materialized checksum.</returns>
     [Benchmark(Baseline = true)]
@@ -70,6 +75,18 @@ public class ParquetPruningBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task<int> Prune() => Execute("SELECT x FROM read_parquet('input') WHERE x = 42");
+
+    /// <summary>Scans both groups for a range or inequality.</summary>
+    /// <returns>Materialized checksum.</returns>
+    [Benchmark]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task<int> ComparisonScan() => Execute($"SELECT x FROM read_parquet('input') WHERE (x {Operation} 42)");
+
+    /// <summary>Eliminates groups using comparison bounds.</summary>
+    /// <returns>Materialized checksum.</returns>
+    [Benchmark]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task<int> ComparisonPrune() => Execute($"SELECT x FROM read_parquet('input') WHERE x {Operation} 42");
 
     /// <summary>Enumerates the query result.</summary>
     /// <param name="sql">Query.</param>

@@ -11,9 +11,9 @@ namespace ReactiveDB;
 /// <summary>Conservative integer row group elimination.</summary>
 public static partial class Parquet
 {
-    /// <summary>Accepts only a single unqualified equality and a simple projection.</summary>
+    /// <summary>Accepts only a single unqualified integer comparison and a simple projection.</summary>
     private static readonly Regex PruningQuery = new(
-        @"\ASELECT\s+(?:\*|[A-Za-z_][A-Za-z_0-9]*)\s+FROM\s+input\s+WHERE\s+([A-Za-z_][A-Za-z_0-9]*)\s*=\s*(-?[0-9]+)\s*\z",
+        @"\ASELECT\s+(?:\*|[A-Za-z_][A-Za-z_0-9]*)\s+FROM\s+input\s+WHERE\s+([A-Za-z_][A-Za-z_0-9]*)\s*(=|!=|<>|<=|>=|<|>)\s*(-?[0-9]+)\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -34,7 +34,7 @@ public static partial class Parquet
         CancellationToken cancellationToken)
     {
         var match = PruningQuery.Match(sql);
-        if (!match.Success || !long.TryParse(match.Groups[ReadValue2].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
+        if (!match.Success || !long.TryParse(match.Groups[ReadValue3].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
         {
             return rows;
         }
@@ -46,7 +46,7 @@ public static partial class Parquet
         }
 
         var physical = ReadNumber(ReadStruct(schema[column + 1]), 1);
-        return ReadRowsAsync(source, cancellationToken, group => PruningExcludes(group, column, physical, match.Groups[1].Value, value));
+        return ReadRowsAsync(source, cancellationToken, group => PruningExcludes(group, column, physical, match.Groups[1].Value, value, match.Groups[ReadValue2].Value));
     }
 
     /// <summary>Finds one unambiguous signed primitive column.</summary>
@@ -97,9 +97,10 @@ public static partial class Parquet
     /// <param name="column">Column index.</param>
     /// <param name="physical">Signed storage type.</param>
     /// <param name="name">Expected column name.</param>
-    /// <param name="value">Equality operand.</param>
+    /// <param name="value">Comparison operand.</param>
+    /// <param name="operation">Comparison operator.</param>
     /// <returns>Whether no row can match.</returns>
-    private static bool PruningExcludes(Dictionary<int, object> group, int column, long physical, string name, long value)
+    private static bool PruningExcludes(Dictionary<int, object> group, int column, long physical, string name, long value, string operation)
     {
         var detail = PruningDetail(ReadList(group, 1)[column], physical, name);
         if (detail?.GetValueOrDefault(ReadLogicalTypeField) is not Dictionary<int, object> statistics || !PruningExact(statistics))
@@ -112,7 +113,7 @@ public static partial class Parquet
             return false;
         }
 
-        return PruningBounds(minimum, maximum, physical, value);
+        return PruningBounds(minimum, maximum, physical, value, operation);
     }
 
     /// <summary>Compares well-formed signed bounds.</summary>
@@ -120,8 +121,9 @@ public static partial class Parquet
     /// <param name="maximum">Maximum bytes.</param>
     /// <param name="physical">Storage.</param>
     /// <param name="value">Operand.</param>
-    /// <returns>Whether the value is outside the bounds.</returns>
-    private static bool PruningBounds(byte[] minimum, byte[] maximum, long physical, long value)
+    /// <param name="operation">Comparison operator.</param>
+    /// <returns>Whether the comparison cannot match the bounds.</returns>
+    private static bool PruningBounds(byte[] minimum, byte[] maximum, long physical, long value, string operation)
     {
         var width = physical == 1 ? sizeof(int) : sizeof(long);
         if (maximum.Length != width || minimum.Length != width)
@@ -131,8 +133,25 @@ public static partial class Parquet
 
         var lower = physical == 1 ? BinaryPrimitives.ReadInt32LittleEndian(minimum) : BinaryPrimitives.ReadInt64LittleEndian(minimum);
         var upper = physical == 1 ? BinaryPrimitives.ReadInt32LittleEndian(maximum) : BinaryPrimitives.ReadInt64LittleEndian(maximum);
-        return lower <= upper && (value < lower || value > upper);
+        return lower <= upper && PruningComparison(lower, upper, value, operation);
     }
+
+    /// <summary>Tests whether a comparison excludes a valid signed interval.</summary>
+    /// <param name="lower">Inclusive minimum.</param>
+    /// <param name="upper">Inclusive maximum.</param>
+    /// <param name="value">Comparison literal.</param>
+    /// <param name="operation">Comparison operator.</param>
+    /// <returns>Whether no non-null value can match.</returns>
+    private static bool PruningComparison(long lower, long upper, long value, string operation) =>
+        operation switch
+        {
+            "<" => lower >= value,
+            "<=" => lower > value,
+            ">" => upper <= value,
+            ">=" => upper < value,
+            "!=" or "<>" => lower == value && upper == value,
+            _ => value < lower || value > upper,
+        };
 
     /// <summary>Checks exactness flags.</summary>
     /// <param name="statistics">Statistics.</param>

@@ -255,6 +255,77 @@ public sealed class ParquetPruningTests
         await Assert.That(await CountQuery(stream, EqualityQuery)).IsEqualTo(0);
     }
 
+    /// <summary>Every comparison agrees with residual SQL and skips excluded pages.</summary>
+    /// <param name="operation">Comparison token.</param>
+    /// <returns>Verification task.</returns>
+    [Test]
+    [Arguments("=")]
+    [Arguments("!=")]
+    [Arguments("<>")]
+    [Arguments("<")]
+    [Arguments("<=")]
+    [Arguments(">")]
+    [Arguments(">=")]
+    public async Task ComparisonBoundaries(string operation)
+    {
+        foreach (var value in new[] { long.MinValue, int.MinValue, -1L, 0L, 1L, Wire42, Wire42 + 1L, int.MaxValue, long.MaxValue })
+        {
+            await using var stream = Fixture();
+            var predicate = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"x {operation} {value}");
+            var optimized = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}");
+            var bytes = stream.ReadBytes;
+            var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE ({predicate})");
+            await Assert.That(optimized).IsEqualTo(residual);
+            if (optimized < Wire2)
+            {
+                await Assert.That(stream.ReadBytes - bytes).IsGreaterThan(bytes);
+            }
+        }
+    }
+
+    /// <summary>Optional values, all-null groups, and singleton bounds retain SQL null semantics.</summary>
+    /// <returns>Verification task.</returns>
+    [Test]
+    public async Task NullableComparisons()
+    {
+        foreach (var operation in new[] { "=", "!=", "<>", "<", "<=", ">", ">=" })
+        {
+            foreach (var value in new[] { "NULL", "1", "42" })
+            {
+                await using var stream = Fixture(nullable: true);
+                var predicate = $"x {operation} {value}";
+                var optimized = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}");
+                var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE ({predicate})");
+                await Assert.That(optimized).IsEqualTo(residual);
+            }
+        }
+    }
+
+    /// <summary>Non-singleton bounds cannot exclude unequal rows and inexact bounds fail open.</summary>
+    /// <param name="value">Comparison literal.</param>
+    /// <returns>Verification task.</returns>
+    [Test]
+    [Arguments("1")]
+    [Arguments("42")]
+    public async Task RetainsUncertainComparisons(string value)
+    {
+        foreach (var operation in new[] { "=", "!=", "<>", "<", "<=", ">", ">=" })
+        {
+            for (var scenario = 0; scenario <= Wire5; scenario++)
+            {
+                await using var stream = Fixture(scenario: scenario, mutate: static metadata =>
+                {
+                    var stats = (Dictionary<int, object>)Detail(metadata)[Wire10];
+                    stats[Wire5] = BitConverter.GetBytes(Wire42);
+                });
+                var predicate = $"x {operation} {value}";
+                var optimized = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}");
+                var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE ({predicate})");
+                await Assert.That(optimized).IsEqualTo(residual);
+            }
+        }
+    }
+
     /// <summary>Gets first column chunk.</summary>
     /// <param name="metadata">Footer.</param>
     /// <returns>Chunk.</returns>
@@ -298,21 +369,33 @@ public sealed class ParquetPruningTests
     /// <param name="exact">Whether bounds are exact.</param>
     /// <param name="scenario">Statistics mutation.</param>
     /// <param name="mutate">Optional footer mutation.</param>
+    /// <param name="nullable">Include optional values and an all-null row group.</param>
     /// <returns>Seekable file.</returns>
-    private static CountingStream Fixture(bool exact = true, int scenario = 0, Action<Dictionary<int, object>>? mutate = null)
+    private static CountingStream Fixture(bool exact = true, int scenario = 0, Action<Dictionary<int, object>>? mutate = null, bool nullable = false)
     {
         var stream = new CountingStream();
         stream.Write("PAR1"u8);
         var groups = new List<object>();
-        foreach (var number in new[] { 1, Wire42 })
+        foreach (var number in (nullable ? new[] { 0, 1, Wire42 } : new[] { 1, Wire42 }))
         {
             var page = Convert.FromHexString("1500150815082C150215001506150600002A000000");
             BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(page.Length - sizeof(int)), number);
+            if (nullable)
+            {
+                page = NullablePage(number);
+            }
+
             var offset = stream.Position;
             stream.Write(page);
             var bytes = new byte[sizeof(int)];
             BinaryPrimitives.WriteInt32LittleEndian(bytes, number);
             var stats = new Dictionary<int, object> { [Wire5] = bytes, [Wire6] = bytes, [Wire7] = exact, [Wire8] = exact };
+            if (nullable && number == 0)
+            {
+                stats.Clear();
+                stats[Wire3] = 1L;
+            }
+
             MutateStatistics(stats, scenario);
             var detail = new Dictionary<int, object>
             {
@@ -322,11 +405,11 @@ public sealed class ParquetPruningTests
             groups.Add(new Dictionary<int, object> { [1] = new List<object> { new Dictionary<int, object> { [Wire3] = detail } }, [Wire3] = 1L });
         }
 
-        var field = new Dictionary<int, object> { [1] = 1, [Wire3] = 0, [Wire4] = "x"u8.ToArray() };
+        var field = new Dictionary<int, object> { [1] = 1, [Wire3] = nullable ? 1 : 0, [Wire4] = "x"u8.ToArray() };
         var metadata = new Dictionary<int, object>
         {
             [Wire2] = new List<object> { new Dictionary<int, object> { [Wire5] = 1 }, field },
-            [Wire3] = (long)Wire2, [Wire4] = groups,
+            [Wire3] = (long)groups.Count, [Wire4] = groups,
             [Wire7] = new List<object> { new Dictionary<int, object> { [1] = new Dictionary<int, object>() } },
         };
         mutate?.Invoke(metadata);
@@ -337,6 +420,31 @@ public sealed class ParquetPruningTests
         stream.Write(length);
         stream.Write("PAR1"u8);
         return stream;
+    }
+
+    /// <summary>Encodes an independent optional integer page with one definition level.</summary>
+    /// <param name="number">Value or zero for SQL null.</param>
+    /// <returns>Page header and payload.</returns>
+    private static byte[] NullablePage(int number)
+    {
+        using var payload = new MemoryStream();
+        payload.Write(BitConverter.GetBytes(Wire2));
+        payload.WriteByte(Wire2);
+        payload.WriteByte(number == 0 ? (byte)0 : (byte)1);
+        if (number != 0)
+        {
+            payload.Write(BitConverter.GetBytes(number));
+        }
+
+        using var page = new MemoryStream();
+        Struct(page, new Dictionary<int, object>
+        {
+            [1] = 0, [Wire2] = (int)payload.Length, [Wire3] = (int)payload.Length,
+            [Wire5] = new Dictionary<int, object> { [1] = 1, [Wire2] = 0, [Wire3] = Wire3, [Wire4] = Wire3 },
+        });
+        payload.Position = 0;
+        payload.CopyTo(page);
+        return page.ToArray();
     }
 
     /// <summary>Applies malformed statistics variants.</summary>
