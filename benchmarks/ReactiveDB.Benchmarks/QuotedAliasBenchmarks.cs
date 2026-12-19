@@ -15,12 +15,14 @@ public class QuotedAliasBenchmarks
     [Benchmark(Baseline = true)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyDictionary<string, object?>> Ordinary() => new Database().Current.QuerySql(
-        "SELECT i AS value FROM range(32) t(i) ORDER BY value DESC", CancellationToken.None).FirstAsync();
+        "SELECT i AS value FROM range(32) t(i) ORDER BY value DESC",
+        CancellationToken.None).FirstAsync();
 
     /// <summary>Binds and sorts a label containing spaces and an escaped quote.</summary>
     /// <returns>First sorted row.</returns>
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyDictionary<string, object?>> Quoted() => new Database().Current.QuerySql(
-        "SELECT i AS \"a \"\"quoted\"\" value\" FROM range(32) t(i) ORDER BY \"a \"\"quoted\"\" value\" DESC", CancellationToken.None).FirstAsync();
+        "SELECT i AS \"a \"\"quoted\"\" value\" FROM range(32) t(i) ORDER BY \"a \"\"quoted\"\" value\" DESC",
+        CancellationToken.None).FirstAsync();
 }
