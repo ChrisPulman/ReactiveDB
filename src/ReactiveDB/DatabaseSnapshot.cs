@@ -66,6 +66,9 @@ public sealed class DatabaseSnapshot
     /// <typeparam name="TRow">Stored row type.</typeparam>
     /// <param name="definition">Case-insensitive table identifier.</param>
     /// <returns>A detached table pinned to this snapshot.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is null.</exception>
+    /// <exception cref="KeyNotFoundException">No table matches the name.</exception>
+    /// <exception cref="InvalidCastException">The table has a different key or row type.</exception>
     public Table<TKey, TRow> Open<TKey, TRow>(TableDefinition<TKey, TRow> definition)
         where TKey : notnull
     {

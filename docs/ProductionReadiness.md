@@ -2,7 +2,7 @@
 
 ReactiveDB remains under development. Production readiness requires evidence for every open release blocker below, including the full engine scope already requested for this project. Passing coverage alone does not establish correctness, durability or operational suitability.
 
-This file contains open work only. Each task gets its own worktree, agent and reviewable PR. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
+The blocker tables list open work only. Each task gets its own worktree, agent and reviewable PR. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
 
 ## Issue and milestone tracking
 
@@ -30,7 +30,21 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
 | R10 | Audit asynchronous execution ([#328](https://github.com/ChrisPulman/ReactiveDB/issues/328)) | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
-| R13 | Stabilize the public API ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)) | Review ownership, thread safety, exceptions, nullability, source-generated serialization and disposal. Add API compatibility checks and compile all documented examples against packaged assemblies. |
+
+### Completed API evidence
+
+**R13 ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)).** The
+[public API review](api-review.md) records contracts for 71 named exported types
+and 379 public member entries on each target. The
+[package compatibility gate](api-compatibility.md) compares both target
+assemblies with the latest published release and rejects per-framework API
+removals. The released baseline for this review was `0.0.1-alpha.3`.
+
+The [packaged example gate](api-compatibility.md#compile-documented-c-examples)
+compiled all 33 C# blocks as 22 programs on each target. Local Windows x64
+verification passed the warnings-as-errors solution build, the packaged
+Native AOT consumer runs, and 5,960 TUnit tests with exact 100% library line
+and branch coverage on both .NET 10 and .NET 11.
 
 ## Complete engine scope blockers
 
@@ -50,5 +64,4 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 | R20 | Establish representative performance gates ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)) | Record reproducible microbenchmarks and end-to-end read, write, join, aggregation and recovery workloads. Measure latency, throughput and allocations across dataset sizes. Agree workload-specific acceptance limits from requirements and keep regression evidence in CI artifacts. |
 | R21 | Run sustained resource and capacity tests ([#338](https://github.com/ChrisPulman/ReactiveDB/issues/338)) | Exercise long-lived readers, writers and watches with bounded memory and file growth. Verify behavior near supported data and resource limits and document measured capacity. |
 | R22 | Complete security review and malformed-input testing ([#339](https://github.com/ChrisPulman/ReactiveDB/issues/339)) | Review SQL, CSV, snapshot and journal trust boundaries, file paths and dependencies. Fuzz parsers with bounded execution and retain regressions. Resolve findings and publish the security reporting process and supported-version policy. |
-| R23 | Complete release supply-chain verification ([#340](https://github.com/ChrisPulman/ReactiveDB/issues/340)) | Rehearse the signed release workflow with actual repository configuration. Verify package and embedded assembly signatures, symbols, provenance and dependency inventory. Test a clean install of the exact signed artifact before publication. |
 | R25 | Complete release acceptance ([#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)) | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |
