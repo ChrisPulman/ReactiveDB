@@ -30,7 +30,6 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
 | R10 | Audit asynchronous execution ([#328](https://github.com/ChrisPulman/ReactiveDB/issues/328)) | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
-| R12 | Establish the supported platform matrix ([#329](https://github.com/ChrisPulman/ReactiveDB/issues/329)) | Publish supported operating systems and CPU architectures. Execute build, TUnit, persistence recovery and Native AOT checks for every claimed combination on .NET 10 and .NET 11 with analyzer versions 5.6.2 and zero warnings. |
 
 ### Completed API evidence
 
