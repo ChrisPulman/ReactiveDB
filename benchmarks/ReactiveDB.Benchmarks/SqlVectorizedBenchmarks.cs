@@ -23,6 +23,9 @@ public class SqlVectorizedBenchmarks
     /// <summary>DOUBLE sum in decimal.</summary>
     private const string Double = "SELECT SUM(d) AS s, AVG(d) AS v FROM t";
 
+    /// <summary>DOUBLE extrema with SQL decimal ties.</summary>
+    private const string DoubleExtrema = "SELECT COUNT(d) AS c, MIN(d) AS lo, MAX(d) AS hi FROM t";
+
     /// <summary>Database holding the table.</summary>
     private Database _database = null!;
 
@@ -31,7 +34,7 @@ public class SqlVectorizedBenchmarks
     public int Rows { get; set; }
 
     /// <summary>Gets or sets the query shape.</summary>
-    [Params(Global, Filtered, Grouped, Double)]
+    [Params(Global, Filtered, Grouped, Double, DoubleExtrema)]
     public string Query { get; set; } = Global;
 
     /// <summary>Creates the table.</summary>

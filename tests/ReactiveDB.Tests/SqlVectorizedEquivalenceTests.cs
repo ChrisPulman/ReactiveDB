@@ -20,6 +20,7 @@ public sealed class SqlVectorizedEquivalenceTests
         ("SELECT COUNT(b) AS c, SUM(b) AS s, AVG(b) AS v, MIN(b) AS lo, MAX(b) AS hi FROM t", SqlVectorizedFixture.Aggregate),
         ("SELECT COUNT(d) AS c, SUM(d) AS s, AVG(d) AS v FROM t", SqlVectorizedFixture.Aggregate),
         ("SELECT COUNT(d) AS c FROM t", SqlVectorizedFixture.Aggregate),
+        ("SELECT MIN(d) AS lo, MAX(d) AS hi FROM t", SqlVectorizedFixture.Aggregate),
         ("SELECT COUNT(n) AS c, SUM(n) AS s, AVG(n) AS v, MIN(n) AS lo, MAX(n) AS hi FROM t", SqlVectorizedFixture.Aggregate),
         ("SELECT SUM(a) + 1 AS x, COUNT(*) * 2 AS y FROM t", SqlVectorizedFixture.Aggregate),
         ("SELECT COUNT(*) AS c, SUM(b) AS s FROM t WHERE a > 10", SqlVectorizedFixture.FilteredAggregate),
@@ -45,7 +46,6 @@ public sealed class SqlVectorizedEquivalenceTests
     [
         "SELECT SUM(DISTINCT a) AS s FROM t",
         "SELECT COUNT(a) FILTER (WHERE a > 1) AS c FROM t",
-        "SELECT MIN(d) AS lo, MAX(d) AS hi FROM t",
         "SELECT k, SUM(d) AS s FROM t GROUP BY k",
         "SELECT k, g, COUNT(*) AS c FROM t GROUP BY k, g",
         "SELECT k, COUNT(*) AS c FROM t GROUP BY ROLLUP (k)",
@@ -128,8 +128,8 @@ public sealed class SqlVectorizedEquivalenceTests
         await Assert.That(await SqlVectorizedFixture.PlanAsync(db, $"EXPLAIN ANALYZE {query}", SqlVectorizedFixture.Vectorized)).IsEqualTo(SqlVectorizedFixture.FilteredGrouped);
         await Assert.That(await SqlVectorizedFixture.PlanAsync(db, $"EXPLAIN ANALYZE {query}", Batches)).IsEqualTo("3");
         await Assert.That(await SqlVectorizedFixture.PlanAsync(db, "EXPLAIN ANALYZE SELECT SUM(d) AS s FROM t", Batches)).IsEqualTo("3");
-        await Assert.That(await SqlVectorizedFixture.PlanAsync(db, "EXPLAIN ANALYZE SELECT MIN(d) AS s FROM t", SqlVectorizedFixture.Vectorized)).IsEqualTo(SqlVectorizedFixture.None);
-        await Assert.That(await SqlVectorizedFixture.PlanAsync(db, "EXPLAIN ANALYZE SELECT MIN(d) AS s FROM t", Batches)).IsNull();
+        await Assert.That(await SqlVectorizedFixture.PlanAsync(db, "EXPLAIN ANALYZE SELECT MIN(d) AS s FROM t", SqlVectorizedFixture.Vectorized)).IsEqualTo(SqlVectorizedFixture.Aggregate);
+        await Assert.That(await SqlVectorizedFixture.PlanAsync(db, "EXPLAIN ANALYZE SELECT MIN(d) AS s FROM t", Batches)).IsEqualTo("3");
         var empty = await SqlVectorizedFixture.CreateAsync(0);
         await Assert.That(await SqlVectorizedFixture.PlanAsync(empty, "EXPLAIN ANALYZE SELECT COUNT(*) AS c FROM t", Batches)).IsEqualTo("0");
     }

@@ -7,8 +7,8 @@ namespace ReactiveDB;
 /// <summary>A table scan, optional filter and direct projection or (grouped) aggregate lowered onto the vector batch kernels.</summary>
 /// <remarks>
 /// Results equal the row engine's: integer sums are exact and finish as <see cref="decimal"/>; DOUBLE sums
-/// accumulate in <see cref="decimal"/> in input order, as the row engine does. DOUBLE comparisons, DOUBLE MIN/MAX and
-/// grouped DOUBLE values stay on the row engine because it compares doubles through <see cref="decimal"/>.
+/// accumulate in <see cref="decimal"/> in input order, as the row engine does. DOUBLE predicates and extrema preserve decimal ties.
+/// Grouped DOUBLE values stay on the row engine.
 /// </remarks>
 internal sealed partial class SqlVectorizedPlan
 {
@@ -35,6 +35,9 @@ internal sealed partial class SqlVectorizedPlan
 
     /// <summary>Whether SUM or AVG reads each DOUBLE slot.</summary>
     private readonly List<bool> _sums = [];
+
+    /// <summary>Whether MIN or MAX reads each DOUBLE slot.</summary>
+    private readonly List<bool> _extrema = [];
 
     /// <summary>Aggregates in result order; slot -1 counts rows.</summary>
     private readonly List<(string Operation, int Slot)> _items = [];
@@ -97,7 +100,7 @@ internal sealed partial class SqlVectorizedPlan
             return false;
         }
 
-        var slot = Slot(reader, !real || _key >= 0);
+        var slot = Slot(reader, _key >= 0);
         if (slot < 0)
         {
             return false;
@@ -105,7 +108,8 @@ internal sealed partial class SqlVectorizedPlan
 
         _items.Add((operation, slot));
         _reduced[slot] = true;
-        _sums[slot] |= operation != CountOperation;
+        _sums[slot] |= operation is SumOperation or AverageOperation;
+        _extrema[slot] |= operation is "MIN" or "MAX";
         return true;
     }
 
@@ -220,6 +224,7 @@ internal sealed partial class SqlVectorizedPlan
             _columns.Add((offset, stored));
             _reduced.Add(false);
             _sums.Add(false);
+            _extrema.Add(false);
         }
 
         return slot;
@@ -259,15 +264,29 @@ internal sealed partial class SqlVectorizedPlan
                 continue;
             }
 
-            var doubles = new VectorBatch<double>(scan.Doubles(slot), selection);
-            if (_sums[slot])
-            {
-                SumDecimal(doubles, run, slot, token);
-            }
-            else
-            {
-                VectorOperators.Reduce(doubles, _mode, ref run.Reals[slot], token);
-            }
+            AccumulateDouble(new(scan.Doubles(slot), selection), run, slot, token);
+        }
+    }
+
+    /// <summary>Accumulates DOUBLE statistics in the SQL comparison and summation domains.</summary>
+    /// <param name="batch">Selected DOUBLE lanes.</param>
+    /// <param name="run">Execution state.</param>
+    /// <param name="slot">Accumulated column.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    private void AccumulateDouble(in VectorBatch<double> batch, Run run, int slot, CancellationToken token)
+    {
+        if (_sums[slot])
+        {
+            SumDecimal(batch, run, slot, token);
+        }
+        else if (!_extrema[slot])
+        {
+            VectorOperators.Reduce(batch, _mode, ref run.Reals[slot], token);
+        }
+
+        if (_extrema[slot])
+        {
+            run.Extrema[slot].Add(batch, token);
         }
     }
 
@@ -344,14 +363,21 @@ internal sealed partial class SqlVectorizedPlan
         var kind = _columns[slot].Kind;
         if (kind == SqlVectorizedKind.Double)
         {
-            var count = _sums[slot] ? run.Counts[slot] : run.Reals[slot].Result.Count;
+            var count = _extrema[slot] ? run.Extrema[slot].Count : run.Reals[slot].Result.Count;
+            if (_sums[slot])
+            {
+                count = run.Counts[slot];
+            }
+
             var sum = run.Sums[slot];
             return operation switch
             {
                 CountOperation => count,
                 _ when count == 0 => null,
                 SumOperation => sum,
-                _ => sum / count,
+                AverageOperation => sum / count,
+                "MIN" => run.Extrema[slot].Minimum,
+                _ => run.Extrema[slot].Maximum,
             };
         }
 
@@ -377,6 +403,7 @@ internal sealed partial class SqlVectorizedPlan
         {
             Integers = new Int64Aggregate[slots];
             Reals = new DoubleAggregate[slots];
+            Extrema = new SqlDoubleExtrema[slots];
             Sums = new decimal[slots];
             Counts = new long[slots];
             Scratch = new int[buffers][];
@@ -403,6 +430,9 @@ internal sealed partial class SqlVectorizedPlan
 
         /// <summary>Gets DOUBLE count states by slot.</summary>
         internal DoubleAggregate[] Reals { get; }
+
+        /// <summary>Gets SQL DOUBLE extrema by slot.</summary>
+        internal SqlDoubleExtrema[] Extrema { get; }
 
         /// <summary>Gets DOUBLE decimal sums by slot.</summary>
         internal decimal[] Sums { get; }
