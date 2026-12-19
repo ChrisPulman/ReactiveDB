@@ -8,28 +8,53 @@ Application code is managed C# with no native database provider or custom crypto
 
 Provision certificates with private keys accessible to the platform TLS provider, appropriate server/client authentication EKUs, and the server DNS SAN. On Windows, Schannel requires compatible key storage; some ephemeral key handles cannot be used for TLS. The hosting application owns key provisioning; the library never exports or reimports production keys. Keep private keys out of source control. Load them through your deployment's certificate service.
 
-The following assumes provisioned serverCertificate, clientCertificate, clientRoot, serverRoot, approvedClientFingerprint and a connected TcpClient on each side:
+This program demonstrates both ends of one session on loopback. Pass the server and client PFX paths, server and client root certificate paths, and the approved client fingerprint as five arguments. Provide PFX passwords via the host's secret provider. The example reads them from the SERVER_PFX_PASSWORD and CLIENT_PFX_PASSWORD environment variables. The server certificate must cover localhost.
 
 ```csharp
-using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
+using ReactiveDB;
 
+if (args.Length != 5)
+{
+    throw new ArgumentException("Expected two PFX paths, two root certificate paths and a client fingerprint.");
+}
+
+using var serverCertificate = X509CertificateLoader.LoadPkcs12FromFile(args[0], Environment.GetEnvironmentVariable("SERVER_PFX_PASSWORD"));
+using var clientCertificate = X509CertificateLoader.LoadPkcs12FromFile(args[1], Environment.GetEnvironmentVariable("CLIENT_PFX_PASSWORD"));
+using var serverRoot = X509CertificateLoader.LoadCertificateFromFile(args[2]);
+using var clientRoot = X509CertificateLoader.LoadCertificateFromFile(args[3]);
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var endpoint = new DatabaseLinkServer(
-    database,
-    new Dictionary<string, string> { ["sensor.snapshot"] = "SELECT id FROM sensors" },
-    new Dictionary<string, string> { ["sensor.clear"] = "DELETE FROM sensors" },
+    new Database(),
+    new Dictionary<string, string> { ["sensor.snapshot"] = "SELECT 42 AS reading" },
+    new Dictionary<string, string>(),
     (fingerprint, operation, token) => ValueTask.FromResult(
-        string.Equals(fingerprint, approvedClientFingerprint, StringComparison.Ordinal)
+        string.Equals(fingerprint, args[4], StringComparison.Ordinal)
         && operation == "sensor.snapshot"));
 
-// Server: run per accepted connection, under a host connection limit.
-await endpoint.ServeAsync(
-    acceptedClient.GetStream(), serverCertificate, [clientRoot], deadline.Token);
+using var listener = new TcpListener(IPAddress.Loopback, 0);
+listener.Start();
+using var client = new TcpClient();
+await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, deadline.Token);
+using var accepted = await listener.AcceptTcpClientAsync(deadline.Token);
+var serving = endpoint.ServeAsync(accepted.GetStream(), serverCertificate, [clientRoot], deadline.Token);
+await using (var link = await DatabaseLinkClient.ConnectAsync(
+    client.GetStream(), "localhost", clientCertificate, [serverRoot], deadline.Token))
+{
+    var json = await link.ExecuteAsync("sensor.snapshot", deadline.Token);
+    Console.WriteLine(System.Text.Encoding.UTF8.GetString(json));
+}
 
-// Client (in the calling process):
-await using var link = await DatabaseLinkClient.ConnectAsync(
-    connectedClient.GetStream(), "db.example.internal",
-    clientCertificate, [serverRoot], deadline.Token);
-byte[] json = await link.ExecuteAsync("sensor.snapshot", deadline.Token);
+try
+{
+    await serving;
+}
+catch (EndOfStreamException)
+{
+    // The client closed the session after receiving its complete response.
+}
 ```
 
 The server runs concurrently with its client. For same-process use, connect a TcpClient to a loopback TcpListener and run the identical API; the tests demonstrate this. LAN and Internet use connected duplex streams with reachable endpoints. This feature does not open listening ports, configure firewall/NAT, or discover peers.
