@@ -33,7 +33,7 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope)
     private static readonly FrozenSet<string> Keywords = FrozenSet.ToFrozenSet(
         [
             "FROM", "JOIN", "INTO", "UPDATE", Table, View, "TRUNCATE", "USING", "EXISTS", "REFERENCES", "ON", "TO", "RENAME",
-            "DESCRIBE", "DESC", "LATERAL", "IF", "NOT", "SAMPLE", "SET", "DISTINCT",
+            "DESCRIBE", "DESC", "ANALYZE", "LATERAL", "IF", "NOT", "SAMPLE", "SET", "DISTINCT",
         ],
         StringComparer.OrdinalIgnoreCase);
 
@@ -292,7 +292,7 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope)
         ("INDEX", _) => previous == "ON",
         (_, "FROM" or "JOIN") => source && before != "DISTINCT",
         (_, "TO") => before == "RENAME" && _head == "ALTER",
-        (_, "DESCRIBE" or "DESC") => index == 1,
+        (_, "DESCRIBE" or "DESC" or "ANALYZE") => index == 1,
         _ => Direct.Contains(previous),
     };
 

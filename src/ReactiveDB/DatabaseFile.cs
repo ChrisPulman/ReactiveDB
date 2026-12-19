@@ -145,7 +145,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             return 0;
         }
 
-        if (Current.TryApplySession(sql))
+        if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
         {
             return 0;
         }

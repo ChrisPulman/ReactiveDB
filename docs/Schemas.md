@@ -44,7 +44,7 @@ Macros take positional parameters only: there are no defaults, named arguments, 
 
 Schema-qualified objects are stored under the key `schema⁀name`, using U+2040 (CHARACTER TIE) as the separator. `main` objects keep their plain names. Schema names cannot contain U+2040. Schemas and macros are stored as reserved catalog entries whose key starts with U+0000: `["\u0000schema", name, name]` or `["\u0000macro", name, definition]` to add, and `[kind, name]` in a journal or checkpoint record to remove.
 
-Like DuckDB, ReactiveDB writes the oldest payload version that can hold the catalog:
+ReactiveDB writes the oldest payload version that can hold the catalog:
 
 | Catalog | Checkpoint payload | Journal segment payload |
 | --- | --- | --- |

@@ -472,7 +472,7 @@ See [joins and set operations](docs/Queries.md#joins-and-set-operations) for com
 
 To [change an existing SQL table](docs/Queries.md#changing-a-table), run `await file.ExecuteSqlAsync("ALTER TABLE inventory ADD COLUMN IF NOT EXISTS reserved INTEGER DEFAULT 0", token);`. Existing inventory rows receive zero. After adding a column, specify the original columns in inserts, for example `INSERT INTO inventory (id, product, quantity) VALUES (1, 'Notebook', 3)`.
 
-Use [named indexes](docs/Queries.md#indexes) for repeated equality lookups. For example, `CREATE INDEX stock_product ON stock(product)` indexes an existing SQL table. See [SQL writes](docs/Queries.md#sql-writes) for inserting query results, handling duplicate keys, updating rows and deleting data.
+Use [named indexes](docs/Queries.md#indexes) for repeated equality lookups. For example, `CREATE INDEX stock_product ON stock(product)` indexes an existing SQL table. Inspect the chosen index with [`EXPLAIN`](docs/explain.md), and run `ANALYZE` to add statistics-based estimates; see [query optimization](docs/query-optimization.md). See [SQL writes](docs/Queries.md#sql-writes) for inserting query results, handling duplicate keys, updating rows and deleting data.
 
 Use [keyed recursion](docs/Queries.md#keyed-recursion) when a query should keep one result per key. For example, keep the shortest known distance to each node, even when a route follows a cycle.
 
