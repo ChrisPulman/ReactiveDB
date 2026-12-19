@@ -1,0 +1,185 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Net.Security;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+
+namespace ReactiveDB;
+
+/// <summary>Creates authenticated TLS streams using platform certificate validation.</summary>
+public static class DatabaseLinkTls
+{
+    /// <summary>Documented SslProtocols enum identifier for the minimum accepted negotiated protocol (TLS 1.2).</summary>
+    private const int MinimumProtocol = 3072;
+
+    /// <summary>Bounded revocation URL retrieval interval.</summary>
+    private const int RevocationTimeoutSeconds = 5;
+
+    /// <summary>Authenticates a client, validating the target hostname and server trust chain.</summary>
+    /// <param name="transport">Owned duplex transport, including loopback or a connected network stream.</param>
+    /// <param name="targetHost">Expected certificate DNS name.</param>
+    /// <param name="certificate">Client certificate with private key.</param>
+    /// <param name="trustedRoots">Private PKI roots; null uses platform trust.</param>
+    /// <param name="cancellationToken">Handshake cancellation.</param>
+    /// <returns>An encrypted, mutually authenticated stream. Dispose after use.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static Task<SslStream> ConnectAsync(
+        Stream transport,
+        string targetHost,
+        X509Certificate2 certificate,
+        X509Certificate2Collection? trustedRoots,
+        CancellationToken cancellationToken) =>
+        ConnectAsync(transport, targetHost, certificate, trustedRoots, X509RevocationMode.Online, cancellationToken);
+
+    /// <summary>Authenticates a client, validating the target hostname and server trust chain.</summary>
+    /// <param name="transport">Owned duplex transport, including loopback or a connected network stream.</param>
+    /// <param name="targetHost">Expected certificate DNS name.</param>
+    /// <param name="certificate">Client certificate with private key.</param>
+    /// <param name="trustedRoots">Private PKI roots; null uses platform trust.</param>
+    /// <param name="revocationMode">Online by default. NoCheck requires an explicit private PKI policy decision.</param>
+    /// <param name="cancellationToken">Handshake cancellation.</param>
+    /// <returns>An encrypted, mutually authenticated stream. Dispose after use.</returns>
+    public static async Task<SslStream> ConnectAsync(
+        Stream transport,
+        string targetHost,
+        X509Certificate2 certificate,
+        X509Certificate2Collection? trustedRoots,
+        X509RevocationMode revocationMode,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetHost);
+        CheckCertificate(certificate);
+        var stream = new SslStream(transport, false);
+        var authenticated = false;
+        try
+        {
+            await stream.AuthenticateAsClientAsync(
+                new SslClientAuthenticationOptions
+            {
+                TargetHost = targetHost,
+                ClientCertificates = [certificate],
+                CertificateChainPolicy = Policy(trustedRoots, revocationMode, "1.3.6.1.5.5.7.3.1"),
+                EnabledSslProtocols = SslProtocols.None,
+                AllowRenegotiation = false,
+            },
+                cancellationToken).ConfigureAwait(false);
+            CheckSession(stream);
+            authenticated = true;
+            return stream;
+        }
+        finally
+        {
+            if (!authenticated)
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Authenticates a server and requires a trusted client certificate.</summary>
+    /// <param name="transport">Owned duplex transport.</param>
+    /// <param name="certificate">Server certificate with private key.</param>
+    /// <param name="trustedRoots">Private PKI roots; null uses platform trust.</param>
+    /// <param name="cancellationToken">Handshake cancellation.</param>
+    /// <returns>An encrypted, mutually authenticated stream. Dispose after use.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static Task<SslStream> AcceptAsync(
+        Stream transport,
+        X509Certificate2 certificate,
+        X509Certificate2Collection? trustedRoots,
+        CancellationToken cancellationToken) =>
+        AcceptAsync(transport, certificate, trustedRoots, X509RevocationMode.Online, cancellationToken);
+
+    /// <summary>Authenticates a server and requires a trusted client certificate.</summary>
+    /// <param name="transport">Owned duplex transport.</param>
+    /// <param name="certificate">Server certificate with private key.</param>
+    /// <param name="trustedRoots">Private PKI roots; null uses platform trust.</param>
+    /// <param name="revocationMode">Online by default.</param>
+    /// <param name="cancellationToken">Handshake cancellation.</param>
+    /// <returns>An encrypted, mutually authenticated stream. Dispose after use.</returns>
+    public static async Task<SslStream> AcceptAsync(
+        Stream transport,
+        X509Certificate2 certificate,
+        X509Certificate2Collection? trustedRoots,
+        X509RevocationMode revocationMode,
+        CancellationToken cancellationToken)
+    {
+        CheckCertificate(certificate);
+        var stream = new SslStream(transport, false);
+        var authenticated = false;
+        try
+        {
+            await stream.AuthenticateAsServerAsync(
+                new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate,
+                ClientCertificateRequired = true,
+                CertificateChainPolicy = Policy(trustedRoots, revocationMode, "1.3.6.1.5.5.7.3.2"),
+                EnabledSslProtocols = SslProtocols.None,
+                AllowRenegotiation = false,
+            },
+                cancellationToken).ConfigureAwait(false);
+            CheckSession(stream);
+            authenticated = true;
+            return stream;
+        }
+        finally
+        {
+            if (!authenticated)
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Rejects incomplete authentication and obsolete negotiated protocols.</summary>
+    /// <param name="stream">Authenticated TLS stream.</param>
+    /// <exception cref="AuthenticationException">Peer authentication or protocol is insufficient.</exception>
+    internal static void CheckSession(SslStream stream)
+    {
+        if (!stream.IsAuthenticated || !stream.IsEncrypted || !stream.IsSigned
+            || !stream.IsMutuallyAuthenticated || stream.RemoteCertificate is null
+            || (int)stream.SslProtocol < MinimumProtocol)
+        {
+            throw new AuthenticationException("A mutually authenticated TLS 1.2 or later session is required.");
+        }
+    }
+
+    /// <summary>Checks local key availability before taking transport ownership.</summary>
+    /// <param name="certificate">Local certificate.</param>
+    /// <exception cref="ArgumentException">Private key is missing.</exception>
+    private static void CheckCertificate(X509Certificate2 certificate)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
+        if (!certificate.HasPrivateKey)
+        {
+            throw new ArgumentException("The local certificate must contain its private key.", nameof(certificate));
+        }
+    }
+
+    /// <summary>Builds a strict per-connection chain policy without bypassing hostname validation.</summary>
+    /// <param name="roots">Optional custom roots.</param>
+    /// <param name="revocation">Revocation policy.</param>
+    /// <param name="usage">Required certificate usage.</param>
+    /// <returns>Strict chain policy.</returns>
+    private static X509ChainPolicy Policy(X509Certificate2Collection? roots, X509RevocationMode revocation, string usage)
+    {
+        var policy = new X509ChainPolicy
+        {
+            RevocationMode = revocation,
+            VerificationFlags = X509VerificationFlags.NoFlag,
+            DisableCertificateDownloads = true,
+            UrlRetrievalTimeout = TimeSpan.FromSeconds(RevocationTimeoutSeconds),
+        };
+        _ = policy.ApplicationPolicy.Add(new(usage));
+        if (roots is not null)
+        {
+            policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            policy.CustomTrustStore.AddRange(roots);
+        }
+
+        return policy;
+    }
+}
