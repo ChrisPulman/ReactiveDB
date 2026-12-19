@@ -11,11 +11,12 @@ namespace ReactiveDB.Generation;
 /// <remarks>
 /// The semantics follow <c>zic</c>: a zone line starts with the saving of the latest earlier rule, a rule written at the same local time as the
 /// previous line's UNTIL takes effect at the line change, and wall-clock times use the saving in effect just before them.
-/// The output has a header line starting with the release, then one line per zone, <c>name|offsets|transitions|final</c>, or per link, <c>name|target</c>.
+/// The output has a header line starting with the release, then one line per zone, <c>name|offsets|transitions|final|display</c>, or per link, <c>name|target</c>.
 /// Offsets are seconds east of UTC, the first in effect before any transition. A transition is base-36 seconds after the previous one
 /// (the first is relative to the epoch and may be negative) followed by an offset index letter. A final rule is
-/// <c>month,day,direction,weekday,seconds,offset</c>, twice in calendar order, separated by <c>;</c>: day 0 is the month's last day, direction moves
+/// <c>month,day,direction,weekday,seconds,offset,state</c>, twice in calendar order, separated by <c>;</c>: day 0 is the month's last day, direction moves
 /// it to the weekday (Monday 0) forward (1), backward (-1) or not at all (0), seconds are the UTC time after that day's midnight, and offset is the new offset.
+/// State indexes the offset table; display contains an abbreviation and a nonzero-saving flag per offset state, separated by semicolons.
 /// </remarks>
 internal static class ZoneCompiler
 {
@@ -176,7 +177,7 @@ internal static class ZoneCompiler
             _ => int.Parse(fields[toField], CultureInfo.InvariantCulture),
         };
         var (time, suffix) = Clock(fields[timeField]);
-        return new(from, to, Month(fields[monthField]), ParseDay(fields[dayField]), time, suffix, (int)Clock(fields[saveField]).Seconds);
+        return new(from, to, Month(fields[monthField]), ParseDay(fields[dayField]), time, suffix, (int)Clock(fields[saveField]).Seconds, fields[9]);
     }
 
     /// <summary>Parses the fields of a zone line after its name.</summary>
@@ -197,7 +198,7 @@ internal static class ZoneCompiler
             until = new(year, month, day, time, suffix);
         }
 
-        return new((int)Clock(fields[0]).Seconds, fields[1], until);
+        return new((int)Clock(fields[0]).Seconds, fields[1], until, fields[2]);
     }
 
     /// <summary>Parses a month abbreviation.</summary>
@@ -292,7 +293,9 @@ internal static class ZoneCompiler
             final = Apply(history, cursor, line, rules);
         }
 
-        return $"{Encode(name, history)}|{(final is null ? string.Empty : FinalRule(name, final, history))}";
+        var encoded = Encode(name, history);
+        var split = encoded.LastIndexOf('|');
+        return $"{encoded[..split]}|{(final is null ? string.Empty : FinalRule(name, final, history))}|{encoded[(split + 1)..]}";
     }
 
     /// <summary>Adds the transitions of one zone line.</summary>
@@ -306,14 +309,14 @@ internal static class ZoneCompiler
         if (!rules.TryGetValue(line.Rules, out var set))
         {
             var fixedSave = line.Rules == "-" ? 0 : (int)Clock(line.Rules).Seconds;
-            history.Add(cursor.Start, line.Offset + fixedSave);
+            history.Add(cursor.Start, State.Create(line, fixedSave, string.Empty));
             cursor.Advance(line, fixedSave);
             return null;
         }
 
         var lastYear = (line.Until?.Year ?? Math.Max(set.LastListedYear, Year(cursor.Start))) + 1;
         var final = line.Until is null && set.Recurring is { } recurring
-            ? new Final(recurring, line.Offset, Math.Max(cursor.Start, (new DateOnly(lastYear, 1, 1).DayNumber - Epoch) * Day))
+            ? new Final(recurring, line.Offset, Math.Max(cursor.Start, (new DateOnly(lastYear, 1, 1).DayNumber - Epoch) * Day), line)
             : null;
         cursor.Advance(line, Expand(history, set, line, cursor, lastYear));
         return final;
@@ -329,7 +332,7 @@ internal static class ZoneCompiler
     private static int Expand(History history, RuleSet set, ZoneLine line, Cursor cursor, int lastYear)
     {
         var save = 0;
-        var startOffset = line.Offset;
+        var startOffset = State.Create(line, 0, set.StandardLetters);
         var started = false;
         for (var year = set.FirstYear; year <= lastYear; year++)
         {
@@ -348,12 +351,12 @@ internal static class ZoneCompiler
                 save = next.Save;
                 if (time <= cursor.Start || RuleUtc(next, year, cursor.Standard, cursor.Save) == cursor.Start)
                 {
-                    startOffset = line.Offset + save;
+                    startOffset = State.Create(line, save, next.Letters);
                     continue;
                 }
 
                 started = Begin(history, cursor.Start, startOffset, started);
-                history.Add(time, line.Offset + save);
+                history.Add(time, State.Create(line, save, next.Letters));
             }
         }
 
@@ -367,7 +370,7 @@ internal static class ZoneCompiler
     /// <param name="offset">Offset at the start.</param>
     /// <param name="started">Whether the start was already recorded.</param>
     /// <returns>True.</returns>
-    private static bool Begin(History history, long start, int offset, bool started)
+    private static bool Begin(History history, long start, State offset, bool started)
     {
         if (!started)
         {
@@ -400,7 +403,7 @@ internal static class ZoneCompiler
     /// <returns>Offsets and transitions fields.</returns>
     private static string Encode(string name, History history)
     {
-        var offsets = new List<int> { history.Initial };
+        var offsets = new List<State> { history.Initial };
         var transitions = new StringBuilder();
         var previous = 0L;
         foreach (var (time, offset) in history.Transitions)
@@ -415,7 +418,15 @@ internal static class ZoneCompiler
             previous = time;
         }
 
-        return $"{string.Join(',', offsets)}|{transitions}";
+        var values = new List<int>();
+        var display = new List<string>();
+        foreach (var state in offsets)
+        {
+            values.Add(state.Offset);
+            display.Add($"{state.Abbreviation},{(state.Daylight ? 1 : 0)}");
+        }
+
+        return $"{string.Join(',', values)}|{transitions}|{string.Join(';', display)}";
     }
 
     /// <summary>Formats the recurring rules and checks them against the expanded transitions.</summary>
@@ -427,11 +438,22 @@ internal static class ZoneCompiler
     {
         var parts = new string[RecurringRules];
         var times = new long[RecurringRules];
+        var states = new List<State> { history.Initial };
+        foreach (var transition in history.Transitions)
+        {
+            if (!states.Contains(transition.Offset))
+            {
+                states.Add(transition.Offset);
+            }
+        }
+
         for (var index = 0; index < RecurringRules; index++)
         {
             var rule = final.Rules[index];
             times[index] = rule.Time - Shift(rule.Suffix, final.Standard, final.Rules[RecurringRules - 1 - index].Save);
-            parts[index] = string.Join(',', rule.Month, rule.Day.DayOfMonth, rule.Day.Direction, rule.Day.Weekday, times[index], final.Standard + rule.Save);
+            var state = states.IndexOf(State.Create(final.Line, rule.Save, rule.Letters));
+            Require(state >= 0, $"{name} has no display state for a recurring rule.");
+            parts[index] = string.Join(',', rule.Month, rule.Day.DayOfMonth, rule.Day.Direction, rule.Day.Weekday, times[index], final.Standard + rule.Save, state);
         }
 
         // The runtime switches to these rules at the last expanded transition, so both must agree once only these rules apply.
@@ -439,7 +461,7 @@ internal static class ZoneCompiler
         Require(transitions.Count > 0, $"{name} has recurring rules but no transitions.");
         for (var index = transitions.Count - 1; index >= 0 && transitions[index].Time >= final.From; index--)
         {
-            Require(FinalOffset(final, times, transitions[index].Time) == transitions[index].Offset, $"{name} final rule disagrees at {transitions[index].Time}.");
+            Require(FinalOffset(final, times, transitions[index].Time) == transitions[index].Offset.Offset, $"{name} final rule disagrees at {transitions[index].Time}.");
         }
 
         return string.Join(';', parts);
@@ -542,6 +564,38 @@ internal static class ZoneCompiler
         }
     }
 
+    /// <summary>Offset and display state at one transition.</summary>
+    /// <param name="Offset">Seconds east of UTC.</param>
+    /// <param name="Abbreviation">IANA display abbreviation.</param>
+    /// <param name="Daylight">Whether a nonzero saving applies.</param>
+    private readonly record struct State(int Offset, string Abbreviation, bool Daylight)
+    {
+        /// <summary>Resolves the format of a zone line.</summary>
+        /// <param name="line">Source zone line.</param>
+        /// <param name="save">Saving in seconds.</param>
+        /// <param name="letters">Rule abbreviation letters.</param>
+        /// <returns>Display state.</returns>
+        internal static State Create(ZoneLine line, int save, string letters)
+        {
+            var offset = line.Offset + save;
+            var format = line.Format.Split('/');
+            var abbreviation = format[format.Length == 1 || save == 0 ? 0 : 1].Replace("%s", letters == "-" ? string.Empty : letters, StringComparison.Ordinal);
+            var magnitude = Math.Abs(offset);
+            var numeric = string.Create(CultureInfo.InvariantCulture, $"{(offset < 0 ? "-" : "+")}{magnitude / Hour:00}");
+            if (magnitude % Hour != 0)
+            {
+                numeric += ((magnitude % Hour) / Sexagesimal).ToString("00", CultureInfo.InvariantCulture);
+            }
+
+            if (magnitude % Sexagesimal != 0)
+            {
+                numeric += (magnitude % Sexagesimal).ToString("00", CultureInfo.InvariantCulture);
+            }
+
+            return new(offset, abbreviation.Replace("%z", numeric, StringComparison.Ordinal), save != 0);
+        }
+    }
+
     /// <summary>A day within a month.</summary>
     /// <param name="DayOfMonth">Day of month, or 0 for the last day.</param>
     /// <param name="Direction">1 to move forward to <paramref name="Weekday"/>, -1 backward, 0 not at all.</param>
@@ -555,15 +609,15 @@ internal static class ZoneCompiler
         private bool _hasInitial;
 
         /// <summary>Gets the offset before the first transition.</summary>
-        internal int Initial { get; private set; }
+        internal State Initial { get; private set; }
 
         /// <summary>Gets the transitions in time order.</summary>
-        internal List<(long Time, int Offset)> Transitions { get; } = [];
+        internal List<(long Time, State Offset)> Transitions { get; } = [];
 
         /// <summary>Records the offset from an instant onward, replacing transitions at or after it.</summary>
         /// <param name="time">UTC seconds, or <see cref="long.MinValue"/> for the initial offset.</param>
         /// <param name="offset">Offset in seconds.</param>
-        internal void Add(long time, int offset)
+        internal void Add(long time, State offset)
         {
             if (!_hasInitial)
             {
@@ -635,6 +689,23 @@ internal static class ZoneCompiler
         /// <summary>Gets the rules in file order.</summary>
         internal List<Rule> Rules { get; }
 
+        /// <summary>Gets the first standard-time rule's abbreviation letters.</summary>
+        internal string StandardLetters
+        {
+            get
+            {
+                foreach (var rule in Rules)
+                {
+                    if (rule.Save == 0)
+                    {
+                        return rule.Letters;
+                    }
+                }
+
+                return string.Empty;
+            }
+        }
+
         /// <summary>Gets the earliest year of any rule.</summary>
         internal int FirstYear { get; }
 
@@ -670,7 +741,8 @@ internal static class ZoneCompiler
     /// <param name="Time">Seconds after midnight.</param>
     /// <param name="Suffix">Clock of <paramref name="Time"/>.</param>
     /// <param name="Save">Saving in seconds.</param>
-    private sealed record Rule(int From, int To, int Month, DaySpec Day, long Time, char Suffix, int Save);
+    /// <param name="Letters">Abbreviation letters.</param>
+    private sealed record Rule(int From, int To, int Month, DaySpec Day, long Time, char Suffix, int Save, string Letters);
 
     /// <summary>The end of a zone line.</summary>
     /// <param name="Year">Year.</param>
@@ -684,11 +756,13 @@ internal static class ZoneCompiler
     /// <param name="Offset">Standard offset in seconds.</param>
     /// <param name="Rules">Rule set name, <c>-</c>, or a fixed saving.</param>
     /// <param name="Until">End, or null for the last line.</param>
-    private sealed record ZoneLine(int Offset, string Rules, Until? Until);
+    /// <param name="Format">Abbreviation format.</param>
+    private sealed record ZoneLine(int Offset, string Rules, Until? Until, string Format);
 
     /// <summary>Recurring rules of a zone's last line.</summary>
     /// <param name="Rules">The two rules in calendar order.</param>
     /// <param name="Standard">Standard offset.</param>
     /// <param name="From">UTC instant from which only these rules apply.</param>
-    private sealed record Final(Rule[] Rules, int Standard, long From);
+    /// <param name="Line">Final zone format.</param>
+    private sealed record Final(Rule[] Rules, int Standard, long From, ZoneLine Line);
 }

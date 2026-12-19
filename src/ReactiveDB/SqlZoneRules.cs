@@ -26,6 +26,9 @@ internal sealed class SqlZoneRules
     /// <summary>Base of the transition deltas.</summary>
     private const int Radix = 36;
 
+    /// <summary>Microseconds in one second.</summary>
+    private const long MicrosecondsPerSecond = 1_000_000;
+
     /// <summary>Release and zones by identifier.</summary>
     private static readonly Catalog Table = Load();
 
@@ -37,6 +40,12 @@ internal sealed class SqlZoneRules
 
     /// <summary>Offset in seconds before the first transition.</summary>
     private readonly int _initial;
+
+    /// <summary>Offset states and their IANA display metadata.</summary>
+    private readonly (int Offset, string Abbreviation, bool Daylight)[] _states;
+
+    /// <summary>State indices at each transition.</summary>
+    private readonly int[] _indices;
 
     /// <summary>Recurring rules after the last transition, in calendar order, or null when the last offset is permanent.</summary>
     private readonly Recurrence[]? _final;
@@ -52,6 +61,15 @@ internal sealed class SqlZoneRules
         _initial = offsets[0];
         _times = new long[tokens.Length];
         _offsets = new int[tokens.Length];
+        _indices = new int[tokens.Length];
+        var display = fields[4].Split(';');
+        _states = new (int, string, bool)[offsets.Length];
+        for (var index = 0; index < offsets.Length; index++)
+        {
+            var parts = display[index].Split(',');
+            _states[index] = (offsets[index], parts[0], parts[1] == "1");
+        }
+
         var time = 0L;
         for (var index = 0; index < tokens.Length; index++)
         {
@@ -59,6 +77,7 @@ internal sealed class SqlZoneRules
             time += Base36(token.AsSpan(0, token.Length - 1));
             _times[index] = time;
             _offsets[index] = offsets[token[^1] - 'A'];
+            _indices[index] = token[^1] - 'A';
         }
 
         _final = fields[finalField].Length == 0 ? null : Array.ConvertAll(fields[finalField].Split(';'), Recurrence.Parse);
@@ -66,6 +85,18 @@ internal sealed class SqlZoneRules
 
     /// <summary>Gets the IANA release compiled into the library, such as <c>2025b</c>.</summary>
     internal static string Version => Table.Version;
+
+    /// <summary>Lists canonical zones and links in ordinal name order.</summary>
+    /// <param name="utc">Captured statement instant in epoch nanoseconds.</param>
+    /// <returns>Names, abbreviations, UTC offsets and daylight flags.</returns>
+    internal static IEnumerable<object?[]> Names(Int128 utc)
+    {
+        foreach (var name in Table.Names)
+        {
+            var state = Table.Zones[name].Rules.Display(utc);
+            yield return [name, state.Abbreviation, new Interval(0, 0, state.Offset * MicrosecondsPerSecond), state.Daylight];
+        }
+    }
 
     /// <summary>Finds a zone or link.</summary>
     /// <param name="name">IANA identifier, matched without regard to case.</param>
@@ -110,7 +141,9 @@ internal sealed class SqlZoneRules
             zones.Add(fields[0], fields.Length == 2 ? zones[fields[1]] : new(fields));
         }
 
-        return new(lines[0][..lines[0].IndexOf(' ', StringComparison.Ordinal)], zones.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase));
+        string[] names = [.. zones.Keys];
+        Array.Sort(names, StringComparer.Ordinal);
+        return new(lines[0][..lines[0].IndexOf(' ', StringComparison.Ordinal)], zones.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase), names);
     }
 
     /// <summary>Parses an invariant integer.</summary>
@@ -133,6 +166,22 @@ internal sealed class SqlZoneRules
         }
 
         return negative ? -value : value;
+    }
+
+    /// <summary>Finds display metadata at one instant.</summary>
+    /// <param name="utc">Epoch nanoseconds.</param>
+    /// <returns>Offset and IANA display state.</returns>
+    private (int Offset, string Abbreviation, bool Daylight) Display(Int128 utc)
+    {
+        var seconds = SqlExtendedTemporal.FloorDivide(utc, SqlExtendedTemporal.NanosPerSecond);
+        if (_final is { } final && seconds >= _times[^1])
+        {
+            return _states[Recurrence.Resolve(final, _times[^1] + (long)((seconds - _times[^1]) % Cycle), true)];
+        }
+
+        var index = Array.BinarySearch(_times, (long)Int128.Clamp(seconds, long.MinValue, long.MaxValue));
+        index = index < 0 ? ~index - 1 : index;
+        return _states[index < 0 ? 0 : _indices[index]];
     }
 
     /// <summary>Finds the offset in effect at an instant.</summary>
@@ -158,13 +207,15 @@ internal sealed class SqlZoneRules
     /// <param name="Weekday">Monday-based weekday.</param>
     /// <param name="Seconds">UTC seconds after midnight of the resolved day, which may fall outside that day.</param>
     /// <param name="Offset">Offset in seconds from the transition.</param>
-    private readonly record struct Recurrence(int Month, int Day, int Direction, int Weekday, long Seconds, int Offset)
+    /// <param name="State">Display state index.</param>
+    private readonly record struct Recurrence(int Month, int Day, int Direction, int Weekday, long Seconds, int Offset, int State)
     {
         /// <summary>Finds the offset in effect after the last listed transition.</summary>
         /// <param name="rules">Rules in calendar order.</param>
         /// <param name="seconds">UTC epoch seconds no earlier than the last listed transition.</param>
+        /// <param name="display">Select the display state rather than the offset.</param>
         /// <returns>Offset of the latest rule at or before the instant.</returns>
-        internal static int Resolve(Recurrence[] rules, long seconds)
+        internal static int Resolve(Recurrence[] rules, long seconds, bool display = false)
         {
             var year = SqlGregorian.Fields((long)SqlExtendedTemporal.FloorDivide(seconds, SecondsPerDay)).Year;
             var offset = 0;
@@ -172,7 +223,8 @@ internal sealed class SqlZoneRules
             {
                 foreach (var rule in rules)
                 {
-                    offset = rule.At(candidate) <= seconds ? rule.Offset : offset;
+                    var value = display ? rule.State : rule.Offset;
+                    offset = rule.At(candidate) <= seconds ? value : offset;
                 }
             }
 
@@ -188,7 +240,7 @@ internal sealed class SqlZoneRules
             const int seconds = 4;
             const int offset = 5;
             var parts = Array.ConvertAll(text.Split(','), Number);
-            return new((int)parts[0], (int)parts[1], (int)parts[2], (int)parts[weekday], parts[seconds], (int)parts[offset]);
+            return new((int)parts[0], (int)parts[1], (int)parts[2], (int)parts[weekday], parts[seconds], (int)parts[offset], (int)parts[offset + 1]);
         }
 
         /// <summary>Finds the transition instant in a year.</summary>
@@ -218,5 +270,6 @@ internal sealed class SqlZoneRules
     /// <summary>The loaded table.</summary>
     /// <param name="Version">IANA release.</param>
     /// <param name="Zones">Zones and links by identifier.</param>
-    private sealed record Catalog(string Version, FrozenDictionary<string, Entry> Zones);
+    /// <param name="Names">Names in ordinal order.</param>
+    private sealed record Catalog(string Version, FrozenDictionary<string, Entry> Zones, string[] Names);
 }
