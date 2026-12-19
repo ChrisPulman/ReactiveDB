@@ -97,9 +97,21 @@ internal sealed class SqlStatementBindings
             ?? SqlSpatialBinary.Bind(name, args)
             ?? SqlSpatialGeoJson.Bind(name, args)
             ?? SqlSpatialMeasurements.Bind(name, args)
+            ?? BindGeometryOperations(name, args)
             ?? SqlSpatialPredicates.Bind(name, args)
             ?? SqlSpheroidFunctions.Bind(name, args)
             ?? (name == "ST_TRANSFORM" ? SqlSpatialTransform.Bind(name, args) : null);
+
+    /// <summary>Binds planar shape operations and vertex accessors.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="args">Bound argument readers.</param>
+    /// <returns>The evaluator or null for another function family.</returns>
+    private static Func<T, object?>? BindGeometryOperations<T>(string name, List<Func<T, object?>> args) =>
+        SqlSpatialBounds.Bind(name, args)
+        ?? SqlSpatialCentroid.Bind(name, args)
+        ?? SqlSpatialFlip.Bind(name, args)
+        ?? SqlSpatialVertices.Bind(name, args);
 
     /// <summary>Supplies a private delegate identity bound to this immutable service.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
