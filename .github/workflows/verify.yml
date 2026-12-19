@@ -62,9 +62,11 @@ jobs:
       - name: Compile release version resolver
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet build scripts/ReleaseVersion.cs
-      - name: Compile release signature verifier
-        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
-        run: dotnet build scripts/VerifySignatures.cs
+      - name: Compile release signature verifiers
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest'
+        run: |
+          dotnet build scripts/VerifySignatures.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+          dotnet build scripts/VerifyPublishedRelease.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
       - name: Check signed artifact provenance rejection cases
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet run --file scripts/TestReleaseProvenance.cs
@@ -122,6 +124,32 @@ jobs:
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
-      # The single-framework drill can replace the library's multi-target restore assets.
+      # Single-framework drills can replace the library's multi-target restore assets.
+      - name: Run bounded Native AOT capacity soak
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest'
+        run: |
+          output="$RUNNER_TEMP/reactivedb-capacity"
+          if [[ "$RUNNER_OS" == Windows ]]; then output="$(cygpath -u "$output")"; fi
+          dotnet publish scripts/CapacitySoak -c Release -f "$TFM" --use-current-runtime -warnaserror -o "$output"
+          executable="$output/CapacitySoak"
+          if [[ "$RUNNER_OS" == Windows ]]; then executable="$executable.exe"; fi
+          {
+            echo '### Native AOT capacity soak'
+            echo '```text'
+            "$executable" || exit $?
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run operational recovery drill
         run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      - name: Drill abrupt writer termination
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/AbruptWriterRecovery.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      - name: Drill bounded managed heap exhaustion
+        if: inputs.releaseVersion == ''
+        run: dotnet run --project scripts/ManagedHeapRecoveryDrill/ManagedHeapRecoveryDrill.csproj -c Release -f "$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      - name: Drill isolated Linux ENOSPC
+        if: inputs.releaseVersion == '' && runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: bash scripts/run-disk-full-drill.sh --hosted-runner "$TFM"
+      - name: Rehearse rollback with the pinned released Native AOT package
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true

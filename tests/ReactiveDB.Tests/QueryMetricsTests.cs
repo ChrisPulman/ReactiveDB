@@ -18,6 +18,71 @@ public sealed class QueryMetricsTests
     /// <summary>Execution outcome instrument.</summary>
     private const string ExecutionsName = "reactivedb.query.executions";
 
+    /// <summary>Completed enumeration outcome.</summary>
+    private const string Success = "success";
+
+    /// <summary>Failed enumeration outcome.</summary>
+    private const string Failure = "failure";
+
+    /// <summary>Checks that SQL literals, returned values and query errors cannot become diagnostic dimensions.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    [NotInParallel]
+    public async Task QueryMeasurementsExcludeContent()
+    {
+        const string DurationName = "reactivedb.query.duration";
+        const string SensitiveValue = "private-bound-row";
+        var measurements = new List<(string Name, double Value, KeyValuePair<string, object?>[] Tags)>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = static (instrument, owner) =>
+            {
+                if (instrument.Meter.Name == "ReactiveDB.Query")
+                {
+                    owner.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) => measurements.Add((instrument.Name, value, tags.ToArray())));
+        listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) => measurements.Add((instrument.Name, value, tags.ToArray())));
+        listener.Start();
+        var snapshot = new Database().Current;
+        var bound = SqlParameters.Prepare("SELECT ? AS payload, 'private-sql-literal' AS literal").Bind(SensitiveValue);
+        await foreach (var row in bound.Query(snapshot))
+        {
+            await Assert.That((string?)row["payload"]).IsEqualTo(SensitiveValue);
+        }
+
+        await Assert.That(async () =>
+        {
+            const string InvalidCast = "SELECT CAST(payload AS BIGINT) FROM (VALUES ('private-invalid-value')) AS data(payload)";
+            await using var cursor = snapshot.QuerySql(InvalidCast, CancellationToken.None).GetAsyncEnumerator();
+            _ = await cursor.MoveNextAsync();
+        }).Throws<FormatException>();
+
+        var expected = new HashSet<(string, object?)>
+        {
+            (DurationName, Success), (RowsName, Success), (ExecutionsName, Success),
+            (DurationName, Failure), (RowsName, Failure), (ExecutionsName, Failure),
+        };
+        foreach (var (name, value, tags) in measurements)
+        {
+            await Assert.That(tags.Length).IsEqualTo(1);
+            await Assert.That(tags[0].Key).IsEqualTo("outcome");
+            await Assert.That(expected.Remove((name, tags[0].Value))).IsTrue();
+            if (name == DurationName)
+            {
+                await Assert.That(value).IsGreaterThanOrEqualTo(0);
+            }
+            else
+            {
+                await Assert.That(value).IsEqualTo(name == RowsName && Equals(tags[0].Value, Failure) ? 0D : 1D);
+            }
+        }
+
+        await Assert.That(expected.Count).IsEqualTo(0);
+    }
+
     /// <summary>Checks execution starts on enumeration and records delivered rows.</summary>
     /// <returns>Completion.</returns>
     [Test]

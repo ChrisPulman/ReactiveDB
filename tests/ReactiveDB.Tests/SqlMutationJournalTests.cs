@@ -19,10 +19,59 @@ public sealed class SqlMutationJournalTests
     /// <summary>Replacement key.</summary>
     private const int Ten = 10;
 
+    /// <summary>Keys retained by savepoint rollback and journal replay.</summary>
+    private static readonly int[] RetainedKeys = [1, Three];
+
     /// <summary>Persisted table with SQL column and row mappings.</summary>
     private static readonly TableDefinition<int, int> Items = new TableDefinition<int, int>("items", static row => row)
         .WithColumn("id", static row => row)
         .WithRowFactory(static values => (int)values["id"]!);
+
+    /// <summary>Keeps typed-table changes made before the savepoint in the journal delta.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SavepointPreservesTypedDelta() => WithPathAsync(static async path =>
+    {
+        var schema = new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
+        await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
+        {
+            _ = await database.WriteAsync(
+                static (transaction, token) =>
+                {
+                    _ = transaction.Create(Items);
+                    return ValueTask.CompletedTask;
+                },
+                CancellationToken.None);
+            _ = await database.ExecuteBatchAsync(
+                "BEGIN; INSERT INTO items VALUES (1); SAVEPOINT s; INSERT INTO items VALUES (2); ROLLBACK TO s; INSERT INTO items VALUES (3); COMMIT",
+                CancellationToken.None);
+        }
+
+        await using var reopened = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
+        await Assert.That(reopened.Current.Open(Items).Current.Rows.Keys).IsEquivalentTo(RetainedKeys);
+    });
+
+    /// <summary>Restores typed-table changes without requiring journal tracking.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SavepointPreservesTypedRows()
+    {
+        var db = new Database();
+        _ = await db.WriteAsync(
+            static (transaction, token) =>
+            {
+                _ = transaction.Create(Items);
+                return ValueTask.CompletedTask;
+            },
+            CancellationToken.None);
+        _ = await db.ExecuteBatchAsync(
+            "BEGIN; INSERT INTO items VALUES (1); SAVEPOINT s; DELETE FROM items; ROLLBACK TO s; COMMIT",
+            CancellationToken.None);
+        var rows = db.Current.Open(Items).Current.Rows;
+        await Assert.That(rows.Count).IsEqualTo(1);
+        await Assert.That(rows.ContainsKey(1)).IsTrue();
+    }
 
     /// <summary>Replays SQL inserts, updates including a primary key move, and deletes.</summary>
     /// <returns>The test task.</returns>

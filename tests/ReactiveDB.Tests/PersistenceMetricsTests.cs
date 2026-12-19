@@ -31,6 +31,9 @@ public sealed class PersistenceMetricsTests
     /// <summary>Failure reason counter name.</summary>
     private const string FailureReasons = "reactivedb.persistence.failure_reasons";
 
+    /// <summary>Operation latency histogram name.</summary>
+    private const string Duration = "reactivedb.persistence.duration";
+
     /// <summary>Listener failures never escape recording.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]
@@ -153,18 +156,14 @@ public sealed class PersistenceMetricsTests
         {
             await using (var original = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
             {
-                _ = await original.ExecuteSqlAsync("CREATE TABLE items (id INTEGER PRIMARY KEY)", CancellationToken.None);
+                _ = await original.ExecuteSqlAsync("CREATE TABLE items (id INTEGER PRIMARY KEY, payload VARCHAR)", CancellationToken.None);
+                _ = await original.ExecuteSqlAsync($"INSERT INTO items VALUES (1, '{Secret}')", CancellationToken.None);
             }
 
             await using var database = await DatabaseFile.OpenCoreAsync(path, new(), (_, _, _) => throw failure, CancellationToken.None);
             using var listener = new MeterListener { InstrumentPublished = EnablePersistence };
-            listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
-            {
-                lock (measurements)
-                {
-                    measurements.Add((instrument.Name, tags.ToArray()));
-                }
-            });
+            listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) => Record(measurements, instrument, tags));
+            listener.SetMeasurementEventCallback<double>((instrument, _, tags, _) => Record(measurements, instrument, tags));
             listener.Start();
             var thrown = await Assert.That(async () =>
             {
@@ -174,7 +173,7 @@ public sealed class PersistenceMetricsTests
                 }
                 else
                 {
-                    _ = await database.ExecuteSqlAsync("INSERT INTO items VALUES (1)", CancellationToken.None);
+                    _ = await database.ExecuteSqlAsync($"INSERT INTO items VALUES (2, '{Secret}')", CancellationToken.None);
                 }
             }).Throws<Exception>();
             await Assert.That(thrown).IsSameReferenceAs(failure);
@@ -187,6 +186,18 @@ public sealed class PersistenceMetricsTests
         await AssertMeasurementsAsync(measurements, operation, kind);
     }
 
+    /// <summary>Copies the instrument and tags before the measurement callback returns.</summary>
+    /// <param name="measurements">Collected measurements.</param>
+    /// <param name="instrument">Published instrument.</param>
+    /// <param name="tags">Measurement tags.</param>
+    private static void Record(List<(string Instrument, KeyValuePair<string, object?>[] Tags)> measurements, Instrument instrument, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+    {
+        lock (measurements)
+        {
+            measurements.Add((instrument.Name, tags.ToArray()));
+        }
+    }
+
     /// <summary>Asserts bounded tags and the expected outcome and reason series.</summary>
     /// <param name="measurements">Captured counter measurements.</param>
     /// <param name="operation">Expected operation.</param>
@@ -194,25 +205,16 @@ public sealed class PersistenceMetricsTests
     /// <returns>Assertion completion.</returns>
     private static async Task AssertMeasurementsAsync(List<(string Instrument, KeyValuePair<string, object?>[] Tags)> measurements, string operation, string reason)
     {
-        string[] allowed = ["operation", "outcome", "reason", Commit, Checkpoint, Failure, Canceled, "permission_denied", "io", "other"];
         var outcome = reason == Canceled ? Canceled : Failure;
-        var bounded = true;
-        var reasonSeen = false;
-        var outcomeSeen = false;
+        var expected = new HashSet<string>(StringComparer.Ordinal) { Duration, Failures, FailureReasons };
         foreach (var (instrument, tags) in measurements)
         {
-            foreach (var tag in tags)
-            {
-                bounded &= Array.IndexOf(allowed, tag.Key) >= 0 && Array.IndexOf(allowed, tag.Value as string) >= 0;
-            }
-
-            reasonSeen |= instrument == FailureReasons && Has(tags, operation, "reason", reason);
-            outcomeSeen |= instrument == Failures && Has(tags, operation, "outcome", outcome);
+            await Assert.That(expected.Remove(instrument)).IsTrue();
+            var valid = instrument == FailureReasons ? Has(tags, operation, "reason", reason) : Has(tags, operation, "outcome", outcome);
+            await Assert.That(valid).IsTrue();
         }
 
-        await Assert.That(bounded).IsTrue();
-        await Assert.That(reasonSeen).IsTrue();
-        await Assert.That(outcomeSeen).IsTrue();
+        await Assert.That(expected.Count).IsEqualTo(0);
     }
 
     /// <summary>Checks a two-tag measurement.</summary>

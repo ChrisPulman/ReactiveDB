@@ -13,6 +13,7 @@ public sealed class SqlBatchTests
     [Arguments("BEGIN TRANSACTION")]
     [Arguments("sTaRt/* comment; */\t-- line comment;\r\n\tTrAnSaCtIoN")]
     [Arguments("BEGIN \t/* comment */ TRANSACTION")]
+    [Arguments("BEGIN /* outer /* hidden; ABORT */ tail */ TRANSACTION")]
     public async Task Commit(string opener)
     {
         var db = new Database();
@@ -52,17 +53,115 @@ public sealed class SqlBatchTests
     [Arguments("START TRANSACTION; CREATE TABLE items (id BIGINT); BEGIN; COMMIT")]
     [Arguments("BEGIN; CREATE TABLE items (id BIGINT); START TRANSACTION; ABORT")]
     [Arguments("BEGIN; CREATE TABLE items (id BIGINT); COMMIT extra")]
-    [Arguments("BEGIN; CREATE TABLE items (id BIGINT); ROLLBACK TO sp")]
     [Arguments("BEGIN; CREATE TABLE items (id BIGINT); ABORT()")]
     [Arguments("BEGIN; ABORT; CREATE TABLE items (id BIGINT)")]
     [Arguments("CREATE TABLE items (id BIGINT); ABORT")]
     [Arguments("CREATE TABLE items (id BIGINT); START TRANSACTION; COMMIT")]
+    [Arguments("SAVEPOINT s")]
+    [Arguments("BEGIN; SAVEPOINT; COMMIT")]
+    [Arguments("BEGIN; SAVEPOINT SAVEPOINT s; COMMIT")]
+    [Arguments("BEGIN; ROLLBACK TO SAVEPOINT s; COMMIT")]
+    [Arguments("BEGIN; SAVEPOINT s; SAVEPOINT child; ROLLBACK TO s; RELEASE SAVEPOINT child; COMMIT")]
+    [Arguments("BEGIN; SAVEPOINT s; SAVEPOINT child; RELEASE s; ROLLBACK TO SAVEPOINT child; COMMIT")]
     public async Task InvalidControl(string sql)
     {
         var db = new Database();
         var before = db.Current;
         await Assert.That(async () => await db.ExecuteBatchAsync(sql, CancellationToken.None)).Throws<ArgumentException>();
         await Assert.That(ReferenceEquals(before, db.Current)).IsTrue();
+    }
+
+    /// <summary>Restores nested captures, including affected counts and transactional sequence values.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task Savepoints()
+    {
+        const string script = """
+            CREATE SEQUENCE ids;
+            CREATE TABLE items (id BIGINT PRIMARY KEY, qty BIGINT DEFAULT nextval('ids'));
+            """;
+        var db = new Database();
+        await db.ExecuteBatchAsync(script, CancellationToken.None);
+        var before = db.Current.Version;
+        var count = await db.ExecuteBatchAsync(
+            """
+            BEGIN;
+            INSERT INTO items (id) VALUES (2);
+            SAVEPOINT "Outer";
+            INSERT INTO items (id) VALUES (3);
+            SAVEPOINT inner_scope;
+            SAVEPOINT "Outer";
+            INSERT INTO items (id) VALUES (9);
+            ROLLBACK TO SAVEPOINT "Outer";
+            RELEASE SAVEPOINT "Outer";
+            ROLLBACK TO SAVEPOINT "outer";
+            INSERT INTO items (id) VALUES (5);
+            ROLLBACK TO "Outer";
+            INSERT INTO items (id) VALUES (4);
+            SAVEPOINT child;
+            RELEASE "Outer";
+            COMMIT;
+            """,
+            CancellationToken.None);
+        const long two = 2L;
+        const long four = 4L;
+        var rows = await db.Current.QuerySql("SELECT id, qty FROM items ORDER BY id", CancellationToken.None).ToArrayAsync();
+        await Assert.That(count).IsEqualTo(two);
+        await Assert.That(db.Current.Version).IsEqualTo(before + 1);
+        await Assert.That(rows.Length).IsEqualTo((int)two);
+        await Assert.That(rows[0]["id"]).IsEqualTo(two);
+        await Assert.That(rows[1]["id"]).IsEqualTo(four);
+        await Assert.That(rows[0]["qty"]).IsEqualTo(1L);
+        await Assert.That(rows[1]["qty"]).IsEqualTo(two);
+    }
+
+    /// <summary>Persists only surviving rows, catalog objects and indexes after a savepoint rollback.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SavepointJournal()
+    {
+        var directory = Directory.CreateTempSubdirectory("reactivedb-savepoint-");
+        var path = Path.Combine(directory.FullName, "database.dbrx");
+        try
+        {
+            await using (var db = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                _ = await db.ExecuteBatchAsync(
+                    "CREATE TABLE items (id BIGINT PRIMARY KEY, qty BIGINT); INSERT INTO items VALUES (1,10)",
+                    CancellationToken.None);
+                _ = await db.ExecuteBatchAsync(
+                    """
+                    BEGIN;
+                    CREATE INDEX live ON items(qty);
+                    CREATE VIEW stock AS SELECT * FROM items;
+                    UPDATE items SET qty=11 WHERE id=1;
+                    SAVEPOINT s;
+                    DROP INDEX live;
+                    DROP VIEW stock;
+                    CREATE TABLE transient (id BIGINT);
+                    INSERT INTO items VALUES (2,20);
+                    ROLLBACK TO s;
+                    INSERT INTO items VALUES (3,30);
+                    COMMIT;
+                    """,
+                    CancellationToken.None);
+            }
+
+            await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+            var retained = await reopened.Current.QuerySql("SELECT id FROM stock WHERE qty=11", CancellationToken.None).SingleAsync();
+            await Assert.That(retained["id"]).IsEqualTo(1L);
+            var rows = await reopened.Current.QuerySql("SELECT id FROM items ORDER BY id", CancellationToken.None).ToArrayAsync();
+            const long three = 3L;
+            const int survivingRows = 2;
+            await Assert.That(rows.Length).IsEqualTo(survivingRows);
+            await Assert.That(rows[0]["id"]).IsEqualTo(1L);
+            await Assert.That(rows[1]["id"]).IsEqualTo(three);
+            await Assert.That(async () => await reopened.Current.QuerySql("SELECT * FROM transient", CancellationToken.None).ToArrayAsync()).Throws<KeyNotFoundException>();
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     /// <summary>Discards DDL on explicit rollback or errors.</summary>
