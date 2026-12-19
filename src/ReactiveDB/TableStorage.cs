@@ -76,7 +76,15 @@ public static class TableStorage
         var rows = await JsonSerializer.DeserializeAsync(stream, jsonTypeInfo, cancellationToken).ConfigureAwait(false)
             ?? throw new JsonException("A table snapshot must contain an array of rows.");
         var table = new Table<TKey, TRow>(keySelector);
-        _ = await table.InsertAsync(rows, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _ = await table.InsertAsync(rows, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new JsonException("A table snapshot must not contain duplicate primary keys.", exception);
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         return table;
     }
