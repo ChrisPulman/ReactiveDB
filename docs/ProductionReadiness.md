@@ -59,5 +59,5 @@ and branch coverage on both .NET 10 and .NET 11.
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R20 | Establish representative performance gates ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)) | Record reproducible microbenchmarks and end-to-end read, write, join, aggregation and recovery workloads. Measure latency, throughput and allocations across dataset sizes. Agree workload-specific acceptance limits from requirements and keep regression evidence in CI artifacts. |
+| R20 | Establish representative performance gates ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)) | The [performance gate](end-to-end-benchmarks.md#proposed-ci-performance-gate) records reproducible microbenchmarks and end-to-end read, write, join, aggregation and recovery measurements in CI artifacts. **Remaining:** agree workload-specific acceptance limits from requirements; the current relative limits are proposed. |
 | R25 | Complete release acceptance ([#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)) | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |

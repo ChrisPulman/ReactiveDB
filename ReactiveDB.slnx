@@ -2,6 +2,7 @@
   <Project Path="src/ReactiveDB/ReactiveDB.csproj" />
   <Project Path="tests/ReactiveDB.Tests/ReactiveDB.Tests.csproj" />
   <Project Path="benchmarks/ReactiveDB.Benchmarks/ReactiveDB.Benchmarks.csproj" />
+  <Project Path="benchmarks/ReactiveDB.PerformanceGate/ReactiveDB.PerformanceGate.csproj" />
   <Project Path="samples/Smoke/Smoke.csproj" />
   <Project Path="tests/ReactiveDB.RecoveryProbe/ReactiveDB.RecoveryProbe.csproj" />
   <Project Path="tests/ReactiveDB.StorageExchange/ReactiveDB.StorageExchange.csproj" />
