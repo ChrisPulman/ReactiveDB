@@ -1,12 +1,12 @@
 # Platform verification
 
-Both net10.0 and net11.0 run on Ubuntu x64/arm64, Windows x64/arm64 and macOS arm64/Intel. Existing build, coverage and Native AOT package consumer checks remain enabled in all 12 jobs.
+All 12 jobs run the Release build with warnings as errors, verify that StyleSharp, PerformanceSharp, and SecuritySharp resolve to 5.6.2 in every solution project for the job's target framework, run the full TUnit suite with exact 100% library line and branch coverage, publish and execute the isolated Native AOT package consumer, and run the operational recovery drill. Roslynator has its own version pin. The packaged consumer records the resolved runtime pack and package hashes in the job summary.
 
 The platform report rejects OS, OS/process architecture and RID mismatches before testing. On both Linux lanes it requires `ID=ubuntu` and `VERSION_ID=26.04` from `/etc/os-release`; on both macOS lanes it requires product major 26 from `/usr/bin/sw_vers -productVersion`. On Windows it reads the documented, non-elevated `InstallationType` value from `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` and the OS build from .NET's `Environment.OSVersion`: the x64 lane requires `Server` build 26100 (Windows Server 2025) and the Arm64 lane requires `Client` build 26200 (Windows 11 version 25H2). Server Core and other Windows builds are rejected; they are not qualified. `RuntimeInformation.OSDescription` and the product name are recorded but not used to classify the role. Missing or unexpected metadata fails the job.
 
 Job summaries record the checked release metadata, filesystem, culture, time zone, runtime, observed C library and toolchain information. On Linux the report records `ldd --version` output through the same checked process probe as the toolchain, without native calls. glibc exits successfully; musl prints its version with a non-zero exit, which is recorded rather than rejected. These checks are the evidence for the supported configurations below; they do not establish support for any older OS or libc version.
 
-Every job runs persistence recovery twice: the TUnit suite includes the repeated process recovery cycles, and the Native AOT Smoke consumer reopens its database and replays journal writes that were never checkpointed.
+The TUnit suite includes repeated process recovery cycles, the Native AOT Smoke consumer reopens its database and replays journal writes that were never checkpointed, and `scripts/RecoveryDrill.cs` exercises operational backup, restore, verification, and damage handling. The drill runs last so its single-framework restore does not replace the two-framework assets before packaging.
 
 ## Support status
 
@@ -15,7 +15,7 @@ ReactiveDB supports exactly the configurations below for both `net10.0` and `net
 | Qualified OS release | Architecture | RID | Workflow runner label | Runner image observed in qualification | C library |
 | --- | --- | --- | --- | --- | --- |
 | Windows Server 2025 | x64 | `win-x64` | `windows-latest` | `windows-2025-vs2026` | n/a |
-| Windows 11 | Arm64 | `win-arm64` | `windows-11-vs2026-arm` | `windows-11-vs2026-arm64` | n/a |
+| Windows 11 version 25H2 | Arm64 | `win-arm64` | `windows-11-vs2026-arm` | `windows-11-vs2026-arm64` | n/a |
 | Ubuntu 26.04 LTS | x64 | `linux-x64` | `ubuntu-latest` | `ubuntu-26.04` | glibc shipped with Ubuntu 26.04 |
 | Ubuntu 26.04 LTS | Arm64 | `linux-arm64` | `ubuntu-26.04-arm` | `ubuntu-26.04-arm` | glibc shipped with Ubuntu 26.04 |
 | macOS 26 | Arm64 | `osx-arm64` | `macos-latest` | `macos-26-arm64` | n/a |
@@ -25,9 +25,13 @@ The images above were confirmed in [run 50296321802](https://github.com/ChrisPul
 
 Durability guarantees are covered separately by R07 ([#326](https://github.com/ChrisPulman/ReactiveDB/issues/326)); this table states only where the build, tests, recovery cycles and Native AOT consumer pass.
 
-The workflow runs for pull requests and releases, not for pushes to `main`. A merged commit therefore has no CI run of its own; cite the pull request or release run that tested it.
+All 12 jobs in the [R12 qualification run](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50410085649) passed the strict build, analyzer version check, full TUnit suite, exact library coverage, packaged Native AOT consumer and operational recovery drill. For [R12](https://github.com/ChrisPulman/ReactiveDB/issues/329), **zero warnings** means zero compiler or analyzer warnings from ReactiveDB; it does not mean that upstream native tools emit no diagnostics. The workflow runs for pull requests and releases, not for pushes to `main`. Cite the pull request or release run that tested a revision.
 
-On macOS Arm64 with .NET 11, the Native AOT consumer publish reports native debug-symbol warnings from the `microsoft.netcore.app.runtime.nativeaot.osx-arm64` 11.0.1 runtime pack: duplicate `contract-descriptor.c.o` and `contractpointerdata.cpp.o` debug map entries, and missing `_SwiftConcurrencyShims` and `Foundation` module caches. They come from the runtime pack's static libraries, not ReactiveDB code, and do not fail the job. The executable runs successfully, but its debug information can be incomplete. They recur in [run 50227217756](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50227217756/job/154908489930). Recheck after a runtime pack update; do not suppress them.
+### Known upstream warning: macOS 26 Arm64, .NET 11 Native AOT
+
+The [Arm64 macOS .NET 11 job](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50410085649/job/155534017217) recorded four `dsymutil` warnings from the `Microsoft.NETCore.App.Runtime.NativeAOT.osx-arm64` 11.0.1 runtime pack: duplicate debug-map entries for `contract-descriptor.c.o` and `contractpointerdata.cpp.o`, and missing Clang module caches for `_SwiftConcurrencyShims` and `Foundation`. [dotnet/runtime#138018](https://github.com/dotnet/runtime/issues/138018) reproduces these symptoms in a plain console app. These are upstream native tool diagnostics, not ReactiveDB compiler or analyzer warnings. The native executable runs successfully, but its debug information can be incomplete. The warnings remain visible and symbol generation stays enabled.
+
+## Workflow details
 
 Runner labels and CPU architectures follow the [GitHub hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 

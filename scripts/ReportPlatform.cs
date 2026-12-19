@@ -119,11 +119,13 @@ if (!string.IsNullOrWhiteSpace(summary))
     await File.AppendAllTextAsync(summary, report.ToString());
 }
 
+var expectedRid = $"{expected.Item1}-{expected.Item2.ToString().ToLowerInvariant()}";
+
 if (os != expected.Item1 || RuntimeInformation.OSArchitecture != expected.Item2
     || RuntimeInformation.ProcessArchitecture != expected.Item2
-    || !RuntimeInformation.RuntimeIdentifier.EndsWith($"-{expected.Item2.ToString().ToLowerInvariant()}", StringComparison.Ordinal))
+    || !string.Equals(RuntimeInformation.RuntimeIdentifier, expectedRid, StringComparison.Ordinal))
 {
-    throw new InvalidOperationException("Native OS, CPU, process or RID mismatch.");
+    throw new InvalidOperationException($"Native OS, CPU, process or RID mismatch. Expected {expectedRid}.");
 }
 
 static async Task<string> ReadMacProductVersionAsync()

@@ -123,8 +123,7 @@ try
     await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", configuration, runtime, strict, "-o", output);
     await RunAsync(Path.Combine(output, OperatingSystem.IsWindows() ? "Smoke.exe" : "Smoke"));
     await Console.Out.WriteLineAsync($"Verified ReactiveDB {version} on {framework} from the local package.");
-    if (useExistingPackage
-        && Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
+    if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
     {
         await RecordDependenciesAsync(Path.Combine(root.FullName, "obj", "project.assets.json"), summaryPath, framework, localHash);
     }
@@ -147,11 +146,32 @@ static async Task RecordDependenciesAsync(string assetsPath, string summaryPath,
 {
     await using var stream = File.OpenRead(assetsPath);
     using var assets = await JsonDocument.ParseAsync(stream);
+    var rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+    var nativeRuntimePack = $"Microsoft.NETCore.App.Runtime.NativeAOT.{rid}";
+    string? nativeRuntimeVersion = null;
+    foreach (var dependency in assets.RootElement.GetProperty("project").GetProperty("frameworks").GetProperty(framework).GetProperty("downloadDependencies").EnumerateArray())
+    {
+        if (!dependency.GetProperty("name").ValueEquals(nativeRuntimePack))
+        {
+            continue;
+        }
+
+        nativeRuntimeVersion = dependency.GetProperty("version").GetString();
+        break;
+    }
+
+    if (string.IsNullOrEmpty(nativeRuntimeVersion))
+    {
+        throw new InvalidDataException($"Missing Native AOT runtime pack {nativeRuntimePack} for {framework}.");
+    }
+
     var report = new StringBuilder();
     _ = report.AppendLine()
         .AppendLine($"### Restored package inventory ({framework})")
         .AppendLine()
         .AppendLine($"ReactiveDB artifact SHA-256: `{Convert.ToHexString(packageHash)}`")
+        .AppendLine()
+        .AppendLine($"Native AOT runtime pack: `{nativeRuntimePack}` `{nativeRuntimeVersion}`")
         .AppendLine()
         .AppendLine("| Package/version | NuGet SHA-512 |")
         .AppendLine("| --- | --- |");
