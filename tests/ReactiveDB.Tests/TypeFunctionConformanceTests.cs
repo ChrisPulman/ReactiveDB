@@ -61,6 +61,74 @@ public sealed class TypeFunctionConformanceTests
         }
     }
 
+    /// <summary>Formats, parses, subtracts, buckets and generates dates and timestamps outside the CLR range and below tick precision.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="sql">Query returning one value.</param>
+    /// <param name="expected">Expected value and CLR type.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT strftime(DATE '0044-03-15 BC', '%Y-%m-%d %G-W%V %y %e')", "-0043-03-15 -0043-W11 57 15")]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT strftime(TIMESTAMP '12000-01-01 10:11:12', '%c %A %j %U %W %-U %-W')", "12000-01-01 10:11:12 Saturday 001 00 00 0 0")]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT strftime('2024-01-01 10:11:12.123456789'::TIMESTAMP_NS, '%n %f %g%t%N')", "123456789 123456 123\t\n")]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT strftime(TIMESTAMP '-infinity', '%Y')", "-infinity")]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT strptime('12000-01-01 10:00:00', '%Y-%m-%d %H:%M:%S')::VARCHAR", "12000-01-01 10:00:00")]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT strptime('-0043-03-15', '%Y-%m-%d')::VARCHAR", "0044-03-15 00:00:00 BC")]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT strptime('20240229123456.123456789', '%Y%m%d%H%M%S.%n')::VARCHAR", "2024-02-29 12:34:56.123456789")]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT typeof(strptime('2024-01-01 00:00:00.000000001', '%Y-%m-%d %H:%M:%S.%n'))", "TIMESTAMP_NS")]
+    [Arguments("R15-TEMPORAL-FORMAT", "SELECT try_strptime('12000-02-30', '%Y-%m-%d')", null)]
+    [Arguments("R15-TEMPORAL-DIFF", "SELECT date_diff('day', DATE '0001-12-31 BC', DATE '0001-01-01')", 1L)]
+    [Arguments("R15-TEMPORAL-DIFF", "SELECT date_diff('year', DATE '2000-01-01', DATE '12000-01-01')", 10_000L)]
+    [Arguments("R15-TEMPORAL-DIFF", "SELECT date_sub('month', TIMESTAMP '12000-02-29 00:00:00', TIMESTAMP '9999-01-31 00:00:00')", -24_013L)]
+    [Arguments("R15-TEMPORAL-DIFF", "SELECT date_diff('nanosecond', '2024-01-01 00:00:00.000000001'::TIMESTAMP_NS, '2024-01-01 00:00:00.000000003'::TIMESTAMP_NS)", 2L)]
+    [Arguments("R15-TEMPORAL-DIFF", "SELECT date_diff('day', DATE 'infinity', DATE '2000-01-01')", null)]
+    [Arguments("R15-TEMPORAL-DIFF", "SELECT age(TIMESTAMP '12000-01-01 00:00:00', TIMESTAMP '2000-01-02 00:00:00')::VARCHAR", "119999 months 30 days 0 microseconds")]
+    [Arguments("R15-TEMPORAL-BUCKET", "SELECT time_bucket(INTERVAL '1 day', TIMESTAMP '12000-01-01 10:00:00')::VARCHAR", "12000-01-01 00:00:00")]
+    [Arguments("R15-TEMPORAL-BUCKET", "SELECT time_bucket(INTERVAL '1 month', DATE '0001-06-15 BC')::VARCHAR", "0001-06-01 BC")]
+    [Arguments("R15-TEMPORAL-BUCKET", "SELECT time_bucket(INTERVAL '1 day', TIMESTAMP 'infinity')::VARCHAR", "infinity")]
+    [Arguments("R15-TEMPORAL-BUCKET", "SELECT time_bucket(INTERVAL '1 microsecond', '2024-01-01 00:00:00.000001234'::TIMESTAMP_NS)::VARCHAR", "2024-01-01 00:00:00.000001")]
+    [Arguments("R15-TEMPORAL-SERIES", "SELECT max(v)::VARCHAR FROM generate_series(TIMESTAMP '9999-12-31 00:00:00', TIMESTAMP '10000-01-02 00:00:00', INTERVAL '1 day') t(v)", "10000-01-02 00:00:00")]
+    [Arguments("R15-TEMPORAL-SERIES", "SELECT count(*) FROM range(DATE '0001-12-30 BC', DATE '0001-01-02', INTERVAL '1 day') t(v)", 3L)]
+    [Arguments("R15-TEMPORAL-SERIES", "SELECT len(generate_series(TIMESTAMP '9999-12-31 00:00:00', TIMESTAMP '10000-01-01 00:00:00', INTERVAL '1 day'))", 2L)]
+    [Arguments("R15-TEMPORAL-SERIES", "SELECT count(*) FROM generate_series('2024-01-01 00:00:00.000000001'::TIMESTAMP_NS, '2024-01-01 00:00:00.000002'::TIMESTAMP_NS, INTERVAL 1 MICROSECOND)", 2L)]
+    public async Task ExtendedTemporal(string id, string sql, object? expected)
+    {
+        var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
+        foreach (var value in row.Values)
+        {
+            await Assert.That(value).IsEqualTo(expected).Because(id);
+        }
+    }
+
+    /// <summary>Pinned named-zone conversions and utility function contracts inside a write transaction.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="sql">Query returning one value.</param>
+    /// <param name="expected">Expected value and CLR type.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-ZONE", "SELECT timezone('America/Denver', TIMESTAMP '2001-07-16 20:38:40')::VARCHAR", "2001-07-17 02:38:40+00:00")]
+    [Arguments("R15-ZONE", "SELECT timezone('Europe/Paris', TIMESTAMPTZ '1990-09-29 12:00:00+00')::VARCHAR", "1990-09-29 14:00:00")]
+    [Arguments("R15-ZONE", "SELECT timezone('Australia/Sydney', TIMESTAMPTZ '2024-01-15 00:00:00+00')::VARCHAR", "2024-01-15 11:00:00")]
+    [Arguments("R15-ZONE", "SELECT timezone('Pacific/Auckland', TIMESTAMP '12000-01-01 00:00:00')::VARCHAR", "11999-12-31 11:00:00+00:00")]
+    [Arguments("R15-ZONE", "SELECT timezone('America/New_York', TIMESTAMP '2024-11-03 01:30:00')::VARCHAR", "2024-11-03 06:30:00+00:00")]
+    [Arguments("R15-ZONE", "SELECT timezone('Europe/London', TIMESTAMP '2024-03-31 01:30:00')::VARCHAR", "2024-03-31 01:30:00+00:00")]
+    [Arguments("R15-ZONE", "SELECT try_strptime('2024-03-10 02:30 America/New_York', '%Y-%m-%d %H:%M %Z')", null)]
+    [Arguments("R15-UTILITY", "SELECT hex(icu_sort_key('Abc', 'nocase'))", "01616263")]
+    [Arguments("R15-UTILITY", "SELECT icu_sort_key(NULL, 'nocase')", null)]
+    [Arguments("R15-UTILITY", "SELECT sleep_ms(1)", null)]
+    [Arguments("R15-UTILITY", "SELECT get_block_size('reactivedb')", null)]
+    [Arguments("R15-UTILITY", "SELECT typeof(stats(1))", "STRUCT(type VARCHAR, min VARCHAR, max VARCHAR, has_null BOOLEAN, has_no_null BOOLEAN)")]
+    public async Task ZonesAndUtilities(string id, string sql, object? expected) =>
+        _ = await new Database().WriteAsync(
+            async (transaction, token) =>
+            {
+                var row = await transaction.QuerySql(sql, token).SingleAsync(token);
+                foreach (var value in row.Values)
+                {
+                    await Assert.That(value).IsEqualTo(expected).Because(id);
+                }
+            },
+            CancellationToken.None);
+
     /// <summary>Named arithmetic retains overflow checking and validates its arity.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -236,33 +304,25 @@ public sealed class TypeFunctionConformanceTests
     [Arguments("R15-RECOVERY-NESTED", "MAP(INTEGER, VARCHAR)", "map([2,1],['x',NULL])", "map_contains_entry(v,2,'x') AND map_contains_entry(v,1,NULL)")]
     [Arguments("R15-RECOVERY-NESTED", "JSON", "'{\"n\":null}'::JSON", "v::VARCHAR = '{\"n\":null}'")]
     [Arguments("R15-RECOVERY-NESTED", "TYPE", "'MAP(INTEGER,VARCHAR[])'::TYPE", "v::VARCHAR = 'MAP(INTEGER, VARCHAR[])'")]
-    public async Task Persisted(string id, string declaration, string value, string predicate)
-    {
-        var directory = Directory.CreateTempSubdirectory();
-        var path = Path.Combine(directory.FullName, "typed.dbrx");
-        var token = CancellationToken.None;
-        try
-        {
-            await using (var file = await DatabaseFile.OpenAsync(path, new(), token))
-            {
-                _ = await file.ExecuteSqlAsync($"CREATE TABLE fixture (id INTEGER PRIMARY KEY, v {declaration})", token);
-                _ = await file.ExecuteSqlAsync($"INSERT INTO fixture VALUES (1, {value}), (2, NULL)", token);
-            }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task Persisted(string id, string declaration, string value, string predicate) =>
+        PersistAsync(id, declaration, value, predicate, static (file, token) => file.CheckpointAsync(token));
 
-            await using (var replayed = await DatabaseFile.OpenAsync(path, new(), token))
-            {
-                await CheckRecoveredAsync(replayed.Current, id, declaration, predicate);
-                await replayed.CheckpointAsync(token);
-            }
-
-            await using var recovered = await DatabaseFile.OpenAsync(path, new(), token);
-            await CheckRecoveredAsync(recovered.Current, id, declaration, predicate);
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
+    /// <summary>Checks extended temporal results through journal and format-3 checkpoint recovery.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="declaration">Canonical durable SQL type.</param>
+    /// <param name="value">Input expression in the type's domain.</param>
+    /// <param name="predicate">Assertion against the recovered value.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-TEMPORAL-FORMAT", "TIMESTAMP", "strptime('12000-01-01 10:00:00', '%Y-%m-%d %H:%M:%S')", "strftime(v, '%c') = '12000-01-01 10:00:00'")]
+    [Arguments("R15-TEMPORAL-FORMAT", "TIMESTAMP_NS", "strptime('1969-12-31 23:59:59.999999999', '%Y-%m-%d %H:%M:%S.%n')", "epoch_ns(v) = -1")]
+    [Arguments("R15-TEMPORAL-BUCKET", "DATE", "time_bucket(INTERVAL '1 month', DATE '0044-03-15 BC')", "v::VARCHAR = '0044-03-01 BC'")]
+    [Arguments("R15-TEMPORAL-SERIES", "TIMESTAMP[]", "generate_series(TIMESTAMP '9999-12-31 00:00', TIMESTAMP '10000-01-01 00:00', INTERVAL 1 DAY)", "len(v) = 2 AND strftime(v[2], '%Y') = '10000'")]
+    [Arguments("R15-ZONE", "TIMESTAMP WITH TIME ZONE", "timezone('Asia/Kolkata', TIMESTAMP '12000-01-01 05:30:00')", "v::VARCHAR = '12000-01-01 00:00:00+00:00'")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task PersistedExtended(string id, string declaration, string value, string predicate) =>
+        PersistAsync(id, declaration, value, predicate, static (file, token) => file.CheckpointFormat3Async(token));
 
     /// <summary>Runs a query and joins every output cell in row order.</summary>
     /// <param name="snapshot">Database contents.</param>
@@ -281,6 +341,41 @@ public sealed class TypeFunctionConformanceTests
         }
 
         return string.Join(',', actual);
+    }
+
+    /// <summary>Stores a value, then checks it after journal replay and after the given checkpoint.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="declaration">Canonical durable SQL type.</param>
+    /// <param name="value">Input expression in the type's domain.</param>
+    /// <param name="predicate">Assertion against the recovered value.</param>
+    /// <param name="checkpoint">Checkpoint applied after replay.</param>
+    /// <returns>Test completion.</returns>
+    private static async Task PersistAsync(string id, string declaration, string value, string predicate, Func<DatabaseFile, CancellationToken, ValueTask> checkpoint)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "typed.dbrx");
+        var token = CancellationToken.None;
+        try
+        {
+            await using (var file = await DatabaseFile.OpenAsync(path, new(), token))
+            {
+                _ = await file.ExecuteSqlAsync($"CREATE TABLE fixture (id INTEGER PRIMARY KEY, v {declaration})", token);
+                _ = await file.ExecuteSqlAsync($"INSERT INTO fixture VALUES (1, {value}), (2, NULL)", token);
+            }
+
+            await using (var replayed = await DatabaseFile.OpenAsync(path, new(), token))
+            {
+                await CheckRecoveredAsync(replayed.Current, id, declaration, predicate);
+                await checkpoint(replayed, token);
+            }
+
+            await using var recovered = await DatabaseFile.OpenAsync(path, new(), token);
+            await CheckRecoveredAsync(recovered.Current, id, declaration, predicate);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     /// <summary>Checks the declaration and both null and non-null rows after reopening.</summary>

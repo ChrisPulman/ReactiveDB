@@ -29,7 +29,7 @@ internal static class SqlTimezone
     /// <exception cref="FormatException">Unknown zone or unsupported operand.</exception>
     internal static object Convert(object zone, object value)
     {
-        if (zone is not string name || !TimeZoneInfo.TryFindSystemTimeZoneById(name, out var timezone))
+        if (zone is not string name || SqlZoneRules.Find(name) is not { } rules)
         {
             throw new FormatException("TIMEZONE requires a recognized named time zone.");
         }
@@ -39,22 +39,12 @@ internal static class SqlTimezone
             return new SqlExtendedTemporal(infinity.Count, infinity.IsAware ? SqlTemporalUnit.Microsecond : SqlTemporalUnit.Instant);
         }
 
-        if (timezone.Equals(TimeZoneInfo.Utc) && SqlExtendedTemporal.IsCalendar(value))
-        {
-            return SqlExtendedTemporal.Finite(
-                SqlExtendedTemporal.EpochNanoseconds(value),
-                SqlExtendedTemporal.Aware(value) ? SqlTemporalUnit.Microsecond : SqlTemporalUnit.Instant);
-        }
-
-        return value switch
-        {
-            DateTime timestamp => SqlExtendedTemporal.Finite(
-                SqlExtendedTemporal.EpochNanoseconds(timestamp) - ((Int128)timezone.GetUtcOffset(DateTime.SpecifyKind(timestamp, DateTimeKind.Unspecified)).Ticks * SqlExtendedTemporal.NanosPerTick),
-                SqlTemporalUnit.Instant),
-            DateTimeOffset instant => SqlExtendedTemporal.Finite(
-                SqlExtendedTemporal.EpochNanoseconds(instant) + ((Int128)timezone.GetUtcOffset(instant).Ticks * SqlExtendedTemporal.NanosPerTick),
-                SqlTemporalUnit.Microsecond),
-            _ => throw new FormatException("Named zone conversion requires a timestamp within the supported zone data range."),
-        };
+        var nanos = SqlExtendedTemporal.EpochNanoseconds(value);
+        var aware = SqlExtendedTemporal.Aware(value);
+        var offset = (aware ? rules.UtcOffset(nanos) : rules.LocalOffset(nanos, out _))
+            ?? throw new FormatException($"Pinned zone data ({SqlZoneRules.Version}) does not cover this timestamp in {name}.");
+        return aware
+            ? SqlExtendedTemporal.Finite(nanos + offset, SqlTemporalUnit.Microsecond)
+            : SqlExtendedTemporal.Finite(nanos - offset, SqlTemporalUnit.Instant);
     }
 }

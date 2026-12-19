@@ -19,6 +19,9 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
     /// <summary>Number of bytes packed into one hash input word.</summary>
     private const int HashWordLength = sizeof(int);
 
+    /// <summary>Version of the managed sort-key contract.</summary>
+    private const byte SortKeyVersion = 1;
+
     /// <summary>Whether case folding is requested.</summary>
     private readonly bool _case;
 
@@ -171,6 +174,18 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         }
 
         return left ?? right ?? Binary;
+    }
+
+    /// <summary>Encodes a binary-comparable key whose byte order matches <see cref="Compare(string?, string?)"/>.</summary>
+    /// <param name="value">Input text.</param>
+    /// <returns>Contract version byte followed by the UTF-8 comparison key.</returns>
+    internal byte[] SortKey(string value)
+    {
+        var key = Key(value);
+        var bytes = new byte[Encoding.UTF8.GetByteCount(key) + 1];
+        bytes[0] = SortKeyVersion;
+        _ = Encoding.UTF8.GetBytes(key, bytes.AsSpan(1));
+        return bytes;
     }
 
     /// <summary>Reads a scalar with the same replacement fallback as UTF8 encoding.</summary>

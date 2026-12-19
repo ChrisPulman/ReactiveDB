@@ -54,7 +54,7 @@ internal sealed class SqlDateParse
         string? declaration = null;
         if (args[1].Target is SqlLiteralReader<T> { Value: string format })
         {
-            declaration = SqlDateZone.Directive(format) >= 0 ? "TIMESTAMPTZ" : "TIMESTAMP";
+            declaration = SqlDateZone.Directive(format) >= 0 ? "TIMESTAMPTZ" : Declaration(format);
         }
         else if (args[1].Target is SqlDeclaredReader<T> { Constant: IList formats })
         {
@@ -156,27 +156,18 @@ internal sealed class SqlDateParse
         return CultureInfo.ReadOnly(culture);
     }
 
-    /// <summary>Truncates nine-digit nanoseconds to seven DateTime fractional digits.</summary>
-    /// <param name="text">Input.</param>
-    /// <returns>Normalized input.</returns>
-    private static string Nanoseconds(string text)
+    /// <summary>Selects the declared type of a constant layout without a zone field.</summary>
+    /// <param name="format">Layout.</param>
+    /// <returns>TIMESTAMP_NS when the layout reads nanoseconds, otherwise TIMESTAMP.</returns>
+    private static string Declaration(string format)
     {
-        const int width = 9;
-        const int discarded = 2;
-        if (text.Length < width)
+        var position = format.IndexOf('%', StringComparison.Ordinal);
+        while (position >= 0 && position < format.Length - 1 && format[position + 1] != 'n')
         {
-            return text;
+            position = format.IndexOf('%', position + "%n".Length);
         }
 
-        foreach (var character in text.AsSpan(text.Length - width))
-        {
-            if (!char.IsAsciiDigit(character))
-            {
-                return text;
-            }
-        }
-
-        return text.Remove(text.Length - discarded, discarded);
+        return position >= 0 && position < format.Length - 1 ? "TIMESTAMP_NS" : "TIMESTAMP";
     }
 
     /// <summary>Reads a timestamp using the cached layout.</summary>
@@ -192,24 +183,40 @@ internal sealed class SqlDateParse
                 cached.Format,
                 SqlDateZone.Directive(cached.Format),
                 selection,
-                (input, format) => (DateTime?)Read(cached with { Format = format, Selection = null }, input));
+                (input, format) => Wall(Read(cached with { Format = format, Selection = null }, input)));
+        }
+
+        if (cached.Nanos)
+        {
+            return SqlExtendedDateParse.Parse(text, cached.Format, true);
         }
 
         var pattern = cached.Pattern;
-        var year = cached.Year;
-        text = cached.Nanos ? Nanoseconds(text) : text;
-        if (!year)
+        var input = text;
+        if (!cached.Year)
         {
-            text += "|1900";
+            input += "|1900";
             pattern += "'|'yyyy";
         }
 
-        if (cached.Calendar)
-        {
-            return SqlCalendarInput.Parse(text, cached.Format, pattern, ParseCulture);
-        }
+        var value = cached.Calendar ? SqlCalendarInput.Parse(input, cached.Format, pattern, ParseCulture) : Exact(input, pattern);
+        return value ?? SqlExtendedDateParse.Parse(text, cached.Format, false);
+    }
 
-        return DateTime.TryParseExact(text, pattern, ParseCulture, DateTimeStyles.NoCurrentDateDefault, out var value) ? value : null;
+    /// <summary>Converts a parsed wall-clock value to a CLR timestamp for zone resolution.</summary>
+    /// <param name="value">Parsed timestamp or null.</param>
+    /// <returns>Microsecond timestamp, or null when absent or outside the CLR range.</returns>
+    private static DateTime? Wall(object? value) =>
+        value is SqlExtendedTemporal temporal ? SqlExtendedTemporal.Finite(temporal.Nanoseconds, SqlTemporalUnit.Microsecond) as DateTime? : value as DateTime?;
+
+    /// <summary>Parses a CLR-range timestamp with the translated invariant pattern.</summary>
+    /// <param name="input">Text.</param>
+    /// <param name="pattern">CLR pattern.</param>
+    /// <returns>Timestamp or null.</returns>
+    private static DateTime? Exact(string input, string pattern)
+    {
+        var parsed = DateTime.TryParseExact(input, pattern, ParseCulture, DateTimeStyles.NoCurrentDateDefault, out var value);
+        return parsed ? value : null;
     }
 
     /// <summary>Reads the first successful layout in source order.</summary>

@@ -28,7 +28,7 @@ internal sealed partial class SqlExpression<T>(
     /// <summary>Volatile functions prohibited inside tolerant expressions.</summary>
     private static readonly FrozenSet<string> VolatileFunctions = new[]
     {
-        "UUID", "UUIDV4", "UUIDV7", "GEN_RANDOM_UUID", "RANDOM", "SETSEED", "NEXTVAL", "CURRVAL",
+        "UUID", "UUIDV4", "UUIDV7", "GEN_RANDOM_UUID", "RANDOM", "SETSEED", "NEXTVAL", "CURRVAL", "SLEEP_MS",
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Null-propagating single-argument functions.</summary>
@@ -247,6 +247,7 @@ internal sealed partial class SqlExpression<T>(
         ?? SqlQuotient.Bind(name, args)
         ?? BindArithmeticAlias(name, args)
         ?? SqlDateParse.Bind(name, args)
+        ?? SqlUtilityFunctions.Bind(name, args)
         ?? ScalarFunction(name, args);
 
     /// <summary>Binds named arithmetic to the corresponding operator kernel.</summary>
