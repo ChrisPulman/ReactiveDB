@@ -3,7 +3,12 @@
 SQL file transfer is off by default. A host turns it on by naming one existing local directory:
 
 ```csharp
-var database = new Database { FileTransferRoot = "/srv/app/transfer" };
+using ReactiveDB;
+
+var transfer = Directory.CreateTempSubdirectory().FullName;
+var database = new Database { FileTransferRoot = transfer };
+_ = await database.ExecuteSqlAsync("CREATE TABLE items (id INTEGER PRIMARY KEY, label VARCHAR)", CancellationToken.None);
+long written = await database.ExecuteSqlAsync("COPY items TO 'items.csv'", CancellationToken.None);
 ```
 
 `DatabaseFile` has the same property. Set it to `null` to turn transfer off again. Without it, these statements raise `NotSupportedException("InterchangeUnsupported: …")`.

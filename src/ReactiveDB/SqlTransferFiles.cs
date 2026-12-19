@@ -56,21 +56,13 @@ internal static class SqlTransferFiles
 
             case SqlTransferFormat.Json:
             {
-                await foreach (var text in new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token).ConfigureAwait(false))
-                {
-                    rows.Add(Project(JsonRecord.Parse(text), targets));
-                }
-
+                await ReadRecordsAsync(new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token), JsonRecord.Parse, targets, rows, token).ConfigureAwait(false);
                 break;
             }
 
             default:
             {
-                await foreach (var record in Parquet.ReadAsync(stream, token).ConfigureAwait(false))
-                {
-                    rows.Add(Project(record, targets));
-                }
-
+                await ReadRecordsAsync(Parquet.ReadAsync(stream, token), static record => record, targets, rows, token).ConfigureAwait(false);
                 break;
             }
         }
@@ -143,8 +135,10 @@ internal static class SqlTransferFiles
     {
         using var reader = new StreamReader(stream, Utf8, true, BufferSize, leaveOpen: true);
         var number = 0L;
-        await foreach (var record in Csv.ReadAsync(reader, options.Csv, token).ConfigureAwait(false))
+        await using var cursor = Csv.ReadAsync(reader, options.Csv, token).GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
+            var record = cursor.Current;
             number++;
             if (number == 1 && options.Header)
             {
@@ -163,6 +157,28 @@ internal static class SqlTransferFiles
             }
 
             rows.Add(row);
+        }
+    }
+
+    /// <summary>Decodes named records and keeps the target fields.</summary>
+    /// <typeparam name="T">Source record type.</typeparam>
+    /// <param name="source">Source records.</param>
+    /// <param name="decode">Converts a record to named fields.</param>
+    /// <param name="targets">Target columns.</param>
+    /// <param name="rows">Destination rows.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>Completion.</returns>
+    private static async ValueTask ReadRecordsAsync<T>(
+        IAsyncEnumerable<T> source,
+        Func<T, IReadOnlyDictionary<string, object?>> decode,
+        string[] targets,
+        List<Row> rows,
+        CancellationToken token)
+    {
+        await using var cursor = source.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            rows.Add(Project(decode(cursor.Current), targets));
         }
     }
 
@@ -230,8 +246,10 @@ internal static class SqlTransferFiles
             writer.WriteStartArray();
         }
 
-        await foreach (var row in source.Rows.WithCancellation(token).ConfigureAwait(false))
+        await using var cursor = source.Rows.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
+            var row = cursor.Current;
             writer.WriteStartObject();
             foreach (var name in source.Names)
             {

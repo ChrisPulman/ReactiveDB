@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Frozen;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -23,6 +24,20 @@ internal sealed class SqlTransferOptions
         @"\A\s*(?<name>[A-Za-z_]+)(?:\s+(?<value>'(?:[^']|'')*'|[\w.+-]+))?\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Parquet codec names, case-insensitive.</summary>
+    private static readonly FrozenDictionary<string, ParquetCompression> Codecs = new Dictionary<string, ParquetCompression>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["uncompressed"] = ParquetCompression.Uncompressed,
+        ["none"] = ParquetCompression.Uncompressed,
+        ["snappy"] = ParquetCompression.Snappy,
+        ["gzip"] = ParquetCompression.Gzip,
+        ["brotli"] = ParquetCompression.Brotli,
+        ["lz4"] = ParquetCompression.Lz4Raw,
+        ["lz4_raw"] = ParquetCompression.Lz4Raw,
+        ["zstd"] = ParquetCompression.Zstandard,
+        ["zstandard"] = ParquetCompression.Zstandard,
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Gets the data format.</summary>
     internal SqlTransferFormat Format { get; private init; }
@@ -215,16 +230,9 @@ internal sealed class SqlTransferOptions
     /// <returns>Page codec.</returns>
     /// <exception cref="FormatException">Unknown codec.</exception>
     private static ParquetCompression ParseCodec(string name, SqlTransferFormat format) =>
-        Require("COMPRESSION", SqlTransferFormat.Parquet, format, name).ToUpperInvariant() switch
-        {
-            "UNCOMPRESSED" or "NONE" => ParquetCompression.Uncompressed,
-            "SNAPPY" => ParquetCompression.Snappy,
-            "GZIP" => ParquetCompression.Gzip,
-            "BROTLI" => ParquetCompression.Brotli,
-            "LZ4" or "LZ4_RAW" => ParquetCompression.Lz4Raw,
-            "ZSTD" or "ZSTANDARD" => ParquetCompression.Zstandard,
-            _ => throw new FormatException("Unsupported COMPRESSION. Supported codecs: uncompressed, snappy, gzip, brotli, lz4, zstd."),
-        };
+        Codecs.TryGetValue(Require("COMPRESSION", SqlTransferFormat.Parquet, format, name), out var codec)
+            ? codec
+            : throw new FormatException("Unsupported COMPRESSION. Supported codecs: uncompressed, snappy, gzip, brotli, lz4, zstd.");
 
     /// <summary>Rejects an option for a format that does not use it.</summary>
     /// <param name="name">Option name.</param>
