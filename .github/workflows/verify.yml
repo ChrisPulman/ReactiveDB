@@ -190,6 +190,9 @@ jobs:
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
       # Single-framework drills can replace the library's multi-target restore assets.
+      - name: Rehearse rollback with the pinned released Native AOT packages
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
       # R07: every lane (Linux, macOS and Windows on x64 and Arm64) has its own barrier calls, so each hard-kills a writer.
       - name: Drill process-kill crash consistency of durable acknowledgements
         run: dotnet run --file scripts/ProcessKillCrashTest.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
