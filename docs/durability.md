@@ -1,6 +1,6 @@
 # Persistence durability contract
 
-This page defines when a file-backed `DatabaseFile` write is durably acknowledged, the stable-storage protocol behind that acknowledgement, and the platform guarantees and limits. The machine-interruption evidence is in [power-loss-experiment.md](power-loss-experiment.md). The earlier probes are in [linux-publication-barriers.md](linux-publication-barriers.md) and [windows-publication-barriers.md](windows-publication-barriers.md).
+This page defines when a file-backed `DatabaseFile` write is durably acknowledged, the stable-storage protocol behind that acknowledgement, and the platform guarantees and limits. The machine-interruption evidence is in [power-loss-experiment.md](power-loss-experiment.md); the hosted process-kill drill is described under [Process-kill drill](#process-kill-drill). The earlier probes are in [linux-publication-barriers.md](linux-publication-barriers.md) and [windows-publication-barriers.md](windows-publication-barriers.md).
 
 ## Acknowledgement contract
 
@@ -43,17 +43,43 @@ A barrier failure **before** the rename deletes the staged file and throws; noth
 | --- | --- | --- | --- |
 | Linux | `fsync(2)` on a descriptor opened `O_RDONLY \| O_CLOEXEC` | `fsync(2)` on the directory. Every failure is fatal. | QEMU/KVM power-cut and crash-state experiments on ext4 and XFS ([power-loss-experiment.md](power-loss-experiment.md)). |
 | macOS | `fcntl(F_FULLFSYNC)`, which also asks the drive to flush its cache | `fcntl(F_FULLFSYNC)` on the directory. Every failure is fatal. | Unit tests and CI only; no machine interruption. |
-| Windows | `FlushFileBuffers` on a handle opened with `GENERIC_WRITE` and `FILE_FLAG_BACKUP_SEMANTICS` | Best effort: `FlushFileBuffers` on the directory. `ERROR_INVALID_FUNCTION`, `ERROR_ACCESS_DENIED` and `ERROR_NOT_SUPPORTED` from a directory are ignored, because Windows filesystems may refuse directory handles. | Unit tests, CI and the [Windows probe](windows-publication-barriers.md); no machine interruption. NTFS journals metadata, but Windows documents no directory durability guarantee for same-volume renames. |
+| Windows | `FlushFileBuffers` on a handle opened with `GENERIC_WRITE` and `FILE_FLAG_BACKUP_SEMANTICS` | `FlushFileBuffers` on a directory handle opened with `CreateFileW`, `GENERIC_WRITE`, `OPEN_EXISTING` and `FILE_FLAG_BACKUP_SEMANTICS`. Fails closed: if the directory cannot be opened or flushed (for example `ERROR_ACCESS_DENIED`, `ERROR_INVALID_FUNCTION` or `ERROR_NOT_SUPPORTED`), the operation throws. Nothing is skipped. | Unit tests against real NTFS directories, CI, the [Windows probe](windows-publication-barriers.md) and the process-kill drill; no machine interruption. Windows documents no directory durability guarantee for same-volume renames; NTFS journals the rename, and the directory flush forces that journal. |
 
-The calls are blittable `LibraryImport` P/Invokes and are Native AOT-compatible. Each OS uses only its own bindings.
+The calls are blittable `LibraryImport` P/Invokes and are Native AOT-compatible. Each OS uses only its own bindings. Every barrier is attempted exactly once; a failed barrier is reported and never retried.
+
+### Other durable publications
+
+`DatabaseBackup.WriteAsync`, `DatabaseRestore.RestoreAsync`, `Parquet.ExportAsync` (to a path) and `TableStorage.SaveAsync` use the same protocol: stage beside the destination, file barrier, same-directory rename, directory barrier. A successful return is a durable acknowledgement of that file. A barrier failure after the rename throws an `IOException` that marks the outcome as indeterminate. The QEMU harness power-cuts backup and restore with commits; the process-kill drill covers all four.
+
+### Assumptions
+
+The contract holds only when the storage stack below ReactiveDB keeps the promises that each barrier relies on:
+
+| Assumption | Why it matters | When it does not hold |
+| --- | --- | --- |
+| A completed flush is durable. | Every barrier treats a successful `fsync`, `F_FULLFSYNC` or `FlushFileBuffers` as "on stable media". | Drives or RAID controllers whose firmware acknowledges a flush while data is still in a volatile cache (lying firmware) can lose acknowledged commits. No software protocol can detect or repair this. Use enterprise drives with power-loss protection or a battery-backed controller cache. |
+| The volatile write cache is either flushed on request or disabled. | With the cache enabled, the barrier issues a cache flush (Linux block-layer FLUSH/FUA, macOS `F_FULLFSYNC`, Windows `FlushFileBuffers`). With the cache disabled, writes are durable on completion. | Mount options or drivers that drop flushes (Linux `nobarrier` on older kernels, `libeatmydata`, virtual disks with `cache=unsafe`, Windows "Turn off Windows write-cache buffer flushing on the device") make every barrier a no-op. On macOS, plain `fsync` does not flush the drive cache, which is why ReactiveDB uses `F_FULLFSYNC`. |
+| Sector writes are atomic, or torn sectors are detected. | ReactiveDB never overwrites a published file in place: commits and checkpoints are new files published by rename, and every checkpoint and journal segment carries checksums that recovery verifies. A torn write can therefore affect only an unacknowledged staged file, which recovery discards. | A device that tears a sector inside an already-flushed file (silent corruption at rest) is outside the contract. Recovery reports the checksum failure and refuses to open the damaged file rather than accepting it; restore from a backup. The crash-state experiments write whole 512-byte sectors and do not model torn sectors. |
+| The filesystem honours `fsync` on directories and orders renames after the flushed file data. | The directory barrier is what makes the published name survive. | ext4 and XFS were tested. Btrfs, ZFS, APFS and NTFS are expected to honour it but were not machine-interrupted. FUSE filesystems, overlay or union filesystems and interposers are unqualified. |
+| The database is on a local filesystem. | Barriers and the exclusive lease depend on local semantics. | Network filesystems (NFS, SMB/CIFS, cloud file shares) are unsupported: flush and rename semantics, close-to-open caching and lock behaviour differ by server and client configuration, so a successful return is not a durable acknowledgement there. |
 
 Limitations:
 
-- Only Linux has machine-interruption evidence, and only in virtual machines. The experiments assume the virtual disk honours flush exactly as the NBD log emulates. They cannot detect drive firmware or controllers that acknowledge a flush without persisting data. On such hardware no software protocol is durable.
-- On Linux, the guarantee depends on the filesystem honouring `fsync` on files and directories. That is true of ext4 and XFS, which were tested. Network filesystems, FUSE filesystems, mounts with `nobarrier`, and `eatmydata`-style interposers are unqualified.
+- Only Linux has machine-interruption evidence, and only in virtual machines. The experiments assume the virtual disk honours flush exactly as the NBD log emulates. They cannot detect drive firmware or controllers that acknowledge a flush without persisting data.
+- macOS and Windows have process-kill evidence (every hosted CI lane) and unit tests of their real barrier calls, but no machine-interruption evidence. A process kill keeps the operating-system cache, so it proves crash consistency of the protocol, not power-loss durability.
 - The directory that contains the database must already exist durably. ReactiveDB makes the `.wal` directory durable, but not the parent of the database path.
-- `DatabaseBackup`, `DatabaseRestore`, Parquet export and table storage still stage with `WriteThrough` and rename without namespace barriers. Their outputs are not durably acknowledged, so keep independent backups and verify restores.
 - Durability covers the database file and its adjacent `.wal` directory together. Preserve them together.
+
+### Process-kill drill
+
+[`scripts/ProcessKillCrashTest.cs`](../scripts/ProcessKillCrashTest.cs) runs on every CI lane (Linux, macOS and Windows on x64 and Arm64). A disposable child process commits rows with exact SHA-256 payloads, checkpoints in all three layouts, backs up and restores, exports Parquet and saves a table snapshot. It prints an acknowledgement only after each call returns. The parent kills the whole child process tree at a seeded point (40 rounds, seed 326 by default), then requires that:
+
+- the database passes `DatabaseIntegrity.CheckAsync` and reopens with normal recovery;
+- the recovered rows are an exact prefix of the history, at a version no older than the latest acknowledged commit or checkpoint, so an unacknowledged commit is either wholly present or wholly absent;
+- every acknowledged backup and restored database exists, and every published one passes the integrity check at its named version;
+- the Parquet export and table snapshot are complete and no older than their acknowledgements.
+
+Each child wait and verification is bounded by 120 seconds. Run it locally with `dotnet run --file scripts/ProcessKillCrashTest.cs [-- <rounds> <seed>]`.
 
 ## Qualifying another environment
 

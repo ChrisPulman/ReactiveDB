@@ -7,8 +7,8 @@ Machine-interruption evidence for [R07 (#326)](https://github.com/ChrisPulman/Re
 The harness, [`tests/ReactiveDB.PowerLoss`](../tests/ReactiveDB.PowerLoss), and the guest workload, [`tests/ReactiveDB.PowerLoss.Guest`](../tests/ReactiveDB.PowerLoss.Guest), are pure C#. The guest is published as a Native AOT linux-x64 binary.
 
 1. **Recording.** The host formats a fresh raw ext4 (128 MiB) or XFS (320 MiB) image. A pure C# NBD server serves it to QEMU as the guest's test disk (`cache=none`, so the guest sees a volatile write cache and sends flushes). The server handles requests one at a time in arrival order and logs every WRITE (with data), FLUSH, FUA flag and TRIM.
-2. **Workload.** A Fedora Cloud guest, booted with KVM and a cloud-init NoCloud seed ISO, mounts the test disk with default options. It runs `guest run`: it creates table `items`, then commits 24 rows, each with an exact SHA-256 payload, through `ExecuteSqlAsync`/`WriteAsync`. Every sixth commit it checkpoints, cycling through the legacy, paged and format 3 layouts.
-3. **Acknowledgements outside the failure domain.** After each call returns, the guest writes `ACK <version> <row>` to a virtio-serial port. The host receives that port over a socket and records each line at the current position in the block log. The block log and the acknowledgements therefore share one host timeline.
+2. **Workload.** A Fedora Cloud guest, booted with KVM and a cloud-init NoCloud seed ISO, mounts the test disk with default options. It runs `guest run`: it creates table `items`, then commits 24 rows, each with an exact SHA-256 payload, through `ExecuteSqlAsync`/`WriteAsync`. Every sixth commit it checkpoints, cycling through the legacy, paged and format 3 layouts, then writes a `DatabaseBackup` of the checkpointed version and restores that backup to a new database with `DatabaseRestore`.
+3. **Acknowledgements outside the failure domain.** After each call returns, the guest writes `ACK <version> <row>`, `CKPT <version> <layout>`, `BACKUP <version>` or `RESTORE <version>` to a virtio-serial port. The host receives that port over a socket and records each line at the current position in the block log. The block log and the acknowledgements therefore share one host timeline.
 4. **Power cut.** The host sends SIGKILL to QEMU after `DONE`, or, in random runs, as soon as the seeded acknowledgement count (21, seed 4242) arrives, while the guest is still committing.
 5. **Crash states** (CrashMonkey/ALICE style, seed 326 or 4242). The log is split into windows at each FLUSH. For each window, a crash state contains every request before the window's opening flush (completed FUA writes would also count, but none were issued). Then it adds one subset of the window's unflushed writes: none, all, or three seeded random subsets. The crash point is the end of the window. Every acknowledgement recorded before the next flush must survive.
 6. **Checking.** A second guest boots once. For each state, the host exports a copy-on-write overlay over NBD and hot-plugs it through QMP as a SCSI disk. The guest mounts the overlay (journal replay goes into a private overlay), runs `guest check` and unmounts. It then runs `e2fsck -fn` or `xfs_repair -n`. `guest check` runs `DatabaseIntegrity.CheckAsync`, opens the database with normal recovery, and requires rows `1..n` to have exactly the expected payloads at version `n + 1`.
@@ -18,7 +18,8 @@ A state passes only when all of the following hold:
 - the mount succeeds and fsck is clean;
 - the recovered state is an exact prefix of the commit history;
 - the integrity check passes;
-- the recovered version is at least the highest acknowledged version, or the database is absent and nothing was acknowledged.
+- the recovered version is at least the highest acknowledged version, or the database is absent and nothing was acknowledged;
+- every backup and restored database present passes the integrity check at its named version, and every acknowledged one is present.
 
 Any other result fails, including a silently accepted corruption or a missing acknowledged commit.
 
@@ -26,22 +27,22 @@ Any other result fails, including a silently accepted corruption or a missing ac
 
 `main` is `ead71870` (stage with `WriteThrough`, flush, rename; no directory barrier). The fix is this branch.
 
-| Build | Filesystem | Power cut | Requests (writes/flushes) | Acks | Checkpoints | Crash states | Failed |
+| Build | Filesystem | Power cut | Requests (writes/flushes) | Acks | Checkpoints (each with a backup and a restore) | Crash states | Failed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| main | ext4 | after `DONE` | 170 (104/66) | 25 | 4 | 226 | **150** |
-| main | ext4 | after ack 21 | 146 (90/56) | 21 | 3 | 193 | **122** |
-| main | XFS | after `DONE` | 128 (64/64) | 25 | 4 | 128 | **75** |
-| main | XFS | after ack 21 | 109 (55/54) | 21 | 3 | 110 | **62** |
-| fix | ext4 | after `DONE` | 331 (170/161) | 25 | 4 | 358 | 0 |
-| fix | ext4 | after ack 21 | 277 (143/134) | 21 | 3 | 299 | 0 |
-| fix | XFS | after `DONE` | 256 (97/159) | 25 | 4 | 194 | 0 |
-| fix | XFS | after ack 21 | 216 (82/134) | 21 | 3 | 164 | 0 |
+| main | ext4 | after `DONE` | 210 (128/82) | 25 | 4 | 282 | **192** |
+| main | ext4 | after ack 21 | 176 (108/68) | 21 | 3 | 235 | **158** |
+| main | XFS | after `DONE` | 160 (80/80) | 25 | 4 | 160 | **96** |
+| main | XFS | after ack 21 | 132 (66/66) | 21 | 3 | 132 | **78** |
+| fix | ext4 | after `DONE` | 423 (218/205) | 25 | 4 | 462 | 0 |
+| fix | ext4 | after ack 21 | 346 (179/167) | 21 | 3 | 377 | 0 |
+| fix | XFS | after `DONE` | 328 (125/203) | 25 | 4 | 250 | 0 |
+| fix | XFS | after ack 21 | 267 (102/165) | 21 | 3 | 204 | 0 |
 
 The acknowledgement count includes `ACK 1 0` for the table-creating commit. No run issued FUA or TRIM requests; the guest kernel turned FUA into flushes on the virtio disk.
 
-On `main`, 409 of 657 crash states failed. Each failure mounted cleanly, passed fsck and passed the integrity check, and recovered a valid prefix. Each one silently lacked the most recently acknowledged commit: the rename had been acknowledged, but no directory barrier made it durable before the filesystem's next journal commit. In 18 states the database did not exist at all after its creation had been acknowledged. Recovery never accepted a corrupted state.
+On `main`, 524 of 809 crash states failed. Each failure mounted cleanly, passed fsck and passed the integrity check, and every database, backup and restored copy present recovered a valid prefix. 407 states silently lacked the most recently acknowledged commit: the rename had been acknowledged, but no directory barrier made it durable before the filesystem's next journal commit. In 18 of them the database did not exist at all after its creation had been acknowledged. The other 117 recovered every acknowledged commit but lacked an acknowledged backup or restored database, for the same reason. Recovery never accepted a corrupted state.
 
-With the fix, all 1,015 crash states recovered every acknowledged commit with exact contents. The recording connection's abrupt close at the power cut is expected; no NBD protocol failure occurred. The per-run `summary.txt`, `results.tsv`, `requests.tsv` and `acknowledgements.tsv` files are in [`evidence/r07-power-loss`](evidence/r07-power-loss).
+With the fix, all 1,293 crash states recovered every acknowledged commit with exact contents, and every acknowledged backup and restored database at its named version. The recording connection's abrupt close at the power cut is expected; no NBD protocol failure occurred. The per-run `summary.txt`, `results.tsv`, `requests.tsv` and `acknowledgements.tsv` files are in [`evidence/r07-power-loss`](evidence/r07-power-loss).
 
 ## Environment
 
@@ -80,4 +81,4 @@ Use seed `326` with `done`, and seed `4242` with `random`, for both filesystems.
 - The virtual disk honours flush exactly as the NBD log models it: data written before a completed flush is durable, and later writes may persist in any subset. Drive firmware or controllers that acknowledge flushes without persisting data cannot be detected; on such hardware no software protocol is durable.
 - Crash states are bounded: for each flush window, the empty, full and three seeded random subsets of in-flight writes, not every subset. Writes are applied in whole 512-byte sectors, so torn sectors are not modelled.
 - Only Linux ext4 and XFS on Fedora 45 guest kernels were tested, in a virtual machine on a WSL2/Hyper-V host. Bare-metal hardware, macOS and Windows were not machine-interruption tested.
-- The workload covers commits, the three checkpoint layouts and journal pruning. Backup, restore, Parquet export and table storage were not exercised and do not use the barriers.
+- The workload covers commits, the three checkpoint layouts, journal pruning, backup and restore. Parquet export and table snapshots use the same barrier code path and are covered by unit tests and the hosted process-kill drill ([durability.md](durability.md#process-kill-drill)), not by power cuts.

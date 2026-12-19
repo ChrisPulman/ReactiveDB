@@ -1,6 +1,6 @@
-options: ExperimentOptions { Qemu = /usr/sbin/qemu-system-x86_64, BaseImage = ~/r07/images/base.qcow2, Guest = ~/r07/guest-fix/ReactiveDB.PowerLoss.Guest, Work = ~/r07/runs/matrix/fix-xfs-random, FileSystem = xfs, Commits = 24, Every = 6, Seed = 4242, RandomCut = True, Subsets = 3 }
+options: ExperimentOptions { Qemu = /usr/sbin/qemu-system-x86_64, BaseImage = /home/rpf/r07/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2, Guest = /home/rpf/r07/guest-fix/ReactiveDB.PowerLoss.Guest, Work = /home/rpf/r07/runs/matrix/fix-xfs-random, FileSystem = xfs, Commits = 24, Every = 6, Seed = 4242, RandomCut = True, Subsets = 3 }
 guest: READY 7.2.11-300.fc45.x86_64 e2fsprogs-1.47.4-2.fc45.x86_64 xfsprogs-7.1.1-1.fc45.x86_64 
 power cut after 21 acknowledgements (cut point 20, last line '')
-requests: 216 (writes 82, flushes 134, trims 0, fua 0)
-acknowledgements: 21, checkpoints: 3
-crash states: 164, passed: 164, failed: 0, nbd failures: 0
+requests: 267 (writes 102, flushes 165, trims 0, fua 0)
+acknowledgements: 21, checkpoints: 3, backups: 3, restores: 3
+crash states: 204, passed: 204, failed: 0, nbd failures: 0
