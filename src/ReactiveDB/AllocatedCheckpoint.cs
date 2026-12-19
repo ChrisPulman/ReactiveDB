@@ -39,26 +39,40 @@ internal sealed class AllocatedCheckpoint
     /// <summary>Page reachable only from the predecessor root.</summary>
     private const byte Retired = 2;
 
-    /// <summary>Directory records in image order.</summary>
-    private readonly List<Record> _records = [];
+    /// <summary>Prior records indexed by content for in-place publication.</summary>
+    private readonly Dictionary<string, Queue<Record>> _records = [];
 
     /// <summary>Allocation state for each declared page starting at page two.</summary>
     private byte[] _map = [];
 
-    /// <summary>Gets the reconstructed checkpoint image.</summary>
-    internal byte[] Payload { get; private set; } = [];
+    /// <summary>Reconstructed checkpoint image until ownership is transferred to recovery.</summary>
+    private ReadOnlyMemory<byte> _payload;
+
+    /// <summary>Additional work to perform while validating a root.</summary>
+    private enum ReadMode
+    {
+        /// <summary>Validate the allocation view only.</summary>
+        Validate = 0,
+
+        /// <summary>Reassemble the current checkpoint JSON for recovery.</summary>
+        Image = 1,
+
+        /// <summary>Index immutable fragments for the next physical publication.</summary>
+        Index = 2,
+    }
 
     /// <summary>Reads the active image and verifies the two allocation views agree.</summary>
     /// <param name="stream">Opened file.</param>
     /// <param name="active">Selected superblock.</param>
     /// <param name="prior">Other valid superblock, if present.</param>
     /// <param name="token">Cancels validation.</param>
+    /// <param name="forPublication">Indexes fragment digests without assembling the previous image.</param>
     /// <returns>Verified active checkpoint.</returns>
     /// <exception cref="InvalidDataException">Inconsistent predecessor.</exception>
-    internal static async ValueTask<AllocatedCheckpoint> ReadAsync(FileStream stream, byte[] active, byte[]? prior, CancellationToken token)
+    internal static async ValueTask<AllocatedCheckpoint> ReadAsync(FileStream stream, byte[] active, byte[]? prior, CancellationToken token, bool forPublication = false)
     {
         var current = new AllocatedCheckpoint();
-        await current.LoadAsync(stream, active, true, token).ConfigureAwait(false);
+        await current.LoadAsync(stream, active, forPublication ? ReadMode.Index : ReadMode.Image, token).ConfigureAwait(false);
         if (prior is not null)
         {
             if (!IsAllocated(prior)
@@ -71,7 +85,7 @@ internal sealed class AllocatedCheckpoint
             }
 
             var predecessor = new AllocatedCheckpoint();
-            await predecessor.LoadAsync(stream, prior, false, token).ConfigureAwait(false);
+            await predecessor.LoadAsync(stream, prior, ReadMode.Validate, token).ConfigureAwait(false);
             current.CheckPredecessor(predecessor);
         }
 
@@ -102,7 +116,7 @@ internal sealed class AllocatedCheckpoint
             stream.SetLength(((long)previous._map.Length + (long)FirstDataPage) * PageSize);
         }
 
-        var catalog = await WriteRecordsAsync(payload, generation, allocator, writer, previous?.ReusableRecords(), token).ConfigureAwait(false);
+        var catalog = await WriteRecordsAsync(payload, generation, allocator, writer, previous?._records, token).ConfigureAwait(false);
         var catalogIds = allocator.Reserve(Count(catalog.Length));
         await writer.ChainAsync(CatalogKind, catalogIds, catalog, token).ConfigureAwait(false);
         var mapIds = allocator.ReserveMap();
@@ -113,6 +127,15 @@ internal sealed class AllocatedCheckpoint
         EncodeSuperblock(root, publication, (ulong)allocator.Length + FirstDataPage, catalogIds[0], mapIds[0]);
         await writer.WriteAsync((ulong)publication.Slot, root, CancellationToken.None).ConfigureAwait(false);
         FlushToDisk(stream);
+    }
+
+    /// <summary>Transfers ownership of the reconstructed image to recovery.</summary>
+    /// <returns>Verified checkpoint bytes.</returns>
+    internal ReadOnlyMemory<byte> TakePayload()
+    {
+        var payload = _payload;
+        _payload = default;
+        return payload;
     }
 
     /// <summary>Flushes file contents and file length to stable storage.</summary>
@@ -150,7 +173,7 @@ internal sealed class AllocatedCheckpoint
             {
                 var ids = allocator.Reserve(Count(fragment.Length));
                 await writer.ChainAsync(DataKind, ids, payload.Slice(fragment.Offset, fragment.Length), token).ConfigureAwait(false);
-                directory.Add(new(ids, generation, fragment.Offset, fragment.Length));
+                directory.Add(new(ids, generation, fragment.Length));
             }
         }
 
@@ -245,20 +268,15 @@ internal sealed class AllocatedCheckpoint
     private static bool ValidRecord(ulong incarnation, ulong generation, ulong length, int size) =>
         incarnation != 0 && incarnation <= generation && length is > 0 and <= MaxFragment && size <= Array.MaxLength - (int)length;
 
-    /// <summary>Indexes complete immutable records, including repeated identical records.</summary>
-    /// <returns>Records keyed by fragment digest.</returns>
-    private Dictionary<string, Queue<Record>> ReusableRecords()
+    /// <summary>Indexes a verified fragment without keeping its bytes.</summary>
+    /// <param name="record">Physical record location.</param>
+    /// <param name="bytes">Verified fragment bytes.</param>
+    private void IndexRecord(Record record, byte[] bytes)
     {
-        var result = new Dictionary<string, Queue<Record>>(StringComparer.Ordinal);
-        foreach (var record in _records)
-        {
-            var key = Digest(Payload.AsMemory(record.Offset, record.Length));
-            ref var matches = ref CollectionsMarshal.GetValueRefOrAddDefault(result, key, out _);
-            matches ??= new();
-            matches.Enqueue(record);
-        }
-
-        return result;
+        var key = Digest(bytes);
+        ref var matches = ref CollectionsMarshal.GetValueRefOrAddDefault(_records, key, out _);
+        matches ??= new();
+        matches.Enqueue(record);
     }
 
     /// <summary>Checks that predecessor data is live or retired, never reusable.</summary>
@@ -279,11 +297,11 @@ internal sealed class AllocatedCheckpoint
     /// <summary>Validates reachability and optionally reconstructs the checkpoint image.</summary>
     /// <param name="stream">Opened checkpoint.</param>
     /// <param name="root">Selected root.</param>
-    /// <param name="materialize">Whether to assemble the image.</param>
+    /// <param name="mode">Whether to assemble the image, index fragments, or just verify reachability.</param>
     /// <param name="token">Cancels verification.</param>
     /// <returns>Completion of validation.</returns>
     /// <exception cref="InvalidDataException">Invalid allocation map or catalog.</exception>
-    private async ValueTask LoadAsync(FileStream stream, byte[] root, bool materialize, CancellationToken token)
+    private async ValueTask LoadAsync(FileStream stream, byte[] root, ReadMode mode, CancellationToken token)
     {
         var reader = new PageReader(stream, root);
         var mapRoot = Read(root, AllocationOffset);
@@ -315,17 +333,24 @@ internal sealed class AllocatedCheckpoint
                 throw Corrupt(id, incarnation, "fragment length differs from catalog");
             }
 
-            if (materialize)
+            if (mode == ReadMode.Image)
             {
-                _records.Add(new(record.Pages, incarnation, size, (int)length));
                 output.Write(record.Bytes);
+            }
+            else if (mode == ReadMode.Index)
+            {
+                IndexRecord(new(record.Pages, incarnation, (int)length), record.Bytes);
             }
 
             size += (int)length;
         }
 
         reader.CheckAllocation(_map);
-        Payload = output.ToArray();
+        _payload = output.GetBuffer().AsMemory(0, (int)output.Length);
+
+        // The returned memory owns the buffer now; the stream need not retain it until async disposal.
+        output.SetLength(0);
+        output.Capacity = 0;
     }
 
     /// <summary>Allocates only pages free in the active allocation view, otherwise appends.</summary>
@@ -544,7 +569,6 @@ internal sealed class AllocatedCheckpoint
     /// <summary>Reference to a single immutable fragment chain.</summary>
     /// <param name="Pages">Physical pages, starting at its root.</param>
     /// <param name="Generation">Allocation incarnation.</param>
-    /// <param name="Offset">Offset in the source image.</param>
     /// <param name="Length">Fragment byte count.</param>
-    private sealed record Record(ulong[] Pages, ulong Generation, int Offset, int Length);
+    private sealed record Record(ulong[] Pages, ulong Generation, int Length);
 }

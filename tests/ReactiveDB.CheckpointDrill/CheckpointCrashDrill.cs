@@ -108,7 +108,7 @@ internal static class CheckpointCrashDrill
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.Asynchronous | FileOptions.WriteThrough);
         var (active, prior, slot) = await ReadRootsAsync(stream, token).ConfigureAwait(false);
         var priorEnd = (long)Read(active, PageCountOffset) * PageSize;
-        var previous = await AllocatedCheckpoint.ReadAsync(stream, active, prior, token).ConfigureAwait(false);
+        var previous = await AllocatedCheckpoint.ReadAsync(stream, active, prior, token, forPublication: true).ConfigureAwait(false);
         var identity = new Guid(active.AsSpan(IdentityOffset, GuidSize));
         var publication = new AllocatedCheckpoint.Publication(snapshot.Version, snapshot.CommitId, identity, AcknowledgedCommit, 1 - slot);
         var observer = new WriterBoundary(phase, priorEnd);

@@ -185,7 +185,7 @@ internal static class CheckpointPageFile
             return null;
         }
 
-        var checkpoint = await AllocatedCheckpoint.ReadAsync(stream, active, prior, token).ConfigureAwait(false);
+        var checkpoint = await AllocatedCheckpoint.ReadAsync(stream, active, prior, token, forPublication: true).ConfigureAwait(false);
         var boundary = (long)AllocatedCheckpointPage.Read(active, SequenceOffset);
         if (sequence <= boundary)
         {
@@ -223,11 +223,11 @@ internal static class CheckpointPageFile
         var count = (ulong)(length / PageSize);
         var (superblock, prior, _) = await ReadRootsAsync(stream, cancellationToken).ConfigureAwait(false);
         var generation = BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(GenerationOffset));
-        byte[] payload;
+        ReadOnlyMemory<byte> payload;
         if (IsAllocated(superblock))
         {
             var checkpoint = await AllocatedCheckpoint.ReadAsync(stream, superblock, prior, cancellationToken).ConfigureAwait(false);
-            payload = checkpoint.Payload;
+            payload = checkpoint.TakePayload();
         }
         else
         {

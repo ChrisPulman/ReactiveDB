@@ -499,7 +499,7 @@ public sealed class AllocatedCheckpointTests
         if (stream.Length != 0)
         {
             var roots = await ReadRootsAsync(stream, CancellationToken.None);
-            previous = await AllocatedCheckpoint.ReadAsync(stream, roots.Active, roots.Prior, CancellationToken.None);
+            previous = await AllocatedCheckpoint.ReadAsync(stream, roots.Active, roots.Prior, CancellationToken.None, forPublication: true);
             slot = 1 - roots.Slot;
         }
 

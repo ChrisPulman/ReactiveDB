@@ -30,8 +30,8 @@ internal static class LargeCheckpointDrill
     /// <summary>Maximum retained managed bytes after recovery and a full collection.</summary>
     private const long MaximumRetainedBytes = 640L * MiB;
 
-    /// <summary>Maximum sampled managed memory during the operation.</summary>
-    private const long MaximumSampledBytes = 2_560L * MiB;
+    /// <summary>Maximum sampled managed memory above the retained snapshot baseline.</summary>
+    private const long MaximumManagedOverhead = 2_048L * MiB;
 
     /// <summary>Minimum disk headroom required before starting.</summary>
     private const long MinimumDiskBytes = 2_048L * MiB;
@@ -67,7 +67,7 @@ internal static class LargeCheckpointDrill
         {
             long peakManaged = 0;
             long fileBytes;
-            long retained;
+            DatabaseSnapshot recovered;
             await using (new Timer(
                 _ =>
                 {
@@ -89,19 +89,23 @@ internal static class LargeCheckpointDrill
                 SampleInterval))
             {
                 fileBytes = await PublishAsync(path, timeout.Token).ConfigureAwait(false);
-                retained = await VerifyAsync(path, timeout.Token).ConfigureAwait(false);
+                recovered = await VerifyAsync(path, timeout.Token).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             }
 
+            var retained = GC.GetTotalMemory(forceFullCollection: true);
+            GC.KeepAlive(recovered);
             using var process = Process.GetCurrentProcess();
             var resident = process.PeakWorkingSet64;
-            if (resident > MaximumResidentBytes || peakManaged > MaximumSampledBytes || retained > MaximumRetainedBytes)
+            var overhead = peakManaged - retained;
+            if (resident > MaximumResidentBytes || overhead > MaximumManagedOverhead || retained > MaximumRetainedBytes)
             {
-                throw new InvalidDataException($"Large checkpoint exceeded the memory envelope: peak resident={resident}, sampled peak managed={peakManaged}, retained managed={retained} bytes.");
+                throw new InvalidDataException(
+                    $"Large checkpoint exceeded the memory envelope: peak resident={resident}, sampled overhead={overhead}, retained managed={retained} bytes.");
             }
 
             await Console.Out.WriteLineAsync(
                 $"PASS: {RowCount} MiB logical data, {Updates} updates, {fileBytes} file bytes, {resident} peak resident bytes, "
-                + $"{peakManaged} sampled peak managed bytes, {retained} retained managed bytes.").ConfigureAwait(false);
+                + $"{peakManaged} sampled peak managed bytes, {retained} retained managed bytes, {overhead} sampled overhead bytes.").ConfigureAwait(false);
         }
         finally
         {
@@ -146,12 +150,12 @@ internal static class LargeCheckpointDrill
         return highWater;
     }
 
-    /// <summary>Verifies every recovered row and measures retained managed memory.</summary>
+    /// <summary>Verifies every recovered row and returns the held snapshot for the retained-memory baseline.</summary>
     /// <param name="path">Large fixture path.</param>
     /// <param name="token">Cancels recovery.</param>
-    /// <returns>Bytes remaining live while holding the recovered snapshot.</returns>
+    /// <returns>The verified recovered snapshot.</returns>
     /// <exception cref="InvalidDataException">Unexpected commit, row count or contents.</exception>
-    private static async Task<long> VerifyAsync(string path, CancellationToken token)
+    private static async Task<DatabaseSnapshot> VerifyAsync(string path, CancellationToken token)
     {
         var recovered = await DatabaseIntegrity.CheckAsync(path, Schema, token).ConfigureAwait(false);
         var rows = recovered.Open(Items).Current.Rows;
@@ -170,8 +174,6 @@ internal static class LargeCheckpointDrill
             }
         }
 
-        var retained = GC.GetTotalMemory(forceFullCollection: true);
-        GC.KeepAlive(recovered);
-        return retained;
+        return recovered;
     }
 }
