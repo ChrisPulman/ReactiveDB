@@ -84,7 +84,7 @@ public static class SqlExtensions
             return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs));
         }
 
-        var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null);
+        var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null, layout);
         return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs));
 
         SqlOrigin? Origin(string?[]? types, ISqlStruct?[]? structs) => layout is null && types is null && structs is null ? null : new(layout, statement, types, structs);
@@ -145,6 +145,9 @@ public static class SqlExtensions
         /// <summary>First row of a percentage page.</summary>
         private readonly int _percentOffset;
 
+        /// <summary>Aggregate lowered onto the vector batch kernels, if any.</summary>
+        private readonly SqlVectorizedPlan? _vectorized;
+
         /// <summary>Original statement cancellation for independently enumerated scalar projections.</summary>
         private CancellationToken _token;
 
@@ -155,6 +158,7 @@ public static class SqlExtensions
         /// <param name="visible">Optional join wildcard projection.</param>
         /// <param name="queries">Bound subquery values.</param>
         /// <param name="operands">Dependent results attached to each input row.</param>
+        /// <param name="layout">Layout of a directly scanned table whose records are the rows.</param>
         /// <exception cref="FormatException">Unsupported syntax or duplicate projection.</exception>
         public SqlPlan(
             IAsyncEnumerable<T> source,
@@ -162,7 +166,8 @@ public static class SqlExtensions
             IReadOnlyDictionary<string, Func<T, object?>> columns,
             string[]? visible,
             SqlSubqueries? queries,
-            SqlDependent<T>? operands)
+            SqlDependent<T>? operands,
+            SqlLayout? layout = null)
         {
             ArgumentNullException.ThrowIfNull(columns);
             _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
@@ -201,8 +206,7 @@ public static class SqlExtensions
             else if (grouped)
             {
                 _aggregate = new(_names, group, _mapping, order, having, SqlComparison.Values, queries);
-                _order = _aggregate.Order;
-                CastTypes = _aggregate.Declarations();
+                (_vectorized, _order, CastTypes) = (_aggregate.Vectorize(layout, match.Groups["filter"].Value, _mapping), _aggregate.Order, _aggregate.Declarations());
             }
             else
             {
@@ -243,6 +247,7 @@ public static class SqlExtensions
         public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
         {
             SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, _limit, _offset, _aggregate is not null, _window is not null);
+            SqlExplain.Vectorized(_vectorized);
             if (_pipeline is null && _percent == 0 && _order.Length == 0 && !RequiresMaterialization)
             {
                 _token = cancellationToken;

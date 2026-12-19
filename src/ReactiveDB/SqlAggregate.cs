@@ -742,6 +742,9 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Shared non-null sentinel for COUNT(*).</summary>
         private static readonly object Wildcard = new();
 
+        /// <summary>Gets the shared argument reader of COUNT(*).</summary>
+        internal static Func<T, object?> AllRows { get; } = static _ => Wildcard;
+
         /// <summary>Gets an optional enclosing lexical scope.</summary>
         internal SqlCorrelation? Outer { get; init; }
 
@@ -1061,7 +1064,7 @@ internal sealed partial class SqlAggregate<T>
                     throw new FormatException("Only COUNT accepts a wildcard.");
                 }
 
-                return new(operation, static _ => Wildcard, false, filter);
+                return new(operation, AllRows, false, filter);
             }
 
             if (IsBoolean(operation))

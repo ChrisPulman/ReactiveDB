@@ -48,6 +48,11 @@ internal sealed partial class SqlAggregate<T>
         Action<Dictionary<string, object?>>? sink,
         CancellationToken cancellationToken)
     {
+        if (_vectorized is { } plan)
+        {
+            return await ReduceVectorAsync(plan, source, sink, cancellationToken).ConfigureAwait(false);
+        }
+
         var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.WithCollations(_keys.ConvertAll(SqlCollatedReader<T>.Policy).ToArray()));
         var key = new object?[_keys.Count];
         if (_keys.Count == 0)
@@ -179,6 +184,15 @@ internal sealed partial class SqlAggregate<T>
             values[_keys.Count + index] = SqlPairedStats.Supports(item.Operation) ? states[index].Selected : Finish(item, states[index]);
         }
 
+        Publish(values, results, sink);
+    }
+
+    /// <summary>Applies HAVING to completed key and result slots and publishes the projected row.</summary>
+    /// <param name="values">Key and result slots.</param>
+    /// <param name="results">Accepted output rows.</param>
+    /// <param name="sink">Optional completed output consumer.</param>
+    private void Publish(object?[] values, List<Dictionary<string, object?>> results, Action<Dictionary<string, object?>>? sink)
+    {
         if (_having is not null && _having(values) != true)
         {
             return;

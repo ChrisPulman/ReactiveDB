@@ -1,0 +1,106 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Reads table records into reusable typed column batches for one execution.</summary>
+internal sealed class SqlVectorizedScan
+{
+    /// <summary>Records per batch.</summary>
+    internal const int Capacity = 2048;
+
+    /// <summary>Validity words per batch.</summary>
+    private const int Words = Capacity / VectorColumns.BitsPerWord;
+
+    /// <summary>Record offset and stored type of each slot.</summary>
+    private readonly (int Offset, SqlVectorizedKind Kind)[] _columns;
+
+    /// <summary>Integer values by slot; empty for double slots.</summary>
+    private readonly long[][] _integers;
+
+    /// <summary>Double values by slot; empty for integer slots.</summary>
+    private readonly double[][] _doubles;
+
+    /// <summary>Non-null row bits by slot.</summary>
+    private readonly ulong[][] _validity;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlVectorizedScan"/> class.</summary>
+    /// <param name="columns">Record offset and stored type of each slot.</param>
+    internal SqlVectorizedScan((int Offset, SqlVectorizedKind Kind)[] columns)
+    {
+        _columns = columns;
+        _integers = new long[columns.Length][];
+        _doubles = new double[columns.Length][];
+        _validity = new ulong[columns.Length][];
+        for (var slot = 0; slot < columns.Length; slot++)
+        {
+            var real = columns[slot].Kind == SqlVectorizedKind.Double;
+            _integers[slot] = real ? [] : new long[Capacity];
+            _doubles[slot] = real ? new double[Capacity] : [];
+            _validity[slot] = new ulong[Words];
+        }
+    }
+
+    /// <summary>Gets the number of records in the current batch.</summary>
+    internal int Count { get; private set; }
+
+    /// <summary>Reads the next batch of records.</summary>
+    /// <param name="cursor">Record source.</param>
+    /// <param name="token">Cancels between records.</param>
+    /// <returns>Whether the batch is full, so more records may follow.</returns>
+    internal async ValueTask<bool> FillAsync(IAsyncEnumerator<SqlRecord> cursor, CancellationToken token)
+    {
+        foreach (var mask in _validity)
+        {
+            Array.Clear(mask);
+        }
+
+        Count = 0;
+        while (Count < Capacity && await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            Read(cursor.Current.Values, Count);
+            Count++;
+        }
+
+        return Count == Capacity;
+    }
+
+    /// <summary>Gets an integer slot of the current batch.</summary>
+    /// <param name="slot">Integer slot.</param>
+    /// <returns>Borrowed flat column.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal VectorColumn<long> Integers(int slot) => VectorColumns.Flat<long>(_integers[slot].AsMemory(0, Count), _validity[slot]);
+
+    /// <summary>Gets a double slot of the current batch.</summary>
+    /// <param name="slot">Double slot.</param>
+    /// <returns>Borrowed flat column.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal VectorColumn<double> Doubles(int slot) => VectorColumns.Flat<double>(_doubles[slot].AsMemory(0, Count), _validity[slot]);
+
+    /// <summary>Copies one record into every slot.</summary>
+    /// <param name="values">Stored record values.</param>
+    /// <param name="row">Batch row.</param>
+    private void Read(object?[] values, int row)
+    {
+        for (var slot = 0; slot < _columns.Length; slot++)
+        {
+            var (offset, kind) = _columns[slot];
+            if (values[offset] is not { } value)
+            {
+                continue;
+            }
+
+            _validity[slot][row / VectorColumns.BitsPerWord] |= 1UL << (row % VectorColumns.BitsPerWord);
+            if (kind == SqlVectorizedKind.Double)
+            {
+                _doubles[slot][row] = (double)value;
+            }
+            else
+            {
+                _integers[slot][row] = kind == SqlVectorizedKind.Int32 ? (int)value : (long)value;
+            }
+        }
+    }
+}
