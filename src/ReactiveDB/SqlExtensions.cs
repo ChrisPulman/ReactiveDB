@@ -94,6 +94,12 @@ public static class SqlExtensions
     /// <typeparam name="T">The row type.</typeparam>
     private sealed class SqlPlan<T> : ISqlSetProjection
     {
+        /// <summary>WHERE capture group name.</summary>
+        private const string FilterGroup = "filter";
+
+        /// <summary>HAVING capture group name.</summary>
+        private const string HavingGroup = "having";
+
         /// <summary>Shared scalar result layout.</summary>
         private readonly SqlRowProjector<T> _projector;
 
@@ -145,7 +151,7 @@ public static class SqlExtensions
         /// <summary>First row of a percentage page.</summary>
         private readonly int _percentOffset;
 
-        /// <summary>Aggregate lowered onto the vector batch kernels, if any.</summary>
+        /// <summary>Scan or aggregate lowered onto the vector batch kernels, if any.</summary>
         private readonly SqlVectorizedPlan? _vectorized;
 
         /// <summary>Original statement cancellation for independently enumerated scalar projections.</summary>
@@ -189,8 +195,7 @@ public static class SqlExtensions
             var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlWindowExpressions.Contains(name));
             var order = match.Groups["order"].Value;
             var group = match.Groups["group"].Value;
-            var having = match.Groups["having"].Value;
-            var grouped = IsGrouped(aggregate, group, having);
+            var grouped = IsGrouped(aggregate, group, match.Groups[HavingGroup].Value);
             var definitions = SqlWindowNames.Parse(match.Groups["windows"].Value);
             var qualify = match.Groups["qualify"].Value;
             if (Array.Exists(_names, SqlWindowExpressions.Contains))
@@ -205,8 +210,8 @@ public static class SqlExtensions
             }
             else if (grouped)
             {
-                _aggregate = new(_names, group, _mapping, order, having, SqlComparison.Values, queries);
-                (_vectorized, _order, CastTypes) = (_aggregate.Vectorize(layout, match.Groups["filter"].Value, _mapping), _aggregate.Order, _aggregate.Declarations());
+                _aggregate = new(_names, group, _mapping, order, match.Groups[HavingGroup].Value, SqlComparison.Values, queries);
+                (_vectorized, _order, CastTypes) = (_aggregate.Vectorize(layout, match.Groups[FilterGroup].Value, _mapping), _aggregate.Order, _aggregate.Declarations());
             }
             else
             {
@@ -223,6 +228,8 @@ public static class SqlExtensions
             {
                 _pipeline = BindDistinct(distinct, expansion, queries);
             }
+
+            _vectorized = VectorizeSelect(layout, match);
         }
 
         /// <summary>Gets projected column names, including aggregate aliases.</summary>
@@ -309,7 +316,7 @@ public static class SqlExtensions
         private Func<CancellationToken, IAsyncEnumerable<Row>> ExpandLists(Match match, string[]? distinct)
         {
             var groups = match.Groups;
-            if (groups["group"].Success || groups["having"].Success || groups["qualify"].Success || groups["windows"].Success)
+            if (groups["group"].Success || groups[HavingGroup].Success || groups["qualify"].Success || groups["windows"].Success)
             {
                 throw new FormatException("Use a derived table to group or window expanded rows.");
             }
@@ -408,6 +415,29 @@ public static class SqlExtensions
                     cancellationToken.ThrowIfCancellationRequested();
                     var item = sorted[index + _offset];
                     yield return Output(item.Row, item.Slot, outputs);
+                }
+
+                yield break;
+            }
+
+            await foreach (var row in ScanRows(projector, conversions, cancellationToken).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+        }
+
+        /// <summary>Streams unordered records through the scalar or batch predicate path.</summary>
+        /// <param name="projector">Bound projection and conversions.</param>
+        /// <param name="conversions">Optional set operand conversions.</param>
+        /// <param name="cancellationToken">Enumeration cancellation.</param>
+        /// <returns>Matching projected rows.</returns>
+        private async IAsyncEnumerable<Row> ScanRows(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            if (_vectorized is not null)
+            {
+                await foreach (var record in _vectorized.ScanAsync((IAsyncEnumerable<SqlRecord>)_source, _limit, _offset, cancellationToken).ConfigureAwait(false))
+                {
+                    yield return projector.Project((T)(object)record, conversions);
                 }
 
                 yield break;
@@ -592,6 +622,15 @@ public static class SqlExtensions
             }
         }
 
+        /// <summary>Lowers streaming direct projections while retaining existing aggregate plans.</summary>
+        /// <param name="layout">Optional directly scanned layout.</param>
+        /// <param name="match">Parsed statement.</param>
+        /// <returns>The supported vector plan, or null.</returns>
+        private SqlVectorizedPlan? VectorizeSelect(SqlLayout? layout, Match match) =>
+            _pipeline is null && !RequiresMaterialization && _order.Length == 0 && _percent == 0
+                ? SqlVectorizedPlan.Select(layout, _names, _mapping, match.Groups[FilterGroup].Value)
+                : _vectorized;
+
         /// <summary>Resolves parameter cells before selecting the input access path.</summary>
         /// <param name="source">Input relation.</param>
         /// <param name="match">Current query.</param>
@@ -607,7 +646,7 @@ public static class SqlExtensions
             SqlColumns expansion)
         {
             queries?.BindInputs(match, _mapping, operands);
-            var filter = match.Groups["filter"].Value;
+            var filter = match.Groups[FilterGroup].Value;
             if (filter.Contains("COLUMNS", StringComparison.OrdinalIgnoreCase))
             {
                 filter = expansion.Filter(filter);

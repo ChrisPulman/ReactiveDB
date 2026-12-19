@@ -4,13 +4,13 @@
 
 namespace ReactiveDB;
 
-/// <summary>A table scan, optional filter and (grouped) aggregate lowered onto the vector batch kernels.</summary>
+/// <summary>A table scan, optional filter and direct projection or (grouped) aggregate lowered onto the vector batch kernels.</summary>
 /// <remarks>
 /// Results equal the row engine's: integer sums are exact and finish as <see cref="decimal"/>; DOUBLE sums
 /// accumulate in <see cref="decimal"/> in input order, as the row engine does. DOUBLE comparisons, DOUBLE MIN/MAX and
 /// grouped DOUBLE values stay on the row engine because it compares doubles through <see cref="decimal"/>.
 /// </remarks>
-internal sealed class SqlVectorizedPlan
+internal sealed partial class SqlVectorizedPlan
 {
     /// <summary>Row count operation.</summary>
     private const string CountOperation = "COUNT";
@@ -57,7 +57,14 @@ internal sealed class SqlVectorizedPlan
     internal SqlVectorizedPlan(SqlLayout layout, VectorExecution mode) => (_layout, _mode) = (layout, mode);
 
     /// <summary>Gets the vectorized operators, for EXPLAIN.</summary>
-    internal string Operators => (_filter is null ? "scan, " : "scan, filter, ") + (_key < 0 ? "aggregate" : "grouped aggregate");
+    internal string Operators
+    {
+        get
+        {
+            var operation = _key < 0 ? "aggregate" : "grouped aggregate";
+            return (_filter is null ? "scan, " : "scan, filter, ") + (_projection ? "projection" : operation);
+        }
+    }
 
     /// <summary>Gets the number of batches processed.</summary>
     internal long Batches => Interlocked.Read(ref _batches);

@@ -48,8 +48,10 @@ internal sealed class SqlVectorizedScan
     /// <summary>Reads the next batch of records.</summary>
     /// <param name="cursor">Record source.</param>
     /// <param name="token">Cancels between records.</param>
+    /// <param name="records">Optional buffer retaining records for direct projection.</param>
+    /// <param name="maximumRows">Maximum records needed by the remaining page.</param>
     /// <returns>Whether the batch is full, so more records may follow.</returns>
-    internal async ValueTask<bool> FillAsync(IAsyncEnumerator<SqlRecord> cursor, CancellationToken token)
+    internal async ValueTask<bool> FillAsync(IAsyncEnumerator<SqlRecord> cursor, CancellationToken token, SqlRecord[]? records = null, int maximumRows = Capacity)
     {
         foreach (var mask in _validity)
         {
@@ -57,14 +59,19 @@ internal sealed class SqlVectorizedScan
         }
 
         Count = 0;
-        while (Count < Capacity && await cursor.MoveNextAsync().ConfigureAwait(false))
+        while (Count < maximumRows && await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
             Read(cursor.Current.Values, Count);
+            if (records is not null)
+            {
+                records[Count] = cursor.Current;
+            }
+
             Count++;
         }
 
-        return Count == Capacity;
+        return Count == maximumRows;
     }
 
     /// <summary>Gets an integer slot of the current batch.</summary>
