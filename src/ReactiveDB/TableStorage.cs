@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
@@ -21,36 +22,19 @@ public static class TableStorage
     /// <param name="jsonTypeInfo">Generated array metadata.</param>
     /// <param name="cancellationToken">Cancels the file operation.</param>
     /// <returns>The asynchronous operation.</returns>
-    public static async ValueTask SaveAsync<TKey, TRow>(
+    /// <remarks>
+    /// A successful return is a durable acknowledgement: the staged snapshot was flushed to stable storage, renamed over the destination,
+    /// and its directory was flushed. An <see cref="IOException"/> after the rename means the new snapshot is visible but its survival
+    /// after power loss is indeterminate; the barrier is not retried. See docs/durability.md.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask SaveAsync<TKey, TRow>(
         Table<TKey, TRow> table,
         string path,
         JsonTypeInfo<TRow[]> jsonTypeInfo,
         CancellationToken cancellationToken)
-        where TKey : notnull
-    {
-        ArgumentNullException.ThrowIfNull(table);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(jsonTypeInfo);
-        cancellationToken.ThrowIfCancellationRequested();
-        var rows = CopyRows(table.Current, cancellationToken);
-        var fullPath = Path.GetFullPath(path);
-        var temporaryPath = $"{fullPath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await JsonSerializer.SerializeAsync(stream, rows, jsonTypeInfo, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporaryPath, fullPath, overwrite: true);
-        }
-        finally
-        {
-            File.Delete(temporaryPath);
-        }
-    }
+        where TKey : notnull =>
+        SaveAsync(table, path, jsonTypeInfo, StorageBarrier.Platform, cancellationToken);
 
     /// <summary>Loads a complete snapshot into a new table, leaving existing tables untouched on failure.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
@@ -87,6 +71,47 @@ public static class TableStorage
 
         cancellationToken.ThrowIfCancellationRequested();
         return table;
+    }
+
+    /// <summary>Saves rows to a sibling temporary file and durably replaces the destination through a supplied stable-storage barrier.</summary>
+    /// <typeparam name="TKey">Primary key type.</typeparam>
+    /// <typeparam name="TRow">Row type.</typeparam>
+    /// <param name="table">Source table.</param>
+    /// <param name="path">Snapshot file.</param>
+    /// <param name="jsonTypeInfo">Generated array metadata.</param>
+    /// <param name="barrier">Stable-storage barrier for the staged file and its directory.</param>
+    /// <param name="cancellationToken">Cancels the file operation.</param>
+    /// <returns>The asynchronous operation.</returns>
+    internal static async ValueTask SaveAsync<TKey, TRow>(
+        Table<TKey, TRow> table,
+        string path,
+        JsonTypeInfo<TRow[]> jsonTypeInfo,
+        StorageBarrier barrier,
+        CancellationToken cancellationToken)
+        where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(jsonTypeInfo);
+        cancellationToken.ThrowIfCancellationRequested();
+        var rows = CopyRows(table.Current, cancellationToken);
+        var fullPath = Path.GetFullPath(path);
+        var temporaryPath = $"{fullPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await JsonSerializer.SerializeAsync(stream, rows, jsonTypeInfo, cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            barrier.Publish(temporaryPath, fullPath, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporaryPath);
+        }
     }
 
     /// <summary>Materializes the rows of a captured index for generated array serializers.</summary>
