@@ -385,7 +385,15 @@ public static class SqlExtensions
         /// <param name="conversions">Set conversions applied before publishing each row.</param>
         /// <param name="cancellationToken">Cancellation.</param>
         /// <returns>Projected results.</returns>
-        private async IAsyncEnumerable<Row> Scan(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, [EnumeratorCancellation] CancellationToken cancellationToken)
+        private IAsyncEnumerable<Row> Scan(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, CancellationToken cancellationToken) =>
+            _limit == 0 || RequiresMaterialization || _order.Length != 0
+                ? BufferedRows(cancellationToken)
+                : ScanRows(projector, conversions, cancellationToken);
+
+        /// <summary>Produces empty, materialized or ordered pages without entering the streaming scan.</summary>
+        /// <param name="cancellationToken">Enumeration cancellation.</param>
+        /// <returns>Projected results.</returns>
+        private async IAsyncEnumerable<Row> BufferedRows([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             if (_limit == 0)
             {
@@ -405,24 +413,14 @@ public static class SqlExtensions
                 yield break;
             }
 
-            if (_order.Length != 0)
+            var outputs = CreateOutputs();
+            var sorted = await SortAsync(outputs, cancellationToken).ConfigureAwait(false);
+            var count = Math.Min(sorted.Count - _offset, PageLimit);
+            for (var index = 0; index < count; index++)
             {
-                var outputs = CreateOutputs();
-                var sorted = await SortAsync(outputs, cancellationToken).ConfigureAwait(false);
-                var count = Math.Min(sorted.Count - _offset, PageLimit);
-                for (var index = 0; index < count; index++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var item = sorted[index + _offset];
-                    yield return Output(item.Row, item.Slot, outputs);
-                }
-
-                yield break;
-            }
-
-            await foreach (var row in ScanRows(projector, conversions, cancellationToken).ConfigureAwait(false))
-            {
-                yield return row;
+                cancellationToken.ThrowIfCancellationRequested();
+                var item = sorted[index + _offset];
+                yield return Output(item.Row, item.Slot, outputs);
             }
         }
 

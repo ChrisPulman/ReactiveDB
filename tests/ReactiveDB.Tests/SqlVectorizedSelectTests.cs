@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks batch scans against scalar rows, including pagination and cancellation.</summary>
 public sealed class SqlVectorizedSelectTests
 {
+    /// <summary>Unordered single-row page.</summary>
+    private const string FirstQuery = "SELECT a FROM t LIMIT 1";
+
     /// <summary>Single-column input.</summary>
     private const string Schema = "a INTEGER";
 
@@ -45,6 +48,25 @@ public sealed class SqlVectorizedSelectTests
         }
     }
 
+    /// <summary>Completing a scan releases linked statement and consumer cancellation sources.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LinkedCompletion()
+    {
+        var layout = new SqlLayout(Schema);
+        using var query = new CancellationTokenSource();
+        using var enumeration = new CancellationTokenSource();
+        var plan = new SqlVectorizedPlan(layout, VectorExecution.Vector);
+        var page = plan.ScanAsync(Pull(layout, new int[1]), 1, 0, query.Token);
+        await Assert.That((await page.ToArrayAsync(enumeration.Token)).Length).IsEqualTo(1);
+
+        foreach (var sql in new[] { FirstQuery, "SELECT a FROM t ORDER BY a LIMIT 1" })
+        {
+            var result = SqlExtensions.Bind(Pull(layout, new int[1]), SqlGrammar.Parse(sql), layout.Selectors, query.Token, layout: layout);
+            await Assert.That((await result.Rows.ToArrayAsync(enumeration.Token)).Length).IsEqualTo(1);
+        }
+    }
+
     /// <summary>Consumers may stop after one row with open batches or scalar cursors.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -67,7 +89,7 @@ public sealed class SqlVectorizedSelectTests
     {
         var layout = new SqlLayout(Schema);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var query = SqlGrammar.Parse("SELECT a FROM t LIMIT 1");
+        var query = SqlGrammar.Parse(FirstQuery);
         var result = SqlExtensions.Bind(GatedSource(), query, layout.Selectors, CancellationToken.None, layout: direct ? layout : null);
         var completion = result.Rows.ToArrayAsync().AsTask();
         await Assert.That(completion.IsCompleted).IsFalse();
@@ -191,7 +213,7 @@ public sealed class SqlVectorizedSelectTests
     {
         var layout = new SqlLayout(Schema);
         var pulled = new int[1];
-        var result = SqlExtensions.Bind(Pull(layout, pulled), SqlGrammar.Parse("SELECT a FROM t LIMIT 1"), layout.Selectors, CancellationToken.None);
+        var result = SqlExtensions.Bind(Pull(layout, pulled), SqlGrammar.Parse(FirstQuery), layout.Selectors, CancellationToken.None);
         var rows = await result.Rows.ToArrayAsync();
         await Assert.That(rows[0]["a"]).IsEqualTo(0);
         await Assert.That(pulled[0]).IsEqualTo(1);

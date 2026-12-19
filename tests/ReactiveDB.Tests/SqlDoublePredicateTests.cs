@@ -52,6 +52,23 @@ public sealed class SqlDoublePredicateTests
         await Assert.That(() => new SqlDoublePredicateFilter(0).Filter(batch, VectorComparison.Equal, VectorExecution.Vector, selected, source.Token)).Throws<OperationCanceledException>();
     }
 
+    /// <summary>Clustered boundaries preserve interior NaNs and decimal ties.</summary>
+    /// <param name="last">Value at the end of the batch.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(1D)]
+    [Arguments(0D)]
+    public async Task ClusteredEndpoints(double last)
+    {
+        double[] values = [1D, double.NaN, Math.BitIncrement(1D), last];
+        var batch = new VectorBatch<double>(VectorColumns.Flat<double>(values, null), null);
+        var filter = new SqlDoublePredicateFilter(1D);
+        var output = new int[values.Length];
+        var count = filter.Filter(batch, VectorComparison.Greater, VectorExecution.Vector, output, CancellationToken.None);
+        await Assert.That(count).IsEqualTo(1);
+        await Assert.That(output[0]).IsEqualTo(1);
+    }
+
     /// <summary>All comparison operators match both reference engines across batches.</summary>
     /// <param name="comparison">Comparison symbol.</param>
     /// <returns>Test completion.</returns>
