@@ -108,7 +108,7 @@ internal sealed class SqlVectorizedPlan
     /// <returns>Whether the predicate is supported.</returns>
     internal bool Filter(string text, Func<string, object?> lookup)
     {
-        _filter = SqlVectorizedPredicate.Parse(text, name => lookup(name) is { } reader ? Slot(reader, true) : -1, out _buffers);
+        _filter = SqlVectorizedPredicate.Parse(text, name => lookup(name) is { } reader ? Slot(reader, false) : -1, out _buffers, slot => _columns[slot].Kind == SqlVectorizedKind.Double);
         return _filter is not null;
     }
 

@@ -6,7 +6,7 @@ using System.Globalization;
 
 namespace ReactiveDB;
 
-/// <summary>Integer column-versus-constant comparisons joined by conjunctions and disjunctions, evaluated as batch selections.</summary>
+/// <summary>Numeric column-versus-constant comparisons joined by conjunctions and disjunctions, evaluated as batch selections.</summary>
 /// <remarks>Selections stay in ascending physical order without repeats, so a disjunction merges two selections.</remarks>
 internal sealed class SqlVectorizedPredicate
 {
@@ -22,7 +22,7 @@ internal sealed class SqlVectorizedPredicate
     /// <summary>First scratch selection of a conjunction or disjunction.</summary>
     private readonly int _buffer;
 
-    /// <summary>Compared integer slot of a leaf.</summary>
+    /// <summary>Compared numeric slot of a leaf.</summary>
     private readonly int _slot;
 
     /// <summary>Comparison of a leaf.</summary>
@@ -31,11 +31,20 @@ internal sealed class SqlVectorizedPredicate
     /// <summary>Right operand of a leaf.</summary>
     private readonly long _constant;
 
+    /// <summary>DOUBLE comparison, when this leaf reads a DOUBLE slot.</summary>
+    private readonly SqlDoublePredicateFilter? _double;
+
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class as a comparison.</summary>
     /// <param name="slot">Integer slot.</param>
     /// <param name="comparison">Comparison.</param>
     /// <param name="constant">Constant operand.</param>
     private SqlVectorizedPredicate(int slot, VectorComparison comparison, long constant) => (_slot, _comparison, _constant) = (slot, comparison, constant);
+
+    /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for a DOUBLE comparison.</summary>
+    /// <param name="slot">DOUBLE slot.</param>
+    /// <param name="comparison">Comparison.</param>
+    /// <param name="constant">Typed numeric literal.</param>
+    private SqlVectorizedPredicate(int slot, VectorComparison comparison, object constant) => (_slot, _comparison, _double) = (slot, comparison, new(constant));
 
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class as a conjunction or disjunction.</summary>
     /// <param name="left">Left operand.</param>
@@ -44,14 +53,15 @@ internal sealed class SqlVectorizedPredicate
     /// <param name="buffer">First scratch selection.</param>
     private SqlVectorizedPredicate(SqlVectorizedPredicate left, SqlVectorizedPredicate right, bool any, int buffer) => (_left, _right, _any, _buffer) = (left, right, any, buffer);
 
-    /// <summary>Parses a WHERE clause of integer comparisons with constants, BETWEEN, conjunctions, disjunctions and parentheses.</summary>
+    /// <summary>Parses a WHERE clause of numeric comparisons with constants, BETWEEN, conjunctions, disjunctions and parentheses.</summary>
     /// <param name="text">Predicate text.</param>
     /// <param name="resolve">Returns the integer slot of a column name, or a negative value.</param>
     /// <param name="buffers">Number of scratch selections the predicate needs.</param>
+    /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
     /// <returns>The predicate, or null when any part is unsupported.</returns>
-    internal static SqlVectorizedPredicate? Parse(string text, Func<string, int> resolve, out int buffers)
+    internal static SqlVectorizedPredicate? Parse(string text, Func<string, int> resolve, out int buffers, Func<int, bool>? real = null)
     {
-        var parser = new Parser(Tokenize(text), resolve);
+        var parser = new Parser(Tokenize(text), resolve, real);
         var result = parser.Any();
         buffers = parser.Buffers;
         return parser.Complete ? result : null;
@@ -69,7 +79,9 @@ internal sealed class SqlVectorizedPredicate
     {
         if (_left is null)
         {
-            return VectorOperators.Filter<long, Int64VectorKernel>(new(scan.Integers(_slot), input), _comparison, _constant, mode, destination, token);
+            return _double is not null
+                ? _double.Filter(new(scan.Doubles(_slot), input), _comparison, mode, destination, token)
+                : VectorOperators.Filter<long, Int64VectorKernel>(new(scan.Integers(_slot), input), _comparison, _constant, mode, destination, token);
         }
 
         var first = scratch[_buffer];
@@ -146,14 +158,41 @@ internal sealed class SqlVectorizedPredicate
     {
         var symbol = text[start];
         var next = start + 1;
+        if (symbol == '\'')
+        {
+            var close = text.IndexOf('\'', next);
+            return close < 0 ? start : close + 1;
+        }
+
         if (char.IsAsciiLetter(symbol) || symbol == '_')
         {
             return Skip(text, next, static c => char.IsAsciiLetterOrDigit(c) || c == '_');
         }
 
-        return char.IsAsciiDigit(symbol) || (symbol == '-' && Next(text, next, char.IsAsciiDigit))
-            ? Skip(text, next, char.IsAsciiDigit)
+        return char.IsAsciiDigit(symbol) || (symbol is '-' or '+' or '.' && Next(text, next, char.IsAsciiDigit))
+            ? NumberEnd(text, start)
             : SymbolEnd(text, symbol, start);
+    }
+
+    /// <summary>Reads a signed fixed-point or exponent numeric token.</summary>
+    /// <param name="text">Predicate text.</param>
+    /// <param name="start">First numeric character.</param>
+    /// <returns>Index after the numeric token.</returns>
+    private static int NumberEnd(string text, int start)
+    {
+        var end = Skip(text, start + 1, static c => char.IsAsciiDigit(c) || c == '.');
+        if (Next(text, end, static c => c is 'e' or 'E'))
+        {
+            end++;
+            if (Next(text, end, static c => c is '+' or '-'))
+            {
+                end++;
+            }
+
+            end = Skip(text, end, char.IsAsciiDigit);
+        }
+
+        return end;
     }
 
     /// <summary>Finds the end of a comparison symbol or parenthesis.</summary>
@@ -197,7 +236,8 @@ internal sealed class SqlVectorizedPredicate
     /// <summary>Recursive descent over predicate tokens that records the first failure instead of throwing.</summary>
     /// <param name="tokens">Predicate tokens, or null when tokenizing failed.</param>
     /// <param name="resolve">Integer slot lookup.</param>
-    private sealed class Parser(List<string>? tokens, Func<string, int> resolve)
+    /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
+    private sealed class Parser(List<string>? tokens, Func<string, int> resolve, Func<int, bool>? real)
     {
         /// <summary>Deepest supported parenthesis nesting.</summary>
         private const int MaximumDepth = 64;
@@ -255,6 +295,37 @@ internal sealed class SqlVectorizedPredicate
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         private static bool Integer(string token, out long value) => long.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
 
+        /// <summary>Reads a numeric literal while preserving its SQL type.</summary>
+        /// <param name="text">Literal token.</param>
+        /// <returns>Number, or null for an unsupported token.</returns>
+        private static object? Number(string text)
+        {
+            if (text.StartsWith('#') && double.TryParse(text.AsSpan(1), NumberStyles.Float, CultureInfo.InvariantCulture, out var special))
+            {
+                return special;
+            }
+
+            if (text.Length == 0 || !NumericStart(text[0]))
+            {
+                return null;
+            }
+
+            try
+            {
+                var number = SqlConstants.ConvertLiteral(text);
+                return number is int or long or decimal or double ? number : null;
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Identifies the first character of a numeric literal.</summary>
+        /// <param name="value">Character.</param>
+        /// <returns>Whether it can start a number.</returns>
+        private static bool NumericStart(char value) => char.IsAsciiDigit(value) || value is '-' or '+' or '.';
+
         /// <summary>Maps a comparison symbol, optionally with its operands swapped.</summary>
         /// <param name="symbol">Comparison symbol.</param>
         /// <param name="swapped">Whether the constant is on the left.</param>
@@ -299,27 +370,62 @@ internal sealed class SqlVectorizedPredicate
             return inner;
         }
 
-        /// <summary>Parses a column compared with an integer in either order, or a column BETWEEN two integers.</summary>
+        /// <summary>Parses a column compared with a number in either order, or a column BETWEEN two numbers.</summary>
         /// <returns>Predicate.</returns>
         private SqlVectorizedPredicate Compare()
         {
-            var first = Next();
-            var swapped = Integer(first, out var constant);
+            var first = Literal();
+            var swapped = Number(first) is not null;
             if (!swapped && Take("BETWEEN"))
             {
                 var column = resolve(first);
-                var lower = Integer(Next(), out var low);
+                var low = Literal();
                 var conjunction = Take("AND");
-                var upper = Integer(Next(), out var high);
-                _failed |= column < 0 || !lower || !conjunction || !upper;
-                return new(new(column, VectorComparison.GreaterOrEqual, low), new(column, VectorComparison.LessOrEqual, high), false, Reserve(1));
+                var high = Literal();
+                _failed |= !conjunction;
+                return new(Leaf(column, VectorComparison.GreaterOrEqual, low), Leaf(column, VectorComparison.LessOrEqual, high), false, Reserve(1));
             }
 
             var comparison = Comparison(Next(), swapped);
             var slot = resolve(swapped ? Next() : first);
-            var literal = swapped || Integer(Next(), out constant);
-            _failed |= comparison is null || slot < 0 || !literal;
-            return new(slot, comparison.GetValueOrDefault(), constant);
+            var literal = swapped ? first : Literal();
+            _failed |= comparison is null;
+            return Leaf(slot, comparison.GetValueOrDefault(), literal);
+        }
+
+        /// <summary>Binds the literal using the column's numeric domain.</summary>
+        /// <param name="slot">Resolved slot.</param>
+        /// <param name="comparison">Requested comparison.</param>
+        /// <param name="literal">SQL literal text.</param>
+        /// <returns>Comparison leaf.</returns>
+        private SqlVectorizedPredicate Leaf(int slot, VectorComparison comparison, string literal)
+        {
+            _failed |= slot < 0;
+            if (slot >= 0 && real?.Invoke(slot) == true && Number(literal) is { } number)
+            {
+                return new(slot, comparison, number);
+            }
+
+            _failed |= !Integer(literal, out var constant) || (slot >= 0 && real?.Invoke(slot) == true);
+            return new(slot, comparison, constant);
+        }
+
+        /// <summary>Reads a numeric token or an explicit DOUBLE string cast.</summary>
+        /// <returns>Numeric spelling, or an unsupported token.</returns>
+        private string Literal()
+        {
+            var text = Next();
+            if (!text.Equals("CAST", StringComparison.OrdinalIgnoreCase))
+            {
+                return text;
+            }
+
+            var open = Take("(");
+            var value = Next();
+            var type = Take("AS") && Take("DOUBLE");
+            var close = Take(")");
+            _failed |= !open || !type || !close || value.Length < 2 || value[0] != '\'' || value[^1] != '\'';
+            return _failed ? string.Empty : $"#{value[1..^1]}";
         }
 
         /// <summary>Consumes the next token.</summary>
