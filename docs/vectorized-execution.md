@@ -124,7 +124,7 @@ Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the ro
 
 ### DOUBLE semantics
 
-Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, which rounds to 15 significant digits. [DOUBLE filters](DoublePredicates.md) recheck values near the comparison boundary with SQL numeric comparison. [DOUBLE extrema](sql-double-extrema.md) retain the first input when normalized keys tie, including signed zeros. Grouped DOUBLE aggregates still use the row engine.
+Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, using the target runtime’s conversion. For example, the next representable double above 1 converts to 1 on .NET 10 and remains greater than 1 on .NET 11. Equivalence is checked against the scalar engine on each target. [DOUBLE filters](DoublePredicates.md) recheck values near the comparison boundary with SQL numeric comparison. [DOUBLE extrema](sql-double-extrema.md) retain the first input when normalized keys tie, including signed zeros. Grouped DOUBLE aggregates still use the row engine.
 
 ### Cancellation and bounded work
 

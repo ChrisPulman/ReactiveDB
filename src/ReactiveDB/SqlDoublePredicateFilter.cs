@@ -39,7 +39,7 @@ internal sealed class SqlDoublePredicateFilter
         _outside = constant is double && Outside(_target);
         _decimal = _outside || double.IsNaN(_target) ? 0 : Convert.ToDecimal(constant, CultureInfo.InvariantCulture);
 
-        // DOUBLE to decimal keeps fifteen significant digits and rounds below the decimal scale.
+        // Cover the coarser .NET 10 conversion and underflow at the smallest decimal scale on both runtimes.
         _boundary = Math.Max(Math.Abs(_target) * RelativeBoundary, AbsoluteBoundary);
     }
 

@@ -65,8 +65,16 @@ public sealed class SqlDoublePredicateTests
         var filter = new SqlDoublePredicateFilter(1D);
         var output = new int[values.Length];
         var count = filter.Filter(batch, VectorComparison.Greater, VectorExecution.Vector, output, CancellationToken.None);
-        await Assert.That(count).IsEqualTo(1);
+
+        // The runtime's decimal conversion determines whether the adjacent value is a tie.
+        const int adjacentIndex = 2;
+        var includesAdjacent = (decimal)values[adjacentIndex] > decimal.One;
+        await Assert.That(count).IsEqualTo(includesAdjacent ? adjacentIndex : 1);
         await Assert.That(output[0]).IsEqualTo(1);
+        if (includesAdjacent)
+        {
+            await Assert.That(output[1]).IsEqualTo(adjacentIndex);
+        }
     }
 
     /// <summary>All comparison operators match both reference engines across batches.</summary>
