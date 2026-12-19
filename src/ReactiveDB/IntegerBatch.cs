@@ -5,6 +5,7 @@
 namespace ReactiveDB;
 
 /// <summary>A borrowed integer column with optional physical validity and logical selection.</summary>
+/// <remarks>Keep the backing buffers stable while using the batch. The default value represents an empty batch.</remarks>
 /// <remarks>Backing memory must remain stable until processing completes.</remarks>
 [System.Diagnostics.DebuggerDisplay("Count = {Count}")]
 public readonly record struct IntegerBatch

@@ -1,5 +1,7 @@
 # Sustained capacity workload
 
+For bounded resource qualification without a growing live row set, see the [Native AOT capacity soak](capacity-soak.md).
+
 Run `dotnet run scripts/capacity.cs -- 60 4` from the repository root with a file-based-app capable SDK. Mandatory arguments specify seconds and concurrent writers (1–64). The temporary database is deleted after completion.
 
 Writers insert unique keys alongside a snapshot aggregate reader, active watch, and periodic checkpoints. After draining work and disposing the database, recovery enumerates persisted keys and checks their count against successful writes. A mismatch exits unsuccessfully.

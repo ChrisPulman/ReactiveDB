@@ -11,6 +11,7 @@ public interface ISqlReturningExecutor : ISqlExecutor
     /// <param name="sql">Write statement with a RETURNING clause or sequence query.</param>
     /// <param name="cancellationToken">Cancellation before publication.</param>
     /// <returns>Projected query results, inserted or updated rows, or the original deleted rows. Transactions return staged values.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="sql"/> is null.</exception>
     /// <exception cref="FormatException">The statement lacks a RETURNING projection or a sequence query.</exception>
     ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken);
 }
