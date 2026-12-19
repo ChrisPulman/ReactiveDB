@@ -193,6 +193,48 @@ public sealed class DurableCommitTests
         }
     }
 
+    /// <summary>Reports a failed file barrier after an in-place allocated checkpoint as indeterminate and keeps the journal.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task ReportsIndeterminateInPlaceCheckpoint()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var calls = new ScriptedBarrierCalls();
+        try
+        {
+            var path = Path.Combine(directory.FullName, "allocated.dbrx");
+            const long latest = SecondSegment + 1;
+            await using (var database = await OpenAsync(path, calls))
+            {
+                await SeedAsync(database);
+                await database.CheckpointFormat3Async(CancellationToken.None);
+                _ = await database.ExecuteSqlAsync("INSERT INTO items VALUES (3)", CancellationToken.None);
+                var files = calls.Files;
+                var flushed = calls.Flushed.Count;
+                calls.FailFiles = true;
+                var failure = await Assert.That(async () => await database.CheckpointFormat3Async(CancellationToken.None)).Throws<IOException>();
+                await Assert.That(failure!.Message).Contains("indeterminate");
+                await Assert.That(failure.Message).Contains($"checkpoint version {latest}");
+                await Assert.That(failure.InnerException).IsTypeOf<IOException>();
+                await Assert.That(calls.Files).IsEqualTo(files);
+                await Assert.That(calls.Flushed.Count).IsEqualTo(flushed);
+                await Assert.That(Directory.GetFiles($"{path}.wal", Segments)).IsNotEmpty();
+                calls.FailFiles = false;
+                var refused = await Assert.That(async () => await database.ExecuteSqlAsync("INSERT INTO items VALUES (9)", CancellationToken.None)).Throws<IOException>();
+                await Assert.That(refused!.Message).IsEqualTo(failure.Message);
+                await Assert.That(async () => await database.CheckpointFormat3Async(CancellationToken.None)).Throws<IOException>();
+            }
+
+            await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+            await Assert.That(reopened.Current.Version).IsEqualTo(latest);
+            await Assert.That(await reopened.Current.QuerySql("SELECT id FROM items", CancellationToken.None).CountAsync()).IsEqualTo(SeededSegments + 1);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     /// <summary>Reports a failed journal barrier after pruning as indeterminate.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
