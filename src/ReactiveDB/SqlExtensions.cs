@@ -652,8 +652,8 @@ public static class SqlExtensions
 
             // A SqlSeries is an IAsyncEnumerable<long>; the replacement has the same row type.
             return test is not null && scan is SqlSeries series && series.BatchFilter(filter) is { } filtered
-                ? ((IAsyncEnumerable<T>)(object)filtered, null, true)
-                : (scan, test, false);
+                ? (SqlExplain.Source((IAsyncEnumerable<T>)(object)filtered), null, true)
+                : (SqlExplain.Source(scan), test, false);
         }
 
         /// <summary>Transfers filtering to the dependent scan when a query has correlated expressions.</summary>

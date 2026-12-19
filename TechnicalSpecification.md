@@ -3915,6 +3915,8 @@ Use BenchmarkDotNet to compare alternative algorithms and allocation strategies.
 
 Before a release, the product owner and implementers must agree on per-workload latency, throughput, allocation, growth and recovery limits for each supported profile. Store the numbers with a reference machine and workload revision. Fail a comparison when a measured bound is exceeded beyond the agreed statistical tolerance, a correctness oracle changes, a bound cannot be measured or retained resources grow without an explained owner. Do not infer numerical service levels from development hardware.
 
+**Agreed CI limits.** The product owner agreed the relative limits enforced by the [CI performance gate](docs/end-to-end-benchmarks.md#ci-performance-gate) for every gated workload: fail when median elapsed time per operation is more than 15% above `main`, or median allocated bytes per operation are more than 10% above `main`, measured on the same runner. These limits close R20. Absolute per-profile release limits remain part of release acceptance (R25).
+
 ### 24.4 Packaging and supply chain
 
 **Baseline.** A PR invokes the verification workflow. The push trigger is restricted to `main`, avoiding a second branch build for each PR update. The manually dispatched [BuildDeploy workflow](.github/workflows/BuildDeploy.yml) accepts a source reference, version bump, channel and verification-only switch. Verification-only is the default. The workflow includes a SafeSign signing stage, signature verification and separate publication jobs.
