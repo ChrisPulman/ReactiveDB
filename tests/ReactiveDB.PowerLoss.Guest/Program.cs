@@ -8,13 +8,17 @@ using System.Text;
 using ReactiveDB;
 
 // Guest workload for the R07 machine-interruption experiment. It runs inside a disposable virtual machine only.
-//   run <database> <commits> <checkpoint-every> <ack-device>: commits rows and reports each acknowledgement to the host.
-//   check <database>: recovers the database and prints one RESULT line describing the recovered state.
+//   run <database> <commits> <checkpoint-every> <ack-device>: commits rows, checkpoints, backs up and restores, and reports each acknowledgement to the host.
+//   check <database>: recovers the database and every backup and restored copy beside it, and prints one RESULT line describing them.
 const int UsageError = 2;
 
 const int RunArguments = 5;
 
 const int CheckArguments = 2;
+
+const string BackupPrefix = "backup-";
+
+const string RestorePrefix = "restored-";
 
 if (args.Length == RunArguments && args[0] == "run")
 {
@@ -58,6 +62,7 @@ static async Task RunAsync(string path, int commits, int checkpointEvery, string
         };
         await checkpoint.ConfigureAwait(false);
         await SendAsync(ack, $"CKPT {database.Current.Version} {layout}").ConfigureAwait(false);
+        await CopyAsync(database, path, ack).ConfigureAwait(false);
     }
 
     await SendAsync(ack, "DONE").ConfigureAwait(false);
@@ -69,7 +74,7 @@ static async Task<string> CheckAsync(string path)
 {
     if (!File.Exists(path) && !Directory.Exists($"{path}.wal"))
     {
-        return "RESULT open=absent version=0 rows=-1 prefix=ok integrity=absent";
+        return $"RESULT open=absent version=0 rows=-1 prefix=ok integrity=absent {await CopiesAsync(path).ConfigureAwait(false)}";
     }
 
     var integrity = await IntegrityAsync(path).ConfigureAwait(false);
@@ -78,13 +83,72 @@ static async Task<string> CheckAsync(string path)
         await using var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None).ConfigureAwait(false);
         var snapshot = database.Current;
         var (rows, prefix) = snapshot.Version == 0 ? (-1L, "ok") : await VerifyRowsAsync(snapshot).ConfigureAwait(false);
-        return $"RESULT open=ok version={snapshot.Version} rows={rows} prefix={prefix} integrity={integrity}";
+        return $"RESULT open=ok version={snapshot.Version} rows={rows} prefix={prefix} integrity={integrity} {await CopiesAsync(path).ConfigureAwait(false)}";
     }
     catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
     {
-        return $"RESULT open={Describe(error)} version=-1 rows=-1 prefix=unknown integrity={integrity}";
+        return $"RESULT open={Describe(error)} version=-1 rows=-1 prefix=unknown integrity={integrity} {await CopiesAsync(path).ConfigureAwait(false)}";
     }
 }
+
+// Backs up the committed state beside the database, restores that backup to a new database, and acknowledges each.
+static async Task CopyAsync(DatabaseFile database, string path, FileStream ack)
+{
+    var version = database.Current.Version;
+    var directory = Path.GetDirectoryName(path)!;
+    var backup = Path.Combine(directory, $"{BackupPrefix}{version}.dbrx");
+    await DatabaseBackup.WriteAsync(database.Current, backup, new(), CancellationToken.None).ConfigureAwait(false);
+    await SendAsync(ack, $"BACKUP {version}").ConfigureAwait(false);
+    await using (var source = File.OpenRead(backup))
+    {
+        await DatabaseRestore.RestoreAsync(source, Path.Combine(directory, $"{RestorePrefix}{version}.dbrx"), new(), CancellationToken.None).ConfigureAwait(false);
+    }
+
+    await SendAsync(ack, $"RESTORE {version}").ConfigureAwait(false);
+}
+
+// Verifies every published backup and restored copy; each must be complete at the version in its name.
+static async Task<string> CopiesAsync(string path)
+{
+    var directory = Path.GetDirectoryName(path)!;
+    var backups = new List<long>();
+    var restores = new List<long>();
+    var copies = "ok";
+    foreach (var file in Directory.Exists(directory) ? Directory.GetFiles(directory, "*.dbrx") : [])
+    {
+        var name = Path.GetFileNameWithoutExtension(file);
+        var backup = name.StartsWith(BackupPrefix, StringComparison.Ordinal);
+        var expected = long.Parse(name[(name.IndexOf('-', StringComparison.Ordinal) + 1)..], CultureInfo.InvariantCulture);
+        var verdict = await VerifyCopyAsync(file, expected).ConfigureAwait(false);
+        if (verdict != "ok")
+        {
+            copies = $"{name}:{verdict}";
+            continue;
+        }
+
+        (backup ? backups : restores).Add(expected);
+    }
+
+    return $"backups={Join(backups)} restores={Join(restores)} copies={copies}";
+}
+
+// Checks one standalone copy offline and requires the exact deterministic rows at its named version.
+static async Task<string> VerifyCopyAsync(string file, long expected)
+{
+    try
+    {
+        var snapshot = await DatabaseIntegrity.CheckAsync(file, new(), CancellationToken.None).ConfigureAwait(false);
+        var (_, prefix) = await VerifyRowsAsync(snapshot).ConfigureAwait(false);
+        return snapshot.Version == expected && prefix == "ok" ? "ok" : $"version-{snapshot.Version}-{prefix}";
+    }
+    catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+    {
+        return Describe(error);
+    }
+}
+
+// Formats sorted versions as one report token.
+static string Join(List<long> versions) => versions.Count == 0 ? "-" : string.Join(',', versions.Order());
 
 // Runs the offline integrity check.
 static async Task<string> IntegrityAsync(string path)

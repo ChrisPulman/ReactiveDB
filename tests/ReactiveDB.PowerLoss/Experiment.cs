@@ -32,6 +32,12 @@ internal sealed class Experiment(ExperimentOptions options)
     /// <summary>Guest acknowledgement record prefix.</summary>
     private const string Acknowledgement = "ACK ";
 
+    /// <summary>Prefix of an acknowledged backup.</summary>
+    private const string Backup = "BACKUP ";
+
+    /// <summary>Prefix of an acknowledged restore.</summary>
+    private const string Restore = "RESTORE ";
+
     /// <summary>Failed states listed in the summary.</summary>
     private const int ReportedFailures = 20;
 
@@ -163,6 +169,39 @@ internal sealed class Experiment(ExperimentOptions options)
         return clean && (absent || recovered);
     }
 
+    /// <summary>Requires every copy present to be valid and every acknowledged backup and restore to be present.</summary>
+    /// <param name="report">Guest report.</param>
+    /// <param name="events">Guest events.</param>
+    /// <param name="cut">Crash position.</param>
+    /// <returns>Whether the copies satisfy the durability contract.</returns>
+    private static bool JudgeCopies(string report, IReadOnlyList<GuestEvent> events, int cut)
+    {
+        var fields = Fields(report);
+        return fields.GetValueOrDefault("copies") == "ok"
+            && Covers(fields.GetValueOrDefault("backups", string.Empty), events, cut, Backup)
+            && Covers(fields.GetValueOrDefault("restores", string.Empty), events, cut, Restore);
+    }
+
+    /// <summary>Checks that every acknowledged copy of one kind is among the valid copies present.</summary>
+    /// <param name="present">Comma-separated valid versions, or "-".</param>
+    /// <param name="events">Guest events.</param>
+    /// <param name="cut">Crash position.</param>
+    /// <param name="prefix">Acknowledgement prefix.</param>
+    /// <returns>Whether nothing acknowledged is missing.</returns>
+    private static bool Covers(string present, IReadOnlyList<GuestEvent> events, int cut, string prefix)
+    {
+        var versions = present.Split(',');
+        foreach (var item in events)
+        {
+            if (item.Position <= cut && item.Line.StartsWith(prefix, StringComparison.Ordinal) && Array.IndexOf(versions, item.Line[prefix.Length..]) < 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Boots the workload guest on the recording export and cuts its power.</summary>
     /// <param name="port">NBD port.</param>
     /// <param name="log">Request log that also records acknowledgements.</param>
@@ -272,7 +311,7 @@ internal sealed class Experiment(ExperimentOptions options)
             var report = await CheckStateAsync(qmp, control, nbd.Port, state.Name, cancellationToken).ConfigureAwait(false);
             nbd.Remove(state.Name);
             var required = RequiredVersion(events, state.Cut);
-            results.Add(new(state, required, Judge(report, required), report));
+            results.Add(new(state, required, Judge(report, required) && JudgeCopies(report, events, state.Cut), report));
         }
 
         return results;
@@ -356,7 +395,8 @@ internal sealed class Experiment(ExperimentOptions options)
             .Append(CultureInfo.InvariantCulture, $"{cut}\n")
             .Append(CultureInfo.InvariantCulture, $"requests: {entries.Count} (writes {Count(entries, LogKind.Write)}, flushes {Count(entries, LogKind.Flush)}, ")
             .Append(CultureInfo.InvariantCulture, $"trims {Count(entries, LogKind.Trim)}, fua {Count(entries, null)})\n")
-            .Append(CultureInfo.InvariantCulture, $"acknowledgements: {Count(events, Acknowledgement)}, checkpoints: {Count(events, "CKPT ")}\n")
+            .Append(CultureInfo.InvariantCulture, $"acknowledgements: {Count(events, Acknowledgement)}, checkpoints: {Count(events, "CKPT ")}, ")
+            .Append(CultureInfo.InvariantCulture, $"backups: {Count(events, Backup)}, restores: {Count(events, Restore)}\n")
             .Append(CultureInfo.InvariantCulture, $"crash states: {results.Count}, passed: {results.Count - failed.Count}, failed: {failed.Count}, nbd failures: {failures.Length}\n");
         foreach (var result in failed[..Math.Min(failed.Count, ReportedFailures)])
         {
