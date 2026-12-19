@@ -32,6 +32,10 @@ public sealed class SqlSortCancellationTests
         "SELECT ROW_NUMBER() OVER (ORDER BY v) AS n FROM t",
     ];
 
+    /// <summary>Whether the current thread is the dedicated blocked caller started by <see cref="OnDedicatedThread{T}"/>.</summary>
+    [ThreadStatic]
+    private static bool _onCallerThread;
+
     /// <summary>Gets column bindings for gated values.</summary>
     private static Dictionary<string, Func<Gate, object?>> Columns { get; } = new(StringComparer.OrdinalIgnoreCase) { ["v"] = static gate => gate };
 
@@ -82,7 +86,7 @@ public sealed class SqlSortCancellationTests
         var results = await OnDedicatedThread(() => source.QuerySql(Queries[0], Columns, CancellationToken.None).ToArrayAsync().AsTask());
         await Assert.That(results.Length).IsEqualTo(rows);
         await Assert.That(probe.Comparisons).IsGreaterThan(0);
-        await Assert.That(probe.PooledComparisons).IsEqualTo(rows >= AsyncWork.SortYieldThreshold ? probe.Comparisons : 0);
+        await Assert.That(probe.CallerComparisons).IsEqualTo(rows >= AsyncWork.SortYieldThreshold ? 0 : probe.Comparisons);
     }
 
     /// <summary>A table scan yields to the thread pool after each scan batch, so a rejecting filter cannot hold a dedicated caller thread.</summary>
@@ -92,18 +96,18 @@ public sealed class SqlSortCancellationTests
     {
         var table = new Table<int, int>(static row => row);
         _ = await table.InsertAsync(Enumerable.Range(0, ScanRows), CancellationToken.None);
-        var pooled = new List<bool>(ScanRows);
+        var onCaller = new List<bool>(ScanRows);
         var columns = new Dictionary<string, Func<int, object?>>(StringComparer.OrdinalIgnoreCase) { ["v"] = Record };
         var rows = table.ReadAsync(CancellationToken.None);
         var results = await OnDedicatedThread(() => rows.QuerySql("SELECT v FROM t WHERE v < 0", columns, CancellationToken.None).ToArrayAsync().AsTask());
         await Assert.That(results).IsEmpty();
-        await Assert.That(pooled.Count).IsEqualTo(ScanRows);
-        await Assert.That(pooled.IndexOf(true)).IsEqualTo(AsyncWork.ScanBatch - 1);
-        await Assert.That(pooled.LastIndexOf(false)).IsEqualTo(AsyncWork.ScanBatch - ScanBatches);
+        await Assert.That(onCaller.Count).IsEqualTo(ScanRows);
+        await Assert.That(onCaller.IndexOf(false)).IsEqualTo(AsyncWork.ScanBatch - 1);
+        await Assert.That(onCaller.LastIndexOf(true)).IsEqualTo(AsyncWork.ScanBatch - ScanBatches);
 
         object? Record(int row)
         {
-            pooled.Add(Thread.CurrentThread.IsThreadPoolThread);
+            onCaller.Add(_onCallerThread);
             return row;
         }
     }
@@ -166,12 +170,21 @@ public sealed class SqlSortCancellationTests
         }
     }
 
-    /// <summary>Runs a delegate's synchronous prefix on a dedicated non-pool thread.</summary>
+    /// <summary>Runs a delegate's synchronous prefix on a dedicated non-pool thread marked as the blocked caller.</summary>
     /// <typeparam name="T">Result type.</typeparam>
     /// <param name="start">Asynchronous operation.</param>
     /// <returns>Operation result.</returns>
     private static async Task<T> OnDedicatedThread<T>(Func<Task<T>> start) =>
-        await await Task.Factory.StartNew(start, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        await await Task.Factory.StartNew(
+            static state =>
+            {
+                _onCallerThread = true;
+                return ((Func<Task<T>>)state!)();
+            },
+            start,
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
     /// <summary>Creates descending integers.</summary>
     /// <param name="count">Item count.</param>
@@ -207,16 +220,16 @@ public sealed class SqlSortCancellationTests
         /// <summary>Gets the comparisons performed.</summary>
         internal int Comparisons { get; private set; }
 
-        /// <summary>Gets the comparisons performed on thread-pool threads.</summary>
-        internal int PooledComparisons { get; private set; }
+        /// <summary>Gets the comparisons performed on the blocked caller thread.</summary>
+        internal int CallerComparisons { get; private set; }
 
         /// <summary>Records one comparison.</summary>
         internal void Compared()
         {
             Comparisons++;
-            if (Thread.CurrentThread.IsThreadPoolThread)
+            if (_onCallerThread)
             {
-                PooledComparisons++;
+                CallerComparisons++;
             }
 
             if (Comparisons == limit)
