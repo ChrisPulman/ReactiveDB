@@ -5,6 +5,7 @@
 namespace ReactiveDB;
 
 /// <summary>Parquet split block Bloom filter over raw physical value bytes.</summary>
+/// <remarks>Synchronize calls to <see cref="Add"/> with other readers and writers. Exported bytes are copies.</remarks>
 [System.Diagnostics.DebuggerDisplay("{_bytes.Length} bytes")]
 public sealed class ParquetBloomFilter
 {

@@ -104,6 +104,8 @@ public sealed class DatabaseTests
         _ = await database.WriteAsync(
             static async (transaction, token) =>
         {
+            var nullName = await Assert.That(() => transaction.Drop(null!)).Throws<ArgumentNullException>();
+            await Assert.That(nullName!.ParamName).IsEqualTo("name");
             await Assert.That(() => transaction.Create(Source)).Throws<InvalidOperationException>();
             transaction.Drop(Source.Name);
             await Assert.That(() => transaction.Drop(Source.Name)).Throws<KeyNotFoundException>();
