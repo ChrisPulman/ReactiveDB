@@ -82,47 +82,35 @@ public sealed class DatabaseSchema
     /// <param name="root">Validated checkpoint payload.</param>
     /// <param name="cancellationToken">Cancels reconstruction.</param>
     /// <returns>The recovered snapshot.</returns>
-    /// <exception cref="InvalidDataException">Unsupported checkpoint format.</exception>
+    /// <exception cref="InvalidDataException">Unsupported or malformed checkpoint content.</exception>
     internal DatabaseSnapshot Read(JsonElement root, CancellationToken cancellationToken)
     {
-        RecoveryFraming.Validate(root, false, cancellationToken);
-        const int identityIndex = 2;
-        var firstTable = identityIndex;
-        Guid identity;
-        if (root[0].ValueEquals("ReactiveDB/Checkpoint2"))
+        try
         {
-            identity = root[identityIndex].GetGuid();
-            firstTable++;
+            return ReadCore(root, cancellationToken);
         }
-        else
+        catch (Exception exception) when (RecoveryContent.IsMalformed(exception))
         {
-            const int identitySize = 16;
-            var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.GetRawText()));
-            identity = new(digest.AsSpan(0, identitySize));
+            throw RecoveryContent.Malformed(exception);
         }
+    }
 
-        var sequences = SqlSequence.Empty;
-        var tables = ImmutableDictionary.CreateBuilder<string, ITableState>(StringComparer.OrdinalIgnoreCase);
-        for (var index = firstTable; index < root.GetArrayLength(); index++)
+    /// <summary>Applies a single verified transaction to an isolated catalog.</summary>
+    /// <param name="root">Segment payload.</param>
+    /// <param name="before">Previous recovered version.</param>
+    /// <param name="cancellationToken">Cancels replay.</param>
+    /// <returns>The recovered state.</returns>
+    /// <exception cref="InvalidDataException">The segment is malformed or does not follow the previous version.</exception>
+    internal DatabaseSnapshot Replay(JsonElement root, DatabaseSnapshot before, CancellationToken cancellationToken)
+    {
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var entry = root[index];
-            if (entry[0].ValueKind == JsonValueKind.Null)
-            {
-                sequences = SqlSequenceStorage.Read(entry, sequences);
-                continue;
-            }
-
-            var name = entry[0].GetString()!;
-            tables.Add(name, entry[1].ValueKind switch
-            {
-                JsonValueKind.Array => SqlView.Read(entry[1]),
-                JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
-                _ => Resolve(name).Read(entry, cancellationToken),
-            });
+            return ReplayCore(root, before, cancellationToken);
         }
-
-        return new(root[1].GetInt64(), tables.ToImmutable(), identity) { Sequences = sequences };
+        catch (Exception exception) when (RecoveryContent.IsMalformed(exception))
+        {
+            throw RecoveryContent.Malformed(exception);
+        }
     }
 
     /// <summary>Records changed rows, new tables and dropped names at a commit boundary.</summary>
@@ -177,54 +165,6 @@ public sealed class DatabaseSchema
         writer.WriteEndArray();
     }
 
-    /// <summary>Applies a single verified transaction to an isolated catalog.</summary>
-    /// <param name="root">Segment payload.</param>
-    /// <param name="before">Previous recovered version.</param>
-    /// <param name="cancellationToken">Cancels replay.</param>
-    /// <returns>The recovered state.</returns>
-    /// <exception cref="InvalidDataException">The segment does not follow the previous version.</exception>
-    internal DatabaseSnapshot Replay(JsonElement root, DatabaseSnapshot before, CancellationToken cancellationToken)
-    {
-        RecoveryFraming.Validate(root, true, cancellationToken);
-        const int parentIndex = 2;
-        const int commitIndex = 3;
-        if (!root[0].ValueEquals("ReactiveDB/WAL1") || root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
-        {
-            throw new InvalidDataException("Unexpected journal format, version or parent commit.");
-        }
-
-        var sequences = before.Sequences;
-        var tables = before.Tables.ToBuilder();
-        const int firstEntry = commitIndex + 1;
-        for (var index = firstEntry; index < root.GetArrayLength(); index++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var entry = root[index];
-            if (entry[0].ValueKind == JsonValueKind.Null)
-            {
-                sequences = SqlSequenceStorage.Read(entry, sequences);
-                continue;
-            }
-
-            var name = entry[0].GetString()!;
-            if (entry.GetArrayLength() == 1)
-            {
-                _ = tables.Remove(name);
-                continue;
-            }
-
-            tables[name] = entry[1].ValueKind switch
-            {
-                JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
-                JsonValueKind.Array => SqlView.Read(entry[1]),
-                JsonValueKind.Null => SqlTableStorage.Apply(entry, (SqlTable)tables[name], cancellationToken),
-                _ => ReplayTyped(name, entry, tables, cancellationToken),
-            };
-        }
-
-        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid()) { Sequences = sequences };
-    }
-
     /// <summary>Writes the version and row array from a single table.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
     /// <typeparam name="TRow">Immutable value type.</typeparam>
@@ -272,6 +212,101 @@ public sealed class DatabaseSchema
         return new(definition, new(entry[1].GetInt64(), index.ToImmutable()));
     }
 
+    /// <summary>Rebuilds an isolated set of indexes from checksum-verified content.</summary>
+    /// <param name="root">Validated checkpoint payload.</param>
+    /// <param name="cancellationToken">Cancels reconstruction.</param>
+    /// <returns>The recovered snapshot.</returns>
+    /// <exception cref="InvalidDataException">Unsupported checkpoint format.</exception>
+    private DatabaseSnapshot ReadCore(JsonElement root, CancellationToken cancellationToken)
+    {
+        RecoveryFraming.Validate(root, false, cancellationToken);
+        const int identityIndex = 2;
+        var firstTable = identityIndex;
+        Guid identity;
+        if (root[0].ValueEquals("ReactiveDB/Checkpoint2"))
+        {
+            identity = root[identityIndex].GetGuid();
+            firstTable++;
+        }
+        else
+        {
+            const int identitySize = 16;
+            var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root.GetRawText()));
+            identity = new(digest.AsSpan(0, identitySize));
+        }
+
+        var sequences = SqlSequence.Empty;
+        var tables = ImmutableDictionary.CreateBuilder<string, ITableState>(StringComparer.OrdinalIgnoreCase);
+        for (var index = firstTable; index < root.GetArrayLength(); index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = root[index];
+            if (entry[0].ValueKind == JsonValueKind.Null)
+            {
+                sequences = SqlSequenceStorage.Read(entry, sequences);
+                continue;
+            }
+
+            var name = entry[0].GetString()!;
+            tables.Add(name, entry[1].ValueKind switch
+            {
+                JsonValueKind.Array => SqlView.Read(entry[1]),
+                JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
+                _ => Resolve(name).Read(entry, cancellationToken),
+            });
+        }
+
+        return new(root[1].GetInt64(), tables.ToImmutable(), identity) { Sequences = sequences };
+    }
+
+    /// <summary>Applies a single checksum-verified transaction to an isolated catalog.</summary>
+    /// <param name="root">Segment payload.</param>
+    /// <param name="before">Previous recovered version.</param>
+    /// <param name="cancellationToken">Cancels replay.</param>
+    /// <returns>The recovered state.</returns>
+    /// <exception cref="InvalidDataException">The segment does not follow the previous version.</exception>
+    private DatabaseSnapshot ReplayCore(JsonElement root, DatabaseSnapshot before, CancellationToken cancellationToken)
+    {
+        RecoveryFraming.Validate(root, true, cancellationToken);
+        const int parentIndex = 2;
+        const int commitIndex = 3;
+        if (!root[0].ValueEquals("ReactiveDB/WAL1") || root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
+        {
+            throw new InvalidDataException("Unexpected journal format, version or parent commit.");
+        }
+
+        var sequences = before.Sequences;
+        var tables = before.Tables.ToBuilder();
+        const int firstEntry = commitIndex + 1;
+        for (var index = firstEntry; index < root.GetArrayLength(); index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var entry = root[index];
+            if (entry[0].ValueKind == JsonValueKind.Null)
+            {
+                sequences = SqlSequenceStorage.Read(entry, sequences);
+                continue;
+            }
+
+            var name = entry[0].GetString()!;
+            if (entry.GetArrayLength() == 1)
+            {
+                _ = tables.Remove(name);
+                continue;
+            }
+
+            tables[name] = entry[1].ValueKind switch
+            {
+                JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
+                JsonValueKind.Array => SqlView.Read(entry[1]),
+                JsonValueKind.Null => SqlTableStorage.Apply(entry, (SqlTable)tables[name], cancellationToken),
+                _ => ReplayTyped(name, entry, tables, cancellationToken),
+            };
+        }
+
+        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid()) { Sequences = sequences };
+    }
+
     /// <summary>Resolves a typed entry by its registered codec.</summary>
     /// <param name="name">Registered table name.</param>
     /// <param name="entry">Replacement or delta.</param>
@@ -290,7 +325,7 @@ public sealed class DatabaseSchema
     /// <returns>Type-specific codec.</returns>
     /// <exception cref="InvalidOperationException">The schema has no matching registration.</exception>
     private Codec Resolve(string name) =>
-        _tables.TryGetValue(name, out var codec) ? codec : throw new InvalidOperationException($"Register table '{name}' before opening or committing the database.");
+        _tables.TryGetValue(name, out var codec) ? codec : throw RecoveryContent.Configuration(new InvalidOperationException($"Register table '{name}' before opening or committing the database."));
 
     /// <summary>Stores statically constructed delegates for one closed generic table.</summary>
     /// <param name="Write">Encodes table contents.</param>

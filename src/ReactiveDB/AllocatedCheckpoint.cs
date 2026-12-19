@@ -99,6 +99,7 @@ internal sealed class AllocatedCheckpoint
     /// <param name="previous">Validated prior allocation view.</param>
     /// <param name="token">Cancels before the superblock write starts.</param>
     /// <param name="write">Optional physical write seam for recovery drills.</param>
+    /// <param name="publishing">Optional callback after the data barrier, immediately before the superblock write starts.</param>
     /// <returns>Completion of the two-barrier publication.</returns>
     internal static async ValueTask PublishAsync(
         FileStream stream,
@@ -106,7 +107,8 @@ internal sealed class AllocatedCheckpoint
         Publication publication,
         AllocatedCheckpoint? previous,
         CancellationToken token,
-        Func<FileStream, ReadOnlyMemory<byte>, CancellationToken, ValueTask>? write = null)
+        Func<FileStream, ReadOnlyMemory<byte>, CancellationToken, ValueTask>? write = null,
+        Action? publishing = null)
     {
         var generation = publication.Generation;
         var allocator = new Allocation(previous?._map ?? []);
@@ -123,6 +125,7 @@ internal sealed class AllocatedCheckpoint
         await writer.ChainAsync(MapKind, mapIds, allocator.ToArray(), token).ConfigureAwait(false);
         FlushToDisk(stream);
         token.ThrowIfCancellationRequested();
+        publishing?.Invoke();
         var root = new byte[PageSize];
         EncodeSuperblock(root, publication, (ulong)allocator.Length + FirstDataPage, catalogIds[0], mapIds[0]);
         await writer.WriteAsync((ulong)publication.Slot, root, CancellationToken.None).ConfigureAwait(false);

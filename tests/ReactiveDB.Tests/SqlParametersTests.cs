@@ -143,11 +143,13 @@ public class SqlParametersTests
     {
         var positional = SqlParameters.Prepare(QueryText);
         var named = SqlParameters.Prepare("SELECT $name AS value");
-        await Assert.That(() => positional.Bind()).Throws<ArgumentException>();
+        var positionalError = await Assert.That(() => positional.Bind()).Throws<ArgumentException>();
+        await Assert.That(positionalError!.ParamName).IsEqualTo("values");
         await Assert.That(() => positional.Bind(1, Two)).Throws<ArgumentException>();
         await Assert.That(() => named.Bind(1)).Throws<ArgumentException>();
         await Assert.That(() => positional.BindNamed(new Dictionary<string, object?>())).Throws<ArgumentException>();
-        await Assert.That(() => named.BindNamed(new Dictionary<string, object?>())).Throws<ArgumentException>();
+        var namedError = await Assert.That(() => named.BindNamed(new Dictionary<string, object?>())).Throws<ArgumentException>();
+        await Assert.That(namedError!.ParamName).IsEqualTo("values");
         await Assert.That(() => named.BindNamed(new Dictionary<string, object?> { ["other"] = 1 })).Throws<ArgumentException>();
         await Assert.That(() => positional.Bind(new object())).Throws<ArgumentException>();
         await Assert.That(() => positional.Bind(MutableBytes)).Throws<ArgumentException>();

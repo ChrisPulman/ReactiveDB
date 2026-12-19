@@ -123,12 +123,13 @@ internal sealed class SqlWindow<T>
 
         if (width > 0)
         {
-            Array.Sort(indices, (left, right) =>
+            Comparison<int> compare = (left, right) =>
             {
                 var comparison = ComparePartition(left, right);
                 comparison = comparison == 0 ? ComparePeers(left, right) : comparison;
                 return comparison == 0 ? left.CompareTo(right) : comparison;
-            });
+            };
+            AsyncWork.Sort(indices, compare, token);
         }
 
         int ComparePartition(int left, int right)

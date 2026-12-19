@@ -92,7 +92,7 @@ internal sealed class SqlDistinct<T>(
             yield break;
         }
 
-        winners.Sort(Compare);
+        await AsyncWork.SortAsync(winners, Compare, token).ConfigureAwait(false);
         var count = PageCount(winners, page);
         for (var i = 0; i < count; i++)
         {

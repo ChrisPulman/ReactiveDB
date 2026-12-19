@@ -120,7 +120,7 @@ internal static class JournalFiles
             payload = bytes.AsMemory(size);
         }
 
-        return JournalRecoveryWork.Parse(payload, cancellationToken);
+        return await JournalRecoveryWork.ParseAsync(payload, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Checks the framing and runtime array limit before allocating a file buffer.</summary>

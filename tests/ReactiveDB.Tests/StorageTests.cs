@@ -42,14 +42,17 @@ public sealed class StorageTests
     }
 
     /// <summary>Verifies file state after a storage operation.</summary>
+    /// <param name="snapshot">Malformed snapshot text.</param>
     /// <returns>The test task.</returns>
     [Test]
-    public async Task InvalidSnapshotIsRejected()
+    [Arguments("null")]
+    [Arguments("[1,2,2]")]
+    public async Task InvalidSnapshotIsRejected(string snapshot)
     {
         var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         try
         {
-            await File.WriteAllTextAsync(path, "null");
+            await File.WriteAllTextAsync(path, snapshot);
             await Assert.That(async () => await TableStorage.LoadAsync(path, static row => row, StorageJsonContext.Default.Int32Array, CancellationToken.None)).Throws<JsonException>();
         }
         finally

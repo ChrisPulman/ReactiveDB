@@ -62,6 +62,21 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
         new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges)) { Indexes = Indexes, Lookups = Lookups };
 
     /// <inheritdoc/>
+    ITableState ITableState.ForkStaged()
+    {
+        var copy = new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(Changes is not null)) { Indexes = Indexes, Lookups = Lookups, IndexesChanged = IndexesChanged };
+        if (Changes is { } changes)
+        {
+            foreach (var pair in changes)
+            {
+                _ = copy.Changes!.TryAdd(pair.Key, 0);
+            }
+        }
+
+        return copy;
+    }
+
+    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken) =>
         SqlExtensions.Bind(SqlIndexScan.Read(this, statement, cancellationToken), statement, Layout.Selectors, cancellationToken, layout: Layout);

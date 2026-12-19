@@ -631,7 +631,9 @@ Checkpointing captures an immutable committed snapshot and stages its complete s
 
 `DatabaseBackup.WriteAsync` serializes an explicitly supplied immutable `DatabaseSnapshot`, writes the same digest framing to a sibling staging file and publishes with a non-overwriting move. An extensionless destination receives `.dbrx`. The result is a standalone full checkpoint for the captured commit and needs no source WAL directory. Existing destination files cause failure. Snapshot backup and current-state backup are distinct caller choices. `TableStorage.SaveAsync` produces a plain JSON row array and is not a database backup or `.dbrx` checkpoint.
 
-Relevant baseline test evidence includes `tests/ReactiveDB.Tests/JournalRoundTripTests.cs`, `JournalCorruptionTests.cs`, `JournalGuardTests.cs`, `JournalCancellationTests.cs`, `JournalReplayCancellationTests.cs`, `CheckpointBoundaryTests.cs`, `TableCheckpointCancellationTests.cs`, `SqlCheckpointTests.cs`, `BackupRestoreTests.cs`, `SnapshotBackupTests.cs` and `StorageFailureTests.cs`. Their existence and source behavior establish a testable baseline. This chapter makes no power-loss qualification claim for the current file publication protocol.
+Relevant baseline test evidence includes `tests/ReactiveDB.Tests/JournalRoundTripTests.cs`, `JournalCorruptionTests.cs`, `JournalGuardTests.cs`, `JournalCancellationTests.cs`, `JournalReplayCancellationTests.cs`, `CheckpointBoundaryTests.cs`, `TableCheckpointCancellationTests.cs`, `SqlCheckpointTests.cs`, `BackupRestoreTests.cs`, `SnapshotBackupTests.cs` and `StorageFailureTests.cs`. Their existence and source behavior establish a testable baseline.
+
+**Baseline** (R07) after staging, `DatabaseFile` forces the staged commit or checkpoint file to stable storage, makes the `.wal` directory durable before its first segment, renames, and forces the containing directory before `Volatile.Write`. A post-rename barrier failure throws, is not retried, leaves the snapshot unchanged and faults the handle until reopen. Checkpoint pruning starts only after the checkpoint's directory barrier. Linux uses `fsync`, macOS `F_FULLFSYNC`, and Windows `FlushFileBuffers` with a best-effort directory flush. `docs/durability.md` defines the acknowledgement, and `docs/power-loss-experiment.md` records Linux machine-interruption evidence. Backup, restore, Parquet export and `TableStorage` publication do not yet use these barriers.
 
 ### 04.3 Required durability contract
 
@@ -643,7 +645,7 @@ Relevant baseline test evidence includes `tests/ReactiveDB.Tests/JournalRoundTri
 | Buffered | Complete commit records enter operating-system buffers and ordered publication completes | Recent acknowledged commits can be lost after host failure |
 | Volatile | In-memory publication completes with persistence explicitly disabled | All volatile changes |
 
-**Proposed** these policy names and defaults require API design approval. Strict is the intended persistent default. A platform unable to satisfy its required barriers must reject Strict with a capability error. It must not downgrade silently. Diagnostics must expose the requested and effective policy. Neither write-through flags nor an asynchronous stream flush alone constitute evidence of the complete Strict contract.
+**Proposed** these policy names and defaults require API design approval. Strict is the intended persistent default. A platform unable to satisfy its required barriers must reject Strict with a capability error. It must not downgrade silently. Diagnostics must expose the requested and effective policy. Neither write-through flags nor an asynchronous stream flush alone constitute evidence of the complete Strict contract. The R07 baseline applies the Strict barrier sequence to every file-backed commit and checkpoint without a policy API. Windows directory flushing is best effort, so Windows does not yet meet the no-silent-downgrade rule for namespace barriers.
 
 **Target** cancellation has a defined final cancellable point before commit publication. Once publication starts, the operation completes its atomic protocol and reports the resulting commit identity when possible. A lost connection or process termination can still make acknowledgement uncertain. Transaction identity lookup must allow a caller to resolve a retry without replaying non-idempotent writes. Storage failures before publication preserve the prior state. Failures after durable publication must not report a definitive rollback.
 
@@ -3928,7 +3930,7 @@ Before a release, the product owner and implementers must agree on per-workload 
 - **BUILD-01** Change one branch counter to leave one missed outcome while the displayed percentage still rounds to 100. The gate must reject the report on both targets.
 - **BUILD-02** Introduce a package with the right ID but the wrong dependency graph or only one framework asset. Verification must fail before signing or publication.
 - **BUILD-03** Tamper independently with a signed assembly and the package envelope. Both attempts must be rejected. The verification-only rehearsal must create no public release.
-- **BUILD-04** Replay a sustained test while pinning a snapshot. Account for additional storage while pinned and demonstrate reclamation after release. Verify consistency of recovered data and watches at the end of the test.
+- **BUILD-04** Replay a sustained test while pinning a snapshot. Account for additional storage while pinned and demonstrate reclamation after release. Verify consistency of recovered data and watches at the end of the test. See the [Native AOT capacity soak](docs/capacity-soak.md) for the fixed-cardinality qualification profile and results.
 - **BUILD-05** Attempt a release where a required OS job or one install test has no result. The release remains ineligible for promotion.
 
 ## Chapter 25 Conformance inventory and delivery order
@@ -3989,7 +3991,6 @@ This map assigns responsibilities to chapters. The [production readiness checkli
 | --- | --- | --- |
 | R07 | 03, 04, 24 | Per-platform stable-storage contract, process interruption and machine power-loss trials with acknowledged versions. |
 | R08 | 04, 10, 17, 18 | Legacy fixtures, future-version rejection, interruption at every migration phase and rollback protection. |
-| R10 | 01–04, 16–18 | Cancellation and disposal at every blocking and asynchronous boundary, including slow subscribers and early exit. |
 | R12 | 19, 22, 24 | Runtime-specific builds, persistence, recovery, real Native AOT consumers and a published support matrix. |
 | R13 | 01–03, 10, 19, 22 | Public API diff, packaged examples and explicit ownership, nullability and exception contracts. |
 | R14 | 05–09, 15, 20, 23 | Complete grammar and statement inventory with schema, effect, result and error comparisons. |

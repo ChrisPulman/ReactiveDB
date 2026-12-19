@@ -53,8 +53,8 @@ try
 
     var version = Path.GetFileNameWithoutExtension(package)["ReactiveDB.".Length..];
     var solution = new XElement("Solution");
-    var compiled = 0;
-    var skipped = 0;
+    var projects = new List<StringBuilder>();
+    var blockCount = 0;
     var fencePattern = new Regex("^ {0,3}(`{3,}|~{3,})(.*)$", RegexOptions.NonBacktracking);
     string[] documents = [Path.Combine(repository, "README.md"), .. Directory.GetFiles(Path.Combine(repository, "docs"), "*.md")];
     Array.Sort(documents, StringComparer.Ordinal);
@@ -63,9 +63,8 @@ try
         var relativePath = Path.GetRelativePath(repository, document);
         var fence = string.Empty;
         var openingLine = 0;
-        var isCSharp = false;
-        string? reason = null;
-        var source = new StringBuilder();
+        var groups = new Dictionary<string, StringBuilder>(StringComparer.Ordinal);
+        StringBuilder? project = null;
         var lineNumber = 0;
         await foreach (var line in File.ReadLinesAsync(document))
         {
@@ -84,68 +83,78 @@ try
                 openingLine = lineNumber;
                 const int LanguageAndAnnotation = 2;
                 var parts = info.Split([' ', '\t'], LanguageAndAnnotation, StringSplitOptions.RemoveEmptyEntries);
-                isCSharp = parts is [var language, ..]
-                    && language.ToUpperInvariant() is "CSHARP" or "CS" or "C#";
-                reason = null;
-                if (isCSharp && parts is [_, var annotation])
+                if (parts is [var language, ..] && language.ToUpperInvariant() is "CSHARP" or "CS" or "C#")
                 {
-                    const string fragmentPrefix = "fragment:";
-                    if (!annotation.StartsWith(fragmentPrefix, StringComparison.Ordinal)
-                        || (reason = annotation[fragmentPrefix.Length..].Trim()).Length == 0)
+                    blockCount++;
+                    if (parts.Length == 1)
                     {
-                        throw new InvalidDataException($"{relativePath}:{lineNumber}: use 'csharp' or 'csharp fragment: <reason>'.");
+                        project = new();
+                        projects.Add(project);
                     }
-                }
+                    else
+                    {
+                        const int DirectiveAndName = 2;
+                        var directive = parts[1].Split([' ', '\t'], DirectiveAndName, StringSplitOptions.RemoveEmptyEntries);
+                        if (directive is ["example:", var name] && groups.TryAdd(name, new()))
+                        {
+                            project = groups[name];
+                            projects.Add(project);
+                        }
+                        else if (directive is ["continue:", var parent] && groups.TryGetValue(parent, out var existing))
+                        {
+                            project = existing;
+                        }
+                        else
+                        {
+                            throw new InvalidDataException($"{relativePath}:{lineNumber}: expected 'csharp', 'csharp example: <new name>', or 'csharp continue: <previous name>'.");
+                        }
+                    }
 
-                _ = source.Clear();
+                    _ = project.AppendLine($"#line {openingLine + 1} \"{document.Replace('\\', '/')}\"");
+                }
             }
             else if (marker.Length >= fence.Length && marker[0] == fence[0] && info.Length == 0)
             {
                 fence = string.Empty;
-                if (isCSharp && reason is not null)
-                {
-                    await Console.Out.WriteLineAsync($"Excluded fragment {relativePath}:{openingLine}: {reason}");
-                    skipped++;
-                }
-                else if (isCSharp)
-                {
-                    compiled++;
-                    var name = $"Example{compiled}";
-                    var directory = Directory.CreateDirectory(Path.Combine(root.FullName, name));
-                    await File.WriteAllTextAsync(Path.Combine(directory.FullName, $"{name}.csproj"), $"""
-                        <Project Sdk="Microsoft.NET.Sdk">
-                          <PropertyGroup>
-                            <TargetFramework>{framework}</TargetFramework>
-                            <OutputType>Exe</OutputType>
-                            <ImplicitUsings>enable</ImplicitUsings>
-                            <Nullable>enable</Nullable>
-                            <IsAotCompatible>true</IsAotCompatible>
-                          </PropertyGroup>
-                          <ItemGroup>
-                            <PackageReference Include="ReactiveDB" Version="[{version}]" />
-                          </ItemGroup>
-                        </Project>
-                        """);
-                    var mappedSource = $"#line {openingLine + 1} \"{document.Replace('\\', '/')}\"{Environment.NewLine}{source}";
-                    await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Program.cs"), mappedSource);
-                    solution.Add(new XElement("Project", new XAttribute(nameof(Path), $"{name}/{name}.csproj")));
-                }
+                project = null;
             }
-            else if (isCSharp && reason is null)
+            else if (project is not null)
             {
-                _ = source.AppendLine(line);
+                _ = project.AppendLine(line);
             }
         }
 
-        if (fence.Length > 0 && isCSharp)
+        if (project is not null)
         {
             throw new InvalidDataException($"{relativePath}:{openingLine}: unclosed C# fence.");
         }
     }
 
-    if (!solution.HasElements)
+    if (projects.Count == 0)
     {
-        throw new InvalidDataException("No standalone C# examples found in README.md or docs/*.md.");
+        throw new InvalidDataException("No C# examples found in README.md or docs/*.md.");
+    }
+
+    for (var index = 0; index < projects.Count; index++)
+    {
+        var name = $"Example{index + 1}";
+        var directory = Directory.CreateDirectory(Path.Combine(root.FullName, name));
+        await File.WriteAllTextAsync(Path.Combine(directory.FullName, $"{name}.csproj"), $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>{framework}</TargetFramework>
+                <OutputType>Exe</OutputType>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <IsAotCompatible>true</IsAotCompatible>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="ReactiveDB" Version="[{version}]" />
+              </ItemGroup>
+            </Project>
+            """);
+        await File.WriteAllTextAsync(Path.Combine(directory.FullName, "Program.cs"), projects[index].ToString());
+        solution.Add(new XElement("Project", new XAttribute(nameof(Path), $"{name}/{name}.csproj")));
     }
 
     await File.WriteAllTextAsync(Path.Combine(root.FullName, SolutionFile), solution.ToString());
@@ -164,7 +173,7 @@ try
         """);
     await RunAsync("restore", SolutionFile, "--configfile", "NuGet.Config", "--packages", "packages", Strict);
     await RunAsync("build", SolutionFile, "-c", "Release", "--no-restore", "--disable-build-servers", "-m:2", Strict);
-    await Console.Out.WriteLineAsync($"Compiled {compiled} standalone examples against ReactiveDB {version} on {framework}; excluded {skipped} documented fragments.");
+    await Console.Out.WriteLineAsync($"Compiled all {blockCount} C# blocks as {projects.Count} programs against ReactiveDB {version} on {framework}.");
 }
 finally
 {

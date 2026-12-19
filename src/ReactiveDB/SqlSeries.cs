@@ -14,6 +14,9 @@ namespace ReactiveDB;
 /// <param name="column">Name of the generated column.</param>
 internal sealed partial class SqlSeries(long start, long step, Int128 bound, string column) : IAsyncEnumerable<long>
 {
+    /// <summary>Diagnostic for invalid integral series arguments.</summary>
+    private const string InvalidBounds = "Expected one to three signed integers.";
+
     /// <inheritdoc/>
     public async IAsyncEnumerator<long> GetAsyncEnumerator(CancellationToken cancellationToken = default)
     {
@@ -23,6 +26,27 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
             cancellationToken.ThrowIfCancellationRequested();
             yield return (long)current;
         }
+    }
+
+    /// <summary>Checks whether an integral progression needs scalar expression binding.</summary>
+    /// <param name="arguments">Source argument list.</param>
+    /// <returns>Whether a bound expression is needed.</returns>
+    internal static bool UsesScalarArguments(string arguments)
+    {
+        if (SqlTemporalSeries.Applies(arguments))
+        {
+            return false;
+        }
+
+        foreach (var part in arguments.AsSpan().Split(','))
+        {
+            if (!TryBound(arguments.AsSpan(part).Trim(), out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Creates a projected series or an unfiltered join input.</summary>
@@ -57,7 +81,7 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
         }
 
         var column = alias.Length == 0 ? name : alias;
-        var values = Create(arguments, name, column);
+        var values = Progression(arguments, name, column, queries);
         if (ordinality)
         {
             return SqlOrdinality.Bind(values, name, alias, projection, queries, "BIGINT", cancellationToken);
@@ -143,14 +167,24 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
         return operation == "PRODUCT" ? SqlProduct.Series(start, step, count) : ReduceEndpoints(operation, count);
     }
 
-    /// <summary>Creates an integral progression from constant bounds.</summary>
-    /// <param name="arguments">Source arguments.</param>
+    /// <summary>Chooses a static or dependent progression.</summary>
+    /// <param name="arguments">Source argument list.</param>
+    /// <param name="name">Function name.</param>
+    /// <param name="column">Generated column.</param>
+    /// <param name="queries">Query context with preceding inputs.</param>
+    /// <returns>The unprojected progression.</returns>
+    private static IAsyncEnumerable<long> Progression(string arguments, string name, string column, SqlSubqueries? queries) =>
+        queries?.Outer is { } outer && UsesScalarArguments(arguments)
+            ? ScalarSeries(arguments, name, column, outer)
+            : Create(Bounds(arguments), name, column);
+
+    /// <summary>Creates an integral progression from normalized bounds.</summary>
+    /// <param name="bounds">Source bounds.</param>
     /// <param name="name">Function name.</param>
     /// <param name="column">Name of the generated column.</param>
     /// <returns>The unprojected progression.</returns>
-    private static SqlSeries Create(string arguments, string name, string column)
+    private static SqlSeries Create((long Start, long Stop, long Step, bool IsNull) bounds, string name, string column)
     {
-        var bounds = Bounds(arguments);
         var exclusive = (Int128)bounds.Stop;
         if (name == "generate_series" && !bounds.IsNull)
         {
@@ -160,6 +194,51 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
         return new(bounds.Start, bounds.Step, exclusive, column);
     }
 
+    /// <summary>Binds lateral arguments once and reads them again for each scan.</summary>
+    /// <param name="arguments">Scalar argument list.</param>
+    /// <param name="name">Function name.</param>
+    /// <param name="column">Generated column.</param>
+    /// <param name="outer">Preceding inputs.</param>
+    /// <returns>Reusable lazy progression.</returns>
+    /// <exception cref="FormatException">Malformed argument count.</exception>
+    private static DependentSeries ScalarSeries(string arguments, string name, string column, SqlCorrelation outer)
+    {
+        var terms = SqlGrammar.Split(arguments);
+        const int maximum = 3;
+        if (terms.Length > maximum)
+        {
+            throw new FormatException(InvalidBounds);
+        }
+
+        var readers = Array.ConvertAll(terms, text => new SqlExpression<int>(text, [], predicate: true) { Outer = outer }.Bind());
+        return new(readers, name, column);
+    }
+
+    /// <summary>Validates SQL integral values before opening a dependent progression.</summary>
+    /// <param name="readers">Bound argument readers.</param>
+    /// <returns>Bounds for the current inputs.</returns>
+    /// <exception cref="FormatException">An argument is not a signed integer.</exception>
+    private static (long Start, long Stop, long Step, bool IsNull) ScalarBounds(Func<int, object?>[] readers)
+    {
+        const int maximum = 3;
+        Span<long> values = stackalloc long[maximum];
+        var isNull = false;
+        for (var index = 0; index < readers.Length; index++)
+        {
+            var value = readers[index](0);
+            isNull |= value is null;
+            values[index] = value switch
+            {
+                null => 0,
+                sbyte or byte or short or ushort or int or uint or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+                ulong number when number <= long.MaxValue => (long)number,
+                _ => throw new FormatException(InvalidBounds),
+            };
+        }
+
+        return NormalizeBounds(values[..readers.Length], isNull);
+    }
+
     /// <summary>Parses signed 64-bit bounds and a nonzero step.</summary>
     /// <param name="arguments">Comma-separated integers.</param>
     /// <returns>Start, stop and increment.</returns>
@@ -167,7 +246,6 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
     private static (long Start, long Stop, long Step, bool IsNull) Bounds(string arguments)
     {
         const int maximum = 3;
-        const int stepIndex = 2;
         Span<long> bounds = stackalloc long[maximum];
         var count = 0;
         var isNull = false;
@@ -176,25 +254,43 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
             var value = arguments.AsSpan(part).Trim();
             var nullArgument = value.Equals("NULL", StringComparison.OrdinalIgnoreCase);
             isNull |= nullArgument;
-            if (count == maximum || (!nullArgument && !long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out bounds[count])))
+            if (count == maximum || !TryBound(value, out bounds[count]))
             {
-                throw new FormatException("Expected one to three signed integers.");
+                throw new FormatException(InvalidBounds);
             }
 
             count++;
         }
 
+        return NormalizeBounds(bounds[..count], isNull);
+    }
+
+    /// <summary>Reads a signed integer or a NULL literal.</summary>
+    /// <param name="value">One argument.</param>
+    /// <param name="bound">Parsed integer.</param>
+    /// <returns>Whether the input is a supported literal.</returns>
+    private static bool TryBound(ReadOnlySpan<char> value, out long bound) =>
+        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out bound) || value.Equals("NULL", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Supplies default bounds and validates the requested step.</summary>
+    /// <param name="bounds">One to three explicit values.</param>
+    /// <param name="isNull">Whether any argument was NULL.</param>
+    /// <returns>Normalized bounds.</returns>
+    /// <exception cref="FormatException">An explicit step is zero.</exception>
+    private static (long Start, long Stop, long Step, bool IsNull) NormalizeBounds(ReadOnlySpan<long> bounds, bool isNull)
+    {
+        const int stepIndex = 2;
         if (isNull)
         {
             return (0, 0, 1, true);
         }
 
-        if (count == 1)
+        if (bounds.Length == 1)
         {
             return (0, bounds[0], 1, false);
         }
 
-        var step = count == maximum ? bounds[stepIndex] : 1;
+        var step = bounds.Length > stepIndex ? bounds[stepIndex] : 1;
         return step != 0 ? (bounds[0], bounds[1], step, false) : throw new FormatException("Series step cannot be zero.");
     }
 
@@ -240,5 +336,19 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
             "AVG" => (decimal)endpoints / divisor,
             _ => (decimal)(endpoints * count / divisor),
         };
+    }
+
+    /// <summary>Opens a progression using the current correlated row.</summary>
+    /// <param name="readers">Bound argument expressions.</param>
+    /// <param name="name">Function name.</param>
+    /// <param name="column">Generated column.</param>
+    private sealed class DependentSeries(Func<int, object?>[] readers, string name, string column) : IAsyncEnumerable<long>
+    {
+        /// <inheritdoc/>
+        public IAsyncEnumerator<long> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Create(ScalarBounds(readers), name, column).GetAsyncEnumerator(cancellationToken);
+        }
     }
 }

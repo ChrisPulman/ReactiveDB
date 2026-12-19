@@ -167,9 +167,10 @@ internal static class CheckpointPageFile
     /// <param name="sequence">Checkpoint commit sequence.</param>
     /// <param name="commit">Checkpoint commit identity.</param>
     /// <param name="identity">Database identity.</param>
+    /// <param name="publishing">Runs after the data barrier, immediately before the superblock write starts; may throw to abandon publication.</param>
     /// <param name="token">Cancels before publication.</param>
     /// <returns>Safe WAL prune boundary, or null if the current layout needs replacement.</returns>
-    internal static async ValueTask<long?> UpdateAllocatedAsync(string path, ReadOnlyMemory<byte> payload, long sequence, Guid commit, Guid identity, CancellationToken token)
+    internal static async ValueTask<long?> UpdateAllocatedAsync(string path, ReadOnlyMemory<byte> payload, long sequence, Guid commit, Guid identity, Action publishing, CancellationToken token)
     {
         await using var stream = OpenAllocated(path, FileMode.Open);
         var prefix = new byte[MajorOffset];
@@ -194,7 +195,7 @@ internal static class CheckpointPageFile
         }
 
         var generation = checked(AllocatedCheckpointPage.Read(active, GenerationOffset) + 1);
-        await AllocatedCheckpoint.PublishAsync(stream, payload, new(sequence, commit, identity, generation, 1 - slot), checkpoint, token).ConfigureAwait(false);
+        await AllocatedCheckpoint.PublishAsync(stream, payload, new(sequence, commit, identity, generation, 1 - slot), checkpoint, token, publishing: publishing).ConfigureAwait(false);
         return boundary;
     }
 
@@ -240,7 +241,7 @@ internal static class CheckpointPageFile
             payload = await chain.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
         }
 
-        var document = JournalRecoveryWork.Parse(payload, cancellationToken);
+        var document = await JournalRecoveryWork.ParseAsync(payload, cancellationToken).ConfigureAwait(false);
         if (!Matches(document.RootElement, BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(SequenceOffset)), new(superblock.AsSpan(CommitOffset, GuidSize))))
         {
             document.Dispose();

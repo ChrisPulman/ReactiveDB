@@ -26,6 +26,7 @@ public static class JoinExtensions
         /// <param name="comparer">Key comparer.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>Matching pairs.</returns>
+        /// <exception cref="ArgumentNullException">An input stream or selector is null.</exception>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerable<TResult> InnerHashJoin<TRight, TKey, TResult>(
             IAsyncEnumerable<TRight> right,
@@ -34,7 +35,11 @@ public static class JoinExtensions
             Func<TLeft, TRight, TResult> resultSelector,
             IEqualityComparer<TKey>? comparer,
             CancellationToken cancellationToken)
-            where TKey : notnull => source.OuterHashJoin(right, leftKeySelector, rightKeySelector, (resultSelector, null, null), comparer, cancellationToken);
+            where TKey : notnull
+        {
+            ArgumentNullException.ThrowIfNull(resultSelector);
+            return source.OuterHashJoin(right, leftKeySelector, rightKeySelector, (resultSelector, null, null), comparer, cancellationToken);
+        }
 
         /// <summary>Includes unmatched rows for each side with a supplied projection. Null keys never match.</summary>
         /// <typeparam name="TRight">Right row type.</typeparam>
@@ -47,6 +52,7 @@ public static class JoinExtensions
         /// <param name="comparer">Key comparer.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>Matching pairs.</returns>
+        /// <exception cref="ArgumentNullException">An input stream, key selector or matched projection is null.</exception>
         public IAsyncEnumerable<TResult> OuterHashJoin<TRight, TKey, TResult>(
             IAsyncEnumerable<TRight> right,
             Func<TLeft, TKey> leftKeySelector,

@@ -1,6 +1,6 @@
 # Windows publication barrier probe (R07)
 
-This is running-system evidence for [R07 (#326)](https://github.com/ChrisPulman/ReactiveDB/issues/326), not a change to ReactiveDB's write acknowledgement contract.
+This is running-system evidence for [R07 (#326)](https://github.com/ChrisPulman/ReactiveDB/issues/326). The probe does not change ReactiveDB. `DatabaseFile` now uses the same `FlushFileBuffers` file barrier and the same directory open and flush, and fails closed when the directory cannot be opened or flushed; see [durability.md](durability.md).
 
 ## Reproduce
 
