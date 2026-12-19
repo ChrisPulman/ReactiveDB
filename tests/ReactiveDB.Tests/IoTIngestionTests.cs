@@ -78,6 +78,25 @@ public sealed class IoTIngestionTests
         await Assert.That((await cache.ReadAllAsync(snapshot)).Length).IsEqualTo(1);
     }
 
+    /// <summary>Checks that a pending batch wakes for a later item and stops on closure.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task PartialBatchWakeup()
+    {
+        var queue = System.Threading.Channels.Channel.CreateBounded<int>(QueueCapacity);
+        var entries = new List<int>();
+        await queue.Writer.WriteAsync(1);
+        var delay = TimeSpan.FromSeconds(DrainWindowSeconds);
+        var pending = IngestionBatch.CollectAsync(queue.Reader, BatchSize, delay, entries);
+        await Assert.That(pending.IsCompleted).IsFalse();
+        await queue.Writer.WriteAsync(SecondRow);
+        queue.Writer.Complete();
+        await pending;
+        await Assert.That(entries.Count).IsEqualTo(SecondRow);
+        await Assert.That(entries[0]).IsEqualTo(1);
+        await Assert.That(entries[1]).IsEqualTo(SecondRow);
+    }
+
     /// <summary>Checks many producers with a queue smaller than a batch.</summary>
     /// <returns>Test completion.</returns>
     [Test]

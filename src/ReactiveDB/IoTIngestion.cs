@@ -145,43 +145,10 @@ public sealed class IoTIngestion<TKey, TRow> : IAsyncDisposable
         var entries = new List<Entry>(Math.Min(_batchSize, DefaultBatchSize));
         while (await _queue.Reader.WaitToReadAsync().ConfigureAwait(false))
         {
-            await CollectAsync(entries).ConfigureAwait(false);
+            await IngestionBatch.CollectAsync(_queue.Reader, _batchSize, _delay, entries).ConfigureAwait(false);
             await PublishAsync(entries).ConfigureAwait(false);
             entries.Clear();
         }
-    }
-
-    /// <summary>Collects entries until the size, deadline or closure boundary.</summary>
-    /// <param name="entries">Current batch.</param>
-    /// <returns>Collection completion.</returns>
-    private async Task CollectAsync(List<Entry> entries)
-    {
-        using var deadline = new CancellationTokenSource(_delay);
-        do
-        {
-            while (entries.Count < _batchSize && _queue.Reader.TryRead(out var entry))
-            {
-                entries.Add(entry);
-            }
-
-            if (entries.Count == _batchSize || _delay == TimeSpan.Zero)
-            {
-                break;
-            }
-
-            try
-            {
-                if (!await _queue.Reader.WaitToReadAsync(deadline.Token).ConfigureAwait(false))
-                {
-                    break;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-        }
-        while (!deadline.IsCancellationRequested);
     }
 
     /// <summary>Publishes once, then acknowledges or fails every batch member.</summary>
