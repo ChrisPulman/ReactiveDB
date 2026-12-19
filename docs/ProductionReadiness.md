@@ -29,7 +29,6 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R12 | Establish the supported platform matrix ([#329](https://github.com/ChrisPulman/ReactiveDB/issues/329)) | Publish supported operating systems and CPU architectures. Execute build, TUnit, persistence recovery and Native AOT checks for every claimed combination on .NET 10 and .NET 11 with analyzer versions 5.6.2 and zero warnings. |
 | R13 | Stabilize the public API ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)) | Review ownership, thread safety, exceptions, nullability, source-generated serialization and disposal. Add API compatibility checks and compile all documented examples against packaged assemblies. |
 
 ## Complete engine scope blockers
