@@ -83,10 +83,14 @@ public sealed class SqlSortCancellationTests
         using var cancellation = new CancellationTokenSource();
         var probe = new Probe(cancellation, -1);
         var source = Gates(rows, probe).ToAsyncEnumerable();
-        var results = await OnDedicatedThread(() => source.QuerySql(Queries[0], Columns, CancellationToken.None).ToArrayAsync().AsTask());
+        var results = await OnDedicatedThread(() => source.QuerySql(Queries[0], Columns, CancellationToken.None).ToArrayAsync().AsTask(), probe);
+        var large = rows >= AsyncWork.SortYieldThreshold;
         await Assert.That(results.Length).IsEqualTo(rows);
         await Assert.That(probe.Comparisons).IsGreaterThan(0);
-        await Assert.That(probe.CallerComparisons).IsEqualTo(rows >= AsyncWork.SortYieldThreshold ? 0 : probe.Comparisons);
+
+        // The marker count is reported alongside the thread-identity count so a failure shows which one disagrees.
+        await Assert.That((probe.Comparisons, probe.CallerComparisons, probe.MarkedComparisons, probe.PoolComparisons))
+            .IsEqualTo((probe.Comparisons, large ? 0 : probe.Comparisons, probe.MarkedComparisons, large ? probe.Comparisons : 0));
     }
 
     /// <summary>A table scan yields to the thread pool after each scan batch, so a rejecting filter cannot hold a dedicated caller thread.</summary>
@@ -182,8 +186,9 @@ public sealed class SqlSortCancellationTests
     /// <summary>Runs a delegate's synchronous prefix on a dedicated non-pool thread marked as the blocked caller.</summary>
     /// <typeparam name="T">Result type.</typeparam>
     /// <param name="start">Asynchronous operation.</param>
+    /// <param name="probe">Optional probe told which thread is the caller.</param>
     /// <returns>Operation result.</returns>
-    private static async Task<T> OnDedicatedThread<T>(Func<Task<T>> start)
+    private static async Task<T> OnDedicatedThread<T>(Func<Task<T>> start, Probe? probe = null)
     {
         var started = new TaskCompletionSource<Task<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -202,6 +207,7 @@ public sealed class SqlSortCancellationTests
                 _onCallerThread = false;
             }
         }) { IsBackground = true };
+        probe?.Caller = thread;
         thread.Start();
         return await await started.Task;
     }
@@ -240,17 +246,26 @@ public sealed class SqlSortCancellationTests
         /// <summary>Gets the comparisons performed.</summary>
         internal int Comparisons { get; private set; }
 
+        /// <summary>Gets or sets the dedicated caller thread.</summary>
+        internal Thread? Caller { get; set; }
+
         /// <summary>Gets the comparisons performed on the blocked caller thread.</summary>
         internal int CallerComparisons { get; private set; }
+
+        /// <summary>Gets the comparisons performed while the thread-static caller marker was set.</summary>
+        internal int MarkedComparisons { get; private set; }
+
+        /// <summary>Gets the comparisons performed on thread-pool threads.</summary>
+        internal int PoolComparisons { get; private set; }
 
         /// <summary>Records one comparison.</summary>
         internal void Compared()
         {
             Comparisons++;
-            if (_onCallerThread)
-            {
-                CallerComparisons++;
-            }
+            var current = Thread.CurrentThread;
+            CallerComparisons += ReferenceEquals(current, Caller) ? 1 : 0;
+            MarkedComparisons += _onCallerThread ? 1 : 0;
+            PoolComparisons += current.IsThreadPoolThread ? 1 : 0;
 
             if (Comparisons == limit)
             {
