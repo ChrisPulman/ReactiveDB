@@ -58,17 +58,20 @@ foreach (var size in sizes)
     }
 }
 
-if (args is ["compare", var baseline, var candidate, (Short or "long") and var comparisonMode, var roundsText]
+if (args is ["compare", var baseline, var candidate, (Short or "long") and var comparisonMode, var roundsText, .. var options]
     && int.TryParse(roundsText, NumberStyles.None, CultureInfo.InvariantCulture, out var rounds) && rounds > 0)
 {
     var count = (comparisonMode == Short ? ShortSamples : LongSamples) * rounds;
-    return GateComparison.Run(baseline, candidate, count, expected, output);
+    return GateComparison.Run(baseline, candidate, count, expected, output, options);
 }
 
-if (args is not ["measure", (Short or "long") and var mode])
+if (args is not ["measure", (Short or "long") and var mode, .. var cases])
 {
-    throw new ArgumentException("Usage: measure <short|long> | compare <baseline.tsv> <candidate.tsv> <short|long> <rounds>");
+    throw new ArgumentException(
+        "Usage: measure <short|long> [case ...] | compare <baseline.tsv> <candidate.tsv> <short|long> <rounds> [--failed <file>] [--only <file>]");
 }
+
+var selected = GateComparison.Select(expected, cases);
 
 var samples = mode == Short ? ShortSamples : LongSamples;
 
@@ -112,6 +115,11 @@ return 0;
 
 async Task MeasureAsync(string key, Func<Task> operation)
 {
+    if (!selected.Contains(key))
+    {
+        return;
+    }
+
     var batch = expected[key];
     for (var index = -Warmups; index < samples; index++)
     {
