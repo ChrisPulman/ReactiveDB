@@ -93,7 +93,7 @@ internal sealed partial class SqlAggregate<T>
             }
 
             names[index] = name;
-            _outputs[index] = (name, Select(expression, alias, keys, bindings, BindReduction, _binder.Outer, columns));
+            _outputs[index] = (name, Select(expression, alias, keys, bindings, BindReduction, columns));
         }
 
         Order = Visible(SqlOrder.Bind(order, names), outputs, _outputs);
@@ -368,35 +368,6 @@ internal sealed partial class SqlAggregate<T>
         return SqlJsonAggregate.Supports(expression) ? null : item.Declaration();
     }
 
-    /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
-    /// <param name="expression">Unaliased projection.</param>
-    /// <param name="alias">Projection alias match.</param>
-    /// <param name="keys">Grouping expressions in slot order.</param>
-    /// <param name="bindings">Column references.</param>
-    /// <param name="reduce">Reduction binder.</param>
-    /// <param name="outer">Enclosing lexical scope.</param>
-    /// <param name="columns">Names belonging to the local input.</param>
-    /// <returns>Completed group selector.</returns>
-    private static Func<object?[], object?> Select(
-        string expression,
-        System.Text.RegularExpressions.Match alias,
-        List<string> keys,
-        Dictionary<string, Func<object?[], object?>> bindings,
-        Func<string, string?, Func<object?[], object?>> reduce,
-        SqlCorrelation? outer,
-        Dictionary<string, Func<T, object?>> columns)
-    {
-        var position = keys.IndexOf(expression);
-        if (position >= 0)
-        {
-            return bindings[expression];
-        }
-
-        return expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression)
-            ? reduce(expression, null)
-            : new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = outer, LocalName = Local(columns), OutputAlias = alias.Success ? alias.Groups["output"].Value : null }.Bind();
-    }
-
     /// <summary>Binds a grouped filter with lexical and local-name rules.</summary>
     /// <param name="having">Predicate text.</param>
     /// <param name="bindings">Grouped output bindings.</param>
@@ -453,6 +424,33 @@ internal sealed partial class SqlAggregate<T>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static Func<object?[], object?> GroupReader(int position, Func<T, object?> input) =>
         SqlCollatedReader<object?[]>.Attach(values => values[position], SqlCollatedReader<T>.Policy(input));
+
+    /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
+    /// <param name="expression">Unaliased projection.</param>
+    /// <param name="alias">Projection alias match.</param>
+    /// <param name="keys">Grouping expressions in slot order.</param>
+    /// <param name="bindings">Column references.</param>
+    /// <param name="reduce">Reduction binder.</param>
+    /// <param name="columns">Names belonging to the local input.</param>
+    /// <returns>Completed group selector.</returns>
+    private Func<object?[], object?> Select(
+        string expression,
+        System.Text.RegularExpressions.Match alias,
+        List<string> keys,
+        Dictionary<string, Func<object?[], object?>> bindings,
+        Func<string, string?, Func<object?[], object?>> reduce,
+        Dictionary<string, Func<T, object?>> columns)
+    {
+        var position = keys.IndexOf(expression);
+        if (position >= 0)
+        {
+            return GroupReader(position, _keys[position]);
+        }
+
+        return expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression)
+            ? reduce(expression, null)
+            : new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = _binder.Outer, LocalName = Local(columns), OutputAlias = alias.Success ? alias.Groups["output"].Value : null }.Bind();
+    }
 
     /// <summary>Resolves input keys and maps their positions in the completed group.</summary>
     /// <param name="keys">Grouping expressions.</param>
