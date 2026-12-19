@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Text.Json;
 
 namespace ReactiveDB;
@@ -15,8 +16,26 @@ internal static class RecoveryFraming
     /// <summary>Current checkpoint payload version, shared by every checkpoint container.</summary>
     internal const string Checkpoint = "ReactiveDB/Checkpoint2";
 
+    /// <summary>Checkpoint payload version for a catalog with user schemas or macros. Released readers reject it.</summary>
+    internal const string CatalogCheckpoint = "ReactiveDB/Checkpoint3";
+
     /// <summary>Current journal segment payload version.</summary>
     internal const string Journal = "ReactiveDB/WAL1";
+
+    /// <summary>Journal payload version for a commit whose catalog has, or had, user schemas or macros. Released readers reject it.</summary>
+    internal const string CatalogJournal = "ReactiveDB/WAL2";
+
+    /// <summary>Prefix of versioned checkpoint tags.</summary>
+    private const string CheckpointPrefix = "ReactiveDB/Checkpoint";
+
+    /// <summary>Prefix of versioned journal tags.</summary>
+    private const string JournalPrefix = "ReactiveDB/WAL";
+
+    /// <summary>Newest readable checkpoint payload version. <c>ReactiveDB/1</c> is version 1.</summary>
+    private const int NewestCheckpoint = 3;
+
+    /// <summary>Newest readable journal payload version.</summary>
+    private const int NewestJournal = 2;
 
     /// <summary>Checks the header and each unique entry.</summary>
     /// <param name="root">Persisted root.</param>
@@ -29,7 +48,7 @@ internal static class RecoveryFraming
         Require(root.GetArrayLength() >= minimum);
         Require(root[0].ValueKind == JsonValueKind.String);
         Number(root[1]);
-        var first = Header(root, journal);
+        var first = Header(root, journal, out var catalog);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sequences = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var index = 0;
@@ -48,6 +67,11 @@ internal static class RecoveryFraming
             {
                 Sequence(entry, sequences, journal);
             }
+            else if (SqlDefinitions.IsEntry(entry))
+            {
+                Require(catalog);
+                Definition(entry);
+            }
             else
             {
                 Name(entry[0], names);
@@ -59,18 +83,24 @@ internal static class RecoveryFraming
     /// <summary>Checks the format identifier and commit identifiers.</summary>
     /// <param name="root">Recovery root value.</param>
     /// <param name="journal">Recovery journal value.</param>
+    /// <param name="catalog">Whether the format version allows schema and macro entries.</param>
     /// <returns>First entry index.</returns>
-    private static int Header(JsonElement root, bool journal)
+    private static int Header(JsonElement root, bool journal, out bool catalog)
     {
         const int legacy = 2;
         const int checkpoint = 3;
         const int segment = 4;
+        catalog = root[0].ValueEquals(journal ? CatalogJournal : CatalogCheckpoint);
         if (!journal && root[0].ValueEquals(LegacyCheckpoint))
         {
             return legacy;
         }
 
-        Require(root[0].ValueEquals(journal ? Journal : Checkpoint));
+        if (!catalog && !root[0].ValueEquals(journal ? Journal : Checkpoint))
+        {
+            throw Unsupported(root[0].GetString()!, journal);
+        }
+
         var first = journal ? segment : checkpoint;
         Require(root.GetArrayLength() >= first);
         Identity(root[legacy]);
@@ -80,6 +110,25 @@ internal static class RecoveryFraming
         }
 
         return first;
+    }
+
+    /// <summary>Describes an unknown format tag, naming the supported range when the tag is from a newer version.</summary>
+    /// <param name="tag">Stored format tag.</param>
+    /// <param name="journal">Whether the payload is a journal segment.</param>
+    /// <returns>The failure to throw.</returns>
+    private static InvalidDataException Unsupported(string tag, bool journal)
+    {
+        var prefix = journal ? JournalPrefix : CheckpointPrefix;
+        var newest = journal ? NewestJournal : NewestCheckpoint;
+        if (tag.StartsWith(prefix, StringComparison.Ordinal)
+            && int.TryParse(tag.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+            && version > newest)
+        {
+            var kind = journal ? "journal segment" : "checkpoint";
+            return new($"Trying to read a ReactiveDB {kind} with format version {version}, but this version of ReactiveDB can only read {kind} versions 1 to {newest}.");
+        }
+
+        return Malformed();
     }
 
     /// <summary>Checks a commit identity.</summary>
@@ -127,6 +176,18 @@ internal static class RecoveryFraming
         }
 
         Require(size is fields or current);
+    }
+
+    /// <summary>Checks a schema or macro entry: a name, followed by the definition unless the entry removes it.</summary>
+    /// <param name="entry">Recovery entry value.</param>
+    private static void Definition(JsonElement entry)
+    {
+        const int removal = 2;
+        const int addition = 3;
+        var size = entry.GetArrayLength();
+        Require(size is removal or addition);
+        Require(!string.IsNullOrWhiteSpace(entry[1].ValueKind == JsonValueKind.String ? entry[1].GetString() : null));
+        Require(size == removal || entry[removal].ValueKind == JsonValueKind.String);
     }
 
     /// <summary>Checks the exact outer field count for table records.</summary>
@@ -184,7 +245,11 @@ internal static class RecoveryFraming
     {
         if (!valid)
         {
-            throw new InvalidDataException("Malformed recovery payload.");
+            throw Malformed();
         }
     }
+
+    /// <summary>Creates the malformed-payload failure.</summary>
+    /// <returns>The failure to throw.</returns>
+    private static InvalidDataException Malformed() => new("Malformed recovery payload.");
 }

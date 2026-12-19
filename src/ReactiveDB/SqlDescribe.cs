@@ -132,12 +132,14 @@ internal static class SqlDescribe
     {
         const string catalog = SqlInformation.Catalog;
         const string schema = SqlInformation.Schema;
-        var sql = scope.ToLowerInvariant() switch
+        var name = scope.ToLowerInvariant() switch
         {
-            "" or catalog or schema or $"{catalog}.{schema}" => "SELECT table_name AS name FROM information_schema.tables ORDER BY name",
-            "information_schema" or $"{catalog}.information_schema" => "SELECT table_name AS name FROM information_schema.tables LIMIT 0",
+            "" or catalog or $"{catalog}.{schema}" => schema,
+            "information_schema" or $"{catalog}.information_schema" => "information_schema",
+            var other when ((SqlInformation)resolve("information_schema.tables")).HasSchema(other) => other,
             _ => throw new KeyNotFoundException($"Unknown catalog or schema '{scope}'."),
         };
+        var sql = $"SELECT table_name AS name FROM information_schema.tables WHERE table_schema = '{name}' ORDER BY name";
 
         return CatalogQuery.Execute(sql, new(resolve, 0), token);
     }

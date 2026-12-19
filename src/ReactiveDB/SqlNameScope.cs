@@ -1,0 +1,61 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Catalog and session state used to bind relation names.</summary>
+/// <param name="Definitions">Visible schemas and macros.</param>
+/// <param name="Path">Session search path.</param>
+/// <param name="Exists">Tests a catalog key.</param>
+/// <param name="HasTemporary">Whether any temporary relation may exist.</param>
+internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[] Path, Func<string, bool> Exists, bool HasTemporary)
+{
+    /// <summary>Gets a value indicating whether the search path differs from <c>main</c>.</summary>
+    internal bool PathChanged => Path is not [var only] || !only.Equals(SqlInformation.Schema, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gets a value indicating whether any statement may need rewriting.</summary>
+    internal bool Active => HasTemporary || PathChanged || !Definitions.Schemas.IsEmpty || !Definitions.Macros.IsEmpty;
+
+    /// <summary>Resolves an explicitly named schema.</summary>
+    /// <param name="name">Schema name.</param>
+    /// <returns>Stored spelling of the schema.</returns>
+    /// <exception cref="KeyNotFoundException">The schema does not exist.</exception>
+    internal string Schema(string name)
+    {
+        if (name.Equals(SqlSchemaNames.Temporary, StringComparison.OrdinalIgnoreCase))
+        {
+            return SqlSchemaNames.Temporary;
+        }
+
+        if (name.Equals(SqlInformation.Schema, StringComparison.OrdinalIgnoreCase))
+        {
+            return SqlInformation.Schema;
+        }
+
+        return Definitions.Schemas.TryGetValue(name, out var stored) ? stored : throw new KeyNotFoundException($"Unknown schema '{name}'.");
+    }
+
+    /// <summary>Finds an unqualified relation in the temporary namespace, then along the search path.</summary>
+    /// <param name="name">Relation name.</param>
+    /// <returns>Catalog key, or null when not found.</returns>
+    internal string? Find(string name)
+    {
+        var temporary = SqlSchemaNames.TemporaryPrefix + name;
+        if (HasTemporary && Exists(temporary))
+        {
+            return temporary;
+        }
+
+        foreach (var schema in Path)
+        {
+            var key = SqlSchemaNames.Key(schema, name);
+            if (Exists(key))
+            {
+                return key;
+            }
+        }
+
+        return null;
+    }
+}

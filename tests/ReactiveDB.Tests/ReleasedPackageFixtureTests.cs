@@ -104,9 +104,70 @@ public sealed class ReleasedPackageFixtureTests
 
             var completed = await File.ReadAllBytesAsync(path);
             await AssertReopensUnchangedAsync(path, completed, commit);
-            await Assert.That(Directory.GetFiles($"{path}.wal")).IsEmpty();
+
+            // A format-3 file with one published slot keeps its WAL until another slot is published.
+            if (format3)
+            {
+                await Assert.That(Directory.GetFiles($"{path}.wal")).IsEquivalentTo([segmentPath]);
+            }
+            else
+            {
+                await Assert.That(Directory.GetFiles($"{path}.wal")).IsEmpty();
+            }
+
             await Assert.That(Directory.GetFiles(directory.FullName, "*.tmp")).IsEmpty();
-            await AssertMixedRollbackRejectedAsync(path, checkpoint, completed);
+            await AssertCutoverRollbackAsync(path, checkpoint, completed, format3);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Adds a macro and a schema to a released history: the released files stay unchanged, the new segments and checkpoint
+    /// use the gated versions, and dropping both returns the checkpoint to the released version.
+    /// </summary>
+    /// <param name="checkpointName">Released checkpoint.</param>
+    /// <param name="segmentName">Released WAL fixture.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(CheckpointName, SegmentName)]
+    [Arguments("alpha2.dbrx", "alpha2.wal")]
+    [Arguments("alpha3.dbrx", "alpha3.wal")]
+    public async Task CatalogFeaturesGateReleasedHistory(string checkpointName, string segmentName)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, checkpointName);
+        try
+        {
+            var checkpoint = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(checkpointName));
+            var segment = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(segmentName));
+            var segmentPath = await WritePairAsync(path, checkpoint, segment);
+            await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                _ = await database.ExecuteBatchAsync("CREATE MACRO twice(x) AS x * 2; CREATE SCHEMA s", CancellationToken.None);
+            }
+
+            await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(checkpoint);
+            await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
+            await Assert.That(await CatalogFormatGateTests.TagAsync(Path.Combine($"{path}.wal", "00000000000000000004.wal"))).IsEqualTo(RecoveryFraming.CatalogJournal);
+            await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                await AssertRowsAsync(database.Current);
+                await database.CheckpointAsync(CancellationToken.None);
+            }
+
+            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(RecoveryFraming.CatalogCheckpoint);
+            await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                _ = await database.ExecuteBatchAsync("DROP MACRO twice; DROP SCHEMA s", CancellationToken.None);
+                await database.CheckpointAsync(CancellationToken.None);
+            }
+
+            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(RecoveryFraming.Checkpoint);
+            await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+            await AssertRowsAsync(reopened.Current);
         }
         finally
         {
@@ -283,9 +344,17 @@ public sealed class ReleasedPackageFixtureTests
     /// <returns>Verification completion.</returns>
     private static async Task AssertRecoveredAsync(DatabaseSnapshot snapshot, Guid? commit = null)
     {
-        const int journalId = 2;
         await Assert.That(snapshot.Version).IsEqualTo(ReplayedVersion);
         await Assert.That(snapshot.CommitId).IsEqualTo(commit ?? ReplayedCommit);
+        await AssertRowsAsync(snapshot);
+    }
+
+    /// <summary>Checks the full ordered row set written by the released package.</summary>
+    /// <param name="snapshot">Recovered snapshot.</param>
+    /// <returns>Verification completion.</returns>
+    private static async Task AssertRowsAsync(DatabaseSnapshot snapshot)
+    {
+        const int journalId = 2;
         var rows = await snapshot.QuerySql("SELECT id, name FROM items ORDER BY id", CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(RowCount);
         await Assert.That(rows[0]["id"]).IsEqualTo(1);
@@ -308,12 +377,13 @@ public sealed class ReleasedPackageFixtureTests
         await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(checkpoint);
     }
 
-    /// <summary>Rejects a rollback that combines the released checkpoint with WAL written after cutover.</summary>
+    /// <summary>Rolls back to the released checkpoint after cutover: rejected once its history is pruned, complete while the WAL retains it.</summary>
     /// <param name="path">Database path.</param>
     /// <param name="original">Released checkpoint.</param>
     /// <param name="migrated">Checkpoint published by the current package.</param>
+    /// <param name="historyRetained">Whether the WAL still holds the released segment, so the released checkpoint replays the full history.</param>
     /// <returns>Verification completion.</returns>
-    private static async Task AssertMixedRollbackRejectedAsync(string path, byte[] original, byte[] migrated)
+    private static async Task AssertCutoverRollbackAsync(string path, byte[] original, byte[] migrated, bool historyRetained)
     {
         Guid laterCommit;
         const long laterVersion = ReplayedVersion + 1;
@@ -326,17 +396,36 @@ public sealed class ReleasedPackageFixtureTests
         var walPath = Path.Combine($"{path}.wal", $"{laterVersion:D20}.wal");
         var wal = await File.ReadAllBytesAsync(walPath);
         await File.WriteAllBytesAsync(path, original);
-        await Assert.That(async () =>
+        if (historyRetained)
         {
-            await using var rejected = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
-        }).Throws<InvalidDataException>().WithMessage("Missing checkpoint or intermediate journal segment.");
+            // The released checkpoint and every retained segment form one complete history.
+            await AssertLaterAsync(path, laterVersion, laterCommit);
+        }
+        else
+        {
+            await Assert.That(async () =>
+            {
+                await using var rejected = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+            }).Throws<InvalidDataException>().WithMessage("Missing checkpoint or intermediate journal segment.");
+        }
+
         await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(original);
         await Assert.That(await File.ReadAllBytesAsync(walPath)).IsEquivalentTo(wal);
 
         await File.WriteAllBytesAsync(path, migrated);
+        await AssertLaterAsync(path, laterVersion, laterCommit);
+    }
+
+    /// <summary>Checks that a reopened database contains the later committed row.</summary>
+    /// <param name="path">Database path.</param>
+    /// <param name="version">Expected version.</param>
+    /// <param name="commit">Expected commit identity.</param>
+    /// <returns>Verification completion.</returns>
+    private static async Task AssertLaterAsync(string path, long version, Guid commit)
+    {
         await using var recovered = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
-        await Assert.That(recovered.Current.Version).IsEqualTo(laterVersion);
-        await Assert.That(recovered.Current.CommitId).IsEqualTo(laterCommit);
+        await Assert.That(recovered.Current.Version).IsEqualTo(version);
+        await Assert.That(recovered.Current.CommitId).IsEqualTo(commit);
         var row = await recovered.Current.QuerySql("SELECT name FROM items WHERE id = 3", CancellationToken.None).SingleAsync();
         await Assert.That(row["name"]).IsEqualTo("later");
     }
