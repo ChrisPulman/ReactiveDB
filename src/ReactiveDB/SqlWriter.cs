@@ -154,9 +154,10 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <summary>Resolves target names once, even when the query yields no rows.</summary>
     /// <param name="groups">Parsed insert.</param>
     /// <param name="source">Source schema.</param>
+    /// <param name="byName">Whether shorthand maps names when no mode is specified.</param>
     /// <returns>Target names in source order.</returns>
     /// <exception cref="FormatException">The target list has invalid width, unknown names or duplicates.</exception>
-    private string[] Targets(GroupCollection groups, string[] source)
+    private string[] Targets(GroupCollection groups, string[] source, bool byName = false)
     {
         var names = groups["names"];
         var targets = source;
@@ -164,7 +165,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         {
             targets = names.Value.Split(',', StringSplitOptions.TrimEntries);
         }
-        else if (!groups["mode"].ValueSpan.Equals("NAME", StringComparison.OrdinalIgnoreCase))
+        else if (groups["mode"].Success ? !groups["mode"].ValueSpan.Equals("NAME", StringComparison.OrdinalIgnoreCase) : !byName)
         {
             targets = [.. columns.Keys];
         }
