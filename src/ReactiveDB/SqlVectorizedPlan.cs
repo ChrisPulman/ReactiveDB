@@ -1,0 +1,412 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>A table scan, optional filter and (grouped) aggregate lowered onto the vector batch kernels.</summary>
+/// <remarks>
+/// Results equal the row engine's: integer sums are exact and finish as <see cref="decimal"/>; DOUBLE sums
+/// accumulate in <see cref="decimal"/> in input order, as the row engine does. DOUBLE comparisons, DOUBLE MIN/MAX and
+/// grouped DOUBLE values stay on the row engine because it compares doubles through <see cref="decimal"/>.
+/// </remarks>
+internal sealed class SqlVectorizedPlan
+{
+    /// <summary>Row count operation.</summary>
+    private const string CountOperation = "COUNT";
+
+    /// <summary>Sum operation.</summary>
+    private const string SumOperation = "SUM";
+
+    /// <summary>Average operation.</summary>
+    private const string AverageOperation = "AVG";
+
+    /// <summary>Table layout whose selectors identify columns.</summary>
+    private readonly SqlLayout _layout;
+
+    /// <summary>Kernel implementation.</summary>
+    private readonly VectorExecution _mode;
+
+    /// <summary>Record offset and stored type of each slot.</summary>
+    private readonly List<(int Offset, SqlVectorizedKind Kind)> _columns = [];
+
+    /// <summary>Whether an aggregate reads each slot.</summary>
+    private readonly List<bool> _reduced = [];
+
+    /// <summary>Whether SUM or AVG reads each DOUBLE slot.</summary>
+    private readonly List<bool> _sums = [];
+
+    /// <summary>Aggregates in result order; slot -1 counts rows.</summary>
+    private readonly List<(string Operation, int Slot)> _items = [];
+
+    /// <summary>Lowered WHERE clause.</summary>
+    private SqlVectorizedPredicate? _filter;
+
+    /// <summary>Scratch selections of the filter.</summary>
+    private int _buffers;
+
+    /// <summary>Grouping slot, or -1 for a global aggregate.</summary>
+    private int _key = -1;
+
+    /// <summary>Batches processed, for EXPLAIN ANALYZE.</summary>
+    private long _batches;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPlan"/> class.</summary>
+    /// <param name="layout">Scanned table layout.</param>
+    /// <param name="mode">Kernel implementation.</param>
+    internal SqlVectorizedPlan(SqlLayout layout, VectorExecution mode) => (_layout, _mode) = (layout, mode);
+
+    /// <summary>Gets the vectorized operators, for EXPLAIN.</summary>
+    internal string Operators => (_filter is null ? "scan, " : "scan, filter, ") + (_key < 0 ? "aggregate" : "grouped aggregate");
+
+    /// <summary>Gets the number of batches processed.</summary>
+    internal long Batches => Interlocked.Read(ref _batches);
+
+    /// <summary>Groups by an INTEGER or BIGINT column.</summary>
+    /// <param name="reader">Bound key reader.</param>
+    /// <returns>Whether the key is a supported column.</returns>
+    internal bool Group(object reader)
+    {
+        _key = Slot(reader, true);
+        return _key >= 0;
+    }
+
+    /// <summary>Adds COUNT(*) or an aggregate over a column.</summary>
+    /// <param name="operation">Normalized aggregate name.</param>
+    /// <param name="reader">Bound argument reader.</param>
+    /// <param name="rows">Whether the argument is the COUNT(*) wildcard.</param>
+    /// <returns>Whether the aggregate is supported.</returns>
+    internal bool Item(string operation, object reader, bool rows)
+    {
+        if (rows)
+        {
+            _items.Add((operation, -1));
+            return true;
+        }
+
+        var real = operation is CountOperation or SumOperation or AverageOperation;
+        if (!real && operation is not ("MIN" or "MAX"))
+        {
+            return false;
+        }
+
+        var slot = Slot(reader, !real || _key >= 0);
+        if (slot < 0)
+        {
+            return false;
+        }
+
+        _items.Add((operation, slot));
+        _reduced[slot] = true;
+        _sums[slot] |= operation != CountOperation;
+        return true;
+    }
+
+    /// <summary>Lowers a WHERE clause.</summary>
+    /// <param name="text">Predicate text.</param>
+    /// <param name="lookup">Bound reader of a name, or null.</param>
+    /// <returns>Whether the predicate is supported.</returns>
+    internal bool Filter(string text, Func<string, object?> lookup)
+    {
+        _filter = SqlVectorizedPredicate.Parse(text, name => lookup(name) is { } reader ? Slot(reader, true) : -1, out _buffers);
+        return _filter is not null;
+    }
+
+    /// <summary>Scans, filters and aggregates the records.</summary>
+    /// <param name="source">Table records.</param>
+    /// <param name="token">Cancels between records and kernel chunks.</param>
+    /// <returns>Key and aggregate slots of each group, in first-appearance order.</returns>
+    internal async ValueTask<List<object?[]>> ExecuteAsync(IAsyncEnumerable<SqlRecord> source, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var scan = new SqlVectorizedScan([.. _columns]);
+        var run = new Run(_columns.Count, _buffers, _key >= 0);
+        await using var cursor = source.GetAsyncEnumerator(token);
+        bool more;
+        do
+        {
+            more = await scan.FillAsync(cursor, token).ConfigureAwait(false);
+            Accumulate(scan, run, token);
+        }
+        while (more);
+
+        return _key < 0 ? [Finish(run, run.Rows, null, [], 0)] : FinishGroups(run, token);
+    }
+
+    /// <summary>Boxes an integer with the stored CLR type of its column.</summary>
+    /// <param name="value">Value or null.</param>
+    /// <param name="kind">Stored type.</param>
+    /// <returns>Boxed value.</returns>
+    private static object? Box(long? value, SqlVectorizedKind kind) => value switch
+    {
+        null => null,
+        { } number when kind == SqlVectorizedKind.Int32 => (int)number,
+        { } number => number,
+    };
+
+    /// <summary>Sums non-null DOUBLE values in decimal in logical order, exactly as the row engine's SUM does.</summary>
+    /// <param name="batch">Selected values.</param>
+    /// <param name="run">Execution state.</param>
+    /// <param name="slot">Accumulated slot.</param>
+    /// <param name="token">Cancels between chunks.</param>
+    /// <exception cref="OverflowException">A value is NaN or infinite, or the sum exceeds the decimal range.</exception>
+    private static void SumDecimal(in VectorBatch<double> batch, Run run, int slot, CancellationToken token)
+    {
+        for (var row = 0; row < batch.Count; row++)
+        {
+            VectorOperators.CheckChunk(row, token);
+            if (!batch.TryRead(row, out var value))
+            {
+                continue;
+            }
+
+            run.Sums[slot] += (decimal)value;
+            run.Counts[slot]++;
+        }
+    }
+
+    /// <summary>Classifies a column's stored type.</summary>
+    /// <param name="column">Table column.</param>
+    /// <param name="integer">Whether only INTEGER and BIGINT are accepted.</param>
+    /// <returns>Stored type, or null when unsupported.</returns>
+    private static SqlVectorizedKind? Kind(SqlColumn column, bool integer)
+    {
+        if (column.Stores("INTEGER"))
+        {
+            return SqlVectorizedKind.Int32;
+        }
+
+        if (column.Stores("BIGINT"))
+        {
+            return SqlVectorizedKind.Int64;
+        }
+
+        return column.Stores("DOUBLE") && !integer ? SqlVectorizedKind.Double : null;
+    }
+
+    /// <summary>Finds or adds the slot of a table column.</summary>
+    /// <param name="reader">Bound column reader.</param>
+    /// <param name="integer">Whether only INTEGER and BIGINT are accepted.</param>
+    /// <returns>Slot, or -1 for other readers and types.</returns>
+    private int Slot(object reader, bool integer)
+    {
+        var offset = 0;
+        while (offset < _layout.Columns.Length && !ReferenceEquals(_layout.Selectors.GetAt(offset).Value, reader))
+        {
+            offset++;
+        }
+
+        if (offset == _layout.Columns.Length)
+        {
+            return -1;
+        }
+
+        if (Kind(_layout.Columns[offset], integer) is not { } stored)
+        {
+            return -1;
+        }
+
+        var slot = _columns.IndexOf((offset, stored));
+        if (slot < 0)
+        {
+            slot = _columns.Count;
+            _columns.Add((offset, stored));
+            _reduced.Add(false);
+            _sums.Add(false);
+        }
+
+        return slot;
+    }
+
+    /// <summary>Filters one batch and adds it to the aggregates.</summary>
+    /// <param name="scan">Current batch.</param>
+    /// <param name="run">Execution state.</param>
+    /// <param name="token">Cancels between chunks.</param>
+    private void Accumulate(SqlVectorizedScan scan, Run run, CancellationToken token)
+    {
+        _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
+        ReadOnlyMemory<int>? selection = null;
+        if (_filter is not null)
+        {
+            selection = run.Selection.AsMemory(0, _filter.Evaluate(scan, null, run.Selection, run.Scratch, _mode, token));
+        }
+
+        if (_key >= 0)
+        {
+            AccumulateGroups(scan, run, selection, token);
+            return;
+        }
+
+        run.Rows += selection?.Length ?? scan.Count;
+        for (var slot = 0; slot < _columns.Count; slot++)
+        {
+            if (!_reduced[slot])
+            {
+                continue;
+            }
+
+            if (_columns[slot].Kind != SqlVectorizedKind.Double)
+            {
+                var integers = new VectorBatch<long>(scan.Integers(slot), selection);
+                VectorOperators.Reduce(integers, _mode, ref run.Integers[slot], token);
+                continue;
+            }
+
+            var doubles = new VectorBatch<double>(scan.Doubles(slot), selection);
+            if (_sums[slot])
+            {
+                SumDecimal(doubles, run, slot, token);
+            }
+            else
+            {
+                VectorOperators.Reduce(doubles, _mode, ref run.Reals[slot], token);
+            }
+        }
+    }
+
+    /// <summary>Adds one filtered batch to the grouped states.</summary>
+    /// <param name="scan">Current batch.</param>
+    /// <param name="run">Execution state.</param>
+    /// <param name="selection">Selected rows, or null for every row.</param>
+    /// <param name="token">Cancels between chunks.</param>
+    private void AccumulateGroups(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
+    {
+        var keys = new VectorBatch<long>(scan.Integers(_key), selection);
+        run.Groups[^1].Add(keys, new(VectorColumns.Constant(0L, false, scan.Count), selection), _mode, token);
+        for (var slot = 0; slot < _columns.Count; slot++)
+        {
+            if (_reduced[slot])
+            {
+                run.Groups[slot].Add(keys, new(scan.Integers(slot), selection), _mode, token);
+            }
+        }
+    }
+
+    /// <summary>Completes every group in first-appearance order.</summary>
+    /// <param name="run">Execution state.</param>
+    /// <param name="token">Cancels between groups.</param>
+    /// <returns>Key and aggregate slots per group.</returns>
+    private List<object?[]> FinishGroups(Run run, CancellationToken token)
+    {
+        var groups = run.Groups[^1].ToArray();
+        var states = new (long? Key, Int64Reduction Reduction)[_columns.Count][];
+        for (var slot = 0; slot < states.Length; slot++)
+        {
+            states[slot] = _reduced[slot] ? run.Groups[slot].ToArray() : [];
+        }
+
+        var results = new List<object?[]>(groups.Length);
+        for (var group = 0; group < groups.Length; group++)
+        {
+            token.ThrowIfCancellationRequested();
+            results.Add(Finish(run, groups[group].Reduction.Count, Box(groups[group].Key, _columns[_key].Kind), states, group));
+        }
+
+        return results;
+    }
+
+    /// <summary>Builds the key and aggregate slots of one group.</summary>
+    /// <param name="run">Execution state.</param>
+    /// <param name="rows">Rows in the group.</param>
+    /// <param name="key">Boxed key; ignored for a global aggregate.</param>
+    /// <param name="states">Grouped integer states by slot.</param>
+    /// <param name="group">Group index.</param>
+    /// <returns>Slots in the row engine's order: key, then aggregates.</returns>
+    private object?[] Finish(Run run, long rows, object? key, (long? Key, Int64Reduction Reduction)[][] states, int group)
+    {
+        var start = _key < 0 ? 0 : 1;
+        var values = new object?[start + _items.Count];
+        values[0] = key;
+        for (var index = 0; index < _items.Count; index++)
+        {
+            var (operation, slot) = _items[index];
+            values[start + index] = slot < 0 ? rows : Result(run, operation, slot, _key < 0 ? run.Integers[slot].Result : states[slot][group].Reduction);
+        }
+
+        return values;
+    }
+
+    /// <summary>Finishes one aggregate with the row engine's result types.</summary>
+    /// <param name="run">Execution state.</param>
+    /// <param name="operation">Aggregate name.</param>
+    /// <param name="slot">Aggregated slot.</param>
+    /// <param name="result">Integer statistics of the slot.</param>
+    /// <returns>COUNT as <see cref="long"/>, SUM and AVG as <see cref="decimal"/>, MIN and MAX in the column type, or null for no rows.</returns>
+    private object? Result(Run run, string operation, int slot, in Int64Reduction result)
+    {
+        var kind = _columns[slot].Kind;
+        if (kind == SqlVectorizedKind.Double)
+        {
+            var count = _sums[slot] ? run.Counts[slot] : run.Reals[slot].Result.Count;
+            var sum = run.Sums[slot];
+            return operation switch
+            {
+                CountOperation => count,
+                _ when count == 0 => null,
+                SumOperation => sum,
+                _ => sum / count,
+            };
+        }
+
+        return operation switch
+        {
+            CountOperation => result.Count,
+            _ when result.Count == 0 => null,
+            SumOperation => (decimal)result.Sum,
+            AverageOperation => result.Average,
+            "MIN" => Box(result.Minimum, kind),
+            _ => Box(result.Maximum, kind),
+        };
+    }
+
+    /// <summary>Per-execution buffers and aggregate states.</summary>
+    private sealed class Run
+    {
+        /// <summary>Initializes a new instance of the <see cref="Run"/> class.</summary>
+        /// <param name="slots">Column slots.</param>
+        /// <param name="buffers">Filter scratch selections.</param>
+        /// <param name="grouped">Whether to keep grouped states.</param>
+        internal Run(int slots, int buffers, bool grouped)
+        {
+            Integers = new Int64Aggregate[slots];
+            Reals = new DoubleAggregate[slots];
+            Sums = new decimal[slots];
+            Counts = new long[slots];
+            Scratch = new int[buffers][];
+            for (var index = 0; index < buffers; index++)
+            {
+                Scratch[index] = new int[SqlVectorizedScan.Capacity];
+            }
+
+            Groups = new Int64GroupedAggregate[grouped ? slots + 1 : 0];
+            for (var index = 0; index < Groups.Length; index++)
+            {
+                Groups[index] = new();
+            }
+        }
+
+        /// <summary>Gets the filter output.</summary>
+        internal int[] Selection { get; } = new int[SqlVectorizedScan.Capacity];
+
+        /// <summary>Gets the filter scratch selections.</summary>
+        internal int[][] Scratch { get; }
+
+        /// <summary>Gets integer states by slot.</summary>
+        internal Int64Aggregate[] Integers { get; }
+
+        /// <summary>Gets DOUBLE count states by slot.</summary>
+        internal DoubleAggregate[] Reals { get; }
+
+        /// <summary>Gets DOUBLE decimal sums by slot.</summary>
+        internal decimal[] Sums { get; }
+
+        /// <summary>Gets DOUBLE non-null counts by slot.</summary>
+        internal long[] Counts { get; }
+
+        /// <summary>Gets grouped states by slot; the last counts rows.</summary>
+        internal Int64GroupedAggregate[] Groups { get; }
+
+        /// <summary>Gets or sets the rows of a global aggregate.</summary>
+        internal long Rows { get; set; }
+    }
+}

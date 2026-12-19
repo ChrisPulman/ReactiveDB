@@ -1,0 +1,18 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Stored types of table columns that the vectorized SQL path reads into batches.</summary>
+internal enum SqlVectorizedKind
+{
+    /// <summary>INTEGER, stored as <see cref="int"/> and widened to a 64-bit lane.</summary>
+    Int32 = 0,
+
+    /// <summary>BIGINT, stored as <see cref="long"/>.</summary>
+    Int64 = 1,
+
+    /// <summary>DOUBLE, stored as <see cref="double"/>.</summary>
+    Double = 2,
+}
