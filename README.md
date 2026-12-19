@@ -635,4 +635,4 @@ ReactiveDB is distributed under the [MIT license](LICENSE).
 
 See [building, testing and benchmarks](docs/Verification.md) for contributor instructions. The [pinned snapshot and stalled watch drill](docs/pinned-snapshot-drill.md) measures what a retained snapshot or suspended watch holds across later writes, checkpoints and a contended write.
 
-Run the executable [recovery drill and operational runbook](docs/recovery-drill.md) to verify backup and restore procedures. Run the [abrupt writer recovery drill](docs/abrupt-writer-recovery.md) to check recovery after a writer process is killed.
+Use the [operations runbook](docs/operations.md) for backup, recovery, storage sizing, diagnostics and upgrades. Its [automated drills](docs/operations.md#automated-drill-coverage) include backup and restore verification and recovery after a writer is killed.

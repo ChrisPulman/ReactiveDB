@@ -3,12 +3,19 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
 /// <summary>Atomic SQL script execution.</summary>
 public static class SqlBatchExtensions
 {
+    /// <summary>Recognizes a single optionally quoted savepoint name.</summary>
+    private static readonly Regex SavepointName = new(
+        """\A(?:(?<keyword>SAVEPOINT)\s+)?(?<name>[\p{L}_][\p{L}\p{N}_]*|"(?:[^"]|"")+")\z""",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Classifies statements for batch framing.</summary>
     private enum TransactionControl
     {
@@ -29,6 +36,15 @@ public static class SqlBatchExtensions
 
         /// <summary>A frame opener that requires the TRANSACTION keyword.</summary>
         Start = 5,
+
+        /// <summary>A named capture inside a transaction.</summary>
+        Save = 6,
+
+        /// <summary>A rollback to a named capture.</summary>
+        Restore = 7,
+
+        /// <summary>A release of a named capture.</summary>
+        Release = 8,
     }
 
     /// <summary>Extensions for an in-memory database.</summary>
@@ -70,15 +86,45 @@ public static class SqlBatchExtensions
     {
         ArgumentNullException.ThrowIfNull(sql);
         token.ThrowIfCancellationRequested();
-        var statements = Split(sql);
+        var statements = Split(SqlComments.Normalize(sql));
         var rollback = Unframe(statements);
         var aborted = new OperationCanceledException("Explicit script rollback.");
         long affected = 0;
         async ValueTask StageAsync(DatabaseTransaction transaction, CancellationToken cancellation)
         {
+            var savepoints = new List<(string Name, DatabaseTransaction.Savepoint State, long Affected)>();
             foreach (var statement in statements)
             {
-                affected += await transaction.ExecuteSqlAsync(statement, cancellation).ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
+                var (control, name) = GetTransactionControl(statement);
+                switch (control)
+                {
+                    case TransactionControl.Save:
+                    {
+                        savepoints.Add((name, transaction.CaptureSavepoint(), affected));
+                        break;
+                    }
+
+                    case TransactionControl.Restore or TransactionControl.Release:
+                    {
+                        var index = FindSavepoint(savepoints, name);
+                        if (control == TransactionControl.Restore)
+                        {
+                            transaction.RestoreSavepoint(savepoints[index].State);
+                            affected = savepoints[index].Affected;
+                            index++;
+                        }
+
+                        savepoints.RemoveRange(index, savepoints.Count - index);
+                        break;
+                    }
+
+                    default:
+                    {
+                        affected += await transaction.ExecuteSqlAsync(statement, cancellation).ConfigureAwait(false);
+                        break;
+                    }
+                }
             }
 
             if (rollback)
@@ -99,6 +145,24 @@ public static class SqlBatchExtensions
         return affected;
     }
 
+    /// <summary>Finds the most recent live capture with the given name.</summary>
+    /// <param name="points">Live savepoints in creation order.</param>
+    /// <param name="name">Name used by the control statement.</param>
+    /// <returns>Index of the savepoint.</returns>
+    /// <exception cref="ArgumentException">The savepoint is not live.</exception>
+    private static int FindSavepoint(List<(string Name, DatabaseTransaction.Savepoint State, long Affected)> points, string name)
+    {
+        for (var index = points.Count - 1; index >= 0; index--)
+        {
+            if (string.Equals(points[index].Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+        }
+
+        throw new ArgumentException($"Unknown savepoint '{name}'.", nameof(name));
+    }
+
     /// <summary>Validates and removes optional transaction framing.</summary>
     /// <param name="statements">Script statements.</param>
     /// <returns>Whether rollback was requested.</returns>
@@ -108,8 +172,8 @@ public static class SqlBatchExtensions
         var framed = false;
         for (var i = 0; i < statements.Count; i++)
         {
-            var control = GetTransactionControl(statements[i]);
-            if (control == TransactionControl.None)
+            var (control, _) = GetTransactionControl(statements[i]);
+            if (IsInterior(control, framed))
             {
                 continue;
             }
@@ -138,21 +202,54 @@ public static class SqlBatchExtensions
         return false;
     }
 
+    /// <summary>Checks which statements may appear within a frame.</summary>
+    /// <param name="control">Statement kind.</param>
+    /// <param name="framed">Whether the explicit transaction has begun.</param>
+    /// <returns>Whether execution can continue within the batch.</returns>
+    private static bool IsInterior(TransactionControl control, bool framed) =>
+        control == TransactionControl.None || (framed && control is TransactionControl.Save or TransactionControl.Restore or TransactionControl.Release);
+
     /// <summary>Recognizes transaction controls by their leading unquoted keyword and remaining tokens.</summary>
     /// <param name="statement">A trimmed statement with comments removed.</param>
     /// <returns>The control kind, if any.</returns>
-    private static TransactionControl GetTransactionControl(ReadOnlySpan<char> statement)
+    private static (TransactionControl Kind, string Name) GetTransactionControl(ReadOnlySpan<char> statement)
     {
         var end = LeadingWordLength(statement);
         var control = GetControlKeyword(statement[..end]);
         var suffix = statement[end..].TrimStart();
-        return control switch
+        if (control is TransactionControl.Save or TransactionControl.Release)
+        {
+            return ParseSavepoint(control, suffix);
+        }
+
+        if (control == TransactionControl.Rollback && statement[..end].Equals("ROLLBACK", StringComparison.OrdinalIgnoreCase))
+        {
+            var word = LeadingWordLength(suffix);
+            if (suffix[..word].Equals("TO", StringComparison.OrdinalIgnoreCase))
+            {
+                return ParseSavepoint(TransactionControl.Restore, suffix[word..].TrimStart());
+            }
+        }
+
+        return (control switch
         {
             TransactionControl.Begin when suffix.IsEmpty => TransactionControl.Begin,
             TransactionControl.Begin or TransactionControl.Start => suffix.Equals("TRANSACTION", StringComparison.OrdinalIgnoreCase) ? TransactionControl.Begin : TransactionControl.Invalid,
             TransactionControl.Commit or TransactionControl.Rollback when !suffix.IsEmpty => TransactionControl.Invalid,
             _ => control,
-        };
+        }, string.Empty);
+    }
+
+    /// <summary>Parses a savepoint name and rejects extra control tokens.</summary>
+    /// <param name="control">The savepoint operation.</param>
+    /// <param name="suffix">The statement after its operation keywords.</param>
+    /// <returns>Parsed operation and name.</returns>
+    private static (TransactionControl Kind, string Name) ParseSavepoint(TransactionControl control, ReadOnlySpan<char> suffix)
+    {
+        var match = SavepointName.Match(suffix.ToString());
+        return match.Success && (control != TransactionControl.Save || !match.Groups["keyword"].Success)
+            ? (control, SqlIdentifier.Decode(match.Groups["name"].Value))
+            : (TransactionControl.Invalid, string.Empty);
     }
 
     /// <summary>Classifies the leading word of a statement.</summary>
@@ -175,6 +272,16 @@ public static class SqlBatchExtensions
             return TransactionControl.Commit;
         }
 
+        if (keyword.Equals("SAVEPOINT", StringComparison.OrdinalIgnoreCase))
+        {
+            return TransactionControl.Save;
+        }
+
+        if (keyword.Equals("RELEASE", StringComparison.OrdinalIgnoreCase))
+        {
+            return TransactionControl.Release;
+        }
+
         return keyword.Equals("ROLLBACK", StringComparison.OrdinalIgnoreCase) || keyword.Equals("ABORT", StringComparison.OrdinalIgnoreCase)
             ? TransactionControl.Rollback
             : TransactionControl.None;
@@ -194,8 +301,8 @@ public static class SqlBatchExtensions
         return end;
     }
 
-    /// <summary>Splits scripts outside comments and quoted text.</summary>
-    /// <param name="sql">The script.</param>
+    /// <summary>Splits scripts outside quoted text.</summary>
+    /// <param name="sql">The script with comments normalized.</param>
     /// <returns>The parsed statements.</returns>
     private static List<string> Split(string sql)
     {
@@ -207,20 +314,6 @@ public static class SqlBatchExtensions
             if (c is '\'' or '"')
             {
                 AppendQuoted(sql, text, ref i);
-            }
-            else if (Starts(sql, i, "--"))
-            {
-                while (i < sql.Length && sql[i] != '\n')
-                {
-                    i++;
-                }
-
-                _ = text.Append(' ');
-            }
-            else if (Starts(sql, i, "/*"))
-            {
-                i = CommentEnd(sql, i);
-                _ = text.Append(' ');
             }
             else if (c == ';')
             {
@@ -234,26 +327,6 @@ public static class SqlBatchExtensions
 
         AddStatement(result, text);
         return result;
-    }
-
-    /// <summary>Tests a two-character comment delimiter.</summary>
-    /// <param name="sql">The script.</param>
-    /// <param name="index">The current index.</param>
-    /// <param name="delimiter">The delimiter.</param>
-    /// <returns>Whether the delimiter starts here.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static bool Starts(string sql, int index, string delimiter) => sql.AsSpan(index).StartsWith(delimiter, StringComparison.Ordinal);
-
-    /// <summary>Finds the closing block comment delimiter.</summary>
-    /// <param name="sql">The script.</param>
-    /// <param name="index">The comment start.</param>
-    /// <returns>The closing delimiter index.</returns>
-    /// <exception cref="ArgumentException">The comment is unterminated.</exception>
-    private static int CommentEnd(string sql, int index)
-    {
-        const int delimiterLength = 2;
-        var end = sql.IndexOf("*/", index + delimiterLength, StringComparison.Ordinal);
-        return end < 0 ? throw new ArgumentException("Unterminated comment.", nameof(sql)) : end + 1;
     }
 
     /// <summary>Copies a quoted literal or identifier including doubled quote escapes.</summary>
