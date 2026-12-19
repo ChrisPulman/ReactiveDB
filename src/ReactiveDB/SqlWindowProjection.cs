@@ -59,7 +59,7 @@ internal sealed class SqlWindowProjection<T>
         {
             var alias = SqlGrammar.ColumnAlias.Match(names[index]);
             var input = alias.Success ? alias.Groups["input"].Value : names[index];
-            var name = alias.Success ? alias.Groups["output"].Value : input;
+            var name = SqlIdentifier.Decode(alias.Success ? alias.Groups["output"].Value : input);
             names[index] = name;
             if (!outputs.TryAdd(name, row => row[name]))
             {

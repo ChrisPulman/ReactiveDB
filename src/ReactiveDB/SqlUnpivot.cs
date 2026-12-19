@@ -166,7 +166,7 @@ internal sealed class SqlUnpivot
             var alias = SqlGrammar.ColumnAlias.Match(item);
             var input = alias.Success ? alias.Groups["input"].Value : item;
             var group = input.StartsWith('(') && SqlNesting.Close(input, 1) == input.Length - 1 ? SqlGrammar.Split(input[1..^1]) : [input];
-            BindGroup(group, alias.Groups["output"].Value);
+            BindGroup(group, SqlIdentifier.Decode(alias.Groups["output"].Value));
             return;
         }
 

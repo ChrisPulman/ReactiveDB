@@ -86,7 +86,7 @@ internal sealed partial class SqlAggregate<T>
         {
             var alias = SqlGrammar.ColumnAlias.Match(names[index]);
             var expression = alias.Success ? alias.Groups["input"].Value : names[index];
-            var name = alias.Success ? alias.Groups["output"].Value : expression;
+            var name = SqlIdentifier.Decode(alias.Success ? alias.Groups["output"].Value : expression);
             if (!outputs.Add(name))
             {
                 throw new FormatException("Duplicate aggregate output name.");
@@ -250,7 +250,7 @@ internal sealed partial class SqlAggregate<T>
         sets = null;
         if (!group.Equals("ALL", StringComparison.OrdinalIgnoreCase))
         {
-            var terms = group.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var terms = SqlGrammar.Split(group);
             for (var index = 0; index < terms.Length; index++)
             {
                 terms[index] = aliases!.Resolve(terms[index]);
@@ -452,7 +452,7 @@ internal sealed partial class SqlAggregate<T>
             return reduce(expression, null);
         }
 
-        var output = alias.Success ? alias.Groups["output"].Value : null;
+        var output = alias.Success ? SqlIdentifier.Decode(alias.Groups["output"].Value) : null;
         return new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = _binder.Outer, LocalName = Local(columns), OutputAlias = output }.Bind();
     }
 
