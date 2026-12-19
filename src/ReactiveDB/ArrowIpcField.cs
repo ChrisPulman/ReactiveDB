@@ -7,7 +7,7 @@ namespace ReactiveDB;
 /// <summary>Describes one supported top-level Arrow IPC field.</summary>
 /// <param name="Name">The field name.</param>
 /// <param name="Nullable">Whether the schema permits null values.</param>
-/// <param name="ByteWidth">The integer or floating-point byte width, 0 for Boolean and -1 for UTF-8.</param>
+/// <param name="ByteWidth">The integer or floating-point byte width, 0 for Boolean, -1 for UTF-8 and -2 for binary.</param>
 /// <param name="Signed">Whether an integer field is signed.</param>
 /// <param name="Floating">Whether the field holds IEEE 754 floating-point values.</param>
 internal readonly record struct ArrowIpcField(string Name, bool Nullable, int ByteWidth, bool Signed, bool Floating)
@@ -18,6 +18,9 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     /// <summary>Byte width marker for UTF-8 values with 32-bit offsets.</summary>
     internal const int Utf8Width = -1;
 
+    /// <summary>Byte width marker for binary values with 32-bit offsets.</summary>
+    internal const int BinaryWidth = -2;
+
     /// <summary>Validity, offsets and data buffers of a variable-width field.</summary>
     private const int VariableBuffers = 3;
 
@@ -25,5 +28,5 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     private const int FixedBuffers = 2;
 
     /// <summary>Gets the number of body buffers the field consumes.</summary>
-    internal int BufferCount => ByteWidth == Utf8Width ? VariableBuffers : FixedBuffers;
+    internal int BufferCount => ByteWidth is Utf8Width or BinaryWidth ? VariableBuffers : FixedBuffers;
 }

@@ -39,11 +39,12 @@ public static partial class ArrowIpc
         [typeof(double)] = (FloatingPointType, sizeof(double), false),
         [typeof(bool)] = (BoolType, ArrowIpcField.BooleanWidth, false),
         [typeof(string)] = (Utf8Type, ArrowIpcField.Utf8Width, false),
+        [typeof(byte[])] = (BinaryType, ArrowIpcField.BinaryWidth, false),
     };
 
     /// <summary>Writes rows as an Arrow IPC stream: a schema message, record batches and the end-of-stream marker.</summary>
     /// <param name="rows">Input rows, such as query results.</param>
-    /// <param name="schema">Ordered column names and exact CLR types: signed or unsigned integers, Half, float, double, bool or string.</param>
+    /// <param name="schema">Ordered column names and exact CLR types: signed or unsigned integers, Half, float, double, bool, string or byte[].</param>
     /// <param name="destination">Writable stream, which remains open.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>The number of rows written.</returns>
@@ -58,7 +59,7 @@ public static partial class ArrowIpc
 
     /// <summary>Writes rows as an Arrow IPC file: magic, the stream format, a footer with record batch blocks and trailing magic.</summary>
     /// <param name="rows">Input rows, such as query results.</param>
-    /// <param name="schema">Ordered column names and exact CLR types: signed or unsigned integers, Half, float, double, bool or string.</param>
+    /// <param name="schema">Ordered column names and exact CLR types: signed or unsigned integers, Half, float, double, bool, string or byte[].</param>
     /// <param name="destination">Writable stream, which remains open.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>The number of rows written.</returns>
@@ -173,9 +174,9 @@ public static partial class ArrowIpc
 
             WriteBuffer(body, buffers, bits);
         }
-        else if (kind == Utf8Type)
+        else if (width < 0)
         {
-            WriteStrings(values, body, buffers);
+            WriteVariable(values, body, buffers, kind);
         }
         else
         {
@@ -334,7 +335,8 @@ public static partial class ArrowIpc
             for (var index = 0; index < values.Length; index++)
             {
                 _ = row.TryGetValue(columns[index].Key, out var value);
-                values[index] = value is null || value.GetType() == columns[index].Value ? value : throw new ArgumentException("Value does not match schema.", nameof(row));
+                var snapshot = value is null || value.GetType() == columns[index].Value ? value : throw new ArgumentException("Value does not match schema.", nameof(row));
+                values[index] = snapshot is byte[] binary ? binary.AsSpan().ToArray() : snapshot;
             }
 
             return values;

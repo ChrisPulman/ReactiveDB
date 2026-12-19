@@ -13,6 +13,10 @@ These binary fixtures were written by the independent Apache Arrow C# implementa
 | `date32.arrows` | 392 | `234d420fcbbd07c1d2f8ff5256078715a89dda2122d21e454cd0d9113b799135` | Stream: one nullable `Date` (DAY) field, used as an unsupported-type fixture. |
 | `dictionary.arrows` | 664 | `bfc4e5f65b73590a40f894d00bebc010c0a339f6e813017a307e342ec28eab4b` | Stream: one dictionary-encoded UTF-8 field. |
 | `large-utf8.arrows` | 400 | `06294fca8e9b5abd09a432246a64d681e497e015fcc7a9a7ab7c1bf63af42b14` | Stream: one `LargeUtf8` field. |
+| `binary.arrows` | 1040 | `d9ddcbd3f4106a27be1722b8eb2f415e1b2749f5d741c470cf47d2436049c454` | Stream: nullable `Binary` field; batches of 3, 0 and 3 rows with arbitrary bytes, an empty array and null. |
+| `binary.arrow` | 634 | `b7e0bd7a1d7da65a0530cfddc0fbc0861905e913e6352e8df175aecf2677e5f7` | File: the first 3-row binary batch. |
+
+The binary fixtures use the separate deterministic [GenerateBinary.cs](../../../../docs/arrow-ipc/GenerateBinary.cs) generator with `Apache.Arrow` 23.0.0. The nonempty value is the byte sequence `00 FF 80 C0 00 FE`; it includes embedded zero and invalid UTF-8. The generator's optional managed stream and file arguments check output using the independent readers.
 
 The generator also writes `smoke.arrows` (1176 bytes, SHA-256 `2433583be2650fc6481e4f4151ca97af043cdcc8d5f6389c19b7793c9deb5980`): an `id` Int32, `label` Utf8, `flag` Bool, `ratio` DOUBLE and `scale` SINGLE stream with two rows, including negative zero, NaN, positive infinity and a null float. Its base64 text is embedded in `samples/Smoke/PortableChecks.cs` for the packaged Native AOT consumer.
 
