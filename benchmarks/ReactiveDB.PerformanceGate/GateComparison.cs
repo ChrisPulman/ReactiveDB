@@ -4,7 +4,7 @@
 
 namespace ReactiveDB.PerformanceGate;
 
-/// <summary>Compares pooled main and candidate measurements against the proposed relative budgets.</summary>
+/// <summary>Compares pooled main and candidate measurements against the agreed relative limits.</summary>
 internal static class GateComparison
 {
     /// <summary>The header that starts every measurement round.</summary>

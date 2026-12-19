@@ -71,5 +71,16 @@ with R18. Known limits are listed in the optimization guide.
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R20 | Establish representative performance gates ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)) | The [performance gate](end-to-end-benchmarks.md#proposed-ci-performance-gate) records reproducible microbenchmarks and end-to-end read, write, join, aggregation and recovery measurements in CI artifacts. **Remaining:** agree workload-specific acceptance limits from requirements; the current relative limits are proposed. |
 | R25 | Complete release acceptance ([#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)) | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |
+
+### Completed performance evidence
+
+**R20 ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)).** The
+[CI performance gate](end-to-end-benchmarks.md#ci-performance-gate) measures
+ten end-to-end read, write, join, aggregation and recovery workloads at two
+sizes, plus two scalar SQL microbenchmarks, on hosted Linux, Windows and macOS.
+Main and the candidate run in four balanced alternating rounds on the same
+runner. The agreed limits fail a case when its median time per operation is
+more than 15% above `main`, or its median allocated bytes are more than 10%
+above `main`. Raw samples, host details and the comparison are kept as CI
+artifacts.

@@ -1,6 +1,6 @@
 # End-to-end benchmark workloads
 
-The `ReactiveDB.Benchmarks.EndToEnd` suite measures SQL reads, durable writes, joins, aggregation and recovery against a file-backed database. It contributes evidence for R20 ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)). The CI gate uses proposed relative thresholds; workload-specific limits still require agreement as described in [Technical specification section 24.3](../TechnicalSpecification.md#243-performance-and-capacity-methodology).
+The `ReactiveDB.Benchmarks.EndToEnd` suite measures SQL reads, durable writes, joins, aggregation and recovery against a file-backed database. It provides the evidence for R20 ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)). The CI gate enforces the agreed relative limits recorded in [Technical specification section 24.3](../TechnicalSpecification.md#243-performance-and-capacity-methodology).
 
 The code is in `benchmarks/ReactiveDB.Benchmarks/EndToEnd` and uses only the public library API. It is separate from the existing microbenchmarks, the [manual comparison suite](manual-benchmark-comparisons.md) and the [sustained capacity workload](capacity-workload.md).
 
@@ -104,13 +104,13 @@ These results come from one ShortRun on 2026-12-18 (three warm-up and three meas
 
 Three iterations on a shared host give wide confidence intervals. For example, the isolated 16,384-order LeftJoin reported a 99.9% error of 26.8 ms on a 10.75 ms mean. The columns differ in runtime, process isolation and time of run, so they are not a runtime comparison. Write cycles depend on write-through storage latency. These figures validate that the suite runs and verifies results. They are not service levels.
 
-## Proposed CI performance gate
+## CI performance gate
 
 The [Verify workflow](../.github/workflows/verify.yml) runs a short .NET 10 comparison for PRs on hosted Linux, Windows and macOS. Both builds use the **same candidate harness and workload sources**, one linked against the current `main` checkout and the other against the candidate (the PR merge commit in CI). Each runner measures four alternating rounds (main, PR, PR, main, PR, main, main, PR) and pools the samples per revision. Each revision runs first twice, so drift and first-run effects on a shared hosted runner, such as thermal throttling or a noisy neighbour, affect both revisions evenly. The harness is pure C# and Native AOT-compatible, with no BenchmarkDotNet or reflection-based serialization dependency. CI uses the JIT with tiering disabled so the short run does not mix quick JIT and optimized code.
 
 The gate measures the ten verified end-to-end workloads above at both sizes, plus the plain scalar and nested-comment scalar SQL microbenchmarks (one result row each). Each round discards three warm-up batches and records nine measured batches per case, 36 per revision in total. Each batch contains 256 operations for scalar SQL, two for durable writes and recovery, or eight for the remaining workloads. Setup is outside the measurement. Each durable write cycle restores the original rows but adds journal segments; both revisions execute the same number of cycles. Process-wide managed allocations include work on async continuation threads. Throughput is the reciprocal of median elapsed time per operation, not a separate load test.
 
-**Proposed, not agreed:** a case fails when its median elapsed time per operation is **more than 15%** above `main` on the same runner, or its median allocated bytes per operation are **more than 10%** above that same `main` baseline. Exactly 15%/10% is allowed. No absolute limits are enforced. The CI artifact contains exact revisions, SDK and host details, raw samples, and a per-case comparison with latency, throughput and allocations. The comparator rejects missing, extra or malformed measurements. A failure on one platform does not cancel evidence collection on the others.
+**Agreed limits:** a case fails when its median elapsed time per operation is **more than 15%** above `main` on the same runner, or its median allocated bytes per operation are **more than 10%** above that same `main` baseline. Exactly 15%/10% is allowed. These limits are agreed with the product owner and apply to every workload. No absolute limits are enforced. The CI artifact contains exact revisions, SDK and host details, raw samples, and a per-case comparison with latency, throughput and allocations. The comparator rejects missing, extra or malformed measurements. A failure on one platform does not cancel evidence collection on the others.
 
 Dispatch **Verify ReactiveDB** manually for 25 measured batches per case and round instead of nine. For local measurement of the current checkout:
 
@@ -119,4 +119,4 @@ dotnet build benchmarks/ReactiveDB.PerformanceGate -c Release -f net10.0
 dotnet run --no-build --project benchmarks/ReactiveDB.PerformanceGate -c Release -f net10.0 -- measure short
 ```
 
-Keep both binaries and their reports separate when comparing locally, following the workflow build steps. Use hosted results rather than timings from a shared development machine. R20 remains open until workload-specific limits are agreed.
+Keep both binaries and their reports separate when comparing locally, following the workflow build steps. Use hosted results rather than timings from a shared development machine.

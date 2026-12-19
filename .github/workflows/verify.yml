@@ -60,7 +60,7 @@ jobs:
               dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure "$MODE" >> "performance-results/$revision.tsv" 2>> "performance-results/$revision-host.txt"
             done
           done
-      - name: Compare proposed performance budgets
+      - name: Compare agreed performance limits
         run: |
           dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare performance-results/main.tsv performance-results/candidate.tsv "$MODE" 4 \
             | tee performance-results/comparison.md "$GITHUB_STEP_SUMMARY"
