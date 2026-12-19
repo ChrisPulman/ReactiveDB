@@ -3,6 +3,8 @@
 An in-memory `Database` can select immutable application scalar bundles at construction. Typed delegates remain statically rooted through trimming and Native AOT publishing.
 
 ```csharp
+using ReactiveDB;
+
 var business = new ApplicationScalarExtension("business", "1.0.0", [
     ApplicationScalarFunction.Create<int, int>("app_twice", static value => value * 2),
 ]);
