@@ -88,6 +88,7 @@ public sealed class SqlNameBinderTests
     private sealed class KeySet(ImmutableHashSet<string> keys) : ISqlCatalogKeys
     {
         /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public bool Contains(string key) => keys.Contains(key);
     }
 }

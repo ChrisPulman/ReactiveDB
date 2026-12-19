@@ -9,6 +9,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Verifies temporary tables and views: shadowing, handle isolation and exclusion from storage.</summary>
 public sealed class SqlTemporaryTests
 {
+    /// <summary>Reads column i of the unqualified table t.</summary>
+    private const string SelectT = "SELECT i FROM t";
+
     /// <summary>Persistent and temporary tables named t holding 1 and 2.</summary>
     private const string Shadowed = "CREATE TABLE t (i INTEGER); INSERT INTO t VALUES (1); CREATE TEMP TABLE t (i INTEGER); INSERT INTO t VALUES (2)";
 
@@ -58,13 +61,13 @@ public sealed class SqlTemporaryTests
             _ = await database.ExecuteBatchAsync(Shadowed, token);
             _ = await database.ExecuteSqlAsync("CREATE TEMP TABLE gone (i INTEGER)", token);
             _ = await database.ExecuteSqlAsync("DROP TABLE gone", token);
-            await Assert.That(await ReadAsync(database.Current, "SELECT i FROM t")).IsEqualTo("2");
+            await Assert.That(await ReadAsync(database.Current, SelectT)).IsEqualTo("2");
             await database.CheckpointAsync(token);
             _ = await database.ExecuteSqlAsync("INSERT INTO temp.t VALUES (3)", token);
         }
 
         await using var reopened = await DatabaseFile.OpenAsync(path, new(), token);
-        await Assert.That(await ReadAsync(reopened.Current, "SELECT i FROM t")).IsEqualTo("1");
+        await Assert.That(await ReadAsync(reopened.Current, SelectT)).IsEqualTo("1");
         await Assert.That(await ReadAsync(reopened.Current, "SELECT count(*) FROM information_schema.tables")).IsEqualTo("1");
     });
 
@@ -79,5 +82,19 @@ public sealed class SqlTemporaryTests
         await SetupAsync(second, "CREATE TABLE x (i INTEGER); INSERT INTO x VALUES (9)");
         await Assert.That(await ReadAsync(first.Current, "SELECT count(*) FROM x")).IsEqualTo("0");
         await Assert.That(await ReadAsync(second.Current, "SELECT i FROM x")).IsEqualTo("9");
+    }
+
+    /// <summary>Dropping the last temporary table in a later commit lets unqualified names reach persistent tables again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DroppingLastTemporaryTableClearsTheFlag()
+    {
+        var database = new Database();
+        await SetupAsync(database, "CREATE TABLE t (i INTEGER); INSERT INTO t VALUES (1)");
+        await SetupAsync(database, "CREATE TEMP TABLE t (i INTEGER); INSERT INTO t VALUES (2)");
+        await Assert.That(database.Current.HasTemporary).IsTrue();
+        _ = await database.ExecuteSqlAsync("DROP TABLE t", CancellationToken.None);
+        await Assert.That(database.Current.HasTemporary).IsFalse();
+        await Assert.That(await ReadAsync(database.Current, SelectT)).IsEqualTo("1");
     }
 }
