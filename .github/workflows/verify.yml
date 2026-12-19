@@ -62,9 +62,11 @@ jobs:
       - name: Compile release version resolver
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet build scripts/ReleaseVersion.cs
-      - name: Compile release signature verifier
-        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
-        run: dotnet build scripts/VerifySignatures.cs
+      - name: Compile release signature verifiers
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest'
+        run: |
+          dotnet build scripts/VerifySignatures.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+          dotnet build scripts/VerifyPublishedRelease.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
       - name: Check signed artifact provenance rejection cases
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet run --file scripts/TestReleaseProvenance.cs
@@ -81,6 +83,28 @@ jobs:
       - name: Check package API compatibility tool fixture
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet run --file scripts/TestCheckApi.cs -- --maximum-parallel-tests 1
+      # One package comparison checks both framework contracts.
+      - name: Compare both framework APIs with the latest published release
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.framework == 'net11.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
+            jq -r '[.[][] | select(.draft == false and .published_at != null)] | max_by(.published_at).tag_name')
+          if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Could not identify a published ReactiveDB package release"
+            exit 1
+          fi
+          version="${release#v}"
+          version="${version,,}"
+          work=$(mktemp -d "$RUNNER_TEMP/reactivedb-api.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --silent --show-error --retry 3 \
+            "https://api.nuget.org/v3-flatcontainer/reactivedb/$version/reactivedb.$version.nupkg" \
+            --output "$work/baseline.nupkg"
+          echo "Comparing with released ReactiveDB $version"
+          dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -o "$work/candidate"
+          dotnet run --file scripts/CheckApi.cs -- "$work/baseline.nupkg" "$work"/candidate/ReactiveDB.*.nupkg
       # The solution build compiles both targets. Pack its outputs once without rebuilding.
       - name: Pack release library and portable symbols
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'

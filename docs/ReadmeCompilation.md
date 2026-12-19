@@ -1,5 +1,10 @@
 # Compile README examples
 
+The [packaged example gate](api-compatibility.md#compile-documented-c-examples)
+compiles the README and every top-level `docs/*.md` C# example on each
+target. The standalone command below is useful for checking only the README
+against an already built package.
+
 From the repository root, pack the current library and pass the actual package to the checker:
 
 ```sh
@@ -9,8 +14,7 @@ dotnet run scripts/CheckReadme.cs -- artifacts/packages/ReactiveDB.0.1.0-local.n
 
 The checker compiles all 17 fenced C# blocks for both net10.0 and net11.0.
 It preserves the inventory program (blocks 1–5) and typed sales program
-(blocks 6–13). The file, CSV, unnest and unpivot programs compile separately.
-The last two receive the namespace imports described by their surrounding text.
+(blocks 6–13). The file, CSV, unnest and unpivot programs compile separately, with the imports from their respective fences.
 Examples are never executed. All generated projects and the isolated package
 cache live in a fresh temporary directory and are removed on success or failure.
 ReactiveDB resolves exclusively from the supplied package; dependencies use NuGet.org.
