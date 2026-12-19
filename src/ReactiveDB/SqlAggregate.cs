@@ -447,14 +447,13 @@ internal sealed partial class SqlAggregate<T>
             return GroupReader(position, _keys[position]);
         }
 
-        return expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression)
-            ? reduce(expression, null)
-            : new SqlExpression<object?[]>(expression, bindings, true, reduce)
-            {
-                Outer = _binder.Outer,
-                LocalName = Local(columns),
-                OutputAlias = alias.Success ? alias.Groups["output"].Value : null,
-            }.Bind();
+        if (expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression))
+        {
+            return reduce(expression, null);
+        }
+
+        var output = alias.Success ? alias.Groups["output"].Value : null;
+        return new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = _binder.Outer, LocalName = Local(columns), OutputAlias = output }.Bind();
     }
 
     /// <summary>Resolves input keys and maps their positions in the completed group.</summary>
