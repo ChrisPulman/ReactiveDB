@@ -1,0 +1,224 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB.Tests;
+
+/// <summary>Exercises the implemented portion of the type and function conformance inventory.</summary>
+public sealed class TypeFunctionConformanceTests
+{
+    /// <summary>Checks an inventory case with a single scalar result.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="sql">Query returning one value.</param>
+    /// <param name="expected">Expected value and CLR type.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-ARITHMETIC", "SELECT add(2147483648, 2)", 2147483650L)]
+    [Arguments("R15-ARITHMETIC", "SELECT subtract(6, 9)", -3)]
+    [Arguments("R15-ARITHMETIC", "SELECT multiply(6, 9)", 54)]
+    [Arguments("R15-ARITHMETIC", "SELECT multiply(NULL, 9)", null)]
+    [Arguments("R15-SEM", "SELECT sem(i) FROM range(1,4) t(i)", 0.5773502691896258)]
+    [Arguments("R15-SEM", "SELECT sem(v) FROM (VALUES (1), (2), (3), (NULL)) t(v)", 0.5773502691896258)]
+    [Arguments("R15-SEM", "SELECT sem(i) FROM range(0) t(i)", null)]
+    [Arguments("R15-SEM", "SELECT sem(i) FROM range(1) t(i)", null)]
+    [Arguments("R15-SEM", "SELECT sem(v) FROM (VALUES (NULL)) t(v)", null)]
+    [Arguments("R15-SEM", "SELECT s FROM (SELECT sem(v) OVER () AS s FROM (VALUES (1), (3), (NULL)) t(v)) q LIMIT 1", 1.0)]
+    [Arguments("R15-SEM", "SELECT list_aggregate([1,3], 'sem')", 1.0)]
+    [Arguments("R15-SUM", "SELECT sum_no_overflow(i)::BIGINT FROM range(4) t(i)", 6L)]
+    [Arguments("R15-SUM", "SELECT sum_no_overflow(i) FROM range(0) t(i)", null)]
+    [Arguments("R15-SUM", "SELECT (sum_no_overflow(DISTINCT i) FILTER (WHERE i > 0))::BIGINT FROM (VALUES (1),(1),(2),(NULL)) t(i)", 3L)]
+    [Arguments("R15-SUM", "SELECT s::BIGINT FROM (SELECT sum_no_overflow(i) OVER () AS s FROM (VALUES (1),(2)) t(i)) q LIMIT 1", 3L)]
+    [Arguments("R15-SUM", "SELECT list_aggregate([1,2], 'sum_no_overflow')::BIGINT", 3L)]
+    [Arguments("R15-BYTE-SIZE", "SELECT formatReadableDecimalSize(999)", "999 bytes")]
+    [Arguments("R15-BYTE-SIZE", "SELECT formatReadableDecimalSize(1000)", "1.0 kB")]
+    [Arguments("R15-BYTE-SIZE", "SELECT formatReadableDecimalSize(-999999)", "-999.9 kB")]
+    [Arguments("R15-BYTE-SIZE", "SELECT formatReadableDecimalSize(-9223372036854775808)", "-9.2 EB")]
+    [Arguments("R15-BYTE-SIZE", "SELECT formatReadableDecimalSize(NULL)", null)]
+    [Arguments("R15-BYTE-SIZE", "SELECT pg_size_pretty(1024)", "1.0 KiB")]
+    [Arguments("R15-CONVERSION", "SELECT CAST('-128' AS TINYINT)", (sbyte)-128)]
+    [Arguments("R15-CONVERSION", "SELECT CAST(-2.5 AS INTEGER)", -3)]
+    [Arguments("R15-CONVERSION", "SELECT CAST('abc' AS VARCHAR(1))", "abc")]
+    [Arguments("R15-OVERFLOW", "SELECT TRY_CAST('128' AS TINYINT)", null)]
+    [Arguments("R15-OVERFLOW", "SELECT TRY_CAST('-1' AS UTINYINT)", null)]
+    [Arguments("R15-OVERFLOW", "SELECT TRY_CAST('9.995' AS DECIMAL(3,2))", null)]
+    [Arguments("R15-NULLS", "SELECT NULL = NULL", null)]
+    [Arguments("R15-NULLS", "SELECT NULL IS NOT DISTINCT FROM NULL", true)]
+    [Arguments("R15-NULLS", "SELECT TRY_CAST(['1','bad'] AS INTEGER[])", null)]
+    [Arguments("R15-TEMPORAL", "SELECT epoch_us(TIMESTAMP '1969-12-31 23:59:59.999999')", -1L)]
+    [Arguments("R15-TEMPORAL", "SELECT TIMESTAMPTZ '2024-01-01 00:00:00+00' = TIMESTAMPTZ '2024-01-01 01:00:00+01'", true)]
+    [Arguments("R15-LIST", "SELECT len(array_append([1], NULL))", 2L)]
+    [Arguments("R15-LIST", "SELECT array_prepend(2, [1])[1]", 2)]
+    [Arguments("R15-LIST", "SELECT array_reverse([1, 2])[1]", 2)]
+    [Arguments("R15-LIST", "SELECT array_indexof([1, 2], 2)", 2)]
+    [Arguments("R15-LIST", "SELECT list_indexof([1, 2], 3)", null)]
+    public async Task Scalar(string id, string sql, object? expected)
+    {
+        var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
+        await Assert.That(row.Values.Single()).IsEqualTo(expected).Because(id);
+    }
+
+    /// <summary>Named arithmetic retains overflow checking and validates its arity.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ArithmeticErrors()
+    {
+        var snapshot = new Database().Current;
+        await Assert.That(async () => await snapshot.QuerySql("SELECT add(1)", CancellationToken.None).SingleAsync()).Throws<FormatException>();
+        await Assert.That(async () => await snapshot.QuerySql("SELECT multiply(2147483647, 2)", CancellationToken.None).SingleAsync()).Throws<OverflowException>();
+    }
+
+    /// <summary>Checks declarations without relying on observed scalar or nested values.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="sql">Query with no non-null result from which to infer the type.</param>
+    /// <param name="expected">Expected declared type.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-SCHEMA", "SELECT CAST(NULL AS DECIMAL(38,12)) AS v WHERE FALSE", "DECIMAL(38,12)")]
+    [Arguments("R15-SCHEMA", "SELECT list(CAST(NULL AS DECIMAL(10,2))) AS v FROM range(0)", "DECIMAL(10,2)[]")]
+    [Arguments("R15-SCHEMA", "SELECT struct_pack(a := array_agg(CAST(NULL AS BIGINT[]))) AS v FROM range(2)", "STRUCT(a BIGINT[][])")]
+    [Arguments("R15-LIST", "SELECT array_pop_front(CAST([1] AS BIGINT[1])) AS v", "BIGINT[]")]
+    [Arguments("R15-LIST", "SELECT array_pop_back(CAST(NULL AS VARCHAR[])) AS v", "VARCHAR[]")]
+    [Arguments("R15-LIST", "SELECT array_pop_back(NULL) AS v", "INTEGER")]
+    [Arguments("R15-SEM", "SELECT sem(i) AS v FROM range(0) t(i)", "DOUBLE")]
+    [Arguments("R15-SEM", "SELECT sem(i) OVER () AS v FROM range(0) t(i)", "DOUBLE")]
+    public async Task DeclaredType(string id, string sql, string expected)
+    {
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync($"CREATE TABLE fixture AS {sql}", CancellationToken.None);
+        var schema = await db.Current.QuerySql("SELECT type FROM pragma_table_info('fixture')", CancellationToken.None).SingleAsync();
+        await Assert.That(schema["type"]).IsEqualTo(expected).Because(id);
+    }
+
+    /// <summary>Checks that sorting, grouping, and duplicate elimination agree with predicate collation.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="sql">Query returning ordered output values joined by the test.</param>
+    /// <param name="expected">Expected values in order, preserving spelling.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-COLLATION", "SELECT v FROM (VALUES ('a'),('B'),('A'),(NULL)) t(v) ORDER BY v COLLATE NOCASE DESC NULLS FIRST", "<null>,B,a,A")]
+    [Arguments("R15-COLLATION", "SELECT v COLLATE NOCASE AS k FROM (VALUES ('B'),('a'),('A')) t(v) ORDER BY 1 FETCH FIRST 1 ROW WITH TIES", "a,A")]
+    [Arguments("R15-COLLATION", "SELECT v COLLATE NOCASE AS k, count(*) AS n FROM (VALUES ('B'),('a'),('A'),(NULL),(NULL)) t(v) GROUP BY k ORDER BY k", "a,2,B,1,<null>,2")]
+    [Arguments("R15-COLLATION", "SELECT v COLLATE NOCASE AS k, count(*) AS n FROM (VALUES ('B'),('a'),('A')) t(v) GROUP BY GROUPING SETS ((k),()) ORDER BY k", "a,2,B,1,<null>,3")]
+    [Arguments("R15-COLLATION", "SELECT DISTINCT v COLLATE NOCASE AS k FROM (VALUES ('B'),('a'),('A'),(NULL),(NULL)) t(v) ORDER BY k", "a,B,<null>")]
+    [Arguments("R15-COLLATION", "SELECT DISTINCT v COLLATE NOCASE AS k FROM (VALUES ('B'),('a'),('A'),(NULL),(NULL)) t(v)", "B,a,<null>")]
+    [Arguments("R15-COLLATION", "SELECT DISTINCT ON (v COLLATE NOACCENT) v FROM (VALUES ('é'),('e'),('x')) t(v)", "é,x")]
+    [Arguments("R15-COLLATION", "SELECT DISTINCT v COLLATE NOCASE AS k, count(*) OVER () AS n FROM (VALUES ('B'),('a'),('A')) t(v) ORDER BY k", "a,3,B,3")]
+    [Arguments("R15-COLLATION", "SELECT DISTINCT v COLLATE NOCASE AS k, count(*) AS n FROM (VALUES ('B'),('a'),('A')) t(v) GROUP BY v ORDER BY k", "a,1,B,1")]
+    [Arguments("R15-COLLATION", "SELECT rank() OVER (ORDER BY v COLLATE NOCASE) AS n FROM (VALUES ('B'),('a'),('A')) t(v) ORDER BY n", "1,1,3")]
+    [Arguments("R15-COLLATION", "SELECT count(*) OVER (PARTITION BY v COLLATE NOCASE) AS n FROM (VALUES ('B'),('a'),('A')) t(v) ORDER BY n", "1,2,2")]
+    [Arguments("R15-COLLATION", "SELECT string_agg(v, ',' ORDER BY v COLLATE NOCASE) AS k FROM (VALUES ('B'),('a'),('A')) t(v)", "a,A,B")]
+    public async Task Collations(string id, string sql, string expected)
+    {
+        var rows = await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync();
+        var actual = string.Join(',', rows.SelectMany(static row => row.Values).Select(static value => value is null ? "<null>" : SqlMath.Text(value)));
+        await Assert.That(actual).IsEqualTo(expected).Because(id);
+    }
+
+    /// <summary>Rejects conflicting policies and non-text sort operands.</summary>
+    /// <param name="sql">Invalid collation usage.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('B')) t(v) ORDER BY k COLLATE NFC")]
+    [Arguments("SELECT v FROM (VALUES ('a'),('B')) t(v) ORDER BY v COLLATE INVALID")]
+    [Arguments("SELECT v FROM (VALUES (1),(2)) t(v) ORDER BY v COLLATE NOCASE")]
+    [Arguments("SELECT v FROM (VALUES ('a'),('B')) t(v) ORDER BY ALL COLLATE NOCASE")]
+    public async Task InvalidCollations(string sql) =>
+        await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
+
+    /// <summary>Checks equality and matching hashes without depending on dictionary collision behavior.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CollatedKeyEquality()
+    {
+        var collation = SqlCollation.Parse("nocase");
+        var keys = SqlKeyComparer.WithCollations([collation, null]);
+        object?[] first = ["a", 1];
+        object?[] equivalent = ["A", 1L];
+        await Assert.That(keys.Equals(first, equivalent)).IsTrue();
+        await Assert.That(keys.GetHashCode(first)).IsEqualTo(keys.GetHashCode(equivalent));
+        await Assert.That(keys.Equals(first, ["A", 2])).IsFalse();
+        await Assert.That(keys.Equals(first, [null, 1])).IsFalse();
+        await Assert.That(keys.Equals([null, 1], equivalent)).IsFalse();
+        var order = new SqlOrder("k", false, false, collation);
+        await Assert.That(() => order.Compare(1, "a")).Throws<FormatException>();
+        await Assert.That(() => order.Compare("a", 1)).Throws<FormatException>();
+    }
+
+    /// <summary>Checks logical declarations and values independently through journal and checkpoint recovery.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="declaration">Canonical durable SQL type.</param>
+    /// <param name="value">Input expression in the type's domain.</param>
+    /// <param name="predicate">Assertion against the recovered value.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-RECOVERY-NUMERIC", "BOOLEAN", "true", "v IS TRUE")]
+    [Arguments("R15-RECOVERY-NUMERIC", "TINYINT", "-128", "v = -128")]
+    [Arguments("R15-RECOVERY-NUMERIC", "SMALLINT", "-32768", "v = -32768")]
+    [Arguments("R15-RECOVERY-NUMERIC", "INTEGER", "-2147483648", "v = -2147483648")]
+    [Arguments("R15-RECOVERY-NUMERIC", "BIGINT", "'-9223372036854775808'::BIGINT", "v = '-9223372036854775808'::BIGINT")]
+    [Arguments("R15-RECOVERY-NUMERIC", "HUGEINT", "'170141183460469231731687303715884105727'::HUGEINT", "v = '170141183460469231731687303715884105727'::HUGEINT")]
+    [Arguments("R15-RECOVERY-NUMERIC", "UTINYINT", "255", "v = 255")]
+    [Arguments("R15-RECOVERY-NUMERIC", "USMALLINT", "65535", "v = 65535")]
+    [Arguments("R15-RECOVERY-NUMERIC", "UINTEGER", "4294967295", "v = 4294967295")]
+    [Arguments("R15-RECOVERY-NUMERIC", "UBIGINT", "'18446744073709551615'::UBIGINT", "v = '18446744073709551615'::UBIGINT")]
+    [Arguments("R15-RECOVERY-NUMERIC", "REAL", "'-0'::REAL", "1.0 / v = '-Infinity'::DOUBLE")]
+    [Arguments("R15-RECOVERY-NUMERIC", "DOUBLE", "'NaN'::DOUBLE", "v = 'NaN'::DOUBLE")]
+    [Arguments("R15-RECOVERY-NUMERIC", "DECIMAL(18,6)", "123456789012.340000", "v = 123456789012.34")]
+    [Arguments("R15-RECOVERY-NUMERIC", "DECIMAL(38,0)", "'99999999999999999999999999999999999999'::DECIMAL(38,0)", "v::VARCHAR = '99999999999999999999999999999999999999'")]
+    [Arguments("R15-RECOVERY-SCALAR", "VARCHAR", "'aé'", "v = 'aé'")]
+    [Arguments("R15-RECOVERY-SCALAR", "VARCHAR(1)", "'abc'", "v = 'abc'")]
+    [Arguments("R15-RECOVERY-SCALAR", "BLOB", "''::BLOB", "octet_length(v) = 0")]
+    [Arguments("R15-RECOVERY-SCALAR", "UUID", "'00000000-0000-0000-0000-000000000001'::UUID", "v::VARCHAR = '00000000-0000-0000-0000-000000000001'")]
+    [Arguments("R15-RECOVERY-TEMPORAL", "DATE", "DATE '2000-02-29'", "v = DATE '2000-02-29'")]
+    [Arguments("R15-RECOVERY-TEMPORAL", "DATE", "DATE '0001-12-31 BC'", "v::VARCHAR = '0001-12-31 BC'")]
+    [Arguments("R15-RECOVERY-TEMPORAL", "TIME", "TIME '12:34:56.123456'", "v = TIME '12:34:56.123456'")]
+    [Arguments("R15-RECOVERY-TEMPORAL", "TIME WITH TIME ZONE", "TIMETZ '24:00:00+01:02:03'", "v::VARCHAR = '24:00:00.000000+01:02:03'")]
+    [Arguments("R15-RECOVERY-TEMPORAL", "TIMESTAMP", "TIMESTAMP '2000-02-29 12:34:56.123456'", "v = TIMESTAMP '2000-02-29 12:34:56.123456'")]
+    [Arguments("R15-RECOVERY-TEMPORAL", "TIMESTAMP_NS", "'1969-12-31 23:59:59.999999999'::TIMESTAMP_NS", "epoch_ns(v) = -1")]
+    [Arguments("R15-RECOVERY-TEMPORAL", "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ '2000-02-29 00:00:00+01:00'", "v = TIMESTAMPTZ '2000-02-28 23:00:00+00:00'")]
+    [Arguments("R15-RECOVERY-TEMPORAL", "INTERVAL", "INTERVAL '1 month -2 days 3 microseconds'", "v = INTERVAL '1 month -2 days 3 microseconds'")]
+    [Arguments("R15-RECOVERY-NESTED", "BIGINT[]", "[1,NULL]", "len(v) = 2 AND v[1] = 1 AND v[2] IS NULL")]
+    [Arguments("R15-RECOVERY-NESTED", "BIGINT[]", "[]", "len(v) = 0")]
+    [Arguments("R15-RECOVERY-NESTED", "INTEGER[2]", "[1,NULL]", "len(v) = 2 AND v[1] = 1 AND v[2] IS NULL")]
+    [Arguments("R15-RECOVERY-NESTED", "STRUCT(a BIGINT[])", "struct_pack(a := [1,NULL])", "len(v.a) = 2 AND v.a[1] = 1 AND v.a[2] IS NULL")]
+    [Arguments("R15-RECOVERY-NESTED", "MAP(INTEGER, VARCHAR)", "map([2,1],['x',NULL])", "map_contains_entry(v,2,'x') AND map_contains_entry(v,1,NULL)")]
+    [Arguments("R15-RECOVERY-NESTED", "JSON", "'{\"n\":null}'::JSON", "v::VARCHAR = '{\"n\":null}'")]
+    [Arguments("R15-RECOVERY-NESTED", "TYPE", "'MAP(INTEGER,VARCHAR[])'::TYPE", "v::VARCHAR = 'MAP(INTEGER, VARCHAR[])'")]
+    public async Task Persisted(string id, string declaration, string value, string predicate)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "typed.dbrx");
+        var token = CancellationToken.None;
+        try
+        {
+            await using (var file = await DatabaseFile.OpenAsync(path, new(), token))
+            {
+                _ = await file.ExecuteSqlAsync($"CREATE TABLE fixture (id INTEGER PRIMARY KEY, v {declaration})", token);
+                _ = await file.ExecuteSqlAsync($"INSERT INTO fixture VALUES (1, {value}), (2, NULL)", token);
+            }
+
+            await using (var replayed = await DatabaseFile.OpenAsync(path, new(), token))
+            {
+                await CheckAsync(replayed.Current);
+                await replayed.CheckpointAsync(token);
+            }
+
+            await using var recovered = await DatabaseFile.OpenAsync(path, new(), token);
+            await CheckAsync(recovered.Current);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+
+        async Task CheckAsync(DatabaseSnapshot snapshot)
+        {
+            var schema = await snapshot.QuerySql("SELECT type FROM pragma_table_info('fixture') WHERE cid = 1", token).SingleAsync();
+            await Assert.That(schema["type"]).IsEqualTo(declaration).Because(id);
+            var rows = await snapshot.QuerySql($"SELECT {predicate} AS ok FROM fixture WHERE id = 1", token).SingleAsync();
+            await Assert.That(rows["ok"]).IsEqualTo(true).Because(id);
+            var missing = await snapshot.QuerySql("SELECT v FROM fixture WHERE id = 2", token).SingleAsync();
+            await Assert.That(missing["v"]).IsNull().Because(id);
+        }
+    }
+}
