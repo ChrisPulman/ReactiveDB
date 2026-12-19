@@ -91,19 +91,28 @@ public sealed class SqlSortCancellationTests
 
     /// <summary>A table scan yields to the thread pool after each scan batch, so a rejecting filter cannot hold a dedicated caller thread.</summary>
     /// <returns>Assertion completion.</returns>
+    /// <remarks>
+    /// A yield releases the caller, but when the pool resumes the scan before the caller has awaited the pending row the caller
+    /// legitimately continues synchronously until the next batch boundary. The scan therefore spans several batches and the
+    /// handoff is asserted to occur at a batch boundary and to be final.
+    /// </remarks>
     [Test]
-    public async Task TableScanLeavesTheCallerAfterOneBatch()
+    public async Task TableScanLeavesTheCallerAtABatchBoundary()
     {
+        const int Batches = 4;
+        const int Rows = AsyncWork.ScanBatch * Batches;
         var table = new Table<int, int>(static row => row);
-        _ = await table.InsertAsync(Enumerable.Range(0, ScanRows), CancellationToken.None);
-        var onCaller = new List<bool>(ScanRows);
+        _ = await table.InsertAsync(Enumerable.Range(0, Rows), CancellationToken.None);
+        var onCaller = new List<bool>(Rows);
         var columns = new Dictionary<string, Func<int, object?>>(StringComparer.OrdinalIgnoreCase) { ["v"] = Record };
         var rows = table.ReadAsync(CancellationToken.None);
         var results = await OnDedicatedThread(() => rows.QuerySql("SELECT v FROM t WHERE v < 0", columns, CancellationToken.None).ToArrayAsync().AsTask());
+        var handoff = onCaller.IndexOf(false);
         await Assert.That(results).IsEmpty();
-        await Assert.That(onCaller.Count).IsEqualTo(ScanRows);
-        await Assert.That(onCaller.IndexOf(false)).IsEqualTo(AsyncWork.ScanBatch - 1);
-        await Assert.That(onCaller.LastIndexOf(true)).IsEqualTo(AsyncWork.ScanBatch - ScanBatches);
+        await Assert.That(onCaller.Count).IsEqualTo(Rows);
+        await Assert.That(handoff).IsGreaterThanOrEqualTo(AsyncWork.ScanBatch - 1);
+        await Assert.That((handoff + 1) % AsyncWork.ScanBatch).IsEqualTo(0);
+        await Assert.That(onCaller.LastIndexOf(true)).IsEqualTo(handoff - 1);
 
         object? Record(int row)
         {
