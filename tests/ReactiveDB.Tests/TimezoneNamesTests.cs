@@ -12,26 +12,38 @@ public sealed class TimezoneNamesTests
     [Test]
     public async Task States()
     {
-        foreach (var year in new[] { 2026, 2500 })
+        const string newYork = "America/New_York";
+        const int irishSummer = 3_600;
+        const int nepal = 20_700;
+        const int howeWinter = 37_800;
+        const int howeSummer = 39_600;
+        const int easternStandard = -18_000;
+        const int easternDaylight = -14_400;
+        const int localMean = -17_762;
+        const int modernYear = 2026;
+        const int recurringYear = 2500;
+        foreach (var year in new[] { modernYear, recurringYear })
         {
-            var winter = Rows(new DateTime(year, 1, 15, 0, 0, 0, DateTimeKind.Utc));
-            var summer = Rows(new DateTime(year, 7, 15, 0, 0, 0, DateTimeKind.Utc));
-            await Check(winter, "America/New_York", "EST", -18000, false);
-            await Check(summer, "America/New_York", "EDT", -14400, true);
+            var winter = Rows(new(year, 1, 15, 0, 0, 0, DateTimeKind.Utc));
+            var summer = Rows(new(year, 7, 15, 0, 0, 0, DateTimeKind.Utc));
+            await Check(winter, newYork, "EST", easternStandard, false);
+            await Check(summer, newYork, "EDT", easternDaylight, true);
             await Check(winter, "Europe/Dublin", "GMT", 0, true);
-            await Check(summer, "Europe/Dublin", "IST", 3600, false);
-            await Check(winter, "Australia/Lord_Howe", "+11", 39600, true);
-            await Check(summer, "Australia/Lord_Howe", "+1030", 37800, false);
-            await Check(winter, "Asia/Kathmandu", "+0545", 20700, false);
+            await Check(summer, "Europe/Dublin", "IST", irishSummer, false);
+            await Check(winter, "Australia/Lord_Howe", "+11", howeSummer, true);
+            await Check(summer, "Australia/Lord_Howe", "+1030", howeWinter, false);
+            await Check(winter, "Asia/Kathmandu", "+0545", nepal, false);
             await Check(winter, "UTC", "UTC", 0, false);
-            await Check(winter, "US/Eastern", "EST", -18000, false);
+            await Check(winter, "US/Eastern", "EST", easternStandard, false);
         }
 
-        var ancient = Rows(new DateTime(1800, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-        await Check(ancient, "America/New_York", "LMT", -17762, false);
-        await Check(Rows(new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc)), "America/New_York", "EST", -18000, false);
-        var exact = Rows(new DateTime(2026, 3, 8, 7, 0, 0, DateTimeKind.Utc));
-        await Check(exact, "America/New_York", "EDT", -14400, true);
+        var ancient = Rows(new(1800, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        await Check(ancient, newYork, "LMT", localMean, false);
+        await Check(Rows(new(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc)), newYork, "EST", easternStandard, false);
+        var historical = Rows(new(2000, 4, 2, 7, 0, 0, DateTimeKind.Utc));
+        await Check(historical, newYork, "EDT", easternDaylight, true);
+        var exact = Rows(new(modernYear, 3, 8, 7, 0, 0, DateTimeKind.Utc));
+        await Check(exact, newYork, "EDT", easternDaylight, true);
     }
 
     /// <summary>Checks source spellings, ordinary relational operators and quoted strings.</summary>
@@ -45,10 +57,11 @@ public sealed class TimezoneNamesTests
             await Assert.That(string.Join(',', row.Keys)).IsEqualTo("name,abbrev,utc_offset,is_dst");
             await Assert.That(row["abbrev"]).IsEqualTo("UTC");
             await Assert.That(row["utc_offset"]).IsEqualTo(new Interval(0, 0, 0));
-            await Assert.That(row["is_dst"]).IsEqualTo(false);
+            await Assert.That((bool)row["is_dst"]!).IsFalse();
         }
 
-        var joined = await new Database().Current.QuerySql("SELECT a.name FROM pg_timezone_names() a JOIN pg_timezone_names() b ON a.name = b.name WHERE a.name = 'UTC'", CancellationToken.None).SingleAsync();
+        const string joinSql = "SELECT a.name FROM pg_timezone_names() a JOIN pg_timezone_names() b ON a.name = b.name WHERE a.name = 'UTC'";
+        var joined = await new Database().Current.QuerySql(joinSql, CancellationToken.None).SingleAsync();
         await Assert.That(joined["name"]).IsEqualTo("UTC");
         var literal = await new Database().Current.QuerySql("SELECT 'FROM pg_timezone_names()' AS text", CancellationToken.None).SingleAsync();
         await Assert.That(literal["text"]).IsEqualTo("FROM pg_timezone_names()");
@@ -57,8 +70,9 @@ public sealed class TimezoneNamesTests
         _ = await database.ExecuteSqlAsync("INSERT INTO timezone_probe VALUES (1)", CancellationToken.None);
         var physical = await database.Current.QuerySql("SELECT 'FROM pg_timezone_names()' AS text FROM timezone_probe", CancellationToken.None).SingleAsync();
         await Assert.That(physical["text"]).IsEqualTo("FROM pg_timezone_names()");
+        const int minimumZones = 500;
         var count = await new Database().Current.QuerySql("SELECT COUNT(*) AS n FROM pg_timezone_names()", CancellationToken.None).SingleAsync();
-        await Assert.That((long)count["n"]!).IsGreaterThan(500);
+        await Assert.That((long)count["n"]!).IsGreaterThan(minimumZones);
     }
 
     /// <summary>Rejects arguments and honors cancelled enumeration.</summary>
@@ -75,7 +89,16 @@ public sealed class TimezoneNamesTests
     /// <summary>Reads the catalog at an explicit UTC instant.</summary>
     /// <param name="instant">UTC time.</param>
     /// <returns>Rows indexed by zone identifier.</returns>
-    private static Dictionary<string, object?[]> Rows(DateTime instant) => SqlZoneRules.Names(SqlExtendedTemporal.EpochNanoseconds(instant)).ToDictionary(static row => (string)row[0]!);
+    private static Dictionary<string, object?[]> Rows(DateTime instant)
+    {
+        var rows = new Dictionary<string, object?[]>(StringComparer.Ordinal);
+        foreach (var row in SqlZoneRules.Names(SqlExtendedTemporal.EpochNanoseconds(instant)))
+        {
+            rows.Add((string)row[0]!, row);
+        }
+
+        return rows;
+    }
 
     /// <summary>Checks one display state.</summary>
     /// <param name="rows">Catalog rows.</param>
@@ -86,9 +109,10 @@ public sealed class TimezoneNamesTests
     /// <returns>Completion.</returns>
     private static async Task Check(Dictionary<string, object?[]> rows, string name, string abbreviation, int seconds, bool daylight)
     {
+        const long microsPerSecond = 1_000_000L;
         var row = rows[name];
         await Assert.That(row[1]).IsEqualTo(abbreviation);
-        await Assert.That(row[2]).IsEqualTo(new Interval(0, 0, seconds * 1_000_000L));
+        await Assert.That(row[2]).IsEqualTo(new Interval(0, 0, seconds * microsPerSecond));
         await Assert.That(row[3]).IsEqualTo(daylight);
     }
 }

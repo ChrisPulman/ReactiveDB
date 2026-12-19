@@ -52,7 +52,7 @@ public sealed class NestedCastTests
     [Test]
     public async Task StructFields()
     {
-        const string sql = "SELECT item.a, item.b FROM (SELECT TRY_CAST(STRUCT_PACK(a := '2', b := NULL) AS STRUCT(a INTEGER, b INTEGER)) AS item) t";
+        const string sql = "SELECT item.a AS a, item.b AS b FROM (SELECT TRY_CAST(STRUCT_PACK(a := '2', b := NULL) AS STRUCT(a INTEGER, b INTEGER)) AS item) t";
         var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
         const int expected = 2;
         await Assert.That(row["a"]).IsEqualTo(expected);
