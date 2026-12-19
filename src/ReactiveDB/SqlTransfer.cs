@@ -1,0 +1,71 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Recognizes SQL COPY, EXPORT DATABASE and IMPORT DATABASE statements.</summary>
+internal static class SqlTransfer
+{
+    /// <summary>Single-quoted local path.</summary>
+    private const string PathLiteral = "'(?<path>(?:[^']|'')*)'";
+
+    /// <summary>Optional parenthesized option list.</summary>
+    private const string Options = @"(?:\s*\((?<options>(?:[^()']|'(?:[^']|'')*')*)\))?";
+
+    /// <summary>Statement prefixes handled by this grammar.</summary>
+    private static readonly Regex Keyword = new(
+        @"\A\s*(?:COPY|EXPORT\s+DATABASE|IMPORT\s+DATABASE)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Complete transfer grammar.</summary>
+    private static readonly Regex Statement = new(
+        @"\A\s*(?:COPY(?:\s+(?<table>\w+)(?:\s*\((?<columns>\s*\w+(?:\s*,\s*\w+)*\s*)\))?|\s*\((?<query>.+)\))\s+(?<direction>TO|FROM)\s+" + PathLiteral + Options
+        + @"|(?<export>EXPORT)\s+DATABASE\s+" + PathLiteral + Options
+        + @"|IMPORT\s+DATABASE\s+" + PathLiteral + @")\s*;?\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Singleline,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Determines whether a statement starts with a transfer keyword.</summary>
+    /// <param name="sql">Normalized statement.</param>
+    /// <returns>Whether the transfer grammar owns the statement.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool Owns(string sql) => Keyword.IsMatch(sql);
+
+    /// <summary>Determines whether a statement only reads the catalog, so it needs no commit.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <returns>Whether the statement is COPY TO or EXPORT DATABASE.</returns>
+    internal static bool IsReadOnly(string sql)
+    {
+        var match = Statement.Match(SqlComments.Normalize(sql));
+        return match.Success && (match.Groups["export"].Success || match.Groups["direction"].ValueSpan.Equals("TO", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Parses a complete transfer statement.</summary>
+    /// <param name="sql">Normalized statement.</param>
+    /// <returns>Statement captures.</returns>
+    /// <exception cref="FormatException">The statement is malformed.</exception>
+    internal static GroupCollection Parse(string sql)
+    {
+        var match = Statement.Match(sql);
+        if (!match.Success)
+        {
+            throw new FormatException(
+                "Malformed transfer statement. Expected COPY table|(query) TO|FROM 'path' [(options)], EXPORT DATABASE 'directory' [(FORMAT ...)] or IMPORT DATABASE 'directory'.");
+        }
+
+        var groups = match.Groups;
+        return groups["query"].Success && groups["direction"].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase)
+            ? throw new FormatException("COPY FROM requires a target table, not a query.")
+            : groups;
+    }
+
+    /// <summary>Reads the path literal without SQL quote escapes.</summary>
+    /// <param name="groups">Statement captures.</param>
+    /// <returns>Path text.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string PathOf(GroupCollection groups) => groups["path"].Value.Replace("''", "'", StringComparison.Ordinal);
+}
