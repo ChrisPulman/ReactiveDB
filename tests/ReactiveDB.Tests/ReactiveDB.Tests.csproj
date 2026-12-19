@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../docs/SqlConformance.md" LogicalName="SqlConformance.md" />
     <Compile Include="../../scripts/HostedPlatformRelease.cs" Link="HostedPlatformRelease.cs" />
     <Compile Include="../../scripts/PortablePdbIdentity.cs" Link="PortablePdbIdentity.cs" />
     <PackageReference Include="TUnit" />

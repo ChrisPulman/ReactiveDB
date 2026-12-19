@@ -28,6 +28,10 @@ internal interface ITableState : ISqlSource
     /// <returns>An independently writable table.</returns>
     ITableState Fork(bool trackChanges);
 
+    /// <summary>Copies staged state without discarding changes already tracked for publication.</summary>
+    /// <returns>An independently writable copy.</returns>
+    ITableState ForkStaged();
+
     /// <summary>Applies a statement to this transaction-local table.</summary>
     /// <param name="command">Parsed SQL write.</param>
     /// <param name="context">Source catalog for inserts.</param>
