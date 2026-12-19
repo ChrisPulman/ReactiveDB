@@ -15,7 +15,7 @@ The MCP also inspected DatabaseLinkClient.cs, DatabaseLinkServer.cs, DatabaseLin
 
 The tests exercise trusted mutual TLS, wrong hostname, untrusted server/client, expired server, missing client certificate, default and explicit authorization denial, unknown operations, actual in-memory and persistent mutations/queries, persistent reopen, protocol/ASCII rejection, invalid frame lengths, bounded query rows/columns/keys/values/total bytes, cancellation and supported scalar encoding.
 
-An independent Windows x64 packaged net10 Native AOT consumer provisioned a private root, established loopback mutual TLS and verified that the named answer operation returned [{"answer":42}]. The parent coordinator owns the separate net11 Native AOT result; it is not claimed here.
+Independent Windows x64 packaged Native AOT consumers on both net10.0 and net11.0 provisioned a private root, established loopback mutual TLS and verified that the named answer operation returned [{"answer":42}]. These checks verify package/runtime interoperability for this path; they do not replace the broader managed TUnit suites or deployment security validation.
 
 ## Sampled benchmarks
 
