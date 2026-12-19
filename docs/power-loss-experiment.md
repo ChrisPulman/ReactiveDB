@@ -25,7 +25,7 @@ Any other result fails, including a silently accepted corruption or a missing ac
 
 ## Results
 
-`main` is `ead71870` (stage with `WriteThrough`, flush, rename; no directory barrier). The fix is this branch.
+The historical baseline was `ead7187007f8620f2df1f06ff59c5607ab34ada1` (stage with `WriteThrough`, flush and rename without a directory barrier). [PR #593](https://github.com/ChrisPulman/ReactiveDB/pull/593) recorded the fix at head `96c11f214a3b7504ff8eae1fb010c51855a9cb2b` and merged as `39ad80cd3b8f902514b570a53f582ee1535e34da`. These identifiers establish source history. The archived run labels alone cannot establish the exact guest binary used for each trial.
 
 | Build | Filesystem | Power cut | Requests (writes/flushes) | Acks | Checkpoints (each with a backup and a restore) | Crash states | Failed |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ dotnet ~/r07/harness/ReactiveDB.PowerLoss.dll /usr/sbin/qemu-system-x86_64 \
   ~/r07/runs/fix-ext4-done ext4 24 6 326 done 3
 ```
 
-Use seed `326` with `done`, and seed `4242` with `random`, for both filesystems. For the baseline, publish the guest from a `main` checkout (`git worktree add ../main ead71870`, then copy `tests/ReactiveDB.PowerLoss.Guest` into that worktree). The process exits `0` only when every state passes. Each run takes 3 to 10 minutes; the eight runs can execute in parallel on this host. The publish step may report a missing XML documentation file after linking; the native binary is still produced.
+Use seed `326` with `done`, and seed `4242` with `random`, for both filesystems. For the baseline, publish the guest from the pinned historical baseline (`git worktree add ../main ead71870`, then copy `tests/ReactiveDB.PowerLoss.Guest` into that worktree). The process exits `0` only when every state passes. Each run takes 3 to 10 minutes; the eight runs can execute in parallel on this host. The publish step may report a missing XML documentation file after linking; the native binary is still produced.
 
 ## Limits
 
