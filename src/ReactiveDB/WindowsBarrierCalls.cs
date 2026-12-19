@@ -6,22 +6,10 @@ using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
 
-/// <summary>Flushes with FlushFileBuffers and skips directory flushing where the file system or permissions do not support it.</summary>
+/// <summary>Flushes files and directories with FlushFileBuffers on a handle opened with GENERIC_WRITE and FILE_FLAG_BACKUP_SEMANTICS.</summary>
+/// <remarks>A directory that cannot be opened for writing or whose file system rejects the flush fails the barrier; it is never skipped.</remarks>
 internal sealed class WindowsBarrierCalls : IStorageBarrierCalls
 {
-    /// <summary>ERROR_INVALID_FUNCTION, returned by file systems that cannot flush a directory.</summary>
-    private const int InvalidFunction = 1;
-
-    /// <summary>ERROR_ACCESS_DENIED, returned when the directory cannot be opened for writing.</summary>
-    private const int AccessDenied = 5;
-
-    /// <summary>ERROR_NOT_SUPPORTED, returned when the request is not supported.</summary>
-    private const int NotSupported = 50;
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool IgnoresDirectoryError(int error) => error is InvalidFunction or AccessDenied or NotSupported;
-
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public (nint Handle, int Error) Open(string path) => NativeMethods.OpenWindows(path);

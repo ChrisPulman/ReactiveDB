@@ -25,9 +25,6 @@ internal sealed class ScriptedBarrierCalls : IStorageBarrierCalls
     /// <summary>Gets or sets a predicate selecting paths whose close fails.</summary>
     public Func<string, bool> FailClose { get; set; } = static _ => false;
 
-    /// <summary>Gets or sets a value indicating whether failures are reported as unsupported.</summary>
-    public bool Ignore { get; set; }
-
     /// <summary>Gets or sets the platform error reported by failures.</summary>
     public int Error { get; set; }
 
@@ -39,9 +36,6 @@ internal sealed class ScriptedBarrierCalls : IStorageBarrierCalls
 
     /// <summary>Gets the number of handles not yet closed.</summary>
     public int Leaked => _open.Count;
-
-    /// <inheritdoc/>
-    public bool IgnoresDirectoryError(int error) => Ignore && error == Error;
 
     /// <inheritdoc/>
     public (nint Handle, int Error) Open(string path)

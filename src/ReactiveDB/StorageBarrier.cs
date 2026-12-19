@@ -47,14 +47,35 @@ internal sealed class StorageBarrier(IStorageBarrierCalls calls)
     /// <param name="path">Unpublished staged file.</param>
     /// <exception cref="IOException">The platform reported a failed open, flush, or close.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void SyncFile(string path) => Sync(path, directory: false);
+    internal void SyncFile(string path) => Sync(path);
 
     /// <summary>Flushes the entries of a directory to stable storage after a create, rename, or delete.</summary>
     /// <param name="directory">Directory whose entries changed.</param>
-    /// <exception cref="IOException">The platform reported a failed directory barrier.</exception>
-    /// <remarks>Windows directory flushing is best effort: unsupported or denied directory flushes are skipped. POSIX failures always throw.</remarks>
+    /// <exception cref="IOException">The platform reported a failed directory barrier, including a directory that cannot be opened for flushing.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void SyncDirectory(string directory) => Sync(directory, directory: true);
+    internal void SyncDirectory(string directory) => Sync(directory);
+
+    /// <summary>Durably publishes a closed, fully written staged file under its final name in the same directory.</summary>
+    /// <param name="staged">Unpublished staged file.</param>
+    /// <param name="destination">Final name in the same directory.</param>
+    /// <param name="overwrite">Whether an existing destination is replaced.</param>
+    /// <exception cref="IOException">
+    /// The staged file could not be flushed, so nothing was published; or the rename failed; or the directory barrier failed after the rename,
+    /// so the destination is visible but its survival after power loss is indeterminate. No barrier is retried.
+    /// </exception>
+    internal void Publish(string staged, string destination, bool overwrite)
+    {
+        SyncFile(staged);
+        File.Move(staged, destination, overwrite);
+        try
+        {
+            SyncDirectory(Path.GetDirectoryName(destination)!);
+        }
+        catch (IOException error)
+        {
+            throw new IOException($"'{destination}' was published, but the directory barrier failed, so it may not survive power loss. The outcome is indeterminate and was not retried.", error);
+        }
+    }
 
     /// <summary>Describes a failed barrier without retrying it.</summary>
     /// <param name="operation">Failed system call.</param>
@@ -66,14 +87,13 @@ internal sealed class StorageBarrier(IStorageBarrierCalls calls)
 
     /// <summary>Opens, flushes once, and closes one path.</summary>
     /// <param name="path">File or directory.</param>
-    /// <param name="directory">Whether the path is a directory, whose unsupported barrier errors the platform may ignore.</param>
-    private void Sync(string path, bool directory)
+    /// <exception cref="IOException">Any reported open, flush, or close failure.</exception>
+    private void Sync(string path)
     {
         var (handle, openError) = calls.Open(path);
         if (handle == Invalid)
         {
-            Check("open", path, openError, directory);
-            return;
+            throw Failure("open", path, openError);
         }
 
         (bool Succeeded, int Error) flushed;
@@ -89,26 +109,12 @@ internal sealed class StorageBarrier(IStorageBarrierCalls calls)
 
         if (!flushed.Succeeded)
         {
-            Check("flush", path, flushed.Error, directory);
+            throw Failure("flush", path, flushed.Error);
         }
 
         if (!closed.Succeeded)
         {
-            Check("close", path, closed.Error, directory);
-        }
-    }
-
-    /// <summary>Throws unless the platform reports a directory barrier error as unsupported.</summary>
-    /// <param name="operation">Failed system call.</param>
-    /// <param name="path">Affected path.</param>
-    /// <param name="error">Reported platform error.</param>
-    /// <param name="directory">Whether the path is a directory.</param>
-    /// <exception cref="IOException">The error is a barrier failure.</exception>
-    private void Check(string operation, string path, int error, bool directory)
-    {
-        if (!directory || !calls.IgnoresDirectoryError(error))
-        {
-            throw Failure(operation, path, error);
+            throw Failure("close", path, closed.Error);
         }
     }
 }

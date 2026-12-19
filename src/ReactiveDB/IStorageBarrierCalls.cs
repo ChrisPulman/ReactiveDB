@@ -5,14 +5,9 @@
 namespace ReactiveDB;
 
 /// <summary>Platform system calls behind a <see cref="StorageBarrier"/>.</summary>
-/// <remarks>Implementations capture the platform error immediately after each call and contain no recovery logic. An invalid handle is -1.</remarks>
+/// <remarks>Implementations capture the platform error immediately after each call and contain no recovery or error classification. An invalid handle is -1.</remarks>
 internal interface IStorageBarrierCalls
 {
-    /// <summary>Determines whether a directory barrier error means the barrier is unsupported and may be skipped.</summary>
-    /// <param name="error">Platform error from opening, flushing, or closing a directory.</param>
-    /// <returns>Whether the error is ignored.</returns>
-    bool IgnoresDirectoryError(int error);
-
     /// <summary>Opens an existing file or directory for flushing.</summary>
     /// <param name="path">Existing file or directory.</param>
     /// <returns>A raw handle owned by the caller, or -1, and the platform error captured after the call.</returns>

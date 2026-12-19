@@ -12,10 +12,6 @@ internal sealed class DarwinBarrierCalls(int openFlags) : IStorageBarrierCalls
 {
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool IgnoresDirectoryError(int error) => false;
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public (nint Handle, int Error) Open(string path) => NativeMethods.OpenPosix(path, openFlags);
 
     /// <inheritdoc/>
