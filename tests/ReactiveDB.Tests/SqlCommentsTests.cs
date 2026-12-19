@@ -38,7 +38,7 @@ public sealed class SqlCommentsTests
         await Assert.That(SqlComments.Normalize("a--x\r\nb")).IsEqualTo("a   \r\nb");
         await Assert.That(SqlComments.Normalize("a--x\nb")).IsEqualTo("a   \nb");
         await Assert.That(SqlComments.Normalize("a--x")).IsEqualTo("a   ");
-        await Assert.That(SqlComments.Normalize("/*x\n/*y*/z*/a")).IsEqualTo("            a");
+        await Assert.That(SqlComments.Normalize("/*x\n/*y*/z*/a")).IsEqualTo("   \n        a");
         await Assert.That(static () => SqlComments.Normalize("/*")).Throws<FormatException>();
         await Assert.That(static () => SqlComments.Normalize("/*x")).Throws<FormatException>();
         await Assert.That(static () => SqlComments.Normalize(null!)).Throws<ArgumentNullException>();

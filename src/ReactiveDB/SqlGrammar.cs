@@ -113,13 +113,13 @@ internal static class SqlGrammar
 
     /// <summary>Matches an entire scalar constant.</summary>
     internal static readonly Regex ScalarLiteral = new(
-        @"\A(?:\$[1-9]\d*\b|'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|NULL|TRUE|FALSE)\z",
+        @"\A(?:\$[1-9]\d*\b|" + SqlStringLiteral.Pattern + @"|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|NULL|TRUE|FALSE)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
-        """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
+        """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|""" + SqlStringLiteral.Pattern + """|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
