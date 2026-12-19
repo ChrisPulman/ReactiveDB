@@ -48,6 +48,10 @@ internal static class RecoveryFraming
             {
                 Sequence(entry, sequences, journal);
             }
+            else if (SqlDefinitions.IsEntry(entry))
+            {
+                Definition(entry);
+            }
             else
             {
                 Name(entry[0], names);
@@ -127,6 +131,18 @@ internal static class RecoveryFraming
         }
 
         Require(size is fields or current);
+    }
+
+    /// <summary>Checks a schema or macro entry: a name, followed by the definition unless the entry removes it.</summary>
+    /// <param name="entry">Recovery entry value.</param>
+    private static void Definition(JsonElement entry)
+    {
+        const int removal = 2;
+        const int addition = 3;
+        var size = entry.GetArrayLength();
+        Require(size is removal or addition);
+        Require(!string.IsNullOrWhiteSpace(entry[1].ValueKind == JsonValueKind.String ? entry[1].GetString() : null));
+        Require(size == removal || entry[removal].ValueKind == JsonValueKind.String);
     }
 
     /// <summary>Checks the exact outer field count for table records.</summary>

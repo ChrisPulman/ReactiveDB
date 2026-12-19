@@ -1,0 +1,47 @@
+# Schemas, search path, temporary objects and macros
+
+ReactiveDB has one catalog, `reactivedb`. Tables and views live in `main` unless they are created in a user schema or as temporary objects.
+
+```sql
+CREATE SCHEMA IF NOT EXISTS reporting;
+CREATE TABLE reporting.totals (id INTEGER PRIMARY KEY, amount DOUBLE);
+SELECT amount FROM reactivedb.reporting.totals;
+DROP SCHEMA reporting CASCADE;
+```
+
+## Schemas
+
+`CREATE SCHEMA [IF NOT EXISTS] name` and `DROP SCHEMA [IF EXISTS] name [CASCADE | RESTRICT]` accept an optional `reactivedb.` prefix. Names compare without regard to case. `main`, `temp`, `information_schema` and `pg_catalog` are built in and cannot be created or dropped. `DROP SCHEMA` fails for a nonempty schema unless `CASCADE` is given. `CASCADE` drops the schema's tables and views and their constraints, but fails if a table in another schema still references one of them.
+
+Qualified names (`schema.name` or `reactivedb.schema.name`) work in `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `MERGE`, `DESCRIBE`, `FROM`, `JOIN`, `REFERENCES` and `CREATE INDEX ... ON`. `ALTER TABLE s.t RENAME TO u` keeps the table in `s`; `RENAME TO other.u` moves it. An unknown schema raises `KeyNotFoundException`. `information_schema.schemata`, `information_schema.tables`, `information_schema.columns`, `information_schema.views`, `reactivedb_tables()`, `reactivedb_columns()`, `SHOW SCHEMAS` and `SHOW TABLES FROM schema` report the owning schema.
+
+Sequences, indexes and macros are database-wide and are not qualified by a user schema.
+
+## Search path
+
+`USE schema`, `USE reactivedb[.schema]`, `SET schema = name`, `SET search_path = 'a, b'` (or `TO`) and `RESET search_path` change the search path of one `Database` or `DatabaseFile` handle. The default path is `main`. An unqualified name resolves to a temporary object first, then to the first schema on the path that has it; a name found nowhere stays in `main`. Unqualified `CREATE TABLE` and `CREATE VIEW` use the first schema on the path. `current_schema` returns that schema.
+
+The setting takes effect immediately, is not undone by `ROLLBACK`, does not publish a version and is not stored, so a reopened file starts at `main`. Every schema on the path must exist when it is set. If a schema on the path is dropped later, names in it no longer resolve, and an unqualified creation that would use it fails.
+
+## Temporary tables and views
+
+`CREATE TEMP TABLE`, `CREATE TEMPORARY TABLE`, `CREATE TEMP VIEW` and `CREATE TABLE temp.name` create objects in the `temp` schema. A temporary object hides a persistent object with the same unqualified name until it is dropped; `main.name` still reaches the persistent one. Temporary objects follow transactions and savepoints like other catalog changes, but they belong to one handle and are never written to the checkpoint or journal, so they disappear when the handle is closed. A persistent view cannot read a temporary object, and `CREATE TEMP TABLE s.name` with a user schema is rejected. `information_schema.tables` reports them as `LOCAL TEMPORARY`.
+
+## Macros
+
+```sql
+CREATE MACRO twice(x) AS x + x;
+CREATE MACRO rows_after(n) AS TABLE SELECT i FROM range(5) AS r(i) WHERE i > n;
+SELECT twice(3), * FROM rows_after(2);
+DROP MACRO twice;
+```
+
+`CREATE [OR REPLACE] MACRO name(params) AS expression` defines a scalar macro, and `... AS TABLE query` a table macro. `FUNCTION` is accepted in place of `MACRO`; `IF NOT EXISTS` keeps an existing definition. `DROP MACRO [TABLE] [IF EXISTS] name` removes either kind. A call is replaced by the parenthesized body, with each parameter replaced by its parenthesized argument. A table macro can only be called after `FROM` or `JOIN` and becomes a derived table named after the macro unless it has an alias. Views store the expanded text, so dropping a macro does not change them.
+
+Macros take positional parameters only: there are no defaults, named arguments, parameter types, overloads or temporary macros. The body is checked when the macro is called, not when it is created. A macro that calls itself directly is rejected; indirect recursion fails after 32 expansion passes. Parameter names are replaced as whole words wherever they appear in the body, including column aliases, so choose names that do not collide with body identifiers.
+
+## Storage
+
+Schema-qualified objects are stored under the key `schema⁀name`, using U+2040 (CHARACTER TIE) as the separator. `main` objects keep their plain names, so existing files open unchanged, and the stored layout does not need a new format version. Schema names cannot contain U+2040. Schemas and macros are stored as reserved catalog entries whose key starts with U+0000: `["\u0000schema", name, name]` or `["\u0000macro", name, definition]` to add, and `[kind, name]` in a journal or checkpoint record to remove. Readers without this support reject such a file as malformed rather than open it with missing objects; a file with no user schemas or macros stays readable by them.
+
+`ATTACH` and `DETACH` of other `.dbrx` files are not supported.

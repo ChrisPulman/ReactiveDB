@@ -38,6 +38,12 @@ public sealed class Database : ISqlReturningExecutor
             return 0;
         }
 
+        var current = Current;
+        if (current.Session.TryApply(sql, current.Definitions))
+        {
+            return 0;
+        }
+
         var command = new SqlCommand(sql);
         _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
         return command.Affected;

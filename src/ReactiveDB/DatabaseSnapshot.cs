@@ -10,6 +10,9 @@ namespace ReactiveDB;
 [System.Diagnostics.DebuggerDisplay("Version = {Version}, Count = {Tables.Count}")]
 public sealed class DatabaseSnapshot
 {
+    /// <summary>Cached result of the temporary relation scan.</summary>
+    private bool? _hasTemporary;
+
     /// <summary>Initializes a new instance of the <see cref="DatabaseSnapshot"/> class.</summary>
     /// <param name="version">Commit sequence.</param>
     /// <param name="tables">Private catalog entries.</param>
@@ -26,8 +29,17 @@ public sealed class DatabaseSnapshot
     /// <summary>Gets the database commit number.</summary>
     public long Version { get; }
 
-    /// <summary>Gets table and view names in unspecified order.</summary>
-    public IEnumerable<string> Names => Tables.Keys;
+    /// <summary>Gets table and view names in unspecified order. Names outside <c>main</c> are schema-qualified.</summary>
+    public IEnumerable<string> Names
+    {
+        get
+        {
+            foreach (var key in Tables.Keys)
+            {
+                yield return SqlSchemaNames.Display(key);
+            }
+        }
+    }
 
     /// <summary>Gets the names of committed sequences.</summary>
     public IEnumerable<string> SequenceNames => Sequences.Keys;
@@ -40,6 +52,15 @@ public sealed class DatabaseSnapshot
 
     /// <summary>Gets the committed sequence state.</summary>
     internal ImmutableDictionary<string, SqlSequence> Sequences { get; init; } = SqlSequence.Empty;
+
+    /// <summary>Gets the persistent user schemas and macros.</summary>
+    internal SqlDefinitions Definitions { get; init; } = SqlDefinitions.Empty;
+
+    /// <summary>Gets the name resolution settings of the owning handle.</summary>
+    internal SqlSession Session { get; init; } = new();
+
+    /// <summary>Gets a value indicating whether the catalog holds a temporary relation.</summary>
+    internal bool HasTemporary => _hasTemporary ??= FindTemporary(Tables);
 
     /// <summary>Gets the immutable reference counts shared across transaction versions.</summary>
     internal ImmutableArray<SqlRelation> Relations { get; init; } = [];
@@ -76,6 +97,22 @@ public sealed class DatabaseSnapshot
         return (Table<TKey, TRow>)Tables[definition.Name].Fork(false);
     }
 
+    /// <summary>Scans catalog keys for a temporary relation.</summary>
+    /// <param name="tables">Catalog entries.</param>
+    /// <returns>Whether a temporary relation exists.</returns>
+    private static bool FindTemporary(ImmutableDictionary<string, ITableState> tables)
+    {
+        foreach (var key in tables.Keys)
+        {
+            if (SqlSchemaNames.IsTemporary(key))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Creates the uninstrumented query.</summary>
     /// <param name="sql">SQL statement.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -83,6 +120,7 @@ public sealed class DatabaseSnapshot
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken)
     {
+        sql = SqlNameBinder.Bind(sql, new(Definitions, Session.Path, Tables.ContainsKey, HasTemporary));
         var capture = Extensions?.CaptureStatement();
         return SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
@@ -104,5 +142,5 @@ public sealed class DatabaseSnapshot
     /// <summary>Resolves a built-in metadata relation or stored table.</summary>
     /// <param name="name">SQL source identifier.</param>
     /// <returns>Snapshot source.</returns>
-    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences) : Tables[name];
+    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences, Definitions) : Tables[name];
 }

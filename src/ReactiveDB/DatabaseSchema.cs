@@ -55,8 +55,14 @@ public sealed class DatabaseSchema
         writer.WriteNumberValue(snapshot.Version);
         writer.WriteStringValue(snapshot.CommitId);
         SqlSequenceStorage.Write(writer, SqlSequence.Empty, snapshot.Sequences);
+        SqlDefinitions.Write(writer, SqlDefinitions.Empty, snapshot.Definitions);
         foreach (var pair in snapshot.Tables)
         {
+            if (SqlSchemaNames.IsTemporary(pair.Key))
+            {
+                continue;
+            }
+
             writer.WriteStartArray();
             writer.WriteStringValue(pair.Key);
             if (pair.Value is SqlView view)
@@ -127,9 +133,10 @@ public sealed class DatabaseSchema
         writer.WriteStringValue(transaction.Basis.CommitId);
         writer.WriteStringValue(after.CommitId);
         SqlSequenceStorage.Write(writer, transaction.Basis.Sequences, after.Sequences);
+        SqlDefinitions.Write(writer, transaction.Basis.Definitions, after.Definitions);
         foreach (var original in before)
         {
-            if (after.Tables.ContainsKey(original.Key))
+            if (after.Tables.ContainsKey(original.Key) || SqlSchemaNames.IsTemporary(original.Key))
             {
                 continue;
             }
@@ -142,6 +149,11 @@ public sealed class DatabaseSchema
         foreach (var pair in transaction.Writes)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (SqlSchemaNames.IsTemporary(pair.Key))
+            {
+                continue;
+            }
+
             writer.WriteStartArray();
             writer.WriteStringValue(pair.Key);
             _ = before.TryGetValue(pair.Key, out var previous);
@@ -236,6 +248,7 @@ public sealed class DatabaseSchema
         }
 
         var sequences = SqlSequence.Empty;
+        var definitions = SqlDefinitions.Empty;
         var tables = ImmutableDictionary.CreateBuilder<string, ITableState>(StringComparer.OrdinalIgnoreCase);
         for (var index = firstTable; index < root.GetArrayLength(); index++)
         {
@@ -248,6 +261,12 @@ public sealed class DatabaseSchema
             }
 
             var name = entry[0].GetString()!;
+            if (name.StartsWith('\0'))
+            {
+                definitions = definitions.Read(entry);
+                continue;
+            }
+
             tables.Add(name, entry[1].ValueKind switch
             {
                 JsonValueKind.Array => SqlView.Read(entry[1]),
@@ -256,7 +275,7 @@ public sealed class DatabaseSchema
             });
         }
 
-        return new(root[1].GetInt64(), tables.ToImmutable(), identity) { Sequences = sequences };
+        return new(root[1].GetInt64(), tables.ToImmutable(), identity) { Sequences = sequences, Definitions = definitions };
     }
 
     /// <summary>Applies a single checksum-verified transaction to an isolated catalog.</summary>
@@ -276,6 +295,7 @@ public sealed class DatabaseSchema
         }
 
         var sequences = before.Sequences;
+        var definitions = before.Definitions;
         var tables = before.Tables.ToBuilder();
         const int firstEntry = commitIndex + 1;
         for (var index = firstEntry; index < root.GetArrayLength(); index++)
@@ -289,6 +309,12 @@ public sealed class DatabaseSchema
             }
 
             var name = entry[0].GetString()!;
+            if (name.StartsWith('\0'))
+            {
+                definitions = definitions.Read(entry);
+                continue;
+            }
+
             if (entry.GetArrayLength() == 1)
             {
                 _ = tables.Remove(name);
@@ -304,7 +330,7 @@ public sealed class DatabaseSchema
             };
         }
 
-        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid()) { Sequences = sequences };
+        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid()) { Sequences = sequences, Definitions = definitions };
     }
 
     /// <summary>Resolves a typed entry by its registered codec.</summary>

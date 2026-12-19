@@ -36,9 +36,10 @@ internal sealed partial class SqlInformation
         var count = entry.RowCount;
 
         var table = entry as SqlTable;
-        return [Catalog, 0, Schema, 0, name, identity, null, null, false, false,
+        var (schema, relation) = SqlSchemaNames.Split(name);
+        return [Catalog, 0, schema, 0, relation, identity, null, null, false, SqlSchemaNames.IsTemporary(name),
             layout?.KeyColumns.Count > 0, count, fields.Length, table is null ? null : table.Indexes.Length + table.Lookups.Length + layout!.Positions.Length.CompareTo(0),
-            layout?.CheckExpressions.Length, layout is null ? (entry as SqlView)?.Definition : $"CREATE TABLE {name} ({layout.Declaration})"];
+            layout?.CheckExpressions.Length, layout is null ? (entry as SqlView)?.Definition : $"CREATE TABLE {SqlSchemaNames.Display(name)} ({layout.Declaration})"];
     }
 
     /// <summary>Binds a native catalog projection.</summary>
@@ -108,7 +109,7 @@ internal sealed partial class SqlInformation
             token.ThrowIfCancellationRequested();
             var column = layout?.Columns[index];
             var type = SqlTypeInfo.Field(column, types, index);
-            yield return [Catalog, 0, Schema, 0, name, identity, fields[index], index, null, false,
+            yield return [Catalog, 0, SqlSchemaNames.Split(name).Schema, 0, SqlSchemaNames.Split(name).Name, identity, fields[index], index, null, false,
                 column?.DefaultLiteral, !(column?.Required == true || layout?.KeyColumns.Contains(fields[index]) == true),
                 type.Name, null, null, type.Precision, type.Radix, type.Scale];
         }

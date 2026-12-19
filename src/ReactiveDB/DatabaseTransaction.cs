@@ -41,6 +41,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
         _sequences = basis.Sequences;
         Relations = basis.Relations;
         _originals = basis.Tables;
+        _definitions = basis.Definitions;
     }
 
     /// <summary>Gets the immutable state preceding all staged operations.</summary>
@@ -142,6 +143,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (Define(sql))
+        {
+            return new(0L);
+        }
+
+        sql = SqlNameBinder.Bind(sql, NameScope());
         if (sql.AsSpan().TrimStart().StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
         {
             return ExecuteWithAsync(sql, output, cancellationToken);
@@ -248,6 +255,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal SqlResult BindSql(string sql, CancellationToken token)
     {
+        sql = SqlNameBinder.Bind(sql, NameScope());
         var capture = Basis.Extensions?.CaptureStatement();
         return SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
@@ -291,6 +299,8 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             Relations = Relations,
             Sequences = Sequences,
             Extensions = Basis.Extensions,
+            Definitions = _definitions,
+            Session = Basis.Session,
         };
     }
 
@@ -308,7 +318,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <summary>Resolves a staged table or built-in metadata relation.</summary>
     /// <param name="name">SQL input identifier.</param>
     /// <returns>Staged source.</returns>
-    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, _originals.SetItems(_writes), Sequences) : Resolve(name);
+    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, _originals.SetItems(_writes), Sequences, _definitions) : Resolve(name);
 
     /// <summary>Resolves the latest staged entry or the original snapshot.</summary>
     /// <param name="name">Catalog name.</param>
