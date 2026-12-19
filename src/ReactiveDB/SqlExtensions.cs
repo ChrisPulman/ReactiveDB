@@ -365,18 +365,34 @@ public static class SqlExtensions
         /// <returns>Policies by output position, or null when none are collated.</returns>
         private SqlCollation?[]? Collate()
         {
-            Func<string, SqlCollation?> policy = name => SqlCollatedReader<T>.Policy(_mapping.GetValueOrDefault(name));
-            if (_window is not null)
+            SqlCollation?[]? policies = null;
+            for (var index = 0; index < _names.Length; index++)
             {
-                policy = _window.Collation;
-            }
-            else if (_aggregate is not null)
-            {
-                policy = _aggregate.Collation;
+                if (Collation(_names[index]) is not { } policy)
+                {
+                    continue;
+                }
+
+                policies ??= new SqlCollation?[_names.Length];
+                policies[index] = policy;
             }
 
-            var policies = Array.ConvertAll(_names, name => policy(name));
-            return Array.Exists(policies, static collation => collation is not null) ? policies : null;
+            return policies;
+        }
+
+        /// <summary>Finds the explicit collation of one output.</summary>
+        /// <param name="name">Output name.</param>
+        /// <returns>The output's policy, or null when it is not collated.</returns>
+        private SqlCollation? Collation(string name)
+        {
+            if (_window is not null)
+            {
+                return _window.Collation(name);
+            }
+
+            return _aggregate is not null
+                ? _aggregate.Collation(name)
+                : SqlCollatedReader<T>.Policy(_mapping.GetValueOrDefault(name));
         }
 
         /// <summary>Yields materialized rows before pagination.</summary>

@@ -7,6 +7,9 @@ namespace ReactiveDB;
 /// <summary>Shares a database's extension lifetime across its immutable table versions.</summary>
 internal sealed class DatabaseExtensions
 {
+    /// <summary>File paths of file-backed databases, kept outside each instance so in-memory databases pay nothing.</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DatabaseExtensions, string> StoragePaths = [];
+
     /// <summary>Serializes replacement of the statement capture cache.</summary>
     private readonly Lock _captureLock = new();
 
@@ -24,11 +27,16 @@ internal sealed class DatabaseExtensions
         Dispatcher = dispatcher;
     }
 
-    /// <summary>Gets or sets the database file path, or null for an in-memory database.</summary>
-    internal string? Storage { get; set; }
+    /// <summary>Gets the database file path, or null for an in-memory database.</summary>
+    internal string? Storage => StoragePaths.TryGetValue(this, out var path) ? path : null;
 
     /// <summary>Gets the database-owned activation dispatcher.</summary>
     internal StaticExtensionCommandDispatcher<object, SqlStatementBindings> Dispatcher { get; }
+
+    /// <summary>Records the file path of a file-backed database.</summary>
+    /// <param name="path">Database file path.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Store(string path) => StoragePaths.AddOrUpdate(this, path);
 
     /// <summary>Captures services published when a statement starts binding.</summary>
     /// <returns>Immutable spatial service, or null before activation.</returns>
