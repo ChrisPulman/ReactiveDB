@@ -13,7 +13,7 @@ public sealed class TypeFunctionConformanceTests
     /// <param name="expected">Expected value and CLR type.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("R15-ARITHMETIC", "SELECT add(2147483648, 2)", 2147483650L)]
+    [Arguments("R15-ARITHMETIC", "SELECT add(2147483648, 2)", 2_147_483_650L)]
     [Arguments("R15-ARITHMETIC", "SELECT subtract(6, 9)", -3)]
     [Arguments("R15-ARITHMETIC", "SELECT multiply(6, 9)", 54)]
     [Arguments("R15-ARITHMETIC", "SELECT multiply(NULL, 9)", null)]
@@ -54,7 +54,11 @@ public sealed class TypeFunctionConformanceTests
     public async Task Scalar(string id, string sql, object? expected)
     {
         var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
-        await Assert.That(row.Values.Single()).IsEqualTo(expected).Because(id);
+        await Assert.That(row.Count).IsEqualTo(1).Because(id);
+        foreach (var value in row.Values)
+        {
+            await Assert.That(value).IsEqualTo(expected).Because(id);
+        }
     }
 
     /// <summary>Named arithmetic retains overflow checking and validates its arity.</summary>
@@ -110,8 +114,16 @@ public sealed class TypeFunctionConformanceTests
     public async Task Collations(string id, string sql, string expected)
     {
         var rows = await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync();
-        var actual = string.Join(',', rows.SelectMany(static row => row.Values).Select(static value => value is null ? "<null>" : SqlMath.Text(value)));
-        await Assert.That(actual).IsEqualTo(expected).Because(id);
+        var actual = new List<string?>();
+        foreach (var row in rows)
+        {
+            foreach (var value in row.Values)
+            {
+                actual.Add(value is null ? "<null>" : SqlMath.Text(value));
+            }
+        }
+
+        await Assert.That(string.Join(',', actual)).IsEqualTo(expected).Because(id);
     }
 
     /// <summary>Rejects conflicting policies and non-text sort operands.</summary>
@@ -136,7 +148,8 @@ public sealed class TypeFunctionConformanceTests
         object?[] equivalent = ["A", 1L];
         await Assert.That(keys.Equals(first, equivalent)).IsTrue();
         await Assert.That(keys.GetHashCode(first)).IsEqualTo(keys.GetHashCode(equivalent));
-        await Assert.That(keys.Equals(first, ["A", 2])).IsFalse();
+        const int different = 2;
+        await Assert.That(keys.Equals(first, ["A", different])).IsFalse();
         await Assert.That(keys.Equals(first, [null, 1])).IsFalse();
         await Assert.That(keys.Equals([null, 1], equivalent)).IsFalse();
         var order = new SqlOrder("k", false, false, collation);
@@ -199,26 +212,33 @@ public sealed class TypeFunctionConformanceTests
 
             await using (var replayed = await DatabaseFile.OpenAsync(path, new(), token))
             {
-                await CheckAsync(replayed.Current);
+                await CheckRecoveredAsync(replayed.Current, id, declaration, predicate);
                 await replayed.CheckpointAsync(token);
             }
 
             await using var recovered = await DatabaseFile.OpenAsync(path, new(), token);
-            await CheckAsync(recovered.Current);
+            await CheckRecoveredAsync(recovered.Current, id, declaration, predicate);
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
 
-        async Task CheckAsync(DatabaseSnapshot snapshot)
-        {
-            var schema = await snapshot.QuerySql("SELECT type FROM pragma_table_info('fixture') WHERE cid = 1", token).SingleAsync();
-            await Assert.That(schema["type"]).IsEqualTo(declaration).Because(id);
-            var rows = await snapshot.QuerySql($"SELECT {predicate} AS ok FROM fixture WHERE id = 1", token).SingleAsync();
-            await Assert.That(rows["ok"]).IsEqualTo(true).Because(id);
-            var missing = await snapshot.QuerySql("SELECT v FROM fixture WHERE id = 2", token).SingleAsync();
-            await Assert.That(missing["v"]).IsNull().Because(id);
-        }
+    /// <summary>Checks the declaration and both null and non-null rows after reopening.</summary>
+    /// <param name="snapshot">Recovered database contents.</param>
+    /// <param name="id">Inventory identifier.</param>
+    /// <param name="declaration">Expected catalog type.</param>
+    /// <param name="predicate">SQL predicate identifying the expected value.</param>
+    /// <returns>Test completion.</returns>
+    private static async Task CheckRecoveredAsync(DatabaseSnapshot snapshot, string id, string declaration, string predicate)
+    {
+        var token = CancellationToken.None;
+        var schema = await snapshot.QuerySql("SELECT type FROM pragma_table_info('fixture') WHERE cid = 1", token).SingleAsync();
+        await Assert.That(schema["type"]).IsEqualTo(declaration).Because(id);
+        var rows = await snapshot.QuerySql($"SELECT {predicate} AS ok FROM fixture WHERE id = 1", token).SingleAsync();
+        await Assert.That((bool)rows["ok"]!).IsTrue().Because(id);
+        var missing = await snapshot.QuerySql("SELECT v FROM fixture WHERE id = 2", token).SingleAsync();
+        await Assert.That(missing["v"]).IsNull().Because(id);
     }
 }

@@ -21,6 +21,7 @@ public sealed class ExtendedTemporalRangeTests
     [Arguments("DATE '-infinity' + 7", "-infinity")]
     [Arguments("'1969-12-31 23:59:59.999999999'::TIMESTAMP_NS::TIMESTAMP_MS", "1969-12-31 23:59:59.999")]
     [Arguments("date_trunc('month', '12000-02-29 05:00:00'::TIMESTAMP_S)", "12000-02-01 00:00:00")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task FormatsExtendedValues(string expression, string expected) =>
         GroupingAssertions.CheckAsync($"SELECT ({expression})::VARCHAR", [[expected]]);
 
@@ -49,6 +50,7 @@ public sealed class ExtendedTemporalRangeTests
     [Arguments("TRY_CAST('1677-09-21 00:12:43.145224192' AS TIMESTAMP_NS)")]
     [Arguments("TRY_CAST('2000-01-01 00:00:60' AS TIMESTAMP)")]
     [Arguments("TRY_CAST('2000-01-01 00:00:00+02:00junk' AS TIMESTAMPTZ)")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task RejectsInvalidValues(string expression) => GroupingAssertions.CheckAsync($"SELECT {expression}", [[null]]);
 
     /// <summary>Validates type and value recovery before and after checkpoint consolidation.</summary>
@@ -98,7 +100,7 @@ public sealed class ExtendedTemporalRangeTests
         const long micros = -4;
         var row = await database.Current.QuerySql(sql, CancellationToken.None).SingleAsync();
         await Assert.That(row["d"]).IsEqualTo("0001-01-01 BC");
-        await Assert.That(row["s"]).IsEqualTo(true);
+        await Assert.That((bool)row["s"]!).IsTrue();
         await Assert.That(row["ms"]).IsEqualTo("10000-01-01 00:00:00.001");
         await Assert.That(row["ns"]).IsEqualTo(-1L);
         await Assert.That(row["us"]).IsEqualTo("12000-01-01 00:00:00.123456");

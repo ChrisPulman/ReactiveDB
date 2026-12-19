@@ -79,6 +79,7 @@ jobs:
       - name: Verify exact library coverage
         run: dotnet run --file scripts/VerifyCoverage.cs -- tests/ReactiveDB.Tests/bin/Release/${{ matrix.framework }}/TestResults/coverage.xml
       - name: Verify SQL type and function inventory
+        if: inputs.releaseVersion == '' && matrix.os == 'ubuntu-latest' && matrix.framework == 'net11.0'
         run: dotnet run --file scripts/VerifyTypeFunctionInventory.cs
       - name: Check package API compatibility tool fixture
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'

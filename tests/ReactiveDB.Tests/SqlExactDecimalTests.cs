@@ -44,7 +44,11 @@ public sealed class SqlExactDecimalTests
     public async Task Evaluate(string sql, object? expected)
     {
         var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
-        await Assert.That(row.Values.Single()).IsEqualTo(expected);
+        await Assert.That(row.Count).IsEqualTo(1);
+        foreach (var value in row.Values)
+        {
+            await Assert.That(value).IsEqualTo(expected);
+        }
     }
 
     /// <summary>Rejects scales that cannot be bound as a valid constant integer.</summary>
@@ -53,10 +57,8 @@ public sealed class SqlExactDecimalTests
     [Test]
     [Arguments("SELECT decimal_division(1, 2, i) FROM range(1) r(i)")]
     [Arguments("SELECT decimal_division(1, 2, 39)")]
-    public async Task InvalidDivisionScale(string sql)
-    {
+    public async Task InvalidDivisionScale(string sql) =>
         await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync()).Throws<FormatException>();
-    }
 
     /// <summary>Checks key equality across numeric carriers and different scales.</summary>
     /// <returns>Asynchronous assertion completion.</returns>
@@ -114,7 +116,7 @@ public sealed class SqlExactDecimalTests
         {
             var row = await snapshot.QuerySql($"SELECT v[1]::VARCHAR AS payload, v[2] IS NULL AS missing FROM fixture WHERE id = {exact}", CancellationToken.None).SingleAsync();
             await Assert.That(row["payload"]).IsEqualTo(fraction);
-            await Assert.That(row["missing"]).IsEqualTo(true);
+            await Assert.That((bool)row["missing"]!).IsTrue();
         }
     }
 
