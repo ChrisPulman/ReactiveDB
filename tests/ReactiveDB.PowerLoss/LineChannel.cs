@@ -66,6 +66,12 @@ internal sealed class LineChannel : IAsyncDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ValueTask<string> ReadAsync(CancellationToken cancellationToken) => _lines.Reader.ReadAsync(cancellationToken);
 
+    /// <summary>Waits for the next line, or returns null once the connection has closed.</summary>
+    /// <param name="cancellationToken">Cancels waiting.</param>
+    /// <returns>The line, or null.</returns>
+    internal async ValueTask<string?> TryReadAsync(CancellationToken cancellationToken) =>
+        await _lines.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false) && _lines.Reader.TryRead(out var line) ? line : null;
+
     /// <summary>Sends one line.</summary>
     /// <param name="line">Line without terminator.</param>
     /// <returns>Completion.</returns>

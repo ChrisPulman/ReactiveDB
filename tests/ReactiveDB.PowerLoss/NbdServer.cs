@@ -159,6 +159,9 @@ internal sealed class NbdServer : IAsyncDisposable
     /// <summary>Accept loop.</summary>
     private readonly Task _accepting;
 
+    /// <summary>Connections that ended without NBD_CMD_DISC.</summary>
+    private int _abruptDisconnects;
+
     /// <summary>Initializes a new instance of the <see cref="NbdServer"/> class and starts listening.</summary>
     internal NbdServer()
     {
@@ -168,6 +171,9 @@ internal sealed class NbdServer : IAsyncDisposable
 
     /// <summary>Gets the loopback port.</summary>
     internal int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+
+    /// <summary>Gets the number of connections that ended without NBD_CMD_DISC, as the recording connection does at a power cut.</summary>
+    internal int AbruptDisconnects => Volatile.Read(ref _abruptDisconnects);
 
     /// <summary>Gets failures observed on connections.</summary>
     internal ConcurrentQueue<string> Failures { get; } = new();
@@ -353,9 +359,14 @@ internal sealed class NbdServer : IAsyncDisposable
                     await TransmitAsync(stream, overlay).ConfigureAwait(false);
                 }
             }
-            catch (Exception error) when (error is IOException or SocketException or EndOfStreamException or ObjectDisposedException)
+            catch (Exception error) when (error is IOException or SocketException)
             {
-                Failures.Enqueue($"connection ended: {error.Message}");
+                // A killed client closes or resets the connection, possibly mid-request; EndOfStreamException is an IOException.
+                _ = Interlocked.Increment(ref _abruptDisconnects);
+            }
+            catch (Exception error) when (error is InvalidDataException or ObjectDisposedException)
+            {
+                Failures.Enqueue($"connection failed: {error.Message}");
             }
         }
     }
@@ -363,7 +374,7 @@ internal sealed class NbdServer : IAsyncDisposable
     /// <summary>Runs the fixed-newstyle handshake.</summary>
     /// <param name="stream">Connection.</param>
     /// <returns>The selected export, or null after an abort.</returns>
-    /// <exception cref="IOException">The client sent an invalid option header.</exception>
+    /// <exception cref="InvalidDataException">The client sent an invalid option header.</exception>
     private async Task<BlockOverlay?> NegotiateAsync(NetworkStream stream)
     {
         await WriteAsync(stream, InitialMagic).ConfigureAwait(false);
@@ -375,7 +386,7 @@ internal sealed class NbdServer : IAsyncDisposable
             var header = await ReadAsync(stream, OptionHeaderSize).ConfigureAwait(false);
             if (BinaryPrimitives.ReadUInt64BigEndian(header) != OptionMagic)
             {
-                throw new IOException("Invalid option magic.");
+                throw new InvalidDataException("Invalid option magic.");
             }
 
             var option = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(Long));
@@ -435,7 +446,7 @@ internal sealed class NbdServer : IAsyncDisposable
     /// <param name="stream">Connection.</param>
     /// <param name="overlay">Selected export.</param>
     /// <returns>Completion.</returns>
-    /// <exception cref="IOException">The client sent an invalid request header.</exception>
+    /// <exception cref="InvalidDataException">The client sent an invalid request header.</exception>
     private async Task TransmitAsync(NetworkStream stream, BlockOverlay overlay)
     {
         while (true)
@@ -443,7 +454,7 @@ internal sealed class NbdServer : IAsyncDisposable
             var header = await ReadAsync(stream, RequestHeaderSize).ConfigureAwait(false);
             if (BinaryPrimitives.ReadUInt32BigEndian(header) != RequestMagic)
             {
-                throw new IOException("Invalid request magic.");
+                throw new InvalidDataException("Invalid request magic.");
             }
 
             var flags = BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(Word));

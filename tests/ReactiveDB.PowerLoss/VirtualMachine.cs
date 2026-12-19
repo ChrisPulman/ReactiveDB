@@ -57,7 +57,7 @@ internal sealed class VirtualMachine : IDisposable
     {
         if (!_process.HasExited)
         {
-            _process.Kill(entireProcessTree: true);
+            _process.Kill();
         }
 
         _process.WaitForExit();

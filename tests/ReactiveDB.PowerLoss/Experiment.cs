@@ -71,6 +71,11 @@ internal sealed class Experiment(ExperimentOptions options)
         var states = CrashStateGenerator.Generate(entries, options.Subsets, options.Seed);
         var results = await CheckAsync(nbd, image, size, log, states, cancellationToken).ConfigureAwait(false);
         var failures = nbd.Failures.ToArray();
+        if (nbd.AbruptDisconnects > 1)
+        {
+            failures = [.. failures, $"{nbd.AbruptDisconnects} connections ended without NBD_CMD_DISC; only the power cut may"];
+        }
+
         await WriteReportAsync(entries, log.Events, results, cut, failures, cancellationToken).ConfigureAwait(false);
         return failures.Length == 0 && results.TrueForAll(static result => result.Passed);
     }
@@ -169,10 +174,24 @@ internal sealed class Experiment(ExperimentOptions options)
         var config = $"MODE=run\nFS={options.FileSystem}\nCOMMITS={options.Commits}\nEVERY={options.Every}\n";
         await GuestSeed.CreateAsync(Path.Combine(options.Work, "run-seed"), iso, options.Guest, config, cancellationToken).ConfigureAwait(false);
         var root = await CreateRootAsync("run-root.qcow2", cancellationToken).ConfigureAwait(false);
-        await using var ack = new LineChannel(log.Record);
+        var cutAfter = options.RandomCut ? new SeededSequence(options.Seed).Next(1, options.Commits + 1) : int.MaxValue;
+        var acknowledged = 0;
+        VirtualMachine? running = null;
+
+        // The cut runs on the receive path, so SIGKILL lands while the guest is still committing.
+        void Observe(string line)
+        {
+            log.Record(line);
+            if (line.StartsWith(Acknowledgement, StringComparison.Ordinal) && Interlocked.Increment(ref acknowledged) > cutAfter)
+            {
+                running?.PowerCut();
+            }
+        }
+
+        await using var ack = new LineChannel(Observe);
         string[] arguments =
         [
-            Drive, $"file={root},if=virtio,format=qcow2", Drive, $"file={iso},media=cdrom,readonly=on",
+            Drive, $"file={root},if=none,id=root,format=qcow2", Device, "virtio-blk-pci,drive=root,bootindex=0", Drive, $"file={iso},media=cdrom,readonly=on",
             Drive, $"file=nbd://127.0.0.1:{port}/live,if=none,id=test,format=raw,cache=none",
             Device, "virtio-blk-pci,drive=test,serial=test",
             Device, "virtio-serial-pci", Chardev, $"socket,id=ack,host=127.0.0.1,port={ack.Port}",
@@ -181,19 +200,17 @@ internal sealed class Experiment(ExperimentOptions options)
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(WorkloadTimeout);
         using var machine = new VirtualMachine(options.Qemu, arguments, Path.Combine(options.Work, "run-console.log"));
+        running = machine;
         await ack.AcceptAsync(timeout.Token).ConfigureAwait(false);
-        var cutAfter = options.RandomCut ? new SeededSequence(options.Seed).Next(1, options.Commits + 1) : int.MaxValue;
-        var acknowledged = 0;
-        string line;
+        string? line;
         do
         {
-            line = await ack.ReadAsync(timeout.Token).ConfigureAwait(false);
-            acknowledged += line.StartsWith(Acknowledgement, StringComparison.Ordinal) ? 1 : 0;
+            line = await ack.TryReadAsync(timeout.Token).ConfigureAwait(false);
         }
-        while (line != "DONE" && acknowledged <= cutAfter && !line.StartsWith("FAIL", StringComparison.Ordinal));
+        while (line is not null && line != "DONE" && !line.StartsWith("FAIL", StringComparison.Ordinal));
 
         machine.PowerCut();
-        return $"power cut after '{line}' ({acknowledged} acknowledgements)";
+        return $"power cut after {Volatile.Read(ref acknowledged)} acknowledgements (cut point {cutAfter}, last line '{line}')";
     }
 
     /// <summary>Boots the checker guest and checks each crash state through NBD hotplug.</summary>
@@ -219,9 +236,9 @@ internal sealed class Experiment(ExperimentOptions options)
         await using var control = new LineChannel();
         string[] arguments =
         [
-            Drive, $"file={root},if=virtio,format=qcow2", Drive, $"file={iso},media=cdrom,readonly=on",
-            Device, "virtio-scsi-pci,id=scsi0", Chardev, $"socket,id=qmp,host=127.0.0.1,port={monitor.Port}",
-            "-mon", "chardev=qmp,mode=control", Device, "virtio-serial-pci",
+            Drive, $"file={root},if=none,id=root,format=qcow2", Device, "virtio-blk-pci,drive=root,bootindex=0", Drive, $"file={iso},media=cdrom,readonly=on",
+            Device, "virtio-scsi-pci,id=scsi0", "-qmp", $"tcp:127.0.0.1:{monitor.Port}",
+            Device, "virtio-serial-pci",
             Chardev, $"socket,id=ctl,host=127.0.0.1,port={control.Port}", Device, "virtserialport,chardev=ctl,name=ctl",
         ];
         using var machine = new VirtualMachine(options.Qemu, arguments, Path.Combine(options.Work, "check-console.log"));

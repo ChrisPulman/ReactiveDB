@@ -1,24 +1,71 @@
-# Persistence durability boundary
+# Persistence durability contract
 
-ReactiveDB does not currently promise that a successful file-backed commit survives machine or power loss. A commit is serialized to a unique sibling file, written through an asynchronous `FileStream`, flushed with `FlushAsync`, and published by moving the completed file into the checkpoint or journal namespace before the in-memory snapshot is advanced.
+This page defines when a file-backed `DatabaseFile` write is durably acknowledged, the stable-storage protocol behind that acknowledgement, and the platform guarantees and limits. The machine-interruption evidence is in [power-loss-experiment.md](power-loss-experiment.md). The earlier probes are in [linux-publication-barriers.md](linux-publication-barriers.md) and [windows-publication-barriers.md](windows-publication-barriers.md).
 
-`FlushAsync` drains managed stream buffers to the operating system. `FileOptions.WriteThrough` requests write-through behavior from the operating system, but neither operation alone demonstrates that file contents and the changed directory entry have reached stable media on every supported filesystem, device, and platform. ReactiveDB does not currently issue and verify a platform-specific stable-storage barrier for both data and namespace publication. A successful commit therefore confirms application-level publication, not power-loss durability.
+## Acknowledgement contract
 
-Keep independent backups and preserve the checkpoint with its adjacent `.wal` directory. Do not infer machine-failure guarantees from process termination, clean reopen, recovery tests, successful Windows/Linux/macOS CI, or Native AOT smoke tests. The supported platform matrix records tested configurations only. R07 ([#326](https://github.com/ChrisPulman/ReactiveDB/issues/326)) remains open until the acknowledgement contract, stable-storage protocol, and platform-specific filesystem and machine-interruption evidence are established.
+A successful return from `WriteAsync`, from a SQL statement that commits through it, or from `CheckpointAsync`, `CheckpointPagedAsync` or `CheckpointFormat3Async`, is a **durable acknowledgement**. When the call returns:
 
-Checkpoint replacement writes and flushes a staged sibling, moves it over the checkpoint, and then prunes journal segments covered by that snapshot. This ordering is exercised by process-recovery tests; it is not evidence that the rename and WAL deletion are durable across sudden power loss.
+1. The complete commit (or checkpoint) file was written, then forced to stable storage by a file barrier on a separately opened handle.
+2. It was published by a same-directory rename.
+3. The directory containing the new name was forced to stable storage by a directory barrier.
+4. Only then did the in-memory snapshot advance and the call return.
 
-## Qualifying a strict durability implementation
+The barriers run by default. No option turns them off, and there is no public durability-policy API. The strict, buffered and volatile policy names in the technical specification still need API approval.
 
-Run interruption experiments only on an isolated, disposable fixture with its own local storage and an independent observer. Never interrupt a shared host, use a production volume, or use production data. Record the package commit, operating system, filesystem and mount options, storage device and cache policy, and whether the subject was a guest or physical machine. Stopping a guest can exercise virtual storage recovery, but cannot establish what happens when the host device loses power.
+A write that has not returned is not acknowledged. After power loss it may be absent, or recovered once as a complete commit. It is never recovered partially or twice. Recovery always yields a prefix of the commit history that includes every acknowledged commit.
 
-The observer must record successful `WriteAsync` returns outside the failure domain, including the version and a unique marker written by each operation. Stage markers must be distinct from acknowledgements: a file appearing, a rename succeeding, or a marker emitted from within a write is not evidence that the caller saw success. Keep the observer running across interruption and retain a copy of the recovered checkpoint and journal before allowing any repair, cleanup, or retry.
+### Stable-storage protocol
+
+| Step | Commit (`WriteAsync`) | Checkpoint replacement |
+| --- | --- | --- |
+| Stage | Write `version.commit` content to a unique sibling with `FileOptions.WriteThrough`, then `FlushAsync`. | Write the snapshot to a unique sibling of the checkpoint the same way. |
+| File barrier | Reopen the staged file and force it to stable storage. A failure throws before publication; nothing was published, and the handle remains usable. | Same. |
+| Journal barrier | Once per handle, before the first journal segment is published: force the `.wal` directory and its parent directory, so the journal directory itself survives. | Not applicable. |
+| Publish | Rename without overwrite into `<database>.wal`. | Rename over the checkpoint. |
+| Namespace barrier | Force the `.wal` directory (or, for the first commit of a new database, the database directory). | Force the database directory. |
+| Prune | Not applicable. | Only after the checkpoint's namespace barrier succeeds, delete covered journal segments, then force the `.wal` directory. |
+
+### Indeterminate outcomes
+
+A barrier failure **after** the rename leaves the outcome indeterminate: the new name may or may not survive power loss. ReactiveDB then:
+
+- throws an `IOException` that names the operation and version and wraps the platform error, and does not report success;
+- does not retry the barrier, because a retried `fsync` after a failure can report success without the data being written;
+- leaves the in-memory snapshot unchanged and fails every later write or checkpoint on that handle until the database is disposed and reopened, at which point recovery decides from what is on disk;
+- never prunes journal segments unless the replacing checkpoint's directory barrier succeeded. If pruning's own barrier fails, the checkpoint is durable, deleted segments may reappear after a crash, and recovery ignores segments already covered by the checkpoint.
+
+A barrier failure **before** the rename deletes the staged file and throws; nothing was published.
+
+## Platform guarantees and limitations
+
+| Platform | File barrier | Directory barrier | Evidence |
+| --- | --- | --- | --- |
+| Linux | `fsync(2)` on a descriptor opened `O_RDONLY \| O_CLOEXEC` | `fsync(2)` on the directory. Every failure is fatal. | QEMU/KVM power-cut and crash-state experiments on ext4 and XFS ([power-loss-experiment.md](power-loss-experiment.md)). |
+| macOS | `fcntl(F_FULLFSYNC)`, which also asks the drive to flush its cache | `fcntl(F_FULLFSYNC)` on the directory. Every failure is fatal. | Unit tests and CI only; no machine interruption. |
+| Windows | `FlushFileBuffers` on a handle opened with `GENERIC_WRITE` and `FILE_FLAG_BACKUP_SEMANTICS` | Best effort: `FlushFileBuffers` on the directory. `ERROR_INVALID_FUNCTION`, `ERROR_ACCESS_DENIED` and `ERROR_NOT_SUPPORTED` from a directory are ignored, because Windows filesystems may refuse directory handles. | Unit tests, CI and the [Windows probe](windows-publication-barriers.md); no machine interruption. NTFS journals metadata, but Windows documents no directory durability guarantee for same-volume renames. |
+
+The calls are blittable `LibraryImport` P/Invokes and are Native AOT-compatible. Each OS uses only its own bindings.
+
+Limitations:
+
+- Only Linux has machine-interruption evidence, and only in virtual machines. The experiments assume the virtual disk honours flush exactly as the NBD log emulates. They cannot detect drive firmware or controllers that acknowledge a flush without persisting data. On such hardware no software protocol is durable.
+- On Linux, the guarantee depends on the filesystem honouring `fsync` on files and directories. That is true of ext4 and XFS, which were tested. Network filesystems, FUSE filesystems, mounts with `nobarrier`, and `eatmydata`-style interposers are unqualified.
+- The directory that contains the database must already exist durably. ReactiveDB makes the `.wal` directory durable, but not the parent of the database path.
+- `DatabaseBackup`, `DatabaseRestore`, Parquet export and table storage still stage with `WriteThrough` and rename without namespace barriers. Their outputs are not durably acknowledged, so keep independent backups and verify restores.
+- Durability covers the database file and its adjacent `.wal` directory together. Preserve them together.
+
+## Qualifying another environment
+
+Run interruption experiments only on an isolated, disposable fixture with its own storage and an independent observer. Never interrupt a shared host, use a production volume, or use production data. Record the package commit, operating system, filesystem and mount options, storage device and cache policy, and whether the subject was a guest or physical machine. Stopping a guest exercises virtual storage recovery, but it cannot establish what happens when the host device loses power.
+
+The observer must record successful returns outside the failure domain, including the version and a unique marker written by each operation. A file appearing, a rename succeeding, or a marker emitted from within a write is not an acknowledgement. Keep the observer running across interruption, and keep a copy of the recovered checkpoint and journal before allowing repair, cleanup or retry.
 
 | Interruption boundary | Required recovery observation |
 | --- | --- |
 | After staged data is flushed, before the journal name is published | Previously acknowledged writes survive; the unpublished operation is not replayed. |
-| After journal publication, before acknowledgement | Previously acknowledged writes survive. The in-flight operation may be absent or recovered once as a complete commit; never recover a partial commit or duplicate its marker. |
+| After journal publication, before acknowledgement | Previously acknowledged writes survive. The in-flight operation may be absent or recovered once as a complete commit; it must never be recovered partially or duplicated. |
 | After acknowledgement | Reopen includes the acknowledged write and the preceding committed history with matching versions and markers. |
 | During checkpoint replacement, before and after the namespace barrier and WAL pruning | Reopen includes all acknowledged writes, whether recovery uses the old checkpoint plus WAL or the replacement checkpoint. No combination may lose an acknowledged commit or replay one twice. |
 
-Use the same deterministic workload with a clean shutdown as a control, then repeat each boundary on fresh fixtures. Compare recovered versions and complete row contents, not only file presence or integrity success. Report per-boundary trial counts, failures, and environments, and keep successful OS barrier probes separate from interruption results. Uninstrumented boundaries and untested filesystems stay unqualified; this procedure does not turn the current implementation into strict mode.
+The [power-loss experiment](power-loss-experiment.md) automates these checks for Linux guests. Compare recovered versions and complete row contents, not only file presence or integrity success.
