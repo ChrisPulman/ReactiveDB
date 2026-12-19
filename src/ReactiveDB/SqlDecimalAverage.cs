@@ -44,6 +44,12 @@ internal sealed class SqlDecimalAverage
     /// <exception cref="ArgumentException">Input is not decimal.</exception>
     internal void Add(object value)
     {
+        if (value is SqlExactDecimal exact)
+        {
+            AddCoefficient(exact.Coefficient, (byte)exact.Scale);
+            return;
+        }
+
         if (value is not decimal number)
         {
             throw new ArgumentException("decimal_average requires DECIMAL input.", nameof(value));
@@ -99,7 +105,7 @@ internal sealed class SqlDecimalAverage
     /// <summary>Divides once and restores the input scale.</summary>
     /// <param name="count">Positive non-null observation count.</param>
     /// <returns>Rounded decimal average.</returns>
-    internal decimal Result(long count)
+    internal object Result(long count)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
         var sum = _wide ?? (BigInteger)_sum;
@@ -110,12 +116,6 @@ internal sealed class SqlDecimalAverage
             quotient += sum.Sign;
         }
 
-        var magnitude = BigInteger.Abs(quotient);
-        return new(
-            unchecked((int)(uint)(magnitude & uint.MaxValue)),
-            unchecked((int)(uint)((magnitude >> LimbBits) & uint.MaxValue)),
-            unchecked((int)(uint)(magnitude >> HighShift)),
-            quotient.Sign < 0,
-            _scale);
+        return SqlExactDecimal.CheckedBox(quotient, _scale);
     }
 }

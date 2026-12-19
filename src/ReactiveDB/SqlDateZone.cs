@@ -24,14 +24,8 @@ internal static class SqlDateZone
     /// <summary>Converts supported scalars to UTC instants without consulting the host timezone.</summary>
     /// <param name="value">Non-null scalar.</param>
     /// <returns>Absolute instant or null.</returns>
-    internal static object? Convert(object value) => value switch
-    {
-        DateTimeOffset instant => instant.ToUniversalTime(),
-        DateTime timestamp => new DateTimeOffset(DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)),
-        DateOnly date => new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)),
-        string text when DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed) => parsed,
-        _ => null,
-    };
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static object? Convert(object value) => SqlTemporalParse.Convert(value, SqlTemporalUnit.Instant);
 
     /// <summary>Validates format-list elements and identifies timezone result promotion.</summary>
     /// <param name="formats">Ordered format list.</param>

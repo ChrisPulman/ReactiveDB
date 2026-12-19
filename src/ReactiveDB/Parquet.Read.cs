@@ -475,7 +475,22 @@ public static partial class Parquet
     /// <param name="value">The value input.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
-    private static string ReadTextValue(object? value) => value is byte[] bytes ? ReadUtf8.GetString(bytes) : throw new FormatException("Expected metadata text.");
+    private static string ReadTextValue(object? value)
+    {
+        if (value is not byte[] bytes)
+        {
+            throw new FormatException("Expected metadata text.");
+        }
+
+        try
+        {
+            return ReadUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new FormatException("Invalid metadata UTF8.", exception);
+        }
+    }
 
     /// <summary>Maps a physical type identifier to the page decoder type.</summary>
     /// <param name="physical">The physical type identifier.</param>

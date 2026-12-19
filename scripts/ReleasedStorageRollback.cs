@@ -8,22 +8,47 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using ReactiveDB;
+using Release = (string Version, string PackageHash, string Checkpoint, string Segment, string CheckpointHash, string SegmentHash, bool Paged);
 
 const int UsageError = 2;
 
-const string ReleasedVersion = "0.0.1-alpha.1";
-
-const string PackageSha256 = "B80212BEFD46C24C47E4AE732BF8D4A1C384C1F9424445D49FE20460F564E711";
-
-const string CheckpointName = "alpha1.dbrx";
+const string CheckpointName = "items.dbrx";
 
 const string SegmentName = "00000000000000000003.wal";
 
-const string Expected = "version=3;rows=1:checkpoint,2:journal";
+const string Rows = ";rows=1:checkpoint,2:journal";
 
-if (args.Length != 0)
+const string Refusal = "rejected=System.IO.InvalidDataException:Incomplete or corrupt ReactiveDB checkpoint or journal segment.";
+
+Release[] releases =
+[
+    ("0.0.1-alpha.1", "B80212BEFD46C24C47E4AE732BF8D4A1C384C1F9424445D49FE20460F564E711", "alpha1.dbrx", SegmentName,
+        "219B6528DF1832282411D9B7C2B6A0FD890E4CC16D9B8A60AB329B117C2CD7FD", "10C7B55CC9FC4E58FBDAFB2045A676AC4F71671627B070A5BB1ABC9219954188", false),
+    ("0.0.1-alpha.2", "029BBC41148613B716BCF05428BC8119A675719D8C33E7651689764A398FE36C", "alpha2.dbrx", "alpha2.wal",
+        "07A27141F8C002533A1C99D407192D267F59699122A6309255FFCC08C049C30F", "AEE04510192631709ABD51F21571E777675C15C3454799DEAAF8CD3019F41322", false),
+    ("0.0.1-alpha.3", "EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114", "alpha3.dbrx", "alpha3.wal",
+        "E59C4C9A4ADAA08C22B9659264EFA3046806D6AD5F67E38E067A0B21DDAF3ADB", "33F7881F19FDF4D194EE572B96C9345225ED8E068C82892101E17E2654425DAD", true),
+];
+
+Release? selected = null;
+
+if (args is ["--capture", var version, _])
 {
-    await Console.Error.WriteLineAsync("Usage: dotnet run --file scripts/ReleasedStorageRollback.cs -p:TargetFramework=<net10.0|net11.0> (no arguments)");
+    foreach (var release in releases)
+    {
+        if (release.Version != version)
+        {
+            continue;
+        }
+
+        selected = release;
+        break;
+    }
+}
+
+if (args.Length != 0 && selected is null)
+{
+    await Console.Error.WriteLineAsync("Usage: dotnet run --file scripts/ReleasedStorageRollback.cs -p:TargetFramework=<net10.0|net11.0> -- [--capture <released-version> <new-directory>]");
     return UsageError;
 }
 
@@ -33,44 +58,94 @@ var fixtures = Path.Combine(GetRepository(), "tests", "ReactiveDB.Tests", "Fixtu
 
 var root = Directory.CreateTempSubdirectory("reactivedb-released-rollback-");
 
+var cache = Path.Combine(root.FullName, "packages");
+
 try
 {
-    var checkpoint = await PinnedAsync(Path.Combine(fixtures, CheckpointName), "219B6528DF1832282411D9B7C2B6A0FD890E4CC16D9B8A60AB329B117C2CD7FD");
-    var segment = await PinnedAsync(Path.Combine(fixtures, SegmentName), "10C7B55CC9FC4E58FBDAFB2045A676AC4F71671627B070A5BB1ABC9219954188");
-    var released = await PublishReleasedAsync(root.FullName, framework);
-
-    // 1. The released package reads its own files from a fresh copy without rewriting them.
-    var before = await CopyPairAsync(root.FullName, "before", checkpoint, segment);
-    await ExpectAsync(released, before, Expected, "released package reads its own fresh copy");
-    await RequireUnchangedAsync(before, checkpoint, segment);
-
-    // 2. Preserve the untouched pair as the rollback route, then migrate a separate copy with the current library.
-    var rollback = await CopyPairAsync(root.FullName, "rollback", checkpoint, segment);
-    var migrated = await CopyPairAsync(root.FullName, "migrated", checkpoint, segment);
-    var paged = await MigrateAsync(migrated);
-
-    // 3. The released package refuses the paged checkpoint as an error and neither downgrades nor rewrites it.
-    const string refusal = "rejected=System.IO.InvalidDataException:Incomplete or corrupt ReactiveDB checkpoint or journal segment.";
-    await ExpectAsync(released, migrated, refusal, "released package refuses the RDBPAGE1 checkpoint");
-    await RequireMigratedAsync(migrated, paged);
-
-    // 4. The current library reopens the paged checkpoint without converting it back to the legacy format.
-    await using (var reopened = await DatabaseFile.OpenAsync(migrated, new(), CancellationToken.None))
+    if (selected is { } releaseToCapture)
     {
-        Require(await DescribeAsync(reopened.Current) == Expected, "Current library lost state after reopening the paged checkpoint.");
+        await CaptureAsync(root.FullName, cache, framework, releaseToCapture, Path.GetFullPath(args[2]));
+    }
+    else
+    {
+        foreach (var release in releases)
+        {
+            var work = Directory.CreateDirectory(Path.Combine(root.FullName, release.Version)).FullName;
+            await VerifyAsync(work, cache, framework, fixtures, release);
+        }
     }
 
-    await RequireMigratedAsync(migrated, paged);
-
-    // 5. The preserved original pair still opens in the released package with the exact pre-migration state.
-    await ExpectAsync(released, rollback, Expected, "released package reopens the preserved rollback copy");
-    await RequireUnchangedAsync(rollback, checkpoint, segment);
-    await Console.Out.WriteLineAsync($"PASS: ReactiveDB {ReleasedVersion} on {framework}: paged migration is one-way; the preserved original pair is the rollback route.");
     return 0;
 }
 finally
 {
     root.Delete(recursive: true);
+}
+
+static async Task VerifyAsync(string root, string cache, string framework, string fixtures, Release release)
+{
+    var checkpoint = await PinnedAsync(Path.Combine(fixtures, release.Checkpoint), release.CheckpointHash);
+    var segment = await PinnedAsync(Path.Combine(fixtures, release.Segment), release.SegmentHash);
+    var released = await PublishReleasedAsync(root, cache, framework, release);
+    const string expected = $"version=3{Rows}";
+    var rollback = await CopyPairAsync(root, "rollback", checkpoint, segment);
+    await ExpectAsync(released, rollback, expected, "released package reads the preserved pair");
+    await RequireUnchangedAsync(rollback, checkpoint, segment);
+
+    foreach (var layout in new[] { "RDBPAGE1", "RDBRX003" })
+    {
+        var path = await CopyPairAsync(root, layout, checkpoint, segment);
+        var paged = layout == "RDBPAGE1";
+        await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+        {
+            Require(await DescribeAsync(database.Current) == expected, "Current library recovered unexpected released state.");
+            await RequireUnchangedAsync(path, checkpoint, segment);
+            if (paged)
+            {
+                await database.CheckpointPagedAsync(CancellationToken.None);
+            }
+            else
+            {
+                await database.CheckpointFormat3Async(CancellationToken.None);
+            }
+        }
+
+        var migrated = await File.ReadAllBytesAsync(path);
+        Require(migrated.AsSpan().StartsWith(System.Text.Encoding.ASCII.GetBytes(layout)), $"Migration did not publish {layout}.");
+        await RequireMigratedAsync(path, migrated);
+        await ExpectAsync(released, path, paged && release.Paged ? expected : Refusal, $"released-package boundary for {layout}");
+        await RequireMigratedAsync(path, migrated);
+        await using (var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+        {
+            Require(await DescribeAsync(reopened.Current) == expected, "Current library lost state after reopening the migrated checkpoint.");
+        }
+
+        await RequireMigratedAsync(path, migrated);
+    }
+
+    await ExpectAsync(released, rollback, expected, "released package reopens the preserved rollback copy");
+    await RequireUnchangedAsync(rollback, checkpoint, segment);
+    await Console.Out.WriteLineAsync($"PASS: ReactiveDB {release.Version} on {framework} recovered the released rows and version and enforced the migration compatibility boundary.");
+}
+
+static async Task CaptureAsync(string root, string cache, string framework, Release release, string destination)
+{
+    Require(!Directory.Exists(destination), $"Capture directory already exists: {destination}.");
+    var reader = await PublishReleasedAsync(root, cache, framework, release);
+    var path = Path.Combine(root, CheckpointName);
+    var report = (await RunAsync(reader, path, "--write")).Trim();
+    Require(report == $"version=3{Rows}", $"Unexpected capture report: {report}");
+    var checkpoint = await File.ReadAllBytesAsync(path);
+    var segment = await File.ReadAllBytesAsync(Path.Combine($"{path}.wal", SegmentName));
+    _ = Directory.CreateDirectory(destination);
+    foreach (var (name, bytes) in new[] { (release.Checkpoint, checkpoint), (release.Segment, segment) })
+    {
+        await using var target = File.Open(Path.Combine(destination, name), FileMode.CreateNew);
+        await target.WriteAsync(bytes);
+        await Console.Out.WriteLineAsync($"{name} {bytes.Length} {Convert.ToHexString(SHA256.HashData(bytes))}");
+    }
+
+    await Console.Out.WriteLineAsync(report);
 }
 
 // Reads a fixture and requires its pinned SHA-256.
@@ -82,25 +157,25 @@ static async Task<byte[]> PinnedAsync(string path, string sha256)
 }
 
 // Restores the exact released package from nuget.org into an isolated cache and publishes a Native AOT reader.
-static async Task<string> PublishReleasedAsync(string root, string framework)
+static async Task<string> PublishReleasedAsync(string root, string cache, string framework, Release release)
 {
     var consumer = Directory.CreateDirectory(Path.Combine(root, "consumer")).FullName;
-    var cache = Path.Combine(root, "packages");
     var output = Path.Combine(root, "native");
     var project = Path.Combine(consumer, "ReleasedReader.csproj");
     var config = Path.Combine(consumer, "NuGet.Config");
-    await WriteConsumerAsync(consumer, project, config, framework);
+    await WriteConsumerAsync(consumer, project, config, framework, release);
     const string host = "dotnet";
     const string runtime = "--use-current-runtime";
     _ = await RunAsync(host, "restore", project, "--configfile", config, "--packages", cache, runtime);
-    var installed = await File.ReadAllBytesAsync(Path.Combine(cache, "reactivedb", ReleasedVersion, $"reactivedb.{ReleasedVersion}.nupkg"));
-    Require(Convert.ToHexString(SHA256.HashData(installed)) == PackageSha256, $"Restored ReactiveDB {ReleasedVersion} does not match its pinned SHA-256.");
+    var installed = await File.ReadAllBytesAsync(Path.Combine(cache, "reactivedb", release.Version, $"reactivedb.{release.Version}.nupkg"));
+    var packageHash = SHA256.HashData(installed);
+    Require(CryptographicOperations.FixedTimeEquals(packageHash, Convert.FromHexString(release.PackageHash)), $"Restored ReactiveDB {release.Version} does not match its pinned SHA-256.");
     _ = await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", "Release", runtime, "-o", output);
     return Path.Combine(output, OperatingSystem.IsWindows() ? "ReleasedReader.exe" : "ReleasedReader");
 }
 
 // Writes an isolated consumer that references only the pinned released package from nuget.org.
-static async Task WriteConsumerAsync(string consumer, string project, string config, string framework)
+static async Task WriteConsumerAsync(string consumer, string project, string config, string framework, Release release)
 {
     foreach (var blocker in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" })
     {
@@ -115,9 +190,10 @@ static async Task WriteConsumerAsync(string consumer, string project, string con
             <PublishAot>true</PublishAot>
             <ImplicitUsings>enable</ImplicitUsings>
             <Nullable>enable</Nullable>
+            <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
           </PropertyGroup>
           <ItemGroup>
-            <PackageReference Include="ReactiveDB" Version="[{ReleasedVersion}]" />
+            <PackageReference Include="ReactiveDB" Version="[{release.Version}]" />
           </ItemGroup>
         </Project>
         """);
@@ -129,8 +205,23 @@ static async Task WriteConsumerAsync(string consumer, string project, string con
           </packageSources>
         </configuration>
         """);
-    await File.WriteAllTextAsync(Path.Combine(consumer, "Program.cs"), """
+    await WriteConsumerSourceAsync(consumer, release.Paged);
+}
+
+static Task WriteConsumerSourceAsync(string consumer, bool paged)
+{
+    var checkpointMethod = paged ? "CheckpointPagedAsync" : "CheckpointAsync";
+    return File.WriteAllTextAsync(Path.Combine(consumer, "Program.cs"), $$"""
         using ReactiveDB;
+
+        if (args is [var path, "--write"])
+        {
+            await using var writer = await DatabaseFile.OpenAsync(path, new DatabaseSchema(), CancellationToken.None);
+            await writer.ExecuteSqlAsync("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)", CancellationToken.None);
+            await writer.ExecuteSqlAsync("INSERT INTO items VALUES (1, 'checkpoint')", CancellationToken.None);
+            await writer.{{checkpointMethod}}(CancellationToken.None);
+            await writer.ExecuteSqlAsync("INSERT INTO items VALUES (2, 'journal')", CancellationToken.None);
+        }
 
         try
         {
@@ -191,21 +282,6 @@ static async Task<string> CopyPairAsync(string root, string name, byte[] checkpo
     return path;
 }
 
-// Migrates a copy to RDBPAGE1 with the current library and returns the published bytes.
-static async Task<byte[]> MigrateAsync(string path)
-{
-    await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
-    {
-        Require(await DescribeAsync(database.Current) == Expected, "Current library recovered unexpected released state.");
-        await database.CheckpointPagedAsync(CancellationToken.None);
-    }
-
-    var paged = await File.ReadAllBytesAsync(path);
-    await RequireMigratedAsync(path, paged);
-    await Console.Out.WriteLineAsync("PASS: current library migrated a fresh copy to RDBPAGE1 and pruned the covered segment.");
-    return paged;
-}
-
 // Runs the released reader in a separate process and requires its exact report.
 static async Task ExpectAsync(string reader, string path, string expected, string description)
 {
@@ -227,11 +303,10 @@ static async Task RequireUnchangedAsync(string path, byte[] checkpoint, byte[] s
 }
 
 // Requires the exact paged image with an empty journal and no staged file.
-static async Task RequireMigratedAsync(string path, byte[] paged)
+static async Task RequireMigratedAsync(string path, byte[] migrated)
 {
-    Require("RDBPAGE1"u8.SequenceEqual(paged.AsSpan(0, "RDBPAGE1"u8.Length)), "Migration did not publish RDBPAGE1.");
     var current = await File.ReadAllBytesAsync(path);
-    Require(current.AsSpan().SequenceEqual(paged), $"{path} was rewritten after migration.");
+    Require(current.AsSpan().SequenceEqual(migrated), $"{path} was rewritten after migration.");
     Require(Directory.GetFiles($"{path}.wal").Length == 0, "The migrated journal is not empty.");
     Require(Directory.GetFiles(Path.GetDirectoryName(path)!, "*.tmp").Length == 0, "A staged file remained.");
 }

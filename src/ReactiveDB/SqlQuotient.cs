@@ -17,7 +17,7 @@ internal static class SqlQuotient
     /// <param name="right">Divisor.</param>
     /// <returns>Whether the original width can be used directly.</returns>
     internal static bool SameWidth(object left, object right) =>
-        left.GetType() == right.GetType() && left is not (decimal or double);
+        left.GetType() == right.GetType() && left is not (decimal or SqlExactDecimal or double);
 
     /// <summary>Divides like-typed operands without widening or a floating-point intermediate.</summary>
     /// <param name="left">Dividend.</param>
@@ -46,7 +46,12 @@ internal static class SqlQuotient
     /// <returns>Whether the result is null.</returns>
     internal static bool IsNull(object left, object right) =>
         left is not (float or double) && right is not (float or double)
-        && (right is Int128 wide ? wide == 0 : Convert.ToDecimal(right, System.Globalization.CultureInfo.InvariantCulture) == 0);
+        && (right switch
+        {
+            Int128 wide => wide == 0,
+            SqlExactDecimal exact => exact.Coefficient == 0,
+            _ => Convert.ToDecimal(right, System.Globalization.CultureInfo.InvariantCulture) == 0,
+        });
 
     /// <summary>Resolves binary numeric aliases.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -66,7 +71,13 @@ internal static class SqlQuotient
             throw new FormatException($"{name} requires two arguments.");
         }
 
-        return row => Evaluate(name, args[0](row), args[1](row));
+        Func<T, object?> reader = row => Evaluate(name, args[0](row), args[1](row));
+        if (name is not (Divide or "MOD"))
+        {
+            return reader;
+        }
+
+        return SqlGetTypeMetadata.Binary(args[0], args[1], name == Divide ? "//" : "%", reader, inspection: false);
     }
 
     /// <summary>Computes the selected quotient or remainder.</summary>

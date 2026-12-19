@@ -19,11 +19,12 @@ public sealed class TemporalConstructorTests
             "SELECT make_timestamp(2024,2,29,23,59,59.9999999)",
             [[date.AddDays(1).ToDateTime(TimeOnly.MinValue)]]);
         var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
+        const long oneTickInNanoseconds = 100;
         const string sql = "SELECT make_date(2024,2,29), make_date(struct_pack(year := 2024, month := 2, day := 29)), "
             + "make_date(0), make_date(-1), make_time(13,34,27.123456), make_timestamp(2024,2,29,13,34,27.123456), "
             + "make_timestamp(0), make_timestamp_ms(1), make_timestamp_ns(100), make_timestamp(-1)";
         await GroupingAssertions.CheckAsync(sql, [[date, date, DateOnly.FromDateTime(epoch), DateOnly.FromDateTime(epoch.AddDays(-1)), time, instant,
-            epoch, epoch.AddMilliseconds(1), epoch.AddTicks(1), epoch.AddTicks(-TimeSpan.TicksPerMicrosecond)]]);
+            epoch, new SqlExtendedTemporal(1, SqlTemporalUnit.Millisecond), new SqlExtendedTemporal(oneTickInNanoseconds, SqlTemporalUnit.Nanosecond), epoch.AddTicks(-TimeSpan.TicksPerMicrosecond)]]);
     }
 
     /// <summary>Propagates nulls and rejects invalid values.</summary>

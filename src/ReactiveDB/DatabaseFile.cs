@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 
 namespace ReactiveDB;
@@ -26,6 +27,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 
     /// <summary>Serializes file replacement and handle release only.</summary>
     private readonly Lock _gate = new();
+
+    /// <summary>Excludes replacement and disposal while an in-place checkpoint owns the file.</summary>
+    private readonly Channel<byte> _checkpointPublication = Channel.CreateUnbounded<byte>();
 
     /// <summary>Destination on the same volume as its staged checkpoints.</summary>
     private readonly string _path;
@@ -48,6 +52,15 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Generation 3 superblock database identity selected at open, or assigned for this instance.</summary>
     private readonly Guid _identity;
 
+    /// <summary>Forces staged data and namespace changes to stable storage before acknowledgement.</summary>
+    private readonly StorageBarrier _barrier;
+
+    /// <summary>Whether the journal directory and its entry in the database directory have reached stable storage.</summary>
+    private bool _journalDurable;
+
+    /// <summary>Describes a publication whose stable-storage barrier failed; further writes are refused until reopen.</summary>
+    private string? _indeterminate;
+
     /// <summary>Last fully committed state.</summary>
     private DatabaseSnapshot _current;
 
@@ -62,25 +75,25 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="lease">Exclusive lock handle.</param>
     /// <param name="schema">Serialization mappings.</param>
     /// <param name="snapshot">Recovered data.</param>
-    /// <param name="writeFile">Writer for unpublished payloads.</param>
-    /// <param name="writePages">Writer for unpublished paged checkpoints.</param>
+    /// <param name="storage">Staging writers and stable-storage barrier.</param>
     /// <param name="identity">Database identity for generation 3 checkpoints.</param>
     private DatabaseFile(
         string path,
         SafeFileHandle lease,
         DatabaseSchema schema,
         DatabaseSnapshot snapshot,
-        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
-        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages,
+        DatabaseFileStorage storage,
         Guid identity)
     {
         _path = path;
         _lease = lease;
         _schema = schema;
         _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = snapshot.Relations, Sequences = snapshot.Sequences, Extensions = _extensions };
-        _writeFile = writeFile;
-        _writePages = writePages;
+        _writeFile = storage.WriteFile;
+        _writePages = storage.WritePages;
         _identity = identity;
+        _barrier = storage.Barrier;
+        _ = _checkpointPublication.Writer.TryWrite(0);
     }
 
     /// <summary>Gets the default extension for database checkpoint files.</summary>
@@ -135,7 +148,12 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="write">Transaction callback.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Committed version.</returns>
-    /// <remarks>A successful commit confirms publication, not survival after machine or power loss.</remarks>
+    /// <remarks>
+    /// A successful return is a durable acknowledgement: the staged commit file was flushed to stable storage, published by rename,
+    /// and the containing directory was flushed before the snapshot advanced. If the post-rename directory barrier fails, the outcome
+    /// is indeterminate: an <see cref="IOException"/> is thrown, the barrier is not retried, and this handle refuses further writes
+    /// until the database is reopened and recovered. See docs/durability.md for platform guarantees and limitations.
+    /// </remarks>
     public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
     {
         var started = PersistenceMetrics.Start();
@@ -172,7 +190,11 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Consolidates the latest committed version and removes superseded journal segments.</summary>
     /// <param name="cancellationToken">Cancels before replacing the checkpoint.</param>
     /// <returns>Completion of checkpoint publication and cleanup.</returns>
-    /// <remarks>Concurrent commits remain in the journal for replay over the new checkpoint.</remarks>
+    /// <remarks>
+    /// Concurrent commits remain in the journal for replay over the new checkpoint. A successful return means the replacement
+    /// checkpoint was flushed, renamed, and its directory flushed before any covered journal segment was deleted, and the journal
+    /// directory was flushed after pruning. A failed barrier after the rename is indeterminate and blocks further writes until reopen.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask CheckpointAsync(CancellationToken cancellationToken) => CheckpointCoreAsync(CheckpointLayout.Legacy, cancellationToken);
 
@@ -186,7 +208,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Completion of publication and cleanup.</returns>
     /// <remarks>
-    /// The file carries the complete checkpoint image in a checksummed overflow-page chain under a dual-slot superblock.
+    /// Subsequent checkpoints reuse immutable data pages and retain the prior generation and its recovery journal.
     /// It is opt-in: other checkpoints and commits keep their representation, and older packages cannot open it.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -215,11 +237,19 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <returns>Completion of handle release.</returns>
     public async ValueTask DisposeAsync()
     {
-        lock (_gate)
+        _ = await _checkpointPublication.Reader.ReadAsync().ConfigureAwait(false);
+        try
         {
-            Volatile.Write(ref _closed, true);
-            _lease.Dispose();
-            _ = _current.Changed.TrySetResult();
+            lock (_gate)
+            {
+                Volatile.Write(ref _closed, true);
+                _lease.Dispose();
+                _ = _current.Changed.TrySetResult();
+            }
+        }
+        finally
+        {
+            _ = _checkpointPublication.Writer.TryWrite(0);
         }
 
         await _extensions.Dispatcher.DisposeAsync().ConfigureAwait(false);
@@ -249,11 +279,31 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="cancellationToken">Cancels recovery.</param>
     /// <param name="onRelationBatch">Optional observer at a relation recovery batch boundary.</param>
     /// <returns>Open file database.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ValueTask<DatabaseFile> OpenCoreAsync(
+        string path,
+        DatabaseSchema schema,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
+        Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages,
+        CancellationToken cancellationToken,
+        Action? onRelationBatch = null) =>
+        OpenCoreAsync(path, schema, writeFile, writePages, StorageBarrier.Platform, cancellationToken, onRelationBatch);
+
+    /// <summary>Acquires a lease and binds the staging writers and stable-storage barrier for this database only.</summary>
+    /// <param name="path">Checkpoint path.</param>
+    /// <param name="schema">Registered mappings.</param>
+    /// <param name="writeFile">Writer for temporary files.</param>
+    /// <param name="writePages">Writer for temporary paged checkpoints.</param>
+    /// <param name="barrier">Stable-storage barrier for staged files and directories.</param>
+    /// <param name="cancellationToken">Cancels recovery.</param>
+    /// <param name="onRelationBatch">Optional observer at a relation recovery batch boundary.</param>
+    /// <returns>Open file database.</returns>
     internal static async ValueTask<DatabaseFile> OpenCoreAsync(
         string path,
         DatabaseSchema schema,
         Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
         Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writePages,
+        StorageBarrier barrier,
         CancellationToken cancellationToken,
         Action? onRelationBatch = null)
     {
@@ -261,6 +311,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(writeFile);
         ArgumentNullException.ThrowIfNull(writePages);
+        ArgumentNullException.ThrowIfNull(barrier);
         cancellationToken.ThrowIfCancellationRequested();
         var fullPath = Path.GetFullPath(path);
         if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
@@ -278,7 +329,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
             var restored = await SqlRelations.RestoreAsync(recovered, cancellationToken, onRelationBatch).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return new(fullPath, lease, schema, restored, writeFile, writePages, identity.Value);
+            return new(fullPath, lease, schema, restored, new(writeFile, writePages, barrier), identity.Value);
         }
         catch
         {
@@ -306,6 +357,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="segments">Ordered paths discovered before publication.</param>
     /// <param name="version">Published checkpoint version.</param>
     /// <returns>Completion of cleanup, or a successful stop after disposal.</returns>
+    /// <remarks>Runs only after the replacement checkpoint's directory barrier; the journal directory is flushed once pruning completes.</remarks>
     internal async ValueTask PruneCheckpointAsync(SortedDictionary<long, string> segments, long version)
     {
         ArgumentNullException.ThrowIfNull(segments);
@@ -315,8 +367,18 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         {
             lock (_gate)
             {
-                if (_closed || !JournalFiles.Prune(iterator, version))
+                if (_closed)
                 {
+                    return;
+                }
+
+                if (!JournalFiles.Prune(iterator, version))
+                {
+                    if (segments.Count != 0)
+                    {
+                        Confirm($"{_path}.wal", $"journal pruning through version {version}");
+                    }
+
                     return;
                 }
             }
@@ -359,9 +421,16 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         try
         {
             await StageAsync(temporary, after, initial ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
+            _barrier.SyncFile(temporary);
+            if (!initial)
+            {
+                EnsureJournalDurable(destination);
+            }
+
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
+                ThrowIfIndeterminate();
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(before, _current))
                 {
@@ -369,6 +438,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                 }
 
                 File.Move(temporary, destination);
+                Confirm(Path.GetDirectoryName(destination)!, $"commit version {after.Version}");
                 Volatile.Write(ref _current, after);
                 before.Changed.SetResult();
             }
@@ -425,6 +495,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         cancellationToken.ThrowIfCancellationRequested();
+        ThrowIfIndeterminate();
         var snapshot = Current;
         if (snapshot.Version == 0)
         {
@@ -435,25 +506,126 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         try
         {
             var segments = await JournalRecoveryWork.DiscoverAsync(_path, cancellationToken).ConfigureAwait(false);
-            await StageAsync(temporary, snapshot, null, layout, cancellationToken).ConfigureAwait(false);
-            lock (_gate)
+            ReadOnlyMemory<byte> payload = default;
+            if (layout == CheckpointLayout.Format3)
             {
-                ObjectDisposedException.ThrowIf(_closed, this);
-                cancellationToken.ThrowIfCancellationRequested();
+                payload = await SerializeAsync(snapshot, null, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await StageAsync(temporary, snapshot, null, layout, cancellationToken).ConfigureAwait(false);
+            }
+
+            long pruneThrough;
+            _ = await _checkpointPublication.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
                 if (_compactedVersion > snapshot.Version)
                 {
                     return;
                 }
 
-                File.Move(temporary, _path, overwrite: true);
+                pruneThrough = await PublishCheckpointAsync(temporary, snapshot, layout, payload, cancellationToken).ConfigureAwait(false);
                 _compactedVersion = snapshot.Version;
             }
+            finally
+            {
+                _ = _checkpointPublication.Writer.TryWrite(0);
+            }
 
-            await PruneCheckpointAsync(segments, snapshot.Version).ConfigureAwait(false);
+            await PruneCheckpointAsync(segments, pruneThrough).ConfigureAwait(false);
         }
         finally
         {
             File.Delete(temporary);
+        }
+    }
+
+    /// <summary>Publishes an in-place checkpoint or replaces the prior format with a staged file.</summary>
+    /// <param name="temporary">Staging path.</param>
+    /// <param name="snapshot">Checkpoint commit.</param>
+    /// <param name="layout">Requested representation.</param>
+    /// <param name="payload">Encoded image for an allocated checkpoint.</param>
+    /// <param name="token">Cancels before publishing.</param>
+    /// <returns>Safe WAL prune boundary.</returns>
+    private async ValueTask<long> PublishCheckpointAsync(string temporary, DatabaseSnapshot snapshot, CheckpointLayout layout, ReadOnlyMemory<byte> payload, CancellationToken token)
+    {
+        if (layout == CheckpointLayout.Format3)
+        {
+            var boundary = await UpdateCheckpointAsync(snapshot, payload, token).ConfigureAwait(false);
+            if (boundary is { } retained)
+            {
+                return retained;
+            }
+
+            await CheckpointPageFile.CreateAllocatedAsync(temporary, payload, snapshot.Version, snapshot.CommitId, _identity, token).ConfigureAwait(false);
+        }
+
+        _barrier.SyncFile(temporary);
+        lock (_gate)
+        {
+            ThrowIfIndeterminate();
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, _path, overwrite: true);
+            Confirm(Path.GetDirectoryName(_path)!, $"checkpoint version {snapshot.Version}");
+        }
+
+        return snapshot.Version;
+    }
+
+    /// <summary>Publishes a new allocated generation in place and confirms it reached stable storage.</summary>
+    /// <param name="snapshot">Checkpoint commit.</param>
+    /// <param name="payload">Encoded checkpoint image.</param>
+    /// <param name="token">Cancels before the superblock write starts.</param>
+    /// <returns>Safe WAL prune boundary, or null if the current layout needs replacement.</returns>
+    /// <remarks>
+    /// Data pages are flushed before the superblock is written. Once the superblock write starts, any failure, including the
+    /// confirming file barrier, is indeterminate and leaves this handle refusing writes until reopen. No directory barrier is
+    /// needed because the file keeps its name.
+    /// </remarks>
+    private async ValueTask<long?> UpdateCheckpointAsync(DatabaseSnapshot snapshot, ReadOnlyMemory<byte> payload, CancellationToken token)
+    {
+        var started = false;
+        var confirmed = false;
+        try
+        {
+            var boundary = await CheckpointPageFile.UpdateAllocatedAsync(
+                _path,
+                payload,
+                snapshot.Version,
+                snapshot.CommitId,
+                _identity,
+                () =>
+                {
+                    lock (_gate)
+                    {
+                        ThrowIfIndeterminate();
+                    }
+
+                    started = true;
+                },
+                token).ConfigureAwait(false);
+            if (started)
+            {
+                lock (_gate)
+                {
+                    Confirm(_path, $"checkpoint version {snapshot.Version}", _barrier.SyncFile);
+                }
+            }
+
+            confirmed = true;
+            return boundary;
+        }
+        finally
+        {
+            if (started && !confirmed)
+            {
+                lock (_gate)
+                {
+                    _indeterminate = Indeterminate($"checkpoint version {snapshot.Version}");
+                }
+            }
         }
     }
 
@@ -465,6 +637,24 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="cancellationToken">Cancels staging.</param>
     /// <returns>Completion of the write-through output.</returns>
     private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CheckpointLayout layout, CancellationToken cancellationToken)
+    {
+        var payload = await SerializeAsync(snapshot, transaction, cancellationToken).ConfigureAwait(false);
+        if (layout == CheckpointLayout.Paged)
+        {
+            await _writePages(temporary, payload, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await _writeFile(temporary, payload, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Serializes a snapshot or journal without holding the publication gate.</summary>
+    /// <param name="snapshot">Proposed state.</param>
+    /// <param name="transaction">Optional journal change tracker.</param>
+    /// <param name="cancellationToken">Cancels serialization.</param>
+    /// <returns>Encoded payload.</returns>
+    private async ValueTask<ReadOnlyMemory<byte>> SerializeAsync(DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (StagingWork.RequiresYield(snapshot, transaction, cancellationToken))
@@ -488,17 +678,70 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (layout == CheckpointLayout.Paged)
+        return payload.WrittenMemory;
+    }
+
+    /// <summary>Flushes the journal directory and its entry in the database directory once per handle.</summary>
+    /// <param name="segment">Journal segment destination inside the journal directory.</param>
+    /// <remarks>Runs before the first segment is published, so a segment name is never acknowledged in an unreachable directory.</remarks>
+    private void EnsureJournalDurable(string segment)
+    {
+        if (Volatile.Read(ref _journalDurable))
         {
-            await _writePages(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+            return;
         }
-        else if (layout == CheckpointLayout.Format3)
+
+        var journal = Path.GetDirectoryName(segment)!;
+        _barrier.SyncDirectory(journal);
+        _barrier.SyncDirectory(Path.GetDirectoryName(journal)!);
+        Volatile.Write(ref _journalDurable, true);
+    }
+
+    /// <summary>Flushes a directory after a visible namespace change, recording an indeterminate outcome on failure.</summary>
+    /// <param name="directory">Directory whose entries changed.</param>
+    /// <param name="operation">Published operation, for diagnostics.</param>
+    /// <exception cref="IOException">The barrier failed; the change may or may not survive power loss.</exception>
+    /// <remarks>Callers hold the gate. Any failure, including a non-I/O exception, leaves this handle refusing writes.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Confirm(string directory, string operation) => Confirm(directory, operation, _barrier.SyncDirectory);
+
+    /// <summary>Runs a barrier after a visible change, recording an indeterminate outcome on failure.</summary>
+    /// <param name="path">File or directory whose published state is flushed.</param>
+    /// <param name="operation">Published operation, for diagnostics.</param>
+    /// <param name="sync">Barrier to run once.</param>
+    /// <exception cref="IOException">The barrier failed; the change may or may not survive power loss.</exception>
+    /// <remarks>Callers hold the gate. Any failure, including a non-I/O exception, leaves this handle refusing writes.</remarks>
+    private void Confirm(string path, string operation, Action<string> sync)
+    {
+        var message = Indeterminate(operation);
+        var previous = _indeterminate;
+        _indeterminate = message;
+        try
         {
-            await CheckpointPageFile.WriteAsync(temporary, payload.WrittenMemory, snapshot.Version, snapshot.CommitId, _identity, cancellationToken).ConfigureAwait(false);
+            sync(path);
         }
-        else
+        catch (IOException error)
         {
-            await _writeFile(temporary, payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+            throw new IOException(message, error);
+        }
+
+        _indeterminate = previous;
+    }
+
+    /// <summary>Describes a publication whose stable-storage barrier failed.</summary>
+    /// <param name="operation">Published operation, for diagnostics.</param>
+    /// <returns>The message reported by this and every later write.</returns>
+    private string Indeterminate(string operation) =>
+        $"ReactiveDB published {operation} for '{_path}' but could not confirm it reached stable storage. "
+        + "The outcome is indeterminate and was not retried; dispose this handle and reopen the database to recover the durable state.";
+
+    /// <summary>Refuses writes after an indeterminate publication.</summary>
+    /// <exception cref="IOException">A previous barrier failed on this handle.</exception>
+    private void ThrowIfIndeterminate()
+    {
+        if (_indeterminate is { } message)
+        {
+            throw new IOException(message);
         }
     }
 }

@@ -14,6 +14,9 @@ public sealed class ForwardVersionRejectionTests
     /// <summary>Unsupported page version and paged case selector.</summary>
     private const int FutureVersion = 2;
 
+    /// <summary>Generation-3 superblock case selector.</summary>
+    private const int Format3 = 3;
+
     /// <summary>Final committed key.</summary>
     private const int LastKey = 3;
 
@@ -21,12 +24,13 @@ public sealed class ForwardVersionRejectionTests
     private static readonly TableDefinition<int, int> Items = new TableDefinition<int, int>("items", static row => row).WithColumn("id", static row => row);
 
     /// <summary>Rejects future headers without modifying any committed file, then recovers after repair.</summary>
-    /// <param name="kind">Envelope kind: checkpoint, journal, or paged checkpoint.</param>
+    /// <param name="kind">Envelope kind: checkpoint, journal, paged checkpoint, or generation-3 superblock.</param>
     /// <returns>Assertion completion.</returns>
     [Test]
     [Arguments(0)]
     [Arguments(1)]
     [Arguments(2)]
+    [Arguments(Format3)]
     public async Task FutureEnvelopePreservesHistory(int kind)
     {
         var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())).FullName;
@@ -34,18 +38,7 @@ public sealed class ForwardVersionRejectionTests
         var schema = new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
         try
         {
-            long version;
-            await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
-            {
-                _ = await database.WriteAsync(static async (transaction, token) => { _ = await transaction.Create(Items).InsertAsync([1], token); }, CancellationToken.None);
-                for (var key = 2; key <= LastKey; key++)
-                {
-                    _ = await database.WriteAsync(async (transaction, token) => { _ = await transaction.Open(Items).InsertAsync([key], token); }, CancellationToken.None);
-                }
-
-                version = database.Current.Version;
-            }
-
+            var version = await SeedAsync(path, schema, kind == Format3);
             var journal = kind == 1;
             var target = journal ? Path.Combine($"{path}.wal", $"{version:D20}.wal") : path;
             var original = await File.ReadAllBytesAsync(target);
@@ -53,7 +46,7 @@ public sealed class ForwardVersionRejectionTests
                 ? $"[\"ReactiveDB/WAL2\",{version},\"00000000-0000-0000-0000-000000000001\",\"00000000-0000-0000-0000-000000000002\",[\"items\",0,[],[]]]"
                 : "[\"ReactiveDB/Checkpoint3\",1,\"00000000-0000-0000-0000-000000000001\",[\"items\",0,[]]]";
             var payload = Encoding.UTF8.GetBytes(json);
-            var fixture = EncodeFixture(payload, kind);
+            var fixture = kind == Format3 ? FutureSuperblock(original) : EncodeFixture(payload, kind);
             await File.WriteAllBytesAsync(target, fixture);
             var files = Directory.GetFiles(directory, "*", SearchOption.AllDirectories);
             var saved = new Dictionary<string, byte[]>();
@@ -82,6 +75,44 @@ public sealed class ForwardVersionRejectionTests
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    /// <summary>Creates a checkpoint and later committed WAL segments.</summary>
+    /// <param name="path">Database path.</param>
+    /// <param name="schema">Schema to persist.</param>
+    /// <param name="format3">Whether the checkpoint uses generation 3.</param>
+    /// <returns>Newest committed version.</returns>
+    private static async Task<long> SeedAsync(string path, DatabaseSchema schema, bool format3)
+    {
+        await using var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
+        _ = await database.WriteAsync(static async (transaction, token) => { _ = await transaction.Create(Items).InsertAsync([1], token); }, CancellationToken.None);
+        if (format3)
+        {
+            await database.CheckpointFormat3Async(CancellationToken.None);
+        }
+
+        for (var key = 2; key <= LastKey; key++)
+        {
+            _ = await database.WriteAsync(async (transaction, token) => { _ = await transaction.Open(Items).InsertAsync([key], token); }, CancellationToken.None);
+        }
+
+        return database.Current.Version;
+    }
+
+    /// <summary>Raises the generation-3 major version and independently checksums its superblock.</summary>
+    /// <param name="checkpoint">Valid generation-3 image with one published root.</param>
+    /// <returns>Copy with a checksummed future header.</returns>
+    private static byte[] FutureSuperblock(byte[] checkpoint)
+    {
+        const int pageSize = 16_384;
+        const int majorOffset = 8;
+        const int digestOffset = 128;
+        const ushort futureMajor = 4;
+        var image = checkpoint.AsSpan().ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(majorOffset), futureMajor);
+        image.AsSpan(digestOffset, SHA256.HashSizeInBytes).Clear();
+        SHA256.HashData(image.AsSpan(0, pageSize)).CopyTo(image.AsSpan(digestOffset));
+        return image;
     }
 
     /// <summary>Independently encodes checksummed future envelopes.</summary>

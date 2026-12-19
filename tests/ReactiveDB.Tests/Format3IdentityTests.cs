@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers.Binary;
 using System.Security.Cryptography;
 
 using static ReactiveDB.CheckpointPageFile;
@@ -128,7 +127,7 @@ public sealed class Format3IdentityTests
         }
     }
 
-    /// <summary>Promotes a copy of slot 0 to a newer slot 1, then tears slot 0 with a decoy identity and a stale digest.</summary>
+    /// <summary>Copies slot 0 to slot 1, then tears slot 0 with a decoy identity and a stale digest.</summary>
     /// <param name="path">Generation 3 file.</param>
     /// <param name="decoy">Identity written only into the torn slot.</param>
     /// <param name="zeroed">Whether to zero slot 0 entirely.</param>
@@ -138,7 +137,6 @@ public sealed class Format3IdentityTests
         var bytes = await File.ReadAllBytesAsync(path);
         var slot = bytes.AsSpan(PageSize, PageSize);
         bytes.AsSpan(0, PageSize).CopyTo(slot);
-        BinaryPrimitives.WriteUInt64LittleEndian(slot[GenerationOffset..], CheckpointPageChain.InitialGeneration + 1);
         var digest = slot.Slice(SuperblockDigestOffset, SHA256.HashSizeInBytes);
         digest.Clear();
         Span<byte> actual = stackalloc byte[SHA256.HashSizeInBytes];

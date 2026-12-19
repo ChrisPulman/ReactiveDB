@@ -27,10 +27,25 @@ public sealed class JournalRecoveryWorkTests
     {
         using var cancellation = new CancellationTokenSource();
         using var owner = new CancellingMemory(cancellation);
-        await Assert.That(() => JournalRecoveryWork.Parse(owner.Memory, cancellation.Token)).Throws<OperationCanceledException>();
-        await Assert.That(static () => JournalRecoveryWork.Parse("invalid"u8.ToArray(), CancellationToken.None)).Throws<InvalidDataException>();
-        using var parsed = JournalRecoveryWork.Parse("1"u8.ToArray(), CancellationToken.None);
+        await Assert.That(async () => await JournalRecoveryWork.ParseAsync(owner.Memory, cancellation.Token)).Throws<OperationCanceledException>();
+        await Assert.That(static async () => await JournalRecoveryWork.ParseAsync("invalid"u8.ToArray(), CancellationToken.None)).Throws<InvalidDataException>();
+        using var parsed = await JournalRecoveryWork.ParseAsync("1"u8.ToArray(), CancellationToken.None);
         await Assert.That(parsed.RootElement.GetInt32()).IsEqualTo(1);
+    }
+
+    /// <summary>Payloads larger than one hash batch yield before parsing and still produce the same document.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task LargePayloadYieldsThenParses()
+    {
+        const int length = 65_537;
+        const int quotes = 2;
+        var payload = new byte[length + quotes];
+        Array.Fill(payload, (byte)'a');
+        payload[0] = (byte)'"';
+        payload[^1] = (byte)'"';
+        using var document = await JournalRecoveryWork.ParseAsync(payload, CancellationToken.None);
+        await Assert.That(document.RootElement.GetString()!.Length).IsEqualTo(length);
     }
 
     /// <summary>Cancellation raised while hashing a staged payload prevents creating the staging file.</summary>

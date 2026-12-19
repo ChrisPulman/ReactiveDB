@@ -35,11 +35,11 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs
             indices[i] = i;
             for (var j = 0; j < order.Length; j++)
             {
-                keys[j][i] = _readers[j] is { } read ? read(source[i]) : results[i][order[j].Name];
+                keys[j][i] = order[j].Validate(_readers[j] is { } read ? read(source[i]) : results[i][order[j].Name]);
             }
         }
 
-        Array.Sort(indices, (a, b) => Compare(keys, a, b));
+        AsyncWork.Sort(indices, (a, b) => Compare(keys, a, b), token);
         var output = new List<Dictionary<string, object?>>(results.Count);
         foreach (var index in indices)
         {

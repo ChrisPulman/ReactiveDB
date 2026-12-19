@@ -23,7 +23,7 @@ internal static class SqlWideMath
 
         if (left is decimal || right is decimal)
         {
-            return SqlMath.Binary(ToDecimal(left), ToDecimal(right), operation)!;
+            return DecimalArithmetic(left, right, operation);
         }
 
         var a = Integer(left);
@@ -59,12 +59,25 @@ internal static class SqlWideMath
     /// <summary>Converts wide or ordinary floating operands.</summary>
     /// <param name="value">Operand.</param>
     /// <returns>Double.</returns>
-    internal static double ToDouble(object? value) => value is Int128 wide ? (double)wide : Convert.ToDouble(value, CultureInfo.InvariantCulture);
+    internal static double ToDouble(object? value) => value switch
+    {
+        Int128 wide => (double)wide,
+        SqlExactDecimal exact => exact.ToDouble(),
+        _ => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+    };
 
     /// <summary>Converts wide or ordinary decimal operands.</summary>
     /// <param name="value">Operand.</param>
     /// <returns>Decimal.</returns>
     internal static decimal ToDecimal(object? value) => value is Int128 wide ? checked((decimal)wide) : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+
+    /// <summary>Combines a wide integer and a decimal without narrowing either operand.</summary>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="operation">Bound operator.</param>
+    /// <returns>Exact arithmetic result or an approximate quotient.</returns>
+    private static object DecimalArithmetic(object left, object right, string operation) =>
+        operation is "/" or "//" ? ToDouble(left) / ToDouble(right) : SqlDecimalMath.Binary(left, right, operation)!;
 
     /// <summary>Compares a wide integer against a numeric value.</summary>
     /// <param name="wide">Wide operand.</param>

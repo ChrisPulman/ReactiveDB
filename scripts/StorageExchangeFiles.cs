@@ -42,19 +42,31 @@ internal static class StorageExchangeFiles
     /// <summary>Typed table entry row array position.</summary>
     private const int TypedRowsIndex = 2;
 
+    /// <summary>Format-3 superblock size.</summary>
+    private const int Format3PageSize = 16_384;
+
+    /// <summary>Format-3 superblock digest offset.</summary>
+    private const int Format3DigestOffset = 128;
+
     /// <summary>Gets the page magic.</summary>
     private static ReadOnlySpan<byte> PageMagic => "RDBPAGE1"u8;
 
     /// <summary>Checks format magic, digests and the checkpoint-to-journal commit chain directly from the files.</summary>
     /// <param name="path">Checkpoint path.</param>
-    /// <param name="paged">Whether RDBPAGE1 framing is expected.</param>
+    /// <param name="format">Expected checkpoint framing.</param>
     /// <param name="checkpointVersion">Version reported after checkpoint publication.</param>
     /// <param name="finalVersion">Version reported after the last commit.</param>
     /// <returns>Description of the verified identity chain.</returns>
     /// <exception cref="InvalidDataException">Invalid framing, digest or commit chain.</exception>
-    internal static async Task<string> InspectAsync(string path, bool paged, long checkpointVersion, long finalVersion)
+    internal static async Task<string> InspectAsync(string path, string format, long checkpointVersion, long finalVersion)
     {
         var bytes = await File.ReadAllBytesAsync(path);
+        if (format == "format3")
+        {
+            return await InspectAllocatedAsync(path, bytes, checkpointVersion, finalVersion);
+        }
+
+        var paged = format == "paged";
         if (bytes.AsSpan().StartsWith(PageMagic) != paged)
         {
             throw new InvalidDataException($"Expected a {(paged ? "RDBPAGE1" : "legacy")} checkpoint.");
@@ -102,6 +114,65 @@ internal static class StorageExchangeFiles
     {
         await using var stream = File.OpenRead(path);
         return await SHA256.HashDataAsync(stream);
+    }
+
+    /// <summary>Checks both allocated checkpoint slots and the WAL retained for fallback.</summary>
+    /// <param name="path">Checkpoint path.</param>
+    /// <param name="bytes">Checkpoint bytes.</param>
+    /// <param name="checkpoint">Active commit sequence.</param>
+    /// <param name="final">Latest committed sequence.</param>
+    /// <returns>Description of the verified journal chain.</returns>
+    /// <exception cref="InvalidDataException">Invalid file length or retained WAL boundary.</exception>
+    private static async Task<string> InspectAllocatedAsync(string path, byte[] bytes, long checkpoint, long final)
+    {
+        const int superblockSlots = 2;
+        const ulong activeGeneration = 2;
+        if (bytes.Length <= superblockSlots * Format3PageSize || bytes.Length % Format3PageSize != 0)
+        {
+            throw new InvalidDataException("Invalid allocated checkpoint file length.");
+        }
+
+        var prior = ReadAllocatedSlot(bytes.AsSpan(0, Format3PageSize), 1, checkpoint - 1);
+        var active = ReadAllocatedSlot(bytes.AsSpan(Format3PageSize, Format3PageSize), activeGeneration, checkpoint);
+        var retained = Path.Combine($"{path}.wal", $"{checkpoint:D20}.wal");
+        var (commit, _) = await CheckSegmentAsync(retained, checkpoint, prior);
+        if (commit != active)
+        {
+            throw new InvalidDataException("Retained WAL does not join the two allocated checkpoint roots.");
+        }
+
+        var (last, count, typed) = await CheckJournalAsync(path, checkpoint - 1, final, prior);
+        return $"RDBRX003 generations 1/2, active v{checkpoint} {active}, {count} WAL1 segments ({typed} typed) to v{final} {last}";
+    }
+
+    /// <summary>Independently validates one allocated checkpoint superblock.</summary>
+    /// <param name="slot">Superblock bytes.</param>
+    /// <param name="generation">Expected generation.</param>
+    /// <param name="sequence">Expected sequence.</param>
+    /// <returns>Its commit identity.</returns>
+    /// <exception cref="InvalidDataException">Invalid superblock framing or digest.</exception>
+    private static Guid ReadAllocatedSlot(Span<byte> slot, ulong generation, long sequence)
+    {
+        const int generationOffset = 32;
+        const int sequenceOffset = 40;
+        const int commitOffset = 48;
+        const int commitSize = 16;
+        const int readerFeatureOffset = 96;
+        const int writerFeatureOffset = 104;
+        const ulong allocated = 4;
+        var digest = slot.Slice(Format3DigestOffset, SHA256.HashSizeInBytes).ToArray();
+        slot.Slice(Format3DigestOffset, SHA256.HashSizeInBytes).Clear();
+        if (!slot.StartsWith("RDBRX003"u8)
+            || BinaryPrimitives.ReadUInt64LittleEndian(slot[generationOffset..]) != generation
+            || BinaryPrimitives.ReadInt64LittleEndian(slot[sequenceOffset..]) != sequence
+            || BinaryPrimitives.ReadUInt64LittleEndian(slot[readerFeatureOffset..]) != allocated
+            || BinaryPrimitives.ReadUInt64LittleEndian(slot[writerFeatureOffset..]) != allocated
+            || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(slot), digest))
+        {
+            throw new InvalidDataException("Invalid RDBRX003 allocated superblock.");
+        }
+
+        return new(slot.Slice(commitOffset, commitSize));
     }
 
     /// <summary>Checks that journal segments continue the checkpoint and that at least one changes the typed table.</summary>

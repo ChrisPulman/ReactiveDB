@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TieredCompilation>false</TieredCompilation>
+    <ReactiveDbProject Condition="'$(ReactiveDbProject)' == ''">..\..\src\ReactiveDB\ReactiveDB.csproj</ReactiveDbProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(ReactiveDbProject)" />
+    <Compile Include="..\ReactiveDB.Benchmarks\EndToEnd\*.cs" Exclude="..\ReactiveDB.Benchmarks\EndToEnd\*Benchmarks.cs;..\ReactiveDB.Benchmarks\EndToEnd\EndToEndConfig.cs;..\ReactiveDB.Benchmarks\EndToEnd\EndToEndVerifier.cs" />
+  </ItemGroup>
+</Project>

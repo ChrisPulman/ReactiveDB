@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Frozen;
 using System.Globalization;
 
 namespace ReactiveDB;
@@ -15,6 +16,9 @@ internal static class SqlEpoch
     /// <summary>Name of the millisecond conversion.</summary>
     private const string MillisecondsName = "EPOCH_MS";
 
+    /// <summary>Declaration returned by integral epoch readers.</summary>
+    private const string BigInt = "BIGINT";
+
     /// <summary>Nanoseconds in one tick.</summary>
     private const int NanosPerTick = 100;
 
@@ -24,8 +28,17 @@ internal static class SqlEpoch
     /// <summary>Nanoseconds in one microsecond.</summary>
     private const int NanosPerMicrosecond = 1000;
 
-    /// <summary>Half a millisecond in ticks.</summary>
-    private const long HalfMillisecondTicks = TimeSpan.TicksPerMillisecond / 2;
+    /// <summary>SQL integer declarations accepted by the millisecond timestamp constructor overload.</summary>
+    private static readonly FrozenSet<string> IntegerDeclarations = new[]
+    {
+        "TINYINT", "SMALLINT", "INTEGER", BigInt, "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Temporal declarations whose millisecond epoch is a BIGINT count.</summary>
+    private static readonly FrozenSet<string> EpochDeclarations = new[]
+    {
+        "DATE", "TIME", "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE", "INTERVAL",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Recognizes supported epoch function names.</summary>
     /// <param name="name">Uppercase SQL function.</param>
@@ -46,7 +59,13 @@ internal static class SqlEpoch
         }
 
         var read = args[0];
-        return row => read(row) is { } value ? Evaluate(name, value) : null;
+        return SqlDeclaredReader<T>.Bind(row => read(row) is { } value ? Evaluate(name, value) : null, name switch
+        {
+            "TO_TIMESTAMP" => "TIMESTAMP WITH TIME ZONE",
+            EpochName => "DOUBLE",
+            MillisecondsName => MillisecondDeclaration(SqlCastReader<T>.TypeOf(read.Target)),
+            _ => BigInt,
+        });
     }
 
     /// <summary>Recognizes the Julian day field and its short spelling.</summary>
@@ -60,28 +79,33 @@ internal static class SqlEpoch
     /// <exception cref="FormatException">A date component is required.</exception>
     internal static object Julian(object value)
     {
-        const int firstDay = 1_721_426;
-        return value switch
-        {
-            DateOnly day => (double)(day.DayNumber + firstDay),
-            DateTime timestamp => DateOnly.FromDateTime(timestamp).DayNumber + firstDay + ((double)TimeOnly.FromDateTime(timestamp).Ticks / TimeSpan.TicksPerDay),
-            _ => throw new FormatException("Julian day requires a DATE or TIMESTAMP."),
-        };
+        const int unixJulianDay = 2_440_588;
+        return unixJulianDay + ((double)SqlExtendedTemporal.EpochNanoseconds(value) / SqlExtendedTemporal.NanosPerDay);
     }
 
     /// <summary>Returns fractional seconds for a temporal value.</summary>
     /// <param name="value">Temporal value.</param>
     /// <returns>Elapsed seconds.</returns>
-    internal static object Seconds(object value)
+    internal static object Seconds(object value) => value is Interval interval
+        ? SqlIntervalFields.Reader(EpochName)(interval)
+        : (double)TemporalNanos(value) / SqlExtendedTemporal.NanosPerSecond;
+
+    /// <summary>Retains the result type of a statically typed millisecond overload.</summary>
+    /// <param name="argument">Bound argument type, if known.</param>
+    /// <returns>Result declaration or null if the argument type is not known.</returns>
+    private static string? MillisecondDeclaration(string? argument)
     {
-        if (value is Interval interval)
+        if (argument is null)
         {
-            return SqlIntervalFields.Reader(EpochName)(interval);
+            return null;
         }
 
-        return value is NanosecondTimestamp nanos
-            ? (double)nanos.NanosecondsSinceUnixEpoch / (TimeSpan.TicksPerSecond * NanosPerTick)
-            : (double)Ticks(value) / TimeSpan.TicksPerSecond;
+        if (IntegerDeclarations.Contains(argument))
+        {
+            return "TIMESTAMP_MS";
+        }
+
+        return EpochDeclarations.Contains(argument) ? BigInt : null;
     }
 
     /// <summary>Converts a scalar value according to the requested unit.</summary>
@@ -107,44 +131,25 @@ internal static class SqlEpoch
     /// <param name="name">Requested unit.</param>
     /// <param name="value">Temporal value.</param>
     /// <returns>Unit count.</returns>
-    private static long Units(string name, object value)
-    {
-        if (value is Interval interval)
+    private static long Units(string name, object value) => value is Interval interval
+        ? name switch
         {
-            return name switch
-            {
-                MillisecondsName => checked((long)(((interval.Magnitude - interval.Microseconds) / MicrosPerMillisecond) + (interval.Microseconds / MicrosPerMillisecond))),
-                "EPOCH_US" => checked((long)interval.Magnitude),
-                _ => checked((long)(interval.Magnitude * NanosPerMicrosecond)),
-            };
+            MillisecondsName => checked((long)(((interval.Magnitude - interval.Microseconds) / MicrosPerMillisecond) + (interval.Microseconds / MicrosPerMillisecond))),
+            "EPOCH_US" => checked((long)interval.Magnitude),
+            _ => checked((long)(interval.Magnitude * NanosPerMicrosecond)),
         }
-
-        if (value is NanosecondTimestamp nanos)
-        {
-            return NanosecondUnits(name, nanos);
-        }
-
-        var ticks = Ticks(value);
-        return name switch
-        {
-            MillisecondsName when value is DateTime => RoundMilliseconds(ticks),
-            MillisecondsName => ticks / TimeSpan.TicksPerMillisecond,
-            "EPOCH_US" when value is DateTime => (long)FloorDivide(ticks, TimeSpan.TicksPerMicrosecond),
-            "EPOCH_US" => ticks / TimeSpan.TicksPerMicrosecond,
-            _ => checked(ticks * NanosPerTick),
-        };
-    }
+        : NanosecondUnits(name, TemporalNanos(value), SqlExtendedTemporal.IsCalendar(value));
 
     /// <summary>Converts exact nanoseconds without a tick intermediate.</summary>
     /// <param name="name">Requested unit.</param>
-    /// <param name="value">Nanosecond timestamp.</param>
+    /// <param name="nanos">Exact nanosecond count.</param>
+    /// <param name="calendar">Whether to apply calendar precision rules.</param>
     /// <returns>Checked integral epoch count.</returns>
-    private static long NanosecondUnits(string name, NanosecondTimestamp value)
+    private static long NanosecondUnits(string name, Int128 nanos, bool calendar)
     {
-        var nanos = value.NanosecondsSinceUnixEpoch;
         if (name == "EPOCH_US")
         {
-            return checked((long)FloorDivide(nanos, NanosPerMicrosecond));
+            return checked((long)SqlExtendedTemporal.FloorDivide(nanos, NanosPerMicrosecond));
         }
 
         if (name == MillisecondsName)
@@ -153,77 +158,67 @@ internal static class SqlEpoch
             const int halfMillisecond = 500_000;
             var quotient = nanos / nanosPerMillisecond;
             var remainder = nanos % nanosPerMillisecond;
-            return checked((long)(quotient + (Int128.Abs(remainder) >= halfMillisecond ? Int128.Sign(remainder) : 0)));
+            return checked((long)(quotient + (calendar && Int128.Abs(remainder) >= halfMillisecond ? Int128.Sign(remainder) : 0)));
         }
 
         return checked((long)nanos);
     }
 
-    /// <summary>Divides toward negative infinity for containing timestamp units.</summary>
-    /// <param name="value">Signed count.</param>
-    /// <param name="divisor">Positive unit size.</param>
-    /// <returns>Floor quotient.</returns>
-    private static Int128 FloorDivide(Int128 value, long divisor) => (value / divisor) - (value % divisor < 0 ? 1 : 0);
-
-    /// <summary>Rounds timestamps to milliseconds, with midpoint ties away from the epoch.</summary>
-    /// <param name="ticks">Signed ticks from the epoch.</param>
-    /// <returns>Rounded milliseconds.</returns>
-    private static long RoundMilliseconds(long ticks)
-    {
-        var quotient = Math.DivRem(ticks, TimeSpan.TicksPerMillisecond, out var remainder);
-        return Math.Abs(remainder) >= HalfMillisecondTicks ? quotient + Math.Sign(remainder) : quotient;
-    }
-
-    /// <summary>Reads signed ticks from the epoch or from midnight for a time.</summary>
+    /// <summary>Reads signed nanoseconds from the epoch or from midnight for a time.</summary>
     /// <param name="value">Temporal value.</param>
-    /// <returns>Elapsed ticks.</returns>
-    /// <exception cref="FormatException">Unsupported input type.</exception>
-    private static long Ticks(object value) => value switch
+    /// <returns>Elapsed nanoseconds.</returns>
+    private static Int128 TemporalNanos(object value) => value switch
     {
-        DateOnly date => date.ToDateTime(TimeOnly.MinValue).Ticks - DateTime.UnixEpoch.Ticks,
-        DateTime timestamp => timestamp.Ticks - DateTime.UnixEpoch.Ticks,
-        TimeOnly time => time.Ticks,
-        _ => throw new FormatException("Epoch conversion requires a temporal value."),
+        TimeOnly time => (Int128)time.Ticks * NanosPerTick,
+        SqlEndOfDay => SqlExtendedTemporal.NanosPerDay,
+        _ => SqlExtendedTemporal.EpochNanoseconds(value),
     };
 
     /// <summary>Creates a timestamp from milliseconds or fractional seconds.</summary>
     /// <param name="value">Numeric input.</param>
     /// <param name="milliseconds">Interpret input as integral milliseconds.</param>
-    /// <returns>Unzoned timestamp in UTC.</returns>
+    /// <returns>Unzoned milliseconds or absolute microseconds.</returns>
     /// <exception cref="FormatException">Invalid or out-of-range input.</exception>
-    private static DateTime Timestamp(object value, bool milliseconds)
+    private static object Timestamp(object value, bool milliseconds)
     {
         try
         {
-            var ticks = milliseconds ? MillisecondTicks(value) : SecondTicks(value);
-            return DateTime.SpecifyKind(DateTime.UnixEpoch.AddTicks(ticks), DateTimeKind.Unspecified);
+            return milliseconds
+                ? SqlExtendedTemporal.FromCount(value is Int128 wide ? checked((long)wide) : Convert.ToInt64(value, CultureInfo.InvariantCulture), SqlTemporalUnit.Millisecond)
+                : SqlExtendedTemporal.FromCount(SecondMicroseconds(value), SqlTemporalUnit.Instant);
         }
-        catch (Exception error) when (error is ArgumentOutOfRangeException or OverflowException)
+        catch (OverflowException error)
         {
             throw new FormatException("Invalid epoch timestamp value.", error);
         }
     }
 
-    /// <summary>Converts integral milliseconds to ticks.</summary>
-    /// <param name="value">Integer milliseconds.</param>
-    /// <returns>Signed ticks.</returns>
-    private static long MillisecondTicks(object value)
-    {
-        var number = value is Int128 wide ? checked((long)wide) : Convert.ToInt64(value, CultureInfo.InvariantCulture);
-        return checked(number * TimeSpan.TicksPerMillisecond);
-    }
-
-    /// <summary>Converts numeric seconds to microsecond-precision ticks.</summary>
+    /// <summary>Converts numeric seconds to microseconds.</summary>
     /// <param name="value">Numeric seconds.</param>
-    /// <returns>Signed ticks.</returns>
+    /// <returns>Signed microseconds.</returns>
     /// <exception cref="FormatException">Input is not numeric or finite.</exception>
-    private static long SecondTicks(object value)
+    private static long SecondMicroseconds(object value)
     {
+        const int microsecondScale = 6;
+        if (value is SqlExactDecimal wideDecimal)
+        {
+            return checked((long)SqlExactDecimal.Rescale(wideDecimal.Coefficient, wideDecimal.Scale, microsecondScale, MidpointRounding.ToEven));
+        }
+
+        if (value is decimal exact)
+        {
+            return checked((long)decimal.Round(exact * TimeSpan.MicrosecondsPerSecond, MidpointRounding.ToEven));
+        }
+
+        if (Integer(value))
+        {
+            var integer = value is Int128 wide ? wide : (Int128)Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+            return checked((long)checked(integer * TimeSpan.MicrosecondsPerSecond));
+        }
+
         var seconds = value switch
         {
-            Int128 wide => (double)wide,
-            float or double or decimal => Convert.ToDouble(value, CultureInfo.InvariantCulture),
-            _ when Integer(value) => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+            float or double => Convert.ToDouble(value, CultureInfo.InvariantCulture),
             _ => throw new FormatException("Timestamp conversion requires numeric seconds."),
         };
         if (!double.IsFinite(seconds))
@@ -231,8 +226,7 @@ internal static class SqlEpoch
             throw new FormatException("Timestamp seconds must be finite.");
         }
 
-        var micros = checked((long)Math.Round(seconds * TimeSpan.MicrosecondsPerSecond, MidpointRounding.ToEven));
-        return checked(micros * TimeSpan.TicksPerMicrosecond);
+        return checked((long)Math.Round(seconds * TimeSpan.MicrosecondsPerSecond, MidpointRounding.ToEven));
     }
 
     /// <summary>Recognizes integer milliseconds without rounding other values.</summary>

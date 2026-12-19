@@ -48,6 +48,9 @@ internal record struct SqlInferredType
     /// <summary>Scalar element type across all input rows.</summary>
     private Type? _type;
 
+    /// <summary>Logical precision of an observed extended timestamp.</summary>
+    private SqlTemporalUnit? _temporalUnit;
+
     /// <summary>Recursively inferred structure fields.</summary>
     private Dictionary<string, SqlInferredType>? _fields;
 
@@ -66,7 +69,7 @@ internal record struct SqlInferredType
     /// <summary>Identifies supported scalar constants without invoking deferred expressions.</summary>
     /// <param name="value">Non-null cell.</param>
     /// <returns>Whether the value has a scalar declaration.</returns>
-    internal static bool IsScalar(object value) => value is decimal || Types.ContainsKey(value.GetType());
+    internal static bool IsScalar(object value) => value is decimal or SqlExactDecimal or SqlExtendedTemporal or NanosecondTimestamp || Types.ContainsKey(value.GetType());
 
     /// <summary>Widens integral inputs and decimals without narrowing a later row.</summary>
     /// <param name="prior">Existing type or null.</param>
@@ -94,7 +97,7 @@ internal record struct SqlInferredType
 
         static bool Integral(Type type) => type == typeof(int) || type == typeof(long);
 
-        static bool Numeric(Type type) => Integral(type) || type == typeof(decimal) || type == typeof(float) || type == typeof(double);
+        static bool Numeric(Type type) => Integral(type) || type == typeof(decimal) || type == typeof(SqlExactDecimal) || type == typeof(float) || type == typeof(double);
 
         static Type Widen(Type first, Type second)
         {
@@ -103,7 +106,12 @@ internal record struct SqlInferredType
                 return typeof(double);
             }
 
-            return first == typeof(float) || second == typeof(float) ? typeof(float) : typeof(decimal);
+            if (first == typeof(float) || second == typeof(float))
+            {
+                return typeof(float);
+            }
+
+            return first == typeof(SqlExactDecimal) || second == typeof(SqlExactDecimal) ? typeof(SqlExactDecimal) : typeof(decimal);
         }
     }
 
@@ -119,6 +127,27 @@ internal record struct SqlInferredType
     /// <exception cref="FormatException">Unrecognized scalar type.</exception>
     internal readonly string Declaration()
     {
+        var scalar = ScalarDeclaration();
+        if (_depth == 0)
+        {
+            return scalar;
+        }
+
+        var declaration = new System.Text.StringBuilder(scalar);
+        for (var depth = _depth - 1; depth >= 0; depth--)
+        {
+            var width = _widths![depth];
+            _ = declaration.Append(width == 0 ? "[]" : $"[{width}]");
+        }
+
+        return declaration.ToString();
+    }
+
+    /// <summary>Formats the scalar declaration independently of container dimensions.</summary>
+    /// <returns>Logical leaf type.</returns>
+    /// <exception cref="FormatException">The observed type has no supported declaration.</exception>
+    private readonly string ScalarDeclaration()
+    {
         var type = _type ?? typeof(int);
         string scalar;
         if (type == typeof(SqlMap))
@@ -133,24 +162,25 @@ internal record struct SqlInferredType
         {
             scalar = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL(28,{_scale})");
         }
+        else if (type == typeof(SqlExactDecimal))
+        {
+            scalar = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL(38,{_scale})");
+        }
+        else if (type == typeof(SqlExtendedTemporal))
+        {
+            scalar = _temporalUnit switch
+            {
+                SqlTemporalUnit.Second => "TIMESTAMP_S",
+                SqlTemporalUnit.Millisecond => "TIMESTAMP_MS",
+                _ => "TIMESTAMP_NS",
+            };
+        }
         else if (!Types.TryGetValue(type, out scalar!))
         {
             throw new FormatException("Unsupported stored result type.");
         }
 
-        if (_depth == 0)
-        {
-            return scalar;
-        }
-
-        var declaration = new System.Text.StringBuilder(scalar);
-        for (var depth = _depth - 1; depth >= 0; depth--)
-        {
-            var width = _widths![depth];
-            _ = declaration.Append(width == 0 ? "[]" : $"[{width}]");
-        }
-
-        return declaration.ToString();
+        return scalar;
     }
 
     /// <summary>Observes a cell with a shared nesting budget.</summary>
@@ -200,11 +230,48 @@ internal record struct SqlInferredType
             return;
         }
 
-        _type = CommonType(_type, SqlTimeWithOffset.ClockType(value));
+        ObserveScalar(value);
+    }
+
+    /// <summary>Combines one scalar and retains precision if its CLR type is shared by several SQL types.</summary>
+    /// <param name="value">Observed cell.</param>
+    private void ObserveScalar(object value)
+    {
+        var type = value switch
+        {
+            SqlExtendedTemporal { Unit: SqlTemporalUnit.Date } => typeof(DateOnly),
+            SqlExtendedTemporal { Unit: SqlTemporalUnit.Microsecond } => typeof(DateTime),
+            SqlExtendedTemporal { Unit: SqlTemporalUnit.Instant } => typeof(DateTimeOffset),
+            NanosecondTimestamp => typeof(SqlExtendedTemporal),
+            _ => SqlTimeWithOffset.ClockType(value),
+        };
+        _type = CommonType(_type, type);
+        if (type == typeof(SqlExtendedTemporal))
+        {
+            ObserveTimestamp(value is SqlExtendedTemporal temporal ? temporal.Unit : SqlTemporalUnit.Nanosecond);
+        }
+
         if (value is decimal number)
         {
             _scale = Math.Max(_scale, number.Scale);
         }
+        else if (value is SqlExactDecimal exact)
+        {
+            _scale = Math.Max(_scale, exact.Scale);
+        }
+    }
+
+    /// <summary>Retains the precision for timestamp values with a shared carrier.</summary>
+    /// <param name="unit">Newly observed logical precision.</param>
+    /// <exception cref="FormatException">Timestamp precisions require an explicit common cast.</exception>
+    private void ObserveTimestamp(SqlTemporalUnit unit)
+    {
+        if (_temporalUnit is { } prior && prior != unit)
+        {
+            throw new FormatException("Use an explicit CAST to unify incompatible timestamp precisions.");
+        }
+
+        _temporalUnit = unit;
     }
 
     /// <summary>Checks scalar and collection dimension conflicts.</summary>

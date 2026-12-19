@@ -216,11 +216,15 @@ internal ref struct SqlConstants
             return null;
         }
 
-        if (bool.TryParse(token, out var boolean))
-        {
-            return boolean;
-        }
+        return bool.TryParse(token, out var boolean) ? boolean : ParseNumericLiteral(token);
+    }
 
+    /// <summary>Parses integer, fixed-point, and exponent literals without losing exact decimal digits.</summary>
+    /// <param name="token">Numeric token.</param>
+    /// <returns>Boxed numeric value.</returns>
+    /// <exception cref="FormatException">Invalid or unsupported fixed-point literal.</exception>
+    private static object ParseNumericLiteral(ReadOnlySpan<char> token)
+    {
         if (token.ContainsAny('e', 'E'))
         {
             return double.Parse(token, NumberStyles.Float, CultureInfo.InvariantCulture);
@@ -231,9 +235,17 @@ internal ref struct SqlConstants
             return integer;
         }
 
-        return long.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var wide)
-            ? (object)wide
-            : decimal.Parse(token, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+        if (long.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var wide))
+        {
+            return wide;
+        }
+
+        if (SqlExactDecimal.TryParse(token, out var coefficient, out var scale) && scale <= SqlExactDecimal.MaximumPrecision)
+        {
+            return SqlExactDecimal.CheckedBox(coefficient, (int)scale);
+        }
+
+        throw new FormatException("Invalid fixed-point numeric literal.");
     }
 
     /// <summary>Preserves scalar column declarations from literal values without executing deferred readers.</summary>
@@ -282,7 +294,7 @@ internal ref struct SqlConstants
 
         return declaration ?? "NULL";
 
-        static bool Unchanged(object? left, object right) => left?.GetType() == right.GetType() && right is not decimal;
+        static bool Unchanged(object? left, object right) => left?.GetType() == right.GetType() && right is not (decimal or SqlExactDecimal);
 
         static bool Compatible(object? left, object right) => left is null || (SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right));
     }

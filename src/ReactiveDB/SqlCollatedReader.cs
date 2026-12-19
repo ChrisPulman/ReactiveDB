@@ -13,6 +13,18 @@ internal sealed class SqlCollatedReader<T>(Func<T, object?> source, SqlCollation
     /// <summary>Gets the explicit text comparison policy.</summary>
     internal SqlCollation Collation => collation;
 
+    /// <summary>Reads the policy of an explicitly collated expression.</summary>
+    /// <param name="read">Bound reader.</param>
+    /// <returns>Explicit collation, if any.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static SqlCollation? Policy(Func<T, object?>? read) => (read?.Target as SqlCollatedReader<T>)?.Collation;
+
+    /// <summary>Copies an optional policy to another reader without changing its returned text.</summary>
+    /// <param name="read">Bound reader.</param>
+    /// <param name="policy">Optional comparison policy.</param>
+    /// <returns>The reader with its policy attached.</returns>
+    internal static Func<T, object?> Attach(Func<T, object?> read, SqlCollation? policy) => policy is null ? read : new SqlCollatedReader<T>(read, policy).Read;
+
     /// <summary>Resolves operand metadata once while binding a comparison.</summary>
     /// <param name="left">Left accessor.</param>
     /// <param name="right">Right accessor.</param>

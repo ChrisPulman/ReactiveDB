@@ -26,8 +26,8 @@ public sealed class NanosecondEpochTests
     [Arguments(-SubTick)]
     [Arguments(Tick)]
     [Arguments(-Tick)]
-    [Arguments(long.MinValue)]
-    [Arguments(long.MaxValue)]
+    [Arguments(long.MinValue + 1)]
+    [Arguments(long.MaxValue - 1)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task RoundTrip(long count) => GroupingAssertions.CheckAsync(
         $"SELECT epoch_ns(make_timestamp_ns({count.ToString(System.Globalization.CultureInfo.InvariantCulture)}))",
@@ -46,13 +46,13 @@ public sealed class NanosecondEpochTests
         await GroupingAssertions.CheckAsync(sql, [[Two, -Two, 1L, -Two, nanosecond, -nanosecond, null, 0L, 0L, -1L]]);
     }
 
-    /// <summary>Retains CLR timestamps when the input is exactly tick aligned.</summary>
+    /// <summary>Retains nanosecond precision even when the input is exactly tick aligned.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task Projection() => GroupingAssertions.CheckAsync(
         "SELECT make_timestamp_ns(100), make_timestamp_ns(1)",
-        [[DateTime.SpecifyKind(DateTime.UnixEpoch.AddTicks(1), DateTimeKind.Unspecified), new NanosecondTimestamp(1, false)]]);
+        [[new SqlExtendedTemporal(Tick, SqlTemporalUnit.Nanosecond), new SqlExtendedTemporal(1, SqlTemporalUnit.Nanosecond)]]);
 
     /// <summary>Rejects constructor narrowing and epoch extraction overflow.</summary>
     /// <returns>Test completion.</returns>

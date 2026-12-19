@@ -131,6 +131,14 @@ public sealed class ParquetStatisticsSqlTests
         await using var fixedBytes = Fixture(new() { [Wire6] = new byte[] { 1 } }, field);
         var fixedRow = await fixedBytes.QueryParquetAsync(MetadataSql, default).SingleAsync();
         await Assert.That(fixedRow[MinimumValueColumn]).IsNotNull();
+        _ = field.Remove(Wire2);
+        await using var unsized = Fixture(new() { [Wire6] = new byte[] { 1 } }, field);
+        var unsizedRow = await unsized.QueryParquetAsync(MetadataSql, default).SingleAsync();
+        await Assert.That(unsizedRow[MinimumValueColumn]).IsNull();
+        field[Wire2] = (long)int.MaxValue + 1;
+        await using var oversized = Fixture(new() { [Wire6] = new byte[] { 1 } }, field);
+        var oversizedRow = await oversized.QueryParquetAsync(MetadataSql, default).SingleAsync();
+        await Assert.That(oversizedRow[MinimumValueColumn]).IsNull();
     }
 
     /// <summary>Rejects invalid Boolean bounds while preserving raw bytes.</summary>
