@@ -8,7 +8,8 @@ text. An empty padding string raises `FormatException` when expansion is require
 `repeat(value, count)` accepts text, a blob or a list. Nonpositive counts
 produce an empty result of the input kind. Binary results are immutable blobs
 and list results are read-only. Output lengths must fit the corresponding
-managed string or array.
+managed string or array. `repeat`, `lpad` and `rpad` check the result length
+before allocating and raise `OverflowException` when it is too large.
 
 `translate(text, source, target)` replaces each source character with the
 corresponding target character. It removes source characters without a target.

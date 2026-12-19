@@ -6,4 +6,6 @@
   <Project Path="samples/Smoke/Smoke.csproj" />
   <Project Path="tests/ReactiveDB.RecoveryProbe/ReactiveDB.RecoveryProbe.csproj" />
   <Project Path="tests/ReactiveDB.StorageExchange/ReactiveDB.StorageExchange.csproj" />
+  <Project Path="tests/ReactiveDB.PowerLoss/ReactiveDB.PowerLoss.csproj" />
+  <Project Path="tests/ReactiveDB.PowerLoss.Guest/ReactiveDB.PowerLoss.Guest.csproj" />
 </Solution>

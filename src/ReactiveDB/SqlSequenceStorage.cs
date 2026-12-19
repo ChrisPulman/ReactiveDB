@@ -70,7 +70,7 @@ internal static class SqlSequenceStorage
         const int maximum = 5;
         const int cycle = 6;
         const int current = 7;
-        var name = entry[1].GetString()!;
+        var name = RecoveryContent.Text(entry[1]);
         return entry.GetArrayLength() == start
             ? catalog.Remove(name)
             : catalog.SetItem(name, new(

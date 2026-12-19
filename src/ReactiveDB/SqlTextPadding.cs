@@ -14,6 +14,9 @@ internal static class SqlTextPadding
     /// <summary>Repeat function identifier.</summary>
     private const string RepeatName = "REPEAT";
 
+    /// <summary>Largest string length the runtime can allocate.</summary>
+    private const int MaximumTextLength = 0x3FFF_FFDF;
+
     /// <summary>Binds supported text functions.</summary>
     /// <typeparam name="T">Row.</typeparam>
     /// <param name="name">Function.</param>
@@ -91,7 +94,7 @@ internal static class SqlTextPadding
 
         if (input is IList list)
         {
-            var result = new object?[checked((int)(list.Count * count))];
+            var result = new object?[ResultLength(checked(list.Count * count), Array.MaxLength)];
             for (var offset = 0; offset < result.Length; offset += list.Count)
             {
                 list.CopyTo(result, offset);
@@ -109,7 +112,7 @@ internal static class SqlTextPadding
     /// <returns>Immutable binary result.</returns>
     private static Blob RepeatBytes(ReadOnlySpan<byte> bytes, long count)
     {
-        var result = new byte[checked((int)(bytes.Length * count))];
+        var result = new byte[ResultLength(checked(bytes.Length * count), Array.MaxLength)];
         for (var offset = 0; offset < result.Length; offset += bytes.Length)
         {
             bytes.CopyTo(result.AsSpan(offset));
@@ -123,7 +126,7 @@ internal static class SqlTextPadding
     /// <param name="count">Copies.</param>
     /// <returns>Repeated text.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static string Repeat(string text, long count) => string.Create(checked((int)(text.Length * count)), text, static (output, input) =>
+    private static string Repeat(string text, long count) => string.Create(ResultLength(checked(text.Length * count), MaximumTextLength), text, static (output, input) =>
     {
         for (var index = 0; index < output.Length; index += input.Length)
         {
@@ -155,7 +158,7 @@ internal static class SqlTextPadding
         var cycleUnits = Prefix(padding, missing, out var cycle);
         var remainder = Prefix(padding, missing % cycle, out _);
         var units = checked(((missing / cycle) * cycleUnits) + remainder);
-        return string.Create(checked(text.Length + units), (text, padding, left, units), static (output, state) =>
+        return string.Create(ResultLength((long)text.Length + units, MaximumTextLength), (text, padding, left, units), static (output, state) =>
         {
             state.text.CopyTo(state.left ? output[state.units..] : output);
             var fill = state.left ? output[..state.units] : output[state.text.Length..];
@@ -167,6 +170,14 @@ internal static class SqlTextPadding
             }
         });
     }
+
+    /// <summary>Rejects results larger than the runtime can allocate before any allocation is attempted.</summary>
+    /// <param name="length">Requested element count.</param>
+    /// <param name="maximum">Runtime allocation limit for the result kind.</param>
+    /// <returns>The allocatable length.</returns>
+    /// <exception cref="OverflowException">The result exceeds the runtime limit.</exception>
+    private static int ResultLength(long length, int maximum) =>
+        length > maximum ? throw new OverflowException("The result exceeds the maximum supported length.") : (int)length;
 
     /// <summary>Measures a prefix in UTF-16 code units without splitting surrogate pairs.</summary>
     /// <param name="value">Input text.</param>

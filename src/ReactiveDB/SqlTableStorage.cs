@@ -76,7 +76,7 @@ internal static class SqlTableStorage
     /// <returns>Recovered table.</returns>
     internal static SqlTable Read(JsonElement entry, CancellationToken token)
     {
-        var layout = new SqlLayout(entry[1].GetString()!);
+        var layout = new SqlLayout(RecoveryContent.Text(entry[1]));
         var rows = ImmutableDictionary.CreateBuilder<object, SqlRecord>();
         foreach (var item in entry[Rows].EnumerateArray())
         {
@@ -176,7 +176,7 @@ internal static class SqlTableStorage
         const int fields = 2;
         foreach (var item in definitions.EnumerateArray())
         {
-            table.AddIndex(item[0].GetString()!, item[fields].GetString()!.Split(','), item[1].GetBoolean(), token);
+            table.AddIndex(RecoveryContent.Text(item[0]), RecoveryContent.Text(item[fields]).Split(','), item[1].GetBoolean(), token);
         }
     }
 
@@ -338,7 +338,7 @@ internal static class SqlTableStorage
     /// <returns>Isolated table.</returns>
     private static SqlTable Restore(JsonElement entry, SqlLayout layout, ImmutableDictionary<object, SqlRecord>.Builder rows)
     {
-        var definition = new TableDefinition<object, SqlRecord>(entry[0].GetString()!, static row => row.Key);
+        var definition = new TableDefinition<object, SqlRecord>(RecoveryContent.Text(entry[0]), static row => row.Key);
         var data = new Table<object, SqlRecord>(definition, new(entry[Version].GetInt64(), rows.ToImmutable()));
         return new(layout, data);
     }

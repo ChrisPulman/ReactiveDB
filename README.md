@@ -315,7 +315,7 @@ Subsequent commits write one checksummed segment per transaction to a sibling `.
 
 Call `await file.CheckpointAsync(CancellationToken.None);` periodically to consolidate a snapshot and prune covered segments. Concurrent commits beyond the snapshot remain available for replay. Closing alone leaves the journal in place. For a backup, pause writes, checkpoint, close and copy the database file. If you skip compaction, copy both the closed database file and its matching `.wal` directory together.
 
-The catalog stays in memory. Recovery buffers one file at a time, and compaction buffers a complete checkpoint. ReactiveDB uses its own UTF-8 JSON formats with SHA-256 prefixes. It reads legacy `ReactiveDB/1` checkpoints and writes `ReactiveDB/Checkpoint2` checkpoints and `ReactiveDB/WAL1` segments. Older builds cannot replay these segments. Atomic replacement depends on the local filesystem. A successful file-backed commit does not currently promise survival after machine or power loss; see the [persistence durability boundary](docs/durability.md) and open [R07](https://github.com/ChrisPulman/ReactiveDB/issues/326).
+The catalog stays in memory. Recovery buffers one file at a time, and compaction buffers a complete checkpoint. ReactiveDB uses its own UTF-8 JSON formats with SHA-256 prefixes. It reads legacy `ReactiveDB/1` checkpoints and writes `ReactiveDB/Checkpoint2` checkpoints and `ReactiveDB/WAL1` segments. Older builds cannot replay these segments. A successful file-backed commit, checkpoint, backup or restore is durably acknowledged: the file and its directory entry were flushed to stable storage before the call returned. The guarantee assumes a local filesystem and storage that honour flushes; see the [persistence durability contract](docs/durability.md) for platform guarantees, limitations and power-loss evidence.
 
 Use the [query guide](docs/Queries.md) for expressions, joins, grouping, sorting, set operations and limits.
 
@@ -333,7 +333,7 @@ await regions.InsertFromAsync(Csv.ReadAsync(input, CancellationToken.None), Canc
 
 The parser streams records, but `InsertFromAsync` buffers the batch until parsing completes so malformed input can abort the insert. Treat arrays stored in a table as immutable.
 
-`TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history.
+`TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history. A null, malformed or duplicate-key snapshot raises `JsonException`.
 
 ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNION` and `UNION ALL`. Each relation can use its own `USING KEY` clause to retain one result per key.
 
@@ -629,10 +629,14 @@ LEFT JOIN LATERAL (
 ORDER BY tick;
 ```
 
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), which also lists the supported versions. The [security review](docs/security-review.md) documents trust boundaries, input bounds and the responsibilities of host applications.
+
 ## License
 
 ReactiveDB is distributed under the [MIT license](LICENSE).
 
 See [building, testing and benchmarks](docs/Verification.md) for contributor instructions. The [pinned snapshot and stalled watch drill](docs/pinned-snapshot-drill.md) measures what a retained snapshot or suspended watch holds across later writes, checkpoints and a contended write.
 
-Run the executable [recovery drill and operational runbook](docs/recovery-drill.md) to verify backup and restore procedures. Run the [abrupt writer recovery drill](docs/abrupt-writer-recovery.md) to check recovery after a writer process is killed.
+Use the [operations runbook](docs/operations.md) for backup, recovery, storage sizing, diagnostics and upgrades. Its [automated drills](docs/operations.md#automated-drill-coverage) include backup and restore verification and recovery after a writer is killed.

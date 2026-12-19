@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 namespace ReactiveDB;
@@ -18,34 +19,16 @@ public static class DatabaseBackup
     /// <param name="path">Destination file; extensionless paths receive .dbrx.</param>
     /// <param name="schema">Serialization registrations for typed tables.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>Completion of staging and publication.</returns>
+    /// <returns>Completion of staging and durable publication.</returns>
     /// <remarks>
-    /// Publication does not guarantee that the backup survives machine or power loss.
+    /// A successful return is a durable acknowledgement: the staged backup was flushed to stable storage, published by rename,
+    /// and its directory was flushed. An <see cref="IOException"/> after the rename means the backup is visible but its survival
+    /// after power loss is indeterminate; the barrier is not retried. See docs/durability.md.
     /// Large snapshots are serialized on the thread pool; registered codecs must not rely on the caller's thread.
     /// </remarks>
-    public static async ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(schema);
-        cancellationToken.ThrowIfCancellationRequested();
-        var destination = Path.GetFullPath(Path.HasExtension(path) ? path : path + DatabaseFile.FileExtension);
-        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await WriteToStreamAsync(snapshot, stream, schema, cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, destination);
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, CancellationToken cancellationToken) =>
+        WriteAsync(snapshot, path, schema, StorageBarrier.Platform, cancellationToken);
 
     /// <summary>Writes a standalone checkpoint to a caller-owned writable stream, leaving it open.</summary>
     /// <param name="snapshot">Immutable committed catalog to capture.</param>
@@ -81,5 +64,36 @@ public static class DatabaseBackup
         await destination.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
         await destination.WriteAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
         await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Backs up one captured commit to a new checkpoint file through a supplied stable-storage barrier.</summary>
+    /// <param name="snapshot">Immutable committed catalog to capture.</param>
+    /// <param name="path">Destination file; extensionless paths receive .dbrx.</param>
+    /// <param name="schema">Serialization registrations for typed tables.</param>
+    /// <param name="barrier">Stable-storage barrier for the staged file and its directory.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>Completion of staging and durable publication.</returns>
+    internal static async ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, StorageBarrier barrier, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(schema);
+        cancellationToken.ThrowIfCancellationRequested();
+        var destination = Path.GetFullPath(Path.HasExtension(path) ? path : path + DatabaseFile.FileExtension);
+        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await WriteToStreamAsync(snapshot, stream, schema, cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            barrier.Publish(temporary, destination, overwrite: false);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
     }
 }
