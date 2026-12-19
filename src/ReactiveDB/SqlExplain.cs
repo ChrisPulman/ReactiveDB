@@ -7,24 +7,46 @@ namespace ReactiveDB;
 /// <summary>Captures physical decisions made while binding a query without reading its rows.</summary>
 internal static class SqlExplain
 {
-    /// <summary>Binding-local diagnostics, isolated between concurrent callers.</summary>
-    private static readonly AsyncLocal<List<object?[]>?> Capture = new();
+    /// <summary>Binding-local diagnostics and runtime-measurement mode, isolated between concurrent callers.</summary>
+    private static readonly AsyncLocal<(List<object?[]> Rows, bool Analyze)?> Capture = new();
 
     /// <summary>Gets a value indicating whether to compute plan-only diagnostics.</summary>
     internal static bool IsCapturing => Capture.Value is not null;
+
+    /// <summary>Records one additional plan field.</summary>
+    /// <param name="key">Field name.</param>
+    /// <param name="value">Invariant field value.</param>
+    internal static void Field(string key, string value)
+    {
+        if (Capture.Value is { } capture)
+        {
+            capture.Rows.Add([key, value]);
+        }
+    }
+
+    /// <summary>Counts rows produced by a bound scan when EXPLAIN ANALYZE executes the query.</summary>
+    /// <typeparam name="T">Scan row type.</typeparam>
+    /// <param name="source">Bound scan.</param>
+    /// <returns>The original scan, or a counting wrapper while measuring.</returns>
+    internal static IAsyncEnumerable<T> Source<T>(IAsyncEnumerable<T> source)
+    {
+        if (Capture.Value is not { Analyze: true } capture)
+        {
+            return source;
+        }
+
+        var counted = new SqlExplainSource<T>(source, new());
+        capture.Rows.Add(["source_rows", counted.Counter]);
+        return counted;
+    }
 
     /// <summary>Records the bound access path and its exact snapshot candidate count.</summary>
     /// <param name="path">Selected access path.</param>
     /// <param name="candidates">Rows available before residual processing or early termination.</param>
     internal static void Scan(string path, int candidates)
     {
-        if (Capture.Value is not { } rows)
-        {
-            return;
-        }
-
-        rows.Add(["scan", path]);
-        rows.Add(["scan_candidate_rows", candidates.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        Field("scan", path);
+        Field("scan_candidate_rows", candidates.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>Captures already bound pipeline fields without formatting ordinary queries.</summary>
@@ -37,11 +59,12 @@ internal static class SqlExplain
     /// <param name="window">Whether window processing is bound.</param>
     internal static void Plan(string[] names, bool filter, int order, int limit, int offset, bool aggregate, bool window)
     {
-        if (Capture.Value is not { } rows)
+        if (Capture.Value is not { } capture)
         {
             return;
         }
 
+        var rows = capture.Rows;
         rows.Add(["projection", string.Join(", ", names)]);
         rows.Add(["filter", filter.ToString()]);
         rows.Add(["order", order.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
@@ -107,7 +130,7 @@ internal static class SqlExplain
         var previous = Capture.Value;
         List<object?[]> rows = [];
         SqlResult result;
-        Capture.Value = rows;
+        Capture.Value = (rows, analyze);
         try
         {
             result = CatalogQuery.Execute(text.ToString(), new(resolve, depth, instant, Bindings: bindings), token, sequences);
@@ -134,6 +157,14 @@ internal static class SqlExplain
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        foreach (var row in rows)
+        {
+            if (row[1] is SqlExplainCounter counter)
+            {
+                counter.Reset();
+            }
+        }
+
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         long count = 0;
         await foreach (var row in result.Rows.WithCancellation(token).ConfigureAwait(false))
@@ -149,7 +180,8 @@ internal static class SqlExplain
         foreach (var row in measured)
         {
             token.ThrowIfCancellationRequested();
-            yield return new Dictionary<string, object?> { ["explain_key"] = row[0], ["explain_value"] = row[1] };
+            var value = row[1] is SqlExplainCounter counter ? counter.Rows.ToString(System.Globalization.CultureInfo.InvariantCulture) : row[1];
+            yield return new Dictionary<string, object?> { ["explain_key"] = row[0], ["explain_value"] = value };
         }
     }
 }
