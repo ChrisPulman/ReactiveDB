@@ -124,6 +124,20 @@ jobs:
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
-      # The single-framework drill can replace the library's multi-target restore assets.
+      # Single-framework drills can replace the library's multi-target restore assets.
+      - name: Run bounded Native AOT capacity soak
+        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest'
+        run: |
+          output="$RUNNER_TEMP/reactivedb-capacity"
+          if [[ "$RUNNER_OS" == Windows ]]; then output="$(cygpath -u "$output")"; fi
+          dotnet publish scripts/CapacitySoak -c Release -f "$TFM" --use-current-runtime -warnaserror -o "$output"
+          executable="$output/CapacitySoak"
+          if [[ "$RUNNER_OS" == Windows ]]; then executable="$executable.exe"; fi
+          {
+            echo '### Native AOT capacity soak'
+            echo '```text'
+            "$executable" || exit $?
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run operational recovery drill
         run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
