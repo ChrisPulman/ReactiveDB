@@ -37,7 +37,7 @@ public sealed class SqlParameterTemplate
     public BoundSqlParameters Bind(params object?[] values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        Validate(false, values.Length);
+        Validate(false, values.Length, nameof(values));
         var ordered = new object?[_names.Length];
         for (var i = 0; i < ordered.Length; i++)
         {
@@ -54,7 +54,7 @@ public sealed class SqlParameterTemplate
     public BoundSqlParameters BindNamed(IReadOnlyDictionary<string, object?> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        Validate(true, values.Count);
+        Validate(true, values.Count, nameof(values));
         var exact = new Dictionary<string, object?>(values, StringComparer.Ordinal);
         var ordered = new object?[_names.Length];
         for (var i = 0; i < ordered.Length; i++)
@@ -71,12 +71,13 @@ public sealed class SqlParameterTemplate
     /// <summary>Checks binding count and style.</summary>
     /// <param name="named">Requested style.</param>
     /// <param name="count">Supplied value count.</param>
+    /// <param name="parameterName">Public argument that supplied the bindings.</param>
     /// <exception cref="ArgumentException">Incorrect binding shape.</exception>
-    private void Validate(bool named, int count)
+    private void Validate(bool named, int count, string parameterName)
     {
         if (_named != named || count != _names.Length)
         {
-            throw new ArgumentException("Binding style or value count does not match the template.", nameof(count));
+            throw new ArgumentException("Binding style or value count does not match the template.", parameterName);
         }
     }
 
