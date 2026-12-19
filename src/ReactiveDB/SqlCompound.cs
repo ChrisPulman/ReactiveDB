@@ -137,9 +137,10 @@ internal static class SqlCompound
         }
 
         var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in result.Names)
+        for (var index = 0; index < result.Names.Length; index++)
         {
-            columns.Add(name, row => row[name]);
+            var name = result.Names[index];
+            columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], result.Origin?.Collations?[index]));
         }
 
         return SqlExtensions.Bind(result.Rows, SqlGrammar.Parse($"SELECT * FROM combined {text[tail..]}"), columns, cancellationToken, queries: queries) with { Origin = result.Origin };
