@@ -131,6 +131,11 @@ public sealed class LocalTableCacheTests
         }
 
         var results = await Task.WhenAll(reads);
+        var index = database.Current.Open(Definition).Current.Rows;
+        var late = System.Collections.Immutable.ImmutableArray.CreateRange(input);
+        var winner = cache.Publish(index, late, CancellationToken.None);
+        await Assert.That(winner.Equals(results[0])).IsTrue();
+        await Assert.That(winner.Equals(late)).IsFalse();
         foreach (var result in results)
         {
             await Assert.That(result.Length).IsEqualTo(size);

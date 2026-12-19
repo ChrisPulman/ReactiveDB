@@ -109,7 +109,37 @@ public sealed class LocalTableCache<TKey, TRow>
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var result = rows.MoveToImmutable();
+        return Publish(index, rows.MoveToImmutable(), cancellationToken);
+    }
+
+    /// <summary>Streams the currently captured table.</summary>
+    /// <returns>Typed rows.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IAsyncEnumerable<TRow> ReadAsync() => ReadAsync(CancellationToken.None);
+
+    /// <summary>Captures the current snapshot immediately and streams its rows with enumeration cancellation.</summary>
+    /// <param name="cancellationToken">Cancels materialization and enumeration.</param>
+    /// <returns>Rows in unspecified order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IAsyncEnumerable<TRow> ReadAsync(CancellationToken cancellationToken) => ReadCoreAsync(_capture(), cancellationToken);
+
+    /// <summary>Releases all retained indexes and arrays.</summary>
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _entries.Clear();
+            _retainedRows = 0;
+        }
+    }
+
+    /// <summary>Publishes a completed miss or reuses the array another reader published first.</summary>
+    /// <param name="index">Immutable source index.</param>
+    /// <param name="result">Rows materialized from this index.</param>
+    /// <param name="cancellationToken">Cancellation before publication.</param>
+    /// <returns>The winning array, or the original result if it exceeds the retention limit.</returns>
+    internal ImmutableArray<TRow> Publish(ImmutableDictionary<TKey, TRow> index, ImmutableArray<TRow> result, CancellationToken cancellationToken)
+    {
         if (result.Length <= _rowCapacity)
         {
             lock (_gate)
@@ -141,27 +171,6 @@ public sealed class LocalTableCache<TKey, TRow>
         }
 
         return result;
-    }
-
-    /// <summary>Streams the currently captured table.</summary>
-    /// <returns>Typed rows.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IAsyncEnumerable<TRow> ReadAsync() => ReadAsync(CancellationToken.None);
-
-    /// <summary>Captures the current snapshot immediately and streams its rows with enumeration cancellation.</summary>
-    /// <param name="cancellationToken">Cancels materialization and enumeration.</param>
-    /// <returns>Rows in unspecified order.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IAsyncEnumerable<TRow> ReadAsync(CancellationToken cancellationToken) => ReadCoreAsync(_capture(), cancellationToken);
-
-    /// <summary>Releases all retained indexes and arrays.</summary>
-    public void Clear()
-    {
-        lock (_gate)
-        {
-            _entries.Clear();
-            _retainedRows = 0;
-        }
     }
 
     /// <summary>Enumerates one captured version.</summary>
