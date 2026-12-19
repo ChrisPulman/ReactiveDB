@@ -3,34 +3,23 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Records = System.Collections.Immutable.ImmutableDictionary<object, ReactiveDB.SqlRecord>;
 
 namespace ReactiveDB;
 
-/// <summary>Restricts a scan to indexed equality candidates while retaining ordinary SQL predicate evaluation.</summary>
+/// <summary>Restricts a scan to the smallest exact indexed candidate set while retaining ordinary SQL predicate evaluation.</summary>
 internal static class SqlIndexScan
 {
-    /// <summary>One exact equality followed by another conjunct or the end of the predicate.</summary>
-    private static readonly Regex Equality = new(
-        @"\A\s*(?:\w+\.)?(?<column>\w+)\s*=\s*(?<literal>'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE)\s*(?:\z|AND\b)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+    /// <summary>Description of the declared primary key.</summary>
+    internal const string PrimaryKey = "PRIMARY KEY";
 
-    /// <summary>Cached constant-list syntax.</summary>
-    private static readonly Regex ListPredicate = new(
-        @"\A\s*(?:\w+\.)?(?<column>\w+)\s+IN\s*\(\s*(?<list>(?:(?:'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL)\s*,\s*)*(?:'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL))\s*\)\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+    /// <summary>Description of an unnamed unique constraint.</summary>
+    internal const string Unique = "UNIQUE";
 
-    /// <summary>Cached constant-list syntax.</summary>
-    private static readonly Regex ListLiteral = new(
-        @"'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
-
-    /// <summary>Selects a primary, unique or grouped lookup for a fully constrained key.</summary>
+    /// <summary>Selects a primary, unique or grouped lookup for a fully constrained key, or a constant-list probe.</summary>
     /// <param name="table">Captured table version.</param>
     /// <param name="statement">Query containing the predicate.</param>
     /// <param name="token">Query cancellation.</param>
@@ -38,148 +27,127 @@ internal static class SqlIndexScan
     internal static IAsyncEnumerable<SqlRecord> Read(SqlTable table, Match statement, CancellationToken token)
     {
         var filter = statement.Groups["filter"];
-        return filter.Success && !SqlSampling.Requested(statement) && table.HasIndexes && ReadList(table, filter.Value, token) is { } candidates
-            ? candidates
-            : ReadEquality(table, statement, token);
-    }
-
-    /// <summary>Reads equality index candidates.</summary>
-    /// <param name="table">Captured table.</param>
-    /// <param name="statement">Query statement.</param>
-    /// <param name="token">Cancellation token.</param>
-    /// <returns>Candidate rows.</returns>
-    private static IAsyncEnumerable<SqlRecord> ReadEquality(SqlTable table, Match statement, CancellationToken token)
-    {
-        var filter = statement.Groups["filter"];
         var snapshot = table.Data.Current;
-        if (filter.Success && !SqlSampling.Requested(statement) && table.HasIndexes
-            && Bind(table.Layout, filter.Value) is { } terms && ReadIndexedEquality(table, snapshot.Rows, terms, token) is { } candidates)
+        var rows = snapshot.Rows;
+        var statistics = SqlExplain.IsCapturing ? SqlStatistics.Find(table.Layout) : null;
+        var terms = filter.Success && !SqlSampling.Requested(statement) && (table.HasIndexes || statistics is not null)
+            ? SqlPredicateTerms.Bind(table.Layout, filter.Value)
+            : null;
+        var paths = Paths(table, rows, terms, token);
+        var best = Best(paths);
+        if (SqlExplain.IsCapturing)
         {
-            return candidates;
+            Explain(table.Layout, rows, (filter.Success, terms), (paths, best), statistics);
         }
 
-        SqlExplain.Scan("sequential", snapshot.Rows.Count);
-        return snapshot.ReadAsync(token);
+        return best is null ? snapshot.ReadAsync(token) : best.Read(rows, token);
     }
 
-    /// <summary>Reads exact equality candidates when a usable index exists.</summary>
+    /// <summary>Chooses the path with the fewest exact candidates, keeping the earliest on ties.</summary>
+    /// <param name="paths">Usable paths.</param>
+    /// <returns>The chosen path, or null for a sequential scan.</returns>
+    private static SqlAccessPath? Best(List<SqlAccessPath> paths)
+    {
+        SqlAccessPath? best = null;
+        foreach (var path in paths)
+        {
+            if (best is null || path.Candidates < best.Candidates)
+            {
+                best = path;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>Lists every exact access path usable by the recognized conjuncts.</summary>
     /// <param name="table">Captured table.</param>
     /// <param name="rows">Captured rows.</param>
-    /// <param name="terms">Bound equality conditions.</param>
-    /// <param name="token">Scan cancellation.</param>
-    /// <returns>Indexed candidates or null.</returns>
-    private static IAsyncEnumerable<SqlRecord>? ReadIndexedEquality(SqlTable table, Records rows, Dictionary<int, object> terms, CancellationToken token)
+    /// <param name="terms">Recognized conjuncts, or null when none can narrow the scan.</param>
+    /// <param name="token">Planning cancellation.</param>
+    /// <returns>Candidate paths in preference order for equal candidate counts.</returns>
+    private static List<SqlAccessPath> Paths(SqlTable table, Records rows, SqlPredicateTerm[]? terms, CancellationToken token)
     {
-        if (Key(terms, table.Layout.Positions) is { } primary)
+        List<SqlAccessPath> paths = [];
+        if (terms is null)
         {
-            if (SqlExplain.IsCapturing)
+            return paths;
+        }
+
+        var equalities = new Dictionary<int, SqlPredicateTerm>();
+        foreach (var term in terms)
+        {
+            if (term.Kind == SqlPredicateKind.Equality)
             {
-                SqlExplain.Scan("primary index", rows.ContainsKey(primary) ? 1 : 0);
+                _ = equalities.TryAdd(term.Offset, term);
+            }
+        }
+
+        AddEqualities(table, rows, equalities, paths);
+        foreach (var term in terms)
+        {
+            if (term.Kind != SqlPredicateKind.List)
+            {
+                continue;
             }
 
-            return SingleAsync(rows, primary, token);
+            AddPrimaryList(table.Layout.Positions, rows, term, paths, token);
+            AddUniqueLists(table.Indexes, term, paths);
+            AddLookupLists(table.Lookups, term, paths, token);
+        }
+
+        return paths;
+    }
+
+    /// <summary>Adds fully constrained equality keys.</summary>
+    /// <param name="table">Captured table.</param>
+    /// <param name="rows">Captured rows.</param>
+    /// <param name="equalities">First equality per column.</param>
+    /// <param name="paths">Destination.</param>
+    private static void AddEqualities(SqlTable table, Records rows, Dictionary<int, SqlPredicateTerm> equalities, List<SqlAccessPath> paths)
+    {
+        var positions = table.Layout.Positions;
+        if (Key(equalities, positions) is { } primary)
+        {
+            var candidates = rows.ContainsKey(primary) ? 1 : 0;
+            paths.Add(new("primary index", PrimaryKey, positions, candidates, 1, Consumed(equalities, positions), (source, cancel) => SingleAsync(source, primary, cancel)));
         }
 
         foreach (var index in table.Indexes)
         {
-            if (Key(terms, index.Positions) is not { } unique)
+            if (Key(equalities, index.Positions) is { } unique)
             {
-                continue;
+                var candidates = index.Entries.TryGetValue(unique, out var identity) ? 1 : 0;
+                var consumed = Consumed(equalities, index.Positions);
+                paths.Add(new("unique index", index.Name ?? Unique, index.Positions, candidates, 1, consumed, (source, cancel) => SingleAsync(source, identity, cancel)));
             }
-
-            var found = index.Entries.TryGetValue(unique, out var identity);
-            SqlExplain.Scan("unique index", found ? 1 : 0);
-            return SingleAsync(rows, identity, token);
         }
 
         foreach (var lookup in table.Lookups)
         {
-            if (Key(terms, lookup.Projection.Positions) is not { } group)
+            var key = lookup.Projection.Positions;
+            if (Key(equalities, key) is { } group)
             {
-                continue;
+                var identities = lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty);
+                paths.Add(new("lookup index", lookup.Projection.Name!, key, identities.Count, 1, Consumed(equalities, key), (source, cancel) => GroupAsync(source, identities, cancel)));
             }
-
-            var identities = lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty);
-            SqlExplain.Scan("lookup index", identities.Count);
-            return GroupAsync(rows, identities, token);
         }
-
-        return null;
     }
 
-    /// <summary>Reads exact single-column constant-list probes, leaving predicate evaluation intact.</summary>
-    /// <param name="table">Captured table.</param>
-    /// <param name="text">Complete predicate.</param>
-    /// <param name="token">Cancellation token.</param>
-    /// <returns>Indexed candidates, or null for unsupported predicates.</returns>
-    private static IAsyncEnumerable<SqlRecord>? ReadList(SqlTable table, string text, CancellationToken token)
-    {
-        var match = ListPredicate.Match(text);
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        var offset = table.Layout.Selectors.IndexOf(match.Groups["column"].Value);
-        if (offset < 0)
-        {
-            return null;
-        }
-
-        var keys = ListKeys(table.Layout, offset, match.Groups["list"].Value);
-        return keys is null ? null : ListOwners(table, offset, keys, token);
-    }
-
-    /// <summary>Resolves owners of single-column probe keys.</summary>
-    /// <param name="table">Captured table.</param>
-    /// <param name="offset">Column position.</param>
-    /// <param name="keys">Typed probe keys.</param>
-    /// <param name="token">Cancellation token.</param>
-    /// <returns>Candidate stream or null.</returns>
-    private static IAsyncEnumerable<SqlRecord>? ListOwners(SqlTable table, int offset, HashSet<object> keys, CancellationToken token)
-    {
-        var owners = ImmutableHashSet.CreateBuilder<object>();
-        var rows = table.Data.Current.Rows;
-        if (table.Layout.Positions.Length == 1 && table.Layout.Positions[0] == offset)
-        {
-            owners.UnionWith(keys);
-            RecordPrimaryList(rows, keys, token);
-        }
-        else if (Array.Find(table.Indexes, index => index.Positions.Length == 1 && index.Positions[0] == offset) is { } index)
-        {
-            foreach (var key in keys)
-            {
-                if (index.Entries.TryGetValue(key, out var identity))
-                {
-                    _ = owners.Add(identity);
-                }
-            }
-
-            SqlExplain.Scan("unique index IN", owners.Count);
-        }
-        else if (Array.Find(table.Lookups, lookup => lookup.Projection.Positions.Length == 1 && lookup.Projection.Positions[0] == offset) is { } lookup)
-        {
-            return ReadLookupList(rows, lookup.Groups, keys, token);
-        }
-        else
-        {
-            return null;
-        }
-
-        return GroupAsync(rows, owners.ToImmutable(), token);
-    }
-
-    /// <summary>Counts only primary keys present in the captured rows for EXPLAIN.</summary>
+    /// <summary>Adds a single-column primary key constant-list probe.</summary>
+    /// <param name="positions">Primary key columns.</param>
     /// <param name="rows">Captured rows.</param>
-    /// <param name="keys">Distinct probe keys.</param>
-    /// <param name="token">Scan cancellation.</param>
-    private static void RecordPrimaryList(Records rows, HashSet<object> keys, CancellationToken token)
+    /// <param name="term">Membership conjunct.</param>
+    /// <param name="paths">Destination.</param>
+    /// <param name="token">Planning cancellation.</param>
+    private static void AddPrimaryList(int[] positions, Records rows, SqlPredicateTerm term, List<SqlAccessPath> paths, CancellationToken token)
     {
-        if (!SqlExplain.IsCapturing)
+        if (positions is not [var position] || position != term.Offset)
         {
             return;
         }
 
+        var keys = term.Keys!;
         var candidates = 0;
         foreach (var key in keys)
         {
@@ -187,8 +155,158 @@ internal static class SqlIndexScan
             candidates += rows.ContainsKey(key) ? 1 : 0;
         }
 
-        SqlExplain.Scan("primary index IN", candidates);
+        var owners = keys.ToImmutableHashSet();
+        paths.Add(new("primary index IN", PrimaryKey, positions, candidates, keys.Count, [term], (source, cancel) => GroupAsync(source, owners, cancel)));
     }
+
+    /// <summary>Adds single-column unique constant-list probes.</summary>
+    /// <param name="indexes">Unique indexes.</param>
+    /// <param name="term">Membership conjunct.</param>
+    /// <param name="paths">Destination.</param>
+    private static void AddUniqueLists(SqlUniqueIndex[] indexes, SqlPredicateTerm term, List<SqlAccessPath> paths)
+    {
+        foreach (var index in indexes)
+        {
+            if (index.Positions is not [var position] || position != term.Offset)
+            {
+                continue;
+            }
+
+            var owners = ImmutableHashSet.CreateBuilder<object>();
+            foreach (var key in term.Keys!)
+            {
+                if (index.Entries.TryGetValue(key, out var identity))
+                {
+                    _ = owners.Add(identity);
+                }
+            }
+
+            var found = owners.ToImmutable();
+            paths.Add(new("unique index IN", index.Name ?? Unique, index.Positions, found.Count, term.Keys!.Count, [term], (source, cancel) => GroupAsync(source, found, cancel)));
+        }
+    }
+
+    /// <summary>Adds single-column grouped constant-list probes.</summary>
+    /// <param name="lookups">Lookup indexes.</param>
+    /// <param name="term">Membership conjunct.</param>
+    /// <param name="paths">Destination.</param>
+    /// <param name="token">Planning cancellation.</param>
+    private static void AddLookupLists(SqlLookupIndex[] lookups, SqlPredicateTerm term, List<SqlAccessPath> paths, CancellationToken token)
+    {
+        foreach (var lookup in lookups)
+        {
+            var positions = lookup.Projection.Positions;
+            if (positions is not [var position] || position != term.Offset)
+            {
+                continue;
+            }
+
+            var groups = lookup.Groups;
+            var keys = term.Keys!;
+            var candidates = 0;
+            foreach (var key in keys)
+            {
+                token.ThrowIfCancellationRequested();
+                candidates += groups.GetValueOrDefault(key, ImmutableHashSet<object>.Empty).Count;
+            }
+
+            paths.Add(new("lookup index IN", lookup.Projection.Name!, positions, candidates, keys.Count, [term], (source, cancel) => ReadLookupList(source, groups, keys, cancel)));
+        }
+    }
+
+    /// <summary>Reports access-path choice, estimates and statistics.</summary>
+    /// <param name="layout">Table columns.</param>
+    /// <param name="rows">Captured rows.</param>
+    /// <param name="predicate">Whether a WHERE clause exists, and its recognized conjuncts.</param>
+    /// <param name="choice">Usable indexed paths and the chosen one, which is null for a sequential scan.</param>
+    /// <param name="statistics">Published statistics for this table, if any.</param>
+    private static void Explain(
+        SqlLayout layout,
+        Records rows,
+        (bool Present, SqlPredicateTerm[]? Terms) predicate,
+        (List<SqlAccessPath> Paths, SqlAccessPath? Best) choice,
+        SqlTableStatistics? statistics)
+    {
+        foreach (var path in choice.Paths)
+        {
+            SqlExplain.Field("scan_considered", $"{path.Scan} {path.Describe(layout)}: {path.Candidates.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        var (estimate, residual) = choice.Best is { } best ? ExplainIndex(layout, best, predicate.Terms!, statistics) : ExplainSequential(rows, predicate.Terms, statistics);
+        SqlExplain.Field("statistics_version", statistics?.Version.ToString(CultureInfo.InvariantCulture) ?? "none");
+        if (statistics is null)
+        {
+            return;
+        }
+
+        SqlExplain.Field("statistics_fresh", statistics.Describes(rows).ToString());
+        if (predicate.Present)
+        {
+            SqlExplain.Field("filter_estimated_rows", residual is null ? "unknown" : Filtered(estimate, residual, statistics));
+        }
+    }
+
+    /// <summary>Reports a sequential scan.</summary>
+    /// <param name="rows">Captured rows.</param>
+    /// <param name="terms">Recognized conjuncts.</param>
+    /// <param name="statistics">Published statistics.</param>
+    /// <returns>Scan estimate and the conjuncts left to the filter.</returns>
+    private static (long Estimate, SqlPredicateTerm[]? Residual) ExplainSequential(Records rows, SqlPredicateTerm[]? terms, SqlTableStatistics? statistics)
+    {
+        SqlExplain.Scan("sequential", rows.Count);
+        return (Estimated(statistics?.Rows, rows.Count), terms);
+    }
+
+    /// <summary>Reports an indexed scan and its retained residual.</summary>
+    /// <param name="layout">Table columns.</param>
+    /// <param name="best">Chosen path.</param>
+    /// <param name="terms">Recognized conjuncts.</param>
+    /// <param name="statistics">Published statistics.</param>
+    /// <returns>Scan estimate and the conjuncts the probe does not guarantee.</returns>
+    private static (long Estimate, SqlPredicateTerm[]? Residual) ExplainIndex(SqlLayout layout, SqlAccessPath best, SqlPredicateTerm[] terms, SqlTableStatistics? statistics)
+    {
+        var index = best.Describe(layout);
+        SqlExplain.Scan(best.Scan, best.Candidates);
+        SqlExplain.Field("scan_index", index);
+        var residual = Array.FindAll(terms, term => Array.IndexOf(best.Consumed, term) < 0);
+        SqlExplain.Field("scan_residual", residual.Length == 0 ? "none" : string.Join(" AND ", Array.ConvertAll(residual, static term => term.Text)));
+        return (Estimated(statistics?.Estimate(index, best.Probes), best.Candidates), residual);
+    }
+
+    /// <summary>Reports a scan estimate and where it came from.</summary>
+    /// <param name="estimate">Statistics estimate, if available.</param>
+    /// <param name="candidates">Exact candidate count.</param>
+    /// <returns>Reported estimate.</returns>
+    private static long Estimated(long? estimate, long candidates)
+    {
+        SqlExplain.Field("scan_estimated_rows", (estimate ?? candidates).ToString(CultureInfo.InvariantCulture));
+        SqlExplain.Field("scan_estimate_source", estimate is null ? "exact" : "statistics");
+        return estimate ?? candidates;
+    }
+
+    /// <summary>Applies residual selectivities to a scan estimate.</summary>
+    /// <param name="estimate">Scan estimate.</param>
+    /// <param name="residual">Conjuncts left to the filter.</param>
+    /// <param name="statistics">Published statistics.</param>
+    /// <returns>Rounded invariant estimate.</returns>
+    private static string Filtered(long estimate, SqlPredicateTerm[] residual, SqlTableStatistics statistics)
+    {
+        var expected = (double)estimate;
+        foreach (var term in residual)
+        {
+            expected *= statistics.Selectivity(term);
+        }
+
+        return ((long)Math.Round(expected)).ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Selects the conjuncts that supply an index key.</summary>
+    /// <param name="equalities">First equality per column.</param>
+    /// <param name="positions">Key columns.</param>
+    /// <returns>Consumed conjuncts.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static SqlPredicateTerm[] Consumed(Dictionary<int, SqlPredicateTerm> equalities, int[] positions) =>
+        Array.ConvertAll(positions, position => equalities[position]);
 
     /// <summary>Reads one group directly or streams multiple disjoint groups.</summary>
     /// <param name="rows">Captured rows.</param>
@@ -206,21 +324,7 @@ internal static class SqlIndexScan
         {
             using var probe = keys.GetEnumerator();
             _ = probe.MoveNext();
-            var group = groups.GetValueOrDefault(probe.Current, ImmutableHashSet<object>.Empty);
-            SqlExplain.Scan("lookup index IN", group.Count);
-            return GroupAsync(rows, group, token);
-        }
-
-        if (SqlExplain.IsCapturing)
-        {
-            var candidates = 0;
-            foreach (var key in keys)
-            {
-                token.ThrowIfCancellationRequested();
-                candidates += groups.GetValueOrDefault(key, ImmutableHashSet<object>.Empty).Count;
-            }
-
-            SqlExplain.Scan("lookup index IN", candidates);
+            return GroupAsync(rows, groups.GetValueOrDefault(probe.Current, ImmutableHashSet<object>.Empty), token);
         }
 
         return LookupOwners(rows, groups, keys, token).ToAsyncEnumerable();
@@ -253,88 +357,29 @@ internal static class SqlIndexScan
         }
     }
 
-    /// <summary>Converts non-null list constants to index keys.</summary>
-    /// <param name="layout">Column layout.</param>
-    /// <param name="offset">Column offset.</param>
-    /// <param name="text">Constant list.</param>
-    /// <returns>Keys or null for incompatible constants.</returns>
-    private static HashSet<object>? ListKeys(SqlLayout layout, int offset, string text)
-    {
-        var keys = new HashSet<object>();
-        var literals = ListLiteral.Matches(text);
-        for (var index = 0; index < literals.Count; index++)
-        {
-            var literal = literals[index];
-            if (SqlConstants.ConvertLiteral(literal.ValueSpan) is not { } constant)
-            {
-                continue;
-            }
-
-            if (layout.Columns[offset].Probe(constant) is not { } key)
-            {
-                return null;
-            }
-
-            _ = keys.Add(key);
-        }
-
-        return keys;
-    }
-
-    /// <summary>Resolves typed constants only for simple conjunctions.</summary>
-    /// <param name="layout">Column bindings.</param>
-    /// <param name="text">Unconsumed predicate.</param>
-    /// <returns>Indexed values by column offset or null to scan normally.</returns>
-    private static Dictionary<int, object>? Bind(SqlLayout layout, string text)
-    {
-        var terms = new Dictionary<int, object>();
-        do
-        {
-            var match = Equality.Match(text);
-            if (!match.Success)
-            {
-                return null;
-            }
-
-            var offset = layout.Selectors.IndexOf(match.Groups["column"].Value);
-            if (offset < 0 || layout.Columns[offset].Probe(SqlConstants.ConvertLiteral(match.Groups["literal"].ValueSpan)!) is not { } value || !terms.TryAdd(offset, value))
-            {
-                return null;
-            }
-
-            text = text[match.Length..];
-        }
-        while (text.Length != 0);
-
-        return terms;
-    }
-
-    /// <summary>Constructs an exact key in index order.</summary>
-    /// <param name="terms">Converted values.</param>
+    /// <summary>Constructs an exact key in index order from a subset of the equality conjuncts.</summary>
+    /// <param name="terms">First equality per column.</param>
     /// <param name="positions">Ordered column positions.</param>
-    /// <returns>Lookup key or null if the terms do not match.</returns>
-    private static object? Key(Dictionary<int, object> terms, int[] positions)
+    /// <returns>Lookup key or null if any key column is unconstrained.</returns>
+    private static object? Key(Dictionary<int, SqlPredicateTerm> terms, int[] positions)
     {
-        if (positions.Length != terms.Count)
+        if (positions.Length == 0)
         {
             return null;
-        }
-
-        if (positions.Length == 1)
-        {
-            return terms.GetValueOrDefault(positions[0]);
         }
 
         var parts = new object?[positions.Length];
         for (var index = 0; index < parts.Length; index++)
         {
-            if (!terms.TryGetValue(positions[index], out parts[index]))
+            if (!terms.TryGetValue(positions[index], out var term))
             {
                 return null;
             }
+
+            parts[index] = term.Key;
         }
 
-        return new SqlCompositeKey(parts);
+        return parts.Length == 1 ? parts[0] : new SqlCompositeKey(parts);
     }
 
     /// <summary>Reads at most one owner from a captured primary index.</summary>
