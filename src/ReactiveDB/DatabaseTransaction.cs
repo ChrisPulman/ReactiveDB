@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 namespace ReactiveDB;
 
 /// <summary>Stages catalog and table changes for one transaction. Use from one logical writer.</summary>
+/// <remarks>Use the transaction only in its write callback. Await operations sequentially before returning; the staging catalog is not thread-safe.</remarks>
 [System.Diagnostics.DebuggerDisplay("Base version = {Basis.Version}")]
 public sealed partial class DatabaseTransaction : ISqlReturningExecutor
 {
@@ -59,6 +60,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <typeparam name="TRow">Immutable row type.</typeparam>
     /// <param name="definition">Table name and primary key extractor.</param>
     /// <returns>The writable table.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is null.</exception>
     /// <exception cref="InvalidOperationException">The name already exists.</exception>
     public Table<TKey, TRow> Create<TKey, TRow>(TableDefinition<TKey, TRow> definition)
         where TKey : notnull
@@ -79,6 +81,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <typeparam name="TRow">Stored row type.</typeparam>
     /// <param name="definition">Existing table identifier.</param>
     /// <returns>The transaction-local table.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is null.</exception>
+    /// <exception cref="KeyNotFoundException">No table matches the name.</exception>
+    /// <exception cref="InvalidCastException">The table has a different key or row type.</exception>
     public Table<TKey, TRow> Open<TKey, TRow>(TableDefinition<TKey, TRow> definition)
         where TKey : notnull
     {
@@ -88,9 +93,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
 
     /// <summary>Removes an existing table from this transaction.</summary>
     /// <param name="name">Table identifier.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="KeyNotFoundException">No table has this name.</exception>
+    /// <exception cref="InvalidOperationException">Another table references the target.</exception>
     public void Drop(string name)
     {
+        ArgumentNullException.ThrowIfNull(name);
         Relations = SqlRelations.Remove(Relations, name);
         if (!_writes.Remove(name) && !_originals.ContainsKey(name))
         {
