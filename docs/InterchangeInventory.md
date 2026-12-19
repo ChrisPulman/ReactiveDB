@@ -1,41 +1,120 @@
-# Interchange evidence inventory
+# Interchange and extension evidence inventory
 
-R19 inventory for chapters 17 and 19 of [TechnicalSpecification](../TechnicalSpecification.md), inspected at baseline `338388c8734869c37e6c4ad4b872fde77096ca9d`. Chapter 18 is tracked separately.
+R19 inventory for chapters 17 and 19 of [TechnicalSpecification](../TechnicalSpecification.md). Baseline is `83206324233e16784fadda41b5bdca881f054060` plus the R19 changes on branch `chrispulman-r19-interchange-inventory`. Chapter 18 is in [ColumnarFormatInventory](ColumnarFormatInventory.md).
 
-Verified means inspected source and test definitions. Target means a specification requirement. Missing means no matching implementation or acceptance evidence was identified at this baseline. Tests and Native AOT artifacts were not executed. Unmerged work is excluded.
+Status meanings:
+
+- **Implemented**: named TUnit tests assert the acceptance behavior.
+- **Partial**: the precise gap is stated.
+- **Not supported**: the capability is absent, and the cited test proves its deterministic rejection.
+
+Paths are relative to `src/ReactiveDB/` (source) and `tests/ReactiveDB.Tests/` (tests).
+
+## Architectural boundary
+
+Every interchange reader is a managed C# extension over a caller-owned `Stream` or `TextReader`. The SQL source must be the literal `'input'`. The engine itself never opens a path, glob or URL.
+
+`SqlInterchangeRejection.cs` turns the reachable unsupported surface into stable diagnostics:
+
+- `COPY`, `EXPORT DATABASE`, `IMPORT DATABASE`, `ATTACH` and `DETACH` raise `NotSupportedException("InterchangeUnsupported: …")`.
+- The SQL file readers (`read_csv*`, `read_json*`, `read_ndjson*`, `read_text`, `read_blob`, `read_parquet` and the Parquet metadata functions) raise `NotSupportedException` when they reach the database binder.
+- Format, lakehouse and connector sources (`read_avro`, `read_orc`, `read_xlsx`, `iceberg_scan`, `delta_scan`, `postgres_scan`, `mysql_scan`, `sqlite_scan`) raise `ExtensionNotBundled`.
+
+None of these messages echo paths or credentials. Proof is in `InterchangeRejectionTests.RejectsTransferStatements`, `RejectsPathTableFunctions` and `RejectsUnbundledSources`.
 
 ## Chapter 17
 
-| Contract | Verified baseline evidence | Target gaps and concrete followup |
-| --- | --- | --- |
-| 17.1 stream primitives | [Csv.cs](../src/ReactiveDB/Csv.cs), [CsvOptions.cs](../src/ReactiveDB/CsvOptions.cs), [CsvDictionaries.cs](../src/ReactiveDB/CsvDictionaries.cs), [JsonLines.cs](../src/ReactiveDB/JsonLines.cs). [CsvTests.cs](../tests/ReactiveDB.Tests/CsvTests.cs) defines `RoundTrip`, `InvalidInput`. [JsonLinesTests.cs](../tests/ReactiveDB.Tests/JsonLinesTests.cs) defines `ReadsRecords`, `WritesRecords`. | Primitive round trips do not prove independent consumer interoperability. Add externally produced fixtures and external verification of exported bytes. |
-| 17.2 discovery and ownership | [CsvQueryExtensions.cs](../src/ReactiveDB/CsvQueryExtensions.cs) defines `QueryCsvAsync`, `QueryCsvAutoAsync` bind caller readers using the literal input source. [CsvAutoQueryTests.cs](../tests/ReactiveDB.Tests/CsvAutoQueryTests.cs) defines `FragmentedReplay`, `StopsEarly`, `LinkedCancellation`. | General paths, ordered lists, globs, captured working directory, canonical root authorization, symlink handling, filename/Hive partitions and pruning are not established. Test unmatched globs, duplicate input paths, partition conflicts and two enumerators sharing a nonseekable source. |
-| 17.3 CSV dialect and inference | [CsvReadBoundaryTests.cs](../tests/ReactiveDB.Tests/CsvReadBoundaryTests.cs) defines `QuotedFieldsAcrossReads`, `MalformedDataHasContext`, `FinalTerminators`, `NullReader`. [CsvDialectTests.cs](../tests/ReactiveDB.Tests/CsvDialectTests.cs) defines `InvalidCharacters`, `NullArguments`. [CsvAutoQueryTests.cs](../tests/ReactiveDB.Tests/CsvAutoQueryTests.cs) defines `DetectsDialect`, `HeaderVariants`, `InvalidBinding`, `OversizedRecord`. | Automatic dialect sampling still requires explicit column converters. it is not full logical type inference. Missing contract evidence includes option aliases, multibyte delimiters, exact numeric candidate elimination, date formats, schema union, null spelling policies and sniff output. Add sampled overflow, ambiguous dates, unknown schema names and conflicting aliases. |
-| 17.4 CSV writing | [CsvDictionariesTests.cs](../tests/ReactiveDB.Tests/CsvDictionariesTests.cs) defines `RoundTrip`, `InvalidExport`. [CsvDialectTests.cs](../tests/ReactiveDB.Tests/CsvDialectTests.cs) defines `RoundTrip`. | SQL COPY writer parity, all output options, empty header-only relations, nested-value policy, exact temporal/decimal round trips and staged publication require separate evidence. Test failed writes without publication and null-spelling string collisions. |
-| 17.5 JSON | [JsonLinesQueryExtensions.cs](../src/ReactiveDB/JsonLinesQueryExtensions.cs) defines `QueryJsonLinesAsync`, `QueryJsonObjectsAsync`. [JsonObjectStream.cs](../src/ReactiveDB/JsonObjectStream.cs). [JsonObjectStreamTests.cs](../tests/ReactiveDB.Tests/JsonObjectStreamTests.cs) defines `Reads`, `Rejects`, `Validates`, `BufferedFragmentedDocument`, `LinkedCancellation`. [JsonLinesQueryTests.cs](../tests/ReactiveDB.Tests/JsonLinesQueryTests.cs) defines `Invalid`, `NullRecord`. | Raw object streaming does not establish relational nested schema inference, union by name, duplicate-key policy across every JSON API, exact inferred decimals or every writer mode. Add invalid UTF8/BOM, depth/size boundaries, missing versus null properties and independent array/NDJSON exports. |
-| 17.6 COPY and transfer | Existing C# serializers above are the verified reusable components. | General SQL COPY FROM/TO and logical EXPORT/IMPORT DATABASE are not established. Implement atomic import rollback on a late conversion error, consistent snapshot export, staged overwrite/append, partition file rotation, versioned manifest validation, dependency ordering and rejection of escaping manifest paths. Native backup is not portable logical export. |
-| 17.7 whole-file input | [BlobReadQueryExtensions.cs](../src/ReactiveDB/BlobReadQueryExtensions.cs) defines `QueryBlobReadAsync`, bounded caller stream binding for read_blob/read_text with explicit filename and timestamp. [BlobReadQueryTests.cs](../tests/ReactiveDB.Tests/BlobReadQueryTests.cs) defines `TextMetadata`, `Binary`, `Invalid`, `EnumerationToken`. | This is not filesystem discovery or remote transport. Add remote adapter capabilities, redirect authorization, redacted secrets, paginated listings, changed-object validators, checked ranges, bounded retries and staged remote publication. Codec negotiation, gzip/Zstandard independent fixtures, truncated frames and expansion limits remain unqualified. |
-| 17.8 diagnostics and acceptance | [CsvReadBoundaryTests.cs](../tests/ReactiveDB.Tests/CsvReadBoundaryTests.cs) defines `MalformedDataHasContext`. [JsonLinesTests.cs](../tests/ReactiveDB.Tests/JsonLinesTests.cs) defines `RejectsInvalid`, `ValidatesArguments`, `EnumerationCancellation`, `EarlyStopAndSourceFailure`. | No shared bounded reject catalog or complete stable redacted error taxonomy is established. Add reject limits, physical versus logical locations, conversion paths and tests ensuring cancellation, authorization and compression corruption cannot be ignored as data errors. All chapter acceptance cases need explicit executable traceability before closure. |
+### Acceptance identifiers
 
-[ReactiveStreamsExtensions.cs](../src/ReactiveDB/ReactiveStreamsExtensions.cs) supplies `ToSignal`, `ForEachSignal`, `InsertInto`, `ObserveQuery`, `ExecuteSqlSignal` and `ExecuteReturningSignal`. [StreamTests.cs](../tests/ReactiveDB.Tests/StreamTests.cs) defines `SignalPreservesRows`, `AsyncSignalProcessesRows`, `RejectsNullArguments`, `CallbackErrorsPropagate`, `InsertStreams` and `InsertOnSubscription`. These demonstrate scoped reactive bridge intent, not remote connectors or unrestricted streaming import. Extend qualification to abandoned enumeration, callback cancellation and every resource ownership boundary.
+| ID | Status | Verified tests | Gap |
+| --- | --- | --- | --- |
+| IO-01 | Partial | `CsvReadBoundaryTests.QuotedFieldsAcrossReads`, `CsvDifferentialTests.SeededFragmentation`, `CsvReadBoundaryTests.FinalTerminators`, `CsvTests.Boundaries` | Splits are seeded, not exhaustive over every two-buffer split. Header use goes through `CsvDictionaries`, not SQL `header=true`. |
+| IO-02 | Partial | `CsvReadBoundaryTests.MalformedDataHasContext`, `CsvTests.InvalidInput` | The insert half needs COPY FROM, which is not supported. |
+| IO-03 | Partial | `CsvQueryTests.QueriesReader` (empty quoted vs unquoted null), `CsvInterchangeTests.RejectsReaderOptions` | SQL `header`/`columns` options are rejected rather than applied. |
+| IO-04 | Partial | `CsvInterchangeTests.RejectsValuesOutsideSample` (fixed Int64/Double/Boolean schema, then a column-named error without the value), `CsvInterchangeTests.KeepsPublishedSchemaAfterSample`, `CsvInferenceTests.BoundedReplay` | No `ignore_errors` and no reject capture. |
+| IO-05 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` | Multi-file and union-by-name reads need path binding. |
+| IO-06 | Partial | `JsonAutoQueryTests.ReplaysRows` (array mode, absent key gives null), `JsonAutoQueryTests.TypedValues` (nested array kept as one value), `JsonInterchangeTests.DistinguishesMissingFromNullInRawMode` | No full-file sampling (`sample_size = -1`). Keys first seen after the sample are dropped. |
+| IO-07 | Partial | `JsonInterchangeTests.PreservesExactNumbers` (`9007199254740993` as Int64, `1234567890.123456789` as decimal), `JsonInterchangeTests.RejectsInvalidEncoding` (invalid UTF-8, overlong, surrogate, repeated BOM), `JsonObjectStreamTests.Validates` | No relational JSON writer, so no write/reread. |
+| IO-08 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`COPY … TO`) | No COPY and no JSON array writer. |
+| IO-09 | Partial | `CsvCancellationTests.LargeFields`, `CsvInferenceTests.Guards`, `JsonObjectStreamTests.LinkedCancellation`, `ParquetWriteTests.CancelledStreamWriteLeavesOpenPartialOutput`, `ParquetExportTests.ExportPreservesDestination` | No CSV/JSON decompression, remote upload or COPY transaction. |
+| IO-10 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` | No globs, Hive partitions or filename columns. |
+| IO-11 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`EXPORT DATABASE`, `IMPORT DATABASE`) | Native `.dbrx` stream backup is not logical export. |
+| IO-12 | Partial | `BlobReadQueryTests.Binary` (zero-length content), `BlobReadQueryTests.EnumerationToken`, `BlobReadQueryTests.Invalid` | Single stream only. No glob semantics. |
+| IO-13 | Not supported | — | CSV and JSON have no compression layer, so nothing is reachable. Parquet codec corruption is covered in chapter 18. |
+| IO-14 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` (URL arguments) | No remote adapters. |
+
+### Section contracts
+
+| Section | Status | Evidence | Gap |
+| --- | --- | --- | --- |
+| 17.2 resolution and ownership | Partial | Caller streams stay open. Sampling replays non-seekable input once (`CsvAutoReplayReader.cs`; `CsvAutoQueryTests.FragmentedReplay`, `CsvAutoQueryTests.StopsEarly`, `CsvAutoQueryTests.LinkedCancellation`). | Paths, lists, globs, partitions and access roots are not available (rejected). |
+| 17.3 CSV read and inference | Partial | `CsvInferenceExtensions.cs`. Tests: `CsvInferenceTests.InfersScalars`, `CsvAutoQueryTests.DetectsDialect`, `CsvInterchangeTests.AmbiguousDatesRemainText` (only ISO dates infer, so `01/02/2024` stays text), `CsvInterchangeTests.RejectsValuesOutsideSample` | No SQL options: `delim`/`sep`, `nullstr`, `columns`, `types` and `sample_size` are all rejected (`CsvInterchangeTests.RejectsReaderOptions`). Decimals infer as double. No escape or comment options. No sniff output. |
+| 17.4 CSV writing | Partial | `Csv.cs`. Tests: `CsvTests.RoundTrip`, `CsvDialectTests.RoundTrip`, `CsvDictionariesTests.RoundTrip`, `CsvRoundtripGeneratedTests.GeneratedRecordsRoundtrip` | Fixed policy (null is an empty unquoted field, empty string is `""`). No null spelling, quoting, newline or temporal options, and no COPY TO. |
+| 17.5 JSON | Partial | `JsonObjectStream.cs` accepts one leading UTF-8 BOM and rejects invalid UTF-8. The parser depth bound of 64 applies to raw objects and inference alike. Tests: `JsonInterchangeTests.AcceptsLeadingByteOrderMark`, `JsonInterchangeTests.RejectsInvalidEncoding`, `JsonInterchangeTests.BoundsDepth`, `JsonObjectStreamTests.Rejects` (size bound), `JsonLinesTests.BoundedGrowth` | No relational writer or array output. Depth is not configurable. Duplicate keys resolve as case-insensitive last-wins, which is untested. |
+| 17.6 COPY and database transfer | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` | `TableIngestionExtensions.IngestAsync` is a C# API that commits per chunk. |
+| 17.7 remote, compression, whole file | Partial | `BlobReadQueryExtensions.cs`, `BlobReadQueryTests.TextMetadata` (strict UTF-8, byte limit) | No remote or compression support. |
+| 17.8 rejects and diagnostics | Partial | `CsvReadBoundaryTests.MalformedDataHasContext` (record and field), JSON path in `JsonAutoColumn.cs`, column-named CSV inference errors | No reject tables, `ignore_errors` or stable error-code catalog. |
+
+Counts for chapter 17:
+
+- Acceptance IDs: 0 implemented, 8 partial, 6 not supported.
+- Sections: 0 implemented, 6 partial, 1 not supported.
 
 ## Chapter 19
 
-| Contract | Verified baseline / missing implementation | Required followup evidence |
-| --- | --- | --- |
-| 19.1 boundary | [SqlExtensions.cs](../src/ReactiveDB/SqlExtensions.cs) uses explicit column delegates. [CatalogFunctionsTests.cs](../tests/ReactiveDB.Tests/CatalogFunctionsTests.cs) defines `Context`, `Errors` cover built-in context functions. | Neither is a public extension ABI. Publish capabilities per implementation and persistence version. |
-| 19.2 registration, INSTALL/LOAD, lifetimes | Missing generated descriptor registry, static activation service and extension catalog. C# extension methods are not SQL extension installation. | EXT-01/02/03 requires idempotent installation, missing versus dynamic-code diagnostic, atomic failed activation, dependency cycles, signature conflicts, immutable running versions and exact resource disposal. |
-| 19.3 governance | Missing extension-specific policy-aware service contract. | Denied roots, symlinks, redirect endpoint checks, credential redaction, exhausted budgets, cancellation and retry classification. Static trusted code must not be advertised as sandboxed. |
-| 19.4 scalar, aggregate and table UDFs | No public descriptor-based registration API identified. Built-in SQL evaluators do not establish this contract. | EXT-04/05/06 requires strict-null callback bypass, volatility counters, result type mismatch, overload ambiguity, aggregate combine/spill/disposal and residual-filter equivalence with cancellation during async wait. |
-| 19.5 connectors and languages | No attached external relational provider or authenticated worker protocol identified. | PostgreSQL, MySQL and SQLite-compatible capability matrices. schema-change detection, exact types, parameterized remote SQL, local residuals, isolation disclosure and pre-write rejection of unsupported atomic cross-resource writes. EXT-07 must verify denied redirects without credential forwarding. Worker crashes must release buffers without retrying effects implicitly. |
-| 19.6 spatial | No complete managed geometry extension identified. | EXT-08 requires WKT/WKB/GeoJSON round trips, malformed counts, nonfinite coordinates, boundary contains/intersects, indexed equivalence, CRS axis order and missing grids. |
-| 19.7 full text | No versioned persisted inverted-index extension identified. | EXT-09 requires article fixture, rebuild/staleness, analyzer identity on reopen, escaped names and transactional posting removal. |
-| 19.8 approximate vectors | Scalar/list computations do not establish a persisted approximate index. | EXT-10 requires dimensions, nonfinite inputs, zero norms, duplicate ties, declared metric/recall fixture, transactional maintenance and graph-version rejection on reopen. |
-| 19.9 locale | No complete pinned-data managed locale extension identified. | EXT-11 requires normalization, Turkish casing, shared equality/group/order semantics, DST gaps/ambiguities, sort-key data versions and dependent-index invalidation. |
-| 19.10 adapters/lakehouse | No complete spreadsheet, Avro, ORC, geospatial or lakehouse adapter contract identified. Chapter 18 format internals are outside this inventory. | Publish individual capability matrices. Reject unsupported encrypted containers/codecs/features. pin snapshots, apply deletes and stable field IDs, test missing files, conflict/cancellation/crash behavior and operation-owned orphan cleanup. Metadata parsing alone cannot qualify read/write support. |
-| 19.11 advanced families | Built-in operators do not prove an extension custom-type or graph/sketch protocol. | Declare type hash/equality/cast/serialization identity, sketch seed/version compatibility, graph cycle/resource behavior and experimental capability binding failures. |
-| 19.12 acceptance | Specification examples are targets, not test execution evidence. | Map every EXT acceptance identifier to implementation and executable tests. include packaged Native AOT consumers on both frameworks and supported architectures. |
+### Acceptance identifiers
 
-## AOT and qualification boundary
+| ID | Status | Verified tests | Gap |
+| --- | --- | --- | --- |
+| EXT-01 | Implemented | `StaticExtensionLifecycleTests.LoadsOnceAndDisposesInReverseOrder`, `DatabaseExtensionCommandTests.MemoryActivation` (repeated INSTALL/LOAD/FORCE INSTALL, one activation, catalog version unchanged), `StaticExtensionCommandDispatcherTests.InstallationAndLoading` | — |
+| EXT-02 | Implemented | `InterchangeRejectionTests.RejectsUnbundledExtensions` (`ExtensionNotBundled` for httpfs, iceberg, delta, postgres and missing_extension, with no installation and no version change), `InterchangeRejectionTests.RejectsDynamicExtensions` (`DynamicExtensionUnsupported` for `'remote/plugin.dll'`, URLs and `plugin.dll`), `SqlExtensionCommandTests.Invalid` | — |
+| EXT-03 | Partial | `StaticExtensionLifecycleTests.FailureRollsBackStaging`, `StaticExtensionLifecycleTests.CancellationRollsBack`, `StaticExtensionCatalogSnapshotTests.FailedActivation` | Rollback is per descriptor. There is no per-function registration failure fixture. |
+| EXT-04 | Partial | `BoundScalarFunctionTests.Execution` (strict-null bypass and volatility) | `BoundScalarFunction` and `ScalarDispatchRegistry` are internal and not bound by SQL. There is no public UDF registration. |
+| EXT-05 | Not supported | — | No aggregate UDF contract. Unreachable. |
+| EXT-06 | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` (unknown table sources are deterministic) | No table-function UDF contract. |
+| EXT-07 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`ATTACH`), `InterchangeRejectionTests.RejectsUnbundledSources` (`postgres_scan`, `mysql_scan`, `sqlite_scan`) | No connectors. |
+| EXT-08 | Partial | `SqlSpatialIntegrationTests.DocumentedPointIntersection`, `SqlSpatialIntegrationTests.CoordinatePredicates` (boundary containment is false, intersection is true), `SpatialEnvelopeIndexTests.MatchesScan`, `SpatialJoinTests.MatchesScan` | Indexed and sequential results are compared only at component level. No SQL R-tree. |
+| EXT-09 | Partial | `FullTextExhaustiveReferenceTests.SpecificationArticleAcceptance`, `Bm25PostingIndexTests.Articles`, `FullTextIndexCatalogTests.Lifecycle` | No `PRAGMA create_fts_index` or `match_bm25` SQL. No checkpoint or reopen persistence. |
+| EXT-10 | Partial | `ApproximateVectorGraphTests.FixtureRecall`, `ApproximateVectorGraphTests.GraphOwnsInputAndValidatesQuery`, `ExactVectorIndexDifferentialTests.ExhaustiveRanking` | Not exposed in SQL. No persisted graph version or reopen. |
+| EXT-11 | Partial | `SqlCollationTests.Policies`, `CollateBindingTests.Columns` | No `icu` descriptor, pinned locale data or index invalidation. |
+| EXT-12 | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` (`iceberg_scan`, `delta_scan`), `InterchangeRejectionTests.RejectsUnbundledExtensions` (`iceberg`, `delta`) | No lakehouse adapters. |
+| EXT-13 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`COPY … TO`) | No remote writes. |
+| EXT-14 | Not supported | — | No per-application extension AOT publish matrix. The packaged Native AOT consumer covers bundled spatial only. |
 
-The generated `JsonTypeInfo` path in JsonLines and explicit SQL column accessors are source-level AOT-friendly mechanisms. This inspection did not publish or execute a Native AOT artifact and does not certify trimming, platform support, external interoperability or 100% coverage. Every future adapter must use rooted managed delegates/serializers without executable downloads or reflection fallback. Qualification must record the exact commit, package/artifact hashes, framework, runtime identifier, independent fixtures, completed test count and malformed-input results. Missing capabilities remain R19 followups. this inventory closes no implementation readiness blocker.
+### Section contracts
+
+| Section | Status | Evidence | Gap |
+| --- | --- | --- | --- |
+| 19.1 boundary | Partial | `DatabaseExtensionFactory.cs`, `SqlExtensions.cs` | Extension state is not persisted in `.dbrx`. |
+| 19.2 registry | Partial | `StaticExtensionRegistry.cs`, `StaticExtensionDescriptor.cs`. Tests: `StaticExtensionRegistryTests.InvalidGraphs`, `StaticExtensionRegistryTests.InvalidDescriptors` | Descriptors are hand-written, not source-generated, and internal. |
+| 19.2.1 INSTALL/LOAD | Implemented | EXT-01 and EXT-02 tests, `DatabaseExtensionCommandTests.FileFailures` | — |
+| 19.2.2 catalog relation | Partial | `SqlExtensionCatalog.cs`. Tests: `SqlExtensionCatalogTests.QueriesCapturedMetadata`, `ExtensionCatalogVisibilityTests.CapturesBeforeEnumeration` | `failure_code` is never populated by the dispatcher. No persisted-object dependency error. |
+| 19.3 governance | Partial | `ExtensionHostPolicy.cs`, `ExtensionResourceBudget.cs`. Tests: `ExtensionHostPolicyTests.GrantsAndSnapshots`, `ExtensionHostAsyncTests.HeldLeaseAndRollback` | The policy is not wired into activation. No path, endpoint or secret services. |
+| 19.4.1 scalar UDF | Partial | EXT-04 | Internal only. |
+| 19.4.2 aggregate UDF | Not supported | — | Unreachable. |
+| 19.4.3 table UDF | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` | — |
+| 19.5 connectors and languages | Not supported | EXT-07 | — |
+| 19.6 spatial | Partial | WKT, WKB and GeoJSON: `WktGeometryTests.RoundTrip`, `WkbGeometryTests.RejectsInvalid`, `SqlSpatialGeoJsonTests.RoundTrip`. Transforms: `SqlSpatialTransformTests.Shapes`. Geodesics: `EllipsoidGeodesicTests.DeclaredModels`. | Predicates are point-against-polygon. Small built-in CRS set. In-memory envelope index only. |
+| 19.7 full text | Partial | EXT-09 | No SQL surface or persistence. |
+| 19.8 vectors | Partial | `VectorTests.Metrics`, `VectorTests.Invalid`, EXT-10 | No SQL index or persistence. |
+| 19.9 locale | Partial | EXT-11 | Built-in collations only. |
+| 19.10 adapters and lakehouse | Not supported | EXT-12 | — |
+| 19.11 advanced families | Partial | Built-in HLL and recursive CTEs only | No custom-type, sketch-merge or experimental-flag contracts. |
+
+Counts for chapter 19:
+
+- Acceptance IDs: 2 implemented, 6 partial, 6 not supported.
+- Sections: 1 implemented, 10 partial, 4 not supported.
+
+## Scope decisions required
+
+These are outside a pure-C# embedded engine, or each is a large separate design. They are listed with their current tested rejection.
+
+- SQL file paths, globs, Hive partitions and remote HTTP or object storage for every reader (`InterchangeUnsupported`).
+- `COPY FROM/TO` and `EXPORT/IMPORT DATABASE` (`InterchangeUnsupported`).
+- PostgreSQL, MySQL and SQLite connectors, plus `ATTACH` (`InterchangeUnsupported` / `ExtensionNotBundled`). Managed wire-protocol drivers would be required.
+- Avro, ORC, spreadsheet, Iceberg and Delta adapters (`ExtensionNotBundled`).
+- Public scalar, aggregate and table UDF registration (EXT-04–06).
+- SQL surfaces and `.dbrx` persistence for full-text, vector and spatial indexes (EXT-08–10).
+- Pinned ICU-grade collation data (EXT-11).
+- External language workers (19.5).
