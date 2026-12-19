@@ -26,3 +26,17 @@ Measured on 2026-12-19 using .NET 10.0.14, Windows 11, Intel Core i7-12650H, `DO
 | Sixteen clients with bounded batching | 1.226 ms | 511.51 KB |
 
 This shared-host short run reduced managed allocation by about 73%, while the observed mean time was about 6% higher. The 99.9% confidence margins were approximately 1.08 ms for both paths; this is an illustrative allocation comparison, not evidence of a throughput gain. File-backed throughput was not measured. Run longer isolated measurements with representative row sizes and storage before choosing bounds.
+
+## Read committed telemetry locally
+
+Create a [local table cache](LocalTableCache.md) once per table on an open `DatabaseFile` or `Database`. Use the same instance for repeated reads.
+
+```csharp
+var cache = database.WithLocalCache(readings, maxSnapshots: 2, maxRows: 65_536);
+var before = database.Current;
+long version = await ingestion.InsertAsync(reading, admissionCancellation);
+var currentRows = await cache.ReadAllAsync(cancellationToken);
+var previousRows = await cache.ReadAllAsync(before, cancellationToken);
+```
+
+The acknowledgement means the batch was published. A new read may also see later commits. Pass an explicit snapshot to pin a view. A failed batch publishes no new table version. After closing and reopening a file, bind a new cache to the reopened handle. The cache is in memory and its contents do not replace durable storage.

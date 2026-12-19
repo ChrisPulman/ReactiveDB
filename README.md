@@ -276,6 +276,12 @@ Console.WriteLine(removed[0]["region"]); // West
 
 The signal runs the statement once per subscription. A second subscription here would emit no rows because the order has already been deleted. Results are buffered before publication. Use `ExecuteSqlAsync` without a `RETURNING` clause when you only need a count.
 
+## Concurrent telemetry and local caching
+
+Share one [IoT ingestion queue](docs/iot-ingestion.md) across producers writing to a typed table. Configure capacity, maximum rows per batch and collection time. Await each insert to learn whether its batch committed. A duplicate key fails the whole batch. Writers outside the queue can still encounter transaction conflicts.
+
+For repeated reads, bind a [local table cache](docs/LocalTableCache.md) to the database, open file or a fixed snapshot. Set limits for retained versions and rows. Database-bound reads follow committed changes while a pinned snapshot continues to show its original rows. Cached data stays in memory.
+
 ## File-backed databases
 
 A new path such as `numbers` becomes `numbers.dbrx`. Existing extensionless databases and explicit filenames keep their original names. Use `DatabaseFile.FileExtension` when building file picker filters. The following example is a separate complete console program.

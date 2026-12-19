@@ -58,6 +58,26 @@ public sealed class IoTIngestionTests
     /// <summary>Typed telemetry identifier.</summary>
     private static readonly TableDefinition<int, int> Rows = new("telemetry", static value => value);
 
+    /// <summary>Checks cache visibility at successful and failed acknowledgement boundaries.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CacheFollowsPublication()
+    {
+        var database = await CreateAsync();
+        var cache = database.WithLocalCache(Rows);
+        await using var ingestion = new IoTIngestion<int, int>(database, Rows, QueueCapacity, 1, TimeSpan.Zero);
+        _ = await ingestion.InsertAsync(1);
+        var snapshot = database.Current;
+        var first = await cache.ReadAllAsync();
+        await Assert.That(first.Length).IsEqualTo(1);
+        await Assert.That(first[0]).IsEqualTo(1);
+        await Assert.That(async () => await ingestion.InsertAsync(1)).Throws<InvalidOperationException>();
+        await Assert.That((await cache.ReadAllAsync()).Equals(first)).IsTrue();
+        _ = await ingestion.InsertAsync(SecondRow);
+        await Assert.That((await cache.ReadAllAsync()).Length).IsEqualTo(SecondRow);
+        await Assert.That((await cache.ReadAllAsync(snapshot)).Length).IsEqualTo(1);
+    }
+
     /// <summary>Checks many producers with a queue smaller than a batch.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -234,8 +254,11 @@ public sealed class IoTIngestionTests
             await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
             {
                 _ = await database.WriteAsync(CreateTable, CancellationToken.None);
+                var cache = database.WithLocalCache(Rows);
+                await Assert.That((await cache.ReadAllAsync()).IsEmpty).IsTrue();
                 await using var ingestion = new IoTIngestion<int, int>(database, Rows);
                 var results = await Task.WhenAll(SubmitRows(ingestion, DurableRows));
+                await Assert.That((await cache.ReadAllAsync()).Length).IsEqualTo(DurableRows);
                 foreach (var version in results)
                 {
                     await Assert.That(version <= database.Current.Version).IsTrue();
@@ -244,6 +267,8 @@ public sealed class IoTIngestionTests
 
             await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
             await Assert.That(recovered.Current.Open(Rows).Current.Rows.Count).IsEqualTo(DurableRows);
+            var bounded = recovered.WithLocalCache(Rows, DurableRows);
+            await Assert.That((await bounded.ReadAllAsync()).Length).IsEqualTo(DurableRows);
         }
         finally
         {
