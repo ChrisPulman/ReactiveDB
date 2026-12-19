@@ -38,7 +38,7 @@ ReleasedPackageFixtureTests checks these hashes. It opens the pair with the curr
 
 ## Released package rollback acceptance
 
-`scripts/ReleasedStorageRollback.cs` runs the real pinned released package in a separate process. It needs network access to nuget.org:
+`scripts/ReleasedStorageRollback.cs` runs the real pinned released package in a separate process. It runs in pull-request verification and needs network access to nuget.org:
 
 ```sh
 dotnet run --file scripts/ReleasedStorageRollback.cs -p:TargetFramework=net10.0 -p:TreatWarningsAsErrors=true
