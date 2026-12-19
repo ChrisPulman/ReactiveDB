@@ -33,6 +33,7 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
     /// <param name="queries">Bound subquery values.</param>
     /// <returns>Lazy sequence and output names.</returns>
     /// <exception cref="FormatException">Invalid argument list or unsupported function.</exception>
+    /// <exception cref="NotSupportedException">A known external file, format or connector source is not available from SQL.</exception>
     internal static SqlResult Bind(Match statement, bool right, Match projection, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
         var groups = statement.Groups;
@@ -44,7 +45,7 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
 
         if (!IsSeries(name))
         {
-            throw new FormatException("Unsupported table function.");
+            throw SqlInterchangeRejection.TableFunction(name);
         }
 
         var arguments = groups[right ? "rightArgs" : "args"].Value;

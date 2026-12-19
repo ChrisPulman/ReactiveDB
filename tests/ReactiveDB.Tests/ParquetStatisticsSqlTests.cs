@@ -70,6 +70,15 @@ public sealed class ParquetStatisticsSqlTests
         await Assert.That(absent["stats_null_count"]).IsNull();
         await Assert.That(absent["stats_min_raw"]).IsNull();
         await Assert.That(absent["min_is_exact"]).IsNull();
+        string[] absentColumns =
+        [
+            "stats_distinct_count", "stats_min", "stats_max", MinimumValueColumn, "stats_max_value", "stats_max_raw", "stats_min_value_raw", "stats_max_value_raw", "max_is_exact",
+        ];
+        foreach (var name in absentColumns)
+        {
+            await Assert.That(absent[name]).IsNull();
+        }
+
         await Assert.That(absent["column_id"]).IsEqualTo(0L);
         await Assert.That(absent["encodings"]).IsEqualTo("0");
         await using var stored = Fixture(new() { [Wire3] = 0L, [Wire4] = 1L, [Wire6] = Array.Empty<byte>(), [Wire8] = false });
