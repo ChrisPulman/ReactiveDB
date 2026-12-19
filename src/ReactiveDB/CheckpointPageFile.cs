@@ -175,7 +175,7 @@ internal static class CheckpointPageFile
         var generation = BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(GenerationOffset));
         var chain = new CheckpointPageChain(BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(CatalogOffset)), count, generation);
         var payload = await chain.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
-        var document = JournalRecoveryWork.Parse(payload, cancellationToken);
+        var document = await JournalRecoveryWork.ParseAsync(payload, cancellationToken).ConfigureAwait(false);
         if (!Matches(document.RootElement, BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(SequenceOffset)), new(superblock.AsSpan(CommitOffset, GuidSize))))
         {
             document.Dispose();

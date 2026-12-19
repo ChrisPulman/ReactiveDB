@@ -66,7 +66,7 @@ To reproduce a capture with new commit IDs, append `-- --capture 0.0.1-alpha.3 <
 
 ## Released package rollback acceptance
 
-`scripts/ReleasedStorageRollback.cs` runs the real pinned released package in a separate process. It needs network access to nuget.org:
+`scripts/ReleasedStorageRollback.cs` runs the real pinned released package in a separate process. It runs in pull-request verification and needs network access to nuget.org:
 
 ```sh
 dotnet run --file scripts/ReleasedStorageRollback.cs -p:TargetFramework=net10.0 -p:TreatWarningsAsErrors=true

@@ -87,7 +87,7 @@ internal static class SqlJsonAggregate
             return null;
         }
 
-        using var document = System.Text.Json.JsonDocument.Parse($"[{text}]");
+        using var document = SqlJsonText.Parse($"[{text}]");
         return ((System.Text.Json.Nodes.JsonArray)SqlJsonSchema.Infer(document.RootElement))[0]!.ToJsonString();
     }
 }

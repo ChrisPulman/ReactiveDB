@@ -382,7 +382,8 @@ public static class SqlExtensions
             if (RequiresMaterialization)
             {
                 var results = await GroupResultsAsync(cancellationToken).ConfigureAwait(false);
-                foreach (var result in GroupPage(results))
+                await AsyncWork.BeforeSortAsync(results.Count, cancellationToken).ConfigureAwait(false);
+                foreach (var result in GroupPage(results, cancellationToken))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     yield return result;
@@ -546,8 +547,9 @@ public static class SqlExtensions
 
         /// <summary>Orders grouped outputs and applies the requested page bounds.</summary>
         /// <param name="results">Mutable group outputs.</param>
+        /// <param name="cancellationToken">Cancels ordering comparisons.</param>
         /// <returns>Projected result page.</returns>
-        private IEnumerable<Dictionary<string, object?>> GroupPage(List<Dictionary<string, object?>> results)
+        private IEnumerable<Dictionary<string, object?>> GroupPage(List<Dictionary<string, object?>> results, CancellationToken cancellationToken)
         {
             if (_aggregate is null && _order.Length != 0)
             {
@@ -557,7 +559,9 @@ public static class SqlExtensions
                     positions.Add(results[index], index);
                 }
 
-                results.Sort((left, right) =>
+                AsyncWork.Sort(results, CompareGroups, cancellationToken);
+
+                int CompareGroups(Dictionary<string, object?> left, Dictionary<string, object?> right)
                 {
                     foreach (var key in _order)
                     {
@@ -569,7 +573,7 @@ public static class SqlExtensions
                     }
 
                     return positions[left].CompareTo(positions[right]);
-                });
+                }
             }
 
             for (var index = _offset; index < results.Count && (index - _offset < _limit || (_withTies && SqlOrder.Peers(_order, results[index - 1], results[index]))); index++)
@@ -708,7 +712,7 @@ public static class SqlExtensions
                 }
             }
 
-            sorted.Sort(CompareRows);
+            await AsyncWork.SortAsync(sorted, CompareRows, cancellationToken).ConfigureAwait(false);
             SqlOrder.TrimPeers(sorted, keys, _order, _offset, _limit, _withTies);
             return sorted;
 

@@ -41,8 +41,8 @@ internal static class SqlJsonTransform
                 throw new FormatException("JSON transformation requires JSON text.");
             }
 
-            using var source = JsonDocument.Parse(json);
-            using var target = JsonDocument.Parse(structure);
+            using var source = SqlJsonText.Parse(json);
+            using var target = SqlJsonText.Parse(structure);
             return Compile(target.RootElement, name.EndsWith("_STRICT", StringComparison.Ordinal))(source.RootElement);
         };
     }

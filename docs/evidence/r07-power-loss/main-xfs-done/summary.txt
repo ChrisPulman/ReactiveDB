@@ -1,0 +1,26 @@
+options: ExperimentOptions { Qemu = /usr/sbin/qemu-system-x86_64, BaseImage = /home/rpf/r07/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2, Guest = /home/rpf/r07/guest-main/ReactiveDB.PowerLoss.Guest, Work = /home/rpf/r07/runs/matrix/main-xfs-done, FileSystem = xfs, Commits = 24, Every = 6, Seed = 326, RandomCut = False, Subsets = 3 }
+guest: READY 7.2.11-300.fc45.x86_64 e2fsprogs-1.47.4-2.fc45.x86_64 xfsprogs-7.1.1-1.fc45.x86_64 
+power cut after 25 acknowledgements (cut point 2147483647, last line 'DONE')
+requests: 160 (writes 80, flushes 80, trims 0, fua 0)
+acknowledgements: 25, checkpoints: 4, backups: 4, restores: 4
+crash states: 160, passed: 64, failed: 96, nbd failures: 0
+FAIL w4n required=1 STATE w4n mount=0 fsck=0 RESULT open=absent version=0 rows=-1 prefix=ok integrity=absent backups=- restores=- copies=ok
+FAIL w4a required=1 STATE w4a mount=0 fsck=0 RESULT open=absent version=0 rows=-1 prefix=ok integrity=absent backups=- restores=- copies=ok
+FAIL w5n required=1 STATE w5n mount=0 fsck=0 RESULT open=absent version=0 rows=-1 prefix=ok integrity=absent backups=- restores=- copies=ok
+FAIL w6n required=2 STATE w6n mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w6a required=2 STATE w6a mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w7n required=2 STATE w7n mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w8n required=3 STATE w8n mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w8a required=3 STATE w8a mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w9n required=3 STATE w9n mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w10n required=4 STATE w10n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w10a required=4 STATE w10a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w11n required=4 STATE w11n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w12n required=5 STATE w12n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w12a required=5 STATE w12a mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w13n required=5 STATE w13n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w14n required=6 STATE w14n mount=0 fsck=0 RESULT open=ok version=5 rows=4 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w14a required=6 STATE w14a mount=0 fsck=0 RESULT open=ok version=5 rows=4 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w15n required=6 STATE w15n mount=0 fsck=0 RESULT open=ok version=5 rows=4 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w16n required=7 STATE w16n mount=0 fsck=0 RESULT open=ok version=6 rows=5 prefix=ok integrity=ok backups=- restores=- copies=ok
+FAIL w16a required=7 STATE w16a mount=0 fsck=0 RESULT open=ok version=6 rows=5 prefix=ok integrity=ok backups=- restores=- copies=ok

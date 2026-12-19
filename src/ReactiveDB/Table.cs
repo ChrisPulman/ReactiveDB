@@ -222,6 +222,21 @@ public sealed class Table<TKey, TRow> : ITableState
     ITableState ITableState.Fork(bool trackChanges) => new Table<TKey, TRow>(this, trackChanges);
 
     /// <inheritdoc/>
+    ITableState ITableState.ForkStaged()
+    {
+        var copy = new Table<TKey, TRow>(this, ChangedKeys is not null);
+        if (ChangedKeys is { } changes)
+        {
+            foreach (var pair in changes)
+            {
+                _ = copy.ChangedKeys!.TryAdd(pair.Key, 0);
+            }
+        }
+
+        return copy;
+    }
+
+    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
     {
@@ -545,13 +560,18 @@ public sealed class Table<TKey, TRow> : ITableState
         internal async IAsyncEnumerable<TRow> ReadAsync([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var scanned = 0;
             foreach (var pair in Rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (AsyncWork.Scanned(ref scanned))
+                {
+                    await AsyncWork.Yield();
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 yield return pair.Value;
             }
-
-            await Task.CompletedTask.ConfigureAwait(false);
         }
     }
 }

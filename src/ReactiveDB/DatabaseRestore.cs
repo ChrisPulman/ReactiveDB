@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 namespace ReactiveDB;
 
 /// <summary>Restores standalone checkpoint streams to new database files.</summary>
@@ -15,9 +17,25 @@ public static class DatabaseRestore
     /// <param name="destination">New checkpoint path; extensionless paths receive .dbrx.</param>
     /// <param name="schema">Registrations required to recover the checkpoint.</param>
     /// <param name="cancellationToken">Cancels transfer and validation before publication.</param>
-    /// <returns>Completion of validated publication.</returns>
-    /// <exception cref="IOException">The destination or its journal already exists, or its lease is unavailable.</exception>
-    public static async ValueTask RestoreAsync(Stream source, string destination, DatabaseSchema schema, CancellationToken cancellationToken)
+    /// <returns>Completion of validated, durable publication.</returns>
+    /// <exception cref="IOException">
+    /// The destination or its journal already exists, its lease is unavailable, or a stable-storage barrier failed.
+    /// A barrier failure after the rename leaves the restored file visible with indeterminate survival after power loss; it is not retried.
+    /// </exception>
+    /// <remarks>A successful return is a durable acknowledgement: the restored checkpoint and its directory entry were flushed to stable storage. See docs/durability.md.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask RestoreAsync(Stream source, string destination, DatabaseSchema schema, CancellationToken cancellationToken) =>
+        RestoreAsync(source, destination, schema, StorageBarrier.Platform, cancellationToken);
+
+    /// <summary>Validates and durably publishes a caller-owned backup stream through a supplied stable-storage barrier.</summary>
+    /// <param name="source">Readable standalone backup; ownership remains with the caller.</param>
+    /// <param name="destination">New checkpoint path; extensionless paths receive .dbrx.</param>
+    /// <param name="schema">Registrations required to recover the checkpoint.</param>
+    /// <param name="barrier">Stable-storage barrier for the staged file and its directory.</param>
+    /// <param name="cancellationToken">Cancels transfer and validation before publication.</param>
+    /// <returns>Completion of validated, durable publication.</returns>
+    /// <exception cref="IOException">The destination or its journal already exists, its lease is unavailable, or a barrier failed.</exception>
+    internal static async ValueTask RestoreAsync(Stream source, string destination, DatabaseSchema schema, StorageBarrier barrier, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(destination);
@@ -53,7 +71,7 @@ public static class DatabaseRestore
             var checkpoint = schema.Read(document.RootElement, cancellationToken);
             _ = await SqlRelations.RestoreAsync(checkpoint, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, path);
+            barrier.Publish(temporary, path, overwrite: false);
         }
         finally
         {
