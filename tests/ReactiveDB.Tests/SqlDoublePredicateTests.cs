@@ -74,7 +74,7 @@ public sealed class SqlDoublePredicateTests
             + "(7.922816251426434e28, 2), (-7.922816251426434e28, 2), (1e-28, 2)", CancellationToken.None);
         string[] literals =
         [
-            "1", "+1", "1.0", "1e0", "-1.25e+1", "0.5", "9007199254740993", "1e300", "1e-300",
+            "1", "+1", "1.0", "1e0", "1E0", "-1.25e+1", "0.5", "9007199254740993", "1e300", "1e-300",
             "79228162514264337593543950335", "-79228162514264337593543950335", "CAST('NaN' AS DOUBLE)",
             "CAST('Infinity' AS DOUBLE)", "CAST('-Infinity' AS DOUBLE)",
         ];
@@ -85,7 +85,9 @@ public sealed class SqlDoublePredicateTests
         }
 
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(
-            db, $"SELECT k, COUNT(*) AS c FROM t WHERE (d {comparison} 1 OR k = 2) AND d BETWEEN -1.5 AND 2e2 GROUP BY k", SqlVectorizedFixture.FilteredGrouped);
+            db,
+            $"SELECT k, COUNT(*) AS c FROM t WHERE (d {comparison} 1 OR k = 2) AND d BETWEEN -1.5 AND 2e2 GROUP BY k",
+            SqlVectorizedFixture.FilteredGrouped);
     }
 
     /// <summary>Unsupported literals and expressions keep the row path.</summary>
@@ -107,6 +109,7 @@ public sealed class SqlDoublePredicateTests
     [Arguments("d > CAST('' AS DOUBLE)")]
     [Arguments("d > +1.25e")]
     [Arguments("d > 12345678901234567890123456789012345678.1")]
+    [Arguments("d > 12345678901234567890123456789012345678")]
     public async Task Unsupported(string predicate) =>
         await Assert.That(SqlVectorizedPredicate.Parse(predicate, static name => name == "d" ? 0 : -1, out _, static _ => true)).IsNull();
 

@@ -2,8 +2,8 @@
 
 Direct table SELECTs with column projections use batches of at most 2048 records.
 Projection retains the stored CLR types, nulls, aliases and source order, including
-text and nested values. Integer WHERE comparisons, BETWEEN, AND, OR and parentheses
-use the existing integer vector kernels. Filter columns need not appear in SELECT.
+text and nested values. Integer and [DOUBLE](DoublePredicates.md) WHERE comparisons, BETWEEN, AND, OR and parentheses
+use the typed comparison kernels. Filter columns need not appear in SELECT.
 
 ```sql
 SELECT name, amount AS total FROM items

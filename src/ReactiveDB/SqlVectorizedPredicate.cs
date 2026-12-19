@@ -315,6 +315,10 @@ internal sealed class SqlVectorizedPredicate
                 var number = SqlConstants.ConvertLiteral(text);
                 return number is int or long or decimal or double ? number : null;
             }
+            catch (OverflowException)
+            {
+                return null;
+            }
             catch (FormatException)
             {
                 return null;

@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 using BenchmarkDotNet.Attributes;
 
 namespace ReactiveDB.Benchmarks;
@@ -38,10 +40,12 @@ public class SqlDoublePredicateBenchmarks
     [GlobalSetup]
     public void Setup()
     {
+        const int variants = 3;
+        const double scale = 8.0;
         var values = new double[Rows];
         for (var row = 0; row < Rows; row++)
         {
-            values[row] = NearBoundary ? 1 + ((row % 3) * Step) : (row % Period) / 8.0;
+            values[row] = NearBoundary ? 1 + ((row % variants) * Step) : (row % Period) / scale;
         }
 
         _batch = new(VectorColumns.Flat<double>(values, null), null);
@@ -51,10 +55,12 @@ public class SqlDoublePredicateBenchmarks
     /// <summary>Evaluates using SQL scalar comparison for each value.</summary>
     /// <returns>Matched rows.</returns>
     [Benchmark(Baseline = true)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Scalar() => _filter.Filter(_batch, VectorComparison.Greater, VectorExecution.Scalar, _selected, CancellationToken.None);
 
     /// <summary>Evaluates using vector comparison and boundary correction.</summary>
     /// <returns>Matched rows.</returns>
     [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int Vector() => _filter.Filter(_batch, VectorComparison.Greater, VectorExecution.Vector, _selected, CancellationToken.None);
 }
