@@ -1,0 +1,200 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB.Tests;
+
+/// <summary>Verifies physical sibling pruning and residual query behavior.</summary>
+public sealed class ParquetNestedProjectionTests
+{
+    /// <summary>Nested struct field.</summary>
+    private const string Inner = "inner";
+
+    /// <summary>Unused sibling field.</summary>
+    private const string Sibling = "sibling";
+
+    /// <summary>Root integer field.</summary>
+    private const string Outside = "outside";
+
+    /// <summary>Literal dotted root columns retain precedence over nested traversal.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task PreservesLiteralDottedRootBinding()
+    {
+        const int rootValue = 2;
+        ParquetField[] fields = [ParquetField.Struct("g", [ParquetField.Scalar("x", typeof(int))]), ParquetField.Scalar("g.x", typeof(int))];
+        IReadOnlyDictionary<string, object?>[] rows = [new Dictionary<string, object?> { ["g"] = new Dictionary<string, object?> { ["x"] = 1 }, ["g.x"] = rootValue }];
+        await using var stream = new MemoryStream();
+        _ = await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);
+        var selected = await Parquet.QueryParquetAsync(stream, "SELECT g.x FROM read_parquet('input')", default).ToListAsync();
+        await Assert.That(selected[0].Count).IsEqualTo(1);
+        foreach (var value in selected[0].Values)
+        {
+            await Assert.That(value).IsEqualTo(rootValue);
+        }
+    }
+
+    /// <summary>Dictionary and compressed chunks give the same results with and without projection.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task PreservesCompressedDictionaryValues()
+    {
+        await using var stream = await FixtureAsync(true);
+        var projected = await Parquet.QueryParquetAsync(stream, "SELECT g.inner.x FROM parquet_scan('input')", default).ToListAsync();
+        var complete = await Parquet.QueryParquetAsync(stream, "SELECT (g.inner.x) FROM parquet_scan('input')", default).ToListAsync();
+        for (var index = 0; index < projected.Count; index++)
+        {
+            await Assert.That(projected[index].Values).IsEquivalentTo(complete[index].Values);
+        }
+
+        await Assert.That(projected.Count).IsEqualTo(complete.Count);
+    }
+
+    /// <summary>Ambiguous names and semantic ancestors require the original physical reader.</summary>
+    /// <param name="mode">Repeated, logical, converted or ambiguous guard.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(2)]
+    [Arguments(3)]
+    [Arguments(4)]
+    public async Task RetainsSemanticAncestors(int mode)
+    {
+        const int repeated = 2;
+        const int ambiguous = 3;
+        const int dotted = 4;
+        var root = new ParquetSchemaRow("root", [], 0, null, null, null, 1, null, null, null, null, null);
+        var group = new ParquetSchemaRow("g", ["g"], 1, null, null, mode == 0 ? repeated : 1, 1, null, null, mode == repeated ? 1 : null, mode == 1 ? 1 : null, null);
+        var leaf = new ParquetSchemaRow("x", ["g", "x"], repeated, 1, null, 1, 0, null, null, null, null, null);
+        List<ParquetSchemaRow> schema = [root, group, leaf];
+        if (mode == ambiguous)
+        {
+            schema[0] = root with { ChildCount = repeated };
+            schema.Add(group with { Name = "G", Path = ["G"] });
+            schema.Add(leaf with { Path = ["G", "x"] });
+        }
+        else if (mode == dotted)
+        {
+            schema[0] = root with { ChildCount = repeated };
+            schema.Add(leaf with { Name = "g.x", Path = ["g.x"], Depth = 1 });
+        }
+
+        var plan = ParquetNestedPlan.Create(schema, default);
+        await Assert.That(Parquet.PlanNestedProjection(schema, plan, "SELECT g.x FROM input")).IsNull();
+    }
+
+    /// <summary>Direct selections preserve null ancestors and never read sibling chunks.</summary>
+    /// <param name="selection">Selected path.</param>
+    /// <param name="retained">Physical paths retained.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("g.inner.x", "g.inner.x")]
+    [Arguments("g.inner", "g.inner.x,g.inner.y")]
+    [Arguments("g", "g.inner.x,g.inner.y,g.sibling")]
+    [Arguments(Outside, Outside)]
+    [Arguments("tags", "tags.list.element")]
+    public async Task ReadsOnlySelectedSubtree(string selection, string retained)
+    {
+        await using var stream = await FixtureAsync();
+        var metadata = await Parquet.ReadColumnMetadataAsync(stream, default);
+        stream.Reads.Clear();
+        var rows = await Parquet.QueryParquetAsync(stream, $"SELECT {selection} FROM read_parquet('input')", default).ToListAsync();
+        const int expectedRows = 3;
+        await Assert.That(rows.Count).IsEqualTo(expectedRows);
+        foreach (var column in metadata)
+        {
+            var start = column.DictionaryPageOffset ?? column.DataPageOffset;
+            var end = start + column.CompressedSize;
+            var touched = stream.Reads.Exists(read => read.Start < end && read.End > start);
+            await Assert.That(touched).IsEqualTo(retained.Split(',').Contains(string.Join('.', column.Path), StringComparer.Ordinal));
+        }
+
+        if (selection == "g.inner.x")
+        {
+            await Assert.That(rows[0][selection]).IsEqualTo(1);
+            await Assert.That(rows[1][selection]).IsNull();
+            await Assert.That(rows[2][selection]).IsNull();
+        }
+
+        await Assert.That(stream.CanRead).IsTrue();
+    }
+
+    /// <summary>Dependencies in predicates and expressions retain the complete reader.</summary>
+    /// <param name="query">SQL projection and predicate.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("SELECT g.inner.x FROM read_parquet('input') WHERE outside = 1")]
+    [Arguments("SELECT (g.inner.x) FROM read_parquet('input')")]
+    [Arguments("SELECT g.inner.x, outside FROM read_parquet('input')")]
+    [Arguments("SELECT * FROM read_parquet('input')")]
+    [Arguments("SELECT input.outside FROM read_parquet('input')")]
+    public async Task FallsBackForOtherDependencies(string query)
+    {
+        await using var stream = await FixtureAsync();
+        var metadata = await Parquet.ReadColumnMetadataAsync(stream, default);
+        stream.Reads.Clear();
+        var rows = await Parquet.QueryParquetAsync(stream, query, default).ToListAsync();
+        await Assert.That(rows.Count).IsGreaterThan(0);
+        foreach (var column in metadata)
+        {
+            await Assert.That(stream.Reads.Exists(read => read.Start == (column.DictionaryPageOffset ?? column.DataPageOffset))).IsTrue();
+        }
+    }
+
+    /// <summary>Unknown paths use normal binding errors instead of a fabricated projected schema.</summary>
+    /// <param name="selection">Invalid path.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("missing")]
+    [Arguments("g.inner.x.invalid")]
+    [Arguments("tags.list.element")]
+    public async Task RejectsUnknownPaths(string selection)
+    {
+        await using var stream = await FixtureAsync();
+        await Assert.That(async () => await Parquet.QueryParquetAsync(stream, $"SELECT {selection} FROM read_parquet('input')", default).ToListAsync()).Throws<ArgumentException>();
+    }
+
+    /// <summary>Writes optional ancestors, multiple sibling chunks and a collection.</summary>
+    /// <param name="dictionary">Whether to encode compressed dictionary pages.</param>
+    /// <returns>An instrumented file.</returns>
+    private static async Task<TrackingStream> FixtureAsync(bool dictionary = false)
+    {
+        ParquetField[] fields =
+        [
+            ParquetField.Struct("g", [ParquetField.Struct(Inner, [ParquetField.Scalar("x", typeof(int)), ParquetField.Scalar("y", typeof(string))]), ParquetField.Scalar(Sibling, typeof(string))]),
+            ParquetField.Scalar(Outside, typeof(int)),
+            ParquetField.List("tags", ParquetField.Scalar("element", typeof(int))),
+        ];
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?>
+            {
+                ["g"] = new Dictionary<string, object?> { [Inner] = new Dictionary<string, object?> { ["x"] = 1, ["y"] = "payload" }, [Sibling] = "unused" },
+                [Outside] = 1,
+                ["tags"] = new object?[] { 1, null },
+            },
+            new Dictionary<string, object?> { ["g"] = new Dictionary<string, object?> { [Inner] = null, [Sibling] = "unused" }, [Outside] = 1, ["tags"] = Array.Empty<object?>() },
+            new Dictionary<string, object?> { ["g"] = null, [Outside] = 1, ["tags"] = null },
+        ];
+        var stream = new TrackingStream();
+        _ = await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, dictionary ? ParquetCompression.Gzip : ParquetCompression.Uncompressed, false, dictionary, default);
+        return stream;
+    }
+
+    /// <summary>Records physical ranges requested by the asynchronous reader.</summary>
+    private sealed class TrackingStream : MemoryStream
+    {
+        /// <summary>Gets all completed reads.</summary>
+        public List<(long Start, long End)> Reads { get; } = [];
+
+        /// <inheritdoc/>
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var start = Position;
+            var count = await base.ReadAsync(buffer, cancellationToken);
+            Reads.Add((start, start + count));
+            return count;
+        }
+    }
+}

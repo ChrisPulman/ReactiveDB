@@ -296,6 +296,10 @@ public static partial class Parquet
         {
             rows = ReadPrunedRows(source, rows, metadata, schema, sql, cancellationToken);
         }
+        else if (PlanNestedProjection(schemaRows, plan, sql) is { } projection)
+        {
+            rows = ReadRowsAsync(source, cancellationToken, projection: projection);
+        }
 
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
         for (var index = 1; index < schema.Count; index++)
@@ -306,7 +310,8 @@ public static partial class Parquet
             }
 
             var name = ReadText(ReadStruct(schema[index]), ReadValue4);
-            columns.Add(name, row => row[name]);
+            Func<IReadOnlyDictionary<string, object?>, object?> read = row => row[name];
+            columns.Add(name, plan is null ? read : BindNestedParquetField(schemaRows, index, read));
         }
 
         await foreach (var row in rows.QuerySql(sql, columns, cancellationToken).ConfigureAwait(false))
