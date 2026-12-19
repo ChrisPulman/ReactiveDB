@@ -9,9 +9,13 @@ namespace ReactiveDB;
 /// <summary>Binds schema discovery statements without enumerating the described query.</summary>
 internal static class SqlDescribe
 {
+    /// <summary>One ordinary or escaped quoted identifier.</summary>
+    private const string Identifier = """(?:\w+|"(?:[^"]|"")+")""";
+
     /// <summary>One catalog object or a query after the description keyword.</summary>
     private static readonly Regex Command = new(
-        @"\A\s*(?:SHOW(?<list>(?:\s+TABLES(?:\s+FROM\s+(?<scope>\w+(?:\.\w+)?))?)?)"
+        @"\A\s*(?:SHOW(?<list>(?:\s+TABLES(?:\s+FROM\s+"
+        + $@"(?:(?<catalog>{Identifier})\s*\.\s*)?(?<scope>{Identifier}))?)?)"
         + """|SHOW\s+(?:(?<all>ALL\s+TABLES)|(?<databases>DATABASES)|(?<schemas>SCHEMAS)(?:\s+FROM\s+(?<database>\w+|"(?:[^"]|"")+"))?)"""
         + @"|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
@@ -49,7 +53,7 @@ internal static class SqlDescribe
 
         if (match.Groups["list"].Success)
         {
-            return ListTables(match.Groups["scope"].Value, resolve, token);
+            return ListTables(match.Groups["scope"].Value, match.Groups["catalog"].Value, resolve, token);
         }
 
         if (match.Groups["all"].Success)
@@ -124,24 +128,34 @@ internal static class SqlDescribe
 
     /// <summary>Restricts table listings to a visible database or schema.</summary>
     /// <param name="scope">Optional FROM name.</param>
+    /// <param name="database">Optional catalog qualifier.</param>
     /// <param name="resolve">Captured catalog.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Sorted user relations in the requested namespace.</returns>
     /// <exception cref="KeyNotFoundException">Unknown namespace.</exception>
-    private static SqlResult ListTables(string scope, Func<string, ISqlSource> resolve, CancellationToken token)
+    private static SqlResult ListTables(string scope, string database, Func<string, ISqlSource> resolve, CancellationToken token)
     {
         const string catalog = SqlInformation.Catalog;
         const string schema = SqlInformation.Schema;
-        var name = scope.ToLowerInvariant() switch
+        database = SqlIdentifier.Decode(database);
+        if (database.Length != 0 && !database.Equals(catalog, StringComparison.OrdinalIgnoreCase))
         {
-            "" or catalog or $"{catalog}.{schema}" => schema,
-            "information_schema" or $"{catalog}.information_schema" => "information_schema",
-            var other when ((SqlInformation)resolve("information_schema.tables")).HasSchema(other) => other,
-            _ => throw new KeyNotFoundException($"Unknown catalog or schema '{scope}'."),
-        };
-        var sql = $"SELECT table_name AS name FROM information_schema.tables WHERE table_schema = '{name}' ORDER BY name";
+            throw new KeyNotFoundException($"Unknown catalog '{database}'.");
+        }
 
-        return CatalogQuery.Execute(sql, new(resolve, 0), token);
+        var information = (SqlInformation)resolve("information_schema.tables");
+        var decoded = SqlIdentifier.Decode(scope);
+        var name = decoded.ToLowerInvariant() switch
+        {
+            "" => schema,
+            catalog when database.Length == 0 => schema,
+            "information_schema" => "information_schema",
+            SqlSchemaNames.Temporary => SqlSchemaNames.Temporary,
+            var other when information.HasSchema(other) => decoded,
+            _ => throw new KeyNotFoundException($"Unknown catalog or schema '{decoded}'."),
+        };
+        string[] fields = ["name"];
+        return new(fields, Listing(fields, information.TableNames(name), token).ToAsyncEnumerable());
     }
 
     /// <summary>Lists schemas in the current database or validates an explicit database name.</summary>

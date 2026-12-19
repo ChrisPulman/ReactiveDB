@@ -129,6 +129,28 @@ internal sealed partial class SqlInformation(
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal bool HasSchema(string schema) => definitions.HasSchema(schema);
 
+    /// <summary>Lists relation names in a schema without interpreting identifier contents as SQL.</summary>
+    /// <param name="schema">Decoded schema name.</param>
+    /// <returns>Names ordered by their stored spelling.</returns>
+    internal IEnumerable<object?[]> TableNames(string schema)
+    {
+        var names = new List<string>();
+        foreach (var key in tables.Keys)
+        {
+            var parts = SqlSchemaNames.Split(key);
+            if (parts.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase))
+            {
+                names.Add(parts.Name);
+            }
+        }
+
+        names.Sort(StringComparer.Ordinal);
+        foreach (var name in names)
+        {
+            yield return [name];
+        }
+    }
+
     /// <summary>Describes the kind of a relation.</summary>
     /// <param name="pair">Catalog entry.</param>
     /// <returns>SQL table type.</returns>
