@@ -1116,7 +1116,7 @@ internal sealed partial class SqlExpression<T>(
     /// <returns>Complete type name.</returns>
     private string TimeZoneType(string name)
     {
-        if (Is("WITH") && (name.Equals("TIME", StringComparison.OrdinalIgnoreCase) || name.Equals("TIMESTAMP", StringComparison.OrdinalIgnoreCase)))
+        if ((name.Equals("TIME", StringComparison.OrdinalIgnoreCase) || name.Equals("TIMESTAMP", StringComparison.OrdinalIgnoreCase)) && Is("WITH"))
         {
             Advance();
             Require("TIME");

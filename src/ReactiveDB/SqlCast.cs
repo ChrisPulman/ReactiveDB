@@ -141,19 +141,12 @@ internal static class SqlCast
     /// <returns>Whether invariant numeric conversion is supported.</returns>
     private static bool Convertible(object value) => value is bool || SqlComparison.IsNumber(value);
 
-    /// <summary>Reads a finite number without throwing for invalid text or extreme floating point values.</summary>
-    /// <param name="value">Input scalar.</param>
+    /// <summary>Reads decimal text or an ordinary CLR number without throwing for invalid text.</summary>
+    /// <param name="value">Input scalar other than a wide integer, exact decimal or floating point value.</param>
     /// <param name="number">Parsed decimal value.</param>
-    /// <returns>Whether the value fits.</returns>
+    /// <returns>Whether the value is numeric.</returns>
     private static bool Number(object value, out decimal number)
     {
-        if (value is Int128 wide)
-        {
-            var fits = wide >= (Int128)decimal.MinValue && wide <= (Int128)decimal.MaxValue;
-            number = fits ? (decimal)wide : default;
-            return fits;
-        }
-
         if (value is string text)
         {
             return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number);
@@ -163,16 +156,6 @@ internal static class SqlCast
         {
             number = default;
             return false;
-        }
-
-        if (value is double or float)
-        {
-            var real = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-            if (!(real > (double)decimal.MinValue && real < (double)decimal.MaxValue))
-            {
-                number = default;
-                return false;
-            }
         }
 
         number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);

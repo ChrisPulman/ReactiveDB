@@ -63,6 +63,16 @@ internal static class SqlList
         ["LIST_INDEXOF"] = static (list, item) => Position(list, item),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    /// <summary>Single-list operations indexed by SQL function name.</summary>
+    private static readonly FrozenDictionary<string, Func<IList, object?>> Unary = new Dictionary<string, Func<IList, object?>>(StringComparer.Ordinal)
+    {
+        ["ARRAY_LENGTH"] = static list => list.Count,
+        ["LIST_COUNT"] = static list => Count(list),
+        ["LIST_REVERSE"] = Reverse,
+        ["ARRAY_REVERSE"] = Reverse,
+        ["FLATTEN"] = Flatten,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
     /// <summary>Binds a list scalar function.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="name">Uppercase function name.</param>
@@ -158,16 +168,14 @@ internal static class SqlList
         }
 
         var read = args[0];
-        return name switch
+        if (name is "ARRAY_POP_BACK" or "ARRAY_POP_FRONT")
         {
-            "ARRAY_LENGTH" => row => read(row) is { } value ? List(value).Count : null,
-            "LIST_COUNT" => row => read(row) is { } value ? Count(List(value)) : null,
-            "ARRAY_POP_BACK" => BindPop(read, false),
-            "ARRAY_POP_FRONT" => BindPop(read, true),
-            "LIST_REVERSE" or "ARRAY_REVERSE" => row => read(row) is { } value ? Reverse(List(value)) : null,
-            "FLATTEN" => row => read(row) is { } value ? Flatten(List(value)) : null,
-            _ => throw new FormatException($"Unknown unary function {name}."),
-        };
+            return BindPop(read, name == "ARRAY_POP_FRONT");
+        }
+
+        return Unary.TryGetValue(name, out var unary)
+            ? row => read(row) is { } value ? unary(List(value)) : null
+            : throw new FormatException($"Unknown unary function {name}.");
     }
 
     /// <summary>Keeps the declared child type when removing an element yields an empty or null list.</summary>

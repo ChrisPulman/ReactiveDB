@@ -67,13 +67,14 @@ internal static class SqlIsoCalendar
     /// <param name="name">Field name.</param>
     /// <param name="value">Date or timestamp.</param>
     /// <param name="truncate">Whether to truncate.</param>
-    /// <returns>Field or temporal value.</returns>
+    /// <returns>Field or temporal value, or null when extracting from an infinity.</returns>
     /// <exception cref="FormatException">Invalid operand or truncation unit.</exception>
     internal static object? Evaluate(string name, object value, bool truncate)
     {
         if (value is SqlExtendedTemporal { IsInfinite: true })
         {
-            return truncate ? value : null;
+            // Date truncation returns infinities before reaching ISO fields, so only extraction arrives here.
+            return null;
         }
 
         var field = Fields[name];

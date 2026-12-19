@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Frozen;
 using System.Globalization;
 
 namespace ReactiveDB;
@@ -26,6 +27,18 @@ internal static class SqlEpoch
 
     /// <summary>Nanoseconds in one microsecond.</summary>
     private const int NanosPerMicrosecond = 1000;
+
+    /// <summary>SQL integer declarations accepted by the millisecond timestamp constructor overload.</summary>
+    private static readonly FrozenSet<string> IntegerDeclarations = new[]
+    {
+        "TINYINT", "SMALLINT", "INTEGER", BigInt, "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Temporal declarations whose millisecond epoch is a BIGINT count.</summary>
+    private static readonly FrozenSet<string> EpochDeclarations = new[]
+    {
+        "DATE", "TIME", "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE", "INTERVAL",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Recognizes supported epoch function names.</summary>
     /// <param name="name">Uppercase SQL function.</param>
@@ -82,23 +95,18 @@ internal static class SqlEpoch
     /// <returns>Result declaration or null if the argument type is not known.</returns>
     private static string? MillisecondDeclaration(string? argument)
     {
-        var type = argument?.ToUpperInvariant();
-        return IntegerDeclaration(type) ? "TIMESTAMP_MS" : EpochDeclaration(type);
+        if (argument is null)
+        {
+            return null;
+        }
+
+        if (IntegerDeclarations.Contains(argument))
+        {
+            return "TIMESTAMP_MS";
+        }
+
+        return EpochDeclarations.Contains(argument) ? BigInt : null;
     }
-
-    /// <summary>Identifies SQL integers accepted by the timestamp constructor overload.</summary>
-    /// <param name="type">Normalized declaration.</param>
-    /// <returns>Whether the argument is integral.</returns>
-    private static bool IntegerDeclaration(string? type) =>
-        type is "TINYINT" or "SMALLINT" or "INTEGER" or BigInt or "HUGEINT" or "UTINYINT" or "USMALLINT" or "UINTEGER" or "UBIGINT";
-
-    /// <summary>Returns the epoch count type for declared dates, clocks, timestamps and intervals.</summary>
-    /// <param name="type">Normalized declaration.</param>
-    /// <returns>Result type when known.</returns>
-    private static string? EpochDeclaration(string? type) =>
-        type is "DATE" or "TIME" or "TIMESTAMP" or "TIMESTAMP_S" or "TIMESTAMP_MS" or "TIMESTAMP_NS" or "TIMESTAMPTZ" or "TIMESTAMP WITH TIME ZONE" or "INTERVAL"
-            ? BigInt
-            : null;
 
     /// <summary>Converts a scalar value according to the requested unit.</summary>
     /// <param name="name">Function name.</param>
@@ -179,7 +187,7 @@ internal static class SqlEpoch
                 ? SqlExtendedTemporal.FromCount(value is Int128 wide ? checked((long)wide) : Convert.ToInt64(value, CultureInfo.InvariantCulture), SqlTemporalUnit.Millisecond)
                 : SqlExtendedTemporal.FromCount(SecondMicroseconds(value), SqlTemporalUnit.Instant);
         }
-        catch (Exception error) when (error is ArgumentOutOfRangeException or OverflowException)
+        catch (OverflowException error)
         {
             throw new FormatException("Invalid epoch timestamp value.", error);
         }

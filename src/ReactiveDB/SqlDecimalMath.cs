@@ -15,11 +15,10 @@ internal static class SqlDecimalMath
     /// <summary>Evaluates decimal operators without narrowing the intermediate coefficient.</summary>
     /// <param name="left">First operand.</param>
     /// <param name="right">Second operand.</param>
-    /// <param name="operation">Bound decimal operator.</param>
+    /// <param name="operation">Bound decimal operator: addition, subtraction, multiplication or remainder.</param>
     /// <param name="precision">Result precision.</param>
     /// <param name="scale">Result scale or null to derive it from operand values.</param>
-    /// <returns>Exact result, propagating SQL nulls.</returns>
-    /// <exception cref="InvalidOperationException">Unsupported operator.</exception>
+    /// <returns>Exact result, propagating SQL nulls and null remainders of zero divisors.</returns>
     internal static object? Binary(object? left, object? right, string operation, int precision = SqlExactDecimal.MaximumPrecision, int? scale = null)
     {
         if (left is null || right is null)
@@ -42,8 +41,7 @@ internal static class SqlDecimalMath
         {
             "+" => Result(a + b),
             "-" => Result(a - b),
-            "%" => b.IsZero ? null : Result(a % b),
-            _ => throw new InvalidOperationException("Unsupported fixed-point operator."),
+            _ => b.IsZero ? null : Result(a % b),
         };
 
         object Result(BigInteger coefficient) =>
