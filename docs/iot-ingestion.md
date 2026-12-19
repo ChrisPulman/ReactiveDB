@@ -2,10 +2,22 @@
 
 Create a typed table first and share one ingestion instance between concurrent clients:
 
-```csharp
-await using var ingestion = new IoTIngestion<long, Reading>(database, readings,
+```csharp example: telemetry
+using ReactiveDB;
+
+var database = new Database();
+var readings = new TableDefinition<long, (long Id, double Value)>("readings", static row => row.Id);
+var cancellationToken = CancellationToken.None;
+_ = await database.WriteAsync((transaction, token) =>
+{
+    token.ThrowIfCancellationRequested();
+    _ = transaction.Create(readings);
+    return ValueTask.CompletedTask;
+}, cancellationToken);
+
+await using var ingestion = new IoTIngestion<long, (long Id, double Value)>(database, readings,
     capacity: 4096, batchSize: 256, maxDelay: TimeSpan.FromMilliseconds(10));
-long publishedVersion = await ingestion.InsertAsync(reading, admissionCancellation);
+long publishedVersion = await ingestion.InsertAsync((1L, 42.5), cancellationToken);
 ```
 
 Both `Database` and `DatabaseFile` constructors use their existing transaction publication path. Rows must be immutable. File tables require the usual source-generated `DatabaseSchema` registration. Dispose ingestion before closing its database; disposal closes admission and drains admitted rows. The ingestion instance does not own the database.
@@ -29,12 +41,12 @@ This shared-host short run reduced managed allocation by about 73%, while the ob
 
 ## Read committed telemetry locally
 
-Create a [local table cache](LocalTableCache.md) once per table on an open `DatabaseFile` or `Database`. Use the same instance for repeated reads.
+Continuing the example above, create a [local table cache](LocalTableCache.md) once per table on an open `DatabaseFile` or `Database`. Use the same instance for repeated reads.
 
-```csharp
+```csharp continue: telemetry
 var cache = database.WithLocalCache(readings, maxSnapshots: 2, maxRows: 65_536);
 var before = database.Current;
-long version = await ingestion.InsertAsync(reading, admissionCancellation);
+long version = await ingestion.InsertAsync((2L, 43.5), cancellationToken);
 var currentRows = await cache.ReadAllAsync(cancellationToken);
 var previousRows = await cache.ReadAllAsync(before, cancellationToken);
 ```

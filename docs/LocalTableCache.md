@@ -3,12 +3,26 @@
 Create one cache and reuse it for repeated reads of immutable rows:
 
 ```csharp
-var readings = new TableDefinition<long, Reading>("readings", row => row.Id);
+using ReactiveDB;
+
+var database = new Database();
+var readings = new TableDefinition<long, (long Id, double Value)>("readings", static row => row.Id);
+var cancellationToken = CancellationToken.None;
+_ = await database.WriteAsync((transaction, token) =>
+{
+    token.ThrowIfCancellationRequested();
+    _ = transaction.Create(readings);
+    return ValueTask.CompletedTask;
+}, cancellationToken);
+_ = await database.WriteAsync(async (transaction, token) =>
+{
+    _ = await transaction.Open(readings).InsertAsync([(1L, 42.5)], token);
+}, cancellationToken);
 var cached = database.WithLocalCache(readings, maxSnapshots: 2, maxRows: 65_536);
 var rows = await cached.ReadAllAsync(cancellationToken);
 await foreach (var reading in cached.ReadAsync(cancellationToken))
 {
-    // Process a consistent captured version.
+    Console.WriteLine($"{reading.Id}: {reading.Value}");
 }
 ```
 
