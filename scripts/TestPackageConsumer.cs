@@ -111,7 +111,13 @@ try
         </configuration>
         """);
 
-    await RunAsync(host, "restore", project, "--configfile", config, "--packages", cache, runtime, strict);
+    var restoreArguments = new List<string> { "restore", project, "--configfile", config, "--packages", cache, runtime, strict };
+    if (useExistingPackage)
+    {
+        restoreArguments.Add("--no-http-cache");
+    }
+
+    await RunAsync(host, [.. restoreArguments]);
     var installed = Path.Combine(cache, "reactivedb", version.ToLowerInvariant(), Path.GetFileName(package).ToLowerInvariant());
     var localHash = await HashAsync(package);
     var installedHash = await HashAsync(installed);
@@ -123,9 +129,10 @@ try
     await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", configuration, runtime, strict, "-o", output);
     await RunAsync(Path.Combine(output, OperatingSystem.IsWindows() ? "Smoke.exe" : "Smoke"));
     await Console.Out.WriteLineAsync($"Verified ReactiveDB {version} on {framework} from the local package.");
-    if (Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") is { Length: > 0 } summaryPath)
+    var summaryPath = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
+    if (useExistingPackage || summaryPath is { Length: > 0 })
     {
-        await RecordDependenciesAsync(Path.Combine(root.FullName, "obj", "project.assets.json"), summaryPath, framework, localHash);
+        await RecordDependenciesAsync(Path.Combine(root.FullName, "obj", "project.assets.json"), framework, localHash, summaryPath);
     }
 }
 finally
@@ -142,7 +149,7 @@ static async Task<byte[]> HashAsync(string path)
     return await SHA256.HashDataAsync(stream);
 }
 
-static async Task RecordDependenciesAsync(string assetsPath, string summaryPath, string framework, byte[] packageHash)
+static async Task RecordDependenciesAsync(string assetsPath, string framework, byte[] packageHash, string? summaryPath)
 {
     await using var stream = File.OpenRead(assetsPath);
     using var assets = await JsonDocument.ParseAsync(stream);
@@ -191,7 +198,12 @@ static async Task RecordDependenciesAsync(string assetsPath, string summaryPath,
         _ = report.AppendLine($"| `{library.Name}` | `{hash}` |");
     }
 
-    await File.AppendAllTextAsync(summaryPath, report.AppendLine().ToString());
+    var inventory = report.AppendLine().ToString();
+    await Console.Out.WriteAsync(inventory);
+    if (summaryPath is { Length: > 0 })
+    {
+        await File.AppendAllTextAsync(summaryPath, inventory);
+    }
 }
 
 static async Task RunAsync(string executable, params string[] arguments)
@@ -204,8 +216,15 @@ static async Task RunAsync(string executable, params string[] arguments)
     }
 
     using var process = Process.Start(start) ?? throw new InvalidOperationException($"Unable to start {executable}.");
+#if NET11_0_OR_GREATER
     var status = await process.WaitForExitStatusAsync();
-    if (status.Signal is not null || status.Canceled || status.ExitCode != 0)
+    var succeeded = status is { ExitCode: 0, Signal: null, Canceled: false };
+#else
+    await process.WaitForExitAsync();
+    var status = process.ExitCode;
+    var succeeded = status == 0;
+#endif
+    if (!succeeded)
     {
         throw new InvalidOperationException($"{executable} failed with status {status}.");
     }

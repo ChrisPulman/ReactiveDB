@@ -10,6 +10,16 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks SQL hash joins.</summary>
 public class JoinTests
 {
+    /// <summary>Reports the public parameter rather than the delegated tuple member for a null result selector.</summary>
+    /// <returns>The verification task.</returns>
+    [Test]
+    public async Task RejectsNullResultSelectorByName()
+    {
+        Func<string?, string?, string> selector = null!;
+        var exception = await Assert.That(() => Rows("a").InnerHashJoin(Rows("a"), static key => key!, static key => key!, selector, null, CancellationToken.None)).Throws<ArgumentNullException>();
+        await Assert.That(exception!.ParamName).IsEqualTo("resultSelector");
+    }
+
     /// <summary>Checks duplicate and null semantics.</summary>
     /// <returns>The verification task.</returns>
     [Test]

@@ -11,5 +11,6 @@ public interface ISqlExecutor
     /// <param name="sql">Statement to execute.</param>
     /// <param name="cancellationToken">Cancellation for this operation.</param>
     /// <returns>The affected row count.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="sql"/> is null.</exception>
     ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken);
 }
