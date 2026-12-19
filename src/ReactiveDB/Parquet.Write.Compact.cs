@@ -35,6 +35,23 @@ public static partial class Parquet
             _bytes.AddRange(WriteString(value));
         }
 
+        /// <summary>Writes a binary field without interpreting its bytes as text.</summary>
+        /// <param name="id">Field identifier.</param>
+        /// <param name="value">Binary value.</param>
+        internal void Bytes(int id, byte[] value)
+        {
+            Field(id, WriteValue8);
+            var length = (uint)value.Length;
+            while (length >= WriteValue128)
+            {
+                _bytes.Add((byte)((length & WriteValue127) | WriteValue128));
+                length >>= WriteValue7;
+            }
+
+            _bytes.Add((byte)length);
+            _bytes.AddRange(value);
+        }
+
         /// <summary>Writes a Boolean field, whose value is carried by the field type.</summary>
         /// <param name="id">The id argument.</param>
         /// <param name="value">The value argument.</param>

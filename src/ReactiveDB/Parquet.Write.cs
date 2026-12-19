@@ -142,7 +142,7 @@ public static partial class Parquet
             throw new ArgumentException("Schema must contain columns.", nameof(schema));
         }
 
-        return await WritePlannedAsync(rows, [.. fields], destination, (compression, writePageChecksums, dictionaryEncoding), cancellationToken).ConfigureAwait(false);
+        return await WritePlannedAsync(rows, [.. fields], destination, (compression, writePageChecksums, dictionaryEncoding, null), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Maps supported scalar schema types.</summary>
@@ -224,7 +224,7 @@ public static partial class Parquet
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         ParquetField[] fields,
         Stream destination,
-        (ParquetCompression Compression, bool Checksums, bool Dictionary) options,
+        (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata) options,
         CancellationToken cancellationToken)
     {
         var leaves = new List<WriteLeaf>();
@@ -379,7 +379,7 @@ public static partial class Parquet
         WriteNode[] nodes,
         WriteLeaf[] leaves,
         Stream destination,
-        (ParquetCompression Compression, bool Checksums, bool Dictionary) options,
+        (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata) options,
         ParquetZstandard.Encoder? compressor,
         CancellationToken cancellationToken)
     {
@@ -590,6 +590,11 @@ public static partial class Parquet
             footer.List(WriteValue2, WriteValue12, elements);
             footer.Int(WriteValue3, count, true);
             footer.List(WriteValue4, WriteValue12, _groups);
+            if (options.Metadata is { Count: > 0 } metadata)
+            {
+                footer.List(WriteValue5, WriteValue12, metadata);
+            }
+
             var bytes = footer.Finish();
             await Emit(bytes);
             var trailer = new byte[WriteValue8];
