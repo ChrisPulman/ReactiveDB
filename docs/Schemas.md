@@ -42,6 +42,17 @@ Macros take positional parameters only: there are no defaults, named arguments, 
 
 ## Storage
 
-Schema-qualified objects are stored under the key `schema⁀name`, using U+2040 (CHARACTER TIE) as the separator. `main` objects keep their plain names, so existing files open unchanged, and the stored layout does not need a new format version. Schema names cannot contain U+2040. Schemas and macros are stored as reserved catalog entries whose key starts with U+0000: `["\u0000schema", name, name]` or `["\u0000macro", name, definition]` to add, and `[kind, name]` in a journal or checkpoint record to remove. Readers without this support reject such a file as malformed rather than open it with missing objects; a file with no user schemas or macros stays readable by them.
+Schema-qualified objects are stored under the key `schema⁀name`, using U+2040 (CHARACTER TIE) as the separator. `main` objects keep their plain names. Schema names cannot contain U+2040. Schemas and macros are stored as reserved catalog entries whose key starts with U+0000: `["\u0000schema", name, name]` or `["\u0000macro", name, definition]` to add, and `[kind, name]` in a journal or checkpoint record to remove.
+
+Like DuckDB, ReactiveDB writes the oldest payload version that can hold the catalog:
+
+| Catalog | Checkpoint payload | Journal segment payload |
+| --- | --- | --- |
+| No user schema or macro | `ReactiveDB/Checkpoint2` | `ReactiveDB/WAL1` |
+| At least one user schema or macro | `ReactiveDB/Checkpoint3` | `ReactiveDB/WAL2` |
+
+A segment uses `ReactiveDB/WAL2` when the catalog has a user schema or macro before or after its commit, so the commit that drops the last one is also gated. Once every user schema and macro is dropped, later segments and checkpoints return to the released versions. Temporary tables, temporary views and `search_path` changes are never stored, so they never raise the version. The current reader accepts reserved entries only in `Checkpoint3` and `WAL2` payloads.
+
+Released packages `0.0.1-alpha.1` to `0.0.1-alpha.3` accept only `ReactiveDB/1` and `ReactiveDB/Checkpoint2` checkpoints and `ReactiveDB/WAL1` segments. They check the tag before they read any entry of that payload, so they refuse a gated file instead of misreading it. They do not name the version: alpha.1 and alpha.2 report `Unsupported ReactiveDB checkpoint format.` or `Unexpected journal format, version or parent commit.`, and alpha.3 reports `Malformed recovery payload.`. `scripts/ReleasedStorageRollback.cs` checks this against each released package; see [legacy persistence fixtures](legacy-persistence-fixtures.md). A payload from a version newer than the current reader is refused with a message such as `Trying to read a ReactiveDB checkpoint with format version 4, but this version of ReactiveDB can only read checkpoint versions 1 to 3.`
 
 `ATTACH` and `DETACH` of other `.dbrx` files are not supported.

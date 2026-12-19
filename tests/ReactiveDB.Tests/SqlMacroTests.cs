@@ -100,7 +100,7 @@ public sealed class SqlMacroTests
     [Arguments("[\"\\u0000macro\",\"m\",\"x\",\"y\"]")]
     public async Task MalformedEntriesAreRejected(string entry)
     {
-        using var document = JsonDocument.Parse($"[\"{RecoveryFraming.Checkpoint}\",1,\"{Guid.Empty}\",{entry}]");
+        using var document = JsonDocument.Parse($"[\"{RecoveryFraming.CatalogCheckpoint}\",1,\"{Guid.Empty}\",{entry}]");
         _ = await Assert.That(() => RecoveryFraming.Validate(document.RootElement, false, CancellationToken.None)).Throws<InvalidDataException>();
     }
 

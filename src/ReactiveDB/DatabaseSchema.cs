@@ -44,14 +44,14 @@ public sealed class DatabaseSchema
         return new(_tables.Add(definition.Name, codec));
     }
 
-    /// <summary>Serializes a consistent catalog to a JSON array.</summary>
+    /// <summary>Serializes a consistent catalog to a JSON array, using the oldest payload version that can hold it.</summary>
     /// <param name="writer">Destination.</param>
     /// <param name="snapshot">Committed database state.</param>
     /// <param name="cancellationToken">Stops the operation before replacement.</param>
     internal void Write(Utf8JsonWriter writer, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
         writer.WriteStartArray();
-        writer.WriteStringValue(RecoveryFraming.Checkpoint);
+        writer.WriteStringValue(snapshot.Definitions.IsEmpty ? RecoveryFraming.Checkpoint : RecoveryFraming.CatalogCheckpoint);
         writer.WriteNumberValue(snapshot.Version);
         writer.WriteStringValue(snapshot.CommitId);
         SqlSequenceStorage.Write(writer, SqlSequence.Empty, snapshot.Sequences);
@@ -119,7 +119,7 @@ public sealed class DatabaseSchema
         }
     }
 
-    /// <summary>Records changed rows, new tables and dropped names at a commit boundary.</summary>
+    /// <summary>Records changed rows, new tables and dropped names at a commit boundary, using the oldest payload version that can hold them.</summary>
     /// <param name="writer">Segment destination.</param>
     /// <param name="transaction">Original snapshot and tracked keys.</param>
     /// <param name="after">Frozen state being committed.</param>
@@ -128,7 +128,7 @@ public sealed class DatabaseSchema
     {
         var before = transaction.Basis.Tables;
         writer.WriteStartArray();
-        writer.WriteStringValue(RecoveryFraming.Journal);
+        writer.WriteStringValue(transaction.Basis.Definitions.IsEmpty && after.Definitions.IsEmpty ? RecoveryFraming.Journal : RecoveryFraming.CatalogJournal);
         writer.WriteNumberValue(after.Version);
         writer.WriteStringValue(transaction.Basis.CommitId);
         writer.WriteStringValue(after.CommitId);
@@ -235,7 +235,7 @@ public sealed class DatabaseSchema
         const int identityIndex = 2;
         var firstTable = identityIndex;
         Guid identity;
-        if (root[0].ValueEquals(RecoveryFraming.Checkpoint))
+        if (!root[0].ValueEquals(RecoveryFraming.LegacyCheckpoint))
         {
             identity = root[identityIndex].GetGuid();
             firstTable++;
@@ -289,9 +289,9 @@ public sealed class DatabaseSchema
         RecoveryFraming.Validate(root, true, cancellationToken);
         const int parentIndex = 2;
         const int commitIndex = 3;
-        if (!root[0].ValueEquals(RecoveryFraming.Journal) || root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
+        if (root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
         {
-            throw new InvalidDataException("Unexpected journal format, version or parent commit.");
+            throw new InvalidDataException("Unexpected journal version or parent commit.");
         }
 
         var sequences = before.Sequences;
