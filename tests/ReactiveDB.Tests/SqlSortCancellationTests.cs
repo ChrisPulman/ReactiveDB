@@ -183,17 +183,28 @@ public sealed class SqlSortCancellationTests
     /// <typeparam name="T">Result type.</typeparam>
     /// <param name="start">Asynchronous operation.</param>
     /// <returns>Operation result.</returns>
-    private static async Task<T> OnDedicatedThread<T>(Func<Task<T>> start) =>
-        await await Task.Factory.StartNew(
-            static state =>
+    private static async Task<T> OnDedicatedThread<T>(Func<Task<T>> start)
+    {
+        var started = new TaskCompletionSource<Task<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            _onCallerThread = true;
+            try
             {
-                _onCallerThread = true;
-                return ((Func<Task<T>>)state!)();
-            },
-            start,
-            CancellationToken.None,
-            TaskCreationOptions.LongRunning,
-            TaskScheduler.Default);
+                started.SetResult(start());
+            }
+            catch (Exception exception)
+            {
+                started.SetException(exception);
+            }
+            finally
+            {
+                _onCallerThread = false;
+            }
+        }) { IsBackground = true };
+        thread.Start();
+        return await await started.Task;
+    }
 
     /// <summary>Creates descending integers.</summary>
     /// <param name="count">Item count.</param>
