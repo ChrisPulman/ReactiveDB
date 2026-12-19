@@ -6,7 +6,7 @@ Null arguments produce null; unknown names, numeric offsets, unsupported values 
 
 ## Zone data
 
-Named zones come from the IANA time zone database, release `2025b`, compiled into the library. The host's ICU, Windows or `/usr/share/zoneinfo` data is never read, so every platform gives the same answer. Like DuckDB, the library bundles the whole database:
+Named zones come from the IANA time zone database, release `2025b`, compiled into the library. The host's ICU, Windows or `/usr/share/zoneinfo` data is never read, so every platform gives the same answer. ReactiveDB includes the full set of zone definitions.
 
 - every zone and every backward-compatible link (for example `US/Eastern` and `Asia/Calcutta`), matched without regard to case;
 - `Etc/GMT±N` and `UTC` fixed offsets;
