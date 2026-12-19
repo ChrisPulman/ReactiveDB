@@ -40,8 +40,27 @@ internal static class SpatialChecks
 
         return await VerifyConversionsAsync(database.Current).ConfigureAwait(false)
             && await VerifyMeasurementsAsync(database.Current).ConfigureAwait(false)
+            && await VerifyLineAsync(database.Current).ConfigureAwait(false)
             && await VerifyTransformAsync(database.Current).ConfigureAwait(false)
             && await VerifySpheroidAsync(database.Current).ConfigureAwait(false);
+    }
+
+    /// <summary>Exercises bounds, centroids, transformations and indexed vertices after trimming.</summary>
+    /// <param name="snapshot">Loaded database snapshot.</param>
+    /// <returns>Whether the four spatial families are bound correctly.</returns>
+    private static async Task<bool> VerifyLineAsync(DatabaseSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        const string sql = """
+            SELECT ST_XMax(ST_Point(4,0)) AS xmax,
+                   ST_AsText(ST_Centroid(ST_GeomFromText('LINESTRING (0 0,4 0)'))) AS center_text,
+                   ST_AsText(ST_FlipCoordinates(ST_Point(2,3))) AS flipped,
+                   ST_AsText(ST_PointN(ST_GeomFromText('LINESTRING (0 0,4 0)'),-1)) AS last_vertex
+            """;
+        var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        const double maximum = 4D;
+        return row["xmax"] is maximum && row["center_text"] is "POINT (2 0)"
+            && row["flipped"] is "POINT (3 2)" && row["last_vertex"] is "POINT (4 0)";
     }
 
     /// <summary>Checks the installation and activation flags without converting their types.</summary>
