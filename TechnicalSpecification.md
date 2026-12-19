@@ -3928,7 +3928,7 @@ Before a release, the product owner and implementers must agree on per-workload 
 - **BUILD-01** Change one branch counter to leave one missed outcome while the displayed percentage still rounds to 100. The gate must reject the report on both targets.
 - **BUILD-02** Introduce a package with the right ID but the wrong dependency graph or only one framework asset. Verification must fail before signing or publication.
 - **BUILD-03** Tamper independently with a signed assembly and the package envelope. Both attempts must be rejected. The verification-only rehearsal must create no public release.
-- **BUILD-04** Replay a sustained test while pinning a snapshot. Account for additional storage while pinned and demonstrate reclamation after release. Verify consistency of recovered data and watches at the end of the test.
+- **BUILD-04** Replay a sustained test while pinning a snapshot. Account for additional storage while pinned and demonstrate reclamation after release. Verify consistency of recovered data and watches at the end of the test. See the [Native AOT capacity soak](docs/capacity-soak.md) for the fixed-cardinality qualification profile and results.
 - **BUILD-05** Attempt a release where a required OS job or one install test has no result. The release remains ineligible for promotion.
 
 ## Chapter 25 Conformance inventory and delivery order

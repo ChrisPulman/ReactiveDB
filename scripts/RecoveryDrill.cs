@@ -105,6 +105,9 @@ try
     _ = Directory.CreateDirectory($"{damagedDatabase}.wal");
     File.Copy(source, damagedDatabase);
     File.Copy(segmentPath, damagedSegmentPath);
+    await VerifyAsync(await DatabaseIntegrity.CheckAsync(damagedDatabase, schema, token));
+    await Console.Out.WriteLineAsync("PASS: offline checkpoint/WAL copy recovered both committed rows.");
+
     var validSegment = await File.ReadAllBytesAsync(damagedSegmentPath, token);
     await File.WriteAllBytesAsync(damagedSegmentPath, validSegment.AsMemory(0, validSegment.Length - 1), token);
     var damagedCheckpoint = await File.ReadAllBytesAsync(damagedDatabase, token);
@@ -145,6 +148,7 @@ try
         await VerifyAsync(await DatabaseIntegrity.CheckAsync(restored, schema, token));
     }
 
+    await VerifyCheckpointGrowthAsync(restored, schema, token);
     await VerifyRegistrationRecoveryAsync(root, token);
 
     if (!OperatingSystem.IsWindows() && OperatingSystem.IsLinux())

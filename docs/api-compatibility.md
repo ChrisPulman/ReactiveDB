@@ -48,10 +48,11 @@ are created in a temporary directory and deleted after the test. No packages are
 published and no release workflows are modified.
 
 The [Verify workflow](../.github/workflows/verify.yml) runs this fixture once per
-pull request in the Windows .NET 11 lane. It does not run in release-source
-verification of older commits, and it does not compare against any published
-package. The CI step therefore proves that the checker accepts additive changes
-and rejects per-framework member removal; it is not a release-baseline gate.
+pull request in the Windows .NET 11 lane. A separate pull-request gate resolves
+the most recently published, non-draft GitHub release (including prereleases),
+downloads that exact version from nuget.org, and compares both framework
+contracts with the locally packed candidate. Missing releases, artifacts or
+frameworks fail the gate; it never falls back to an older release.
 
 ## Released package comparison evidence
 
@@ -71,11 +72,9 @@ exited with code 0 and reported no breaking changes. Swapping the arguments also
 reported none, consistent with the source diff from tag `v0.0.1-alpha.3` touching
 no public declarations. No suppressions were used.
 
-Only three versions have been published, all `0.0.1-alpha` prereleases. This
-evidence covers one released baseline at one commit; later commits need a fresh
-comparison. Choosing which release becomes the compatibility baseline, and
-whether CI should enforce it, is a separate release-policy decision. The
-limits listed above still apply: this is not evidence of full API stability.
+This historical evidence covers one released baseline at one commit. The CI
+gate records the release version used for each new comparison. The limits listed
+above still apply: a compatible package is not evidence of full API stability.
 
 The command and baseline direction follow Microsoft's
 [ApiCompat CLI documentation](https://learn.microsoft.com/en-us/dotnet/fundamentals/apicompat/global-tool)
@@ -92,14 +91,16 @@ dotnet run --file scripts/VerifyDocumentedExamples.cs -- net11.0
 ```
 
 The verifier packs the Release assemblies into a temporary local feed. It
-compiles each C# fenced block in the root README and top-level `docs/*.md` as an
-independent console app with implicit usings, nullable analysis, AOT
+compiles every C# fenced block in the root README and top-level `docs/*.md` in
+console apps with implicit usings, nullable analysis, AOT
 compatibility analyzers, and warnings as errors. Each app references the exact
 local ReactiveDB package, not the source project. The check compiles examples
 without running them; the separate Native AOT smoke consumer publishes and runs
 a packaged application.
 
-Prefer complete examples with explicit package namespace imports. For a
-continuation that depends on an earlier example or surrounding host code, append
-`fragment: <specific reason>` after the `csharp` fence language. The verifier
-reports every excluded fragment with its file, line, and reason.
+Prefer complete examples with explicit package namespace imports. In a multipart
+example, use `csharp example: <name>` for its first fence and
+`csharp continue: <name>` for subsequent fences in the same document. The
+verifier appends them in document order and maps compiler diagnostics back to
+each original fence. Unknown continuation names and duplicate roots fail instead
+of silently excluding code.
