@@ -21,7 +21,7 @@ jobs:
       matrix:
         os: [ubuntu-26.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -52,13 +52,17 @@ jobs:
           dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-main \
             -p:ReactiveDbProject="$GITHUB_WORKSPACE/performance-main/src/ReactiveDB/ReactiveDB.csproj" -o gate-main
           dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-candidate -o gate-candidate
-      - name: Measure main and candidate sequentially
+      # Balanced alternating rounds (main first twice, PR first twice) spread runner drift and first-run effects evenly.
+      - name: Measure main and candidate in alternating rounds
         run: |
-          dotnet gate-main/ReactiveDB.PerformanceGate.dll measure "$MODE" > performance-results/main.tsv 2> performance-results/main-host.txt
-          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll measure "$MODE" > performance-results/candidate.tsv 2> performance-results/candidate-host.txt
+          for order in "main candidate" "candidate main" "candidate main" "main candidate"; do
+            for revision in $order; do
+              dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure "$MODE" >> "performance-results/$revision.tsv" 2>> "performance-results/$revision-host.txt"
+            done
+          done
       - name: Compare proposed performance budgets
         run: |
-          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare performance-results/main.tsv performance-results/candidate.tsv "$MODE" \
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare performance-results/main.tsv performance-results/candidate.tsv "$MODE" 4 \
             | tee performance-results/comparison.md "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
