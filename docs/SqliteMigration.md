@@ -28,7 +28,19 @@ slot is null in SQLite: its signed 64-bit value comes from `row.RowId`. Preserve
 ordinary nulls rather than replacing them with zero or an empty string.
 
 ```csharp
-public sealed record Reading(long Id, string Device, double? Value, long RecordedTicks);
+using ReactiveDB;
+
+var token = CancellationToken.None;
+const long wantedReadingId = 1;
+const long expectedSourceRows = 1000; // Replace with the independently recorded source count.
+const string supportedSourceDefinition = """
+    CREATE TABLE telemetry (
+        id INTEGER PRIMARY KEY,
+        device TEXT NOT NULL,
+        value REAL,
+        recorded_ticks INTEGER NOT NULL
+    )
+    """;
 
 var readings = new TableDefinition<long, Reading>("telemetry", static row => row.Id)
     .WithKeyColumn("id", static row => row.Id)
@@ -71,6 +83,8 @@ if (snapshot.Rows.TryGetValue(wantedReadingId, out var reading))
 {
     Console.WriteLine(reading.Device);
 }
+
+public sealed record Reading(long Id, string Device, double? Value, long RecordedTicks);
 ```
 
 `supportedSourceDefinition` is the exact CREATE TABLE text from the application's

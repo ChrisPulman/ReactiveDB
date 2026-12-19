@@ -3,6 +3,9 @@
 `SqliteSnapshot` reads SQLite format 3 using managed C# only. Its implementation follows the [SQLite file format reference](https://www.sqlite.org/fileformat.html). It is compatible with trimming and Native AOT; neither opening nor testing a snapshot requires a native database library.
 
 ```csharp
+using ReactiveDB;
+
+var cancellationToken = CancellationToken.None;
 await using var snapshot = await SqliteSnapshot.OpenAsync("export.sqlite", cancellationToken);
 await foreach (var entry in snapshot.ReadSchemaAsync(cancellationToken))
 {
