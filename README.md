@@ -372,6 +372,7 @@ nullability, exceptions and Native AOT serialization requirements.
 | `rows.Pivot(rowKey, columnKey, seed, add, token)` | Accumulate a dictionary of observed column values for each row key. |
 | `rows.Unpivot(keySelector, columns, includeNulls, token)` | Stream named measurements in selector order. |
 | `DatabaseSnapshot.QuerySql(sql, token)` | Query tables and views as asynchronous rows with named column values. |
+| [`ExactDecimal`](docs/Queries.md#exact-decimal-values) | Read and write exact DECIMAL values of up to 38 digits that `decimal` cannot hold. |
 | `DatabaseSchema.Register` | Register a typed table and source-generated recovery metadata. SQL-created tables need no registration. |
 | `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |
 | `DatabaseFile.CheckpointAsync(token)` | Compact the checkpoint and prune covered journal segments. |

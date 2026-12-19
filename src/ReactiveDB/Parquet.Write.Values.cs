@@ -176,7 +176,7 @@ public static partial class Parquet
     /// <exception cref="ArgumentException">The value is not a decimal, needs rounding or exceeds the precision.</exception>
     private static object WriteDecimal(ParquetField field, int width, object value)
     {
-        if (value is not (decimal or SqlExactDecimal))
+        if (value is not (decimal or ExactDecimal))
         {
             throw WriteMismatch();
         }

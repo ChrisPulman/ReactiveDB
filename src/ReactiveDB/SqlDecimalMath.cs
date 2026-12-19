@@ -82,7 +82,7 @@ internal static class SqlDecimalMath
     /// <param name="precision">Requested rounding position.</param>
     /// <param name="mode">Rule for rounding discarded digits.</param>
     /// <returns>Rounded fixed-point value.</returns>
-    internal static object Round(SqlExactDecimal number, int precision, MidpointRounding mode)
+    internal static object Round(ExactDecimal number, int precision, MidpointRounding mode)
     {
         if (precision >= number.Scale)
         {
@@ -101,7 +101,7 @@ internal static class SqlDecimalMath
     private static bool TryReadScale(object value, out int scale)
     {
         scale = -1;
-        if (!IsExact(value) || value is decimal or SqlExactDecimal)
+        if (!IsExact(value) || value is decimal or ExactDecimal)
         {
             return false;
         }

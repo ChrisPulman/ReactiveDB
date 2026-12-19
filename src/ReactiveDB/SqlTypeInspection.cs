@@ -28,7 +28,7 @@ internal static class SqlTypeInspection
         argument.Target switch
         {
             SqlLiteralReader<T> { Value: decimal number } => DecimalLiteral(number),
-            SqlLiteralReader<T> { Value: SqlExactDecimal number } => number.Declaration,
+            SqlLiteralReader<T> { Value: ExactDecimal number } => number.Declaration,
             _ => SqlCastReader<T>.TypeOf(argument.Target),
         };
 

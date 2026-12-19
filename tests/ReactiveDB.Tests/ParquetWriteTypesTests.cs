@@ -103,7 +103,7 @@ public sealed class ParquetWriteTypesTests
     public async Task RoundTripsExtremes()
     {
         var limit18 = (decimal)(BigInteger.Pow(Ten, Int64Digits) - 1) / (decimal)BigInteger.Pow(Ten, NarrowScale);
-        var widest = new SqlExactDecimal((Int128)(BigInteger.Pow(Ten, MaximumDigits) - 1), WideScale);
+        var widest = new ExactDecimal((Int128)(BigInteger.Pow(Ten, MaximumDigits) - 1), WideScale);
         var minimum = new DateTime(DateTime.MinValue.Ticks, DateTimeKind.Utc);
         var maximum = new DateTime(DateTime.MaxValue.Ticks - (DateTime.MaxValue.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Unspecified);
         var exact = new NanosecondTimestamp(long.MinValue, false);
@@ -115,7 +115,7 @@ public sealed class ParquetWriteTypesTests
                 ["ms"] = new DateTimeOffset(maximum, TimeSpan.Zero), ["ns"] = exact, ["tms"] = new TimeOnly(TimeSpan.TicksPerMillisecond),
                 ["tus"] = new TimeOnly(TimeSpan.TicksPerDay - Ten), ["tns"] = TimeOnly.MaxValue,
             },
-            new() { ["d9"] = 0M, ["d18"] = -limit18, ["d19"] = NegativeHalves, ["d38"] = new SqlExactDecimal(-widest.Coefficient, WideScale), ["ns"] = new NanosecondTimestamp(long.MaxValue, false) },
+            new() { ["d9"] = 0M, ["d18"] = -limit18, ["d19"] = NegativeHalves, ["d38"] = new ExactDecimal(-widest.Coefficient, WideScale), ["ns"] = new NanosecondTimestamp(long.MaxValue, false) },
             [],
         ];
         await using var output = new MemoryStream();
@@ -137,7 +137,7 @@ public sealed class ParquetWriteTypesTests
         await Assert.That(actual[0]["tns"]).IsEqualTo(TimeOnly.MaxValue);
         await Assert.That(actual[1]["d18"]).IsEqualTo(-limit18);
         await Assert.That(actual[1]["d19"]).IsEqualTo(NegativeHalves);
-        await Assert.That(actual[1]["d38"]).IsEqualTo(new SqlExactDecimal(-widest.Coefficient, WideScale));
+        await Assert.That(actual[1]["d38"]).IsEqualTo(new ExactDecimal(-widest.Coefficient, WideScale));
         await Assert.That(actual[1]["ns"]).IsEqualTo(new NanosecondTimestamp(long.MaxValue, false));
         await Assert.That(actual[1]["utc"]).IsNull();
         foreach (var value in actual[2].Values)

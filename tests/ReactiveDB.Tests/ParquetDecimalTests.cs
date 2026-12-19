@@ -130,11 +130,11 @@ public sealed class ParquetDecimalTests
         await Assert.That(exact[1]).IsEqualTo(Smallest);
         object?[] fine = [new byte[] { 1 }];
         await Assert.That(Parquet.ReadDecimal(field, binaryType, fine)).IsTrue();
-        await Assert.That(fine[0]).IsEqualTo(new SqlExactDecimal(1, excessiveScale));
+        await Assert.That(fine[0]).IsEqualTo(new ExactDecimal(1, excessiveScale));
         field[scaleField] = 0;
         object?[] wide = [Convert.FromHexString("01000000000000000000000000")];
         await Assert.That(Parquet.ReadDecimal(field, binaryType, wide)).IsTrue();
-        await Assert.That(wide[0]).IsEqualTo(new SqlExactDecimal((Int128)decimal.MaxValue + 1, 0));
+        await Assert.That(wide[0]).IsEqualTo(new ExactDecimal((Int128)decimal.MaxValue + 1, 0));
         field[scaleField] = 1;
         object?[] large = [Convert.FromHexString("09FFFFFFFFFFFFFFFFFFFFFFF6")];
         await Assert.That(Parquet.ReadDecimal(field, binaryType, large)).IsTrue();
@@ -207,7 +207,7 @@ public sealed class ParquetDecimalTests
         field[scaleField] = supportedPrecision;
         object?[] tiny = [new byte[] { 1 }];
         await Assert.That(Parquet.ReadDecimal(field, binaryType, tiny)).IsTrue();
-        await Assert.That(tiny[0]).IsEqualTo(new SqlExactDecimal(1, supportedPrecision));
+        await Assert.That(tiny[0]).IsEqualTo(new ExactDecimal(1, supportedPrecision));
     }
 
     /// <summary>Preserves required sign bytes on positive and negative values.</summary>

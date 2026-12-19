@@ -25,7 +25,7 @@ internal static class SqlDirectional
     {
         float single => (object)MathF.Ceiling(single),
         decimal exact => decimal.Ceiling(exact),
-        SqlExactDecimal exact => Integral(exact, 1),
+        ExactDecimal exact => Integral(exact, 1),
         _ => Math.Ceiling(SqlFinite.Number(value, false)),
     };
 
@@ -36,7 +36,7 @@ internal static class SqlDirectional
     {
         float single => (object)MathF.Floor(single),
         decimal exact => decimal.Floor(exact),
-        SqlExactDecimal exact => Integral(exact, -1),
+        ExactDecimal exact => Integral(exact, -1),
         _ => Math.Floor(SqlFinite.Number(value, false)),
     };
 
@@ -45,7 +45,7 @@ internal static class SqlDirectional
     /// <returns>Even result with the original sign.</returns>
     internal static object Even(object value)
     {
-        if (value is SqlExactDecimal exact)
+        if (value is ExactDecimal exact)
         {
             var sign = Int128.Sign(exact.Coefficient);
             var whole = Whole(exact, sign);
@@ -60,7 +60,7 @@ internal static class SqlDirectional
     /// <summary>Classifies positive and negative values, returning zero for zeros and NaNs.</summary>
     /// <param name="value">Numeric input.</param>
     /// <returns>Shared signed byte.</returns>
-    internal static object Sign(object value) => (value is SqlExactDecimal exact ? Int128.Sign(exact.Coefficient) : SqlFinite.Number(value, false)) switch
+    internal static object Sign(object value) => (value is ExactDecimal exact ? Int128.Sign(exact.Coefficient) : SqlFinite.Number(value, false)) switch
     {
         > 0 => Positive,
         < 0 => Negative,
@@ -72,13 +72,13 @@ internal static class SqlDirectional
     /// <param name="direction">Sign of the rounding direction.</param>
     /// <returns>Boxed value at scale zero.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static object Integral(SqlExactDecimal value, int direction) => SqlExactDecimal.CheckedBox(Whole(value, direction), 0);
+    private static object Integral(ExactDecimal value, int direction) => SqlExactDecimal.CheckedBox(Whole(value, direction), 0);
 
     /// <summary>Rounds a coefficient toward the supplied infinity.</summary>
     /// <param name="value">Exact decimal operand.</param>
     /// <param name="direction">Positive or negative direction of rounding.</param>
     /// <returns>Integral coefficient.</returns>
-    private static BigInteger Whole(SqlExactDecimal value, int direction)
+    private static BigInteger Whole(ExactDecimal value, int direction)
     {
         var whole = BigInteger.DivRem(value.Coefficient, SqlExactDecimal.Power(value.Scale), out var remainder);
         return remainder.Sign == direction ? whole + direction : whole;

@@ -294,7 +294,7 @@ internal ref struct SqlConstants
 
         return declaration ?? "NULL";
 
-        static bool Unchanged(object? left, object right) => left?.GetType() == right.GetType() && right is not (decimal or SqlExactDecimal);
+        static bool Unchanged(object? left, object right) => left?.GetType() == right.GetType() && right is not (decimal or ExactDecimal);
 
         static bool Compatible(object? left, object right) => left is null || (SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right));
     }

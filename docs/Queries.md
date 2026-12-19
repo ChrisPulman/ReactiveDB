@@ -408,12 +408,35 @@ The query returns 16.85. The sum ignores the null produced by the invalid amount
 | --- | --- |
 | `TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT` | Signed 8, 16, 32 and 64-bit integers. Prefix each name with `U` for its unsigned counterpart. |
 | `FLOAT`, `REAL`, `DOUBLE` | Single or double precision floating point. When converting to an integer, midpoint ties round to even. |
-| `DECIMAL(p,s)`, `NUMERIC(p,s)` | Exact fixed point, precision 1 through 38 and scale 0 through precision. Defaults to `DECIMAL(18,3)`. Specifying only precision sets scale to zero. Scale reduction rounds midpoint ties away from zero before checking precision. Results use CLR `decimal` when both coefficient and scale fit; otherwise, cast to `VARCHAR` for exact invariant text. |
+| `DECIMAL(p,s)`, `NUMERIC(p,s)` | Exact fixed point, precision 1 through 38 and scale 0 through precision. Defaults to `DECIMAL(18,3)`. Specifying only precision sets scale to zero. Scale reduction rounds midpoint ties away from zero before checking precision. Results use CLR `decimal` when both coefficient and scale fit; otherwise they are [`ExactDecimal`](#exact-decimal-values) values. |
 | `BOOLEAN`, `BOOL` | True or false. Numeric zero converts to false. Text accepts true, false, t, f, 1 and 0. |
 | `VARCHAR`, `TEXT`, `STRING` | Invariant text, including lowercase Boolean values. |
 | `DATE`, `TIME`, `TIMESTAMP` | `DateOnly`, `TimeOnly` and unzoned `DateTime`. Use ISO calendar dates and 24-hour times with up to six fractional digits. |
 | `INTERVAL` | [`Interval`](Intervals.md) keeps signed months, days and microseconds independently. Use `INTERVAL '1 month 2 days 03:00:00'` or cast text with `TRY_CAST` to return null for invalid input. |
 | `UUID` | `Guid` values. |
+
+### Exact decimal values
+
+`ExactDecimal` holds a DECIMAL value of up to 38 digits that CLR `decimal` cannot hold, such as 38 significant digits or a scale above 28. Query results and Parquet reads return it for those values. Pass it as a SQL parameter, an inserted value or a `Parquet.WriteFieldsAsync` decimal value.
+
+- `Coefficient` is the signed `Int128` unscaled value and `Scale` is the number of fractional digits. The value is `Coefficient × 10^-Scale`.
+- The constructor requires a scale from 0 through 38 and a coefficient magnitude below 10^38. It throws `ArgumentOutOfRangeException` otherwise.
+- `Precision` is the smallest DECIMAL precision that holds the value at its scale. `MaximumPrecision` is 38.
+- `Parse` and `TryParse` read invariant text with an optional sign, fraction and exponent, such as `-12.50` or `1.25E3`. They never round. Text that needs more than 38 digits or a scale above 38 fails.
+- `ToString` writes the exact digits with invariant culture and exactly `Scale` fractional digits.
+- The explicit conversion from `decimal`, or `FromDecimal`, keeps the digits and scale. The explicit conversion to `decimal`, or `ToDecimal`, drops only trailing fractional zeros and throws `OverflowException` when no `decimal` holds the value exactly.
+- Equality compares coefficient and scale, so `1.0` and `1.00` are different values. SQL comparisons and keys compare numerically.
+
+```csharp
+using ReactiveDB;
+
+var database = new Database();
+var total = ExactDecimal.Parse("12345678901234567890123456789012345.678");
+var row = await SqlParameters.Prepare("SELECT ? + 0.001 AS total").Bind(total)
+    .Query(database.Current, CancellationToken.None).SingleAsync();
+var sum = (ExactDecimal)row["total"]!;
+Console.WriteLine(sum); // 12345678901234567890123456789012345.679
+```
 
 Existing `.dbrx` decimal cells remain readable. Files using decimal declarations or values beyond the old 28-digit limit require a reader with exact decimal support.
 

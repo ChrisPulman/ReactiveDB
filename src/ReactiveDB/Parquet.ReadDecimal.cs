@@ -218,7 +218,7 @@ public static partial class Parquet
 
         if (scale > maximumScale || magnitude >= (BigInteger.One << coefficientBits))
         {
-            return new SqlExactDecimal((Int128)coefficient, declared);
+            return new ExactDecimal((Int128)coefficient, declared);
         }
 
         var mask = new BigInteger(uint.MaxValue);

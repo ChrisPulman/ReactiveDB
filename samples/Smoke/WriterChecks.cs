@@ -15,6 +15,12 @@ internal static class WriterChecks
     /// <summary>Decimal column.</summary>
     private const string Amount = "amount";
 
+    /// <summary>Exact 38-digit decimal column.</summary>
+    private const string Wide = "wide";
+
+    /// <summary>Exact 38-digit value that CLR decimal cannot hold.</summary>
+    private const string WideText = "-9999999999999999999999999999.9999999999";
+
     /// <summary>Timestamp column.</summary>
     private const string Stamp = "stamp";
 
@@ -37,16 +43,17 @@ internal static class WriterChecks
         ParquetField[] fields =
         [
             ParquetField.Decimal(Amount, precision, scale),
+            ParquetField.Decimal(Wide, precision, scale),
             ParquetField.Timestamp(Stamp, ParquetTimeUnit.Microseconds, true),
             ParquetField.List(Tags, ParquetField.Scalar("element", typeof(string))),
         ];
         var stamp = new DateTime(2024, 2, 29, 23, 59, 59, DateTimeKind.Utc);
-        var row = new Dictionary<string, object?> { [Amount] = Money, [Stamp] = stamp, [Tags] = new object?[] { "a", null } };
+        var row = new Dictionary<string, object?> { [Amount] = Money, [Wide] = ExactDecimal.Parse(WideText), [Stamp] = stamp, [Tags] = new object?[] { "a", null } };
         await using var output = new MemoryStream();
         _ = await Parquet.WriteFieldsAsync(new[] { row }.ToAsyncEnumerable(), fields, output, CancellationToken.None).ConfigureAwait(false);
         output.Position = 0;
         var actual = await Parquet.ReadAsync(output, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-        return actual[Amount] is Money && actual[Stamp] is DateTime { Kind: DateTimeKind.Utc } read && read == stamp
+        return actual[Amount] is Money && actual[Wide] is ExactDecimal wide && wide.ToString() == WideText && actual[Stamp] is DateTime { Kind: DateTimeKind.Utc } read && read == stamp
             && actual[Tags] is System.Collections.Immutable.ImmutableArray<object?> tags && tags is ["a", null];
     }
 
