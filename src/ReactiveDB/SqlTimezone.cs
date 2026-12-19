@@ -31,7 +31,7 @@ internal static class SqlTimezone
     {
         if (zone is not string name || SqlZoneRules.Find(name) is not { } rules)
         {
-            throw new FormatException("TIMEZONE requires a recognized named time zone.");
+            throw new FormatException($"TIMEZONE requires a time zone name from the IANA {SqlZoneRules.Version} database.");
         }
 
         if (value is SqlExtendedTemporal { IsInfinite: true } infinity)
@@ -41,8 +41,7 @@ internal static class SqlTimezone
 
         var nanos = SqlExtendedTemporal.EpochNanoseconds(value);
         var aware = SqlExtendedTemporal.Aware(value);
-        var offset = (aware ? rules.UtcOffset(nanos) : rules.LocalOffset(nanos, out _))
-            ?? throw new FormatException($"Pinned zone data ({SqlZoneRules.Version}) does not cover this timestamp in {name}.");
+        var offset = aware ? rules.UtcOffset(nanos) : rules.LocalOffset(nanos, out _);
         return aware
             ? SqlExtendedTemporal.Finite(nanos + offset, SqlTemporalUnit.Microsecond)
             : SqlExtendedTemporal.Finite(nanos - offset, SqlTemporalUnit.Instant);

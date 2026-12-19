@@ -154,14 +154,13 @@ internal static class SqlDateZone
             return false;
         }
 
-        var resolved = zone.LocalOffset(SqlExtendedTemporal.EpochNanoseconds(local), out var gap);
-        offset = TimeSpan.FromTicks((resolved ?? 0) / SqlExtendedTemporal.NanosPerTick);
-        return resolved is not null && !gap;
+        offset = TimeSpan.FromTicks(zone.LocalOffset(SqlExtendedTemporal.EpochNanoseconds(local), out var gap) / SqlExtendedTemporal.NanosPerTick);
+        return !gap;
     }
 
-    /// <summary>Resolves portable aliases and pinned zone identifiers.</summary>
+    /// <summary>Resolves portable aliases and IANA zone identifiers.</summary>
     /// <param name="token">Timezone token.</param>
-    /// <returns>Pinned zone, or null when unknown.</returns>
+    /// <returns>Zone, or null when unknown.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static SqlZoneRules? Zone(string token) => SqlZoneRules.Find(Aliases.GetValueOrDefault(token, token));
 

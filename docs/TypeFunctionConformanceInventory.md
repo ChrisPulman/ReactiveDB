@@ -23,7 +23,7 @@ Each row names a case in `TypeFunctionConformanceTests`. The case ID is part of 
 | R15-TEMPORAL-DIFF | 13.5, TIME-14 | `date_diff`, `date_sub` and `age` on extended dates and timestamps, including the nanosecond unit; infinite operands give NULL differences and an `age` error. |
 | R15-TEMPORAL-BUCKET | 13.6 | `time_bucket` on BC and post-9999 values, infinities and nanosecond timestamps, with month and fixed-width buckets. |
 | R15-TEMPORAL-SERIES | 13.9, TIME-12/13 | Timestamp `generate_series` and `range` across the 9999/10000 boundary, BC dates and nanosecond steps, as tables and lists. |
-| R15-ZONE | 10.5, 13.8, TIME-11 | Named zones from the pinned rule table: northern and southern daylight rules, folds, gaps, extended years and recovered results. |
+| R15-ZONE | 10.5, 13.8, TIME-11 | Named zones and links from the embedded IANA `2025b` database: full history, northern and southern daylight rules, half-hour changes, a skipped date, folds, gaps, extended years and recovered results. |
 | R15-UTILITY | 11.7, 23.4 | `icu_sort_key`, `stats`, `sleep_ms` and `get_block_size` contracts. |
 | R15-RECOVERY-NUMERIC | 10.2, 10.7, TYPES-16 | SQL nulls and representative values for integer widths through signed 128-bit and unsigned 64-bit, exact 38-digit decimal, floating-point, and Boolean. |
 | R15-RECOVERY-SCALAR | 10.2.2, 10.7, TYPES-12/16 | UTF-8 text, non-enforcing text length annotations, empty binary, and canonical UUID. |
@@ -41,7 +41,7 @@ Extended temporal functions work on exact epoch nanoseconds, so they cover the w
 - Differences with an infinite operand are NULL. `age` rejects infinite operands.
 - Series keep the start's unit (`TIMESTAMP_S`, `_MS`, `_NS` or `WITH TIME ZONE`). A step that does not move the value, or an infinite endpoint, is an error. A step past the representable range ends the series.
 
-Named zones come from a pinned, embedded rule table (version `2025b`) instead of the host's ICU or Windows data, so Windows, Linux and macOS give the same results. Each zone lists rule eras (standard offset plus nth-or-last-Sunday daylight transitions). The table covers UTC, major North American, European, Asia-Pacific, African and South American zones from the era of their current rules onward. Conversions before a zone's first era raise an error rather than guessing. For local times, a fold resolves to the standard-time instant and a gap applies the standard offset, as TIME-11 requires.
+Named zones come from the full IANA time zone database (release `2025b`), compiled into the library instead of read from the host's ICU or Windows data, so Windows, Linux and macOS give the same results. Every zone and backward-compatible link resolves, case-insensitively, with its whole history from local mean time onward, including `Etc/GMT±N` fixed offsets. After a zone's last listed transition its two recurring daylight saving rules apply, so far-future dates keep changing clocks. Unknown names raise an error that names the release. For local times, a repeated time takes the later occurrence (standard time when daylight saving ends) and a skipped time applies the offset before the transition, as TIME-11 requires. See [time zone conversions](timezone.md) for the data file and how to regenerate it.
 
 `icu_sort_key(text, collation)` returns a version byte (`1`) followed by the UTF-8 key of a managed collation (`binary`, `nocase`, `noaccent` and their combinations). Keys compare like their collation, but are not portable across key versions. ICU locale names are rejected.
 
@@ -56,6 +56,6 @@ Named zones come from a pinned, embedded rule table (version `2025b`) instead of
 ## Remaining release evidence
 
 - The full `UHUGEINT` and `BIGNUM` domains, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, and recursive conversion diagnostics beyond lists and arrays.
-- Zone data: only the pinned zones and rule eras are available. Historical transitions before each era, zone catalog inspection, and the zone data version in `.dbrx` metadata are not implemented.
+- Zone data: zone catalog inspection (for example a `pg_timezone_names`-style listing) and recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
 - Zone-qualified `strptime` outside the CLR range, and `%n` combined with `%z` or `%Z` beyond microsecond precision.
 - Collation propagation through joins over derived relations and through set operations, and dynamic-row views.

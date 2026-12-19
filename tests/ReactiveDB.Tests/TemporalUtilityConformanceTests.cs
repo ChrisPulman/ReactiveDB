@@ -4,7 +4,7 @@
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Edge cases for extended temporal functions, pinned zones and utility contracts.</summary>
+/// <summary>Edge cases for extended temporal functions, IANA zones and utility contracts.</summary>
 public sealed class TemporalUtilityConformanceTests
 {
     /// <summary>Statistics field reporting whether nulls may occur.</summary>
@@ -93,7 +93,7 @@ public sealed class TemporalUtilityConformanceTests
     public Task Differences(string expression, string? expected) =>
         CheckTextAsync($"SELECT {expression} AS v FROM range(1)", expected);
 
-    /// <summary>Buckets extended values and converts through pinned zones.</summary>
+    /// <summary>Buckets extended values and converts through IANA zones.</summary>
     /// <param name="expression">SQL expression.</param>
     /// <param name="expected">Expected text, or null for SQL null.</param>
     /// <returns>Test completion.</returns>
@@ -108,7 +108,12 @@ public sealed class TemporalUtilityConformanceTests
     [Arguments("timezone('Europe/London', TIMESTAMP '2024-07-01 12:00:00')::VARCHAR", "2024-07-01 11:00:00+00:00")]
     [Arguments("timezone('Australia/Sydney', TIMESTAMPTZ '2024-07-15 00:00:00+00')::VARCHAR", "2024-07-15 10:00:00")]
     [Arguments("timezone('america/new_york', TIMESTAMPTZ 'infinity')::VARCHAR", "infinity")]
-    [Arguments("try_strptime('1950-01-01 America/New_York', '%Y-%m-%d %Z')", null)]
+    [Arguments("try_strptime('1950-01-01 America/New_York', '%Y-%m-%d %Z')::VARCHAR", "1950-01-01 05:00:00+00:00")]
+    [Arguments("timezone('America/New_York', TIMESTAMP '1950-01-01 00:00:00')::VARCHAR", "1950-01-01 05:00:00+00:00")]
+    [Arguments("timezone('America/New_York', TIMESTAMPTZ '1950-01-01 00:00:00+00')::VARCHAR", "1949-12-31 19:00:00")]
+    [Arguments("timezone('Pacific/Apia', TIMESTAMP '2011-12-30 12:00:00')::VARCHAR", "2011-12-30 22:00:00+00:00")]
+    [Arguments("timezone('Pacific/Apia', TIMESTAMPTZ '2011-12-30 22:00:00+00')::VARCHAR", "2011-12-31 12:00:00")]
+    [Arguments("timezone('US/Eastern', TIMESTAMPTZ '2024-07-04 16:00:00+00')::VARCHAR", "2024-07-04 12:00:00")]
     [Arguments("strptime('2024-01-02 EST', '%Y-%m-%d %Z')::VARCHAR", "2024-01-02 05:00:00+00:00")]
     [Arguments("try_strptime('2024-01-02 Mars/Base', '%Y-%m-%d %Z')", null)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -129,8 +134,6 @@ public sealed class TemporalUtilityConformanceTests
     [Arguments("age(TIMESTAMP '2000-01-01 00:00:00', TIME '02:00:00')")]
     [Arguments("age(TIMESTAMPTZ '2000-01-01 00:00:00+00', TIMESTAMP '2000-01-01 00:00:00')")]
     [Arguments("time_bucket(INTERVAL '1 day', TIMESTAMP '2024-01-01 00:00:00', TIMESTAMP 'infinity')")]
-    [Arguments("timezone('America/New_York', TIMESTAMP '1950-01-01 00:00:00')")]
-    [Arguments("timezone('America/New_York', TIMESTAMPTZ '1950-01-01 00:00:00+00')")]
     [Arguments("timezone('Mars/Base', TIMESTAMP '2024-01-01 00:00:00')")]
     [Arguments("timezone(1, TIMESTAMP '2024-01-01 00:00:00')")]
     [Arguments("timezone('UTC', 1)")]

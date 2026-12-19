@@ -112,6 +112,8 @@ public sealed class TypeFunctionConformanceTests
     [Arguments("R15-ZONE", "SELECT timezone('America/New_York', TIMESTAMP '2024-11-03 01:30:00')::VARCHAR", "2024-11-03 06:30:00+00:00")]
     [Arguments("R15-ZONE", "SELECT timezone('Europe/London', TIMESTAMP '2024-03-31 01:30:00')::VARCHAR", "2024-03-31 01:30:00+00:00")]
     [Arguments("R15-ZONE", "SELECT try_strptime('2024-03-10 02:30 America/New_York', '%Y-%m-%d %H:%M %Z')", null)]
+    [Arguments("R15-ZONE", "SELECT timezone('Europe/London', TIMESTAMPTZ '1970-01-15 12:00:00+00')::VARCHAR", "1970-01-15 13:00:00")]
+    [Arguments("R15-ZONE", "SELECT timezone('Australia/Lord_Howe', TIMESTAMP '2024-10-06 02:15:00')::VARCHAR", "2024-10-05 15:45:00+00:00")]
     [Arguments("R15-UTILITY", "SELECT hex(icu_sort_key('Abc', 'nocase'))", "01616263")]
     [Arguments("R15-UTILITY", "SELECT icu_sort_key(NULL, 'nocase')", null)]
     [Arguments("R15-UTILITY", "SELECT sleep_ms(1)", null)]
