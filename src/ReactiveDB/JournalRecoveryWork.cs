@@ -17,29 +17,20 @@ internal static class JournalRecoveryWork
     /// <summary>Maximum bytes hashed before yielding.</summary>
     private const int HashBatchSize = 65_536;
 
-    /// <summary>Parses verified bytes and releases a cancelled result before ownership transfer.</summary>
+    /// <summary>Moves large DOM parses off the caller before parsing verified bytes.</summary>
     /// <param name="payload">Verified JSON payload.</param>
-    /// <param name="token">Cancels parsing boundaries.</param>
+    /// <param name="token">Cancels before and after parsing.</param>
     /// <returns>Owned JSON document.</returns>
     /// <exception cref="InvalidDataException">The payload is malformed JSON.</exception>
-    internal static JsonDocument Parse(ReadOnlyMemory<byte> payload, CancellationToken token)
+    internal static async ValueTask<JsonDocument> ParseAsync(ReadOnlyMemory<byte> payload, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        try
+        if (payload.Length > HashBatchSize)
         {
-            var document = JsonDocument.Parse(payload);
-            if (token.IsCancellationRequested)
-            {
-                document.Dispose();
-                token.ThrowIfCancellationRequested();
-            }
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+        }
 
-            return document;
-        }
-        catch (JsonException exception)
-        {
-            throw new InvalidDataException("Malformed ReactiveDB checkpoint or journal payload.", exception);
-        }
+        return Parse(payload, token);
     }
 
     /// <summary>Discovers published commits without an unbounded synchronous prefix.</summary>
@@ -117,5 +108,30 @@ internal static class JournalRecoveryWork
 
         token.ThrowIfCancellationRequested();
         return hash.GetHashAndReset();
+    }
+
+    /// <summary>Parses verified bytes and releases a cancelled result before ownership transfer.</summary>
+    /// <param name="payload">Verified JSON payload.</param>
+    /// <param name="token">Cancels parsing boundaries.</param>
+    /// <returns>Owned JSON document.</returns>
+    /// <exception cref="InvalidDataException">The payload is malformed JSON.</exception>
+    private static JsonDocument Parse(ReadOnlyMemory<byte> payload, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            var document = JsonDocument.Parse(payload);
+            if (token.IsCancellationRequested)
+            {
+                document.Dispose();
+                token.ThrowIfCancellationRequested();
+            }
+
+            return document;
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException("Malformed ReactiveDB checkpoint or journal payload.", exception);
+        }
     }
 }

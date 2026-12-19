@@ -28,7 +28,6 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R10 | Audit asynchronous execution ([#328](https://github.com/ChrisPulman/ReactiveDB/issues/328)) | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
 
 ### Completed API evidence
 

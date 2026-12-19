@@ -3989,7 +3989,6 @@ This map assigns responsibilities to chapters. The [production readiness checkli
 | --- | --- | --- |
 | R07 | 03, 04, 24 | Per-platform stable-storage contract, process interruption and machine power-loss trials with acknowledged versions. |
 | R08 | 04, 10, 17, 18 | Legacy fixtures, future-version rejection, interruption at every migration phase and rollback protection. |
-| R10 | 01–04, 16–18 | Cancellation and disposal at every blocking and asynchronous boundary, including slow subscribers and early exit. |
 | R12 | 19, 22, 24 | Runtime-specific builds, persistence, recovery, real Native AOT consumers and a published support matrix. |
 | R13 | 01–03, 10, 19, 22 | Public API diff, packaged examples and explicit ownership, nullability and exception contracts. |
 | R14 | 05–09, 15, 20, 23 | Complete grammar and statement inventory with schema, effect, result and error comparisons. |

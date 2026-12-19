@@ -560,13 +560,18 @@ public sealed class Table<TKey, TRow> : ITableState
         internal async IAsyncEnumerable<TRow> ReadAsync([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var scanned = 0;
             foreach (var pair in Rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (AsyncWork.Scanned(ref scanned))
+                {
+                    await AsyncWork.Yield();
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 yield return pair.Value;
             }
-
-            await Task.CompletedTask.ConfigureAwait(false);
         }
     }
 }

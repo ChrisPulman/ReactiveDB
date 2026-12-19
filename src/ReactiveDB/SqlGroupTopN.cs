@@ -81,8 +81,9 @@ internal sealed class SqlGroupTopN
         _token.ThrowIfCancellationRequested();
         if (_heap is null)
         {
-            _rows!.Sort(Compare);
-            return _rows.ConvertAll(static item => item.Row);
+            var rows = _rows!;
+            AsyncWork.Sort(rows, Compare, _token);
+            return rows.ConvertAll(static item => item.Row);
         }
 
         var results = new List<Dictionary<string, object?>>(_heap.Count);
