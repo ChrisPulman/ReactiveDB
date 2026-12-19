@@ -46,7 +46,7 @@ internal sealed class SqlDistinct<T>(
             yield break;
         }
 
-        var index = new Dictionary<object?[], int>(SqlKeyComparer.Instance);
+        var index = new Dictionary<object?[], int>(SqlKeyComparer.WithCollations(Array.ConvertAll(_read, SqlCollatedReader<T>.Policy)));
         var key = new object?[keys.Length];
         var sort = new object?[order.Length];
         var winners = new List<Winner>();
@@ -212,7 +212,8 @@ internal sealed class SqlDistinct<T>(
     {
         for (var i = 0; i < order.Length; i++)
         {
-            candidate.Sort[i] = candidate.Output is not null && candidate.Output.TryGetValue(order[i].Name, out var value) ? value : _sort[i](candidate.Item);
+            var raw = candidate.Output is not null && candidate.Output.TryGetValue(order[i].Name, out var value) ? value : _sort[i](candidate.Item);
+            candidate.Sort[i] = order[i].Validate(raw);
         }
 
         if (slot == winners.Count)

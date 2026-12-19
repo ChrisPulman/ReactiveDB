@@ -25,11 +25,13 @@ internal static class SqlGrammar
 
     /// <summary>Supported functions shared by the projection detector and aggregate binder.</summary>
     internal const string ReductionNames = "json_group_structure|json_group_array|json_group_object|histogram_exact|histogram|approx_top_k|approx_count_distinct|"
-        + "decimal_average|entropy|fsum|sumkahan|kahan_sum|favg|geomean|geometric_mean|countif|count_if|count|sum|avg|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
+        + "decimal_average|entropy|fsum|sumkahan|kahan_sum|favg|geomean|geometric_mean|countif|count_if|count|sum|sum_no_overflow|"
+        + "avg|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
         + "lttb|list|array_agg|bool_and|bool_or|bitstring_agg|bit_and|bit_or|bit_xor|string_agg|group_concat|listagg";
 
     /// <summary>All reductions, including sample and population statistics.</summary>
-    internal const string AggregateNames = $"{ReductionNames}|var_pop|variance_pop|var_samp|var_sample|variance|stddev_pop|stddev_samp|stddev|{SqlPairedStats.Names}|{SqlArgExtrema.Names}|quantile|"
+    internal const string AggregateNames = $"{ReductionNames}|var_pop|variance_pop|var_samp|var_sample|variance|stddev_pop|stddev_samp|stddev|sem|"
+        + $"{SqlPairedStats.Names}|{SqlArgExtrema.Names}|quantile|"
         + "approx_quantile|reservoir_quantile|quantile_cont|quantile_disc|skewness|kurtosis|kurtosis_pop";
 
     /// <summary>Aggregate identifiers recognized in group filters.</summary>

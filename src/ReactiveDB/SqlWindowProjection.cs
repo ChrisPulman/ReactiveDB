@@ -74,7 +74,7 @@ internal sealed class SqlWindowProjection<T>
             _readers[index] = new SqlExpression<T>(input, columns) { Outer = outer, OutputAlias = alias.Success ? name : null }.Bind();
         }
 
-        (Order, _sort) = BindOrder(order, names, outputs, columns, outer, distinct);
+        (Order, _sort) = BindOrder(order, names, outputs, columns, outer, distinct, Collation);
 
         if (qualify.Length == 0)
         {
@@ -93,6 +93,15 @@ internal sealed class SqlWindowProjection<T>
 
     /// <summary>Gets declared result types by output position, independent of observed rows.</summary>
     internal string?[]? Declarations { get; }
+
+    /// <summary>Finds the explicit collation of a projected scalar.</summary>
+    /// <param name="name">Output label.</param>
+    /// <returns>Explicit collation, if any.</returns>
+    internal SqlCollation? Collation(string name)
+    {
+        var position = Array.FindIndex(_names, output => StringComparer.OrdinalIgnoreCase.Equals(output, name));
+        return position < 0 ? null : SqlCollatedReader<T>.Policy(_readers[position]);
+    }
 
     /// <summary>Materializes filtered rows once for all orderings.</summary>
     /// <param name="source">Asynchronous source.</param>
@@ -202,6 +211,7 @@ internal sealed class SqlWindowProjection<T>
     /// <param name="columns">Input scope.</param>
     /// <param name="outer">Enclosing scope.</param>
     /// <param name="distinct">Require projected keys.</param>
+    /// <param name="collation">Resolution of explicit collation on each output.</param>
     /// <returns>Visible ordering and optional hidden sorter.</returns>
     /// <exception cref="FormatException">Hidden key with DISTINCT.</exception>
     private static (SqlOrder[] Order, SqlWindowSort<T>? Sort) BindOrder(
@@ -210,9 +220,15 @@ internal sealed class SqlWindowProjection<T>
         Dictionary<string, Func<Dictionary<string, object?>, object?>> outputs,
         Dictionary<string, Func<T, object?>> columns,
         SqlCorrelation? outer,
-        bool distinct)
+        bool distinct,
+        Func<string, SqlCollation?> collation)
     {
         var terms = SqlOrder.Bind(order, names);
+        for (var i = 0; i < terms.Length; i++)
+        {
+            terms[i] = terms[i].WithCollation(collation(terms[i].Name));
+        }
+
         if (!Array.Exists(terms, term => !outputs.ContainsKey(term.Name)))
         {
             return (terms, null);
@@ -243,13 +259,26 @@ internal sealed class SqlWindowProjection<T>
             var alias = SqlGrammar.ColumnAlias.Match(names[index]);
             var input = alias.Success ? alias.Groups["input"].Value : names[index];
             if (SqlWindowExpressions.Find(input) is [var operand] && operand.Start == 0 && operand.Length == input.Length
-                && SqlCountIf.Supports(SqlGrammar.WindowCall.Match(input).Groups["function"].Value))
+                && WindowDeclaration(SqlGrammar.WindowCall.Match(input).Groups["function"].Value) is { } declaration)
             {
-                (types ??= new string?[names.Length])[index] = SqlCountIf.Declaration;
+                (types ??= new string?[names.Length])[index] = declaration;
             }
         }
 
         return types;
+    }
+
+    /// <summary>Returns declarations that are independent of input values and frames.</summary>
+    /// <param name="name">Window function name.</param>
+    /// <returns>Known declaration, if any.</returns>
+    private static string? WindowDeclaration(string name)
+    {
+        if (SqlCountIf.Supports(name))
+        {
+            return SqlCountIf.Declaration;
+        }
+
+        return name.Equals("SEM", StringComparison.OrdinalIgnoreCase) ? "DOUBLE" : null;
     }
 
     /// <summary>Binds composed scalar outputs.</summary>
