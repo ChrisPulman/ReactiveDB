@@ -11,10 +11,11 @@ internal static class ApplicationExtensionChecks
 {
     /// <summary>Checks explicit registration, SQL execution and independent activation.</summary>
     /// <returns>Completion of consumer verification.</returns>
+    /// <exception cref="InvalidOperationException">The scalar result or activation scope is incorrect.</exception>
     internal static async Task VerifyAsync()
     {
         var extension = new ApplicationScalarExtension("business", "1.0.0", [
-            ApplicationScalarFunction.Create<int, int>("app_twice", static value => value * 2),
+            ApplicationScalarFunction.Create<int, int>("app_twice", static value => value + value),
             ApplicationScalarFunction.Create<string, string>("app_label", static value => $"order:{value}"),
         ]);
         var first = new Database([extension]);
@@ -30,12 +31,13 @@ internal static class ApplicationExtensionChecks
         }
 
         await RequireUnavailableAsync(second).ConfigureAwait(false);
-        await RequireUnavailableAsync(new Database()).ConfigureAwait(false);
+        await RequireUnavailableAsync(new()).ConfigureAwait(false);
     }
 
     /// <summary>Requires missing or unactivated application functions to be inaccessible.</summary>
     /// <param name="database">Independent database scope.</param>
     /// <returns>Completion of visibility verification.</returns>
+    /// <exception cref="InvalidOperationException">The scalar result or activation scope is incorrect.</exception>
     private static async Task RequireUnavailableAsync(Database database)
     {
         try

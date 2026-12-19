@@ -15,7 +15,7 @@ namespace ReactiveDB.Benchmarks;
 public class ApplicationScalarExtensionBenchmarks
 {
     /// <summary>Reusable rooted typed callback.</summary>
-    private readonly ApplicationScalarFunction _function = ApplicationScalarFunction.Create<int, int>("app_twice", static value => value * 2);
+    private readonly ApplicationScalarFunction _function = ApplicationScalarFunction.Create<int, int>("app_twice", static value => value + value);
 
     /// <summary>Database with explicitly activated application exports.</summary>
     private Database _database = null!;

@@ -23,7 +23,10 @@ public sealed class ApplicationScalarExtension
         foreach (var function in functions)
         {
             ArgumentNullException.ThrowIfNull(function);
-            bindings.Add(function.Name, function.Binding);
+            if (!bindings.TryAdd(function.Name, function.Binding))
+            {
+                throw new ArgumentException("Application scalar names must be unique.", nameof(functions));
+            }
         }
 
         var service = new SqlStatementBindings(false, bindings.ToImmutable());
