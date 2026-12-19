@@ -39,7 +39,7 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs
             }
         }
 
-        Array.Sort(indices, (a, b) => Compare(keys, a, b));
+        AsyncWork.Sort(indices, (a, b) => Compare(keys, a, b), token);
         var output = new List<Dictionary<string, object?>>(results.Count);
         foreach (var index in indices)
         {

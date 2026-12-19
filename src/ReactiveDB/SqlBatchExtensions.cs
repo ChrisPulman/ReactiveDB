@@ -78,6 +78,7 @@ public static class SqlBatchExtensions
         {
             foreach (var statement in statements)
             {
+                cancellation.ThrowIfCancellationRequested();
                 affected += await transaction.ExecuteSqlAsync(statement, cancellation).ConfigureAwait(false);
             }
 

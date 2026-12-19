@@ -58,6 +58,7 @@ internal static class CheckpointPages
         var page = new byte[PageSize];
         for (var index = 0; index < count; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Array.Clear(page);
             "RDBPAGE1"u8.CopyTo(page);
             BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(VersionOffset), 1);
