@@ -31,8 +31,8 @@ internal static class SqlJsonContains
     /// <returns>Whether contained.</returns>
     private static bool Evaluate(object haystack, object needle)
     {
-        using var source = JsonDocument.Parse(Convert.ToString(haystack, CultureInfo.InvariantCulture)!);
-        using var target = JsonDocument.Parse(Convert.ToString(needle, CultureInfo.InvariantCulture)!);
+        using var source = SqlJsonText.Parse(Convert.ToString(haystack, CultureInfo.InvariantCulture)!);
+        using var target = SqlJsonText.Parse(Convert.ToString(needle, CultureInfo.InvariantCulture)!);
         return Contains(source.RootElement, target.RootElement);
     }
 

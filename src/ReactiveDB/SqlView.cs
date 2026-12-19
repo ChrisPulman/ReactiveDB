@@ -131,7 +131,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             categories = new string[last.GetArrayLength()];
             for (var i = 0; i < categories.Length; i++)
             {
-                categories[i] = last[i].GetString()!;
+                categories[i] = RecoveryContent.Text(last[i]);
             }
 
             count--;
@@ -140,10 +140,10 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         var columns = new string[count];
         for (var index = 0; index < columns.Length; index++)
         {
-            columns[index] = entry[index + 1].GetString()!;
+            columns[index] = RecoveryContent.Text(entry[index + 1]);
         }
 
-        return new(entry[0].GetString()!, columns, categories);
+        return new(RecoveryContent.Text(entry[0]), columns, categories);
     }
 
     /// <summary>Reports types for direct references to declared SQL columns.</summary>

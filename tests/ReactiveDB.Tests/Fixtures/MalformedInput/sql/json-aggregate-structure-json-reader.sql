@@ -1,0 +1,1 @@
+SELECT json_group_structure(j) FROM (VALUES ('[1'), ('{"a">')) t(j)

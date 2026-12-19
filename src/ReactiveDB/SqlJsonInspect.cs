@@ -311,7 +311,7 @@ internal static class SqlJsonInspect
             throw new FormatException(InvalidPath);
         }
 
-        using var quoted = JsonDocument.Parse(path[offset..(end + 1)]);
+        using var quoted = SqlJsonText.Parse(path[offset..(end + 1)]);
         offset = end + 1;
         return quoted.RootElement.GetString()!;
     }

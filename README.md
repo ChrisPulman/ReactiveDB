@@ -331,7 +331,7 @@ await regions.InsertFromAsync(Csv.ReadAsync(input, CancellationToken.None), Canc
 
 The parser streams records, but `InsertFromAsync` buffers the batch until parsing completes so malformed input can abort the insert. Treat arrays stored in a table as immutable.
 
-`TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history.
+`TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history. A null, malformed or duplicate-key snapshot raises `JsonException`.
 
 ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNION` and `UNION ALL`. Each relation can use its own `USING KEY` clause to retain one result per key.
 
@@ -623,6 +623,10 @@ LEFT JOIN LATERAL (
 ) b ON TRUE
 ORDER BY tick;
 ```
+
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), which also lists the supported versions. The [security review](docs/security-review.md) documents trust boundaries, input bounds and the responsibilities of host applications.
 
 ## License
 
