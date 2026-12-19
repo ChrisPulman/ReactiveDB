@@ -52,16 +52,26 @@ internal static class AsyncWork
         token.ThrowIfCancellationRequested();
     }
 
-    /// <summary>Moves a large sort off the caller and then sorts with cancellation.</summary>
+    /// <summary>Sorts small inputs inline and runs large sorts on the thread pool, with cancellation.</summary>
     /// <typeparam name="T">Item type.</typeparam>
     /// <param name="items">Items to sort.</param>
     /// <param name="comparison">Ordering.</param>
     /// <param name="token">Cancels the sort.</param>
     /// <returns>Completion after sorting.</returns>
+    /// <remarks>
+    /// Large sorts use <see cref="Task.Run(Action, CancellationToken)"/> rather than a forced yield: on net11.0 a runtime-async
+    /// await of a completed task with <see cref="ConfigureAwaitOptions.ForceYielding"/> was seen to continue on the caller.
+    /// </remarks>
     internal static async ValueTask SortAsync<T>(List<T> items, Comparison<T> comparison, CancellationToken token)
     {
-        await BeforeSortAsync(items.Count, token).ConfigureAwait(false);
-        Sort(items, comparison, token);
+        token.ThrowIfCancellationRequested();
+        if (items.Count < SortYieldThreshold)
+        {
+            Sort(items, comparison, token);
+            return;
+        }
+
+        await Task.Run(() => Sort(items, comparison, token), token).ConfigureAwait(false);
     }
 
     /// <summary>Sorts a list and stops comparing once cancellation is requested.</summary>
