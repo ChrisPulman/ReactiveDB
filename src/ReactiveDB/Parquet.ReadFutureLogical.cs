@@ -50,5 +50,6 @@ public static partial class Parquet
     /// <param name="values">The decoded values.</param>
     /// <returns>Whether a logical conversion was handled.</returns>
     private static bool ReadFutureOrScalarLogical(Dictionary<int, object> field, long physical, object?[] values) =>
-        ReadFutureLogical(field, physical, values) || ReadDecimal(field, physical, values) || ReadConvertDate(field, physical, values);
+        ReadFutureLogical(field, physical, values) || ReadDecimal(field, physical, values) || ReadConvertDate(field, physical, values)
+        || ReadConvertTime(field, physical, values);
 }

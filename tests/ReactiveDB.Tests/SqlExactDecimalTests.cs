@@ -176,8 +176,8 @@ public sealed class SqlExactDecimalTests
         const int precision = SqlExactDecimal.MaximumPrecision;
         const int cents = 2;
         const decimal small = 1.20M;
-        var one = (SqlExactDecimal)SqlCast.FixedPoint(precision, precision - 1)("1")!;
-        var another = (SqlExactDecimal)SqlCast.FixedPoint(precision, precision - cents)("1")!;
+        var one = (ExactDecimal)SqlCast.FixedPoint(precision, precision - 1)("1")!;
+        var another = (ExactDecimal)SqlCast.FixedPoint(precision, precision - cents)("1")!;
         await Assert.That(SqlCast.FixedPoint(precision, cents)("1.20")).IsEqualTo(small);
         await Assert.That(SqlComparison.Compare(one, 1M)).IsEqualTo(0);
         await Assert.That(SqlNumericKeys.Hash(one)).IsEqualTo(SqlNumericKeys.Hash(1M));

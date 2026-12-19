@@ -171,7 +171,7 @@ internal static class SqlCast
         {
             TNumber => value,
             Int128 wide => Narrow<TNumber>(wide),
-            SqlExactDecimal exact => NarrowExact<TNumber>(exact),
+            ExactDecimal exact => NarrowExact<TNumber>(exact),
             _ => RoundInteger<TNumber>(value),
         };
 
@@ -217,7 +217,7 @@ internal static class SqlCast
     /// <typeparam name="TNumber">Integral destination type.</typeparam>
     /// <param name="value">Exact decimal input.</param>
     /// <returns>Converted integer or null on overflow.</returns>
-    private static object? NarrowExact<TNumber>(SqlExactDecimal value)
+    private static object? NarrowExact<TNumber>(ExactDecimal value)
         where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber>
     {
         var integer = SqlExactDecimal.Rescale(value.Coefficient, value.Scale, 0);
@@ -269,7 +269,7 @@ internal static class SqlCast
     private static object? Truth(object value) => value switch
     {
         Int128 wide => SqlComparison.Box(wide != 0),
-        SqlExactDecimal exact => SqlComparison.Box(exact.Coefficient != 0),
+        ExactDecimal exact => SqlComparison.Box(exact.Coefficient != 0),
         string text => ParseTruth(text),
         _ => Convertible(value) ? SqlComparison.Box(Convert.ToBoolean(value, CultureInfo.InvariantCulture)) : null,
     };

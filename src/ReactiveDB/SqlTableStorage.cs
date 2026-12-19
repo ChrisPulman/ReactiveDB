@@ -211,7 +211,7 @@ internal static class SqlTableStorage
     /// <param name="value">Converted cell or element.</param>
     private static void WriteCell(Utf8JsonWriter writer, object? value)
     {
-        if (value is SqlExactDecimal exact)
+        if (value is ExactDecimal exact)
         {
             writer.WriteStartObject();
             writer.WriteNumber(DecimalTag, DecimalVersion);
@@ -315,7 +315,7 @@ internal static class SqlTableStorage
             || !TryReadDecimalScale(cell, out var scale)
             || !cell.TryGetProperty("coefficient", out var encoded) || encoded.ValueKind != JsonValueKind.String
             || !Int128.TryParse(encoded.GetString(), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var coefficient)
-            || SqlExactDecimal.Box(coefficient, scale) is not SqlExactDecimal exact)
+            || SqlExactDecimal.Box(coefficient, scale) is not ExactDecimal exact)
         {
             throw new InvalidDataException("Invalid or unsupported exact decimal cell encoding.");
         }

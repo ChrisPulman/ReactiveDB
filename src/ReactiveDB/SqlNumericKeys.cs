@@ -16,12 +16,12 @@ internal static class SqlNumericKeys
     /// <returns>Relative order.</returns>
     internal static int Compare(object left, object right)
     {
-        if (left is SqlExactDecimal exactLeft)
+        if (left is ExactDecimal exactLeft)
         {
             return CompareExact(exactLeft, right);
         }
 
-        if (right is SqlExactDecimal exactRight)
+        if (right is ExactDecimal exactRight)
         {
             return -CompareExact(exactRight, left);
         }
@@ -41,7 +41,7 @@ internal static class SqlNumericKeys
     /// <returns>Hash.</returns>
     internal static int Hash(object value)
     {
-        if (value is SqlExactDecimal exact)
+        if (value is ExactDecimal exact)
         {
             var (coefficient, scale) = NormalizeExact(exact);
             return scale == 0 ? WideHash(coefficient) : HashFraction(coefficient, scale);
@@ -60,7 +60,7 @@ internal static class SqlNumericKeys
     /// <returns>A full-width key independent of the integer storage type.</returns>
     internal static ulong Fingerprint(object value)
     {
-        if (value is SqlExactDecimal exactValue)
+        if (value is ExactDecimal exactValue)
         {
             return ExactFingerprint(exactValue);
         }
@@ -104,7 +104,7 @@ internal static class SqlNumericKeys
     /// <summary>Fingerprints a decimal without discarding its high coefficient bits.</summary>
     /// <param name="value">Exact decimal key.</param>
     /// <returns>Fingerprint independent of equivalent value representation.</returns>
-    private static ulong ExactFingerprint(SqlExactDecimal value)
+    private static ulong ExactFingerprint(ExactDecimal value)
     {
         var (coefficient, scale) = NormalizeExact(value);
         if (scale == 0)
@@ -121,7 +121,7 @@ internal static class SqlNumericKeys
     /// <param name="left">Exact decimal.</param>
     /// <param name="right">Other numeric value.</param>
     /// <returns>Relative numeric order.</returns>
-    private static int CompareExact(SqlExactDecimal left, object right)
+    private static int CompareExact(ExactDecimal left, object right)
     {
         if (right is float or double)
         {
@@ -145,9 +145,10 @@ internal static class SqlNumericKeys
     /// <summary>Removes insignificant zeros so equivalent key encodings hash identically.</summary>
     /// <param name="value">Exact decimal key.</param>
     /// <returns>Normalized coefficient and scale.</returns>
-    private static (Int128 Coefficient, int Scale) NormalizeExact(SqlExactDecimal value)
+    private static (Int128 Coefficient, int Scale) NormalizeExact(ExactDecimal value)
     {
-        var (coefficient, scale) = value;
+        var coefficient = value.Coefficient;
+        var scale = value.Scale;
         const int radix = 10;
         while (scale != 0 && coefficient % radix == 0)
         {

@@ -198,7 +198,7 @@ internal static class SqlTemporalConstructor
         const int two = 2;
         const decimal minute = 60M;
         const decimal microsecondsPerSecond = 1_000_000M;
-        var micros = values[offset + two] is SqlExactDecimal exact
+        var micros = values[offset + two] is ExactDecimal exact
             ? ExactClockMicros(exact)
             : ClockMicros(Convert.ToDecimal(values[offset + two], CultureInfo.InvariantCulture));
         return new TimeOnly(Integer(values[offset]), Integer(values[offset + 1])).Ticks + (micros * TimeSpan.TicksPerMicrosecond);
@@ -212,7 +212,7 @@ internal static class SqlTemporalConstructor
     /// <param name="value">Seconds including a fractional component.</param>
     /// <returns>Microseconds in the minute.</returns>
     /// <exception cref="FormatException">The input is outside the valid seconds range.</exception>
-    private static long ExactClockMicros(SqlExactDecimal value)
+    private static long ExactClockMicros(ExactDecimal value)
     {
         const int secondsPerMinute = 60;
         const int microsecondScale = 6;
@@ -241,7 +241,7 @@ internal static class SqlTemporalConstructor
             return checked((long)wide);
         }
 
-        if (value is SqlExactDecimal exact)
+        if (value is ExactDecimal exact)
         {
             var integer = System.Numerics.BigInteger.DivRem(exact.Coefficient, SqlExactDecimal.Power(exact.Scale), out var remainder);
             return remainder.IsZero ? checked((long)integer) : throw new FormatException(IntegralError);

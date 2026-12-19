@@ -200,7 +200,7 @@ internal static class SqlEpoch
     private static long SecondMicroseconds(object value)
     {
         const int microsecondScale = 6;
-        if (value is SqlExactDecimal wideDecimal)
+        if (value is ExactDecimal wideDecimal)
         {
             return checked((long)SqlExactDecimal.Rescale(wideDecimal.Coefficient, wideDecimal.Scale, microsecondScale, MidpointRounding.ToEven));
         }

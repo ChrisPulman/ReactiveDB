@@ -35,6 +35,12 @@ public static partial class Parquet
             _bytes.AddRange(WriteString(value));
         }
 
+        /// <summary>Writes a Boolean field, whose value is carried by the field type.</summary>
+        /// <param name="id">The id argument.</param>
+        /// <param name="value">The value argument.</param>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal void Bool(int id, bool value) => Field(id, value ? 1 : WriteValue2);
+
         /// <summary>Writes a nested structure.</summary>
         /// <param name="id">The id argument.</param>
         /// <param name="value">The value argument.</param>

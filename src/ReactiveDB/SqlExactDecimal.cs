@@ -8,16 +8,17 @@ using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
 
-/// <summary>Fixed-point SQL values that cannot retain their coefficient and scale in CLR decimal.</summary>
-/// <param name="Coefficient">Signed decimal coefficient.</param>
-/// <param name="Scale">Number of fractional digits.</param>
-internal readonly record struct SqlExactDecimal(Int128 Coefficient, int Scale)
+/// <summary>Exact decimal helpers for SQL arithmetic, casts and storage.</summary>
+internal static class SqlExactDecimal
 {
     /// <summary>Largest supported decimal precision.</summary>
     internal const int MaximumPrecision = 38;
 
     /// <summary>Largest supported CLR decimal scale.</summary>
     internal const int ClrScale = 28;
+
+    /// <summary>Exclusive coefficient magnitude limit of a 38-digit value.</summary>
+    internal static readonly Int128 CoefficientLimit = Int128.Parse("100000000000000000000000000000000000000", CultureInfo.InvariantCulture);
 
     /// <summary>Decimal radix used for scaling.</summary>
     private const int Radix = 10;
@@ -42,21 +43,6 @@ internal readonly record struct SqlExactDecimal(Int128 Coefficient, int Scale)
 
     /// <summary>Cached powers used by decimal rescaling and arithmetic.</summary>
     private static readonly BigInteger[] Powers = BuildPowers();
-
-    /// <summary>Gets the smallest declaration that retains all digits and scale.</summary>
-    internal string Declaration => string.Create(CultureInfo.InvariantCulture, $"DECIMAL({Math.Max(Scale, Digits(Coefficient))},{Scale})");
-
-    /// <inheritdoc/>
-    public override string ToString()
-    {
-        var digits = BigInteger.Abs(Coefficient).ToString(CultureInfo.InvariantCulture);
-        if (Scale != 0)
-        {
-            digits = digits.PadLeft(Scale + 1, '0').Insert(Math.Max(1, digits.Length - Scale), ".");
-        }
-
-        return Coefficient < 0 ? $"-{digits}" : digits;
-    }
 
     /// <summary>Computes a power of the decimal radix.</summary>
     /// <param name="exponent">Nonnegative exponent.</param>
@@ -83,7 +69,7 @@ internal readonly record struct SqlExactDecimal(Int128 Coefficient, int Scale)
             return new decimal(unchecked((int)bits), unchecked((int)(bits >> LimbBits)), unchecked((int)(bits >> HighLimbShift)), coefficient.Sign < 0, (byte)scale);
         }
 
-        return new SqlExactDecimal((Int128)coefficient, scale);
+        return new ExactDecimal((Int128)coefficient, scale);
     }
 
     /// <summary>Returns a decimal value or reports a precision overflow.</summary>
@@ -100,23 +86,78 @@ internal readonly record struct SqlExactDecimal(Int128 Coefficient, int Scale)
     /// <returns>Signed coefficient and decimal scale.</returns>
     internal static (BigInteger Coefficient, int Scale) Parts(object value)
     {
-        if (value is SqlExactDecimal wide)
+        if (value is ExactDecimal wide)
         {
             return (wide.Coefficient, wide.Scale);
         }
 
-        if (value is Int128 integer)
-        {
-            return (integer, 0);
-        }
+        return value is Int128 integer ? (integer, 0) : Parts(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+    }
 
-        var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+    /// <summary>Decomposes a CLR decimal without rounding.</summary>
+    /// <param name="number">Decimal input.</param>
+    /// <returns>Signed coefficient and decimal scale.</returns>
+    internal static (BigInteger Coefficient, int Scale) Parts(decimal number)
+    {
         Span<int> parts = stackalloc int[PartCount];
         _ = decimal.GetBits(number, parts);
         var magnitude = ((BigInteger)unchecked((uint)parts[2]) << HighLimbShift)
             | ((BigInteger)unchecked((uint)parts[1]) << LimbBits)
             | unchecked((uint)parts[0]);
         return (parts[^1] < 0 ? -magnitude : magnitude, number.Scale);
+    }
+
+    /// <summary>Returns the exact CLR decimal after dropping trailing fractional zeros, if one exists.</summary>
+    /// <param name="coefficient">Signed coefficient below 10^38.</param>
+    /// <param name="scale">Scale from 0 through 38.</param>
+    /// <returns>The exact decimal, or null when no CLR decimal holds the value.</returns>
+    internal static decimal? Narrow(Int128 coefficient, int scale)
+    {
+        while (scale > 0 && coefficient % Radix == 0 && (scale > ClrScale || Int128.Abs(coefficient) > ClrLimit))
+        {
+            coefficient /= Radix;
+            scale--;
+        }
+
+        return Box(coefficient, scale) as decimal?;
+    }
+
+    /// <summary>Parses invariant text into an exact value without rounding.</summary>
+    /// <param name="text">Decimal text with an optional exponent.</param>
+    /// <param name="value">Parsed value, or zero on failure.</param>
+    /// <returns>Whether the text holds a value within 38 digits and scale 38.</returns>
+    internal static bool TryCreate(ReadOnlySpan<char> text, out ExactDecimal value)
+    {
+        value = default;
+        if (!TryParse(text, out var coefficient, out var scale) || scale > MaximumPrecision || (scale < -MaximumPrecision && !coefficient.IsZero))
+        {
+            return false;
+        }
+
+        var scaled = Rescale(coefficient, scale, (int)Math.Max(scale, 0));
+        if (BigInteger.Abs(scaled) >= Power(MaximumPrecision))
+        {
+            return false;
+        }
+
+        value = new((Int128)scaled, (int)Math.Max(scale, 0));
+        return true;
+    }
+
+    /// <summary>Counts decimal digits of a coefficient without allocating.</summary>
+    /// <param name="coefficient">Signed coefficient below 10^38.</param>
+    /// <returns>Number of digits, including one for zero.</returns>
+    internal static int CountDigits(Int128 coefficient)
+    {
+        var magnitude = Int128.Abs(coefficient);
+        var digits = 1;
+        while (magnitude >= Radix)
+        {
+            magnitude /= Radix;
+            digits++;
+        }
+
+        return digits;
     }
 
     /// <summary>Parses invariant decimal text without losing digits before rounding.</summary>
@@ -223,11 +264,6 @@ internal readonly record struct SqlExactDecimal(Int128 Coefficient, int Scale)
             : quotient;
     }
 
-    /// <summary>Converts to approximate binary floating point.</summary>
-    /// <returns>Nearest binary floating point value.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal double ToDouble() => double.Parse(ToString(), CultureInfo.InvariantCulture);
-
     /// <summary>Reads the exponent as a signed scale adjustment without allocating giant powers.</summary>
     /// <param name="text">Signed exponent text.</param>
     /// <param name="scale">Scale adjustment, bounded beyond the maximum input length.</param>
@@ -284,7 +320,7 @@ internal readonly record struct SqlExactDecimal(Int128 Coefficient, int Scale)
     /// <param name="scale">Declared scale.</param>
     /// <returns>Validated exact decimal cell.</returns>
     /// <exception cref="InvalidDataException">The cell does not match its declaration.</exception>
-    private static SqlExactDecimal ReadStored(SqlExactDecimal value, int precision, int scale) =>
+    private static ExactDecimal ReadStored(ExactDecimal value, int precision, int scale) =>
         scale == value.Scale && BigInteger.Abs(value.Coefficient) < Power(precision)
             ? value
             : throw new InvalidDataException("Stored decimal does not match its declared precision and scale.");
@@ -366,5 +402,5 @@ internal readonly record struct SqlExactDecimal(Int128 Coefficient, int Scale)
 
     /// <summary>Marks a decoded coefficient for validation against its stored declaration.</summary>
     /// <param name="Value">Exact decimal contained in a versioned cell.</param>
-    internal readonly record struct Stored(SqlExactDecimal Value);
+    internal readonly record struct Stored(ExactDecimal Value);
 }

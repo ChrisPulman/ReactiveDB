@@ -44,7 +44,7 @@ internal sealed class SqlDecimalAverage
     /// <exception cref="ArgumentException">Input is not decimal.</exception>
     internal void Add(object value)
     {
-        if (value is SqlExactDecimal exact)
+        if (value is ExactDecimal exact)
         {
             AddCoefficient(exact.Coefficient, (byte)exact.Scale);
             return;
