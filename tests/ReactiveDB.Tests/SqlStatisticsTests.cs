@@ -39,6 +39,15 @@ public sealed class SqlStatisticsTests
     /// <summary>Unfiltered fixture query.</summary>
     private const string SelectAll = "SELECT id FROM st";
 
+    /// <summary>Lookup index on <c>k</c>.</summary>
+    private const string CreateKeyIndex = "CREATE INDEX st_k ON st(k)";
+
+    /// <summary>Columns in the analyzed fixture.</summary>
+    private const int FixtureColumns = 4;
+
+    /// <summary>Primary key and lookup index in the analyzed fixture.</summary>
+    private const int FixtureIndexes = 2;
+
     /// <summary>Analyzed table fixture.</summary>
     private const string CreateStats = "CREATE TABLE st(id INT PRIMARY KEY, k INT, v INT, w INT)";
 
@@ -160,7 +169,7 @@ public sealed class SqlStatisticsTests
 
         var empty = new Database();
         _ = await empty.ExecuteSqlAsync(CreateStats, token);
-        _ = await empty.ExecuteSqlAsync("CREATE INDEX st_k ON st(k)", token);
+        _ = await empty.ExecuteSqlAsync(CreateKeyIndex, token);
         _ = await empty.ExecuteSqlAsync(AnalyzeTable, token);
         var plan = await Plan(empty.Current, "SELECT id FROM st WHERE k = 1 AND v = 2 AND w IS NULL");
         await Assert.That(Value(plan, ScanEstimate)).IsEqualTo("0");
@@ -231,6 +240,31 @@ public sealed class SqlStatisticsTests
         await Assert.That(actual).IsEquivalentTo(wanted, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
+    /// <summary>Retains one entry per column and index regardless of row count and stay published, but stale, after the rows change.</summary>
+    /// <param name="rows">Analyzed row count.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(1)]
+    [Arguments(100)]
+    [Arguments(10_000)]
+    public async Task RetainedStatisticsAreBoundedBySchema(int rows)
+    {
+        var token = CancellationToken.None;
+        var database = new Database();
+        _ = await database.ExecuteSqlAsync(CreateStats, token);
+        _ = await database.ExecuteSqlAsync($"INSERT INTO st SELECT i, i % 4, i * 2, NULL FROM range({rows}) t(i)", token);
+        _ = await database.ExecuteSqlAsync(CreateKeyIndex, token);
+        _ = await database.ExecuteSqlAsync(AnalyzeTable, token);
+        var statistics = SqlStatistics.Find(((SqlTable)database.Current.Tables["st"]).Layout)!;
+        await Assert.That(statistics.Rows).IsEqualTo((long)rows);
+        await Assert.That(statistics.Columns.Length).IsEqualTo(FixtureColumns);
+        await Assert.That(statistics.Indexes.Count).IsEqualTo(FixtureIndexes);
+
+        _ = await database.ExecuteSqlAsync("DELETE FROM st", token);
+        await Assert.That(SqlStatistics.Find(((SqlTable)database.Current.Tables["st"]).Layout)).IsSameReferenceAs(statistics);
+        await Assert.That(Value(await Plan(database.Current, SelectAll), "statistics_fresh")).IsEqualTo("False");
+    }
+
     /// <summary>Creates an analyzed table with a lookup on <c>k</c> (four groups of 25), ten <c>v</c> values and an all-NULL <c>w</c>.</summary>
     /// <returns>Populated database.</returns>
     private static async Task<Database> AnalyzedAsync()
@@ -239,7 +273,7 @@ public sealed class SqlStatisticsTests
         var database = new Database();
         _ = await database.ExecuteSqlAsync(CreateStats, token);
         _ = await database.ExecuteSqlAsync("INSERT INTO st SELECT i, i % 4, i % 10, NULL FROM range(100) t(i)", token);
-        _ = await database.ExecuteSqlAsync("CREATE INDEX st_k ON st(k)", token);
+        _ = await database.ExecuteSqlAsync(CreateKeyIndex, token);
         _ = await database.ExecuteSqlAsync(AnalyzeTable, token);
         return database;
     }

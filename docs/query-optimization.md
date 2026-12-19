@@ -50,6 +50,8 @@ ReactiveDB publishes the results with one statistics version for the whole state
 
 Statistics are derived, in-memory metadata attached to the table schema. They aren't persisted. Reopening a `DatabaseFile` clears them. Changing the table schema, for example with `ALTER TABLE`, also clears them. After a later write, `EXPLAIN` reports `statistics_fresh False` but continues to use the older statistics for its estimates.
 
+Retained statistics hold one entry per column and one per index, whatever the row count. They refer to the analyzed rows only weakly, so they don't keep an old snapshot alive. While it runs, `ANALYZE` holds one set of distinct non-null values per column, so its working memory grows with the number of distinct values in the table. `SqlStatisticsTests.RetainedStatisticsAreBoundedBySchema` checks the retained size at 1, 100 and 10,000 rows. Query memory budgets, peak reserved bytes and spill accounting need a query resource manager, which belongs to R18.
+
 `ANALYZE` isn't accepted inside a `DatabaseTransaction`. Naming a view or typed table raises `InvalidOperationException`. A missing table raises `KeyNotFoundException`. Typed tables and views are skipped by a plain `ANALYZE`.
 
 ## Estimates
