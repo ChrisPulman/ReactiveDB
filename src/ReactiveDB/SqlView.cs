@@ -45,6 +45,9 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     ITableState ITableState.Fork(bool trackChanges) => this;
 
     /// <inheritdoc/>
+    ITableState ITableState.ForkStaged() => this;
+
+    /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">Views cannot be mutated.</exception>
     ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<Row>? output, CancellationToken token) =>
         throw new InvalidOperationException("A view is read-only.");
