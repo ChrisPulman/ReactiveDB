@@ -18,7 +18,7 @@ internal static class SqlSortKey
     private const int Radix = 10;
 
     /// <summary>Decimal fractional precision.</summary>
-    private const int DecimalPrecision = 28;
+    private const int DecimalPrecision = SqlExactDecimal.MaximumPrecision;
 
     /// <summary>Common exact scale for SQL decimal normalization.</summary>
     private static readonly BigInteger Scale = BigInteger.Pow(Radix, DecimalPrecision);
@@ -162,7 +162,8 @@ internal static class SqlSortKey
         }
         else
         {
-            integer = value is Int128 wide ? (BigInteger)wide * Scale : DecimalInteger(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+            var (coefficient, scale) = SqlExactDecimal.Parts(value);
+            integer = SqlExactDecimal.Rescale(coefficient, scale, DecimalPrecision);
         }
 
         return Magnitude(integer);
@@ -223,9 +224,8 @@ internal static class SqlSortKey
         const int word = 32;
         const int scaleShift = 16;
         const int scaleMask = 255;
-        const int precision = 28;
         var integer = (BigInteger)(uint)parts[0] + ((BigInteger)(uint)parts[1] << word) + ((BigInteger)(uint)parts[2] << (word * Pair));
-        integer *= BigInteger.Pow(Radix, precision - ((parts[3] >> scaleShift) & scaleMask));
+        integer *= SqlExactDecimal.Power(DecimalPrecision - ((parts[3] >> scaleShift) & scaleMask));
         return parts[3] < 0 ? -integer : integer;
     }
 }

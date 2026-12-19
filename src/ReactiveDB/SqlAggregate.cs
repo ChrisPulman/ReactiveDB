@@ -93,10 +93,10 @@ internal sealed partial class SqlAggregate<T>
             }
 
             names[index] = name;
-            _outputs[index] = (name, Select(expression, alias, keys, bindings, BindReduction, _binder.Outer, columns));
+            _outputs[index] = (name, Select(expression, alias, keys, bindings, BindReduction, columns));
         }
 
-        Order = Visible(SqlOrder.Bind(order, names), outputs);
+        Order = Visible(SqlOrder.Bind(order, names), outputs, _outputs);
         if (having.Length != 0)
         {
             foreach (var output in _outputs)
@@ -145,6 +145,12 @@ internal sealed partial class SqlAggregate<T>
 
         return Finish(item, state);
     }
+
+    /// <summary>Finds the bound policy of an output field.</summary>
+    /// <param name="name">Output label.</param>
+    /// <returns>Explicit collation, if any.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal SqlCollation? Collation(string name) => OutputCollation(_outputs, name);
 
     /// <summary>Accumulates qualifying rows before projecting the result groups.</summary>
     /// <param name="source">Input stream.</param>
@@ -321,20 +327,32 @@ internal sealed partial class SqlAggregate<T>
     /// <summary>Requires every output ordering key to name a projected column or aggregate alias.</summary>
     /// <param name="order">Bound output ordering.</param>
     /// <param name="outputs">Projected output names.</param>
+    /// <param name="selectors">Bound result selectors.</param>
     /// <returns>The validated ordering.</returns>
     /// <exception cref="FormatException">An ordering key is not projected.</exception>
-    private static SqlOrder[] Visible(SqlOrder[] order, HashSet<string> outputs)
+    private static SqlOrder[] Visible(SqlOrder[] order, HashSet<string> outputs, (string Name, Func<object?[], object?> Read)[] selectors)
     {
-        foreach (var key in order)
+        for (var index = 0; index < order.Length; index++)
         {
+            var key = order[index];
             if (!outputs.Contains(key.Name))
             {
                 throw new FormatException("ORDER BY must reference a projected column or aggregate alias.");
             }
+
+            order[index] = key.WithCollation(OutputCollation(selectors, key.Name));
         }
 
         return order;
     }
+
+    /// <summary>Finds the policy carried by a projected value.</summary>
+    /// <param name="selectors">Bound result selectors.</param>
+    /// <param name="name">Output label.</param>
+    /// <returns>Explicit collation, if any.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static SqlCollation? OutputCollation((string Name, Func<object?[], object?> Read)[] selectors, string name) =>
+        SqlCollatedReader<object?[]>.Policy(Array.Find(selectors, output => StringComparer.OrdinalIgnoreCase.Equals(output.Name, name)).Read);
 
     /// <summary>Finds a reduction's static result type, leaving JSON documents to their own finalizer.</summary>
     /// <param name="expression">Aggregate call.</param>
@@ -348,35 +366,6 @@ internal sealed partial class SqlAggregate<T>
         }
 
         return SqlJsonAggregate.Supports(expression) ? null : item.Declaration();
-    }
-
-    /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
-    /// <param name="expression">Unaliased projection.</param>
-    /// <param name="alias">Projection alias match.</param>
-    /// <param name="keys">Grouping expressions in slot order.</param>
-    /// <param name="bindings">Column references.</param>
-    /// <param name="reduce">Reduction binder.</param>
-    /// <param name="outer">Enclosing lexical scope.</param>
-    /// <param name="columns">Names belonging to the local input.</param>
-    /// <returns>Completed group selector.</returns>
-    private static Func<object?[], object?> Select(
-        string expression,
-        System.Text.RegularExpressions.Match alias,
-        List<string> keys,
-        Dictionary<string, Func<object?[], object?>> bindings,
-        Func<string, string?, Func<object?[], object?>> reduce,
-        SqlCorrelation? outer,
-        Dictionary<string, Func<T, object?>> columns)
-    {
-        var position = keys.IndexOf(expression);
-        if (position >= 0)
-        {
-            return values => values[position];
-        }
-
-        return expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression)
-            ? reduce(expression, null)
-            : new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = outer, LocalName = Local(columns), OutputAlias = alias.Success ? alias.Groups["output"].Value : null }.Bind();
     }
 
     /// <summary>Binds a grouped filter with lexical and local-name rules.</summary>
@@ -428,6 +417,45 @@ internal sealed partial class SqlAggregate<T>
         return found;
     };
 
+    /// <summary>Projects the original group key with its comparison policy.</summary>
+    /// <param name="position">Key ordinal.</param>
+    /// <param name="input">Bound input key.</param>
+    /// <returns>Reader over completed groups.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Func<object?[], object?> GroupReader(int position, Func<T, object?> input) =>
+        SqlCollatedReader<object?[]>.Attach(values => values[position], SqlCollatedReader<T>.Policy(input));
+
+    /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
+    /// <param name="expression">Unaliased projection.</param>
+    /// <param name="alias">Projection alias match.</param>
+    /// <param name="keys">Grouping expressions in slot order.</param>
+    /// <param name="bindings">Column references.</param>
+    /// <param name="reduce">Reduction binder.</param>
+    /// <param name="columns">Names belonging to the local input.</param>
+    /// <returns>Completed group selector.</returns>
+    private Func<object?[], object?> Select(
+        string expression,
+        System.Text.RegularExpressions.Match alias,
+        List<string> keys,
+        Dictionary<string, Func<object?[], object?>> bindings,
+        Func<string, string?, Func<object?[], object?>> reduce,
+        Dictionary<string, Func<T, object?>> columns)
+    {
+        var position = keys.IndexOf(expression);
+        if (position >= 0)
+        {
+            return GroupReader(position, _keys[position]);
+        }
+
+        if (expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression))
+        {
+            return reduce(expression, null);
+        }
+
+        var output = alias.Success ? alias.Groups["output"].Value : null;
+        return new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = _binder.Outer, LocalName = Local(columns), OutputAlias = output }.Bind();
+    }
+
     /// <summary>Resolves input keys and maps their positions in the completed group.</summary>
     /// <param name="keys">Grouping expressions.</param>
     /// <param name="columns">Input bindings.</param>
@@ -438,16 +466,9 @@ internal sealed partial class SqlAggregate<T>
         for (var index = 0; index < keys.Count; index++)
         {
             var key = keys[index];
-            var position = index;
-            if (columns.TryGetValue(key, out var read))
-            {
-                bindings[key] = values => values[position];
-                _keys.Add(read);
-            }
-            else
-            {
-                _keys.Add(new SqlExpression<T>(key, columns) { Outer = _binder.Outer }.Bind());
-            }
+            var input = columns.TryGetValue(key, out var read) ? read : new SqlExpression<T>(key, columns) { Outer = _binder.Outer }.Bind();
+            bindings[key] = GroupReader(index, input);
+            _keys.Add(input);
         }
 
         return bindings;
@@ -1054,6 +1075,7 @@ internal sealed partial class SqlAggregate<T>
                 "ARBITRARY" => FirstOperation,
                 "ARRAY_AGG" => ListOperation,
                 "GROUP_CONCAT" or "LISTAGG" => TextOperation,
+                "SUM_NO_OVERFLOW" => "SUM",
                 _ => operation,
             };
 
@@ -1149,6 +1171,11 @@ internal sealed partial class SqlAggregate<T>
             if (Operation == TextOperation)
             {
                 return "VARCHAR";
+            }
+
+            if (Operation == "SEM")
+            {
+                return "DOUBLE";
             }
 
             var input = ValueOperations.Contains(Operation) || Operation == ListOperation ? SqlCastReader<T>.TypeOf(Read.Target) : null;

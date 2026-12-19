@@ -74,6 +74,13 @@ internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null,
             return new("JSON");
         }
 
+        var open = declaration.IndexOf('(');
+        if (open >= 0 && SqlColumn.SupportsCharacterLength(declaration[..open].TrimEnd()))
+        {
+            var length = int.Parse(declaration.AsSpan()[(open + 1)..^1], CultureInfo.InvariantCulture);
+            return new(string.Create(CultureInfo.InvariantCulture, $"VARCHAR({length})"));
+        }
+
         return declaration.StartsWith("DECIMAL", StringComparison.OrdinalIgnoreCase) || declaration.StartsWith("NUMERIC", StringComparison.OrdinalIgnoreCase)
             ? DecimalInfo(declaration)
             : SqlCast.Canonical(declaration);

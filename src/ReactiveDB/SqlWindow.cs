@@ -31,6 +31,9 @@ internal sealed class SqlWindow<T>
     /// <summary>Partition key accessors.</summary>
     private readonly Func<T, object?>[] _partition;
 
+    /// <summary>Partition comparison policies.</summary>
+    private readonly SqlOrder[] _partitionOrder = [];
+
     /// <summary>Peer ordering.</summary>
     private readonly SqlOrderedValues<T>.Term[] _order;
 
@@ -69,6 +72,7 @@ internal sealed class SqlWindow<T>
         }
 
         _partition = Array.ConvertAll(SqlGrammar.Split(match.Groups[1].Value), key => new SqlExpression<T>(key, columns) { Outer = outer }.Bind());
+        _partitionOrder = Array.ConvertAll(_partition, static read => new SqlOrder(string.Empty, false, false, SqlCollatedReader<T>.Policy(read)));
     }
 
     /// <summary>Registers a scalar function or reduction for this window.</summary>
@@ -108,15 +112,15 @@ internal sealed class SqlWindow<T>
         {
             token.ThrowIfCancellationRequested();
             indices[index] = index;
-            foreach (var read in _partition)
+            for (var key = 0; key < _partition.Length; key++)
             {
-                keys[slot] = read(rows[index]);
+                keys[slot] = _partitionOrder[key].Validate(_partition[key](rows[index]));
                 slot++;
             }
 
             foreach (var term in _order)
             {
-                keys[slot] = term.Read!(rows[index]);
+                keys[slot] = term.Order.Validate(term.Read!(rows[index]));
                 slot++;
             }
         }
@@ -136,7 +140,7 @@ internal sealed class SqlWindow<T>
         {
             for (var index = 0; index < _partition.Length; index++)
             {
-                var diff = SqlComparison.Compare(keys[(left * width) + index], keys[(right * width) + index]);
+                var diff = _partitionOrder[index].Compare(keys[(left * width) + index], keys[(right * width) + index]);
                 if (diff != 0)
                 {
                     return diff;

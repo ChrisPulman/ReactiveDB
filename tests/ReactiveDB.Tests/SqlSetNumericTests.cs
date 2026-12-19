@@ -44,7 +44,7 @@ public sealed class SqlSetNumericTests
     [Arguments("DECIMAL(8,2)", "DECIMAL(9,4)", "DECIMAL(10,4)")]
     [Arguments("DECIMAL(8)", "INTEGER", "DECIMAL(10,0)")]
     [Arguments("DECIMAL", "NUMERIC", "DECIMAL(18,3)")]
-    [Arguments("DECIMAL(28,20)", "BIGINT", "DECIMAL(28,20)")]
+    [Arguments("DECIMAL(28,20)", "BIGINT", "DECIMAL(38,20)")]
     [Arguments("UBIGINT", "DECIMAL(10,2)", "DECIMAL(22,2)")]
     [Arguments("INTEGER", "REAL", "REAL")]
     [Arguments("INTEGER", "DOUBLE", "DOUBLE")]

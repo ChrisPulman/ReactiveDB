@@ -348,7 +348,8 @@ public static class SqlExtensions
             var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
             foreach (var name in _names)
             {
-                columns.Add(name, row => row[name]);
+                var policy = _aggregate?.Collation(name) ?? _window?.Collation(name);
+                columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], policy));
             }
 
             var output = new SqlDistinct<Row>(keys, columns, _order, static row => row, false);
@@ -451,7 +452,8 @@ public static class SqlExtensions
 
             for (var index = 0; index < selectors.Length; index++)
             {
-                var value = output is not null && output.TryGetValue(_order[index].Name, out var cached) ? cached : selectors[index](item);
+                var raw = output is not null && output.TryGetValue(_order[index].Name, out var cached) ? cached : selectors[index](item);
+                var value = _order[index].Validate(raw);
                 if (slot == keys.Count)
                 {
                     keys.Add(value);
@@ -474,12 +476,15 @@ public static class SqlExtensions
             var expressions = queries?.HasSequences == true && order.Length != 0 ? (string[])_names.Clone() : null;
             var aliases = SqlProjection.BindAliases(_names, _mapping, queries?.Outer);
             var keys = SqlOrder.Bind(order, _names);
-            foreach (var key in keys)
+            for (var index = 0; index < keys.Length; index++)
             {
+                var key = keys[index];
                 if (key.Name.Contains('(') && !aliases.ContainsKey(key.Name))
                 {
                     aliases.Add(key.Name, new SqlExpression<T>(key.Name, aliases).Bind());
                 }
+
+                keys[index] = key.WithCollation(aliases.TryGetValue(key.Name, out var read) ? SqlCollatedReader<T>.Policy(read) : null);
             }
 
             return (aliases, keys, CacheOrdered(expressions, keys));

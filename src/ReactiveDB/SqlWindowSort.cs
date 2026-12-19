@@ -35,7 +35,7 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs
             indices[i] = i;
             for (var j = 0; j < order.Length; j++)
             {
-                keys[j][i] = _readers[j] is { } read ? read(source[i]) : results[i][order[j].Name];
+                keys[j][i] = order[j].Validate(_readers[j] is { } read ? read(source[i]) : results[i][order[j].Name]);
             }
         }
 

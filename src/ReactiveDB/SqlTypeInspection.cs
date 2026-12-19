@@ -25,9 +25,12 @@ internal static class SqlTypeInspection
     /// <param name="argument">Bound operand.</param>
     /// <returns>Known declaration, including decimal literal precision.</returns>
     internal static string? Declaration<T>(Func<T, object?> argument) =>
-        argument.Target is SqlLiteralReader<T> { Value: decimal number }
-            ? DecimalLiteral(number)
-            : SqlCastReader<T>.TypeOf(argument.Target);
+        argument.Target switch
+        {
+            SqlLiteralReader<T> { Value: decimal number } => DecimalLiteral(number),
+            SqlLiteralReader<T> { Value: SqlExactDecimal number } => number.Declaration,
+            _ => SqlCastReader<T>.TypeOf(argument.Target),
+        };
 
     /// <summary>Binds a metadata or textual inspection reader.</summary>
     /// <typeparam name="T">Source row.</typeparam>
@@ -77,7 +80,7 @@ internal static class SqlTypeInspection
             width++;
         }
 
-        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL({width + number.Scale},{number.Scale})");
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL({Math.Min(SqlExactDecimal.MaximumPrecision, width + number.Scale)},{number.Scale})");
     }
 
     /// <summary>Determines a mapped value's SQL type without reflection.</summary>

@@ -12,7 +12,7 @@ internal sealed class SqlColumn
 {
     /// <summary>One identifier, a scalar or list type, and optional column constraints.</summary>
     private static readonly Regex Declaration = new(
-        @"\A(?<name>\w+)\s+(?<type>(?i:TIME\s+WITH\s+TIME\s+ZONE)|\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\s*\d*\s*\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
+        @"\A(?<name>\w+)\s+(?<type>(?i:(?:TIME|TIMESTAMP)\s+WITH\s+TIME\s+ZONE)|\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\s*\d*\s*\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -126,6 +126,12 @@ internal sealed class SqlColumn
     /// <summary>Gets the named field schema for a direct struct column.</summary>
     internal SqlStructType? Structure => _convert.Target as SqlStructType;
 
+    /// <summary>Recognizes character types that accept a non-enforcing length annotation.</summary>
+    /// <param name="name">Type name from the declaration.</param>
+    /// <returns>Whether the type accepts a length.</returns>
+    internal static bool SupportsCharacterLength(string name) =>
+        name.Equals("CHAR", StringComparison.OrdinalIgnoreCase) || name.Equals("VARCHAR", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Applies the declared type to a non-null input.</summary>
     /// <param name="value">Proposed value.</param>
     /// <returns>Converted value or SQL null.</returns>
@@ -175,7 +181,9 @@ internal sealed class SqlColumn
         var width = groups["width"];
         if (!name.Equals("DECIMAL", StringComparison.OrdinalIgnoreCase) && !name.Equals("NUMERIC", StringComparison.OrdinalIgnoreCase))
         {
-            return width.Success ? throw new FormatException("Only decimal types accept precision.") : SqlCast.Resolve(name);
+            return width.Success && !ValidCharacterLength(name, width, groups["scale"])
+                ? throw new FormatException("Invalid length or precision annotation.")
+                : SqlCast.Resolve(name);
         }
 
         if (!width.Success)
@@ -186,6 +194,17 @@ internal sealed class SqlColumn
         var scale = groups["scale"];
         return SqlCast.FixedPoint(int.Parse(width.ValueSpan, CultureInfo.InvariantCulture), scale.Success ? int.Parse(scale.ValueSpan, CultureInfo.InvariantCulture) : 0);
     }
+
+    /// <summary>Validates an optional length before binding its character converter.</summary>
+    /// <param name="name">Type name.</param>
+    /// <param name="width">Length annotation.</param>
+    /// <param name="scale">Second annotation, forbidden for character types.</param>
+    /// <returns>Whether the length is valid.</returns>
+    private static bool ValidCharacterLength(string name, Group width, Group scale) =>
+        SupportsCharacterLength(name)
+        && !scale.Success
+        && int.TryParse(width.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var length)
+        && length > 0;
 
     /// <summary>Preserves the complete default expression for later schema edits.</summary>
     /// <param name="rest">Remaining declaration.</param>

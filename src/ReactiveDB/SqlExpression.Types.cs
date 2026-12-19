@@ -7,6 +7,26 @@ namespace ReactiveDB;
 /// <summary>Binds logical type constructors.</summary>
 internal sealed partial class SqlExpression<T>
 {
+    /// <summary>Consumes a character length annotation without restricting the converted text.</summary>
+    /// <param name="name">Scalar cast target.</param>
+    /// <returns>Bound scalar converter.</returns>
+    /// <exception cref="FormatException">The length annotation is invalid.</exception>
+    private Func<object, object?> CharacterOrScalarType(string name)
+    {
+        if (_current == "(" && SqlColumn.SupportsCharacterLength(name))
+        {
+            Advance();
+            if (Dimension() == 0)
+            {
+                throw new FormatException("Expected a positive character length.");
+            }
+
+            Require(")");
+        }
+
+        return SqlCast.Resolve(name);
+    }
+
     /// <summary>Reads a logical type constructor.</summary>
     /// <returns>Type-valued reader.</returns>
     private Func<T, object?> MakeType()

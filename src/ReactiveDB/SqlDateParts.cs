@@ -105,8 +105,13 @@ internal static class SqlDateParts
     /// <param name="truncate">Whether to truncate.</param>
     /// <returns>Calendar result.</returns>
     /// <exception cref="FormatException">Invalid unit or operand.</exception>
-    internal static object Evaluate(string unit, object value, bool truncate)
+    internal static object? Evaluate(string unit, object value, bool truncate)
     {
+        if (value is SqlExtendedTemporal { IsInfinite: true })
+        {
+            return truncate ? value : null;
+        }
+
         if (value is TimeWithOffset offsetClock)
         {
             return truncate ? throw new FormatException("Offset clock truncation is unsupported.") : SqlOffsetParts.Evaluate(unit, offsetClock);
@@ -124,6 +129,20 @@ internal static class SqlDateParts
 
         return Calendar(unit, value, truncate);
     }
+
+    /// <summary>Restores the logical temporal precision after truncation.</summary>
+    /// <param name="nanos">Truncated epoch nanoseconds.</param>
+    /// <param name="source">Original typed value.</param>
+    /// <returns>Truncated date or timestamp.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static object TemporalResult(Int128 nanos, object source) => SqlExtendedTemporal.Finite(nanos, source switch
+    {
+        SqlExtendedTemporal extended => extended.Unit,
+        NanosecondTimestamp => SqlTemporalUnit.Nanosecond,
+        DateOnly => SqlTemporalUnit.Date,
+        DateTimeOffset => SqlTemporalUnit.Instant,
+        _ => SqlTemporalUnit.Microsecond,
+    });
 
     /// <summary>Binds the remaining temporal function vocabulary.</summary>
     /// <typeparam name="T">Row.</typeparam>
@@ -169,9 +188,8 @@ internal static class SqlDateParts
     /// <param name="truncate">Whether to truncate.</param>
     /// <returns>Extracted field or truncated value.</returns>
     /// <exception cref="FormatException">Unknown field or unsupported operand.</exception>
-    private static object Calendar(string unit, object value, bool truncate)
+    private static object? Calendar(string unit, object value, bool truncate)
     {
-        const int monthsPerQuarter = 3;
         if (value is Interval duration)
         {
             return SqlIntervalFields.Evaluate(unit, duration, truncate);
@@ -187,46 +205,86 @@ internal static class SqlDateParts
             return SqlIsoCalendar.Evaluate(unit, value, truncate);
         }
 
-        var date = value switch
+        if (SqlExtendedTemporal.IsCalendar(value))
         {
-            DateOnly day => day.ToDateTime(TimeOnly.MinValue),
-            DateTime timestamp => timestamp,
-            _ => throw new FormatException("Date functions require DATE or TIMESTAMP operands."),
-        };
+            return GregorianCalendar(unit, value, truncate);
+        }
+
+        throw new FormatException("Date functions require DATE or TIMESTAMP operands.");
+    }
+
+    /// <summary>Extracts or truncates Gregorian fields without restricting the source year.</summary>
+    /// <param name="unit">Calendar unit.</param>
+    /// <param name="value">Temporal value.</param>
+    /// <param name="truncate">Whether to discard smaller fields.</param>
+    /// <returns>Calendar field or temporal boundary.</returns>
+    private static object GregorianCalendar(string unit, object value, bool truncate)
+    {
+        var nanos = SqlExtendedTemporal.EpochNanoseconds(value);
+        var days = (long)SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerDay);
+        var calendar = SqlGregorian.Fields(days);
         if (!Units.TryGetValue(unit, out var field))
         {
-            return SqlLargeCalendar.Evaluate(unit, date, value is DateOnly, truncate);
-        }
-
-        if (truncate)
-        {
-            var ticks = field switch
+            return value switch
             {
-                DateField.Year => new DateOnly(date.Year, 1, 1).ToDateTime(TimeOnly.MinValue).Ticks,
-                DateField.Quarter => new DateOnly(date.Year, ((date.Month - 1) / monthsPerQuarter * monthsPerQuarter) + 1, 1).ToDateTime(TimeOnly.MinValue).Ticks,
-                DateField.Month => new DateOnly(date.Year, date.Month, 1).ToDateTime(TimeOnly.MinValue).Ticks,
-                DateField.Day => date.Ticks / TimeSpan.TicksPerDay * TimeSpan.TicksPerDay,
-                DateField.Hour => date.Ticks / TimeSpan.TicksPerHour * TimeSpan.TicksPerHour,
-                DateField.Minute => date.Ticks / TimeSpan.TicksPerMinute * TimeSpan.TicksPerMinute,
-                DateField.Second => date.Ticks / TimeSpan.TicksPerSecond * TimeSpan.TicksPerSecond,
-                DateField.Millisecond => date.Ticks / TimeSpan.TicksPerMillisecond * TimeSpan.TicksPerMillisecond,
-                _ => date.Ticks / TimeSpan.TicksPerMicrosecond * TimeSpan.TicksPerMicrosecond,
+                DateOnly date => SqlLargeCalendar.Evaluate(unit, date.ToDateTime(TimeOnly.MinValue), true, truncate),
+                DateTime date => SqlLargeCalendar.Evaluate(unit, date, false, truncate),
+                _ => SqlLargeCalendar.Extended(unit, value, calendar.Year, truncate),
             };
-            var result = new DateTime(ticks, date.Kind);
-            return value is DateOnly ? (object)DateOnly.FromDateTime(result) : result;
         }
 
+        return truncate
+            ? TemporalResult(GregorianBoundary(field, nanos, calendar.Year, calendar.Month), value)
+            : GregorianField(field, calendar, (long)(nanos - ((Int128)days * SqlExtendedTemporal.NanosPerDay)));
+    }
+
+    /// <summary>Returns the first nanosecond belonging to the selected calendar field.</summary>
+    /// <param name="field">Logical field.</param>
+    /// <param name="nanos">Epoch nanoseconds.</param>
+    /// <param name="year">Astronomical year.</param>
+    /// <param name="month">One-based month.</param>
+    /// <returns>Boundary epoch nanoseconds.</returns>
+    private static Int128 GregorianBoundary(DateField field, Int128 nanos, long year, int month)
+    {
+        const int monthsPerQuarter = 3;
+        var scale = field switch
+        {
+            DateField.Hour => SqlExtendedTemporal.NanosPerHour,
+            DateField.Minute => SqlExtendedTemporal.NanosPerMinute,
+            DateField.Second => SqlExtendedTemporal.NanosPerSecond,
+            DateField.Millisecond => SqlExtendedTemporal.NanosPerMillisecond,
+            DateField.Microsecond => SqlExtendedTemporal.NanosPerMicrosecond,
+            _ => SqlExtendedTemporal.NanosPerDay,
+        };
         return field switch
         {
-            DateField.Year => date.Year,
-            DateField.Quarter => ((date.Month - 1) / monthsPerQuarter) + 1,
-            DateField.Month => date.Month,
-            DateField.Day => date.Day,
-            DateField.Hour => date.Hour,
-            DateField.Minute => date.Minute,
-            DateField.Second => date.Second,
-            DateField.Millisecond => (int)((date.Ticks % TimeSpan.TicksPerMinute) / TimeSpan.TicksPerMillisecond),
-            _ => (int)((date.Ticks % TimeSpan.TicksPerMinute) / TimeSpan.TicksPerMicrosecond),
+            DateField.Year => (Int128)SqlGregorian.Days(year, 1, 1) * scale,
+            DateField.Quarter => (Int128)SqlGregorian.Days(year, (((month - 1) / monthsPerQuarter) * monthsPerQuarter) + 1, 1) * scale,
+            DateField.Month => (Int128)SqlGregorian.Days(year, month, 1) * scale,
+            _ => SqlExtendedTemporal.FloorDivide(nanos, scale) * scale,
+        };
+    }
+
+    /// <summary>Reads one field from decomposed Gregorian calendar and clock values.</summary>
+    /// <param name="field">Logical field.</param>
+    /// <param name="calendar">Calendar fields.</param>
+    /// <param name="clock">Nanoseconds since midnight.</param>
+    /// <returns>Extracted field.</returns>
+    private static object GregorianField(DateField field, (long Year, int Month, int Day) calendar, long clock)
+    {
+        const int monthsPerQuarter = 3;
+        var withinMinute = clock % SqlExtendedTemporal.NanosPerMinute;
+        return field switch
+        {
+            DateField.Year => SqlExtendedTemporal.CalendarNumber(calendar.Year),
+            DateField.Quarter => ((calendar.Month - 1) / monthsPerQuarter) + 1,
+            DateField.Month => calendar.Month,
+            DateField.Day => calendar.Day,
+            DateField.Hour => (int)(clock / SqlExtendedTemporal.NanosPerHour),
+            DateField.Minute => (int)((clock % SqlExtendedTemporal.NanosPerHour) / SqlExtendedTemporal.NanosPerMinute),
+            DateField.Second => (int)(withinMinute / SqlExtendedTemporal.NanosPerSecond),
+            DateField.Millisecond => (int)(withinMinute / SqlExtendedTemporal.NanosPerMillisecond),
+            _ => (int)(withinMinute / SqlExtendedTemporal.NanosPerMicrosecond),
         };
     }
 

@@ -31,7 +31,12 @@ internal static class SqlMath
     /// <summary>Negates an interval or a numeric value, preserving nulls.</summary>
     /// <param name="value">Operand.</param>
     /// <returns>Negated value.</returns>
-    internal static object? Negate(object? value) => value is Interval interval ? SqlIntervalScale.Negate(interval) : Binary(0, value, "-");
+    internal static object? Negate(object? value) => value switch
+    {
+        Interval interval => SqlIntervalScale.Negate(interval),
+        SqlExactDecimal number => number with { Coefficient = -number.Coefficient },
+        _ => Binary(0, value, "-"),
+    };
 
     /// <summary>Formats a scalar with invariant numeric conventions.</summary>
     /// <param name="value">Input scalar.</param>
@@ -66,11 +71,23 @@ internal static class SqlMath
     /// <returns>Numeric result.</returns>
     private static object Promoted(object left, object right, string operation)
     {
-        if (left is Int128 || right is Int128)
+        if (left is SqlExactDecimal || right is SqlExactDecimal)
         {
-            return SqlWideMath.Binary(left, right, operation);
+            return operation is "/" or "//" || Floating(left) || Floating(right)
+                ? Apply(SqlWideMath.ToDouble(left), SqlWideMath.ToDouble(right), operation)
+                : SqlDecimalMath.Binary(left, right, operation)!;
         }
 
+        return left is Int128 || right is Int128 ? SqlWideMath.Binary(left, right, operation) : PromotedOrdinary(left, right, operation);
+    }
+
+    /// <summary>Promotes operands in the ordinary CLR numeric domains.</summary>
+    /// <param name="left">First numeric operand.</param>
+    /// <param name="right">Second numeric operand.</param>
+    /// <param name="operation">Bound operator.</param>
+    /// <returns>Computed numeric value.</returns>
+    private static object PromotedOrdinary(object left, object right, string operation)
+    {
         var culture = CultureInfo.InvariantCulture;
         if (operation == "/" || Floating(left) || Floating(right))
         {
@@ -81,11 +98,21 @@ internal static class SqlMath
         {
             return operation == "//"
                 ? (object)(Convert.ToDouble(left, culture) / Convert.ToDouble(right, culture))
-                : Apply(Convert.ToDecimal(left, culture), Convert.ToDecimal(right, culture), operation);
+                : DecimalArithmetic(left, right, operation);
         }
 
         return Integral(left, right, operation);
     }
+
+    /// <summary>Uses the exact fixed-point kernel only when an operand is a decimal.</summary>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="operation">Bound arithmetic operator.</param>
+    /// <returns>Decimal arithmetic result.</returns>
+    private static object DecimalArithmetic(object left, object right, string operation) =>
+        left is not decimal && right is not decimal
+            ? Apply(Convert.ToDecimal(left, CultureInfo.InvariantCulture), Convert.ToDecimal(right, CultureInfo.InvariantCulture), operation)
+            : SqlDecimalMath.Binary(left, right, operation)!;
 
     /// <summary>Chooses the signed integer width.</summary>
     /// <param name="left">First operand.</param>

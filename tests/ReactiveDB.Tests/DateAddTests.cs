@@ -56,7 +56,7 @@ public sealed class DateAddTests
         }
 
         await Assert.That(static async () => await new Database().Current.QuerySql(
-            "SELECT date_add(DATE '9999-12-31',1)",
-            CancellationToken.None).SingleAsync()).Throws<ArgumentOutOfRangeException>();
+            "SELECT date_add(DATE '1970-01-01' + 2147483646,1)",
+            CancellationToken.None).SingleAsync()).Throws<OverflowException>();
     }
 }
