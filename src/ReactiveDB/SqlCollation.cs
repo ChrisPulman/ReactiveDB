@@ -8,7 +8,7 @@ using System.Text;
 namespace ReactiveDB;
 
 /// <summary>Immutable native text collation and matching equality/hash policy.</summary>
-internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string>
+internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string>, IEqualityComparer<object?>
 {
     /// <summary>Maximum UTF16 code units encoded in one hash block.</summary>
     private const int HashBlockLength = 64;
@@ -114,6 +114,13 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         hash.AddBytes(buffer[..finalLength]);
         return hash.ToHashCode();
     }
+
+    /// <inheritdoc/>
+    bool IEqualityComparer<object?>.Equals(object? x, object? y) => Compare((string?)x, (string?)y) == 0;
+
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    int IEqualityComparer<object?>.GetHashCode(object obj) => GetHashCode((string)obj);
 
     /// <summary>Binds a supported collation name or chain.</summary>
     /// <param name="name">Requested name.</param>

@@ -11,6 +11,8 @@ Each row names a case in `TypeFunctionConformanceTests`. The case ID is part of 
 | R15-NULLS | 10.4, 10.6, TYPES-08/11 | Three-valued and null-safe comparisons; atomic nested `TRY_CAST` failure. |
 | R15-SCHEMA | 10.7, 14.2, 15.3, TYPES-05/15 | Declared decimals and recursive list/struct types with empty or all-null inputs. |
 | R15-COLLATION | 10.6, TYPES-14 | Bound policies in grouping sets, sorting, boundary peers, duplicate elimination, window partitions and aggregate-local sorting; first retained text is not rewritten. |
+| R15-COLLATION-DISTINCT | 10.6, TYPES-14 | Aggregate-local `DISTINCT` in `count`, `string_agg`, `list`, `array_agg` and windowed aggregates uses the argument's policy; the first retained spelling is kept. |
+| R15-COLLATION-DERIVED | 10.6, TYPES-14 | Subquery, CTE and view outputs keep their explicit policy for outer comparisons, grouping, sorting, `DISTINCT`, windows and aggregate-local `DISTINCT`, including a view reopened after checkpoint. As within one query, an outer `COLLATE` on an expression replaces the inherited policy, while an `ORDER BY` key `COLLATE` that differs from it is a conflict. |
 | R15-TEMPORAL | 10.5, 13.2, TIME-06, TYPES-13 | Negative epoch fractions and instant equality across offsets. |
 | R15-ARITHMETIC | 11.2.1 | `add`, `subtract`, `multiply` share arithmetic operator promotion, overflow and nulls. |
 | R15-BYTE-SIZE | 11.7, 12.8 | Binary `pg_size_pretty` alias, decimal `formatReadableDecimalSize`, signed extrema and nulls. |
@@ -28,4 +30,4 @@ Byte-size formatting selects the largest available unit that does not exceed the
 
 ## Remaining release evidence
 
-The inventory does not yet cover the full `UHUGEINT` and `BIGNUM` domains, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, or recursive conversion diagnostics beyond lists and arrays. Extended temporal ranges still need `strftime`/`strptime`, `date_diff`/`date_sub`/`age`, buckets, series, and pinned named-zone data. Aggregate-local `DISTINCT` and derived queries still need collation propagation. The `icu_sort_key`, `stats`, `sleep_ms`, `get_block_size`, and shell-only `getenv` contracts remain open.
+The inventory does not yet cover the full `UHUGEINT` and `BIGNUM` domains, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, or recursive conversion diagnostics beyond lists and arrays. Extended temporal ranges still need `strftime`/`strptime`, `date_diff`/`date_sub`/`age`, buckets, series, and pinned named-zone data. The `icu_sort_key`, `stats`, `sleep_ms`, `get_block_size`, and shell-only `getenv` contracts remain open.

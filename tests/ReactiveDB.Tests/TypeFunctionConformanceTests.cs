@@ -111,20 +111,26 @@ public sealed class TypeFunctionConformanceTests
     [Arguments("R15-COLLATION", "SELECT rank() OVER (ORDER BY v COLLATE NOCASE) AS n FROM (VALUES ('B'),('a'),('A')) t(v) ORDER BY n", "1,1,3")]
     [Arguments("R15-COLLATION", "SELECT count(*) OVER (PARTITION BY v COLLATE NOCASE) AS n FROM (VALUES ('B'),('a'),('A')) t(v) ORDER BY n", "1,2,2")]
     [Arguments("R15-COLLATION", "SELECT string_agg(v, ',' ORDER BY v COLLATE NOCASE) AS k FROM (VALUES ('B'),('a'),('A')) t(v)", "a,A,B")]
-    public async Task Collations(string id, string sql, string expected)
-    {
-        var rows = await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync();
-        var actual = new List<string?>();
-        foreach (var row in rows)
-        {
-            foreach (var value in row.Values)
-            {
-                actual.Add(value is null ? "<null>" : SqlMath.Text(value));
-            }
-        }
-
-        await Assert.That(string.Join(',', actual)).IsEqualTo(expected).Because(id);
-    }
+    [Arguments("R15-COLLATION-DISTINCT", "SELECT count(DISTINCT v COLLATE NOCASE) AS n FROM (VALUES ('a'),('A'),('b')) t(v)", "2")]
+    [Arguments("R15-COLLATION-DISTINCT", "SELECT string_agg(DISTINCT v COLLATE NOCASE, ',') AS k FROM (VALUES ('a'),('A'),('b')) t(v)", "a,b")]
+    [Arguments("R15-COLLATION-DISTINCT", "SELECT string_agg(DISTINCT v COLLATE NOCASE, ',' ORDER BY v COLLATE NOCASE DESC) AS k FROM (VALUES ('a'),('A'),('b')) t(v)", "b,a")]
+    [Arguments("R15-COLLATION-DISTINCT", "SELECT len(list(DISTINCT v COLLATE NOCASE)) AS n FROM (VALUES ('a'),('A'),('b')) t(v)", "2")]
+    [Arguments("R15-COLLATION-DISTINCT", "SELECT len(array_agg(DISTINCT v COLLATE NOACCENT)) AS n FROM (VALUES ('é'),('e'),('x')) t(v)", "2")]
+    [Arguments("R15-COLLATION-DISTINCT", "SELECT v, count(DISTINCT v COLLATE NOCASE) OVER () AS n FROM (VALUES ('a'),('A'),('b')) t(v) ORDER BY v", "A,2,a,2,b,2")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT count(*) AS n FROM (SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)) q WHERE k = 'a'", "2")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT DISTINCT k FROM (SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)) q ORDER BY k", "a,b")]
+    [Arguments("R15-COLLATION-DERIVED", "WITH c AS (SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)) SELECT k, count(*) AS n FROM c GROUP BY k ORDER BY k", "a,2,b,1")]
+    [Arguments("R15-COLLATION-DERIVED", "WITH c AS (SELECT v COLLATE NOCASE AS k FROM (VALUES ('b'),('A'),('a')) t(v)) SELECT k FROM c ORDER BY k DESC", "b,A,a")]
+    [Arguments("R15-COLLATION-DERIVED", "WITH c AS (SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)) SELECT count(*) OVER (PARTITION BY k) AS n FROM c ORDER BY n", "1,2,2")]
+    [Arguments("R15-COLLATION-DERIVED", "WITH c AS (SELECT v COLLATE NOCASE AS k FROM (VALUES ('B'),('a'),('A')) t(v)) SELECT rank() OVER (ORDER BY k) AS n FROM c ORDER BY n", "1,1,3")]
+    [Arguments("R15-COLLATION-DERIVED", "WITH c AS (SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)) SELECT string_agg(DISTINCT k, '' ORDER BY k DESC) AS s FROM c", "ba")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT k FROM (SELECT DISTINCT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)) q WHERE k = 'B'", "b")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT k FROM (SELECT v COLLATE NOCASE AS k, count(*) AS n FROM (VALUES ('a'),('A'),('b')) t(v) GROUP BY k) q WHERE k = 'A'", "a")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT k FROM (SELECT v COLLATE NOCASE AS k, count(*) OVER () AS n FROM (VALUES ('a'),('A'),('b')) t(v)) q WHERE k = 'B'", "b")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT count(*) AS n FROM (SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)) q WHERE k COLLATE NOCASE = 'a'", "2")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT count(*) AS n FROM (SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)) q WHERE k COLLATE BINARY = 'a'", "1")]
+    public async Task Collations(string id, string sql, string expected) =>
+        await Assert.That(await JoinAsync(new Database().Current, sql)).IsEqualTo(expected).Because(id);
 
     /// <summary>Rejects conflicting policies and non-text sort operands.</summary>
     /// <param name="sql">Invalid collation usage.</param>
@@ -134,8 +140,41 @@ public sealed class TypeFunctionConformanceTests
     [Arguments("SELECT v FROM (VALUES ('a'),('B')) t(v) ORDER BY v COLLATE INVALID")]
     [Arguments("SELECT v FROM (VALUES (1),(2)) t(v) ORDER BY v COLLATE NOCASE")]
     [Arguments("SELECT v FROM (VALUES ('a'),('B')) t(v) ORDER BY ALL COLLATE NOCASE")]
+    [Arguments("WITH c AS (SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('B')) t(v)) SELECT k FROM c ORDER BY k COLLATE NFC")]
     public async Task InvalidCollations(string sql) =>
         await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
+
+    /// <summary>Checks that a view keeps its output collation, including after checkpoint and reopen.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="sql">Query over the collated view.</param>
+    /// <param name="expected">Expected values in order.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT k, count(*) AS n FROM folded GROUP BY k ORDER BY k", "a,2,b,1")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT count(*) AS n FROM folded WHERE k = 'A'", "2")]
+    [Arguments("R15-COLLATION-DERIVED", "SELECT string_agg(DISTINCT k, '' ORDER BY k DESC) AS s FROM folded", "ba")]
+    public async Task CollatedView(string id, string sql, string expected)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "view.dbrx");
+        var token = CancellationToken.None;
+        try
+        {
+            await using (var file = await DatabaseFile.OpenAsync(path, new(), token))
+            {
+                _ = await file.ExecuteSqlAsync("CREATE VIEW folded AS SELECT v COLLATE NOCASE AS k FROM (VALUES ('a'),('A'),('b')) t(v)", token);
+                await Assert.That(await JoinAsync(file.Current, sql)).IsEqualTo(expected).Because(id);
+                await file.CheckpointAsync(token);
+            }
+
+            await using var reopened = await DatabaseFile.OpenAsync(path, new(), token);
+            await Assert.That(await JoinAsync(reopened.Current, sql)).IsEqualTo(expected).Because(id);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
     /// <summary>Checks equality and matching hashes without depending on dictionary collision behavior.</summary>
     /// <returns>Test completion.</returns>
@@ -223,6 +262,25 @@ public sealed class TypeFunctionConformanceTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    /// <summary>Runs a query and joins every output cell in row order.</summary>
+    /// <param name="snapshot">Database contents.</param>
+    /// <param name="sql">Query text.</param>
+    /// <returns>Comma-separated values, with nulls spelled out.</returns>
+    private static async Task<string> JoinAsync(DatabaseSnapshot snapshot, string sql)
+    {
+        var rows = await snapshot.QuerySql(sql, CancellationToken.None).ToArrayAsync();
+        var actual = new List<string?>();
+        foreach (var row in rows)
+        {
+            foreach (var value in row.Values)
+            {
+                actual.Add(value is null ? "<null>" : SqlMath.Text(value));
+            }
+        }
+
+        return string.Join(',', actual);
     }
 
     /// <summary>Checks the declaration and both null and non-null rows after reopening.</summary>
