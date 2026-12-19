@@ -77,7 +77,7 @@ internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null,
         var open = declaration.IndexOf('(');
         if (open >= 0 && SqlColumn.SupportsCharacterLength(declaration[..open].TrimEnd()))
         {
-            var length = int.Parse(declaration.AsSpan(open + 1, declaration.Length - open - 2), CultureInfo.InvariantCulture);
+            var length = int.Parse(declaration.AsSpan()[(open + 1)..^1], CultureInfo.InvariantCulture);
             return new(string.Create(CultureInfo.InvariantCulture, $"VARCHAR({length})"));
         }
 

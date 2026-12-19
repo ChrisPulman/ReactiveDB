@@ -15,6 +15,9 @@ internal static class SqlEpoch
     /// <summary>Name of the millisecond conversion.</summary>
     private const string MillisecondsName = "EPOCH_MS";
 
+    /// <summary>Declaration returned by integral epoch readers.</summary>
+    private const string BigInt = "BIGINT";
+
     /// <summary>Nanoseconds in one tick.</summary>
     private const int NanosPerTick = 100;
 
@@ -48,7 +51,7 @@ internal static class SqlEpoch
             "TO_TIMESTAMP" => "TIMESTAMP WITH TIME ZONE",
             EpochName => "DOUBLE",
             MillisecondsName => MillisecondDeclaration(SqlCastReader<T>.TypeOf(read.Target)),
-            _ => "BIGINT",
+            _ => BigInt,
         });
     }
 
@@ -87,14 +90,15 @@ internal static class SqlEpoch
     /// <param name="type">Normalized declaration.</param>
     /// <returns>Whether the argument is integral.</returns>
     private static bool IntegerDeclaration(string? type) =>
-        type is "TINYINT" or "SMALLINT" or "INTEGER" or "BIGINT" or "HUGEINT" or "UTINYINT" or "USMALLINT" or "UINTEGER" or "UBIGINT";
+        type is "TINYINT" or "SMALLINT" or "INTEGER" or BigInt or "HUGEINT" or "UTINYINT" or "USMALLINT" or "UINTEGER" or "UBIGINT";
 
     /// <summary>Returns the epoch count type for declared dates, clocks, timestamps and intervals.</summary>
     /// <param name="type">Normalized declaration.</param>
     /// <returns>Result type when known.</returns>
     private static string? EpochDeclaration(string? type) =>
         type is "DATE" or "TIME" or "TIMESTAMP" or "TIMESTAMP_S" or "TIMESTAMP_MS" or "TIMESTAMP_NS" or "TIMESTAMPTZ" or "TIMESTAMP WITH TIME ZONE" or "INTERVAL"
-            ? "BIGINT" : null;
+            ? BigInt
+            : null;
 
     /// <summary>Converts a scalar value according to the requested unit.</summary>
     /// <param name="name">Function name.</param>
