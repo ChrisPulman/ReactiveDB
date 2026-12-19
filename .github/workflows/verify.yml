@@ -90,6 +90,16 @@ jobs:
           if-no-files-found: error
       - name: Publish and run an isolated Native AOT package consumer
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
+      - name: Kill and recover an allocated checkpoint writer in Native AOT
+        if: inputs.releaseVersion == '' && (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest')
+        run: |
+          out="$RUNNER_TEMP/allocated-checkpoint-drill"
+          dotnet publish tests/ReactiveDB.CheckpointDrill -c Release -f "$TFM" --use-current-runtime -p:PublishAot=true -warnaserror -o "$out"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            "$out/ReactiveDB.CheckpointDrill.exe"
+          else
+            "$out/ReactiveDB.CheckpointDrill"
+          fi
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
       - name: Run operational recovery drill

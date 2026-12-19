@@ -28,3 +28,16 @@ Opening and `DatabaseIntegrity.CheckAsync` check both superblock slots, every re
 The original generation-3 image profile (feature mask `0x1`) remains readable. Its catalog root is one kind-4 chain, its allocation and reclamation roots are null, and its declared count equals the complete physical page count. All pages use incarnation 1, creation generation 1 and owner 1. Each payload starts with a two-byte version (1) and six reserved zero bytes. The first payload also contains the eight-byte image length and the image's SHA-256 digest.
 
 The allocated profile still serializes and reads the whole logical image in memory. Physical file size is limited by the runtime array length bound, and practical limits depend on available memory. It does not provide query-time page access, a binary columnar encoding, LSN-bearing WAL frames, encryption, or compression. Older packages cannot read the allocated feature. Publish a normal checkpoint before moving a database back to them.
+
+### Recovery and scale drills
+
+The Native AOT checkpoint drill in CI terminates a child writer at five pipe-synchronized boundaries: after the fragments, after the allocation map, before publishing the root, after the root flush, and after writing a reused page. It checks which root survived, recovers the exact acknowledged commit through the checkpoint and its retained WAL, validates both allocation views, and verifies that subsequent checkpoints can reuse space. This tests abrupt process termination, not loss of the host or storage device.
+
+Run the same drill locally without AOT, or opt into the larger resource check:
+
+```shell
+dotnet run --project tests/ReactiveDB.CheckpointDrill -c Release -f net11.0
+dotnet run --project tests/ReactiveDB.CheckpointDrill -c Release -f net11.0 -- --large
+```
+
+The large drill uses 256 MiB of logical ASCII row values and checkpoints eight successive edits to one row, alternating between two equally sized values. It checks that the checkpoint file stops growing after the sixth update and stays below 512 MiB, and verifies every recovered row byte. It requires 2 GiB free in the temporary directory and gives storage operations eight minutes. It checks ceilings of 3.5 GiB peak process working set, 2.5 GiB managed usage sampled every 50 ms, and 640 MiB retained managed memory after recovery. Samples can miss short-lived spikes. This drill is opt-in and does not run in ordinary CI.
