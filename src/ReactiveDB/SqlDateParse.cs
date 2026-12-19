@@ -97,12 +97,7 @@ internal sealed class SqlDateParse
 
             if (code == 'n')
             {
-                if (i != format.Length - 1)
-                {
-                    throw new FormatException("Nanosecond fields must be last.");
-                }
-
-                nanos = true;
+                nanos = Nanosecond(format, i, nanos);
             }
 
             year |= "Yyxc".Contains(code, StringComparison.Ordinal);
@@ -115,6 +110,22 @@ internal sealed class SqlDateParse
         }
 
         return output.ToString();
+    }
+
+    /// <summary>Validates the position and uniqueness of a fractional nanosecond field.</summary>
+    /// <param name="format">SQL layout.</param>
+    /// <param name="position">Field position.</param>
+    /// <param name="repeated">Whether a nanosecond field was already seen.</param>
+    /// <returns>True for a valid nanosecond directive.</returns>
+    /// <exception cref="FormatException">The directive is repeated or misplaced.</exception>
+    private static bool Nanosecond(string format, int position, bool repeated)
+    {
+        if (repeated || (position != format.Length - 1 && SqlDateZone.Directive(format) < 0))
+        {
+            throw new FormatException("A single nanosecond field must be last unless a timezone field is present.");
+        }
+
+        return true;
     }
 
     /// <summary>Reads a complete format code and optional padding modifier.</summary>
@@ -173,8 +184,9 @@ internal sealed class SqlDateParse
     /// <summary>Reads a timestamp using the cached layout.</summary>
     /// <param name="cached">Translated pattern.</param>
     /// <param name="text">Source text.</param>
+    /// <param name="deferRange">Defer the nanosecond range check until timezone adjustment.</param>
     /// <returns>Timestamp or null for invalid data.</returns>
-    private static object? Read(Layout cached, string text)
+    private static object? Read(Layout cached, string text, bool deferRange = false)
     {
         if (cached.Selection is { } selection)
         {
@@ -183,12 +195,12 @@ internal sealed class SqlDateParse
                 cached.Format,
                 SqlDateZone.Directive(cached.Format),
                 selection,
-                (input, format) => Wall(Read(cached with { Format = format, Selection = null }, input)));
+                (input, format) => Read(cached with { Format = format, Selection = null }, input, true));
         }
 
         if (cached.Nanos)
         {
-            return SqlExtendedDateParse.Parse(text, cached.Format, true);
+            return SqlExtendedDateParse.Parse(text, cached.Format, true, deferRange);
         }
 
         var pattern = cached.Pattern;
@@ -203,12 +215,6 @@ internal sealed class SqlDateParse
         return value ?? SqlExtendedDateParse.Parse(text, cached.Format, false);
     }
 
-    /// <summary>Converts a parsed wall-clock value to a CLR timestamp for zone resolution.</summary>
-    /// <param name="value">Parsed timestamp or null.</param>
-    /// <returns>Microsecond timestamp, or null when absent or outside the CLR range.</returns>
-    private static DateTime? Wall(object? value) =>
-        value is SqlExtendedTemporal temporal ? SqlExtendedTemporal.Finite(temporal.Nanoseconds, SqlTemporalUnit.Microsecond) as DateTime? : value as DateTime?;
-
     /// <summary>Parses a CLR-range timestamp with the translated invariant pattern.</summary>
     /// <param name="input">Text.</param>
     /// <param name="pattern">CLR pattern.</param>
@@ -218,6 +224,16 @@ internal sealed class SqlDateParse
         var parsed = DateTime.TryParseExact(input, pattern, ParseCulture, DateTimeStyles.NoCurrentDateDefault, out var value);
         return parsed ? value : null;
     }
+
+    /// <summary>Promotes an unzoned successful format-list result to the UTC timeline.</summary>
+    /// <param name="value">Successful timestamp.</param>
+    /// <returns>Timestamp with exact original precision.</returns>
+    private static object Promote(object value) => value switch
+    {
+        SqlExtendedTemporal { Unit: SqlTemporalUnit.Nanosecond } nanos => new NanosecondTimestamp(nanos.Nanoseconds, true),
+        DateTime timestamp => new DateTimeOffset(DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)),
+        _ => value,
+    };
 
     /// <summary>Reads the first successful layout in source order.</summary>
     /// <param name="input">Text.</param>
@@ -258,10 +274,12 @@ internal sealed class SqlDateParse
         {
             var format = (string)list[i]!;
             var value = Finish(text, format, true);
-            if (value is not null)
+            if (value is null)
             {
-                return aware && value is DateTime timestamp ? new DateTimeOffset(DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)) : value;
+                continue;
             }
+
+            return aware ? Promote(value) : value;
         }
 
         return tolerant ? null : throw new FormatException("Input did not match any date format.");

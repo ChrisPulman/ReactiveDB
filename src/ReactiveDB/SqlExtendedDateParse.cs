@@ -78,8 +78,9 @@ internal static class SqlExtendedDateParse
     /// <param name="text">Input.</param>
     /// <param name="format">Validated strptime layout.</param>
     /// <param name="nanoseconds">Return a nanosecond timestamp instead of the microsecond TIMESTAMP domain.</param>
+    /// <param name="deferRange">Preserve the wall clock until its timezone offset is applied.</param>
     /// <returns>Timestamp, or null when the input does not match or names a nonexistent date.</returns>
-    internal static object? Parse(string text, string format, bool nanoseconds)
+    internal static object? Parse(string text, string format, bool nanoseconds, bool deferRange = false)
     {
         const int defaultYear = 1900;
         const int slots = 10;
@@ -98,6 +99,11 @@ internal static class SqlExtendedDateParse
         {
             var nanos = ((Int128)Day(fields) * SqlExtendedTemporal.NanosPerDay) + (Hour(fields) * SqlExtendedTemporal.NanosPerHour)
                 + (fields[(int)Slot.Minute] * SqlExtendedTemporal.NanosPerMinute) + (fields[(int)Slot.Second] * SqlExtendedTemporal.NanosPerSecond) + fields[(int)Slot.Fraction];
+            if (deferRange)
+            {
+                return new NanosecondTimestamp(nanos, false);
+            }
+
             return nanoseconds
                 ? SqlExtendedTemporal.FromCount(checked((long)nanos), SqlTemporalUnit.Nanosecond)
                 : SqlExtendedTemporal.Finite(nanos, SqlTemporalUnit.Microsecond);

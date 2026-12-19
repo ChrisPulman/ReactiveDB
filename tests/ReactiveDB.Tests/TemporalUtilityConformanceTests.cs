@@ -45,7 +45,7 @@ public sealed class TemporalUtilityConformanceTests
     [Arguments("try_strptime('12000-001-001', '%Y-%j-%j')", null)]
     [Arguments("try_strptime('12000-01-01 00:00:00.000000000', '%Y-%m-%d %H:%M:%S.%n')", null)]
     [Arguments("strptime('12000-1-5', '%Y-%-m-%-d')::VARCHAR", "12000-01-05 00:00:00")]
-    [Arguments("strptime('2024 +01.1234567', '%Y %z.%n')::VARCHAR", "2023-12-31 23:00:00.123456+00:00")]
+    [Arguments("strptime('2024 +01.1234567', '%Y %z.%n')::VARCHAR", "2023-12-31 23:00:00.1234567+00:00")]
     [Arguments("try_strptime('12000-01-01 00:00:00 AM', '%Y-%m-%d %I:%M:%S %p')", null)]
     [Arguments("try_strptime('2024-01-01x', '%Y-%m-%dx%Y')", null)]
     [Arguments("try_strptime('12000-01-01 +01', '%Y-%m-%d %z')", null)]
