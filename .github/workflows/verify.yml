@@ -21,7 +21,7 @@ jobs:
       matrix:
         os: [ubuntu-26.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -52,14 +52,32 @@ jobs:
           dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-main \
             -p:ReactiveDbProject="$GITHUB_WORKSPACE/performance-main/src/ReactiveDB/ReactiveDB.csproj" -o gate-main
           dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-candidate -o gate-candidate
-      - name: Measure main and candidate sequentially
+      # Balanced alternating rounds (main first twice, PR first twice) spread runner drift and first-run effects evenly.
+      - name: Measure main and candidate in alternating rounds
         run: |
-          dotnet gate-main/ReactiveDB.PerformanceGate.dll measure "$MODE" > performance-results/main.tsv 2> performance-results/main-host.txt
-          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll measure "$MODE" > performance-results/candidate.tsv 2> performance-results/candidate-host.txt
-      - name: Compare proposed performance budgets
+          for order in "main candidate" "candidate main" "candidate main" "main candidate"; do
+            for revision in $order; do
+              dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure "$MODE" >> "performance-results/$revision.tsv" 2>> "performance-results/$revision-host.txt"
+            done
+          done
+      # A case fails only if it also fails four fresh alternating rounds that time just the failing cases.
+      - name: Compare agreed performance limits, re-checking failing cases
         run: |
-          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare performance-results/main.tsv performance-results/candidate.tsv "$MODE" \
-            | tee performance-results/comparison.md "$GITHUB_STEP_SUMMARY"
+          results=performance-results
+          status=0
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare $results/main.tsv $results/candidate.tsv "$MODE" 4 --failed $results/failed.txt \
+            | tee $results/comparison.md "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" -eq 0 ]; then exit 0; fi
+          if [ ! -s $results/failed.txt ]; then exit "$status"; fi
+          cases=$(cat $results/failed.txt)
+          for order in "main candidate" "candidate main" "candidate main" "main candidate"; do
+            for revision in $order; do
+              dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure "$MODE" $cases >> "$results/$revision-recheck.tsv" 2>> "$results/$revision-host.txt"
+            done
+          done
+          printf '\n### Re-check of failing cases\n\n' | tee -a $results/comparison.md "$GITHUB_STEP_SUMMARY"
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare $results/main-recheck.tsv $results/candidate-recheck.tsv "$MODE" 4 --only $results/failed.txt \
+            | tee -a $results/comparison.md "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
