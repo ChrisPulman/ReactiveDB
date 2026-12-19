@@ -17,8 +17,8 @@ internal static class SqlCast
     /// <summary>Default fractional digits for a decimal without parameters.</summary>
     internal const int DefaultScale = 3;
 
-    /// <summary>Largest precision whose entire domain fits in System.Decimal.</summary>
-    internal const int MaximumWidth = 28;
+    /// <summary>Largest supported SQL fixed-point precision.</summary>
+    internal const int MaximumWidth = SqlExactDecimal.MaximumPrecision;
 
     /// <summary>Static conversion delegates and SQL aliases.</summary>
     private static readonly FrozenDictionary<string, (SqlTypeInfo Type, Func<object, object?> Convert)> Conversions = CreateConversions();
@@ -43,29 +43,12 @@ internal static class SqlCast
     /// <exception cref="FormatException">Unsupported width or scale.</exception>
     internal static Func<object, object?> FixedPoint(int width, int scale)
     {
-        if (width is < 1 or > MaximumWidth || scale > width)
+        if (width is < 1 or > MaximumWidth || scale < 0 || scale > width)
         {
-            throw new FormatException("Decimal precision must be 1 through 28 and scale cannot exceed precision.");
+            throw new FormatException("Decimal precision must be 1 through 38 and scale cannot exceed precision.");
         }
 
-        const decimal radix = 10M;
-        var limit = 1M;
-        for (var index = scale; index < width; index++)
-        {
-            limit *= radix;
-        }
-
-        var zero = new decimal(0, 0, 0, false, (byte)scale);
-        return value =>
-        {
-            if (!Number(value, out var number))
-            {
-                return null;
-            }
-
-            var rounded = decimal.Round(number, scale, MidpointRounding.AwayFromZero);
-            return decimal.Abs(rounded) < limit ? rounded + zero : null;
-        };
+        return value => SqlExactDecimal.Cast(value, width, scale);
     }
 
     /// <summary>Normalizes whitespace in multiword SQL type aliases.</summary>
@@ -82,7 +65,7 @@ internal static class SqlCast
         const int wideBytes = 16;
         const int singlePrecision = 24;
         const int doublePrecision = 53;
-        const int fractionalSeconds = 7;
+        const int fractionalSeconds = 6;
         var types = new Dictionary<string, (SqlTypeInfo Type, Func<object, object?> Convert)>(StringComparer.OrdinalIgnoreCase);
         Register(Integer<sbyte>, SqlTypeInfo.Integer("TINYINT", sizeof(byte)), "INT1");
         Register(Integer<short>, SqlTypeInfo.Integer("SMALLINT", sizeof(short)), "INT2", "INT16", "SHORT");
@@ -104,6 +87,9 @@ internal static class SqlCast
         Register(SqlTimeWithOffset.Convert, new("TIME WITH TIME ZONE", TimePrecision: 6), "TIMETZ");
         Register(SqlTemporal.Time, new("TIME", TimePrecision: fractionalSeconds));
         Register(SqlTemporal.Timestamp, new("TIMESTAMP", TimePrecision: fractionalSeconds), "DATETIME");
+        Register(static value => SqlTemporalParse.Convert(value, SqlTemporalUnit.Second), new("TIMESTAMP_S", TimePrecision: 0));
+        Register(static value => SqlTemporalParse.Convert(value, SqlTemporalUnit.Millisecond), new("TIMESTAMP_MS", TimePrecision: 3));
+        Register(static value => SqlTemporalParse.Convert(value, SqlTemporalUnit.Nanosecond), new("TIMESTAMP_NS", TimePrecision: 9));
         Register(SqlDateZone.Convert, new("TIMESTAMP WITH TIME ZONE", TimePrecision: fractionalSeconds), "TIMESTAMPTZ");
         Register(Identifier, new("UUID"));
         Register(SqlUuidConversion.Blob, new("BLOB"), "BINARY", "VARBINARY", "BYTEA");
@@ -198,18 +184,21 @@ internal static class SqlCast
     /// <param name="value">Input scalar.</param>
     /// <returns>Boxed integer or null on conversion failure.</returns>
     private static object? Integer<TNumber>(object value)
+        where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber> => value switch
+        {
+            TNumber => value,
+            Int128 wide => Narrow<TNumber>(wide),
+            SqlExactDecimal exact => NarrowExact<TNumber>(exact),
+            _ => RoundInteger<TNumber>(value),
+        };
+
+    /// <summary>Converts text, floating point and ordinary exact operands to integers.</summary>
+    /// <typeparam name="TNumber">Fixed-width integer target.</typeparam>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Boxed integer or null on conversion failure.</returns>
+    private static object? RoundInteger<TNumber>(object value)
         where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber>
     {
-        if (value is TNumber)
-        {
-            return value;
-        }
-
-        if (value is Int128 wide)
-        {
-            return Narrow<TNumber>(wide);
-        }
-
         if (value is string text && TNumber.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
         {
             return parsed;
@@ -240,6 +229,19 @@ internal static class SqlCast
         value < Int128.CreateChecked(TNumber.MinValue) || value > Int128.CreateChecked(TNumber.MaxValue)
             ? null
             : TNumber.CreateChecked(value);
+
+    /// <summary>Rounds a scaled coefficient and checks the destination integer range.</summary>
+    /// <typeparam name="TNumber">Integral destination type.</typeparam>
+    /// <param name="value">Exact decimal input.</param>
+    /// <returns>Converted integer or null on overflow.</returns>
+    private static object? NarrowExact<TNumber>(SqlExactDecimal value)
+        where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber>
+    {
+        var integer = SqlExactDecimal.Rescale(value.Coefficient, value.Scale, 0);
+        return integer >= BigInteger.CreateChecked(TNumber.MinValue) && integer <= BigInteger.CreateChecked(TNumber.MaxValue)
+            ? (object)TNumber.CreateChecked(integer)
+            : null;
+    }
 
     /// <summary>Rounds floating-point inputs without losing significant integer bits to decimal conversion.</summary>
     /// <typeparam name="TNumber">Integral target.</typeparam>
@@ -275,24 +277,25 @@ internal static class SqlCast
             return TNumber.CreateTruncating(wide);
         }
 
-        return Convertible(value) ? TNumber.CreateTruncating(Convert.ToDouble(value, CultureInfo.InvariantCulture)) : null;
+        return Convertible(value) ? TNumber.CreateTruncating(SqlWideMath.ToDouble(value)) : null;
     }
 
     /// <summary>Converts a Boolean or numeric input, or a recognized text spelling.</summary>
     /// <param name="value">Input scalar.</param>
     /// <returns>Shared Boolean result or null.</returns>
-    private static object? Truth(object value)
+    private static object? Truth(object value) => value switch
     {
-        if (value is Int128 wide)
-        {
-            return SqlComparison.Box(wide != 0);
-        }
+        Int128 wide => SqlComparison.Box(wide != 0),
+        SqlExactDecimal exact => SqlComparison.Box(exact.Coefficient != 0),
+        string text => ParseTruth(text),
+        _ => Convertible(value) ? SqlComparison.Box(Convert.ToBoolean(value, CultureInfo.InvariantCulture)) : null,
+    };
 
-        if (value is not string text)
-        {
-            return Convertible(value) ? SqlComparison.Box(Convert.ToBoolean(value, CultureInfo.InvariantCulture)) : null;
-        }
-
+    /// <summary>Recognizes SQL Boolean text spellings.</summary>
+    /// <param name="text">Input token.</param>
+    /// <returns>Boxed Boolean or null for unknown text.</returns>
+    private static object? ParseTruth(string text)
+    {
         var token = text.AsSpan().Trim();
         var result = token switch
         {
@@ -307,10 +310,12 @@ internal static class SqlCast
     /// <summary>Formats Boolean values using SQL spelling.</summary>
     /// <param name="value">Input scalar.</param>
     /// <returns>Invariant text.</returns>
+    /// <exception cref="InvalidDataException">A stored exact decimal has a nondecimal declaration.</exception>
     private static string? Format(object value) => value switch
     {
         true => "true",
         false => "false",
+        SqlExactDecimal.Stored => throw new InvalidDataException("An exact decimal cell must have a decimal declaration."),
         _ => SqlTemporal.Format(value),
     };
 }

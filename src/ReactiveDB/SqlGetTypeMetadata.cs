@@ -12,6 +12,9 @@ internal static class SqlGetTypeMetadata
     /// <summary>Canonical double precision declaration.</summary>
     private const string DoubleName = "DOUBLE";
 
+    /// <summary>Radix of a fixed-point descriptor.</summary>
+    private const int DecimalRadix = 10;
+
     /// <summary>Retains known volatile function result types without invoking their readers.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="name">Function name.</param>
@@ -32,8 +35,9 @@ internal static class SqlGetTypeMetadata
     /// <param name="right">Right operand.</param>
     /// <param name="operation">Operator.</param>
     /// <param name="reader">Bound calculation.</param>
+    /// <param name="inspection">Whether to retain other numeric declarations for type inspection.</param>
     /// <returns>Calculation with numeric metadata when available.</returns>
-    internal static Func<T, object?> Binary<T>(Func<T, object?> left, Func<T, object?> right, string operation, Func<T, object?> reader)
+    internal static Func<T, object?> Binary<T>(Func<T, object?> left, Func<T, object?> right, string operation, Func<T, object?> reader, bool inspection)
     {
         var first = SqlTypeInspection.Declaration(left);
         var second = SqlTypeInspection.Declaration(right);
@@ -42,10 +46,75 @@ internal static class SqlGetTypeMetadata
             return reader;
         }
 
+        if (!inspection && !SupportsDecimal(first, second, operation))
+        {
+            return reader;
+        }
+
         var common = SqlSetType.Common(first, second);
-        return common is null || SqlTypeInfo.Describe(common).Radix is null
-            ? reader
-            : SqlDeclaredReader<T>.Bind(reader, Numeric(first, second, common, operation));
+        if (common is null || SqlTypeInfo.Describe(common).Radix is null)
+        {
+            return reader;
+        }
+
+        var exact = SqlTypeInfo.Describe(common).Radix == DecimalRadix;
+        if (!inspection && !exact)
+        {
+            return reader;
+        }
+
+        var declaration = Numeric(first, second, common, operation, inspection);
+        var bound = exact ? BindDecimal(left, right, operation, reader, declaration, first, second) : reader;
+        return SqlDeclaredReader<T>.Bind(bound, declaration);
+    }
+
+    /// <summary>Recognizes scalar decimal declarations and their numeric alias.</summary>
+    /// <param name="declaration">Bound type spelling.</param>
+    /// <returns>Whether the declaration names a scalar decimal.</returns>
+    internal static bool IsDecimal(string declaration)
+    {
+        var type = declaration.AsSpan().Trim();
+        if (type.EndsWith("]", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var parameter = type.IndexOf('(');
+        var name = (parameter < 0 ? type : type[..parameter]).TrimEnd();
+        return name.Equals("DECIMAL", StringComparison.OrdinalIgnoreCase) || name.Equals("NUMERIC", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Checks whether an operation needs fixed-point binding outside type inspection.</summary>
+    /// <param name="first">Left operand declaration.</param>
+    /// <param name="second">Right operand declaration.</param>
+    /// <param name="operation">SQL operator.</param>
+    /// <returns>Whether a decimal operand participates in numeric arithmetic.</returns>
+    private static bool SupportsDecimal(string first, string second, string operation) =>
+        (IsDecimal(first) || IsDecimal(second)) && operation is "+" or "-" or "*" or "%" or "/" or "//";
+
+    /// <summary>Enforces bound precision and scale for operations in the extended decimal domain.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <param name="operation">SQL operator.</param>
+    /// <param name="reader">Calculation for legacy and approximate operations.</param>
+    /// <param name="declaration">Result declaration.</param>
+    /// <param name="first">Left operand declaration.</param>
+    /// <param name="second">Right operand declaration.</param>
+    /// <returns>Calculation retaining the selected numeric domain.</returns>
+    private static Func<T, object?> BindDecimal<T>(Func<T, object?> left, Func<T, object?> right, string operation, Func<T, object?> reader, string declaration, string first, string second)
+    {
+        if (operation is not ("+" or "-" or "*" or "%"))
+        {
+            return reader;
+        }
+
+        var result = SqlTypeInfo.Describe(declaration);
+        return IsWideDecimal(result) || IsWideDecimal(SqlTypeInfo.Describe(first)) || IsWideDecimal(SqlTypeInfo.Describe(second))
+            ? row => SqlDecimalMath.Binary(left(row), right(row), operation, result.Precision!.Value, result.Scale)
+            : reader;
+
+        static bool IsWideDecimal(in SqlTypeInfo type) => type.Radix == DecimalRadix && type.Precision > SqlExactDecimal.ClrScale;
     }
 
     /// <summary>Resolves arithmetic result dimensions after numeric promotion.</summary>
@@ -53,16 +122,16 @@ internal static class SqlGetTypeMetadata
     /// <param name="second">Second operand declaration.</param>
     /// <param name="common">Promoted numeric declaration.</param>
     /// <param name="operation">Arithmetic operator.</param>
+    /// <param name="inspection">Whether legacy type inspection limits apply.</param>
     /// <returns>Result declaration.</returns>
-    private static string Numeric(string first, string second, string common, string operation)
+    private static string Numeric(string first, string second, string common, string operation, bool inspection)
     {
-        const int decimalRadix = 10;
         if (operation is "/" or "^" or "**")
         {
             return DoubleName;
         }
 
-        if (SqlTypeInfo.Describe(common).Radix != decimalRadix)
+        if (SqlTypeInfo.Describe(common).Radix != DecimalRadix)
         {
             return common;
         }
@@ -74,7 +143,7 @@ internal static class SqlGetTypeMetadata
 
         var left = DecimalOperand(first);
         var right = DecimalOperand(second);
-        return Decimal(left, right, operation);
+        return Decimal(left, right, operation, inspection);
     }
 
     /// <summary>Maps integral operands to decimal dimensions while retaining fixed point declarations.</summary>
@@ -82,21 +151,21 @@ internal static class SqlGetTypeMetadata
     /// <returns>Decimal precision and scale.</returns>
     private static SqlTypeInfo DecimalOperand(string declaration)
     {
-        const int decimalRadix = 10;
         var type = SqlTypeInfo.Describe(declaration);
-        return type.Radix == decimalRadix ? type : SqlTypeInfo.Describe(SqlSetType.Common(declaration, "DECIMAL(1,0)")!);
+        return type.Radix == DecimalRadix ? type : SqlTypeInfo.Describe(SqlSetType.Common(declaration, "DECIMAL(1,0)")!);
     }
 
     /// <summary>Calculates exact decimal arithmetic precision and scale.</summary>
     /// <param name="left">First decimal operand.</param>
     /// <param name="right">Second decimal operand.</param>
     /// <param name="operation">Decimal operator.</param>
+    /// <param name="inspection">Whether legacy type inspection limits apply.</param>
     /// <returns>Result declaration.</returns>
     /// <exception cref="FormatException">The exact result scale exceeds the supported domain.</exception>
-    private static string Decimal(in SqlTypeInfo left, in SqlTypeInfo right, string operation)
+    private static string Decimal(in SqlTypeInfo left, in SqlTypeInfo right, string operation, bool inspection)
     {
         const int wideBoundary = 18;
-        const int maximumPrecision = 38;
+        const int maximumPrecision = SqlExactDecimal.MaximumPrecision;
         var maxWidth = Math.Max(left.Precision!.Value, right.Precision!.Value);
         var scale = Math.Max(left.Scale!.Value, right.Scale!.Value);
         var width = Math.Max(maxWidth, Math.Max(left.Precision.Value - left.Scale.Value, right.Precision.Value - right.Scale.Value) + scale);
@@ -110,11 +179,12 @@ internal static class SqlGetTypeMetadata
             width++;
         }
 
-        if (scale > maximumPrecision)
+        if (scale > maximumPrecision && inspection && maxWidth <= SqlExactDecimal.ClrScale)
         {
             throw new FormatException("Decimal arithmetic result scale exceeds the supported precision.");
         }
 
+        scale = Math.Min(scale, maximumPrecision);
         if (operation != "%" && maxWidth <= wideBoundary && (operation != "*" || scale < wideBoundary))
         {
             width = Math.Min(width, wideBoundary);

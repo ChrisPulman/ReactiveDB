@@ -39,18 +39,19 @@ public sealed class ListCastTests
     [Test]
     public async Task StrictCastRejectsInvalidElement()
     {
-        const string sql = "SELECT CAST(['1', 'bad'] AS INTEGER[]) AS result";
-        await Assert.That(static async () => await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync()).Throws<FormatException>();
+        const string sql = "SELECT CAST([['1'], ['2', 'bad']] AS INTEGER[][]) AS result";
+        await Assert.That(static async () => await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync())
+            .Throws<FormatException>().WithMessage("Cannot convert list element at $[2][2].");
     }
 
-    /// <summary>Tolerant list conversion replaces invalid elements with null.</summary>
+    /// <summary>Tolerant list conversion nulls the entire result when a child fails.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task TryCastPreservesValidElements()
+    public async Task TryCastRejectsInvalidElement()
     {
-        const string sql = "SELECT (TRY_CAST(['2', 'bad', NULL] AS INTEGER[]))[1] AS valid, "
-            + "(TRY_CAST(['2', 'bad', NULL] AS INTEGER[]))[2] AS invalid, "
-            + "(TRY_CAST(['2', 'bad', NULL] AS INTEGER[]))[3] AS missing";
+        const string sql = "SELECT TRY_CAST([['2'], ['bad', NULL]] AS INTEGER[][]) AS invalid, "
+            + "(TRY_CAST(['2', NULL] AS INTEGER[]))[1] AS valid, "
+            + "(TRY_CAST(['2', NULL] AS INTEGER[]))[2] AS missing";
         var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
         await Assert.That(row["valid"]).IsEqualTo(Two);
         await Assert.That(row["invalid"]).IsNull();

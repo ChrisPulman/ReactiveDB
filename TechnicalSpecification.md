@@ -2230,6 +2230,10 @@ Positive and negative infinity must be supported for dates and timestamps. `isfi
 
 Leap seconds do not create an additional representable epoch second. Parsing second 60 must follow a documented normalization or rejection rule consistently across casts and format parsing. Fractional precision loss must have one explicit conversion rule per source and destination pair. Nanosecond arithmetic cannot pass through a microsecond intermediate. Negative epoch conversion must use mathematical floor when locating a containing second or day.
 
+Extended ISO casts use the proleptic Gregorian calendar. They accept signed astronomical years and a trailing ` BC` era label; year zero denotes 1 BC. Canonical display uses an unsigned year and appends ` BC` where applicable. DATE permits Unix epoch day counts from -2147483647 through 2147483646. Timestamp units permit signed 64-bit counts from -9223372036854775807 through 9223372036854775806. The signed extrema of each logical domain are reserved for the two infinity markers, not accepted as finite epoch constructor inputs. The SQL journal and checkpoint encode these markers as `-infinity` and `infinity` under the declared column type; finite timestamps round-trip via invariant ISO text, retaining up to nine fractional digits.
+
+ISO casts reject second 60. Timestamp casts to coarser units floor toward the containing unit, including before the epoch. This is distinct from `epoch_ms(timestamp)`, which rounds to the nearest millisecond with midpoint ties away from the epoch, and `to_timestamp(seconds)`, which rounds fractional seconds to microseconds with midpoint ties to even.
+
 ### 13.3 Constructors and clocks
 
 | Signature | Required result |

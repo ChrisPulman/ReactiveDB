@@ -69,15 +69,25 @@ internal static class SqlIsoCalendar
     /// <param name="truncate">Whether to truncate.</param>
     /// <returns>Field or temporal value.</returns>
     /// <exception cref="FormatException">Invalid operand or truncation unit.</exception>
-    internal static object Evaluate(string name, object value, bool truncate)
+    internal static object? Evaluate(string name, object value, bool truncate)
     {
+        if (value is SqlExtendedTemporal { IsInfinite: true })
+        {
+            return truncate ? value : null;
+        }
+
+        var field = Fields[name];
+        if (value is SqlExtendedTemporal or NanosecondTimestamp or DateTimeOffset)
+        {
+            return Extended(field, value, truncate);
+        }
+
         var date = value switch
         {
             DateOnly day => day.ToDateTime(TimeOnly.MinValue),
             DateTime stamp => stamp,
             _ => throw new FormatException("ISO fields require a date or timestamp."),
         };
-        var field = Fields[name];
         if (truncate)
         {
             return Truncate(field, date, value is DateOnly);
@@ -94,6 +104,57 @@ internal static class SqlIsoCalendar
             Field.IsoDayOfWeek => date.DayOfWeek == DayOfWeek.Sunday ? sunday : (int)date.DayOfWeek,
             _ => date.DayOfYear,
         };
+    }
+
+    /// <summary>Evaluates ISO week fields directly on Unix epoch days.</summary>
+    /// <param name="field">Logical field.</param>
+    /// <param name="value">Finite date or timestamp.</param>
+    /// <param name="truncate">Whether to discard smaller fields.</param>
+    /// <returns>Extracted field or temporal boundary.</returns>
+    private static object Extended(Field field, object value, bool truncate)
+    {
+        const int weekLength = 7;
+        const int thursday = 3;
+        const int firstWeekDay = 4;
+        const int yearScale = 100;
+        var days = (long)SqlExtendedTemporal.FloorDivide(SqlExtendedTemporal.EpochNanoseconds(value), SqlExtendedTemporal.NanosPerDay);
+        var isoDay = MondayIndex(days);
+        var monday = days - isoDay;
+        var (isoYear, _, _) = SqlGregorian.Fields(monday + thursday);
+        var januaryFourth = SqlGregorian.Days(isoYear, 1, firstWeekDay);
+        var firstMonday = januaryFourth - MondayIndex(januaryFourth);
+        if (truncate)
+        {
+            var start = field switch
+            {
+                Field.Week or Field.YearWeek => monday,
+                Field.IsoYear => firstMonday,
+                _ => days,
+            };
+            return SqlDateParts.TemporalResult((Int128)start * SqlExtendedTemporal.NanosPerDay, value);
+        }
+
+        var week = (int)((monday - firstMonday) / weekLength) + 1;
+        return field switch
+        {
+            Field.Week => week,
+            Field.IsoYear => SqlExtendedTemporal.CalendarNumber(isoYear),
+            Field.YearWeek => SqlExtendedTemporal.CalendarNumber((isoYear * yearScale) + week),
+            Field.DayOfWeek => (isoDay + 1) % weekLength,
+            Field.IsoDayOfWeek => isoDay + 1,
+            _ => (int)(days - SqlGregorian.Days(SqlGregorian.Fields(days).Year, 1, 1)) + 1,
+        };
+    }
+
+    /// <summary>Locates the zero-based day of the week starting on Monday.</summary>
+    /// <param name="unixDays">Unix epoch days.</param>
+    /// <returns>Monday-based index.</returns>
+    private static int MondayIndex(long unixDays)
+    {
+        const int weekLength = 7;
+        const int epochThursday = 3;
+        var index = (int)((unixDays + epochThursday) % weekLength);
+        return index < 0 ? index + weekLength : index;
     }
 
     /// <summary>Finds the beginning of an ISO week or ISO year.</summary>

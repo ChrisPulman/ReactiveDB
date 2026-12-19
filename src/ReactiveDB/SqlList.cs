@@ -46,10 +46,13 @@ internal static class SqlList
         ["LIST_HAS"] = Contains,
         ["ARRAY_HAS"] = Contains,
         ["ARRAY_POSITION"] = static (list, item) => Position(list, item),
+        ["ARRAY_INDEXOF"] = static (list, item) => Position(list, item),
         ["ARRAY_PUSH_BACK"] = static (list, item) => Extend(list, item, false),
         ["ARRAY_PUSH_FRONT"] = static (list, item) => Extend(list, item, true),
         ["LIST_APPEND"] = static (list, item) => Extend(list, item, false),
+        ["ARRAY_APPEND"] = static (list, item) => Extend(list, item, false),
         ["LIST_PREPEND"] = static (item, list) => Extend(list, item, true),
+        ["ARRAY_PREPEND"] = static (item, list) => Extend(list, item, true),
         ["ARRAY_LENGTH"] = static (list, dimension) => list is not null && Convert.ToInt32(dimension, CultureInfo.InvariantCulture) == 1 ? List(list).Count : null,
         ["LIST_EXTRACT"] = Extract,
         ["LIST_ELEMENT"] = Extract,
@@ -57,6 +60,7 @@ internal static class SqlList
         ["LIST_CONTAINS"] = Contains,
         ["ARRAY_CONTAINS"] = Contains,
         ["LIST_POSITION"] = static (list, item) => Position(list, item),
+        ["LIST_INDEXOF"] = static (list, item) => Position(list, item),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Binds a list scalar function.</summary>
@@ -158,12 +162,24 @@ internal static class SqlList
         {
             "ARRAY_LENGTH" => row => read(row) is { } value ? List(value).Count : null,
             "LIST_COUNT" => row => read(row) is { } value ? Count(List(value)) : null,
-            "ARRAY_POP_BACK" => row => read(row) is { } value ? Pop(List(value), false) : null,
-            "ARRAY_POP_FRONT" => row => read(row) is { } value ? Pop(List(value), true) : null,
-            "LIST_REVERSE" => row => read(row) is { } value ? Reverse(List(value)) : null,
+            "ARRAY_POP_BACK" => BindPop(read, false),
+            "ARRAY_POP_FRONT" => BindPop(read, true),
+            "LIST_REVERSE" or "ARRAY_REVERSE" => row => read(row) is { } value ? Reverse(List(value)) : null,
             "FLATTEN" => row => read(row) is { } value ? Flatten(List(value)) : null,
             _ => throw new FormatException($"Unknown unary function {name}."),
         };
+    }
+
+    /// <summary>Keeps the declared child type when removing an element yields an empty or null list.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="read">Bound list operand.</param>
+    /// <param name="front">Whether to remove the first element.</param>
+    /// <returns>Bound variable-length list reader.</returns>
+    private static Func<T, object?> BindPop<T>(Func<T, object?> read, bool front)
+    {
+        var type = SqlTypeInspection.Declaration(read);
+        var declaration = type is not null && type.EndsWith(']') ? $"{type[..type.LastIndexOf('[')]}[]" : null;
+        return SqlDeclaredReader<T>.Bind(row => read(row) is { } value ? Pop(List(value), front) : null, declaration);
     }
 
     /// <summary>Records a common declaration for already homogeneous elements.</summary>

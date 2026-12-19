@@ -74,7 +74,7 @@ public sealed class EpochTests
             + "to_timestamp(1.5)::VARCHAR, to_timestamp(-0.5)::VARCHAR, to_timestamp(0)::VARCHAR";
         await GroupingAssertions.CheckAsync(
             sql,
-            [["1970-01-01 00:00:01.001", "1969-12-31 23:59:59.999", "1970-01-01 00:00:00.001", "1970-01-01 00:00:01.5", "1969-12-31 23:59:59.5", "1970-01-01 00:00:00"]]);
+            [["1970-01-01 00:00:01.001", "1969-12-31 23:59:59.999", "1970-01-01 00:00:00.001", "1970-01-01 00:00:01.5+00:00", "1969-12-31 23:59:59.5+00:00", "1970-01-01 00:00:00+00:00"]]);
     }
 
     /// <summary>Round trips integer counts through the existing timestamp constructors.</summary>
@@ -111,8 +111,8 @@ public sealed class EpochTests
             var milliseconds = SqlEpoch.Bind<object>("EPOCH_MS", [_ => number]);
             var seconds = SqlEpoch.Bind<object>("TO_TIMESTAMP", [_ => number]);
             var row = new object();
-            await Assert.That(((DateTime)milliseconds(row)!).Ticks).IsEqualTo(DateTime.UnixEpoch.AddMilliseconds(1).Ticks);
-            await Assert.That(((DateTime)seconds(row)!).Ticks).IsEqualTo(DateTime.UnixEpoch.AddSeconds(1).Ticks);
+            await Assert.That(((SqlExtendedTemporal)milliseconds(row)!).Count).IsEqualTo(1L);
+            await Assert.That(((DateTimeOffset)seconds(row)!).UtcTicks).IsEqualTo(DateTime.UnixEpoch.AddSeconds(1).Ticks);
         }
     }
 
@@ -129,7 +129,7 @@ public sealed class EpochTests
         foreach (var value in numbers)
         {
             var seconds = SqlEpoch.Bind<object>("TO_TIMESTAMP", [_ => value]);
-            await Assert.That(((DateTime)seconds(new())!).Ticks).IsEqualTo(DateTime.UnixEpoch.AddMilliseconds(milliseconds).Ticks);
+            await Assert.That(((DateTimeOffset)seconds(new())!).UtcTicks).IsEqualTo(DateTime.UnixEpoch.AddMilliseconds(milliseconds).Ticks);
         }
     }
 
@@ -159,7 +159,6 @@ public sealed class EpochTests
     [Arguments("to_timestamp(1e300)")]
     [Arguments("epoch_ms(9223372036854775807)")]
     [Arguments("epoch_ms(9223372036854775808::HUGEINT)")]
-    [Arguments("epoch_ms(253402300800000)")]
     public async Task InvalidArguments(string expression)
     {
         var sql = $"SELECT {expression} AS value";

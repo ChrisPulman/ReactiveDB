@@ -7,7 +7,8 @@ using System.Collections;
 namespace ReactiveDB;
 
 /// <summary>Compares group keys component by component, treating nulls as peers.</summary>
-internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
+/// <param name="collations">Optional collation per key position.</param>
+internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqualityComparer<object?[]>
 {
     /// <summary>Bound recursion for mapped lists, which may contain cycles.</summary>
     private const int MaximumDepth = 64;
@@ -21,7 +22,7 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
         // A bound key always has the same number of slots.
         for (var i = 0; i < x!.Length; i++)
         {
-            if (!Equal(x[i], y![i], 0))
+            if (!EqualAt(i, x[i], y![i]))
             {
                 return false;
             }
@@ -34,13 +35,19 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     public int GetHashCode(object?[] obj)
     {
         HashCode hash = default;
-        foreach (var value in obj)
+        for (var i = 0; i < obj.Length; i++)
         {
-            hash.Add(Hash(value, 0));
+            hash.Add(collations?[i] is { } policy && obj[i] is string text ? policy.GetHashCode(text) : Hash(obj[i], 0));
         }
 
         return hash.ToHashCode();
     }
+
+    /// <summary>Uses the shared default comparer unless at least one key is collated.</summary>
+    /// <param name="policies">Policies in key order.</param>
+    /// <returns>Equality and matching hash comparer.</returns>
+    internal static SqlKeyComparer WithCollations(SqlCollation?[] policies) =>
+        Array.Exists(policies, static policy => policy is not null) ? new(policies) : Instance;
 
     /// <summary>Rejects cyclic or excessively nested list keys.</summary>
     /// <param name="depth">Nesting depth.</param>
@@ -62,9 +69,7 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     {
         if (left is not IList first || left is byte[] || right is not IList second || right is byte[])
         {
-            return SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right)
-                ? SqlComparison.Compare(left, right) == 0
-                : object.Equals(SqlComparison.PromoteDate(left), SqlComparison.PromoteDate(right));
+            return EqualScalar(left, right);
         }
 
         CheckDepth(depth);
@@ -104,6 +109,37 @@ internal sealed class SqlKeyComparer : IEqualityComparer<object?[]>
     /// <summary>Hashes ordinary numeric and scalar values.</summary>
     /// <param name="value">Scalar.</param>
     /// <returns>Hash.</returns>
-    private static int NumericHash(object? value) =>
-        SqlComparison.IsNumber(value) ? SqlNumericKeys.Hash(value!) : SqlComparison.PromoteDate(value)?.GetHashCode() ?? 0;
+    private static int NumericHash(object? value)
+    {
+        if (SqlExtendedTemporal.IsCalendar(value))
+        {
+            return SqlExtendedTemporal.Hash(value!);
+        }
+
+        return SqlComparison.IsNumber(value) ? SqlNumericKeys.Hash(value!) : value?.GetHashCode() ?? 0;
+    }
+
+    /// <summary>Uses the shared temporal and numeric comparison domains for scalar keys.</summary>
+    /// <param name="left">First scalar.</param>
+    /// <param name="right">Second scalar.</param>
+    /// <returns>Whether both values are peers.</returns>
+    private static bool EqualScalar(object? left, object? right)
+    {
+        if (SqlExtendedTemporal.IsCalendar(left) && SqlExtendedTemporal.IsCalendar(right))
+        {
+            return SqlExtendedTemporal.Aware(left!) == SqlExtendedTemporal.Aware(right!) && SqlExtendedTemporal.Compare(left!, right!) == 0;
+        }
+
+        return SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right)
+            ? SqlComparison.Compare(left, right) == 0
+            : object.Equals(SqlComparison.PromoteDate(left), SqlComparison.PromoteDate(right));
+    }
+
+    /// <summary>Applies an explicit text policy to this position only.</summary>
+    /// <param name="index">Key position.</param>
+    /// <param name="left">First component.</param>
+    /// <param name="right">Second component.</param>
+    /// <returns>Whether the two components are peers.</returns>
+    private bool EqualAt(int index, object? left, object? right) =>
+        collations?[index] is { } policy && left is string a && right is string b ? policy.Equals(a, b) : Equal(left, right, 0);
 }

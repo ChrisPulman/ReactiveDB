@@ -21,10 +21,7 @@ internal static class SqlLargeCalendar
     /// <exception cref="FormatException">Unsupported unit or unrepresentable boundary.</exception>
     internal static object Evaluate(string unit, DateTime date, bool asDate, bool truncate)
     {
-        if (!Widths.TryGetValue(unit, out var width))
-        {
-            throw new FormatException($"Unsupported date unit '{unit}'.");
-        }
+        var width = Width(unit);
 
         const int decade = 10;
         if (!truncate)
@@ -41,6 +38,34 @@ internal static class SqlLargeCalendar
         var result = new DateTime(year, 1, 1, 0, 0, 0, date.Kind);
         return asDate ? DateOnly.FromDateTime(result) : result;
     }
+
+    /// <summary>Evaluates an astronomical year field or one of its boundaries.</summary>
+    /// <param name="unit">Requested unit.</param>
+    /// <param name="source">Original temporal value.</param>
+    /// <param name="year">Astronomical year.</param>
+    /// <param name="truncate">Whether to return the boundary.</param>
+    /// <returns>Ordinal or temporal boundary.</returns>
+    internal static object Extended(string unit, object source, long year, bool truncate)
+    {
+        const int decade = 10;
+        var width = Width(unit);
+        if (truncate)
+        {
+            var boundary = SqlGregorian.Days((long)SqlExtendedTemporal.FloorDivide(year, width) * width, 1, 1);
+            return SqlDateParts.TemporalResult((Int128)boundary * SqlExtendedTemporal.NanosPerDay, source);
+        }
+
+        var ordinal = width == decade ? SqlExtendedTemporal.FloorDivide(year, width) : SqlExtendedTemporal.FloorDivide(year - 1, width) + 1;
+        return SqlExtendedTemporal.CalendarNumber((long)ordinal);
+    }
+
+    /// <summary>Resolves the number of years in a large calendar unit.</summary>
+    /// <param name="unit">Requested unit.</param>
+    /// <returns>Unit width.</returns>
+    /// <exception cref="FormatException">The unit name is not supported.</exception>
+    private static int Width(string unit) => Widths.TryGetValue(unit, out var width)
+        ? width
+        : throw new FormatException($"Unsupported date unit '{unit}'.");
 
     /// <summary>Shares aliases with interval extraction.</summary>
     /// <returns>Year widths.</returns>

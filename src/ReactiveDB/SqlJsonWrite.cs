@@ -207,9 +207,10 @@ internal static class SqlJsonWrite
                 break;
             }
 
-            case IConvertible number when Type.GetTypeCode(value.GetType()) is >= TypeCode.SByte and <= TypeCode.Decimal:
+            case SqlExactDecimal:
+            case IConvertible when Type.GetTypeCode(value.GetType()) is >= TypeCode.SByte and <= TypeCode.Decimal:
             {
-                writer.WriteRawValue(number.ToString(CultureInfo.InvariantCulture));
+                writer.WriteRawValue(SqlMath.Text(value)!);
                 break;
             }
 
@@ -235,6 +236,7 @@ internal static class SqlJsonWrite
             var name = key switch
             {
                 Int128 integerKey => integerKey.ToString(CultureInfo.InvariantCulture),
+                SqlExactDecimal exactKey => exactKey.ToString(),
                 string textKey => textKey,
                 bool booleanKey => booleanKey ? "true" : "false",
                 IConvertible scalar when Type.GetTypeCode(key.GetType()) is >= TypeCode.SByte and <= TypeCode.Decimal => scalar.ToString(CultureInfo.InvariantCulture),
