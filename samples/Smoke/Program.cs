@@ -6,6 +6,8 @@ using ReactiveDB;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Async;
 
+await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
+
 var table = new Table<int, int>(static value => value);
 
 var input = new Table<int, int>(static value => value);

@@ -17,6 +17,18 @@ public sealed class Database : ISqlReturningExecutor
     /// <summary>Host-granted directory for SQL file transfer.</summary>
     private SqlFileAccess? _files;
 
+    /// <summary>Initializes a new instance of the <see cref="Database"/> class.</summary>
+    public Database()
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="Database"/> class with application scalar bundles.</summary>
+    /// <param name="extensions">Statically rooted bundles; selected once and activated with SQL LOAD.</param>
+    /// <exception cref="ArgumentNullException">The sequence or an entry is null.</exception>
+    /// <exception cref="InvalidOperationException">An extension identity or exported name collides.</exception>
+    public Database(IEnumerable<ApplicationScalarExtension> extensions) =>
+        _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create(extensions) };
+
     /// <summary>Gets a consistent catalog for repeatable reads.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
 
