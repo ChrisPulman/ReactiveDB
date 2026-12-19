@@ -10,5 +10,6 @@ Paths:
 - data/fixed_length_decimal.parquet
 - data/int32_decimal.parquet
 - data/int64_decimal.parquet
+- data/nested_lists.snappy.parquet and data/nested_maps.snappy.parquet, embedded in ParquetReferenceFixtures.cs
 
 The embedded binary fixture bytes retain the original Apache License, Version 2.0 terms; see LICENSE.txt in this directory. The surrounding C# source is licensed under this repository's MIT license. The originating revision has no root NOTICE file.
