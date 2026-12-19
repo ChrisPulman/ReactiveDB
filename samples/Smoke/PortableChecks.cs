@@ -92,7 +92,7 @@ internal static class PortableChecks
             return false;
         }
 
-        return await CheckParquetAsync(reopened.Current).ConfigureAwait(false) && await CheckArrowAsync().ConfigureAwait(false);
+        return await CheckParquetAsync(reopened.Current).ConfigureAwait(false) && await CheckArrowAsync().ConfigureAwait(false) && await WriterChecks.VerifyAsync().ConfigureAwait(false);
     }
 
     /// <summary>Checks dictionary output, materialized input and schema path projection.</summary>

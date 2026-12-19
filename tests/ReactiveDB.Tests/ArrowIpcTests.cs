@@ -218,6 +218,23 @@ public sealed class ArrowIpcTests
         return rows;
     }
 
+    /// <summary>Compares every row, key order and boxed CLR type.</summary>
+    /// <param name="rows">Rows read from the fixture.</param>
+    /// <returns>The assertion task.</returns>
+    internal static async Task AssertExpectedAsync(List<IReadOnlyDictionary<string, object?>> rows)
+    {
+        var expected = Expected();
+        await Assert.That(rows.Count).IsEqualTo(FirstRows + WideRows);
+        for (var row = 0; row < rows.Count; row++)
+        {
+            await Assert.That(rows[row].Keys.SequenceEqual(Names)).IsTrue();
+            for (var column = 0; column < Names.Length; column++)
+            {
+                await Assert.That(rows[row][Names[column]]).IsEqualTo(expected[row][column]);
+            }
+        }
+    }
+
     /// <summary>Builds the rows written by the fixture generator.</summary>
     /// <returns>Expected values in schema order.</returns>
     private static List<object?[]> Expected()
@@ -265,23 +282,6 @@ public sealed class ArrowIpcTests
         }
 
         return x == unicodeRow ? "東京😀" : new string('x', (int)x);
-    }
-
-    /// <summary>Compares every row, key order and boxed CLR type.</summary>
-    /// <param name="rows">Rows read from the fixture.</param>
-    /// <returns>The assertion task.</returns>
-    private static async Task AssertExpectedAsync(List<IReadOnlyDictionary<string, object?>> rows)
-    {
-        var expected = Expected();
-        await Assert.That(rows.Count).IsEqualTo(FirstRows + WideRows);
-        for (var row = 0; row < rows.Count; row++)
-        {
-            await Assert.That(rows[row].Keys.SequenceEqual(Names)).IsTrue();
-            for (var column = 0; column < Names.Length; column++)
-            {
-                await Assert.That(rows[row][Names[column]]).IsEqualTo(expected[row][column]);
-            }
-        }
     }
 
     /// <summary>Provides a non-seekable stream that returns at most one byte per read.</summary>

@@ -385,7 +385,7 @@ nullability, exceptions and Native AOT serialization requirements.
 | `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
 | `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |
-| [`ArrowIpc.ReadStreamAsync`](docs/arrow-ipc-stream.md) | Read integer, floating-point, Boolean and UTF-8 columns from an Arrow IPC stream without seeking. |
+| [`ArrowIpc.ReadStreamAsync`, `ReadFileAsync`, `WriteStreamAsync`, `WriteFileAsync`](docs/arrow-ipc-stream.md) | Read and write integer, floating-point, Boolean and UTF-8 columns as Arrow IPC streams or files. |
 | `TableStorage.SaveAsync`, `LoadAsync` | Persist standalone table snapshots. |
 
 Table and database write methods return the committed version. Pass cancellation tokens through queries, watchers and file operations. Use `await using` for an open `DatabaseFile`.

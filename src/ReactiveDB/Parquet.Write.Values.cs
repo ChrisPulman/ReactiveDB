@@ -35,36 +35,26 @@ public static partial class Parquet
     /// <returns>Physical type identifier, name and width.</returns>
     private static (int Id, string Name, int Width) WritePhysical(ParquetField field)
     {
-        switch (field.Kind)
+        if (field.Kind == ParquetFieldKind.Scalar)
         {
-            case ParquetFieldKind.Scalar:
-            {
-                var (id, name) = WriteType(field.ClrType!);
-                return (id, name, id == WriteValue7 ? Logical16 : 0);
-            }
-
-            case ParquetFieldKind.Decimal when field.Precision <= WriteInt32Digits:
-            case ParquetFieldKind.Time when field.Unit == ParquetTimeUnit.Milliseconds:
-            {
-                return (1, "INT32", 0);
-            }
-
-            case ParquetFieldKind.Decimal when field.Precision > WriteInt64Digits:
-            {
-                var width = 1;
-                while (BigInteger.One << ((width * WriteValue8) - 1) < SqlExactDecimal.Power(field.Precision))
-                {
-                    width++;
-                }
-
-                return (WriteValue7, "FIXED_LEN_BYTE_ARRAY", width);
-            }
-
-            default:
-            {
-                return (WriteValue2, "INT64", 0);
-            }
+            var (id, name) = WriteType(field.ClrType!);
+            return (id, name, id == WriteValue7 ? Logical16 : 0);
         }
+
+        var digits = field.Kind == ParquetFieldKind.Decimal ? field.Precision : 0;
+        if (digits > WriteInt64Digits)
+        {
+            var width = 1;
+            while (BigInteger.One << ((width * WriteValue8) - 1) < SqlExactDecimal.Power(digits))
+            {
+                width++;
+            }
+
+            return (WriteValue7, "FIXED_LEN_BYTE_ARRAY", width);
+        }
+
+        var narrow = digits is > 0 and <= WriteInt32Digits || (field.Kind == ParquetFieldKind.Time && field.Unit == ParquetTimeUnit.Milliseconds);
+        return narrow ? (1, "INT32", 0) : (WriteValue2, "INT64", 0);
     }
 
     /// <summary>Writes one leaf schema element with its converted and logical annotations.</summary>
@@ -151,14 +141,23 @@ public static partial class Parquet
     private static object WriteLeafValue(WriteLeaf leaf, object value)
     {
         var field = leaf.Field;
-        return field.Kind switch
+        if (field.Kind == ParquetFieldKind.Scalar)
         {
-            ParquetFieldKind.Scalar => value.GetType() == field.ClrType ? WritePhysicalValue(value)! : throw WriteMismatch(),
-            ParquetFieldKind.Decimal => WriteDecimal(field, leaf.Physical.Width, value),
-            ParquetFieldKind.Timestamp => WriteTimestamp(field, value),
-            ParquetFieldKind.Time when field.Unit == ParquetTimeUnit.Milliseconds => (int)WriteTime(field.Unit, value),
-            _ => WriteTime(field.Unit, value),
-        };
+            return value.GetType() == field.ClrType ? WritePhysicalValue(value)! : throw WriteMismatch();
+        }
+
+        if (field.Kind == ParquetFieldKind.Decimal)
+        {
+            return WriteDecimal(field, leaf.Physical.Width, value);
+        }
+
+        if (field.Kind == ParquetFieldKind.Timestamp)
+        {
+            return WriteTimestamp(field, value);
+        }
+
+        var count = WriteTime(field.Unit, value);
+        return field.Unit == ParquetTimeUnit.Milliseconds ? (object)(int)count : count;
     }
 
     /// <summary>Converts a wall-clock time to the column unit.</summary>
