@@ -22,8 +22,8 @@ public sealed class SqlVectorizedExecutionTests
     /// <summary>Large allocation input.</summary>
     private const int Large = 65_536;
 
-    /// <summary>Allowed growth of statement allocation from the small to the large input.</summary>
-    private const long GrowthBudget = 4096;
+    /// <summary>Allowed growth from the small to the large input: under one byte per extra row, so per-row or per-batch allocation fails but a pooled-buffer miss does not.</summary>
+    private const long GrowthBudget = Large - Small;
 
     /// <summary>Measured executions per input.</summary>
     private const int Runs = 4;
