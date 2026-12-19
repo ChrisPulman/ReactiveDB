@@ -131,7 +131,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <returns>Rows at the time this query was created.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        BindSql(sql, cancellationToken).Rows;
+        SqlQueryScope.Apply(sql, BindSql(sql, cancellationToken).Rows, Basis.Extensions, cancellationToken);
 
     /// <summary>Validates the requested result shape before applying a mutation.</summary>
     /// <param name="sql">Statement to execute.</param>

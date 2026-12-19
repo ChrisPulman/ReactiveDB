@@ -30,6 +30,8 @@ internal static class SqlDateDifference
         ["msecs"] = Unit.Millisecond, ["msecond"] = Unit.Millisecond, ["mseconds"] = Unit.Millisecond,
         ["microsecond"] = Unit.Microsecond, ["microseconds"] = Unit.Microsecond, ["us"] = Unit.Microsecond, ["usec"] = Unit.Microsecond,
         ["usecs"] = Unit.Microsecond, ["usecond"] = Unit.Microsecond, ["useconds"] = Unit.Microsecond,
+        ["nanosecond"] = Unit.Nanosecond, ["nanoseconds"] = Unit.Nanosecond, ["ns"] = Unit.Nanosecond, ["nsec"] = Unit.Nanosecond,
+        ["nsecs"] = Unit.Nanosecond, ["nsecond"] = Unit.Nanosecond, ["nseconds"] = Unit.Nanosecond,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Supported parts.</summary>
@@ -63,6 +65,8 @@ internal static class SqlDateDifference
         Millisecond = 11,
         /// <summary>One microsecond.</summary>
         Microsecond = 12,
+        /// <summary>One nanosecond.</summary>
+        Nanosecond = 13,
     }
 
     /// <summary>Recognizes the supported functions.</summary>
@@ -101,29 +105,38 @@ internal static class SqlDateDifference
             : null;
     }
 
+    /// <summary>Promotes a date, time or timestamp to exact epoch nanoseconds.</summary>
+    /// <param name="value">Finite temporal value.</param>
+    /// <param name="exact">Keep nanoseconds instead of truncating to microseconds.</param>
+    /// <returns>Signed nanoseconds; clocks count from midnight.</returns>
+    /// <exception cref="FormatException">Non-temporal input.</exception>
+    internal static Int128 Nanoseconds(object value, bool exact)
+    {
+        var nanos = value switch
+        {
+            TimeOnly time => (Int128)time.Ticks * SqlExtendedTemporal.NanosPerTick,
+            _ when SqlExtendedTemporal.IsCalendar(value) => SqlExtendedTemporal.EpochNanoseconds(value),
+            _ => throw new FormatException("Expected a date, time or timestamp."),
+        };
+        return exact ? nanos : SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerMicrosecond) * SqlExtendedTemporal.NanosPerMicrosecond;
+    }
+
     /// <summary>Evaluates a difference between compatible temporal types.</summary>
     /// <param name="part">Unit name.</param>
     /// <param name="start">First value.</param>
     /// <param name="end">Second value.</param>
     /// <param name="complete">Count only complete units.</param>
-    /// <returns>Signed difference.</returns>
-    /// <exception cref="FormatException">Invalid unit or values.</exception>
-    private static long Evaluate(string part, object start, object end, bool complete)
+    /// <returns>Signed difference, or SQL null when either endpoint is infinite.</returns>
+    private static long? Evaluate(string part, object start, object end, bool complete)
     {
-        if (!Units.TryGetValue(part, out var unit))
+        var unit = Validate(part, start, end);
+        if (start is SqlExtendedTemporal { IsInfinite: true } || end is SqlExtendedTemporal { IsInfinite: true })
         {
-            throw new FormatException("Unsupported date difference unit.");
+            return null;
         }
 
-        if ((start is TimeOnly) != (end is TimeOnly) || (start is TimeOnly && unit < Unit.Hour))
-        {
-            throw new FormatException("Incompatible temporal values or unit.");
-        }
-
-        var a = Date(start);
-        var b = Date(end);
-        a = a.AddTicks(-(a.Ticks % TimeSpan.TicksPerMicrosecond));
-        b = b.AddTicks(-(b.Ticks % TimeSpan.TicksPerMicrosecond));
+        var a = Nanoseconds(start, unit == Unit.Nanosecond);
+        var b = Nanoseconds(end, unit == Unit.Nanosecond);
         if (unit <= Unit.Month)
         {
             return Calendar(a, b, unit, complete);
@@ -132,32 +145,44 @@ internal static class SqlDateDifference
         const long daysPerWeek = 7;
         if (unit == Unit.Week)
         {
-            return complete ? (b.Ticks - a.Ticks) / (TimeSpan.TicksPerDay * daysPerWeek) : ((b.Ticks / TimeSpan.TicksPerDay) - (a.Ticks / TimeSpan.TicksPerDay)) / daysPerWeek;
+            return checked((long)(complete ? (b - a) / (SqlExtendedTemporal.NanosPerDay * daysPerWeek) : (Day(b) - Day(a)) / daysPerWeek));
         }
 
-        var ticks = unit switch
+        var scale = unit switch
         {
-            Unit.Day => TimeSpan.TicksPerDay,
-            Unit.Hour => TimeSpan.TicksPerHour,
-            Unit.Minute => TimeSpan.TicksPerMinute,
-            Unit.Second => TimeSpan.TicksPerSecond,
-            Unit.Millisecond => TimeSpan.TicksPerMillisecond,
-            _ => TimeSpan.TicksPerMicrosecond,
+            Unit.Day => SqlExtendedTemporal.NanosPerDay,
+            Unit.Hour => SqlExtendedTemporal.NanosPerHour,
+            Unit.Minute => SqlExtendedTemporal.NanosPerMinute,
+            Unit.Second => SqlExtendedTemporal.NanosPerSecond,
+            Unit.Millisecond => SqlExtendedTemporal.NanosPerMillisecond,
+            Unit.Microsecond => SqlExtendedTemporal.NanosPerMicrosecond,
+            _ => 1,
         };
-        return complete ? (b.Ticks - a.Ticks) / ticks : (b.Ticks / ticks) - (a.Ticks / ticks);
+        return checked((long)(complete ? (b - a) / scale : SqlExtendedTemporal.FloorDivide(b, scale) - SqlExtendedTemporal.FloorDivide(a, scale)));
     }
 
-    /// <summary>Promotes a date or time to a common value.</summary>
-    /// <param name="value">Temporal value.</param>
-    /// <returns>Comparable timestamp.</returns>
-    /// <exception cref="FormatException">Non-temporal input.</exception>
-    private static DateTime Date(object value) => value switch
+    /// <summary>Resolves the unit and rejects incompatible operands.</summary>
+    /// <param name="part">Unit name.</param>
+    /// <param name="start">First value.</param>
+    /// <param name="end">Second value.</param>
+    /// <returns>Resolved unit.</returns>
+    /// <exception cref="FormatException">Invalid unit or values.</exception>
+    private static Unit Validate(string part, object start, object end)
     {
-        DateOnly date => date.ToDateTime(TimeOnly.MinValue),
-        DateTime timestamp => timestamp,
-        TimeOnly time => DateOnly.MinValue.ToDateTime(time),
-        _ => throw new FormatException("Expected a date, time or timestamp."),
-    };
+        if (!Units.TryGetValue(part, out var unit))
+        {
+            throw new FormatException("Unsupported date difference unit.");
+        }
+
+        return (start is TimeOnly) != (end is TimeOnly) || (start is TimeOnly && unit < Unit.Hour) || SqlExtendedTemporal.Aware(start) != SqlExtendedTemporal.Aware(end)
+            ? throw new FormatException("Incompatible temporal values or unit.")
+            : unit;
+    }
+
+    /// <summary>Finds the epoch day containing an instant.</summary>
+    /// <param name="nanos">Signed epoch nanoseconds.</param>
+    /// <returns>Epoch day.</returns>
+    private static long Day(Int128 nanos) => (long)SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerDay);
 
     /// <summary>Counts year, quarter or month differences.</summary>
     /// <param name="a">Start value.</param>
@@ -165,46 +190,84 @@ internal static class SqlDateDifference
     /// <param name="unit">Calendar unit.</param>
     /// <param name="complete">Count complete units.</param>
     /// <returns>Signed count.</returns>
-    private static long Calendar(DateTime a, DateTime b, Unit unit, bool complete)
+    private static long Calendar(Int128 a, Int128 b, Unit unit, bool complete)
     {
-        const int monthsPerYear = 12;
-        const int monthsPerQuarter = 3;
-        const int yearsPerDecade = 10;
-        const int yearsPerCentury = 100;
-        const int yearsPerMillennium = 1000;
+        var first = SqlGregorian.Fields(Day(a));
+        var last = SqlGregorian.Fields(Day(b));
         if (complete)
         {
             var sign = a <= b ? 1 : -1;
-            var start = sign > 0 ? a : b;
-            var end = sign > 0 ? b : a;
-            var months = ((end.Year - start.Year) * monthsPerYear) + end.Month - start.Month;
-            if (start.AddMonths(months) > end)
+            var (start, end) = sign > 0 ? (a, b) : (b, a);
+            var (from, to) = sign > 0 ? (first, last) : (last, first);
+            var months = ((to.Year - from.Year) * SqlGregorian.MonthsPerYear) + to.Month - from.Month;
+            if (SqlCalendarMath.ShiftNanoseconds(start, new(checked((int)months), 0, 0), 1) > end)
             {
                 months--;
             }
 
-            return sign * (unit switch
-            {
-                Unit.Year or Unit.IsoYear => months / monthsPerYear,
-                Unit.Decade => months / (monthsPerYear * yearsPerDecade),
-                Unit.Century => months / (monthsPerYear * yearsPerCentury),
-                Unit.Millennium => months / (monthsPerYear * yearsPerMillennium),
-                Unit.Quarter => months / monthsPerQuarter,
-                _ => months,
-            });
+            return sign * (months / MonthsPerUnit(unit));
         }
 
-        var first = (a.Year * monthsPerYear) + a.Month - 1;
-        var last = (b.Year * monthsPerYear) + b.Month - 1;
+        var firstMonth = (first.Year * SqlGregorian.MonthsPerYear) + first.Month - 1;
+        var lastMonth = (last.Year * SqlGregorian.MonthsPerYear) + last.Month - 1;
+        return Boundaries(firstMonth, lastMonth, a, b, unit);
+    }
+
+    /// <summary>Counts calendar boundaries crossed between two dates.</summary>
+    /// <param name="firstMonth">Start month index.</param>
+    /// <param name="lastMonth">End month index.</param>
+    /// <param name="a">Start instant.</param>
+    /// <param name="b">End instant.</param>
+    /// <param name="unit">Calendar unit.</param>
+    /// <returns>Signed count.</returns>
+    private static long Boundaries(long firstMonth, long lastMonth, Int128 a, Int128 b, Unit unit)
+    {
+        if (unit == Unit.IsoYear)
+        {
+            return SqlIsoCalendar.IsoWeek(Day(b)).Year - SqlIsoCalendar.IsoWeek(Day(a)).Year;
+        }
+
+        if (unit == Unit.Month)
+        {
+            return lastMonth - firstMonth;
+        }
+
+        var width = MonthsPerUnit(unit);
+        return (long)(SqlExtendedTemporal.FloorDivide(lastMonth, width) - SqlExtendedTemporal.FloorDivide(firstMonth, width));
+    }
+
+    /// <summary>Finds the number of months in a calendar unit.</summary>
+    /// <param name="unit">Month, quarter, year or multi-year unit.</param>
+    /// <returns>Months per unit.</returns>
+    private static int MonthsPerUnit(Unit unit)
+    {
+        const int monthsPerQuarter = 3;
+        if (unit == Unit.Month)
+        {
+            return 1;
+        }
+
+        if (unit == Unit.Quarter)
+        {
+            return monthsPerQuarter;
+        }
+
+        return unit is Unit.Year or Unit.IsoYear ? SqlGregorian.MonthsPerYear : YearWidth(unit) * SqlGregorian.MonthsPerYear;
+    }
+
+    /// <summary>Finds the number of years in a multi-year unit.</summary>
+    /// <param name="unit">Decade, century or millennium.</param>
+    /// <returns>Years per unit.</returns>
+    private static int YearWidth(Unit unit)
+    {
+        const int decade = 10;
+        const int century = 100;
+        const int millennium = 1000;
         return unit switch
         {
-            Unit.Year => b.Year - a.Year,
-            Unit.IsoYear => System.Globalization.ISOWeek.GetYear(b) - System.Globalization.ISOWeek.GetYear(a),
-            Unit.Decade => (b.Year / yearsPerDecade) - (a.Year / yearsPerDecade),
-            Unit.Century => (b.Year / yearsPerCentury) - (a.Year / yearsPerCentury),
-            Unit.Millennium => (b.Year / yearsPerMillennium) - (a.Year / yearsPerMillennium),
-            Unit.Quarter => (last / monthsPerQuarter) - (first / monthsPerQuarter),
-            _ => last - first,
+            Unit.Decade => decade,
+            Unit.Century => century,
+            _ => millennium,
         };
     }
 }

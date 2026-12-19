@@ -28,11 +28,11 @@ internal static class SqlTimeBucket
     }
 
     /// <summary>Truncates to the aligned interval grid.</summary>
-    /// <param name="width">Positive bucket width.</param>
+    /// <param name="width">Bucket width.</param>
     /// <param name="input">Date or timestamp.</param>
-    /// <param name="alignment">Origin or interval offset.</param>
-    /// <returns>Bucket boundary with the input temporal type.</returns>
-    /// <exception cref="FormatException">Invalid width or input.</exception>
+    /// <param name="alignment">Offset interval or origin.</param>
+    /// <returns>Bucket start in the input's temporal unit, or the input itself when infinite.</returns>
+    /// <exception cref="FormatException">Invalid width or operands.</exception>
     private static object? Evaluate(object? width, object? input, object? alignment)
     {
         if (width is null || input is null || alignment is null)
@@ -45,17 +45,16 @@ internal static class SqlTimeBucket
             throw new FormatException("Bucket width must be an interval.");
         }
 
-        var result = Calculate(period, Date(input), alignment);
-        return input is DateOnly ? (object)DateOnly.FromDateTime(result) : result;
+        return input is SqlExtendedTemporal { IsInfinite: true } ? input : SqlDateParts.TemporalResult(Calculate(period, Instant(input), alignment), input);
     }
 
-    /// <summary>Calculates an aligned timestamp.</summary>
-    /// <param name="period">Width.</param>
-    /// <param name="stamp">Input.</param>
-    /// <param name="alignment">Origin or offset.</param>
-    /// <returns>Boundary.</returns>
+    /// <summary>Calculates a bucket boundary on exact epoch nanoseconds.</summary>
+    /// <param name="period">Bucket width.</param>
+    /// <param name="stamp">Input epoch nanoseconds.</param>
+    /// <param name="alignment">Offset interval or origin.</param>
+    /// <returns>Bucket start in epoch nanoseconds.</returns>
     /// <exception cref="FormatException">Invalid width.</exception>
-    private static DateTime Calculate(Interval period, DateTime stamp, object alignment)
+    private static Int128 Calculate(Interval period, Int128 stamp, object alignment)
     {
         var offset = alignment is Interval shift ? shift : default(Interval);
         var month = period.Months != 0;
@@ -64,64 +63,53 @@ internal static class SqlTimeBucket
             throw new FormatException("Month bucket widths must be positive and contain only months.");
         }
 
-        const int MondayDay = 3;
+        const int mondayDay = 3;
         const int originYear = 2000;
-        var origin = alignment is Interval ? new DateOnly(originYear, 1, month ? 1 : MondayDay).ToDateTime(TimeOnly.MinValue) : Date(alignment);
-        stamp = Shift(stamp, offset, true);
-        DateTime result;
+        var origin = alignment is Interval
+            ? (Int128)SqlGregorian.Days(originYear, 1, month ? 1 : mondayDay) * SqlExtendedTemporal.NanosPerDay
+            : Instant(alignment);
+        stamp = SqlCalendarMath.ShiftNanoseconds(stamp, offset, -1);
+        Int128 result;
         if (month)
         {
-            const int monthsPerYear = 12;
-            var index = ((stamp.Year - 1) * monthsPerYear) + stamp.Month - 1;
-            var anchor = ((origin.Year - 1) * monthsPerYear) + origin.Month - 1;
-            var bucket = anchor + (Floor(index - anchor, period.Months) * period.Months);
-            result = DateTime.MinValue.AddMonths(checked((int)bucket));
+            var bucket = MonthIndex(origin) + (Floor(MonthIndex(stamp) - MonthIndex(origin), period.Months) * period.Months);
+            var year = (long)Floor(bucket, SqlGregorian.MonthsPerYear);
+            result = (Int128)SqlGregorian.Days(year, (int)(bucket - (year * SqlGregorian.MonthsPerYear)) + 1, 1) * SqlExtendedTemporal.NanosPerDay;
         }
         else
         {
-            const long microsPerDay = TimeSpan.TicksPerDay / TimeSpan.TicksPerMicrosecond;
-            var micros = checked(((long)period.Days * microsPerDay) + period.Microseconds);
-            if (micros <= 0)
+            var nanos = ((Int128)period.Days * SqlExtendedTemporal.NanosPerDay) + ((Int128)period.Microseconds * SqlExtendedTemporal.NanosPerMicrosecond);
+            if (nanos <= 0)
             {
                 throw new FormatException("Bucket width must be positive.");
             }
 
-            var originTicks = origin.Ticks / TimeSpan.TicksPerMicrosecond;
-            var delta = (stamp.Ticks / TimeSpan.TicksPerMicrosecond) - originTicks;
-            var boundary = checked(originTicks + (Floor(delta, micros) * micros));
-            result = new(checked(boundary * TimeSpan.TicksPerMicrosecond), DateTimeKind.Unspecified);
+            result = origin + (Floor(stamp - origin, nanos) * nanos);
         }
 
-        result = DateTime.SpecifyKind(Shift(result, offset, false), stamp.Kind);
-        return result;
+        return SqlCalendarMath.ShiftNanoseconds(result, offset, 1);
     }
 
-    /// <summary>Divides with floor semantics for negative offsets.</summary>
-    /// <param name="value">Offset.</param>
-    /// <param name="divisor">Positive width.</param>
-    /// <returns>Bucket number.</returns>
-    private static long Floor(long value, long divisor) => (value / divisor) - (value < 0 && value % divisor != 0 ? 1 : 0);
-
-    /// <summary>Applies a symbolic offset.</summary>
-    /// <param name="value">Timestamp.</param>
-    /// <param name="offset">Offset.</param>
-    /// <param name="subtract">Invert components.</param>
-    /// <returns>Shifted timestamp.</returns>
-    private static DateTime Shift(DateTime value, Interval offset, bool subtract)
+    /// <summary>Counts months from year zero to the month containing an instant.</summary>
+    /// <param name="nanos">Epoch nanoseconds.</param>
+    /// <returns>Signed month index.</returns>
+    private static Int128 MonthIndex(Int128 nanos)
     {
-        var sign = subtract ? -1 : 1;
-        return value.AddMonths(checked(offset.Months * sign)).AddDays(checked(offset.Days * sign))
-            .AddTicks(checked(offset.Microseconds * TimeSpan.TicksPerMicrosecond * sign));
+        var (year, month, _) = SqlGregorian.Fields((long)SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerDay));
+        return ((Int128)year * SqlGregorian.MonthsPerYear) + month - 1;
     }
 
-    /// <summary>Validates date or timestamp input.</summary>
+    /// <summary>Divides toward negative infinity.</summary>
+    /// <param name="value">Dividend.</param>
+    /// <param name="divisor">Positive divisor.</param>
+    /// <returns>Floor quotient.</returns>
+    private static Int128 Floor(Int128 value, Int128 divisor) => (value / divisor) - (value % divisor < 0 ? 1 : 0);
+
+    /// <summary>Reads a finite date or timestamp as epoch nanoseconds.</summary>
     /// <param name="value">Operand.</param>
-    /// <returns>Timestamp.</returns>
-    /// <exception cref="FormatException">Unsupported temporal type.</exception>
-    private static DateTime Date(object value) => value switch
-    {
-        DateOnly date => date.ToDateTime(TimeOnly.MinValue),
-        DateTime stamp => stamp,
-        _ => throw new FormatException("TIME_BUCKET requires a date or timestamp."),
-    };
+    /// <returns>Signed nanoseconds.</returns>
+    /// <exception cref="FormatException">Non-calendar or infinite operand.</exception>
+    private static Int128 Instant(object value) => SqlExtendedTemporal.IsCalendar(value)
+        ? SqlExtendedTemporal.EpochNanoseconds(value)
+        : throw new FormatException("TIME_BUCKET requires a date or timestamp.");
 }

@@ -59,7 +59,11 @@ public sealed class DatabaseSnapshot
     /// <returns>Projected rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken);
+        SqlQueryScope.Apply(
+            sql,
+            QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken),
+            Extensions,
+            cancellationToken);
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>

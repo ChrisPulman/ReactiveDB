@@ -148,22 +148,21 @@ internal static class SqlDateZone
             return NumericOffset(token, out offset);
         }
 
-        var zone = Zone(token);
         offset = default;
-        if (zone is null || zone.IsInvalidTime(local))
+        if (Zone(token) is not { } zone)
         {
             return false;
         }
 
-        offset = zone.GetUtcOffset(local);
-        return true;
+        offset = TimeSpan.FromTicks(zone.LocalOffset(SqlExtendedTemporal.EpochNanoseconds(local), out var gap) / SqlExtendedTemporal.NanosPerTick);
+        return !gap;
     }
 
-    /// <summary>Resolves portable aliases and system timezone identifiers.</summary>
+    /// <summary>Resolves portable aliases and IANA zone identifiers.</summary>
     /// <param name="token">Timezone token.</param>
-    /// <returns>System timezone, or null when unknown.</returns>
-    private static TimeZoneInfo? Zone(string token) =>
-        TimeZoneInfo.TryFindSystemTimeZoneById(Aliases.GetValueOrDefault(token, token), out var zone) ? zone : null;
+    /// <returns>Zone, or null when unknown.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static SqlZoneRules? Zone(string token) => SqlZoneRules.Find(Aliases.GetValueOrDefault(token, token));
 
     /// <summary>Validates a signed numeric UTC offset.</summary>
     /// <param name="token">Offset text.</param>

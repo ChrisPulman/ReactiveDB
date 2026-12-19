@@ -11,5 +11,6 @@
     <PackageReference Include="ZstdSharp.Port" />
     <PackageReference Include="ReactiveUI.Primitives" />
     <PackageReference Include="ReactiveUI.Primitives.Async" />
+    <EmbeddedResource Include="Generated\IanaZones.generated.txt" LogicalName="ReactiveDB.IanaZones" />
   </ItemGroup>
 </Project>

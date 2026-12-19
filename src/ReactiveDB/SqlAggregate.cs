@@ -1473,6 +1473,24 @@ internal sealed partial class SqlAggregate<T>
         /// <returns>Whether to accumulate the input.</returns>
         private bool Accept(in Projection item, object? value) =>
             (value is not null || item.Operation is FirstOperation or LastOperation or ListOperation)
-            && (!item.Distinct || item.Operation is SqlEntropy.Name or SqlApproxDistinct.Name || (_seen ??= []).Add(value));
+            && (!item.Distinct || item.Operation is SqlEntropy.Name or SqlApproxDistinct.Name || Seen(item).Add(value));
+
+        /// <summary>Creates the duplicate filter on first use, comparing text by the argument's explicit collation.</summary>
+        /// <param name="item">Bound aggregate.</param>
+        /// <returns>Previously accepted inputs.</returns>
+        private HashSet<object?> Seen(in Projection item)
+        {
+            if (_seen is null)
+            {
+                IEqualityComparer<object?>? comparer = SqlCollatedReader<T>.Policy(item.Read);
+#if NET11_0_OR_GREATER
+                _seen = [with(comparer)];
+#else
+                _seen = new(comparer);
+#endif
+            }
+
+            return _seen;
+        }
     }
 }
