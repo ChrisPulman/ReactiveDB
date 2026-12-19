@@ -5,6 +5,15 @@
 Use `typeof(byte[])` in the ordered schema passed to `ArrowIpc.WriteStreamAsync` or `WriteFileAsync`. Binary columns can be mixed with other supported primitive columns and span multiple record batches. Values must match the schema's exact CLR type; missing values are null. The writer snapshots each byte array when it consumes a row, allowing producers to reuse their buffers after yielding.
 
 ```csharp
+using ReactiveDB;
+
+var cancellationToken = CancellationToken.None;
+await using var destination = new MemoryStream();
+IReadOnlyDictionary<string, object?>[] input =
+[
+    new Dictionary<string, object?> { ["payload"] = new byte[] { 0, 128, 255 } },
+];
+var rows = input.ToAsyncEnumerable();
 IReadOnlyDictionary<string, Type> schema = new Dictionary<string, Type>
 {
     ["payload"] = typeof(byte[]),

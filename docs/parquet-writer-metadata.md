@@ -3,6 +3,16 @@
 Pass `ParquetWriteOptions` to `Parquet.WriteAsync` or `Parquet.WriteFieldsAsync` to combine page compression, checksums, string dictionary encoding and file key/value metadata:
 
 ```csharp
+using ReactiveDB;
+
+var cancellationToken = CancellationToken.None;
+await using var destination = new MemoryStream();
+IReadOnlyDictionary<string, object?>[] input =
+[
+    new Dictionary<string, object?> { ["reading"] = 42 },
+];
+var rows = input.ToAsyncEnumerable();
+var schema = new Dictionary<string, Type> { ["reading"] = typeof(int) };
 var options = new ParquetWriteOptions
 {
     Compression = ParquetCompression.Snappy,
@@ -16,6 +26,7 @@ var options = new ParquetWriteOptions
     ],
 };
 await Parquet.WriteAsync(rows, schema, destination, options, cancellationToken);
+destination.Position = 0;
 var entries = await Parquet.ReadKeyValueMetadataAsync(destination, cancellationToken);
 ```
 
