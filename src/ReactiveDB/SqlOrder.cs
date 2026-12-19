@@ -11,11 +11,12 @@ namespace ReactiveDB;
 /// <param name="Name">Bound column or output alias.</param>
 /// <param name="Descending">Reverse non-null values.</param>
 /// <param name="NullsFirst">Place null values before non-null values.</param>
-internal readonly record struct SqlOrder(string Name, bool Descending, bool NullsFirst)
+/// <param name="Collation">Optional text comparison policy.</param>
+internal readonly record struct SqlOrder(string Name, bool Descending, bool NullsFirst, SqlCollation? Collation = null)
 {
     /// <summary>Grammar for a single sort specification.</summary>
     private static readonly Regex Term = new(
-        @"\A(?<name>\w+(?:\.\w+|\s*\(.*\))?)(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z",
+        @"\A(?<name>\w+(?:\.\w+|\s*\(.*\))?)(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))?(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
@@ -44,9 +45,10 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
             var name = term.Groups["name"].Value;
             var descending = term.Groups["direction"].Value.Equals("DESC", StringComparison.OrdinalIgnoreCase);
             var first = term.Groups["placement"].Value.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
+            var collation = term.Groups["collation"];
             if (name.Equals("ALL", StringComparison.OrdinalIgnoreCase))
             {
-                if (parts.Length != 1)
+                if (parts.Length != 1 || collation.Success)
                 {
                     throw new FormatException("ORDER BY ALL must stand alone.");
                 }
@@ -54,17 +56,7 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
                 return Array.ConvertAll(projection, column => new SqlOrder(column, descending, first));
             }
 
-            if (char.IsAsciiDigit(name[0]))
-            {
-                if (!int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var ordinal) || ordinal < 1 || ordinal > projection.Length)
-                {
-                    throw new FormatException("ORDER BY position must refer to a projected column.");
-                }
-
-                name = projection[ordinal - 1];
-            }
-
-            keys[index] = new(name, descending, first);
+            keys[index] = new(ResolveName(name, projection), descending, first, collation.Success ? SqlCollation.Parse(collation.Value) : null);
         }
 
         return keys;
@@ -141,6 +133,19 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
         }
     }
 
+    /// <summary>Resolves an explicit sort policy against the selected expression's policy.</summary>
+    /// <param name="policy">Policy of the bound sort expression.</param>
+    /// <returns>The bound sort term.</returns>
+    internal SqlOrder WithCollation(SqlCollation? policy) =>
+        policy is null ? this : this with { Collation = SqlCollation.Resolve(Collation, policy) };
+
+    /// <summary>Validates a key before passing it to a sort routine.</summary>
+    /// <param name="value">Computed key.</param>
+    /// <returns>Unchanged value.</returns>
+    /// <exception cref="FormatException">A collated sort receives a non-text value.</exception>
+    internal object? Validate(object? value) =>
+        Collation is not null && value is not (null or string) ? throw new FormatException("COLLATE requires text operands.") : value;
+
     /// <summary>Applies direction and null placement independently.</summary>
     /// <param name="first">First key.</param>
     /// <param name="second">Second key.</param>
@@ -148,6 +153,41 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
     internal int Compare(object? first, object? second)
     {
         var reverse = first is null || second is null ? NullsFirst : Descending;
-        return reverse ? SqlComparison.Compare(second, first) : SqlComparison.Compare(first, second);
+        return reverse ? CompareAscending(left: second, right: first) : CompareAscending(left: first, right: second);
+    }
+
+    /// <summary>Resolves an ORDER BY ordinal against the select list.</summary>
+    /// <param name="name">Source key or ordinal.</param>
+    /// <param name="projection">Output labels in order.</param>
+    /// <returns>Bound name.</returns>
+    /// <exception cref="FormatException">The ordinal is not projected.</exception>
+    private static string ResolveName(string name, string[] projection)
+    {
+        if (!char.IsAsciiDigit(name[0]))
+        {
+            return name;
+        }
+
+        if (!int.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var ordinal) || ordinal < 1 || ordinal > projection.Length)
+        {
+            throw new FormatException("ORDER BY position must refer to a projected column.");
+        }
+
+        return projection[ordinal - 1];
+    }
+
+    /// <summary>Compares values using the bound text policy or the ordinary SQL comparison.</summary>
+    /// <param name="left">First value.</param>
+    /// <param name="right">Second value.</param>
+    /// <returns>Ascending ordering.</returns>
+    /// <exception cref="FormatException">A collated sort receives a non-text value.</exception>
+    private int CompareAscending(object? left, object? right)
+    {
+        if (Collation is not { } policy || left is null || right is null)
+        {
+            return SqlComparison.Compare(left, right);
+        }
+
+        return left is string a && right is string b ? policy.Compare(a, b) : throw new FormatException("COLLATE requires text operands.");
     }
 }

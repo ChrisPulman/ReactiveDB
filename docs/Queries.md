@@ -26,6 +26,8 @@ ORDER BY value DESC
 
 The same syntax works with mapped asynchronous streams. In a compound query each operand can use its own clause order. The final `ORDER BY` applies to the combined result.
 
+Use `ORDER BY name COLLATE NOCASE` to sort a text column case-insensitively. A projected expression such as `name COLLATE NOCASE AS key` carries its collation into `ORDER BY key`, `GROUP BY key`, and `SELECT DISTINCT`. Collation changes comparison, not the spelling of the returned text. `FETCH ... WITH TIES` uses the same collation as its sort key.
+
 ## Creating tables
 
 Pass one statement at a time to `ExecuteSqlAsync` on a database, file or transaction. The following example creates a composite key, inserts a row with a default quantity, and copies a query into another table.
@@ -393,6 +395,8 @@ The output list uses memory proportional to the number of rows and selected colu
 
 Use `CAST(value AS type)` or `value::type` for strict conversion. Invalid values and out-of-range integers raise `FormatException` during evaluation. `TRY_CAST(value AS type)` returns null for conversion failures. All forms preserve null. An unknown type or invalid precision fails during query binding, even in `TRY_CAST`.
 
+`CHAR(n)` and `VARCHAR(n)` accept a positive length annotation in casts and column declarations. Neither truncates nor pads text.
+
 ```sql
 SELECT SUM(TRY_CAST(amount AS DECIMAL(9, 2))) AS total
 FROM (VALUES ('12.345'), ('invalid'), ('4.50')) t(amount)
@@ -404,12 +408,14 @@ The query returns 16.85. The sum ignores the null produced by the invalid amount
 | --- | --- |
 | `TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT` | Signed 8, 16, 32 and 64-bit integers. Prefix each name with `U` for its unsigned counterpart. |
 | `FLOAT`, `REAL`, `DOUBLE` | Single or double precision floating point. When converting to an integer, midpoint ties round to even. |
-| `DECIMAL(p,s)`, `NUMERIC(p,s)` | CLR decimal, precision 1 through 28 and scale 0 through precision. Defaults to `DECIMAL(18,3)`. Specifying only precision sets scale to zero. Decimal midpoint ties round away from zero. |
+| `DECIMAL(p,s)`, `NUMERIC(p,s)` | Exact fixed point, precision 1 through 38 and scale 0 through precision. Defaults to `DECIMAL(18,3)`. Specifying only precision sets scale to zero. Scale reduction rounds midpoint ties away from zero before checking precision. Results use CLR `decimal` when both coefficient and scale fit; otherwise, cast to `VARCHAR` for exact invariant text. |
 | `BOOLEAN`, `BOOL` | True or false. Numeric zero converts to false. Text accepts true, false, t, f, 1 and 0. |
 | `VARCHAR`, `TEXT`, `STRING` | Invariant text, including lowercase Boolean values. |
 | `DATE`, `TIME`, `TIMESTAMP` | `DateOnly`, `TimeOnly` and unzoned `DateTime`. Use ISO calendar dates and 24-hour times with up to six fractional digits. |
 | `INTERVAL` | [`Interval`](Intervals.md) keeps signed months, days and microseconds independently. Use `INTERVAL '1 month 2 days 03:00:00'` or cast text with `TRY_CAST` to return null for invalid input. |
 | `UUID` | `Guid` values. |
+
+Existing `.dbrx` decimal cells remain readable. Files using decimal declarations or values beyond the old 28-digit limit require a reader with exact decimal support.
 
 Typed literals such as `DATE '2024-02-29'` and `TIMESTAMP '2024-02-29 12:30:00'` can appear in scalar expressions. For example, `SELECT TIMESTAMP '2024-02-29 12:30:00'::DATE AS day` extracts the calendar date.
 
@@ -965,7 +971,7 @@ SELECT tags[1] AS tag, samples[1][1] AS first_sample FROM batches;
 
 This returns `active` and `1.25`. The journal and checkpoints preserve the difference between a null list, an empty list and a list containing null elements. `NOT NULL` applies to the list itself. Invalid elements abort the whole write.
 
-Use `CAST(['1', '2'] AS INTEGER[])` or `['1', '2']::INTEGER[]` to convert each element. `TRY_CAST(['1', 'bad'] AS INTEGER[])` returns `[1, NULL]`. SQL list results are read-only.
+Use `CAST(['1', '2'] AS INTEGER[])` or `['1', '2']::INTEGER[]` to convert each element. A failed element conversion makes `TRY_CAST(['1', 'bad'] AS INTEGER[])` return a null list. `CAST` reports the failing element's one-based path. SQL list results are read-only.
 
 | Operation | SQL functions |
 | --- | --- |

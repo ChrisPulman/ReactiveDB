@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Numerics;
 
 namespace ReactiveDB;
 
@@ -15,6 +16,16 @@ internal static class SqlNumericKeys
     /// <returns>Relative order.</returns>
     internal static int Compare(object left, object right)
     {
+        if (left is SqlExactDecimal exactLeft)
+        {
+            return CompareExact(exactLeft, right);
+        }
+
+        if (right is SqlExactDecimal exactRight)
+        {
+            return -CompareExact(exactRight, left);
+        }
+
         if (left is not (float or double) && right is not (float or double))
         {
             return left is Int128 || right is Int128
@@ -30,6 +41,12 @@ internal static class SqlNumericKeys
     /// <returns>Hash.</returns>
     internal static int Hash(object value)
     {
+        if (value is SqlExactDecimal exact)
+        {
+            var (coefficient, scale) = NormalizeExact(exact);
+            return scale == 0 ? WideHash(coefficient) : HashFraction(coefficient, scale);
+        }
+
         if (value is Int128 wide)
         {
             return WideHash(wide);
@@ -43,6 +60,11 @@ internal static class SqlNumericKeys
     /// <returns>A full-width key independent of the integer storage type.</returns>
     internal static ulong Fingerprint(object value)
     {
+        if (value is SqlExactDecimal exactValue)
+        {
+            return ExactFingerprint(exactValue);
+        }
+
         if (value is Int128 wide)
         {
             return Fold(wide);
@@ -70,6 +92,70 @@ internal static class SqlNumericKeys
     {
         const int half = 64;
         return unchecked((ulong)value ^ SqlSampleRandom.Mix((ulong)(value >> half)));
+    }
+
+    /// <summary>Hashes a fractional decimal after stripping insignificant zeros.</summary>
+    /// <param name="coefficient">Normalized coefficient.</param>
+    /// <param name="scale">Normalized fractional scale.</param>
+    /// <returns>Hash compatible with equal CLR decimals.</returns>
+    private static int HashFraction(Int128 coefficient, int scale) =>
+        SqlExactDecimal.Box(coefficient, scale) is decimal small ? small.GetHashCode() : HashCode.Combine(coefficient, scale);
+
+    /// <summary>Fingerprints a decimal without discarding its high coefficient bits.</summary>
+    /// <param name="value">Exact decimal key.</param>
+    /// <returns>Fingerprint independent of equivalent value representation.</returns>
+    private static ulong ExactFingerprint(SqlExactDecimal value)
+    {
+        var (coefficient, scale) = NormalizeExact(value);
+        if (scale == 0)
+        {
+            return Fold(coefficient);
+        }
+
+        return SqlExactDecimal.Box(coefficient, scale) is decimal small
+            ? Fingerprint(small)
+            : Fold(coefficient) ^ SqlSampleRandom.Mix((ulong)scale);
+    }
+
+    /// <summary>Compares a wide decimal with a numeric operand without narrowing its coefficient.</summary>
+    /// <param name="left">Exact decimal.</param>
+    /// <param name="right">Other numeric value.</param>
+    /// <returns>Relative numeric order.</returns>
+    private static int CompareExact(SqlExactDecimal left, object right)
+    {
+        if (right is float or double)
+        {
+            var real = SqlWideMath.ToDouble(right);
+            if (!double.IsFinite(real))
+            {
+                return double.IsNegativeInfinity(real) ? 1 : -1;
+            }
+
+            if (OutsideDecimal(real))
+            {
+                return ((BigInteger)left.Coefficient).CompareTo(new BigInteger(real) * SqlExactDecimal.Power(left.Scale));
+            }
+        }
+
+        var (coefficient, scale) = SqlExactDecimal.Parts(right);
+        var common = Math.Max(left.Scale, scale);
+        return SqlExactDecimal.Rescale(left.Coefficient, left.Scale, common).CompareTo(SqlExactDecimal.Rescale(coefficient, scale, common));
+    }
+
+    /// <summary>Removes insignificant zeros so equivalent key encodings hash identically.</summary>
+    /// <param name="value">Exact decimal key.</param>
+    /// <returns>Normalized coefficient and scale.</returns>
+    private static (Int128 Coefficient, int Scale) NormalizeExact(SqlExactDecimal value)
+    {
+        var (coefficient, scale) = value;
+        const int radix = 10;
+        while (scale != 0 && coefficient % radix == 0)
+        {
+            coefficient /= radix;
+            scale--;
+        }
+
+        return (coefficient, scale);
     }
 
     /// <summary>Hashes finite and nonfinite floating operands.</summary>

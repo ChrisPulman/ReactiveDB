@@ -101,14 +101,14 @@ internal sealed class StorageExchangeRun(string repository, string root)
             throw new InvalidDataException($"Restored SHA256 {Convert.ToHexString(installedHash)} differs from local SHA256 {Convert.ToHexString(localHash)}.");
         }
 
-        foreach (var paged in (bool[])[false, true])
+        foreach (var format in (string[])["legacy", "paged", "format3"])
         {
-            await ExchangeAsync(paged, Net10, Net11);
-            await ExchangeAsync(paged, Net11, Net10);
+            await ExchangeAsync(format, Net10, Net11);
+            await ExchangeAsync(format, Net11, Net10);
         }
 
         await Console.Out.WriteLineAsync(
-            $"PASS: ReactiveDB {version} legacy and RDBPAGE1 checkpoints with committed WAL exchanged between .NET 10 and .NET 11 Native AOT executables in both directions.");
+            $"PASS: ReactiveDB {version} legacy, RDBPAGE1 and allocated RDBRX003 checkpoints with WAL exchanged between .NET 10 and .NET 11 Native AOT in both directions.");
     }
 
     /// <summary>Reads one report value.</summary>
@@ -213,19 +213,18 @@ internal sealed class StorageExchangeRun(string repository, string root)
     }
 
     /// <summary>Writes on one runtime, inspects the bytes and reads on the other runtime.</summary>
-    /// <param name="paged">Whether to publish an RDBPAGE1 checkpoint.</param>
+    /// <param name="format">Checkpoint representation.</param>
     /// <param name="writer">Writing framework.</param>
     /// <param name="reader">Reading framework.</param>
     /// <returns>Completion after verification.</returns>
     /// <exception cref="InvalidDataException">The reader recovered different contents or changed the files.</exception>
-    private async Task ExchangeAsync(bool paged, string writer, string reader)
+    private async Task ExchangeAsync(string format, string writer, string reader)
     {
-        var format = paged ? "paged" : "legacy";
         var directory = Directory.CreateDirectory(Path.Combine(root, $"{format}-{writer}-to-{reader}")).FullName;
         var path = Path.Combine(directory, "exchange.dbrx");
         var written = Parse(await StorageExchangeProcess.RunAsync(_executables[writer], "write", path, format), writer);
         var finalVersion = ReadVersion(written, VersionKey);
-        var identity = await StorageExchangeFiles.InspectAsync(path, paged, ReadVersion(written, "checkpoint-version"), finalVersion);
+        var identity = await StorageExchangeFiles.InspectAsync(path, format, ReadVersion(written, "checkpoint-version"), finalVersion);
         var before = await StorageExchangeFiles.HashTreeAsync(directory);
         var read = Parse(await StorageExchangeProcess.RunAsync(_executables[reader], "read", path), reader);
         var after = await StorageExchangeFiles.HashTreeAsync(directory);

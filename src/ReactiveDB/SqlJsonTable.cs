@@ -34,12 +34,6 @@ internal static class SqlJsonTable
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
-    /// <summary>Function inputs outside SQL strings.</summary>
-    private static readonly Regex Inputs = new(
-        @"'(?:[^']|'')*'|(?<prefix>\bJOIN(?:\s+LATERAL)?|,\s*(?:LATERAL\s+)?)(?:\s*)(?<call>(?:json_each|json_tree)\s*\()",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
-
     /// <summary>Visible output names in their defined order.</summary>
     private static readonly string[] Names = ["key", "value", "type", "atom", "id", "parent", "fullkey", "path"];
 
@@ -90,41 +84,6 @@ internal static class SqlJsonTable
         }
 
         return null;
-    }
-
-    /// <summary>Normalizes dependent function inputs to reusable derived relations.</summary>
-    /// <param name="sql">Original statement.</param>
-    /// <returns>Normalized statement.</returns>
-    internal static string Expand(string sql)
-    {
-        if (!sql.Contains("json_each", StringComparison.OrdinalIgnoreCase) && !sql.Contains("json_tree", StringComparison.OrdinalIgnoreCase))
-        {
-            return sql;
-        }
-
-        var matches = Inputs.Matches(sql);
-        for (var index = matches.Count - 1; index >= 0; index--)
-        {
-            var match = matches[index];
-            if (!match.Groups["call"].Success)
-            {
-                continue;
-            }
-
-            var close = SqlNesting.Close(sql, match.Index + match.Length);
-            var prefix = match.Groups["prefix"].Value;
-            if (prefix.StartsWith(','))
-            {
-                prefix = ", LATERAL";
-            }
-
-            var call = sql[match.Groups["call"].Index..(close + 1)];
-            var suffix = SqlNesting.SkipAlias(sql[(close + 1)..], out var aliases);
-            var labels = aliases.Length == 0 ? string.Empty : $" AS __json_labels({aliases})";
-            sql = $"{sql[..match.Index]}{prefix} (SELECT * FROM {call}{labels}){suffix}";
-        }
-
-        return sql;
     }
 
     /// <summary>Expands qualified stars while excluding virtual fields.</summary>

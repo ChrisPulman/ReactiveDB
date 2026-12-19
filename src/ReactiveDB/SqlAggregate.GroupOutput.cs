@@ -48,7 +48,7 @@ internal sealed partial class SqlAggregate<T>
         Action<Dictionary<string, object?>>? sink,
         CancellationToken cancellationToken)
     {
-        var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.Instance);
+        var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.WithCollations(_keys.ConvertAll(SqlCollatedReader<T>.Policy).ToArray()));
         var key = new object?[_keys.Count];
         if (_keys.Count == 0)
         {
@@ -95,7 +95,7 @@ internal sealed partial class SqlAggregate<T>
         Action<Dictionary<string, object?>>? sink,
         CancellationToken token)
     {
-        var buckets = Array.ConvertAll(_sets!, positions => new Bucket(positions, _items.Count));
+        var buckets = Array.ConvertAll(_sets!, positions => new Bucket(positions, _items.Count, GroupComparer(positions)));
         var values = new object?[_keys.Count + _items.Count + 1];
         await using var cursor = source.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -122,6 +122,13 @@ internal sealed partial class SqlAggregate<T>
 
         return ProjectSets(buckets, values, sink, token);
     }
+
+    /// <summary>Uses the collation of each active grouping key.</summary>
+    /// <param name="positions">Active key positions.</param>
+    /// <returns>Comparer for the projected key tuple.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private SqlKeyComparer GroupComparer(int[] positions) =>
+        SqlKeyComparer.WithCollations(Array.ConvertAll(positions, position => SqlCollatedReader<T>.Policy(_keys[position])));
 
     /// <summary>Fills inactive grouping columns with null and preserves one mask per set.</summary>
     /// <param name="buckets">Accumulated groups.</param>
@@ -186,10 +193,11 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Initializes a new instance of the <see cref="Bucket"/> class.</summary>
         /// <param name="positions">Active key positions.</param>
         /// <param name="count">Number of reductions.</param>
-        internal Bucket(int[] positions, int count)
+        /// <param name="comparer">Equality policy for active keys.</param>
+        internal Bucket(int[] positions, int count, SqlKeyComparer comparer)
         {
             Positions = positions;
-            var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.Instance);
+            var groups = new Dictionary<object?[], State[]>(comparer);
             Groups = groups;
             Key = new object?[positions.Length];
             if (positions.Length == 0)

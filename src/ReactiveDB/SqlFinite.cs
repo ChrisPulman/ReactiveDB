@@ -52,14 +52,24 @@ internal static class SqlFinite
     /// <exception cref="FormatException">Unsupported input type.</exception>
     internal static double Number(object value, bool calendar)
     {
-        if (calendar && value is DateOnly or DateTime)
+        if (calendar && SqlExtendedTemporal.IsCalendar(value))
         {
-            return 0;
+            return value switch
+            {
+                SqlExtendedTemporal { IsInfinite: true, Count: < 0 } => double.NegativeInfinity,
+                SqlExtendedTemporal { IsInfinite: true } => double.PositiveInfinity,
+                _ => 0,
+            };
         }
 
         if (value is Int128 wide)
         {
             return (double)wide;
+        }
+
+        if (value is SqlExactDecimal exact)
+        {
+            return exact.ToDouble();
         }
 
         return SqlComparison.IsNumber(value)

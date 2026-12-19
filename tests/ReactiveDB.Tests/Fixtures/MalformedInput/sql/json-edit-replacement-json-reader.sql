@@ -1,0 +1,1 @@
+SELECT json_insert('{"type":"Point","coordinates":[1,2]}', '', 'x')

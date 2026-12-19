@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-
 namespace ReactiveDB;
 
 /// <summary>Double precision logarithms, roots, and powers.</summary>
@@ -120,6 +118,6 @@ internal static class SqlLogarithms
             throw new FormatException("Mathematical functions require numeric operands.");
         }
 
-        return value is Int128 wide ? (double)wide : Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        return SqlWideMath.ToDouble(value);
     }
 }

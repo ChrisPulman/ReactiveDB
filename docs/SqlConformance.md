@@ -1,0 +1,50 @@
+# SQL conformance inventory (R14)
+
+The source is [TechnicalSpecification.md](../TechnicalSpecification.md), R14 in §25.4. The table covers statement syntax and observable binding, schema, result, effect and diagnostic behavior from chapters 05–09, 15, 20 and 23. It also includes SQL transaction control (§03.3, §03.9) and the correlated JSON follow-up from [#331](https://github.com/ChrisPulman/ReactiveDB/issues/331) (§09.3, §14.7).
+
+The unit of inventory is a grammar or binding feature, not every function overload or execution path. Numerical accuracy and individual type/function catalogs belong to R15; physical plans and storage guarantees belong to their corresponding blockers. These boundaries do not exclude SQL-facing grammar or observable transaction and catalog behavior. This is a verified **subset**, not a claim that the full specification or R14 has been satisfied.
+
+## Executable entries
+
+`SqlConformanceTests` reads this table as an embedded resource and runs both SQL columns for every entry. Each case starts with a fresh database containing `items(id INTEGER PRIMARY KEY, qty INTEGER)` and rows `(1,10),(2,20)`. Expected results are exact ordered values in the single `v` projection, with `NULL` denoting SQL null. An arrow `=>` separates a write batch from its read-back query; `BIND 21:` supplies a positional value to the prepared query. The final column is the expected exception type, not a match against diagnostic prose.
+
+| ID | Specification | Semantic SQL | Expected `v` | Rejected SQL | Error |
+| --- | --- | --- | --- | --- | --- |
+| SQL-01 | §05.2 Nested comments | `SELECT/* outer /* inner */ tail */ 1 AS v` | `1` | `SELECT 1 /*` | `FormatException` |
+| SQL-02 | §05.3 Quoted derived column names | `SELECT "a.b" AS v FROM (VALUES (2)) q("a.b")` | `2` | `SELECT "a.b" AS v FROM (VALUES (2,3)) q("a.b","A.B")` | `FormatException` |
+| SQL-03 | §05.5 Operator precedence | `SELECT 1+2*3 AS v` | `7` | `SELECT 1 + AS v` | `FormatException` |
+| SQL-04 | §05.6 Three-valued logic | `SELECT 2 IN (1,NULL) AS v` | `NULL` | `SELECT 2 IN (1,) AS v` | `FormatException` |
+| SQL-05 | §05.8 Parameter binding | `BIND 21: SELECT $1+$1 AS v` | `42` | `SELECT $1 AS v` | `FormatException` |
+| SQL-06 | §06.2 Catalog lookup | `SELECT qty AS v FROM items WHERE id=2` | `20` | `SELECT qty AS v FROM absent` | `KeyNotFoundException` |
+| SQL-07 | §06.4 Column constraint binding | `CREATE TABLE inventory (id INTEGER PRIMARY KEY); INSERT INTO inventory VALUES (7) => SELECT id AS v FROM inventory` | `7` | `CREATE TABLE duplicate (id INTEGER, ID BIGINT)` | `FormatException` |
+| SQL-08 | §07.3 Source-driven insertion | `INSERT INTO items SELECT 3,30 RETURNING qty AS v` | `30` | `INSERT INTO items SELECT 4,40,400 RETURNING qty AS v` | `FormatException` |
+| SQL-09 | §07.4 Update and row images | `UPDATE items SET qty=qty+5 WHERE id=2 RETURNING qty AS v` | `25` | `UPDATE items SET missing=5 RETURNING qty AS v` | `FormatException` |
+| SQL-10 | §07.5 Delete and row images | `DELETE FROM items WHERE id=1 RETURNING qty AS v` | `10` | `DELETE FROM items WHERE id=1 RETURNING missing AS v` | `ArgumentException` |
+| SQL-11 | §08.2 FROM-first queries | `FROM items SELECT qty AS v WHERE id=1` | `10` | `FROM items SELECT qty AS v WHERE` | `FormatException` |
+| SQL-12 | §08.4 DISTINCT | `SELECT DISTINCT x AS v FROM (VALUES (1),(NULL),(1)) t(x) ORDER BY v NULLS LAST` | `1,NULL` | `SELECT DISTINCT FROM items` | `ArgumentException` |
+| SQL-13 | §08.5 FETCH WITH TIES | `SELECT x AS v FROM (VALUES (1),(1),(2)) t(x) ORDER BY x FETCH FIRST 1 ROW WITH TIES` | `1,1` | `SELECT x AS v FROM (VALUES (1)) t(x) FETCH FIRST 1 ROW WITH TIES` | `FormatException` |
+| SQL-14 | §08.7 Scalar subquery cardinality | `SELECT (SELECT qty FROM items WHERE id=1) AS v` | `10` | `SELECT (SELECT qty FROM items) AS v` | `InvalidOperationException` |
+| SQL-15 | §08.8 CTE scope and aliases | `WITH q(n) AS (SELECT qty FROM items WHERE id=1) SELECT n AS v FROM q` | `10` | `WITH q(x,y) AS (SELECT qty FROM items) SELECT x AS v FROM q` | `FormatException` |
+| SQL-16 | §08.9 Recursive CTE | `WITH RECURSIVE q(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM q WHERE n<3) SELECT n AS v FROM q ORDER BY n` | `1,2,3` | `WITH RECURSIVE q(n) AS (SELECT 1 UNION ALL SELECT n+1,n FROM q) SELECT n AS v FROM q` | `FormatException` |
+| SQL-17 | §09.2 LEFT JOIN and name resolution | `SELECT b.qty AS v FROM (VALUES (1),(3)) a(id) LEFT JOIN items b ON a.id=b.id ORDER BY a.id` | `10,NULL` | `SELECT id AS v FROM (VALUES (1)) a(id) JOIN items b ON a.id=b.id` | `ArgumentException` |
+| SQL-18 | §09.3 Lateral range | `SELECT g.i AS v FROM items t CROSS JOIN LATERAL range(t.id-1) g(i)` | `0` | `SELECT g.i AS v FROM items t CROSS JOIN range(t.absent) g(i)` | `ArgumentException` |
+| SQL-19 | §09.6 WITH ORDINALITY | `SELECT p AS v FROM range(2) WITH ORDINALITY t(i,p) ORDER BY p` | `1,2` | `SELECT i AS v FROM range(2) WITH ORDINALITY t(i,i)` | `FormatException` |
+| SQL-20 | §09.7 Set operations | `SELECT 2 AS v UNION SELECT 2 UNION SELECT 1 ORDER BY v` | `1,2` | `SELECT 1 AS v UNION SELECT 1,2` | `FormatException` |
+| SQL-21 | §15.2 Grouping and HAVING | `SELECT sum(qty) AS v FROM items GROUP BY id HAVING sum(qty)>10` | `20` | `SELECT missing,sum(qty) AS v FROM items GROUP BY missing` | `ArgumentException` |
+| SQL-22 | §15.3 Aggregate filters | `SELECT count(*) FILTER (WHERE qty>10) AS v FROM items` | `1` | `SELECT count(*) FILTER (WHERE) AS v FROM items` | `FormatException` |
+| SQL-23 | §15.7 Named windows | `SELECT row_number() OVER w AS v FROM items WINDOW w AS (ORDER BY qty) ORDER BY v` | `1,2` | `SELECT row_number() OVER absent AS v FROM items` | `FormatException` |
+| SQL-24 | §15.8 Window frame bounds | `SELECT sum(qty) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS v FROM items ORDER BY id` | `10,30` | `SELECT sum(qty) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED FOLLOWING AND CURRENT ROW) AS v FROM items` | `FormatException` |
+| SQL-25 | §20.3 Catalog metadata | `SELECT table_name AS v FROM information_schema.tables WHERE table_name='items'` | `items` | `SHOW TABLES FROM missing` | `KeyNotFoundException` |
+| SQL-26 | §23.4 Indirect table lookup | `SELECT qty AS v FROM query_table('items') ORDER BY id` | `10,20` | `SELECT qty AS v FROM query_table('absent')` | `KeyNotFoundException` |
+| SQL-27 | §03.3 Transaction framing | `BEGIN; INSERT INTO items VALUES (3,30); ABORT => SELECT id AS v FROM items ORDER BY id` | `1,2` | `BEGIN; BEGIN; COMMIT => SELECT id AS v FROM items` | `ArgumentException` |
+| SQL-28 | §03.9 Transaction savepoints | `BEGIN; SAVEPOINT s; DELETE FROM items; ROLLBACK TO SAVEPOINT s; RELEASE SAVEPOINT s; COMMIT => SELECT id AS v FROM items ORDER BY id` | `1,2` | `BEGIN; SAVEPOINT s; RELEASE SAVEPOINT s; ROLLBACK TO s; COMMIT => SELECT id AS v FROM items` | `ArgumentException` |
+| SQL-29 | §09.3, §14.7 Correlated JSON paths | `CREATE TABLE docs (body VARCHAR, path VARCHAR); INSERT INTO docs VALUES ('{"a":1}','$.a') => SELECT j.value AS v FROM docs d, json_tree(d.body,d.path) j` | `1` | `SELECT j.value AS v FROM items i CROSS JOIN json_each(i.qty) j` | `FormatException` |
+
+Focused scenarios complement the table: `SqlBatchTests` checks transaction framing, retained savepoints, nested release, error atomicity and reopened journal effects. `SqlLateralSeriesTests` checks dependent integral bounds and ordinalities, multiplicity, invalid types, forward references and left null extension. `JsonLateralTests.CatalogDocuments` verifies per-row path evaluation, `ON` rejection, empty traversal, virtual fields and wildcard behavior when preceding inputs use the same names.
+
+## Open conformance areas
+
+- **§05, §03:** SQL `PREPARE`/`EXECUTE`/`DEALLOCATE` and `SET VARIABLE`/`RESET VARIABLE` lifecycle, escape and dollar-quoted strings, adjacent-literal rules, quoted output aliases (`SELECT 2 AS "v"`), original-source diagnostics and resource limits; SQL session transaction state and continuation after a recoverable failed statement. The batch API is intentionally atomic and cannot continue a failed script.
+- **§06–07:** `CREATE SCHEMA`, `ATTACH`/`DETACH`, `USE` and mutable search paths, temporary shadowing and SQL macro definitions need SQL grammar and catalog state. Remaining stateful DDL and DML forms (including schema-dependent alterations, conflict clauses, and merge actions) also need individual inventory entries with result, schema, effect and error witnesses.
+- **§08–09:** Remaining projection, sampling, quantified subquery, recursion, join, set and reshape variants need paired witnesses; lateral arguments are not generalized across all table-function implementations (in particular, temporal series still use constant binding).
+- **§15, §20, §23:** Remaining aggregate/window syntax variants, administration statements and compatibility utilities need entries; the SQL-side resource lifecycle and access rules are not proven by this corpus.

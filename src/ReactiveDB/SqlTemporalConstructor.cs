@@ -12,6 +12,9 @@ internal static class SqlTemporalConstructor
     /// <summary>Aware timestamp function name.</summary>
     private const string AwareName = "MAKE_TIMESTAMPTZ";
 
+    /// <summary>Diagnostic used for nonintegral date and time components.</summary>
+    private const string IntegralError = "Expected an integral temporal field.";
+
     /// <summary>Maximum component count.</summary>
     private const int ZonedParts = 7;
 
@@ -20,9 +23,6 @@ internal static class SqlTemporalConstructor
 
     /// <summary>Number of components in a date or time.</summary>
     private const int Three = 3;
-
-    /// <summary>Nanoseconds in one CLR tick.</summary>
-    private const int NanosecondsPerTick = 100;
 
     /// <summary>Recognizes constructor names.</summary>
     /// <param name="name">Uppercase SQL name.</param>
@@ -62,7 +62,16 @@ internal static class SqlTemporalConstructor
             throw new FormatException("Invalid temporal constructor arity.");
         }
 
-        return row => Construct(name, args, row);
+        var type = name switch
+        {
+            "MAKE_DATE" => "DATE",
+            "MAKE_TIME" => "TIME",
+            AwareName => "TIMESTAMP WITH TIME ZONE",
+            "MAKE_TIMESTAMP_MS" => "TIMESTAMP_MS",
+            "MAKE_TIMESTAMP_NS" => "TIMESTAMP_NS",
+            _ => "TIMESTAMP",
+        };
+        return SqlDeclaredReader<T>.Bind(row => Construct(name, args, row), type);
     }
 
     /// <summary>Reads all arguments once and handles SQL null propagation.</summary>
@@ -109,8 +118,8 @@ internal static class SqlTemporalConstructor
 
             if (values.Length >= TimestampParts)
             {
-                var date = new DateOnly(Integer(values[0]), Integer(values[1]), Integer(values[2]));
-                var local = date.ToDateTime(TimeOnly.MinValue).AddTicks(ClockTicks(values, Three));
+                var days = SqlGregorian.Days(Integer(values[0]), Integer(values[1]), Integer(values[2]));
+                var local = ((Int128)days * SqlExtendedTemporal.NanosPerDay) + ((Int128)ClockTicks(values, Three) * SqlExtendedTemporal.NanosPerTick);
                 return Timestamp(name, values, local);
             }
 
@@ -128,20 +137,14 @@ internal static class SqlTemporalConstructor
     /// <returns>Exact timestamp scalar.</returns>
     private static object EpochTimestamp(string name, object value)
     {
-        var n = value is Int128 wide ? checked((long)wide) : Convert.ToInt64(value, CultureInfo.InvariantCulture);
-        if (name == "MAKE_TIMESTAMP_NS" && n % NanosecondsPerTick != 0)
+        var unit = name switch
         {
-            return new NanosecondTimestamp(n, false);
-        }
-
-        var ticks = name switch
-        {
-            "MAKE_TIMESTAMP_MS" => checked(n * TimeSpan.TicksPerMillisecond),
-            "MAKE_TIMESTAMP_NS" => n / NanosecondsPerTick,
-            _ => checked(n * TimeSpan.TicksPerMicrosecond),
+            "MAKE_TIMESTAMP_MS" => SqlTemporalUnit.Millisecond,
+            "MAKE_TIMESTAMP_NS" => SqlTemporalUnit.Nanosecond,
+            AwareName => SqlTemporalUnit.Instant,
+            _ => SqlTemporalUnit.Microsecond,
         };
-        var timestamp = DateTime.UnixEpoch.AddTicks(ticks);
-        return name == AwareName ? new DateTimeOffset(timestamp) : (object)DateTime.SpecifyKind(timestamp, DateTimeKind.Unspecified);
+        return SqlExtendedTemporal.FromCount(Integral(value), unit);
     }
 
     /// <summary>Applies a zone to calendar components.</summary>
@@ -149,26 +152,27 @@ internal static class SqlTemporalConstructor
     /// <param name="values">Arguments.</param>
     /// <param name="local">Local timestamp.</param>
     /// <returns>Timestamp value.</returns>
-    private static object Timestamp(string name, ReadOnlySpan<object> values, DateTime local)
+    private static object Timestamp(string name, ReadOnlySpan<object> values, Int128 local)
     {
         if (name != AwareName)
         {
-            return local;
+            return SqlExtendedTemporal.Finite(local, SqlTemporalUnit.Microsecond);
         }
 
-        var zone = values.Length == ZonedParts ? TimeZoneInfo.FindSystemTimeZoneById(Convert.ToString(values[TimestampParts], CultureInfo.InvariantCulture)!) : TimeZoneInfo.Utc;
-        return new DateTimeOffset(local, zone.GetUtcOffset(local)).ToUniversalTime();
+        return values.Length == ZonedParts
+            ? SqlTimezone.Convert(values[TimestampParts], SqlExtendedTemporal.Finite(local, SqlTemporalUnit.Microsecond))
+            : SqlExtendedTemporal.Finite(local, SqlTemporalUnit.Instant);
     }
 
     /// <summary>Builds dates from parts, a named structure or days since the epoch.</summary>
     /// <param name="values">Arguments.</param>
     /// <returns>Date or null when a struct field is null.</returns>
     /// <exception cref="FormatException">Missing structure fields.</exception>
-    private static DateOnly? Date(ReadOnlySpan<object> values)
+    private static object? Date(ReadOnlySpan<object> values)
     {
         if (values.Length == Three)
         {
-            return new DateOnly(Integer(values[0]), Integer(values[1]), Integer(values[2]));
+            return SqlExtendedTemporal.Date(SqlGregorian.Days(Integer(values[0]), Integer(values[1]), Integer(values[2])));
         }
 
         if (values[0] is IReadOnlyDictionary<string, object?> fields)
@@ -178,10 +182,10 @@ internal static class SqlTemporalConstructor
                 throw new FormatException("Date struct requires year, month and day.");
             }
 
-            return year is null || month is null || day is null ? null : new DateOnly(Integer(year), Integer(month), Integer(day));
+            return year is null || month is null || day is null ? null : SqlExtendedTemporal.Date(SqlGregorian.Days(Integer(year), Integer(month), Integer(day)));
         }
 
-        return DateOnly.FromDateTime(DateTime.UnixEpoch).AddDays(Integer(values[0]));
+        return SqlExtendedTemporal.Date(Integral(values[0]));
     }
 
     /// <summary>Builds a time using microsecond seconds precision.</summary>
@@ -194,21 +198,63 @@ internal static class SqlTemporalConstructor
         const int two = 2;
         const decimal minute = 60M;
         const decimal microsecondsPerSecond = 1_000_000M;
-        var seconds = Convert.ToDecimal(values[offset + two], CultureInfo.InvariantCulture);
-        if (seconds < 0 || seconds >= minute)
+        var micros = values[offset + two] is SqlExactDecimal exact
+            ? ExactClockMicros(exact)
+            : ClockMicros(Convert.ToDecimal(values[offset + two], CultureInfo.InvariantCulture));
+        return new TimeOnly(Integer(values[offset]), Integer(values[offset + 1])).Ticks + (micros * TimeSpan.TicksPerMicrosecond);
+
+        static long ClockMicros(decimal seconds) => seconds >= 0 && seconds < minute
+            ? decimal.ToInt64(decimal.Round(seconds * microsecondsPerSecond, 0, MidpointRounding.AwayFromZero))
+            : throw new FormatException("Seconds must be between zero and sixty.");
+    }
+
+    /// <summary>Rounds an exact decimal clock field without narrowing the source.</summary>
+    /// <param name="value">Seconds including a fractional component.</param>
+    /// <returns>Microseconds in the minute.</returns>
+    /// <exception cref="FormatException">The input is outside the valid seconds range.</exception>
+    private static long ExactClockMicros(SqlExactDecimal value)
+    {
+        const int secondsPerMinute = 60;
+        const int microsecondScale = 6;
+        if (value.Coefficient < 0 || value.Coefficient >= secondsPerMinute * SqlExactDecimal.Power(value.Scale))
         {
             throw new FormatException("Seconds must be between zero and sixty.");
         }
 
-        var micros = decimal.ToInt64(decimal.Round(seconds * microsecondsPerSecond, 0, MidpointRounding.AwayFromZero));
-        return new TimeOnly(Integer(values[offset]), Integer(values[offset + 1])).Ticks + (micros * TimeSpan.TicksPerMicrosecond);
+        return checked((long)SqlExactDecimal.Rescale(value.Coefficient, value.Scale, microsecondScale));
     }
 
     /// <summary>Converts an integer component.</summary>
     /// <param name="value">Numeric input.</param>
     /// <returns>Integer value.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static int Integer(object value) => Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    private static int Integer(object value) => checked((int)Integral(value));
+
+    /// <summary>Validates an integral temporal field before narrowing it.</summary>
+    /// <param name="value">Numeric operand.</param>
+    /// <returns>Signed integer field.</returns>
+    /// <exception cref="FormatException">The input is not an integral value.</exception>
+    private static long Integral(object value)
+    {
+        if (value is Int128 wide)
+        {
+            return checked((long)wide);
+        }
+
+        if (value is SqlExactDecimal exact)
+        {
+            var integer = System.Numerics.BigInteger.DivRem(exact.Coefficient, SqlExactDecimal.Power(exact.Scale), out var remainder);
+            return remainder.IsZero ? checked((long)integer) : throw new FormatException(IntegralError);
+        }
+
+        if (!SqlComparison.IsNumber(value))
+        {
+            throw new FormatException(IntegralError);
+        }
+
+        var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+        return number == decimal.Truncate(number) ? checked((long)number) : throw new FormatException(IntegralError);
+    }
 
     /// <summary>Inline storage for the largest constructor signature.</summary>
     [System.Runtime.CompilerServices.InlineArray(ZonedParts)]

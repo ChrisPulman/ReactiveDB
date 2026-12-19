@@ -406,15 +406,20 @@ internal static class SqlIndexScan
     private static async IAsyncEnumerable<SqlRecord> GroupAsync(Records rows, ImmutableHashSet<object> identities, [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        var scanned = 0;
         foreach (var identity in identities)
         {
             token.ThrowIfCancellationRequested();
+            if (AsyncWork.Scanned(ref scanned))
+            {
+                await AsyncWork.Yield();
+                token.ThrowIfCancellationRequested();
+            }
+
             if (rows.TryGetValue(identity, out var row))
             {
                 yield return row;
             }
         }
-
-        await Task.CompletedTask.ConfigureAwait(false);
     }
 }

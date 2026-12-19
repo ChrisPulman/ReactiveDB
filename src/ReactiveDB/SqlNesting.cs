@@ -56,7 +56,7 @@ internal static class SqlNesting
 
     /// <summary>Identifies the active top-level clause before an ambiguous comma.</summary>
     private static readonly Regex ClausesAndGroups = new(
-        @"'(?:[^']|'')*'|[()]|\b(?:SELECT|FROM|WHERE|GROUP|HAVING|WINDOW|QUALIFY|ORDER|LIMIT|OFFSET|UNION|EXCEPT|INTERSECT)\b",
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|[()]|\b(?:SELECT|FROM|WHERE|GROUP|HAVING|WINDOW|QUALIFY|ORDER|LIMIT|OFFSET|UNION|EXCEPT|INTERSECT)\b""",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -178,6 +178,33 @@ internal static class SqlNesting
         return !alias.Groups["explicit"].Success && Clauses.Contains(name) ? suffix : $" AS {name}{suffix[alias.Length..]}";
     }
 
+    /// <summary>Tests whether a comma separates sources at query depth zero.</summary>
+    /// <param name="prefix">Input through the comma.</param>
+    /// <returns>Whether a derived table can follow.</returns>
+    internal static bool InSourceList(ReadOnlySpan<char> prefix)
+    {
+        var depth = 0;
+        var from = false;
+        foreach (var match in ClausesAndGroups.EnumerateMatches(prefix))
+        {
+            var first = prefix[match.Index];
+            if (first == '(')
+            {
+                depth++;
+            }
+            else if (first == ')')
+            {
+                depth--;
+            }
+            else if (depth == 0 && first is not ('\'' or '"'))
+            {
+                from = prefix.Slice(match.Index, match.Length).Equals("FROM", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return from && depth == 0;
+    }
+
     /// <summary>Gets the first derived input opening parenthesis.</summary>
     /// <param name="text">Query text.</param>
     /// <param name="start">Start of the source introducer.</param>
@@ -200,32 +227,5 @@ internal static class SqlNesting
         start = -1;
         join = false;
         return -1;
-    }
-
-    /// <summary>Tests whether a comma separates sources at query depth zero.</summary>
-    /// <param name="prefix">Input through the comma.</param>
-    /// <returns>Whether a derived table can follow.</returns>
-    private static bool InSourceList(ReadOnlySpan<char> prefix)
-    {
-        var depth = 0;
-        var from = false;
-        foreach (var match in ClausesAndGroups.EnumerateMatches(prefix))
-        {
-            var first = prefix[match.Index];
-            if (first == '(')
-            {
-                depth++;
-            }
-            else if (first == ')')
-            {
-                depth--;
-            }
-            else if (depth == 0 && first != '\'')
-            {
-                from = prefix.Slice(match.Index, match.Length).Equals("FROM", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        return from && depth == 0;
     }
 }

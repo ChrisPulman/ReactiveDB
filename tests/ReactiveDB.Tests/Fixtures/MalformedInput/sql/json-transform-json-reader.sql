@@ -1,0 +1,1 @@
+SELECT from_json('[1,', '{"c')

@@ -175,6 +175,7 @@ internal sealed partial class SqlExpression<T>(
         int number => (object)Math.Abs(number),
         long number => Math.Abs(number),
         decimal number => Math.Abs(number),
+        SqlExactDecimal number => number with { Coefficient = Int128.Abs(number.Coefficient) },
         _ => Math.Abs(Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture)),
     };
 
@@ -242,9 +243,39 @@ internal sealed partial class SqlExpression<T>(
         SqlEnumFunctions.Bind(name, args)
         ?? SqlUuid.Bind(name, args)
         ?? SqlPrecision.Bind(name, args)
+        ?? SqlDecimalMath.Bind(name, args)
         ?? SqlQuotient.Bind(name, args)
+        ?? BindArithmeticAlias(name, args)
         ?? SqlDateParse.Bind(name, args)
         ?? ScalarFunction(name, args);
+
+    /// <summary>Binds named arithmetic to the corresponding operator kernel.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Arithmetic reader, or null for a different function.</returns>
+    /// <exception cref="FormatException">Incorrect number of operands.</exception>
+    private static Func<T, object?>? BindArithmeticAlias(string name, List<Func<T, object?>> args)
+    {
+        var operation = name switch
+        {
+            "ADD" => "+",
+            "SUBTRACT" => "-",
+            "MULTIPLY" => "*",
+            _ => null,
+        };
+        if (operation is null)
+        {
+            return null;
+        }
+
+        const int pair = 2;
+        if (args.Count != pair)
+        {
+            throw new FormatException($"{name} requires two operands.");
+        }
+
+        return SqlGetTypeMetadata.Binary(args[0], args[1], operation, row => SqlMath.Binary(args[0](row), args[1](row), operation), inspection: false);
+    }
 
     /// <summary>Binds the core scalar function vocabulary.</summary>
     /// <param name="name">Normalized function.</param>
@@ -381,9 +412,9 @@ internal sealed partial class SqlExpression<T>(
                 SqlGrammar.Exponentiation => SqlLogarithms.Bind("POWER", [left, right])!,
                 _ => row => SqlMath.Binary(left(row), right(row), operation),
             };
-            if (_typeDepth > 0 && precedence >= SqlGrammar.Bitwise)
+            if (precedence >= SqlGrammar.Bitwise)
             {
-                result = SqlGetTypeMetadata.Binary(left, right, operation, result);
+                result = SqlGetTypeMetadata.Binary(left, right, operation, result, _typeDepth > 0);
             }
         }
     }
@@ -438,7 +469,8 @@ internal sealed partial class SqlExpression<T>(
     {
         Func<T, object?> reader = row => SqlMath.Negate(value(row));
         var declaration = SqlTypeInspection.Declaration(value);
-        return _typeDepth > 0 && declaration is not null && (declaration == "NULL" || SqlTypeInfo.Describe(declaration).Radix is not null)
+        return declaration is not null && (SqlGetTypeMetadata.IsDecimal(declaration)
+            || (_typeDepth > 0 && (declaration == "NULL" || SqlTypeInfo.Describe(declaration).Radix is not null)))
             ? SqlDeclaredReader<T>.Bind(reader, declaration)
             : reader;
     }
@@ -770,7 +802,10 @@ internal sealed partial class SqlExpression<T>(
         _tryDepth += upper == "TRY" ? 1 : 0;
         try
         {
-            var reader = BindOrdinary(upper, upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")"));
+            const int decimalScalePosition = 2;
+            var constantIndex = upper == "DECIMAL_DIVISION" ? decimalScalePosition : -1;
+            var arguments = upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")", constantIndex);
+            var reader = BindOrdinary(upper, arguments);
             return _typeDepth > 0 ? SqlGetTypeMetadata.Function(upper, reader) : reader;
         }
         finally
@@ -995,8 +1030,9 @@ internal sealed partial class SqlExpression<T>(
 
     /// <summary>Reads list elements or scalar function operands.</summary>
     /// <param name="close">Closing bracket or parenthesis.</param>
+    /// <param name="constantIndex">Optional argument position requiring a constant expression.</param>
     /// <returns>Bound readers in source order.</returns>
-    private List<Func<T, object?>> Arguments(string close)
+    private List<Func<T, object?>> Arguments(string close, int constantIndex = -1)
     {
         var args = new List<Func<T, object?>>();
         if (_current != close)
@@ -1005,12 +1041,32 @@ internal sealed partial class SqlExpression<T>(
             while (_current == ",")
             {
                 Advance();
-                args.Add(Value());
+                args.Add(args.Count == constantIndex ? ReadDecimalScaleArgument() : Value());
             }
         }
 
         Require(close);
         return args;
+    }
+
+    /// <summary>Binds and evaluates the constant scale for decimal division.</summary>
+    /// <returns>Reader retaining the resulting constant value.</returns>
+    /// <exception cref="FormatException">The scale depends on row input or a volatile operation.</exception>
+    private Func<T, object?> ReadDecimalScaleArgument()
+    {
+        _constantDepth++;
+        try
+        {
+            return new SqlLiteralReader<T>(Value()(default!)).Read;
+        }
+        catch (FormatException error) when (error.Message == ConstantError)
+        {
+            throw new FormatException(SqlDecimalMath.ScaleError, error);
+        }
+        finally
+        {
+            _constantDepth--;
+        }
     }
 
     /// <summary>Reads the first argument in a constant-only binding scope.</summary>
@@ -1060,12 +1116,12 @@ internal sealed partial class SqlExpression<T>(
     /// <returns>Complete type name.</returns>
     private string TimeZoneType(string name)
     {
-        if (name.Equals("TIME", StringComparison.OrdinalIgnoreCase) && Is("WITH"))
+        if ((name.Equals("TIME", StringComparison.OrdinalIgnoreCase) || name.Equals("TIMESTAMP", StringComparison.OrdinalIgnoreCase)) && Is("WITH"))
         {
             Advance();
             Require("TIME");
             Require("ZONE");
-            return "TIME WITH TIME ZONE";
+            return $"{name.ToUpperInvariant()} WITH TIME ZONE";
         }
 
         return name;
@@ -1092,7 +1148,7 @@ internal sealed partial class SqlExpression<T>(
         var numeric = Is("DECIMAL") || Is("NUMERIC");
         Advance();
         name = TimeZoneType(name);
-        var scalar = numeric ? DecimalType(out name) : SqlCast.Resolve(name);
+        var scalar = numeric ? DecimalType(out name) : CharacterOrScalarType(name);
         var start = _offset - _current.Length;
         while (_current == "[")
         {
@@ -1106,7 +1162,7 @@ internal sealed partial class SqlExpression<T>(
         }
 
         var end = _offset - _current.Length;
-        var convert = SqlListType.Bind(scalar, text.AsSpan(start, end - start), tolerant);
+        var convert = SqlListType.Bind(scalar, text.AsSpan(start, end - start), !tolerant);
         var declaration = start == end ? name : name + string.Concat(text[start..end].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return new SqlCastReader<T>(input, convert, declaration, tolerant).Read;
     }

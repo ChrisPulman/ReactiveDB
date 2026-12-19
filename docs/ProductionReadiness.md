@@ -22,14 +22,11 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R07 | Establish power-loss durability ([#326](https://github.com/ChrisPulman/ReactiveDB/issues/326)) | Define when a write is durably acknowledged, audit flush and replacement behavior, and verify the contract with filesystem and machine interruption experiments. Publish platform-specific guarantees and limitations with reproducible evidence. |
-| R08 | Stabilize the storage format and upgrades ([#327](https://github.com/ChrisPulman/ReactiveDB/issues/327)) | Version the checkpoint and journal formats. Keep fixtures from released versions and verify forward rejection, supported migration, rollback protection and recovery of interrupted migrations. |
 
 ## API and platform blockers
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R10 | Audit asynchronous execution ([#328](https://github.com/ChrisPulman/ReactiveDB/issues/328)) | Test cancellation during scans, writes, recovery and checkpointing. Document cancellation boundaries and ensure asynchronous operations avoid blocking callers on long-running work. |
 
 ### Completed API evidence
 
@@ -52,7 +49,6 @@ and branch coverage on both .NET 10 and .NET 11.
 | --- | --- | --- |
 | R14 | Build and close the SQL conformance inventory ([#331](https://github.com/ChrisPulman/ReactiveDB/issues/331)) | Inventory statements, expressions, transactions, catalog behavior, joins, aggregates, windows and recursion. Implement missing grammar identified by the inventory. Each inventory entry has executable semantic and error tests. |
 | R15 | Complete types and scalar and aggregate functions ([#332](https://github.com/ChrisPulman/ReactiveDB/issues/332)) | Inventory type conversion, precision, overflow, null semantics, collations, temporal behavior and nested types. Implement missing functions and check type inference for nested results in empty or all-null queries. Verify edge cases and persisted round trips. |
-| R16 | Implement page-based storage ([#333](https://github.com/ChrisPulman/ReactiveDB/issues/333)) | Define and implement page layout, allocation, reclamation and integrity validation. Verify large data, crash recovery and compatibility with the documented file contract. |
 | R18 | Complete vectorized execution ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)) | Implement the execution operators needed for the full query scope. Demonstrate result equivalence, cancellation and allocation behavior for scalar and vectorized paths. |
 | R19 | Complete interchange and extension capabilities ([#336](https://github.com/ChrisPulman/ReactiveDB/issues/336)) | Inventory required import, export and extension features, including Parquet. Implement pure C# Native AOT-compatible paths and test schema fidelity, invalid input, round trips and platform support. |
 
@@ -75,7 +71,5 @@ with R18. Known limits are listed in the optimization guide.
 
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
-| R20 | Establish representative performance gates ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)) | Record reproducible microbenchmarks and end-to-end read, write, join, aggregation and recovery workloads. Measure latency, throughput and allocations across dataset sizes. Agree workload-specific acceptance limits from requirements and keep regression evidence in CI artifacts. |
-| R22 | Complete security review and malformed-input testing ([#339](https://github.com/ChrisPulman/ReactiveDB/issues/339)) | Review SQL, CSV, snapshot and journal trust boundaries, file paths and dependencies. Fuzz parsers with bounded execution and retain regressions. Resolve findings and publish the security reporting process and supported-version policy. |
-| R24 | Provide operational guidance and diagnostics ([#341](https://github.com/ChrisPulman/ReactiveDB/issues/341)) | Document safe backup, recovery, integrity checking, storage growth, failure handling and version upgrades. Expose diagnostics sufficient to identify slow queries and persistence failures without revealing sensitive row values. Validate runbooks through automated drills. |
+| R20 | Establish representative performance gates ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)) | The [performance gate](end-to-end-benchmarks.md#proposed-ci-performance-gate) records reproducible microbenchmarks and end-to-end read, write, join, aggregation and recovery measurements in CI artifacts. **Remaining:** agree workload-specific acceptance limits from requirements; the current relative limits are proposed. |
 | R25 | Complete release acceptance ([#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)) | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |

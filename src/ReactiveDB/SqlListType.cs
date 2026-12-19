@@ -16,10 +16,10 @@ internal static class SqlListType
     /// <summary>Creates a converter for a scalar or list declaration.</summary>
     /// <param name="scalar">Conversion for non-null leaf values.</param>
     /// <param name="suffix">Bracketed dimensions in declaration order.</param>
-    /// <param name="tolerant">Whether failed conversions produce null elements.</param>
+    /// <param name="reportFailurePath">Whether to throw with the path of a failed conversion.</param>
     /// <returns>Converter that owns a read-only copy of each list level.</returns>
-    /// <exception cref="FormatException">Too many nested lists.</exception>
-    internal static Func<object, object?> Bind(Func<object, object?> scalar, ReadOnlySpan<char> suffix, bool tolerant)
+    /// <exception cref="FormatException">Too many nested lists or a reported conversion failure.</exception>
+    internal static Func<object, object?> Bind(Func<object, object?> scalar, ReadOnlySpan<char> suffix, bool reportFailurePath)
     {
         if (suffix.IsWhiteSpace())
         {
@@ -27,7 +27,14 @@ internal static class SqlListType
         }
 
         var shape = Parse(suffix);
-        return value => ConvertList(value, scalar, shape, tolerant);
+        return value =>
+        {
+            string? path = null;
+            var result = ConvertList(value, scalar, shape, reportFailurePath, ref path);
+            return result is null && reportFailurePath
+                ? throw new FormatException($"Cannot convert list element at ${path}.")
+                : result;
+        };
     }
 
     /// <summary>Parses validated bracket pairs once, using zero for a variable length.</summary>
@@ -65,9 +72,15 @@ internal static class SqlListType
     /// <param name="value">Input at this depth.</param>
     /// <param name="scalar">Bound leaf conversion.</param>
     /// <param name="shape">Remaining list levels.</param>
-    /// <param name="tolerant">Whether individual conversions may fail.</param>
-    /// <returns>A list, or null if strict conversion fails.</returns>
-    private static System.Collections.ObjectModel.ReadOnlyCollection<object?>? ConvertList(object value, Func<object, object?> scalar, ReadOnlySpan<int> shape, bool tolerant)
+    /// <param name="reportFailurePath">Whether to record the path of a failed conversion.</param>
+    /// <param name="path">Path relative to this list on failure.</param>
+    /// <returns>A list, or null if any conversion fails.</returns>
+    private static System.Collections.ObjectModel.ReadOnlyCollection<object?>? ConvertList(
+        object value,
+        Func<object, object?> scalar,
+        ReadOnlySpan<int> shape,
+        bool reportFailurePath,
+        ref string? path)
     {
         if (value is not IList list || value is byte[] || (shape[^1] != 0 && list.Count != shape[^1]))
         {
@@ -82,11 +95,18 @@ internal static class SqlListType
                 continue;
             }
 
-            result[i] = shape.Length == 1 ? ConvertLeaf(item, scalar) : ConvertList(item, scalar, shape[..^1], tolerant);
-            if (result[i] is null && !tolerant)
+            result[i] = shape.Length == 1 ? ConvertLeaf(item, scalar) : ConvertList(item, scalar, shape[..^1], reportFailurePath, ref path);
+            if (result[i] is not null)
             {
-                return null;
+                continue;
             }
+
+            if (reportFailurePath)
+            {
+                path = string.Create(CultureInfo.InvariantCulture, $"[{i + 1}]{path}");
+            }
+
+            return null;
         }
 
         return Wrap(result, shape[^1]);

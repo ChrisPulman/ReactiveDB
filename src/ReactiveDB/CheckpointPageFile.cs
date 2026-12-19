@@ -21,6 +21,9 @@ internal static class CheckpointPageFile
     /// <summary>Required reader and writer feature: the catalog root is an overflow-value chain holding a checkpoint image.</summary>
     internal const ulong CheckpointImageFeature = 1;
 
+    /// <summary>Required feature for independently allocated checkpoint records.</summary>
+    internal const ulong AllocatedPagesFeature = 4;
+
     /// <summary>All-ones null page reference.</summary>
     internal const ulong NullReference = ulong.MaxValue;
 
@@ -136,12 +139,64 @@ internal static class CheckpointPageFile
             await stream.WriteAsync(page, cancellationToken).ConfigureAwait(false);
         }
 
-        EncodeSuperblock(page, sequence, commit, identity, (ulong)dataPages + FirstDataPage);
+        EncodeSuperblock(page, new(sequence, commit, identity, CheckpointPageChain.InitialGeneration, 0), (ulong)dataPages + FirstDataPage, FirstDataPage, NullReference);
         stream.Position = 0;
         await stream.WriteAsync(page, cancellationToken).ConfigureAwait(false);
         Array.Clear(page);
         await stream.WriteAsync(page, cancellationToken).ConfigureAwait(false);
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Creates the allocated format in an unpublished sibling file.</summary>
+    /// <param name="path">Staging path.</param>
+    /// <param name="payload">Checkpoint image.</param>
+    /// <param name="sequence">Checkpoint commit sequence.</param>
+    /// <param name="commit">Checkpoint commit identity.</param>
+    /// <param name="identity">Database identity.</param>
+    /// <param name="token">Cancels before publication.</param>
+    /// <returns>Completion of staging.</returns>
+    internal static async ValueTask CreateAllocatedAsync(string path, ReadOnlyMemory<byte> payload, long sequence, Guid commit, Guid identity, CancellationToken token)
+    {
+        await using var stream = OpenAllocated(path, FileMode.CreateNew);
+        await AllocatedCheckpoint.PublishAsync(stream, payload, new(sequence, commit, identity, CheckpointPageChain.InitialGeneration, 0), null, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Updates an allocated file under exclusive checkpoint ownership.</summary>
+    /// <param name="path">Current database path.</param>
+    /// <param name="payload">Checkpoint image.</param>
+    /// <param name="sequence">Checkpoint commit sequence.</param>
+    /// <param name="commit">Checkpoint commit identity.</param>
+    /// <param name="identity">Database identity.</param>
+    /// <param name="publishing">Runs after the data barrier, immediately before the superblock write starts; may throw to abandon publication.</param>
+    /// <param name="token">Cancels before publication.</param>
+    /// <returns>Safe WAL prune boundary, or null if the current layout needs replacement.</returns>
+    internal static async ValueTask<long?> UpdateAllocatedAsync(string path, ReadOnlyMemory<byte> payload, long sequence, Guid commit, Guid identity, Action publishing, CancellationToken token)
+    {
+        await using var stream = OpenAllocated(path, FileMode.Open);
+        var prefix = new byte[MajorOffset];
+        await stream.ReadExactlyAsync(prefix, token).ConfigureAwait(false);
+        if (!IsFormat3(prefix) && (CheckpointPages.IsPaged(prefix) || !await HasSecondarySuperblockAsync(stream, token).ConfigureAwait(false)))
+        {
+            return null;
+        }
+
+        var (active, prior, slot) = await ReadRootsAsync(stream, token).ConfigureAwait(false);
+        if (!IsAllocated(active))
+        {
+            return null;
+        }
+
+        var checkpoint = await AllocatedCheckpoint.ReadAsync(stream, active, prior, token, forPublication: true).ConfigureAwait(false);
+        var boundary = (long)AllocatedCheckpointPage.Read(active, SequenceOffset);
+        if (sequence <= boundary)
+        {
+            // A sole surviving slot might be a fallback, so keep its WAL until another slot is published.
+            return prior is null ? 0 : (long)AllocatedCheckpointPage.Read(prior, SequenceOffset);
+        }
+
+        var generation = checked(AllocatedCheckpointPage.Read(active, GenerationOffset) + 1);
+        await AllocatedCheckpoint.PublishAsync(stream, payload, new(sequence, commit, identity, generation, 1 - slot), checkpoint, token, publishing: publishing).ConfigureAwait(false);
+        return boundary;
     }
 
     /// <summary>Selects the active superblock, validates its overflow chain and returns the verified checkpoint document.</summary>
@@ -161,21 +216,32 @@ internal static class CheckpointPageFile
     internal static async ValueTask<JsonDocument> ReadAsync(FileStream stream, StrongBox<Guid>? identity, CancellationToken cancellationToken)
     {
         var length = stream.Length;
-        if (length % PageSize != 0 || length <= (long)FirstDataPage * PageSize)
+        if (length < ((long)FirstDataPage + 1) * PageSize)
         {
             throw new InvalidDataException("Invalid RDBRX003 file length.");
         }
 
         var count = (ulong)(length / PageSize);
-        var first = new byte[PageSize];
-        var second = new byte[PageSize];
-        await stream.ReadExactlyAsync(first, cancellationToken).ConfigureAwait(false);
-        await stream.ReadExactlyAsync(second, cancellationToken).ConfigureAwait(false);
-        var superblock = Select(first, second, count);
+        var (superblock, prior, _) = await ReadRootsAsync(stream, cancellationToken).ConfigureAwait(false);
         var generation = BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(GenerationOffset));
-        var chain = new CheckpointPageChain(BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(CatalogOffset)), count, generation);
-        var payload = await chain.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
-        var document = JournalRecoveryWork.Parse(payload, cancellationToken);
+        ReadOnlyMemory<byte> payload;
+        if (IsAllocated(superblock))
+        {
+            var checkpoint = await AllocatedCheckpoint.ReadAsync(stream, superblock, prior, cancellationToken).ConfigureAwait(false);
+            payload = checkpoint.TakePayload();
+        }
+        else
+        {
+            if (length % PageSize != 0)
+            {
+                throw new InvalidDataException("Invalid RDBRX003 file length.");
+            }
+
+            var chain = new CheckpointPageChain(BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(CatalogOffset)), count, generation);
+            payload = await chain.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+        }
+
+        var document = await JournalRecoveryWork.ParseAsync(payload, cancellationToken).ConfigureAwait(false);
         if (!Matches(document.RootElement, BinaryPrimitives.ReadUInt64LittleEndian(superblock.AsSpan(SequenceOffset)), new(superblock.AsSpan(CommitOffset, GuidSize))))
         {
             document.Dispose();
@@ -189,6 +255,29 @@ internal static class CheckpointPageFile
 
         return document;
     }
+
+    /// <summary>Reads both root slots, returning the selected slot and any valid predecessor.</summary>
+    /// <param name="stream">Checkpoint file.</param>
+    /// <param name="token">Cancels the reads.</param>
+    /// <returns>Active root, optional predecessor, and active slot index.</returns>
+    internal static async ValueTask<(byte[] Active, byte[]? Prior, int Slot)> ReadRootsAsync(FileStream stream, CancellationToken token)
+    {
+        var first = new byte[PageSize];
+        var second = new byte[PageSize];
+        stream.Position = 0;
+        await stream.ReadExactlyAsync(first, token).ConfigureAwait(false);
+        await stream.ReadExactlyAsync(second, token).ConfigureAwait(false);
+        var count = (ulong)(stream.Length / PageSize);
+        var active = Select(first, second, count);
+        var slot = ReferenceEquals(active, first) ? 0 : 1;
+        var other = slot == 0 ? second : first;
+        return (active, IsSuperblock(other, count) ? other : null, slot);
+    }
+
+    /// <summary>Recognizes the allocated checkpoint profile in a validated root.</summary>
+    /// <param name="page">Superblock.</param>
+    /// <returns>Whether allocated records are required.</returns>
+    internal static bool IsAllocated(byte[] page) => BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(ReaderFeaturesOffset)) == AllocatedPagesFeature;
 
     /// <summary>Selects the highest valid superblock generation.</summary>
     /// <param name="first">Slot zero.</param>
@@ -249,13 +338,43 @@ internal static class CheckpointPageFile
         return CryptographicOperations.FixedTimeEquals(actual, stored);
     }
 
+    /// <summary>Encodes either supported checkpoint profile.</summary>
+    /// <param name="page">Destination page.</param>
+    /// <param name="publication">Commit and root metadata.</param>
+    /// <param name="count">Declared page count.</param>
+    /// <param name="catalog">Catalog root.</param>
+    /// <param name="allocation">Allocation map root, or null for image checkpoints.</param>
+    internal static void EncodeSuperblock(byte[] page, AllocatedCheckpoint.Publication publication, ulong count, ulong catalog, ulong allocation)
+    {
+        Array.Clear(page);
+        "RDBRX003"u8.CopyTo(page);
+        BinaryPrimitives.WriteUInt16LittleEndian(page.AsSpan(MajorOffset), MajorFormat);
+        BinaryPrimitives.WriteUInt32LittleEndian(page.AsSpan(PageSizeOffset), PageSize);
+        _ = publication.Identity.TryWriteBytes(page.AsSpan(IdentityOffset));
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(GenerationOffset), publication.Generation);
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(SequenceOffset), (ulong)publication.Sequence);
+        _ = publication.Commit.TryWriteBytes(page.AsSpan(CommitOffset));
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(CatalogOffset), catalog);
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(AllocationOffset), allocation);
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(ReclamationOffset), NullReference);
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(WalBoundaryOffset), (ulong)publication.Sequence);
+        var feature = allocation == NullReference ? CheckpointImageFeature : AllocatedPagesFeature;
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(ReaderFeaturesOffset), feature);
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(WriterFeaturesOffset), feature);
+        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(PageCountOffset), count);
+        _ = SHA256.HashData(page, page.AsSpan(SuperblockDigestOffset, SHA256.HashSizeInBytes));
+    }
+
     /// <summary>Checks version, geometry and feature negotiation.</summary>
     /// <param name="page">Superblock bytes.</param>
     /// <returns>Whether this reader supports the superblock.</returns>
     private static bool IsSupported(byte[] page) => BinaryPrimitives.ReadUInt16LittleEndian(page.AsSpan(MajorOffset)) == MajorFormat
+        && BinaryPrimitives.ReadUInt16LittleEndian(page.AsSpan(MajorOffset + sizeof(ushort))) == 0
         && BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(PageSizeOffset)) == PageSize
-        && BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(ReaderFeaturesOffset)) == CheckpointImageFeature
-        && (BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(WriterFeaturesOffset)) & ~CheckpointImageFeature) == 0;
+        && (IsAllocated(page)
+            ? BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(WriterFeaturesOffset)) == AllocatedPagesFeature
+            : BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(ReaderFeaturesOffset)) == CheckpointImageFeature
+                && (BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(WriterFeaturesOffset)) & ~CheckpointImageFeature) == 0);
 
     /// <summary>Checks generation, commit boundary and root references.</summary>
     /// <param name="page">Superblock bytes.</param>
@@ -265,13 +384,26 @@ internal static class CheckpointPageFile
     {
         var sequence = BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(SequenceOffset));
         var root = BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(CatalogOffset));
+        var declared = BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(PageCountOffset));
         return BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(GenerationOffset)) != 0
             && sequence is > 0 and <= long.MaxValue
             && BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(WalBoundaryOffset)) == sequence
-            && root >= FirstDataPage && root < count
-            && BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(AllocationOffset)) == NullReference
+            && root >= FirstDataPage && root < declared
             && BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(ReclamationOffset)) == NullReference
-            && BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(PageCountOffset)) == count;
+            && HasAllocationRoot(page, count, declared);
+    }
+
+    /// <summary>Validates the profile-specific allocation root and file length.</summary>
+    /// <param name="page">Superblock bytes.</param>
+    /// <param name="count">Physical page count.</param>
+    /// <param name="declared">Published page count.</param>
+    /// <returns>Whether the geometry and references are valid.</returns>
+    private static bool HasAllocationRoot(byte[] page, ulong count, ulong declared)
+    {
+        var allocation = BinaryPrimitives.ReadUInt64LittleEndian(page.AsSpan(AllocationOffset));
+        return IsAllocated(page)
+            ? declared <= count && allocation >= FirstDataPage && allocation < declared
+            : declared == count && allocation == NullReference;
     }
 
     /// <summary>Checks reserved and unused bytes.</summary>
@@ -292,29 +424,10 @@ internal static class CheckpointPageFile
         && image[ImageCommitElement].ValueKind == JsonValueKind.String
         && image[ImageCommitElement].TryGetGuid(out var identity) && identity == commit;
 
-    /// <summary>Encodes the active superblock.</summary>
-    /// <param name="page">Destination page.</param>
-    /// <param name="sequence">Checkpoint commit sequence.</param>
-    /// <param name="commit">Checkpoint commit identity.</param>
-    /// <param name="identity">Database identity.</param>
-    /// <param name="count">Physical page count.</param>
-    private static void EncodeSuperblock(byte[] page, long sequence, Guid commit, Guid identity, ulong count)
-    {
-        Array.Clear(page);
-        "RDBRX003"u8.CopyTo(page);
-        BinaryPrimitives.WriteUInt16LittleEndian(page.AsSpan(MajorOffset), MajorFormat);
-        BinaryPrimitives.WriteUInt32LittleEndian(page.AsSpan(PageSizeOffset), PageSize);
-        _ = identity.TryWriteBytes(page.AsSpan(IdentityOffset));
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(GenerationOffset), CheckpointPageChain.InitialGeneration);
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(SequenceOffset), (ulong)sequence);
-        _ = commit.TryWriteBytes(page.AsSpan(CommitOffset));
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(CatalogOffset), FirstDataPage);
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(AllocationOffset), NullReference);
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(ReclamationOffset), NullReference);
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(WalBoundaryOffset), (ulong)sequence);
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(ReaderFeaturesOffset), CheckpointImageFeature);
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(WriterFeaturesOffset), CheckpointImageFeature);
-        BinaryPrimitives.WriteUInt64LittleEndian(page.AsSpan(PageCountOffset), count);
-        _ = SHA256.HashData(page, page.AsSpan(SuperblockDigestOffset, SHA256.HashSizeInBytes));
-    }
+    /// <summary>Opens a checkpoint with no managed write buffering.</summary>
+    /// <param name="path">File path.</param>
+    /// <param name="mode">Open or create.</param>
+    /// <returns>Exclusive write-through stream.</returns>
+    private static FileStream OpenAllocated(string path, FileMode mode) =>
+        new(path, mode, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.Asynchronous | FileOptions.WriteThrough);
 }

@@ -48,7 +48,8 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
 
             var descending = match.Groups["direction"].Value.Equals("DESC", StringComparison.OrdinalIgnoreCase);
             var first = match.Groups["nulls"].Value.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
-            terms[index] = new(new(key, descending, first), reuse ? null : new SqlExpression<T>(key, columns, true) { Outer = outer }.Bind());
+            var read = new SqlExpression<T>(key, columns, true) { Outer = outer }.Bind();
+            terms[index] = new(new(key, descending, first, SqlCollatedReader<T>.Policy(read)), reuse ? null : read);
         }
 
         return terms;
@@ -70,7 +71,7 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
         var slot = _keys.Count;
         foreach (var term in terms)
         {
-            _keys.Add(term.Read is null ? value : term.Read(row));
+            _keys.Add(term.Order.Validate(term.Read is null ? value : term.Read(row)));
         }
 
         if (collect || slot == 0)

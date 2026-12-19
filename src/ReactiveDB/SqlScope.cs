@@ -58,7 +58,7 @@ internal sealed class SqlScope(
         sql = SqlComments.Normalize(sql);
         var time = SqlClock.Bind(sql, started);
         sql = SqlQueryTable.Rewrite(sql);
-        sql = SqlUnnestSyntax.Tables(SqlRegexRows.Rewrite(SqlRepeatRow.Rewrite(sql)));
+        sql = SqlLateralSources.Expand(SqlUnnestSyntax.Tables(SqlRegexRows.Rewrite(SqlRepeatRow.Rewrite(sql))));
         if (bindings is null && time is null && sequences is null && !SqlNesting.Nested.IsMatch(sql))
         {
             return SqlCompound.Execute(sql, binder, token);
@@ -267,7 +267,7 @@ internal sealed class SqlScope(
     /// <returns>Executable selection.</returns>
     private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
-        text = SqlJsonTable.Expand(text);
+        text = SqlLateralSources.Expand(text);
         var queries = SqlSubqueries.Create(parameters, sequences, clock, bindings);
         while (true)
         {
