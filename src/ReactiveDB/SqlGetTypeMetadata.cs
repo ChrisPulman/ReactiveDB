@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
@@ -14,6 +15,9 @@ internal static class SqlGetTypeMetadata
 
     /// <summary>Radix of a fixed-point descriptor.</summary>
     private const int DecimalRadix = 10;
+
+    /// <summary>Declaration of an untyped null operand.</summary>
+    private const string Untyped = "NULL";
 
     /// <summary>Retains known volatile function result types without invoking their readers.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
@@ -39,9 +43,7 @@ internal static class SqlGetTypeMetadata
     /// <returns>Calculation with numeric metadata when available.</returns>
     internal static Func<T, object?> Binary<T>(Func<T, object?> left, Func<T, object?> right, string operation, Func<T, object?> reader, bool inspection)
     {
-        var first = SqlTypeInspection.Declaration(left);
-        var second = SqlTypeInspection.Declaration(right);
-        if (first is null || second is null)
+        if (!TryDeclarations(left, right, out var first, out var second))
         {
             return reader;
         }
@@ -82,6 +84,30 @@ internal static class SqlGetTypeMetadata
         var parameter = type.IndexOf('(');
         var name = (parameter < 0 ? type : type[..parameter]).TrimEnd();
         return name.Equals("DECIMAL", StringComparison.OrdinalIgnoreCase) || name.Equals("NUMERIC", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Reads both operand declarations, giving an untyped null the other operand's declaration as an implicit cast would.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="first">Left declaration.</param>
+    /// <param name="second">Right declaration.</param>
+    /// <returns>Whether at least one operand has a known non-null declaration and the other is known.</returns>
+    private static bool TryDeclarations<T>(
+        Func<T, object?> left,
+        Func<T, object?> right,
+        [NotNullWhen(true)] out string? first,
+        [NotNullWhen(true)] out string? second)
+    {
+        first = SqlTypeInspection.Declaration(left);
+        second = SqlTypeInspection.Declaration(right);
+        if (first is null || second is null || (first == Untyped && second == Untyped))
+        {
+            return false;
+        }
+
+        (first, second) = (first == Untyped ? second : first, second == Untyped ? first : second);
+        return true;
     }
 
     /// <summary>Checks whether an operation needs fixed-point binding outside type inspection.</summary>
