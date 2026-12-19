@@ -53,9 +53,23 @@ and branch coverage on both .NET 10 and .NET 11.
 | R14 | Build and close the SQL conformance inventory ([#331](https://github.com/ChrisPulman/ReactiveDB/issues/331)) | Inventory statements, expressions, transactions, catalog behavior, joins, aggregates, windows and recursion. Implement missing grammar identified by the inventory. Each inventory entry has executable semantic and error tests. |
 | R15 | Complete types and scalar and aggregate functions ([#332](https://github.com/ChrisPulman/ReactiveDB/issues/332)) | Inventory type conversion, precision, overflow, null semantics, collations, temporal behavior and nested types. Implement missing functions and check type inference for nested results in empty or all-null queries. Verify edge cases and persisted round trips. |
 | R16 | Implement page-based storage ([#333](https://github.com/ChrisPulman/ReactiveDB/issues/333)) | Define and implement page layout, allocation, reclamation and integrity validation. Verify large data, crash recovery and compatibility with the documented file contract. |
-| R17 | Implement and validate query optimization ([#334](https://github.com/ChrisPulman/ReactiveDB/issues/334)) | Add plan inspection and correctness-preserving optimization with statistics and indexes. Test equivalent results across optimized and reference execution paths and representative data distributions. |
 | R18 | Complete vectorized execution ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)) | Implement the execution operators needed for the full query scope. Demonstrate result equivalence, cancellation and allocation behavior for scalar and vectorized paths. |
 | R19 | Complete interchange and extension capabilities ([#336](https://github.com/ChrisPulman/ReactiveDB/issues/336)) | Inventory required import, export and extension features, including Parquet. Implement pure C# Native AOT-compatible paths and test schema fidelity, invalid input, round trips and platform support. |
+
+### Completed engine evidence
+
+**R17 ([#334](https://github.com/ChrisPulman/ReactiveDB/issues/334)).**
+[Query optimization](query-optimization.md) describes `ANALYZE` statistics,
+residual-aware index selection and the extended [`EXPLAIN`](explain.md) fields.
+`ANALYZE` collects exact row, null, distinct and index key counts from one
+snapshot and publishes them with a monotonic version. Cancellation or failure
+keeps the previous version. Statistics change estimates only, and the planner
+chooses the access path with the fewest exact candidates. Executable
+OPTIMIZER-01 through 06, 09, 10 and 12 tests and a seeded OPTIMIZER-14
+corpus compare indexed and statistics-informed plans with an unindexed reference
+across uniform, skewed, mostly-null, boundary, empty and single-row data.
+Spilling, parallel and vectorized criteria (OPTIMIZER-07, 08, 11 and 13) remain
+with R18. Known limits are listed in the optimization guide.
 
 ## Performance, security and release blockers
 
