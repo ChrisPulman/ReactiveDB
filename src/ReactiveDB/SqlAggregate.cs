@@ -449,7 +449,12 @@ internal sealed partial class SqlAggregate<T>
 
         return expression.IndexOf(')') == expression.Length - 1 && SqlGrammar.AggregateCall.IsMatch(expression)
             ? reduce(expression, null)
-            : new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = _binder.Outer, LocalName = Local(columns), OutputAlias = alias.Success ? alias.Groups["output"].Value : null }.Bind();
+            : new SqlExpression<object?[]>(expression, bindings, true, reduce)
+            {
+                Outer = _binder.Outer,
+                LocalName = Local(columns),
+                OutputAlias = alias.Success ? alias.Groups["output"].Value : null,
+            }.Bind();
     }
 
     /// <summary>Resolves input keys and maps their positions in the completed group.</summary>

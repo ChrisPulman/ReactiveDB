@@ -28,4 +28,4 @@ Byte-size formatting selects the largest available unit that does not exceed the
 
 ## Remaining release evidence
 
-The inventory does not yet cover the full `UHUGEINT` and `BIGNUM` domains, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, or recursive conversion diagnostics beyond lists and arrays. Extended temporal ranges still need format parsing, calendar differences, buckets, series, and pinned named-zone data. Locale sort keys, aggregate-local `DISTINCT` collation, collation metadata across derived queries, and the remaining catalog and shell utilities also require implementation or qualification before closing R15.
+The inventory does not yet cover the full `UHUGEINT` and `BIGNUM` domains, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, or recursive conversion diagnostics beyond lists and arrays. Extended temporal ranges still need `strftime`/`strptime`, `date_diff`/`date_sub`/`age`, buckets, series, and pinned named-zone data. Aggregate-local `DISTINCT` and derived queries still need collation propagation. The `icu_sort_key`, `stats`, `sleep_ms`, `get_block_size`, and shell-only `getenv` contracts remain open.
