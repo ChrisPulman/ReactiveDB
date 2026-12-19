@@ -4,7 +4,7 @@ This page records which execution operators in the query scope have a batch or v
 
 ## Status in one paragraph
 
-The SQL engine executes queries one row at a time over `IAsyncEnumerable<T>` pipelines (`SqlExtensions`, `SqlAggregate`, `SqlJoinChain`, `SqlOrder`, `SqlWindow`, `SqlSet` and related files). That row engine is the scalar reference for every SQL operator. A batch layer has flat, constant, dictionary and arithmetic-sequence column encodings, validity bitsets and selection vectors that may repeat indices. It has scalar and vectorized kernels for comparison filters and for SUM/COUNT/MIN/MAX/AVG over nullable 64-bit integers and doubles, including grouped integer aggregation. The SQL binder lowers table scan → filter → (grouped) aggregate pipelines onto these kernels when their results are provably identical to the row engine's, and falls back to the row engine for everything else (see [SQL lowering](#sql-lowering)). EXPLAIN reports which operators ran vectorized. Lowered queries are tested for result equivalence on the row engine, the scalar reference kernels and the vector kernels, for cancellation mid-batch and for allocation that does not grow with row count. Joins, sorts, top-N, limit/offset, distinct, windows and set operations keep the row engine (see [Not lowered](#not-lowered)).
+The SQL engine executes queries one row at a time over `IAsyncEnumerable<T>` pipelines (`SqlExtensions`, `SqlAggregate`, `SqlJoinChain`, `SqlOrder`, `SqlWindow`, `SqlSet` and related files). That row engine is the scalar reference for every SQL operator. A batch layer has flat, constant, dictionary and arithmetic-sequence column encodings, validity bitsets and selection vectors that may repeat indices. It has scalar and vectorized kernels for comparison filters and for SUM/COUNT/MIN/MAX/AVG over nullable 64-bit integers and doubles, including grouped integer aggregation. The SQL binder lowers table scan → optional filter → direct projection or (grouped) aggregate pipelines onto these kernels when their results are provably identical to the row engine's, and falls back to the row engine for everything else (see [SQL lowering](#sql-lowering)). EXPLAIN reports which operators ran vectorized. Lowered queries are tested for result equivalence on the row engine, the scalar reference kernels and the vector kernels, for cancellation mid-batch and for allocation that does not grow with row count. Joins, sorts, top-N, distinct, windows and set operations keep the row engine (see [Not lowered](#not-lowered)).
 
 ## Batch representation
 
@@ -111,12 +111,12 @@ What this shows:
 
 ## SQL lowering
 
-`SqlExtensions` binds a SELECT over a SQL table (`SqlTable` passes its `SqlLayout`). When the query groups or aggregates, `SqlAggregate.Vectorize` builds a `SqlVectorizedPlan` if every part is supported:
+`SqlExtensions` binds a SELECT over a SQL table (`SqlTable` passes its `SqlLayout`). [Direct column projections](SqlVectorizedScans.md) can filter and page batches while preserving source order. When the query groups or aggregates, `SqlAggregate.Vectorize` builds a `SqlVectorizedPlan` if every part is supported:
 
 - The source is a direct table scan, including index candidate scans and sampling. Joins, derived tables, views, CTEs and other sources keep the row engine.
-- `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an INTEGER or BIGINT column and an integer literal in either order, `column BETWEEN literal AND literal`, `AND`, `OR` and parentheses (at most 64 levels).
+- `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an INTEGER or BIGINT column and an integer literal in either order, `column BETWEEN literal AND literal`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) also accept numeric literals with fractional parts or exponents.
 - There is no `GROUP BY`, or it names exactly one INTEGER or BIGINT column. Grouping sets keep the row engine.
-- Every aggregate is `COUNT(*)` or a plain `COUNT`, `SUM`, `AVG`, `MIN` or `MAX` of an INTEGER or BIGINT column, without `DISTINCT` or `FILTER`. A global aggregate may also use `COUNT`, `SUM` and `AVG` of a DOUBLE column.
+- Every aggregate is `COUNT(*)` or a plain `COUNT`, `SUM`, `AVG`, `MIN` or `MAX` of an INTEGER or BIGINT column, without `DISTINCT` or `FILTER`. A global aggregate may also use `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` of a DOUBLE column.
 
 `HAVING`, expressions over aggregates, `ORDER BY`, `LIMIT`, `OFFSET` and `DISTINCT` on the output need no lowering: the plan returns the same key and aggregate slots as the row engine, and the existing output code projects them.
 
@@ -124,7 +124,7 @@ Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the ro
 
 ### DOUBLE semantics
 
-Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, which rounds to 15 significant digits. The IEEE comparison kernels would select different rows or extremes for values that differ only beyond that precision, so DOUBLE predicates, DOUBLE `MIN`/`MAX` and grouped DOUBLE values stay on the row engine. Faster IEEE double aggregation would need an explicit, documented change to the SQL contract.
+Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, which rounds to 15 significant digits. [DOUBLE filters](DoublePredicates.md) recheck values near the comparison boundary with SQL numeric comparison. [DOUBLE extrema](sql-double-extrema.md) retain the first input when normalized keys tie, including signed zeros. Grouped DOUBLE aggregates still use the row engine.
 
 ### Cancellation and bounded work
 
@@ -132,7 +132,7 @@ The lowered plan consumes the same table enumerator, so the R10 scan yields (one
 
 ### Observability
 
-`EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, aggregate`, `scan, filter, aggregate`, `scan, grouped aggregate`, `scan, filter, grouped aggregate`) or `none`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
+`EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, projection`, `scan, filter, projection`, `scan, aggregate`, `scan, filter, aggregate`, `scan, grouped aggregate`, `scan, filter, grouped aggregate`) or `none`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
 
 ### Evidence
 
@@ -155,9 +155,12 @@ Both paths allocate a fixed amount per statement. The lowered plan allocates mor
 
 These are outside the lowered shapes. They run on the row engine, which remains the reference path:
 
-1. Plain SELECT filters without aggregation, joins, sort and top-N, limit/offset without aggregation, distinct, windows, set operations and recursion.
-2. DOUBLE predicates and DOUBLE `MIN`/`MAX` (see [DOUBLE semantics](#double-semantics)), other numeric types, text, decimal, temporal and nested types, expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
+1. Computed projections, joins, SQL sort and top-N, distinct, windows, set operations and recursion.
+2. Grouped DOUBLE aggregates, predicates on text, decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
 3. Multi-column and expression grouping keys, grouping sets, and aggregates with `DISTINCT`, `FILTER` or ordering.
 4. CSV, JSON, Parquet, view, CTE and derived-table sources.
-5. Gathered-path performance: selected and dictionary reductions go through a 256-row gather and are not faster than the scalar reference.
-6. Controlled-hardware baselines: the measurements above come from a shared developer machine.
+
+### Measurement limits
+
+- Gathered-path performance: selected and dictionary reductions go through a 256-row gather and are not faster than the scalar reference.
+- Controlled-hardware baselines: the measurements above come from a shared developer machine.
