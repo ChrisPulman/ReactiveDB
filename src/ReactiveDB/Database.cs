@@ -54,6 +54,11 @@ public sealed class Database : ISqlReturningExecutor
             return 0;
         }
 
+        if (SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
+        {
+            return 0;
+        }
+
         if (SqlTransfer.IsReadOnly(sql))
         {
             return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);

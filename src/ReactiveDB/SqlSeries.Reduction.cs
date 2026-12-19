@@ -15,6 +15,7 @@ internal sealed partial class SqlSeries
     {
         SqlSeries series => series,
         BetweenScan filtered => filtered.Clamp(),
+        SqlExplainSource<T> counted => Reducible(counted.Inner) is { } inner ? counted.Reduced(inner) : null,
         _ => null,
     };
 
