@@ -45,6 +45,20 @@ jobs:
         run: dotnet run --file scripts/ReportPlatform.cs -- ${{ matrix.os }}
       - name: Build
         run: dotnet build ReactiveDB.slnx -c Release -warnaserror
+      - uses: actions/checkout@v7
+        if: inputs.releaseVersion != ''
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+          sparse-checkout: |
+            scripts/VerifyAnalyzerVersions.cs
+            scripts/VerifyReleaseOutputs.cs
+          sparse-checkout-cone-mode: false
+      - name: Verify resolved analyzer versions
+        env:
+          VERIFIER: ${{ inputs.releaseVersion != '' && 'release-tools/scripts/VerifyAnalyzerVersions.cs' || 'scripts/VerifyAnalyzerVersions.cs' }}
+        run: dotnet run --file "$VERIFIER" -- ReactiveDB.slnx "$TFM"
       - name: Compile release version resolver
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet build scripts/ReleaseVersion.cs
@@ -69,12 +83,6 @@ jobs:
       - name: Pack release library and portable symbols
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -o packages
-      - uses: actions/checkout@v7
-        if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-          path: release-tools
       - name: Validate release package and symbol outputs
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         env:
@@ -92,18 +100,18 @@ jobs:
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
+      # The single-framework drill can replace the library's multi-target restore assets.
       - name: Run operational recovery drill
-        if: inputs.releaseVersion == ''
-        run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+        run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
       - name: Drill abrupt writer termination
         if: inputs.releaseVersion == ''
-        run: dotnet run --file scripts/AbruptWriterRecovery.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+        run: dotnet run --file scripts/AbruptWriterRecovery.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
       - name: Drill bounded managed heap exhaustion
         if: inputs.releaseVersion == ''
-        run: dotnet run --project scripts/ManagedHeapRecoveryDrill/ManagedHeapRecoveryDrill.csproj -c Release -f "$TFM" -p:TreatWarningsAsErrors=true
+        run: dotnet run --project scripts/ManagedHeapRecoveryDrill/ManagedHeapRecoveryDrill.csproj -c Release -f "$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
       - name: Drill isolated Linux ENOSPC
         if: inputs.releaseVersion == '' && runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: bash scripts/run-disk-full-drill.sh --hosted-runner "$TFM"
       - name: Rehearse rollback with the pinned released Native AOT package
         if: inputs.releaseVersion == ''
-        run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true
+        run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
