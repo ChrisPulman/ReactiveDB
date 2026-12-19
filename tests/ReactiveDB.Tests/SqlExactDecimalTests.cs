@@ -10,6 +10,91 @@ namespace ReactiveDB.Tests;
 /// <summary>Exercises the SQL fixed-point domain beyond CLR decimal.</summary>
 public sealed class SqlExactDecimalTests
 {
+    /// <summary>Boundary, rounding, null, untyped-operand and key cases outside the CLR decimal domain.</summary>
+    private static readonly (string Sql, object? Expected)[] Boundaries =
+    [
+        ("SELECT CAST(1e30 AS DECIMAL(38,0))::VARCHAR", "1000000000000000019884624838656"),
+        ("SELECT CAST(-1e30 AS DECIMAL(38,0))::VARCHAR", "-1000000000000000019884624838656"),
+        ("SELECT CAST(1.5::DOUBLE AS DECIMAL(38,2))::VARCHAR", "1.50"),
+        ("SELECT CAST(1e10::DOUBLE AS DECIMAL(38,20))::VARCHAR", "10000000000.00000000000000000000"),
+        ("SELECT CAST(1e-30::DOUBLE AS DECIMAL(38,28))::VARCHAR", "0.0000000000000000000000000000"),
+        ("SELECT CAST(0.0::DOUBLE AS DECIMAL(38,2))::VARCHAR", "0.00"),
+        ("SELECT CAST(0.5::DOUBLE AS DECIMAL(38,30))::VARCHAR", "0.500000000000000000000000000000"),
+        ("SELECT CAST(-0.5::REAL AS DECIMAL(38,30))::VARCHAR", "-0.500000000000000000000000000000"),
+        ("SELECT CAST('12345678901234567890123456789012345678901234567890123456789012345678901234567890e-78' AS DECIMAL(38,0))::VARCHAR", "12"),
+        ("SELECT TRY_CAST('' AS DECIMAL(10,2))", null),
+        ("SELECT TRY_CAST('1e' AS DECIMAL(10,2))", null),
+        ("SELECT TRY_CAST('1e+' AS DECIMAL(10,2))", null),
+        ("SELECT TRY_CAST('1ex' AS DECIMAL(10,2))", null),
+        ("SELECT TRY_CAST('.' AS DECIMAL(10,2))", null),
+        ("SELECT TRY_CAST('a1' AS DECIMAL(10,2))", null),
+        ("SELECT TRY_CAST('1.a' AS DECIMAL(10,2))", null),
+        ("SELECT TRY_CAST('e5' AS DECIMAL(10,2))", null),
+        ("SELECT CAST(true AS DECIMAL(3,0))::VARCHAR", "1"),
+        ("SELECT TRY_CAST(DATE '2024-01-01' AS DECIMAL(10,2))", null),
+        ("SELECT TRY_CAST(12345678901234567890123456789012345678::DECIMAL(38,0) AS BIGINT)", null),
+        ("SELECT TRY_CAST(-12345678901234567890123456789012345678::DECIMAL(38,0) AS BIGINT)", null),
+        ("SELECT CAST(-12345678901234567890123456789012345678::DECIMAL(38,0) AS HUGEINT)::VARCHAR", "-12345678901234567890123456789012345678"),
+        ("SELECT CAST('0.12345678901234567890123456789012345678'::DECIMAL(38,38) AS BOOLEAN)", true),
+        ("SELECT CAST(0::DECIMAL(38,30) AS BOOLEAN)", false),
+        ("SELECT abs('-1000000000000000000000000000000000002.5'::DECIMAL(38,1))::VARCHAR", "1000000000000000000000000000000000002.5"),
+        ("SELECT floor('-1000000000000000000000000000000000002.5'::DECIMAL(38,1))::VARCHAR", "-1000000000000000000000000000000000003"),
+        ("SELECT ceil('1000000000000000000000000000000000002.0'::DECIMAL(38,1))::VARCHAR", "1000000000000000000000000000000000002"),
+        ("SELECT even('1000000000000000000000000000000000002.5'::DECIMAL(38,1))::VARCHAR", "1000000000000000000000000000000000004"),
+        ("SELECT even('-1000000000000000000000000000000000001.5'::DECIMAL(38,1))::VARCHAR", "-1000000000000000000000000000000000002"),
+        ("SELECT even('-1000000000000000000000000000000000002.0'::DECIMAL(38,1))::VARCHAR", "-1000000000000000000000000000000000002"),
+        ("SELECT sign('1000000000000000000000000000000000002.5'::DECIMAL(38,1))", (sbyte)1),
+        ("SELECT sign('-1000000000000000000000000000000000002.5'::DECIMAL(38,1))", (sbyte)-1),
+        ("SELECT sign(0::DECIMAL(38,30))", (sbyte)0),
+        ("SELECT nextafter('1e-30'::DECIMAL(38,30), 1)", 1.0000000000000003E-30),
+        ("SELECT round('1.5'::DECIMAL(38,30), 31)::VARCHAR", "1.500000000000000000000000000000"),
+        ("SELECT typeof(-12345678901234567890.123456789012345678)", "DECIMAL(38,18)"),
+        ("SELECT NULL + 1.5", null),
+        ("SELECT typeof(NULL + 1.5)", "DECIMAL(3,1)"),
+        ("SELECT typeof(1.5 * NULL)", "DECIMAL(4,2)"),
+        ("SELECT v + 1::DECIMAL(38,2) FROM (VALUES (NULL)) t(v)", null),
+        ("SELECT 1::DECIMAL(38,2) - v FROM (VALUES (NULL)) t(v)", null),
+        ("SELECT v % w FROM (VALUES (10::DECIMAL(38,2), 0::DECIMAL(38,2))) t(v, w)", null),
+        ("SELECT (v % 3)::VARCHAR FROM (VALUES ('12345678901234567890.123456789012345678'::DECIMAL(38,18))) t(v)", "0.123456789012345678"),
+        ("SELECT decimal_division(NULL, 2)", null),
+        ("SELECT decimal_division(1, NULL)", null),
+        ("SELECT decimal_division(1.23456, 1, 2)::VARCHAR", "1.23"),
+        ("SELECT list_transform([1::HUGEINT], x -> x + 1.5)[1]::VARCHAR", "2.5"),
+        ("SELECT list_transform([1::HUGEINT], x -> 1.5 - x)[1]::VARCHAR", "0.5"),
+        ("SELECT list_transform([1.5], x -> x / 2::HUGEINT)[1]", 0.75),
+        ("SELECT list_transform([1.5], x -> x // 2::HUGEINT)[1]", 0.75),
+        ("SELECT list_transform(['1e-30'::DECIMAL(38,30)], x -> x // 2)[1]", 5E-31),
+        ("SELECT list_transform(['1e-30'::DECIMAL(38,30)], x -> x + 1.5::DOUBLE)[1]", 1.5),
+        ("SELECT list_transform(['1e-30'::DECIMAL(38,30)], x -> 1.5::DOUBLE * x)[1]", 1.5000000000000001E-30),
+        ("SELECT list_transform(['1e-30'::DECIMAL(38,30)], x -> x + 1)[1]::VARCHAR", "1.000000000000000000000000000001"),
+        ("SELECT list_transform(['1e-30'::DECIMAL(38,30)], x -> 1 % (x - x))[1]", null),
+        ("SELECT list_transform([5], x -> x % 0::DECIMAL(38,30))[1]", null),
+        ("SELECT list_transform(['12345678901234567890.123456789012345678'::DECIMAL(38,18)], x -> x % 0)[1]", null),
+        ("SELECT list_transform(['12345678901234567890.123456789012345678'::DECIMAL(38,18)], x -> 7 % x)[1]::VARCHAR", "7.000000000000000000"),
+        ("SELECT '12345678901234567890.123456789012345678'::DECIMAL(38,18) < 'Infinity'::DOUBLE", true),
+        ("SELECT '12345678901234567890.123456789012345678'::DECIMAL(38,18) < '-Infinity'::DOUBLE", false),
+        ("SELECT '12345678901234567890.123456789012345678'::DECIMAL(38,18) < 1e30::DOUBLE", true),
+        ("SELECT '12345678901234567890.123456789012345678'::DECIMAL(38,18) > -1e30::DOUBLE", true),
+        ("SELECT '12345678901234567890.123456789012345678'::DECIMAL(38,18) = 1.5::DOUBLE", false),
+        ("SELECT 1.5 < '12345678901234567890.123456789012345678'::DECIMAL(38,18)", true),
+        ("SELECT count(DISTINCT v) FROM (VALUES ('0.1'::DECIMAL(38,30)), ('0.10'::DECIMAL(38,30)), ('0.2'::DECIMAL(38,30))) t(v)", 2L),
+        ("SELECT count(DISTINCT v) FROM (VALUES ('1234567890123456789012345678901.5'::DECIMAL(38,1)), ('1234567890123456789012345678901.50'::DECIMAL(38,1))) t(v)", 1L),
+        ("SELECT count(DISTINCT v) FROM (VALUES ('1234567890123456789012345678901'::DECIMAL(38,0)), ('1234567890123456789012345678902'::DECIMAL(38,0))) t(v)", 2L),
+        ("SELECT approx_count_distinct(v) FROM (VALUES ('0.1'::DECIMAL(38,30)), ('0.10'::DECIMAL(38,30)), ('0.2'::DECIMAL(38,30))) t(v)", 2L),
+        ("SELECT approx_count_distinct(v) FROM (VALUES ('1234567890123456789012345678901.5'::DECIMAL(38,1)), ('1234567890123456789012345678901.5'::DECIMAL(38,1))) t(v)", 1L),
+        ("SELECT to_json(MAP {'12345678901234567890.123456789012345678'::DECIMAL(38,18): 1})", "{\"12345678901234567890.123456789012345678\":1}"),
+        ("SELECT typeof([1.5, 12345678901234567890.123456789012345678])", "DECIMAL(38,18)[]"),
+        ("SELECT typeof([12345678901234567890.123456789012345678, 1.5])", "DECIMAL(38,18)[]"),
+        ("SELECT 10::DECIMAL(38,2) % 0::DECIMAL(38,2)", null),
+        ("SELECT CAST(5e-324::DOUBLE AS DECIMAL(38,38))::VARCHAR", "0.00000000000000000000000000000000000000"),
+        ("SELECT CAST([1.5] AS DECIMAL(10,2)[]) + NULL", null),
+    ];
+
+    /// <summary>Supplies boundary cases to the data-driven test.</summary>
+    /// <returns>SQL queries and expected scalar results.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static IEnumerable<(string Sql, object? Expected)> BoundaryCases() => Boundaries;
+
     /// <summary>Checks exact SQL casts, arithmetic, and rounding at domain boundaries.</summary>
     /// <param name="sql">Scalar SQL query.</param>
     /// <param name="expected">Expected SQL result.</param>
@@ -51,14 +136,37 @@ public sealed class SqlExactDecimalTests
         }
     }
 
-    /// <summary>Rejects scales that cannot be bound as a valid constant integer.</summary>
-    /// <param name="sql">Query with an invalid scale argument.</param>
+    /// <summary>Checks casts, arithmetic, rounding, comparisons and grouping beyond the CLR decimal domain.</summary>
+    /// <param name="sql">Scalar SQL query.</param>
+    /// <param name="expected">Expected SQL result.</param>
     /// <returns>Asynchronous assertion completion.</returns>
     [Test]
+    [MethodDataSource(nameof(BoundaryCases))]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EvaluatesBoundaries(string sql, object? expected) => Evaluate(sql, expected);
+
+    /// <summary>Rejects literals beyond the decimal domain, malformed decimal operands and nonconstant or out-of-range division scales.</summary>
+    /// <param name="sql">Query with an invalid decimal input.</param>
+    /// <returns>Asynchronous assertion completion.</returns>
+    [Test]
+    [Arguments("SELECT 0.123456789012345678901234567890123456789")]
+    [Arguments("SELECT CAST(12345678901234567890123456789012345678::DECIMAL(38,0) AS BIGINT)")]
+    [Arguments("SELECT decimal_division(1)")]
+    [Arguments("SELECT decimal_division(1, 2, 3, 4)")]
+    [Arguments("SELECT decimal_division(1, 2, 1.5)")]
+    [Arguments("SELECT decimal_division(1, 2, 2::DECIMAL(38,0))")]
+    [Arguments("SELECT decimal_division(1.5::DOUBLE, 2)")]
     [Arguments("SELECT decimal_division(1, 2, i) FROM range(1) r(i)")]
     [Arguments("SELECT decimal_division(1, 2, 39)")]
-    public async Task InvalidDivisionScale(string sql) =>
+    public async Task InvalidDecimalInput(string sql) =>
         await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync()).Throws<FormatException>();
+
+    /// <summary>Reports exact division by zero instead of returning an approximate infinity.</summary>
+    /// <returns>Asynchronous assertion completion.</returns>
+    [Test]
+    public async Task DecimalDivisionByZero() =>
+        await Assert.That(static async () => await new Database().Current.QuerySql("SELECT decimal_division(1, 0)", CancellationToken.None).SingleAsync())
+            .Throws<DivideByZeroException>();
 
     /// <summary>Checks key equality across numeric carriers and different scales.</summary>
     /// <returns>Asynchronous assertion completion.</returns>
@@ -78,6 +186,11 @@ public sealed class SqlExactDecimalTests
         var exact = SqlCast.FixedPoint(precision, 0)(wide)!;
         await Assert.That(SqlComparison.Compare(exact, wide)).IsEqualTo(0);
         await Assert.That(SqlNumericKeys.Hash(exact)).IsEqualTo(SqlNumericKeys.Hash(wide));
+        const decimal tenth = 0.1M;
+        await Assert.That(SqlNumericKeys.Hash(SqlCast.FixedPoint(precision, precision - cents)("0.1")!)).IsEqualTo(SqlNumericKeys.Hash(tenth));
+        const string wideFraction = "1234567890123456789012345678901.5";
+        await Assert.That(SqlNumericKeys.Hash(SqlCast.FixedPoint(precision, 1)(wideFraction)!))
+            .IsEqualTo(SqlNumericKeys.Hash(SqlCast.FixedPoint(precision, cents)(wideFraction)!));
     }
 
     /// <summary>Checks persisted exact values across journal replay and a checkpoint.</summary>
@@ -135,6 +248,22 @@ public sealed class SqlExactDecimalTests
         using var entry = JsonDocument.Parse(string.Create(CultureInfo.InvariantCulture, $$"""
             ["fixture","v DECIMAL(38,0)",0,[[1,{"$decimal":{{version}},"coefficient":"{{coefficient}}","scale":{{scale}}}]]]
             """));
+        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, CancellationToken.None)).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects exact decimal cells with missing or malformed scales or a nondecimal declaration.</summary>
+    /// <param name="declaration">Stored column declaration.</param>
+    /// <param name="cell">Encoded exact decimal cell.</param>
+    /// <returns>Asynchronous assertion completion.</returns>
+    [Test]
+    [Arguments("v VARCHAR", """{"$decimal":1,"coefficient":"99999999999999999999999999999999999999","scale":0}""")]
+    [Arguments("v DECIMAL(38,0)", """{"$decimal":1,"coefficient":"99999999999999999999999999999999999999"}""")]
+    [Arguments("v DECIMAL(38,0)", """{"$decimal":1,"coefficient":"99999999999999999999999999999999999999","scale":"0"}""")]
+    [Arguments("v DECIMAL(38,0)", """{"$decimal":1,"coefficient":"99999999999999999999999999999999999999","scale":0.5}""")]
+    [Arguments("v DECIMAL(38,0)", """{"$decimal":1,"coefficient":"99999999999999999999999999999999999999","scale":-1}""")]
+    public async Task MalformedStoredDecimalIsRejected(string declaration, string cell)
+    {
+        using var entry = JsonDocument.Parse($"""["fixture","{declaration}",0,[[1,{cell}]]]""");
         await Assert.That(() => SqlTableStorage.Read(entry.RootElement, CancellationToken.None)).Throws<InvalidDataException>();
     }
 }
