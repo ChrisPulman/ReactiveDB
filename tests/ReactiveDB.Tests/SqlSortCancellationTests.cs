@@ -89,8 +89,8 @@ public sealed class SqlSortCancellationTests
         await Assert.That(probe.Comparisons).IsGreaterThan(0);
 
         // The marker count is reported alongside the thread-identity count so a failure shows which one disagrees.
-        await Assert.That((probe.Comparisons, probe.CallerComparisons, probe.MarkedComparisons, probe.PoolComparisons))
-            .IsEqualTo((probe.Comparisons, large ? 0 : probe.Comparisons, probe.MarkedComparisons, large ? probe.Comparisons : 0));
+        await Assert.That((probe.Comparisons, probe.CallerComparisons, probe.MarkedComparisons, probe.PoolComparisons, probe.CallerStack))
+            .IsEqualTo((probe.Comparisons, large ? 0 : probe.Comparisons, probe.MarkedComparisons, large ? probe.Comparisons : 0, large ? null : probe.CallerStack));
     }
 
     /// <summary>A table scan yields to the thread pool after each scan batch, so a rejecting filter cannot hold a dedicated caller thread.</summary>
@@ -258,12 +258,16 @@ public sealed class SqlSortCancellationTests
         /// <summary>Gets the comparisons performed on thread-pool threads.</summary>
         internal int PoolComparisons { get; private set; }
 
+        /// <summary>Gets the stack of the first comparison on the caller thread, reported when a large sort stays on the caller.</summary>
+        internal string? CallerStack { get; private set; }
+
         /// <summary>Records one comparison.</summary>
         internal void Compared()
         {
             Comparisons++;
             var current = Thread.CurrentThread;
             CallerComparisons += ReferenceEquals(current, Caller) ? 1 : 0;
+            CallerStack ??= ReferenceEquals(current, Caller) ? Environment.StackTrace : null;
             MarkedComparisons += _onCallerThread ? 1 : 0;
             PoolComparisons += current.IsThreadPoolThread ? 1 : 0;
 
