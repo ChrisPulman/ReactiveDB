@@ -1,6 +1,7 @@
 name: Verify ReactiveDB
 on:
   pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       sourceSha:
@@ -12,7 +13,61 @@ on:
 permissions:
   contents: read
 jobs:
+  performance:
+    if: inputs.releaseVersion == '' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    name: Performance (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      MODE: ${{ github.event_name == 'workflow_dispatch' && 'long' || 'short' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: performance-main
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Record environment and build both revisions with the same harness
+        run: |
+          mkdir -p performance-results
+          git rev-parse HEAD > performance-results/candidate-commit.txt
+          git -C performance-main rev-parse HEAD > performance-results/main-commit.txt
+          dotnet --info > performance-results/sdk.txt
+          project=benchmarks/ReactiveDB.PerformanceGate/ReactiveDB.PerformanceGate.csproj
+          dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-main \
+            -p:ReactiveDbProject="$GITHUB_WORKSPACE/performance-main/src/ReactiveDB/ReactiveDB.csproj" -o gate-main
+          dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-candidate -o gate-candidate
+      - name: Measure main and candidate sequentially
+        run: |
+          dotnet gate-main/ReactiveDB.PerformanceGate.dll measure "$MODE" > performance-results/main.tsv 2> performance-results/main-host.txt
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll measure "$MODE" > performance-results/candidate.tsv 2> performance-results/candidate-host.txt
+      - name: Compare proposed performance budgets
+        run: |
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare performance-results/main.tsv performance-results/candidate.tsv "$MODE" \
+            | tee performance-results/comparison.md "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: performance-${{ matrix.os }}-${{ github.run_attempt }}
+          path: performance-results
+          if-no-files-found: error
   verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.releaseVersion != ''
     strategy:
       fail-fast: false
       matrix:
