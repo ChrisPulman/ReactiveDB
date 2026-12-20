@@ -40,7 +40,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     {
         var parameter = new Parameter(name);
         _parameters.Add(parameter);
-        return new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy?.Invoke()).Read;
+        return new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read;
     }
 
     /// <summary>Discovers qualified names after local aliases and nested operands have been resolved.</summary>
@@ -73,7 +73,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
             }
 
             var parameter = new Parameter(name);
-            if (columns.TryAdd(name, new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy?.Invoke()).Read))
+            if (columns.TryAdd(name, new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read))
             {
                 _parameters.Add(parameter);
             }
@@ -105,7 +105,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
 
         return source is SqlSeries series
             ? (IAsyncEnumerable<T>)series.Seek(() => parameter.Value, token)
-            : new SqlCorrelationIndex<T>(source, key, () => parameter.Value, () => parameter.Policy?.Invoke() ?? SqlCollatedReader<T>.Policy(key));
+            : new SqlCorrelationIndex<T>(source, key, () => parameter.Value, () => parameter.Policy() ?? SqlCollatedReader<T>.Policy(key));
     }
 
     /// <summary>Registers parameter reads without exposing them through wildcard expansion.</summary>
@@ -115,7 +115,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     {
         foreach (var parameter in _parameters)
         {
-            _ = columns.TryAdd(parameter.Name, new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy?.Invoke()).Read);
+            _ = columns.TryAdd(parameter.Name, new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read);
         }
     }
 
@@ -241,6 +241,6 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
         internal object? Value { get; set; }
 
         /// <summary>Gets or sets the comparison metadata resolved by the outer binder.</summary>
-        internal Func<SqlCollation?>? Policy { get; set; }
+        internal Func<SqlCollation?> Policy { get; set; } = static () => null;
     }
 }

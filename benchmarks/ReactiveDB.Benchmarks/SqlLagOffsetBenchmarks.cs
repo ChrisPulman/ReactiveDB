@@ -23,29 +23,30 @@ public class SqlLagOffsetBenchmarks
     /// <returns>The final projected row.</returns>
     [Benchmark(Baseline = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask<IReadOnlyDictionary<string, object?>> DefaultOffset() => Run("SELECT LAG(v) OVER (ORDER BY i) AS result" + Source);
+    public ValueTask<IReadOnlyDictionary<string, object?>> DefaultOffset() => Run($"SELECT LAG(v) OVER (ORDER BY i) AS result{Source}");
 
     /// <summary>Uses an explicit one-row offset.</summary>
     /// <returns>The final projected row.</returns>
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask<IReadOnlyDictionary<string, object?>> ConstantOffset() => Run("SELECT LAG(v, 1) OVER (ORDER BY i) AS result" + Source);
+    public ValueTask<IReadOnlyDictionary<string, object?>> ConstantOffset() => Run($"SELECT LAG(v, 1) OVER (ORDER BY i) AS result{Source}");
 
     /// <summary>Evaluates the offset for each input row.</summary>
     /// <returns>The final projected row.</returns>
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask<IReadOnlyDictionary<string, object?>> RowOffset() => Run("SELECT LAG(v, d) OVER (ORDER BY i) AS result" + Source);
+    public ValueTask<IReadOnlyDictionary<string, object?>> RowOffset() => Run($"SELECT LAG(v, d) OVER (ORDER BY i) AS result{Source}");
 
     /// <summary>Evaluates each offset while skipping null values.</summary>
     /// <returns>The final projected row.</returns>
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask<IReadOnlyDictionary<string, object?>> RowOffsetIgnoreNulls() => Run("SELECT LAG(v, d IGNORE NULLS) OVER (ORDER BY i) AS result" + Source);
+    public ValueTask<IReadOnlyDictionary<string, object?>> RowOffsetIgnoreNulls() => Run($"SELECT LAG(v, d IGNORE NULLS) OVER (ORDER BY i) AS result{Source}");
 
     /// <summary>Consumes the ordered window result for one LAG expression.</summary>
     /// <param name="sql">SQL query to evaluate.</param>
     /// <returns>The final projected row.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ValueTask<IReadOnlyDictionary<string, object?>> Run(string sql) =>
         Snapshot.QuerySql(sql, CancellationToken.None).LastAsync();
 }
