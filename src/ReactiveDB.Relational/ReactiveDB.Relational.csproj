@@ -9,5 +9,6 @@
     <InternalsVisibleTo Include="ReactiveDB.MySql" />
     <InternalsVisibleTo Include="ReactiveDB.PostgreSql" />
     <InternalsVisibleTo Include="ReactiveDB.SqlServer" />
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
   </ItemGroup>
 </Project>

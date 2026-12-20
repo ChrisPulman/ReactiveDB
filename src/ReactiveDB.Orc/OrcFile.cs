@@ -53,9 +53,6 @@ public static class OrcFile
     private const int VarintBits = 7;
 
     /// <summary>ORC or protobuf format constant.</summary>
-    private const int ShiftLimit = 70;
-
-    /// <summary>ORC or protobuf format constant.</summary>
     private const int MaximumKind = 18;
 
     /// <summary>ORC or protobuf format constant.</summary>
@@ -282,13 +279,7 @@ public static class OrcFile
             }
             else
             {
-                var length = wire switch
-                {
-                    1 => (ulong)Fixed64Bytes,
-                    SecondField => Varint(bytes, ref position),
-                    FifthField => (ulong)FourthField,
-                    _ => throw new FormatException("Unsupported protobuf wire type."),
-                };
+                var length = FieldLength(wire, bytes, ref position);
                 if (length > (ulong)(bytes.Length - position))
                 {
                     throw new FormatException("Truncated protobuf field.");
@@ -306,6 +297,32 @@ public static class OrcFile
         return fields;
     }
 
+    /// <summary>Resolves a fixed or length-delimited protobuf field.</summary>
+    /// <param name="wire">Protobuf wire type.</param>
+    /// <param name="bytes">Input containing a possible length prefix.</param>
+    /// <param name="position">Cursor immediately after the key.</param>
+    /// <returns>Number of payload bytes.</returns>
+    /// <exception cref="FormatException">The wire type is unsupported.</exception>
+    private static ulong FieldLength(ulong wire, ReadOnlySpan<byte> bytes, ref int position)
+    {
+        if (wire == 1)
+        {
+            return Fixed64Bytes;
+        }
+
+        if (wire == SecondField)
+        {
+            return Varint(bytes, ref position);
+        }
+
+        if (wire == FifthField)
+        {
+            return FourthField;
+        }
+
+        throw new FormatException("Unsupported protobuf wire type.");
+    }
+
     /// <summary>Reads an unsigned protobuf integer with overflow validation.</summary>
     /// <param name="bytes">Input.</param>
     /// <param name="position">Cursor.</param>
@@ -314,7 +331,8 @@ public static class OrcFile
     private static ulong Varint(ReadOnlySpan<byte> bytes, ref int position)
     {
         ulong value = 0;
-        for (var shift = 0; shift < ShiftLimit; shift += VarintBits)
+        var shift = 0;
+        while (true)
         {
             if (position >= bytes.Length)
             {
@@ -333,9 +351,9 @@ public static class OrcFile
             {
                 return value;
             }
-        }
 
-        throw new FormatException("Overflowing protobuf integer.");
+            shift += VarintBits;
+        }
     }
 
     /// <summary>Gets an optional scalar using protobuf last-value semantics.</summary>

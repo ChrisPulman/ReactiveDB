@@ -89,11 +89,7 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
                 throw new AggregateException("The transaction failed and rollback also failed.", failure, rollbackFailure);
             }
 
-            throw;
-        }
-        finally
-        {
-            _ = await session.CloseAsync().ConfigureAwait(false);
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
     }
 
@@ -167,7 +163,7 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
 
     /// <summary>Adapts the connection factory to provider-managed catalog commands.</summary>
     /// <param name="factory">Connection factory.</param>
-    private sealed class CatalogSource(Func<DbConnection> factory) : DbDataSource
+    internal sealed class CatalogSource(Func<DbConnection> factory) : DbDataSource
     {
         /// <inheritdoc/>
         public override string ConnectionString => string.Empty;

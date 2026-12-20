@@ -44,6 +44,16 @@ public sealed class DeltaLakeTests
         var actual = await snapshot.ReadAsync(Resolve, CancellationToken.None).ToArrayAsync();
         await Assert.That(actual.Length).IsEqualTo(1);
         await Assert.That(actual[0][ValueColumn]).IsEqualTo(1);
+        using var execution = new CancellationTokenSource();
+        using var enumeration = new CancellationTokenSource();
+        var linkedRowCount = 0;
+        await foreach (var row in snapshot.ReadAsync(Resolve, execution.Token).WithCancellation(enumeration.Token))
+        {
+            await Assert.That(row[ValueColumn]).IsEqualTo(1);
+            linkedRowCount++;
+        }
+
+        await Assert.That(linkedRowCount).IsEqualTo(actual.Length);
         await Assert.That(requests.Contains("old.parquet")).IsFalse();
     }
 

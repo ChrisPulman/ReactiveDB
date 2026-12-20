@@ -49,6 +49,17 @@ public sealed class ExcelWorkbookTests
             await Assert.That(rows[1].Length).IsEqualTo(0);
             await Assert.That(rows[2][1]).IsEqualTo(string.Empty);
             await Assert.That(file.CanRead).IsTrue();
+            using var execution = new CancellationTokenSource();
+            using var enumeration = new CancellationTokenSource();
+            file.Position = 0;
+            var linkedRowCount = 0;
+            await foreach (var row in ExcelWorkbook.ReadAsync(file, "Data", execution.Token).WithCancellation(enumeration.Token))
+            {
+                await Assert.That(row).IsNotNull();
+                linkedRowCount++;
+            }
+
+            await Assert.That(linkedRowCount).IsEqualTo(expectedRows);
             file.Position = 0;
             await Assert.That(async () => await ExcelWorkbook.ReadAsync(file, "Missing").ToArrayAsync()).Throws<InvalidDataException>();
         }

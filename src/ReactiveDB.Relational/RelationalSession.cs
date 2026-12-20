@@ -53,17 +53,20 @@ public sealed class RelationalSession
     {
         ArgumentNullException.ThrowIfNull(configure);
         cancellationToken.ThrowIfCancellationRequested();
+        int affected;
         Enter();
         try
         {
             await using var command = _connection.CreateCommand();
             Bind(command, configure, parameters);
-            return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             Exit();
         }
+
+        return affected;
     }
 
     /// <summary>Streams detached rows from a parameterized query.</summary>

@@ -143,6 +143,18 @@ public sealed class OrcFileTests
         await Assert.That(() => OrcFile.ReadMetadata(file)).Throws<FormatException>();
     }
 
+    /// <summary>Accepts the final legal varint byte without overflowing the unsigned accumulator.</summary>
+    /// <param name="encoded">Unknown field followed by a valid empty root.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("38FFFFFFFFFFFFFFFFFF012202080C3000")]
+    [Arguments("38808080808080808080002202080C3000")]
+    public async Task ReadsTenByteVarints(string encoded)
+    {
+        var metadata = OrcFile.ReadMetadata(FileWithFooter(Convert.FromHexString(encoded)));
+        await Assert.That(metadata.RowCount).IsEqualTo(0UL);
+        await Assert.That(metadata.Types.Count).IsEqualTo(1);
+    }
     /// <summary>Constructs uncompressed file framing around independent protobuf footer bytes.</summary>
     /// <param name="footer">Serialized footer.</param>
     /// <returns>Complete ORC file.</returns>

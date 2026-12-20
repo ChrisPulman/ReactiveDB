@@ -415,6 +415,41 @@ public sealed class RelationalDatabaseTests
             .Throws<InvalidOperationException>();
     }
 
+    /// <summary>Catalog sources never expose provider credentials or acquire a connection for metadata.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CatalogConnectionStringStaysPrivate()
+    {
+        await using var source = new RelationalDatabase.CatalogSource(static () => throw new InvalidOperationException());
+        await Assert.That(source.ConnectionString).IsEqualTo(string.Empty);
+    }
+
+    /// <summary>Exercises independent caller and enumerator cancellation at each reader boundary.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReaderCancellationScopes()
+    {
+        using var operation = new CancellationTokenSource();
+        using var enumeration = new CancellationTokenSource();
+        var database = new RelationalDatabase(CreateRows);
+        var rows = await database.QueryAsync(static command => command.CommandText = QuerySql, null, operation.Token).ToArrayAsync(enumeration.Token);
+        await Assert.That(rows.Length).IsEqualTo(ConnectionCount);
+        var tables = await SqliteLive.TablesAsync(database, "main", operation.Token).ToArrayAsync(enumeration.Token);
+        await Assert.That(tables.Length).IsEqualTo(ConnectionCount);
+        await database.TransactionAsync(
+            async (session, token) =>
+            {
+                var entries = await session.QueryAsync(static command => command.CommandText = QuerySql, null, token).ToArrayAsync(enumeration.Token);
+                await Assert.That(entries.Length).IsEqualTo(ConnectionCount);
+            },
+            operation.Token);
+        await using var connection = CreateRows();
+        await connection.OpenAsync(operation.Token);
+        await using var command = connection.CreateCommand();
+        var results = await RelationalSession.RowsAsync(command, null, operation.Token).ToArrayAsync(enumeration.Token);
+        await Assert.That(results.Length).IsEqualTo(ConnectionCount);
+    }
+
     /// <summary>Creates a two-row reader fixture including a database null.</summary>
     /// <returns>Recording provider connection.</returns>
     private static RecordingConnection CreateRows()
