@@ -38,9 +38,35 @@ internal static class TransferChecks
         }
 
         var imported = new Database { FileTransferRoot = root };
-        return await source.ExecuteSqlAsync("EXPORT DATABASE 'export' (FORMAT parquet)", CancellationToken.None).ConfigureAwait(false) == Rows
+        return await VerifyMultipleFilesAsync(root).ConfigureAwait(false)
+            && await source.ExecuteSqlAsync("EXPORT DATABASE 'export' (FORMAT parquet)", CancellationToken.None).ConfigureAwait(false) == Rows
             && await imported.ExecuteSqlAsync("IMPORT DATABASE 'export'", CancellationToken.None).ConfigureAwait(false) == Rows
             && await SameAsync(source, imported).ConfigureAwait(false);
+    }
+
+    /// <summary>Imports multiple CSV files through a glob and an explicit path.</summary>
+    /// <param name="root">The file transfer root.</param>
+    /// <returns>Whether all files were imported with their headers skipped.</returns>
+    private static async Task<bool> VerifyMultipleFilesAsync(string root)
+    {
+        var parts = Directory.CreateDirectory(Path.Combine(root, "parts")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(parts, "a.csv"), "id,label\n1,first\n", CancellationToken.None).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(parts, "b.csv"), "id,label\n2,second\n", CancellationToken.None).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(root, "extra.csv"), "id,label\n3,third\n", CancellationToken.None).ConfigureAwait(false);
+
+        var target = new Database { FileTransferRoot = root };
+        _ = await target.ExecuteSqlAsync("CREATE TABLE batches (id INTEGER PRIMARY KEY, label VARCHAR)", CancellationToken.None).ConfigureAwait(false);
+        const string copy = "COPY batches FROM ['parts/*.csv', 'extra.csv'] (HEADER true)";
+        if (await target.ExecuteSqlAsync(copy, CancellationToken.None).ConfigureAwait(false) != 3)
+        {
+            return false;
+        }
+
+        var rows = await target.Current.QuerySql("SELECT id, label FROM batches ORDER BY id", CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        return rows.Length == 3
+            && rows[0]["id"] is 1 && rows[0]["label"] is "first"
+            && rows[1]["id"] is 2 && rows[1]["label"] is "second"
+            && rows[2]["id"] is 3 && rows[2]["label"] is "third";
     }
 
     /// <summary>Compares the items table in two databases.</summary>
