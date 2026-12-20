@@ -82,7 +82,7 @@ public static partial class Parquet
                     element.Int(WriteValue6, 0);
                 }
 
-                WriteLogicalAnnotation(element, field.ClrType!);
+                WriteLogicalAnnotation(element, field.ClrType!, field.FieldId);
                 return;
             }
 
@@ -122,6 +122,7 @@ public static partial class Parquet
             }
         }
 
+        WriteFieldId(element, field.FieldId);
         element.Struct(Logical10, logical.Finish());
     }
 

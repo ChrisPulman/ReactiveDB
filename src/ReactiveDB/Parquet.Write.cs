@@ -142,7 +142,7 @@ public static partial class Parquet
             throw new ArgumentException("Schema must contain columns.", nameof(schema));
         }
 
-        return await WritePlannedAsync(rows, [.. fields], destination, (compression, writePageChecksums, dictionaryEncoding, null), cancellationToken).ConfigureAwait(false);
+        return await WritePlannedAsync(rows, [.. fields], destination, (compression, writePageChecksums, dictionaryEncoding, null), WriteValue1024, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Maps supported scalar schema types.</summary>
@@ -218,16 +218,16 @@ public static partial class Parquet
     /// <param name="fields">Validated top-level fields.</param>
     /// <param name="destination">Output stream.</param>
     /// <param name="options">Page codec, checksum and dictionary choices.</param>
+    /// <param name="rowGroupSize">Maximum buffered rows per group.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>Written row count.</returns>
-    /// <param name="rowGroupSize">Maximum buffered rows per group.</param>
     private static async ValueTask<long> WritePlannedAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         ParquetField[] fields,
         Stream destination,
         (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata) options,
-        CancellationToken cancellationToken,
-        int rowGroupSize = WriteValue1024)
+        int rowGroupSize,
+        CancellationToken cancellationToken)
     {
         var leaves = new List<WriteLeaf>();
         var nodes = new WriteNode[fields.Length];
@@ -238,7 +238,7 @@ public static partial class Parquet
         }
 
         using var compressor = options.Compression == ParquetCompression.Zstandard ? new ParquetZstandard.Encoder() : null;
-        var writer = new WriteOutput(nodes, [.. leaves], destination, options, compressor, cancellationToken, rowGroupSize);
+        var writer = new WriteOutput(nodes, [.. leaves], destination, options, compressor, rowGroupSize, cancellationToken);
         return await writer.Run(rows).ConfigureAwait(false);
     }
 
@@ -375,8 +375,8 @@ public static partial class Parquet
     /// <param name="leaves">Planned physical leaves in schema preorder.</param>
     /// <param name="destination">Output stream.</param>
     /// <param name="options">Page codec, checksum and dictionary choices.</param>
-    /// <param name="rowGroupSize">Maximum buffered rows per group.</param>
     /// <param name="compressor">Optional export-owned Zstandard compressor.</param>
+    /// <param name="rowGroupSize">Maximum buffered rows per group.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     private sealed class WriteOutput(
         WriteNode[] nodes,
@@ -384,8 +384,8 @@ public static partial class Parquet
         Stream destination,
         (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata) options,
         ParquetZstandard.Encoder? compressor,
-        CancellationToken cancellationToken,
-        int rowGroupSize)
+        int rowGroupSize,
+        CancellationToken cancellationToken)
     {
         /// <summary>Accumulated row group metadata.</summary>
         private readonly List<byte[]> _groups = [];

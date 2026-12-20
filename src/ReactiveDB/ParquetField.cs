@@ -140,6 +140,7 @@ public sealed class ParquetField
     /// <returns>A copy preserving the field shape and requiredness.</returns>
     public ParquetField WithFieldId(int fieldId) =>
         new(Name, Kind, Children) { ClrType = ClrType, Precision = Precision, Scale = Scale, Unit = Unit, IsAdjustedToUtc = IsAdjustedToUtc, IsRequired = IsRequired, FieldId = fieldId };
+
     /// <summary>Validates a nonempty uniquely named field list.</summary>
     /// <param name="fields">Fields to copy.</param>
     /// <returns>A detached array.</returns>
