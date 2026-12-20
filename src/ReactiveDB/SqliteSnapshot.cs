@@ -1,0 +1,269 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Text;
+
+namespace ReactiveDB;
+
+/// <summary>Reads immutable, standalone SQLite format 3 snapshots without native code.</summary>
+/// <remarks>Does not recover journals, apply WAL, interpret SQL definitions, or read WITHOUT ROWID tables.
+/// The caller must supply a consistent snapshot and keep a supplied stream immutable until disposal.</remarks>
+[DebuggerDisplay("Pages = {PageCount}, PageSize = {PageSize}")]
+public sealed partial class SqliteSnapshot : IAsyncDisposable
+{
+    /// <summary>Maximum permitted record allocation (64 MiB).</summary>
+    private const int MaximumRecordBytes = 67_108_864;
+
+    /// <summary>Immutable snapshot stream.</summary>
+    private readonly Stream _stream;
+
+    /// <summary>Whether the caller retains stream ownership.</summary>
+    private readonly bool _leaveOpen;
+
+    /// <summary>Serializes stream positioning and reads.</summary>
+    private readonly SemaphoreSlim _readGate = new(1, 1);
+
+    /// <summary>Strict text decoder selected by the header.</summary>
+    private readonly Encoding _encoding;
+
+    /// <summary>Usable bytes per page.</summary>
+    private readonly int _usable;
+
+    /// <summary>Atomic disposal latch.</summary>
+    private int _disposed;
+
+    /// <summary>Initializes a new instance of the SqliteSnapshot class from validated metadata.</summary>
+    /// <param name="stream">Stream input.</param>
+    /// <param name="leaveOpen">LeaveOpen input.</param>
+    /// <param name="pageSize">PageSize input.</param>
+    /// <param name="pageCount">PageCount input.</param>
+    /// <param name="reserved">Reserved input.</param>
+    /// <param name="encoding">Encoding input.</param>
+    private SqliteSnapshot(Stream stream, bool leaveOpen, int pageSize, uint pageCount, int reserved, Encoding encoding)
+    {
+        _stream = stream;
+        _leaveOpen = leaveOpen;
+        PageSize = pageSize;
+        PageCount = pageCount;
+        _usable = pageSize - reserved;
+        _encoding = encoding;
+    }
+
+    /// <summary>Gets the page size in bytes.</summary>
+    public int PageSize { get; }
+
+    /// <summary>Gets the number of pages in the snapshot.</summary>
+    public uint PageCount { get; }
+
+    /// <summary>Opens a standalone snapshot file, denying write sharing and rejecting journal sidecars.</summary>
+    /// <param name="path">Snapshot path.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The reader owning the file.</returns>
+    public static async ValueTask<SqliteSnapshot> OpenAsync(string path, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        path = Path.GetFullPath(path);
+        RejectSidecars(path);
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, DefaultBufferSize, FileOptions.Asynchronous | FileOptions.RandomAccess);
+        try
+        {
+            RejectSidecars(path);
+            return await OpenAsync(stream, false, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            CloseFailedOpen(stream);
+            throw;
+        }
+    }
+
+    /// <summary>Opens a readable, seekable immutable snapshot stream.</summary>
+    /// <param name="stream">Caller-provided standalone database snapshot.</param>
+    /// <param name="leaveOpen">Whether disposal leaves the stream open.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The snapshot reader. Failed opens leave ownership with the caller.</returns>
+    /// <exception cref="ArgumentException">The stream cannot provide seekable reads.</exception>
+    /// <exception cref="InvalidDataException">The snapshot header is malformed or truncated.</exception>
+    public static async ValueTask<SqliteSnapshot> OpenAsync(Stream stream, bool leaveOpen, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (!stream.CanRead || !stream.CanSeek)
+        {
+            throw new ArgumentException("A readable, seekable snapshot stream is required.", nameof(stream));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var header = new byte[HeaderBytes];
+        stream.Position = 0;
+        try
+        {
+            await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
+        }
+        catch (EndOfStreamException ex)
+        {
+            throw new InvalidDataException("Truncated SQLite header.", ex);
+        }
+
+        var pageSize = ValidateLayout(header);
+        var pages = ValidateLength(header, stream.Length, pageSize);
+        var encoding = ReadEncoding(header);
+        return new(stream, leaveOpen, pageSize, pages, header[ReservedOffset], encoding);
+    }
+
+    /// <summary>Enumerates the sqlite_schema catalog.</summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Catalog entries.</returns>
+    public async IAsyncEnumerable<SqliteSchemaEntry> ReadSchemaAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var row in ReadTreeAsync(1, cancellationToken).ConfigureAwait(false))
+        {
+            yield return DecodeSchema(row);
+        }
+    }
+
+    /// <summary>Streams physical records of a rowid table in rowid order.</summary>
+    /// <param name="tableName">Table name, matched without case sensitivity.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Table records.</returns>
+    /// <exception cref="ArgumentException">The table name is empty.</exception>
+    public IAsyncEnumerable<SqliteRow> ReadTableAsync(string tableName, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
+        return ReadTableCoreAsync(tableName, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        if (!_leaveOpen)
+        {
+            await _stream.DisposeAsync().ConfigureAwait(false);
+        }
+
+        _readGate.Dispose();
+    }
+
+    /// <summary>Closes a read-only file after header validation fails.</summary>
+    /// <param name="stream">Untransferred snapshot file.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CloseFailedOpen(FileStream stream) => stream.Dispose();
+
+    /// <summary>Rejects snapshots accompanied by transaction state.</summary>
+    /// <param name="path">Path input.</param>
+    /// <exception cref="NotSupportedException">The storage layout is unsupported.</exception>
+    private static void RejectSidecars(string path)
+    {
+        if (File.Exists($"{path}-wal") || File.Exists($"{path}-journal") || File.Exists($"{path}-shm"))
+        {
+            throw new NotSupportedException("SQLite sidecars require recovery or checkpointing before snapshot export.");
+        }
+    }
+
+    /// <summary>Looks up a table and enumerates its tree.</summary>
+    /// <param name="tableName">TableName input.</param>
+    /// <param name="cancellationToken">CancellationToken input.</param>
+    /// <returns>Physical table records.</returns>
+    /// <exception cref="ArgumentException">The requested name does not identify readable table storage.</exception>
+    /// <exception cref="NotSupportedException">The storage layout is unsupported.</exception>
+    private async IAsyncEnumerable<SqliteRow> ReadTableCoreAsync(string tableName, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        SqliteSchemaEntry? table = null;
+        await foreach (var entry in ReadSchemaAsync(cancellationToken).ConfigureAwait(false))
+        {
+            if (entry.Type == "table" && string.Equals(entry.Name, tableName, StringComparison.OrdinalIgnoreCase))
+            {
+                table = entry;
+            }
+        }
+
+        if (table is null)
+        {
+            throw new ArgumentException("SQLite table was not found.", nameof(tableName));
+        }
+
+        if (table.RootPage == 0)
+        {
+            throw new NotSupportedException("Virtual tables do not have readable rowid storage.");
+        }
+
+        await foreach (var row in ReadTreeAsync(table.RootPage, cancellationToken).ConfigureAwait(false))
+        {
+            yield return row;
+        }
+    }
+
+    /// <summary>Validates one catalog record.</summary>
+    /// <param name="row">Row input.</param>
+    /// <returns>Validated catalog entry.</returns>
+    /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
+    private SqliteSchemaEntry DecodeSchema(SqliteRow row)
+    {
+        var v = row.Values;
+        if (v.Count != SchemaColumnCount || v[0] is not string type || v[1] is not string name || v[SchemaTableNameIndex] is not string table)
+        {
+            throw new InvalidDataException("Invalid SQLite schema names.");
+        }
+
+        var root = ValidateSchemaStorage(v);
+        return new(type, name, table, root, (string?)v[SchemaSqlIndex]);
+    }
+
+    /// <summary>Checks catalog storage metadata.</summary>
+    /// <param name="values">Catalog field values.</param>
+    /// <returns>Validated root page.</returns>
+    /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
+    private uint ValidateSchemaStorage(IReadOnlyList<object?> values)
+    {
+        if (values[SchemaRootIndex] is not long root || root < 0 || root > PageCount)
+        {
+            throw new InvalidDataException("Invalid SQLite schema root.");
+        }
+
+        if (values[SchemaSqlIndex] is not null && values[SchemaSqlIndex] is not string)
+        {
+            throw new InvalidDataException("Invalid SQLite schema SQL field.");
+        }
+
+        return (uint)root;
+    }
+
+    /// <summary>Reads exactly one validated page under the stream gate.</summary>
+    /// <param name="number">Number input.</param>
+    /// <param name="cancellationToken">CancellationToken input.</param>
+    /// <returns>Complete page bytes.</returns>
+    /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
+    private async ValueTask<byte[]> ReadPageAsync(uint number, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (number == 0 || number > PageCount)
+        {
+            throw new InvalidDataException("SQLite page reference is out of range.");
+        }
+
+        var page = new byte[PageSize];
+        await _readGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _stream.Position = ((long)number - 1) * PageSize;
+            await _stream.ReadExactlyAsync(page, cancellationToken).ConfigureAwait(false);
+        }
+        catch (EndOfStreamException ex)
+        {
+            throw new InvalidDataException("Truncated SQLite page.", ex);
+        }
+        finally
+        {
+            _ = _readGate.Release();
+        }
+
+        return page;
+    }
+}
