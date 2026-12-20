@@ -36,17 +36,7 @@ if (!await Smoke.SpatialChecks.VerifyAsync().ConfigureAwait(false))
 
 var database = new Database();
 
-if (!await Smoke.WindowOrdinalChecks.VerifyAsync(database).ConfigureAwait(false))
-{
-    return 1;
-}
-
-if (!await Smoke.VectorizedGroupChecks.VerifyAsync(database).ConfigureAwait(false))
-{
-    return 1;
-}
-
-if (!await Smoke.VectorizedSortChecks.VerifyAsync(database).ConfigureAwait(false))
+if (!await Smoke.SqlExecutionChecks.VerifyAsync(database).ConfigureAwait(false))
 {
     return 1;
 }

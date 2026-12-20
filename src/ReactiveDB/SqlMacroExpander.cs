@@ -11,6 +11,9 @@ namespace ReactiveDB;
 /// <remarks>Only identifier tokens that are not qualified are substituted, so constants, quoted text and <c>t.x</c> column references are unchanged.</remarks>
 internal static class SqlMacroExpander
 {
+    /// <summary>Maximum total substituted UTF-16 code units per expansion pass.</summary>
+    internal const int MaximumCharacters = 1_048_576;
+
     /// <summary>Maximum number of expansion passes before a macro is treated as recursive.</summary>
     private const int Budget = 32;
 
@@ -24,17 +27,18 @@ internal static class SqlMacroExpander
 
     /// <summary>Replaces macro calls until none remain.</summary>
     /// <param name="sql">Comment-free statement.</param>
-    /// <param name="macros">Visible macros.</param>
+    /// <param name="macros">Persistent macros.</param>
+    /// <param name="temporary">Database-local overrides.</param>
     /// <returns>Expanded statement.</returns>
     /// <exception cref="FormatException">Wrong arity, a misplaced table macro, an unclosed call or recursive expansion.</exception>
-    internal static string Expand(string sql, ImmutableDictionary<string, SqlMacro> macros)
+    internal static string Expand(string sql, ImmutableDictionary<string, SqlMacro> macros, ImmutableDictionary<string, SqlMacro>? temporary = null)
     {
-        if (macros.IsEmpty)
+        if (macros.IsEmpty && temporary is not { IsEmpty: false })
         {
             return sql;
         }
 
-        var edits = Expansions(sql, macros);
+        var edits = Expansions(sql, macros, temporary);
         for (var pass = 0; edits.Count != 0; pass++)
         {
             if (pass == Budget)
@@ -43,7 +47,7 @@ internal static class SqlMacroExpander
             }
 
             sql = SqlTokens.Apply(sql, edits);
-            edits = Expansions(sql, macros);
+            edits = Expansions(sql, macros, temporary);
         }
 
         return sql;
@@ -69,17 +73,25 @@ internal static class SqlMacroExpander
 
     /// <summary>Finds the outermost macro calls in one pass.</summary>
     /// <param name="sql">Statement text.</param>
-    /// <param name="macros">Visible macros.</param>
+    /// <param name="macros">Persistent macros.</param>
+    /// <param name="temporary">Database-local overrides.</param>
     /// <returns>Replacement edits.</returns>
-    private static List<SqlEdit> Expansions(string sql, ImmutableDictionary<string, SqlMacro> macros)
+    private static List<SqlEdit> Expansions(string sql, ImmutableDictionary<string, SqlMacro> macros, ImmutableDictionary<string, SqlMacro>? temporary)
     {
         var tokens = SqlTokens.Tokenize(sql);
         var edits = new List<SqlEdit>();
+        var remaining = MaximumCharacters;
         for (var index = 0; index < tokens.Count - 1; index++)
         {
-            if (IsCall(tokens, index) && macros.TryGetValue(SqlTokens.Text(sql, tokens[index]), out var macro))
+            if (!IsCall(tokens, index))
             {
-                index = Expand(sql, tokens, index, macro, edits);
+                continue;
+            }
+
+            var name = SqlTokens.Text(sql, tokens[index]);
+            if (temporary?.TryGetValue(name, out var macro) == true || macros.TryGetValue(name, out macro))
+            {
+                index = Expand(sql, tokens, index, macro, edits, ref remaining);
             }
         }
 
@@ -92,9 +104,10 @@ internal static class SqlMacroExpander
     /// <param name="index">Macro name token.</param>
     /// <param name="macro">Called macro.</param>
     /// <param name="edits">Destination edits.</param>
+    /// <param name="remaining">Remaining replacement budget in this pass.</param>
     /// <returns>Index of the closing parenthesis.</returns>
     /// <exception cref="FormatException">An unclosed call, wrong arity or a misplaced table macro.</exception>
-    private static int Expand(string sql, List<SqlToken> tokens, int index, SqlMacro macro, List<SqlEdit> edits)
+    private static int Expand(string sql, List<SqlToken> tokens, int index, SqlMacro macro, List<SqlEdit> edits, ref int remaining)
     {
         var close = SqlTokens.Matching(tokens, index + 1);
         if (close < 0)
@@ -104,7 +117,8 @@ internal static class SqlMacroExpander
 
         var arguments = SqlMacroSyntax.Split(sql[(tokens[index + 1].Start + 1)..tokens[close].Start]);
         var signature = SqlMacroArguments.Bind(macro, arguments, out var ordered);
-        var text = signature.Substitute(ordered);
+        var text = signature.Substitute(ordered, remaining);
+        remaining -= text.Length;
         if (macro.Table)
         {
             text = Relation(sql, tokens, index, close, macro, text);

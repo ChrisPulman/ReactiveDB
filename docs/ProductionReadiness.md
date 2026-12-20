@@ -22,8 +22,10 @@ Issue counts measure tracking status, not the percentage of product functionalit
 ### SQL binding
 
 R14 now includes [macro defaults and overloads](SqlMacroArguments.md) and
-[search path membership](SearchPathFunction.md). Remaining macro work includes
-typed parameters, temporary definitions and lexical scoping across nested queries.
+[search path membership](SearchPathFunction.md). [Typed and temporary macros](SqlMacroArguments.md) support scalar and table calls,
+snapshot rollback, temporary shadowing and lexical names in lambdas and list
+comprehensions. General lexical scoping across nested queries and schema-qualified
+macro resolution remain open.
 
 ### Interoperability boundary
 

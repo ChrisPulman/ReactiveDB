@@ -23,6 +23,9 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
         ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase),
         ImmutableDictionary.Create<string, SqlMacro>(StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>Gets database-local macros that shadow persisted definitions and never enter a journal or checkpoint.</summary>
+    internal ImmutableDictionary<string, SqlMacro> TemporaryMacros { get; init; } = ImmutableDictionary.Create<string, SqlMacro>(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Gets a value indicating whether the catalog holds a temporary relation. It is never stored, because temporary relations are not persisted.</summary>
     internal bool HasTemporary { get; init; }
 

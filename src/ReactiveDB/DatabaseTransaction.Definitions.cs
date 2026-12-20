@@ -118,28 +118,47 @@ public sealed partial class DatabaseTransaction
     {
         var groups = match.Groups;
         var name = groups["name"].Value;
-        var exists = _definitions.Macros.ContainsKey(name);
+        var temporary = groups["temporary"].Success;
         if (!groups["body"].Success)
         {
-            _definitions = exists || groups[Optional].Success
-                ? _definitions with { Macros = _definitions.Macros.Remove(name) }
-                : throw new KeyNotFoundException($"Unknown macro '{name}'.");
+            DropMacro(name, temporary || _definitions.TemporaryMacros.ContainsKey(name), groups[Optional].Success);
             return;
         }
 
+        var catalog = temporary ? _definitions.TemporaryMacros : _definitions.Macros;
         if (groups["replace"].Success && groups[Preserve].Success)
         {
             throw new FormatException("Cannot combine OR REPLACE with IF NOT EXISTS.");
         }
 
         var macro = SqlMacro.Create(match);
-        if (exists && !groups["replace"].Success)
+        if (catalog.ContainsKey(name) && !groups["replace"].Success)
         {
             _ = groups[Preserve].Success ? macro : throw new InvalidOperationException($"Macro '{name}' already exists.");
             return;
         }
 
-        _definitions = _definitions with { Macros = _definitions.Macros.SetItem(name, macro) };
+        _definitions = temporary
+            ? _definitions with { TemporaryMacros = catalog.SetItem(name, macro) }
+            : _definitions with { Macros = catalog.SetItem(name, macro) };
+    }
+
+    /// <summary>Removes a definition from the selected scope.</summary>
+    /// <param name="name">Macro name.</param>
+    /// <param name="temporary">Whether the temporary catalog is targeted.</param>
+    /// <param name="optional">Whether a missing name is allowed.</param>
+    /// <exception cref="KeyNotFoundException">The required macro is absent.</exception>
+    private void DropMacro(string name, bool temporary, bool optional)
+    {
+        var catalog = temporary ? _definitions.TemporaryMacros : _definitions.Macros;
+        if (!optional && !catalog.ContainsKey(name))
+        {
+            throw new KeyNotFoundException($"Unknown macro '{name}'.");
+        }
+
+        _definitions = temporary
+            ? _definitions with { TemporaryMacros = catalog.Remove(name) }
+            : _definitions with { Macros = catalog.Remove(name) };
     }
 
     /// <summary>Creates or drops a user schema.</summary>

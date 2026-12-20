@@ -1013,9 +1013,11 @@ Detect direct and indirect recursive expansion unless a separately supported rec
 
 ### 06.11 SQL macros and named types
 
-**Target** supports scalar macros through `CREATE MACRO name(parameters) AS expression`, table macros through `AS TABLE query`, and the accepted `CREATE FUNCTION` alias. Support temporary, replacement and conditional forms consistently. Parameters have lexical scope, optional declared types and default expressions where supported. Bind positional and named arguments, reject duplicate arguments and missing required parameters, and reject ambiguous overload selection. Expand parsed syntax trees with hygienic substitution. Never implement macro expansion through SQL string replacement.
+**Target** supports scalar macros through `CREATE MACRO name(parameters) AS expression`, table macros through `AS TABLE query`, and the accepted `CREATE FUNCTION` alias. A parameter may be untyped or declared as `x INTEGER`; typed and untyped parameters may be mixed, including parameters with defaults. Bind positional and named arguments, reject duplicate arguments and missing required parameters, and use defaults for omitted optional parameters. Convert each supplied or defaulted typed argument with the same semantics and errors as an explicit `CAST` to its declared type. Untyped arguments retain their bound type. Overloads may differ in arity; select a unique applicable overload after accounting for defaults and named arguments, and reject ambiguous calls. Expand parsed syntax trees with hygienic substitution. Never implement macro expansion through SQL string replacement.
 
-A scalar macro produces one scalar expression and a table macro produces a relation with bound output columns. Macro expansion must respect caller correlation while keeping parameter references distinct from same-named columns. Detect recursive expansion and enforce a bounded expansion budget. Persist the definition and dependency identities. Native AOT execution uses the same interpreted or statically compiled expression machinery as ordinary SQL and cannot require runtime assembly generation.
+Support `CREATE [OR REPLACE] TEMP MACRO`, `CREATE [OR REPLACE] TEMPORARY MACRO`, and the corresponding `FUNCTION` aliases. Temporary definitions shadow permanent definitions with the same name for the lifetime of the database instance and are not persisted. `DROP MACRO` removes the visible definition; `DROP TEMP MACRO` explicitly removes the temporary definition, revealing any permanent definition it shadowed. Creation, replacement and dropping publish catalog changes through database snapshots, so already acquired snapshots retain their visible definitions. Conditional forms follow the same namespace and visibility rules.
+
+A scalar macro produces one scalar expression and a table macro produces a relation with bound output columns. Macro expansion must respect caller correlation while keeping parameter references distinct from same-named columns. Lambda and list-comprehension variables introduce inner lexical scopes and shadow same-named macro parameters in their bodies; substitution must not capture them or caller expressions. Detect recursive expansion and enforce a bounded expansion budget. Persist permanent definitions and dependency identities. Native AOT execution uses the same interpreted or statically compiled expression machinery as ordinary SQL and cannot require runtime assembly generation.
 
 **Target** supports `CREATE TYPE name AS ENUM (...)`, named structural types and aliases over supported logical types. Reject duplicate enum labels, invalid recursive definitions and aliases to unavailable types. Persist enum label order and stable type identity. Assignment, casts and comparisons must follow the type-system chapter, including whether two structurally equal named types are assignment-compatible. Dropping a type used by a column, cast, macro or view must fail under `RESTRICT`. Altering enum labels requires an explicit encoding and ordering migration contract before acceptance.
 
@@ -1108,6 +1110,23 @@ SELECT * FROM rows_after(2) ORDER BY i;
 ```
 
 Expect scalar `6` and table rows `3`, `4`. Wrong arity and recursive expansion fail with binding diagnostics.
+
+**DDL-12a** verifies typed parameters, defaults, overloads and temporary visibility.
+
+```sql
+CREATE MACRO add_to(x INTEGER, y := 2) AS x + y;
+SELECT add_to('3'), add_to('3', 4);
+CREATE MACRO pick(x) AS x, (x, y) AS x + y;
+SELECT pick(2), pick(2, 3);
+CREATE TEMP MACRO pick(x) AS x * 10;
+SELECT pick(2);
+DROP TEMP MACRO pick;
+SELECT pick(2);
+```
+
+Expect `(5, 7)`, `(2, 5)`, `20`, then `2`. An invalid conversion to `INTEGER` fails as the equivalent `CAST` would. Also verify mixed typed and untyped defaults, ambiguous overloads, `TEMPORARY` and `FUNCTION` aliases, replacement, ordinary `DROP MACRO`, and visibility from snapshots acquired before and after each catalog change. A reopened database has only permanent definitions.
+
+**DDL-12b** verifies that nested lambda and comprehension variables shadow macro parameters while unshadowed references still use the argument. Include correlated caller expressions and nested scopes to detect accidental capture.
 
 **DDL-13** verifies persistent named types.
 
@@ -2469,7 +2488,7 @@ Provide the following unary wrappers with the corresponding aggregate semantics 
 
 `list_reduce(L,lambda[,initial])` and `array_reduce` perform a left fold. The lambda receives accumulator, child and optional one based source position. Without an initial value, seed with the first element and start reduction at the second. Empty unseeded reduction fails. An explicit null initial value is a supplied seed. Empty seeded reduction returns that seed. Bind accumulator and child conversions before evaluation and reject incompatible result recurrence types.
 
-Accept both `lambda x: expression` and `x -> expression`, with parenthesized parameter lists where needed. Resolve the innermost lambda parameter before outer lambda parameters, then query columns and parameters according to the SQL binder rules. Reject duplicate parameter names case insensitively. A lambda is a bound SQL expression and shall not require runtime C# compilation, reflection emit or dynamic invocation.
+Accept both `lambda x: expression` and `x -> expression`, with parenthesized parameter lists where needed. Resolve the innermost lambda or comprehension variable before enclosing lexical scopes, including macro parameters, then query columns and parameters according to the SQL binder rules. Reject duplicate parameter names case insensitively. A lambda is a bound SQL expression and shall not require runtime C# compilation, reflection emit or dynamic invocation.
 
 `[expression FOR x IN L IF predicate]` filters then transforms. `[expression FOR x,i IN L]` exposes the original one based position. Null list input returns null and an empty list returns an empty list. Nested comprehensions establish independent lexical scopes. Correlated columns remain dependencies of the containing expression and shall participate in reactive invalidation.
 
