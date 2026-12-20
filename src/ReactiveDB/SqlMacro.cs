@@ -72,6 +72,6 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
             }
         }
 
-        return new SqlMacro(name, signatures, $"CREATE MACRO {name}{string.Join(", ", declarations)}");
+        return new(name, signatures, $"CREATE MACRO {name}{string.Join(", ", declarations)}");
     }
 }

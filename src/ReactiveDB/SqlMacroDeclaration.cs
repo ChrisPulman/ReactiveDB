@@ -16,13 +16,10 @@ internal static class SqlMacroDeclaration
     {
         text = text.Trim();
         var tokens = SqlTokens.Tokenize(text);
-        if (SqlTokens.Text(text, tokens[0]) != "(")
-        {
-            throw new FormatException("Expected macro parameters.");
-        }
 
+        // Both the creation grammar and the overload separator require the opening
+        // parenthesis. Split has already validated all matching delimiters.
         var close = SqlTokens.Matching(tokens, 0);
-
         var entries = SqlMacroSyntax.Split(text[1..tokens[close].Start]);
         var (parameters, defaults) = Parameters(name, entries);
 
@@ -66,6 +63,7 @@ internal static class SqlMacroDeclaration
     /// <param name="name">Macro name.</param>
     /// <param name="entries">Parameter declarations.</param>
     /// <returns>Names and defaults.</returns>
+    /// <exception cref="FormatException">An argument name or default is invalid.</exception>
     private static (string[] Parameters, string[] Defaults) Parameters(string name, string[] entries)
     {
         var parameters = new string[entries.Length];
@@ -127,4 +125,3 @@ internal static class SqlMacroDeclaration
         text.StartsWith(keyword, StringComparison.OrdinalIgnoreCase)
         && (text.Length == keyword.Length || (!char.IsLetterOrDigit(text[keyword.Length]) && text[keyword.Length] != '_'));
 }
-

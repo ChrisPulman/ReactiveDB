@@ -12,14 +12,11 @@ internal static class SqlMacroSyntax
     /// <returns>First assignment or minus one.</returns>
     internal static int Assignment(string text)
     {
-        var end = 0;
-        while (end < text.Length && (char.IsLetterOrDigit(text[end]) || text[end] == '_'))
-        {
-            end++;
-        }
-
-        var tail = text.AsSpan(end).TrimStart();
-        return tail.StartsWith(":=") || tail.StartsWith("=>") ? text.Length - tail.Length : -1;
+        var span = text.AsSpan();
+        var end = span.IndexOfAny("('\"[{");
+        var prefix = end < 0 ? span : span[..end];
+        var colon = prefix.IndexOf(":=", StringComparison.Ordinal);
+        return colon >= 0 ? colon : prefix.IndexOf("=>", StringComparison.Ordinal);
     }
 
     /// <summary>Splits top-level arguments or declarations.</summary>
@@ -44,18 +41,7 @@ internal static class SqlMacroSyntax
             {
                 index = EndQuote(text, index);
             }
-            else if (c is '(' or '[' or '{')
-            {
-                (stack ??= new()).Push(c switch { '(' => ')', '[' => ']', _ => '}' });
-            }
-            else if (c is ')' or ']' or '}')
-            {
-                if (stack is not { Count: > 0 } || stack.Pop() != c)
-                {
-                    throw new FormatException("Mismatched delimiter in macro.");
-                }
-            }
-            else if (c == ',' && stack is not { Count: > 0 } && (!declarations || IsSignature(text, index + 1)))
+            else if (Separate(c, ref stack) && IsBoundary(text, index + 1, declarations))
             {
                 (parts ??= []).Add(Fragment(text, start, index));
                 start = index + 1;
@@ -71,22 +57,37 @@ internal static class SqlMacroSyntax
         return parts is null ? [last] : [.. parts, last];
     }
 
+    /// <summary>Tracks paired delimiters and finds commas at depth zero.</summary>
+    /// <param name="c">Current character.</param>
+    /// <param name="stack">Expected closing characters.</param>
+    /// <returns>Whether this is an outer comma.</returns>
+    /// <exception cref="FormatException">A closing delimiter has no matching opening delimiter.</exception>
+    private static bool Separate(char c, ref Stack<char>? stack)
+    {
+        const string openings = "([{";
+        const string closings = ")]}";
+        var position = openings.IndexOf(c, StringComparison.Ordinal);
+        if (position >= 0)
+        {
+            (stack ??= new()).Push(closings[position]);
+        }
+        else if (closings.Contains(c, StringComparison.Ordinal) && (stack is not { Count: > 0 } || stack.Pop() != c))
+        {
+            throw new FormatException("Mismatched delimiter in macro.");
+        }
+
+        return c == ',' && stack is not { Count: > 0 };
+    }
+
     /// <summary>Identifies a second signature after a top-level comma.</summary>
     /// <param name="text">Declaration text.</param>
     /// <param name="start">Start after comma.</param>
-    /// <returns>Whether a parenthesized parameter list followed by AS begins here.</returns>
-    private static bool IsSignature(string text, int start)
+    /// <param name="declarations">Whether a declaration is being read.</param>
+    /// <returns>Whether this separates two expressions or signatures.</returns>
+    private static bool IsBoundary(string text, int start, bool declarations)
     {
         var rest = text.AsSpan(start).TrimStart();
-        if (rest.IsEmpty || rest[0] != '(')
-        {
-            return rest.IsEmpty;
-        }
-
-        var value = rest.ToString();
-        var tokens = SqlTokens.Tokenize(value);
-        var close = SqlTokens.Matching(tokens, 0);
-        return close >= 0 && SqlTokens.Text(value, tokens[close + 1]).Equals("AS", StringComparison.OrdinalIgnoreCase);
+        return !declarations || rest.IsEmpty || rest[0] == '(';
     }
 
     /// <summary>Reads a nonempty expression.</summary>
@@ -111,15 +112,17 @@ internal static class SqlMacroSyntax
         var quote = text[start];
         for (var index = start + 1; index < text.Length; index++)
         {
-            if (text[index] == quote)
+            if (text[index] != quote)
             {
-                if (index + 1 == text.Length || text[index + 1] != quote)
-                {
-                    return index;
-                }
-
-                index++;
+                continue;
             }
+
+            if (index + 1 == text.Length || text[index + 1] != quote)
+            {
+                return index;
+            }
+
+            index++;
         }
 
         throw new FormatException("Unterminated macro literal.");

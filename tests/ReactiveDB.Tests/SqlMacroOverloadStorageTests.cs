@@ -12,6 +12,7 @@ public sealed class SqlMacroOverloadStorageTests
     /// <summary>Defaults and named arguments survive both recovery paths.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task OverloadsSurviveReplayAndCheckpoint() => WithPathAsync(static async path =>
     {
         var token = CancellationToken.None;
@@ -37,6 +38,7 @@ public sealed class SqlMacroOverloadStorageTests
     /// <summary>Replacement and removal persist while legacy definitions retain their canonical form.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ReplacementDropAndLegacyRoundTrip() => WithPathAsync(static async path =>
     {
         var token = CancellationToken.None;

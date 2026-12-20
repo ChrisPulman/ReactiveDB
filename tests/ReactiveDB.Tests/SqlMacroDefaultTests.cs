@@ -28,5 +28,6 @@ public sealed class SqlMacroDefaultTests
     [Arguments("CREATE MACRO increment(x, y := 2) AS x + y; CREATE MACRO nested(x := increment(3)) AS x * 2", "SELECT nested() AS v", "10")]
     [Arguments("CREATE MACRO increment(x, y := 2) AS x + y", "SELECT increment(increment(1)) AS v", "5")]
     [Arguments("CREATE MACRO constant() AS 42", "SELECT constant() AS v", "42")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task Reads(string setup, string query, string expected) => ReadsAsync(setup, query, expected);
 }

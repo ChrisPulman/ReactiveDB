@@ -32,11 +32,13 @@ public sealed class SqlMacroArgumentErrorTests
     [Arguments("SELECT combine(:= 1)")]
     [Arguments("SELECT combine(1a := 1)")]
     [Arguments("SELECT combine(a b => 1)")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task RejectsInvalidArguments(string sql) => RejectsAsync(Setup, sql, typeof(FormatException));
 
     /// <summary>Rejects argument counts that fall between disjoint overloads.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task RejectsUnmatchedOverloadArity() => RejectsAsync(
         "CREATE MACRO choose (a) AS a, (a, b, c) AS a + b + c",
         "SELECT choose(1, 2)",

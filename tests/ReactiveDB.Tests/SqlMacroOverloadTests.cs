@@ -23,5 +23,6 @@ public sealed class SqlMacroOverloadTests
     [Arguments("CREATE FUNCTION calc(x) AS x, (x, y) AS x + y; CREATE OR REPLACE FUNCTION calc() AS 10, (x, y := 3) AS x * y", "SELECT calc(4) AS v", "12")]
     [Arguments("CREATE MACRO calc() AS 10, (x, y := 3) AS x * y; CREATE MACRO IF NOT EXISTS calc(x) AS 0, (x, y) AS 0", "SELECT calc(4) AS v", "12")]
     [Arguments("CREATE FUNCTION calc() AS 10, (x, y := 3) AS x * y; DROP FUNCTION calc; CREATE MACRO calc() AS 4, (x) AS x + 1", "SELECT calc(4) AS v", "5")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task SelectsOverload(string setup, string query, string expected) => ReadsAsync(setup, query, expected);
 }

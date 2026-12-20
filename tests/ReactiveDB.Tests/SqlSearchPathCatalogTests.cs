@@ -19,10 +19,11 @@ public sealed class SqlSearchPathCatalogTests
     {
         var database = new Database();
         await SetupAsync(database, "CREATE SCHEMA reporting; SET search_path = 'reporting,main'");
+        const int schemaCount = 2;
         var flag = implicitSchemas ? "true" : "false";
         var row = await database.Current.QuerySql($"SELECT current_schemas({flag}) AS p", CancellationToken.None).SingleAsync();
         var schemas = (IReadOnlyList<object?>)row["p"]!;
-        await Assert.That(schemas.Count).IsEqualTo(2);
+        await Assert.That(schemas.Count).IsEqualTo(schemaCount);
         await Assert.That(schemas[0]).IsEqualTo("reporting");
         await Assert.That(schemas[1]).IsEqualTo("main");
         await SetupAsync(database, "SET search_path = 'main,reporting'");
@@ -43,7 +44,9 @@ public sealed class SqlSearchPathCatalogTests
     public async Task MembershipPerRow()
     {
         var database = new Database();
-        await SetupAsync(database, "CREATE SCHEMA reporting; CREATE TABLE inputs (id INTEGER, catalog VARCHAR, schema_name VARCHAR); INSERT INTO inputs VALUES (1, 'REACTIVEDB', 'REPORTING'), (2, 'reactivedb', 'main'), (3, 'other', 'reporting'), (4, NULL, 'reporting'), (5, 'reactivedb', NULL); SET search_path = 'reporting'");
+        await SetupAsync(database, "CREATE SCHEMA reporting; CREATE TABLE inputs (id INTEGER, catalog VARCHAR, schema_name VARCHAR); "
+            + "INSERT INTO inputs VALUES (1, 'REACTIVEDB', 'REPORTING'), (2, 'reactivedb', 'main'), (3, 'other', 'reporting'), (4, NULL, 'reporting'), (5, 'reactivedb', NULL); "
+            + "SET search_path = 'reporting'");
         await Assert.That(await ReadAsync(database.Current, "SELECT in_search_path(catalog, schema_name) FROM main.inputs ORDER BY id")).IsEqualTo("True,False,False,NULL,NULL");
         await SetupAsync(database, "RESET search_path");
         await Assert.That(await ReadAsync(database.Current, "SELECT in_search_path(catalog, schema_name) FROM inputs ORDER BY id")).IsEqualTo("False,True,False,NULL,NULL");
@@ -62,10 +65,25 @@ public sealed class SqlSearchPathCatalogTests
     [Arguments("SELECT in_search_path('reactivedb', 'reporting', 'main')", typeof(FormatException))]
     [Arguments("SELECT in_search_path(1, 'reporting')", typeof(ArgumentException))]
     [Arguments("SELECT in_search_path('reactivedb', 1)", typeof(ArgumentException))]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task InvalidCalls(string query, Type error) => RejectsAsync("CREATE SCHEMA reporting; SET search_path = 'reporting'", query, error);
+
+    /// <summary>Nested catalog functions and mixed-case schemas use the same bound path.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NestedFunctions()
+    {
+        var database = new Database();
+        await SetupAsync(database, "CREATE SCHEMA Plant; SET search_path = 'Plant,main'");
+        const string sql = "SELECT in_search_path(current_catalog, current_schema()) AS present, current_schemas(true) AS names";
+        var row = await database.Current.QuerySql(sql, CancellationToken.None).SingleAsync();
+        await Assert.That((bool)row["present"]!).IsTrue();
+        await Assert.That(((IReadOnlyList<object?>)row["names"]!)[0]).IsEqualTo("Plant");
+    }
 
     /// <summary>A null implicit flag retains null propagation.</summary>
     /// <returns>Completion.</returns>
     [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task NullImplicitFlag() => ReadsAsync("CREATE SCHEMA reporting; SET search_path = 'reporting'", "SELECT current_schemas(NULL)", "NULL");
 }

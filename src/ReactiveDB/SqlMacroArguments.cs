@@ -36,6 +36,10 @@ internal static class SqlMacroArguments
     }
 
     /// <summary>Finds the signature accepting the supplied count.</summary>
+    /// <param name="macro">Called macro.</param>
+    /// <param name="count">Supplied argument count.</param>
+    /// <returns>Selected overload.</returns>
+    /// <exception cref="FormatException">No overload accepts the supplied argument count.</exception>
     private static SqlMacroSignature Select(SqlMacro macro, int count)
     {
         foreach (var candidate in macro.Signatures)
@@ -52,6 +56,10 @@ internal static class SqlMacroArguments
     }
 
     /// <summary>Validates ordering and reports whether named arguments occur.</summary>
+    /// <param name="macro">Called macro.</param>
+    /// <param name="supplied">Supplied SQL expressions.</param>
+    /// <returns>Whether the call includes named arguments.</returns>
+    /// <exception cref="FormatException">A positional argument follows a named argument.</exception>
     private static bool HasNamedArguments(SqlMacro macro, string[] supplied)
     {
         var named = false;
@@ -73,6 +81,12 @@ internal static class SqlMacroArguments
     }
 
     /// <summary>Stores one positional or named expression and rejects duplicates.</summary>
+    /// <param name="macro">Called macro.</param>
+    /// <param name="signature">Selected overload.</param>
+    /// <param name="expression">Supplied argument.</param>
+    /// <param name="parameter">Positional index.</param>
+    /// <param name="arguments">Expressions in parameter order.</param>
+    /// <exception cref="FormatException">The argument is empty or repeated.</exception>
     private static void BindArgument(SqlMacro macro, SqlMacroSignature signature, string expression, int parameter, string[] arguments)
     {
         var assignment = SqlMacroSyntax.Assignment(expression);
@@ -95,6 +109,11 @@ internal static class SqlMacroArguments
     }
 
     /// <summary>Resolves a named parameter using case insensitive matching.</summary>
+    /// <param name="macro">Called macro.</param>
+    /// <param name="signature">Selected overload.</param>
+    /// <param name="name">Requested parameter name.</param>
+    /// <returns>Position of the named parameter.</returns>
+    /// <exception cref="FormatException">The name is unknown.</exception>
     private static int FindParameter(SqlMacro macro, SqlMacroSignature signature, ReadOnlySpan<char> name)
     {
         for (var position = 0; position < signature.Parameters.Length; position++)
@@ -111,6 +130,10 @@ internal static class SqlMacroArguments
     }
 
     /// <summary>Fills omitted optional parameters and rejects missing required parameters.</summary>
+    /// <param name="macro">Called macro.</param>
+    /// <param name="signature">Selected overload.</param>
+    /// <param name="arguments">Expressions in parameter order.</param>
+    /// <exception cref="FormatException">A required parameter was omitted.</exception>
     private static void FillDefaults(SqlMacro macro, SqlMacroSignature signature, string[] arguments)
     {
         for (var index = 0; index < arguments.Length; index++)

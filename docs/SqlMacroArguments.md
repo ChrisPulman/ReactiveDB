@@ -30,7 +30,7 @@ SELECT combine(3, 4);    -- 7
 SELECT combine(2, 3, 4); -- 24
 ```
 
-Each signature accepts an inclusive range from its number of required parameters to its total number of parameters. These ranges must be disjoint: for example, `(x, y := 2)` accepts one or two arguments, so it cannot coexist with `(x)` or `(x, y)`. The argument count selects a signature first; named arguments are then checked against that signature. Names do not disambiguate overlapping ranges. Invalid definitions and calls fail with `FormatException`.
+Each signature accepts an inclusive range from its number of required parameters to its total number of parameters. These ranges must be disjoint. For example, `(x, y := 2)` accepts one or two arguments, so it cannot coexist with `(x)` or `(x, y)`. The argument count selects a signature first. The binder checks named arguments against the selected signature. Names do not disambiguate overlapping ranges. Invalid definitions and calls fail with `FormatException`.
 
 Table macros support the same argument rules:
 
@@ -42,8 +42,8 @@ SELECT i FROM rows_after(n => 3) ORDER BY i; -- 4
 
 ## Boundaries
 
-- Defaults must form a suffix: a required parameter cannot follow an optional one. Parameter types and temporary macros are not supported.
+- Defaults must form a suffix. A required parameter cannot follow an optional one. Parameter types and temporary macros are not supported.
 - Direct self-recursion in a body or default is rejected. Indirect recursion is limited by the expansion pass limit.
-- A table macro is called after `FROM` or `JOIN`; its expansion is a derived table, named after the macro unless an alias is supplied. A scalar macro is used as an expression.
-- Macro arguments and bodies are expanded as SQL text, with substituted expressions parenthesized. Parameter names are replaced as whole words, including in aliases, so avoid collisions with identifiers in the body. SQL bodies are checked when called.
+- A table macro is called after `FROM` or `JOIN`. Its expansion is a derived table, named after the macro unless an alias is supplied. A scalar macro is used as an expression.
+- At creation the binder records parameter references in the body. Explicit `AS` aliases, qualified names, function names and named argument labels keep their original spelling. At invocation the binder renders parenthesized expressions for the SQL parser. Qualify columns that have the same names as parameters. Full lexical scoping for subqueries and lambda variables remains open.
 - Views store expanded text, so subsequently dropping a macro does not change an existing view. Existing macros and their stored definitions remain readable. Catalog persistence and schema behavior are described in [Schemas](Schemas.md).

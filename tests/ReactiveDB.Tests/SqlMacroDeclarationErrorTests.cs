@@ -16,6 +16,14 @@ public sealed class SqlMacroDeclarationErrorTests
     [Arguments("CREATE MACRO m() AS 1, (a := 1) AS a")]
     [Arguments("CREATE MACRO m(a) AS a, (a, b) AS TABLE (SELECT a)")]
     [Arguments("CREATE MACRO m(a) AS TABLE (SELECT a), (a, b) AS a")]
+    [Arguments("CREATE MACRO m(a) ASSUME a")]
+    [Arguments("CREATE MACRO m(a) AS_suffix a")]
+    [Arguments("CREATE MACRO m(123) AS 1")]
+    [Arguments("CREATE MACRO m(a-b) AS 1")]
+    [Arguments("CREATE MACRO m(a) AS \"unterminated")]
+    [Arguments("CREATE MACRO m(a) AS (a")]
+    [Arguments("CREATE MACRO m(a) AS a)")]
+    [Arguments("CREATE MACRO m(a) AS a,")]
     [Arguments("CREATE MACRO m(a, A) AS a")]
     [Arguments("CREATE MACRO m(a := 1, b) AS b")]
     [Arguments("CREATE MACRO m(:= 1) AS 1")]
@@ -28,17 +36,10 @@ public sealed class SqlMacroDeclarationErrorTests
     [Arguments("CREATE MACRO m(a) AS")]
     [Arguments("CREATE MACRO m(a) AS a, (a, b)")]
     [Arguments("CREATE MACRO m(a) AS a, (a, b) AS")]
-    public async Task RejectsMalformedDeclarations(string definition) =>
-        _ = await Assert.That(() => SqlMacro.Parse(definition)).Throws<FormatException>();
-
-    /// <summary>Direct recursion is rejected in every signature and its default expressions.</summary>
-    /// <param name="definition">Recursive macro definition.</param>
-    /// <returns>Test completion.</returns>
-    [Test]
     [Arguments("CREATE MACRO m(a := m()) AS a")]
     [Arguments("CREATE MACRO m(a := M(1)) AS a")]
     [Arguments("CREATE MACRO m(a) AS a, (a, b) AS m(a)")]
     [Arguments("CREATE MACRO m(a) AS a, (a, b, c := m(1)) AS b")]
-    public async Task RejectsDirectRecursion(string definition) =>
+    public async Task RejectsMalformedDeclarations(string definition) =>
         _ = await Assert.That(() => SqlMacro.Parse(definition)).Throws<FormatException>();
 }

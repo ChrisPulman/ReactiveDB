@@ -104,7 +104,7 @@ internal static class SqlMacroExpander
 
         var arguments = SqlMacroSyntax.Split(sql[(tokens[index + 1].Start + 1)..tokens[close].Start]);
         var signature = SqlMacroArguments.Bind(macro, arguments, out var ordered);
-        var text = Substitute(signature, ordered);
+        var text = signature.Substitute(ordered);
         if (macro.Table)
         {
             text = Relation(sql, tokens, index, close, macro, text);
@@ -133,45 +133,6 @@ internal static class SqlMacroExpander
 
         var next = tokens[close + 1];
         return next.Kind is SqlTokenKind.Word or SqlTokenKind.Quoted && !Clauses.Contains(SqlTokens.Text(sql, next)) ? text : $"{text} AS {macro.Name}";
-    }
-
-    /// <summary>Substitutes parenthesized arguments for parameter references in a macro body.</summary>
-    /// <param name="macro">Macro definition.</param>
-    /// <param name="arguments">Call arguments.</param>
-    /// <returns>Parenthesized expansion.</returns>
-    private static string Substitute(SqlMacroSignature macro, string[] arguments)
-    {
-        var body = macro.Body;
-        var tokens = SqlTokens.Tokenize(body);
-        var edits = new List<SqlEdit>();
-        for (var index = 0; index < tokens.Count; index++)
-        {
-            var position = Parameter(macro, body, tokens, index);
-            if (position >= 0)
-            {
-                edits.Add(new(tokens[index].Start, tokens[index].Length, $"({arguments[position]})"));
-            }
-        }
-
-        return $"({SqlTokens.Apply(body, edits)})";
-    }
-
-    /// <summary>Finds the parameter referenced by a body token.</summary>
-    /// <param name="macro">Macro definition.</param>
-    /// <param name="body">Body text.</param>
-    /// <param name="tokens">Body tokens.</param>
-    /// <param name="index">Token index.</param>
-    /// <returns>Parameter position, or minus one.</returns>
-    private static int Parameter(SqlMacroSignature macro, string body, List<SqlToken> tokens, int index)
-    {
-        var token = tokens[index];
-        if (token.Kind is not (SqlTokenKind.Word or SqlTokenKind.Quoted) || (index > 0 && tokens[index - 1].Kind == SqlTokenKind.Dot))
-        {
-            return -1;
-        }
-
-        var name = SqlIdentifier.Decode(SqlTokens.Text(body, token));
-        return Array.FindIndex(macro.Parameters, parameter => parameter.Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Tests whether a word starts an unqualified call.</summary>
