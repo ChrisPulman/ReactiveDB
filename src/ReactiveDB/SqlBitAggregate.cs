@@ -4,11 +4,17 @@
 
 namespace ReactiveDB;
 
-/// <summary>Reduces integral SQL values using bitwise operations.</summary>
+/// <summary>Reduces integral or packed SQL values using bitwise operations.</summary>
 internal sealed class SqlBitAggregate
 {
     /// <summary>Current reduced value.</summary>
     private Int128 _value;
+
+    /// <summary>Owned packed accumulator, when reducing bit strings.</summary>
+    private readonly byte[]? _bytes;
+
+    /// <summary>Logical packed length.</summary>
+    private readonly int _length;
 
     /// <summary>Original or promoted numeric type.</summary>
     private object _sample;
@@ -17,12 +23,21 @@ internal sealed class SqlBitAggregate
     /// <param name="value">First accepted integer.</param>
     internal SqlBitAggregate(object value)
     {
-        _value = SqlBits.Integer(value);
+        if (value is BitString bits)
+        {
+            _bytes = bits.ToByteArray();
+            _length = bits.Length;
+        }
+        else
+        {
+            _value = SqlBits.Integer(value);
+        }
+
         _sample = value;
     }
 
     /// <summary>Gets the final value in its promoted type.</summary>
-    internal object Result => SqlBits.Box(_value, _sample);
+    internal object Result => _bytes is null ? SqlBits.Box(_value, _sample) : new BitString((byte[])_bytes.Clone(), _length);
 
     /// <summary>Recognizes supported operations.</summary>
     /// <param name="operation">Uppercase operation.</param>
@@ -35,6 +50,27 @@ internal sealed class SqlBitAggregate
     /// <exception cref="FormatException">An input is not integral.</exception>
     internal void Add(object value, string operation)
     {
+        if (_bytes is not null)
+        {
+            if (value is not BitString bits || bits.Length != _length)
+            {
+                throw new FormatException("Bit aggregates require bit strings of equal length.");
+            }
+
+            BitString.CombineInto(_bytes, bits.Bytes, operation switch
+            {
+                "BIT_AND" => "&",
+                "BIT_OR" => "|",
+                _ => "XOR",
+            });
+            return;
+        }
+
+        if (value is BitString)
+        {
+            throw new FormatException("Bit aggregates cannot mix integers and bit strings.");
+        }
+
         var right = SqlBits.Integer(value);
         _value = operation switch
         {
@@ -48,3 +84,4 @@ internal sealed class SqlBitAggregate
         }
     }
 }
+
