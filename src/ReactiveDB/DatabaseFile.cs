@@ -86,9 +86,16 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         Guid identity)
     {
         _path = path;
+        _extensions.Store(path);
         _lease = lease;
         _schema = schema;
-        _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = snapshot.Relations, Sequences = snapshot.Sequences, Extensions = _extensions };
+        _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId)
+        {
+            Relations = snapshot.Relations,
+            Sequences = snapshot.Sequences,
+            Extensions = _extensions,
+            Definitions = snapshot.Definitions,
+        };
         _writeFile = storage.WriteFile;
         _writePages = storage.WritePages;
         _identity = identity;
@@ -139,7 +146,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             return 0;
         }
 
-        if (SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
+        if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
         {
             return 0;
         }

@@ -83,9 +83,10 @@ internal static class SqlVirtualColumns
         {
             var column = relation.Names[i];
             object? Read(Row row) => row[column];
-            columns.Add(column, relation.Origin?.Structs?[i] is { } fields
+            var read = relation.Origin?.Structs?[i] is { } fields
                 ? fields.Rebind(Read)
-                : SqlDeclaredReader<Row>.Bind(Read, relation.Origin?.CastTypes?[i]));
+                : SqlDeclaredReader<Row>.Bind(Read, relation.Origin?.CastTypes?[i]);
+            columns.Add(column, SqlCollatedReader<Row>.Attach(read, relation.Origin?.Collations?[i]));
         }
 
         return columns;

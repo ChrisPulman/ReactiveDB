@@ -65,7 +65,7 @@ internal sealed class SqlGroupAlias(string[] names, Func<string, bool> hasColumn
         foreach (var name in names)
         {
             var alias = SqlGrammar.ColumnAlias.Match(name);
-            if (!alias.Success || !alias.Groups["output"].Value.Equals(term, StringComparison.OrdinalIgnoreCase))
+            if (!alias.Success || !SqlIdentifier.Decode(alias.Groups["output"].Value).Equals(SqlIdentifier.Decode(term), StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

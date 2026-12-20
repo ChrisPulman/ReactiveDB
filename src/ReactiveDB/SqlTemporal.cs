@@ -61,7 +61,8 @@ internal static class SqlTemporal
         DateTime instant => instant.ToString(Combined, CultureInfo.InvariantCulture),
         DateTimeOffset instant => instant.ToUniversalTime().ToString($"{Combined}zzz", CultureInfo.InvariantCulture),
         SqlExtendedTemporal temporal => temporal.ToString(),
-        NanosecondTimestamp temporal when SqlTemporalParse.Convert(temporal, SqlTemporalUnit.Nanosecond) is SqlExtendedTemporal exact => exact.ToString(),
+        NanosecondTimestamp temporal when SqlTemporalParse.Convert(temporal, SqlTemporalUnit.Nanosecond) is SqlExtendedTemporal exact =>
+            exact.ToString() + (temporal.IsAdjustedToUtc ? "+00:00" : string.Empty),
         _ => SqlMath.Text(value),
     };
 

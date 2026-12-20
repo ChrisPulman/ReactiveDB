@@ -42,4 +42,11 @@ public class ShowCatalogBenchmarks
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyDictionary<string, object?>[]> AllTables() =>
         _database.Current.QuerySql("SHOW ALL TABLES", CancellationToken.None).ToArrayAsync();
+
+    /// <summary>Lists names through quoted catalog and schema components.</summary>
+    /// <returns>Scoped relation names.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<IReadOnlyDictionary<string, object?>[]> QuotedScope() =>
+        _database.Current.QuerySql("SHOW TABLES FROM \"ReactiveDB\" . \"MAIN\"", CancellationToken.None).ToArrayAsync();
 }

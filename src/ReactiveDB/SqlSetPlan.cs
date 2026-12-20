@@ -26,8 +26,17 @@ internal sealed class SqlSetPlan
         ISqlStruct?[]? structs = null;
         Func<object, object?>?[]? a = null;
         Func<object, object?>?[]? b = null;
+        SqlCollation?[]? collations = null;
         for (var index = 0; index < names.Length; index++)
         {
+            var leftPolicy = Policy(left, names[index], index, byName);
+            var rightPolicy = Policy(right, names[index], index, byName);
+            if (leftPolicy is not null || rightPolicy is not null)
+            {
+                collations ??= new SqlCollation?[names.Length];
+                collations[index] = SqlCollation.Resolve(leftPolicy, rightPolicy);
+            }
+
             var x = byName ? Lookup(left.Names, first, names[index]) : first[index];
             var y = byName ? Lookup(right.Names, second, names[index]) : second[index];
             var common = SqlSetType.Common(x, y);
@@ -49,7 +58,7 @@ internal sealed class SqlSetPlan
             Assign(ref b, index, names.Length, y, common, record);
         }
 
-        Origin = new(null, Match.Empty, types, structs);
+        Origin = new(null, Match.Empty, types, structs) { Collations = collations };
         First = Align(left, names, byName, a, token);
         Second = Align(right, names, byName, b, token);
     }
@@ -70,6 +79,35 @@ internal sealed class SqlSetPlan
     /// <exception cref="OverflowException">The target cannot represent the input.</exception>
     internal static object? ConvertCell(object? value, Func<object, object?>? convert) =>
         value is not null && convert is not null ? convert(value) ?? throw new OverflowException("Set value exceeds the common SQL type.") : value;
+
+    /// <summary>Finds explicit input policy by the same alignment used for values.</summary>
+    /// <param name="input">Input projection.</param>
+    /// <param name="name">Output label.</param>
+    /// <param name="index">Output ordinal.</param>
+    /// <param name="byName">Whether labels determine alignment.</param>
+    /// <returns>The explicit policy, or null for an unannotated or missing column.</returns>
+    private static SqlCollation? Policy(SqlResult input, string name, int index, bool byName)
+    {
+        if (input.Origin?.Collations is not { } policies)
+        {
+            return null;
+        }
+
+        if (!byName)
+        {
+            return policies[index];
+        }
+
+        for (var ordinal = 0; ordinal < input.Names.Length; ordinal++)
+        {
+            if (input.Names[ordinal].Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return policies[ordinal];
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Reserves conversion storage only for changed input types.</summary>
     /// <param name="slots">Conversions for this operand.</param>

@@ -38,50 +38,42 @@ internal static class SqlTemporalSeries
         }
 
         var values = Array.ConvertAll(parts, static part => new SqlExpression<int>(part, []).Bind()(0));
-        var source = AsyncEnumerable.Empty<DateTime>();
+        var source = AsyncEnumerable.Empty<object>();
+        var declaration = "TIMESTAMP";
         if (!values.Contains(null))
         {
-            var start = Timestamp(values[0]!);
-            var stop = Timestamp(values[1]!);
-            if (values[2] is not Interval step)
-            {
-                throw new FormatException("Temporal series require an interval step.");
-            }
-
-            var positive = Direction(step);
+            var (start, stop, step, positive) = Validate(values);
+            declaration = Declaration(start);
             source = Enumerate(start, stop, step, positive, name == "generate_series", token);
         }
 
         if (ordinality)
         {
-            return SqlOrdinality.Bind(source, name, alias, projection, queries, "TIMESTAMP", token);
+            return SqlOrdinality.Bind(source, name, alias, projection, queries, declaration, token);
         }
 
-        var columns = new Dictionary<string, Func<DateTime, object?>> { [alias.Length == 0 ? name : alias] = SqlDeclaredReader<DateTime>.Bind(static value => value, "TIMESTAMP") };
+        var columns = new Dictionary<string, Func<object, object?>> { [alias.Length == 0 ? name : alias] = SqlDeclaredReader<object>.Bind(static value => value, declaration) };
         return SqlExtensions.Bind(source, projection, columns, token, queries: queries);
     }
 
-    /// <summary>Materializes a scalar calendar progression.</summary>
-    /// <param name="values">Endpoints and interval.</param>
-    /// <param name="inclusive">Whether the endpoint is included.</param>
-    /// <returns>Timestamp list.</returns>
-    /// <exception cref="FormatException">Invalid temporal arguments.</exception>
+    /// <summary>Materializes the scalar list form using the same progression as the table form.</summary>
+    /// <param name="values">Start, stop and step.</param>
+    /// <param name="inclusive">Whether a reachable stop is included.</param>
+    /// <returns>Timestamps in emission order.</returns>
+    /// <exception cref="FormatException">Invalid arguments.</exception>
     internal static System.Collections.ObjectModel.ReadOnlyCollection<object?> Materialize(object?[] values, bool inclusive)
     {
-        if (values.Length != 3 || values[2] is not Interval step)
+        if (values.Length != 3)
         {
             throw new FormatException("Temporal series require start, stop and interval step.");
         }
 
-        var current = Timestamp(values[0]!);
-        var stop = Timestamp(values[1]!);
-        var positive = Direction(step);
-
+        var (current, stop, step, positive) = Validate(values);
         var result = new List<object?>();
         while (Within(current, stop, positive, inclusive))
         {
             result.Add(current);
-            if (current == stop || Next(current, step) is not { } next)
+            if (SqlExtendedTemporal.Compare(current, stop) == 0 || Next(current, step, positive) is not { } next)
             {
                 break;
             }
@@ -92,12 +84,24 @@ internal static class SqlTemporalSeries
         return result.AsReadOnly();
     }
 
-    /// <summary>Validates interval direction.</summary>
-    /// <param name="step">Interval.</param>
-    /// <returns>Ascending flag.</returns>
-    /// <exception cref="FormatException">Invalid direction.</exception>
-    private static bool Direction(Interval step)
+    /// <summary>Validates finite endpoints on one timeline and a progressing step.</summary>
+    /// <param name="values">Start, stop and step.</param>
+    /// <returns>Promoted endpoints, step and direction.</returns>
+    /// <exception cref="FormatException">Invalid arguments.</exception>
+    private static (object Start, object Stop, Interval Step, bool Positive) Validate(object?[] values)
     {
+        var start = Timestamp(values[0]!);
+        var stop = Timestamp(values[1]!);
+        if (values[2] is not Interval step)
+        {
+            throw new FormatException("Temporal series require an interval step.");
+        }
+
+        if (SqlExtendedTemporal.Aware(start) != SqlExtendedTemporal.Aware(stop))
+        {
+            throw new FormatException("Temporal series endpoints must both be zoned or both be unzoned.");
+        }
+
         var positive = step.Months > 0 || step.Days > 0 || step.Microseconds > 0;
         var negative = step.Months < 0 || step.Days < 0 || step.Microseconds < 0;
         if (positive == negative)
@@ -105,40 +109,65 @@ internal static class SqlTemporalSeries
             throw new FormatException("Temporal series steps must be nonzero with consistent component signs.");
         }
 
-        return positive;
+        return (start, stop, step, positive);
     }
 
-    /// <summary>Checks temporal bounds.</summary>
-    /// <param name="current">Candidate.</param>
-    /// <param name="stop">Endpoint.</param>
-    /// <param name="positive">Ascending.</param>
-    /// <param name="inclusive">Include endpoint.</param>
-    /// <returns>Whether to emit.</returns>
-    private static bool Within(DateTime current, DateTime stop, bool positive, bool inclusive) =>
-        positive ? current < stop || (inclusive && current == stop) : current > stop || (inclusive && current == stop);
-
-    /// <summary>Promotes dates to midnight timestamps.</summary>
-    /// <param name="value">Bound endpoint.</param>
-    /// <returns>Timestamp.</returns>
-    /// <exception cref="FormatException">The endpoint has an incompatible type.</exception>
-    private static DateTime Timestamp(object value) => value switch
+    /// <summary>Names the declared type of the emitted values.</summary>
+    /// <param name="start">Promoted first value.</param>
+    /// <returns>SQL type name.</returns>
+    private static string Declaration(object start) => start switch
     {
-        DateOnly date => date.ToDateTime(TimeOnly.MinValue),
-        DateTime timestamp => timestamp,
-        _ => throw new FormatException("Temporal series endpoints must be dates or timestamps."),
+        DateTimeOffset or SqlExtendedTemporal { Unit: SqlTemporalUnit.Instant } => "TIMESTAMP WITH TIME ZONE",
+        SqlExtendedTemporal { Unit: SqlTemporalUnit.Nanosecond } => "TIMESTAMP_NS",
+        SqlExtendedTemporal { Unit: SqlTemporalUnit.Millisecond } => "TIMESTAMP_MS",
+        SqlExtendedTemporal { Unit: SqlTemporalUnit.Second } => "TIMESTAMP_S",
+        _ => "TIMESTAMP",
     };
 
-    /// <summary>Advances calendar components lazily, terminating at representable timestamp limits.</summary>
+    /// <summary>Tests whether the current value precedes or reaches the stop.</summary>
+    /// <param name="current">Current value.</param>
+    /// <param name="stop">Stop value.</param>
+    /// <param name="positive">Ascending direction.</param>
+    /// <param name="inclusive">Whether stop is included.</param>
+    /// <returns>Whether to emit.</returns>
+    private static bool Within(object current, object stop, bool positive, bool inclusive)
+    {
+        var order = SqlExtendedTemporal.Compare(current, stop);
+        return (positive ? order < 0 : order > 0) || (inclusive && order == 0);
+    }
+
+    /// <summary>Promotes dates to timestamps and rejects infinite or non-calendar endpoints.</summary>
+    /// <param name="value">Endpoint.</param>
+    /// <returns>Finite timestamp.</returns>
+    /// <exception cref="FormatException">Invalid endpoint.</exception>
+    private static object Timestamp(object value)
+    {
+        if (!SqlExtendedTemporal.IsCalendar(value))
+        {
+            throw new FormatException("Temporal series endpoints must be dates or timestamps.");
+        }
+
+        if (value is SqlExtendedTemporal { IsInfinite: true })
+        {
+            throw new FormatException("Temporal series endpoints must be finite.");
+        }
+
+        return value is DateOnly or SqlExtendedTemporal { Unit: SqlTemporalUnit.Date }
+            ? SqlExtendedTemporal.Finite(SqlExtendedTemporal.EpochNanoseconds(value), SqlTemporalUnit.Microsecond)
+            : value;
+    }
+
+    /// <summary>Lazily yields temporal values.</summary>
     /// <param name="start">First value.</param>
-    /// <param name="stop">Last bound.</param>
-    /// <param name="step">Validated interval.</param>
-    /// <param name="positive">Ascending progression.</param>
-    /// <param name="inclusive">Include a matching endpoint.</param>
-    /// <param name="token">Scan cancellation.</param>
-    /// <returns>Timestamp progression.</returns>
-    private static async IAsyncEnumerable<DateTime> Enumerate(
-        DateTime start,
-        DateTime stop,
+    /// <param name="stop">Bound.</param>
+    /// <param name="step">Calendar step.</param>
+    /// <param name="positive">Ascending direction.</param>
+    /// <param name="inclusive">Whether a reachable stop is included.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Series values.</returns>
+    private static async IAsyncEnumerable<object> Enumerate(
+        object start,
+        object stop,
         Interval step,
         bool positive,
         bool inclusive,
@@ -150,12 +179,7 @@ internal static class SqlTemporalSeries
         {
             token.ThrowIfCancellationRequested();
             yield return current;
-            if (current == stop)
-            {
-                yield break;
-            }
-
-            if (Next(current, step) is not { } next)
+            if (SqlExtendedTemporal.Compare(current, stop) == 0 || Next(current, step, positive) is not { } next)
             {
                 yield break;
             }
@@ -164,22 +188,30 @@ internal static class SqlTemporalSeries
         }
     }
 
-    /// <summary>Advances calendar months and elapsed components within timestamp limits.</summary>
-    /// <param name="current">Current timestamp.</param>
-    /// <param name="step">Same-sign interval components.</param>
-    /// <returns>The next timestamp, or null when it exceeds the representable range.</returns>
-    private static DateTime? Next(DateTime current, Interval step)
+    /// <summary>Adds the step with calendar arithmetic and requires progress in the series direction.</summary>
+    /// <param name="current">Current value.</param>
+    /// <param name="step">Calendar step.</param>
+    /// <param name="positive">Ascending direction.</param>
+    /// <returns>Next value, or null when it lies beyond the representable range and therefore beyond the stop.</returns>
+    /// <exception cref="FormatException">The step did not move the value.</exception>
+    private static object? Next(object current, Interval step, bool positive)
     {
-        const int monthsPerYear = 12;
-        const int maximumMonth = 9999 * monthsPerYear;
-        var month = ((current.Year - 1) * monthsPerYear) + current.Month - 1L + step.Months;
-        if (month is < 0 or >= maximumMonth)
+        object next;
+        try
+        {
+            next = SqlCalendarMath.Binary(current, step, "+");
+        }
+        catch (OverflowException)
         {
             return null;
         }
 
-        var calendar = current.AddMonths(step.Months);
-        var ticks = calendar.Ticks + ((Int128)step.Days * TimeSpan.TicksPerDay) + ((Int128)step.Microseconds * TimeSpan.TicksPerMicrosecond);
-        return ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks ? null : new DateTime((long)ticks, current.Kind);
+        var order = SqlExtendedTemporal.Compare(next, current);
+        if (positive ? order <= 0 : order >= 0)
+        {
+            throw new FormatException("Temporal series step did not progress.");
+        }
+
+        return next;
     }
 }

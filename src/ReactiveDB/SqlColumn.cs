@@ -18,7 +18,8 @@ internal sealed class SqlColumn
 
     /// <summary>Consumes a single constraint without splitting inside a quoted literal.</summary>
     private static readonly Regex Constraint = new(
-        @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|(?<unique>UNIQUE)|DEFAULT\s+(?<literal>\[|NEXTVAL\s*\(\s*'(?<sequence>\w+)'\s*\)|'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
+        @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|(?<unique>UNIQUE)|DEFAULT\s+(?<literal>\[|NEXTVAL\s*\(\s*'(?<sequence>\w+)'\s*\)|"
+        + SqlStringLiteral.Pattern + @"|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

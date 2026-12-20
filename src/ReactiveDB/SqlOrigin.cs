@@ -13,8 +13,22 @@ namespace ReactiveDB;
 /// <param name="Structs">Ordered field readers for struct-valued columns.</param>
 internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? CastTypes = null, ISqlStruct?[]? Structs = null)
 {
+    /// <summary>Rarely set metadata, shared in one slot so common origins stay small.</summary>
+    private readonly Annotations? _annotations;
+
+    /// <summary>Gets explicit collations indexed by projection position, inherited by derived queries.</summary>
+    internal SqlCollation?[]? Collations
+    {
+        get => _annotations?.Collations;
+        init => _annotations = Annotate(value, Hidden);
+    }
+
     /// <summary>Gets virtual fields excluded from wildcard output.</summary>
-    internal Dictionary<string, string>? Hidden { get; init; }
+    internal Dictionary<string, string>? Hidden
+    {
+        get => _annotations?.Hidden;
+        init => _annotations = Annotate(Collations, value);
+    }
 
     /// <summary>Applies the default integer type to untyped null elements.</summary>
     /// <param name="type">Bound declaration.</param>
@@ -37,4 +51,16 @@ internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? 
     /// <param name="index">Projection ordinal.</param>
     /// <returns>Column declaration when known.</returns>
     internal string? Declaration(int index) => CastTypes?[index] is { } type ? Resolve(type) : null;
+
+    /// <summary>Stores optional metadata only when some is present.</summary>
+    /// <param name="collations">Explicit collations by projection position.</param>
+    /// <param name="hidden">Virtual fields excluded from wildcard output.</param>
+    /// <returns>The shared metadata, or null when both are absent.</returns>
+    private static Annotations? Annotate(SqlCollation?[]? collations, Dictionary<string, string>? hidden) =>
+        collations is null && hidden is null ? null : new(collations, hidden);
+
+    /// <summary>Optional origin metadata.</summary>
+    /// <param name="Collations">Explicit collations by projection position.</param>
+    /// <param name="Hidden">Virtual fields excluded from wildcard output.</param>
+    private sealed record Annotations(SqlCollation?[]? Collations, Dictionary<string, string>? Hidden);
 }

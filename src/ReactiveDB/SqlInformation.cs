@@ -12,7 +12,12 @@ namespace ReactiveDB;
 /// <param name="source">Qualified relation name.</param>
 /// <param name="tables">Visible tables and views.</param>
 /// <param name="sequences">Visible counters.</param>
-internal sealed partial class SqlInformation(string source, ImmutableDictionary<string, ITableState> tables, ImmutableDictionary<string, SqlSequence> sequences) : ISqlSource
+/// <param name="definitions">Visible user schemas.</param>
+internal sealed partial class SqlInformation(
+    string source,
+    ImmutableDictionary<string, ITableState> tables,
+    ImmutableDictionary<string, SqlSequence> sequences,
+    SqlDefinitions definitions) : ISqlSource
 {
     /// <summary>Single embedded catalog name.</summary>
     internal const string Catalog = "reactivedb";
@@ -33,9 +38,9 @@ internal sealed partial class SqlInformation(string source, ImmutableDictionary<
     private static readonly Dictionary<string, Func<Entry, object?>> Tables = new()
     {
         ["table_catalog"] = static _ => Catalog,
-        ["table_schema"] = static _ => Schema,
-        ["table_name"] = static pair => pair.Key,
-        ["table_type"] = static pair => pair.Value is SqlView ? "VIEW" : "BASE TABLE",
+        ["table_schema"] = static pair => SqlSchemaNames.Split(pair.Key).Schema,
+        ["table_name"] = static pair => SqlSchemaNames.Split(pair.Key).Name,
+        ["table_type"] = TableType,
         ["self_referencing_column_name"] = static _ => null,
         ["reference_generation"] = static _ => null,
         ["user_defined_type_catalog"] = static _ => null,
@@ -88,7 +93,7 @@ internal sealed partial class SqlInformation(string source, ImmutableDictionary<
             "TABLES" => SqlExtensions.Bind(Entries(statement).ToAsyncEnumerable(), statement, Tables, cancellationToken),
             "COLUMNS" => Columns.Bind(ColumnRows(statement), statement, cancellationToken),
             "VIEWS" => Views.Bind(ViewRows(statement), statement, cancellationToken),
-            "SCHEMATA" => Schemata.Bind(SchemaRows(), statement, cancellationToken),
+            "SCHEMATA" => Schemata.Bind(SchemaRows(definitions), statement, cancellationToken),
             "CHARACTER_SETS" => Characters.Bind([[null, null, "UTF8", "UCS", "UTF8", Catalog, Schema, "ucs_basic"]], statement, cancellationToken),
             "SEQUENCES" => Sequences.Bind(SequenceRows(), statement, cancellationToken),
             _ => SqlConstraintMetadata.Query(name, tables, statement, cancellationToken),
@@ -113,16 +118,63 @@ internal sealed partial class SqlInformation(string source, ImmutableDictionary<
                 types[index] = SqlTypeInfo.Field(layout?.Columns[index], declared, index).Name;
             }
 
-            yield return [Catalog, Schema, name, Array.AsReadOnly(columns), Array.AsReadOnly(types), false];
+            var (schema, table) = SqlSchemaNames.Split(name);
+            yield return [Catalog, schema, table, Array.AsReadOnly(columns), Array.AsReadOnly(types), SqlSchemaNames.IsTemporary(name)];
         }
     }
 
+    /// <summary>Tests whether a schema exists.</summary>
+    /// <param name="schema">Schema name.</param>
+    /// <returns>Whether the schema is <c>main</c> or a user schema.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool HasSchema(string schema) => definitions.HasSchema(schema);
+
+    /// <summary>Lists relation names in a schema without interpreting identifier contents as SQL.</summary>
+    /// <param name="schema">Decoded schema name.</param>
+    /// <returns>Names ordered by their stored spelling.</returns>
+    internal IEnumerable<object?[]> TableNames(string schema)
+    {
+        var names = new List<string>();
+        foreach (var key in tables.Keys)
+        {
+            var parts = SqlSchemaNames.Split(key);
+            if (parts.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase))
+            {
+                names.Add(parts.Name);
+            }
+        }
+
+        names.Sort(StringComparer.Ordinal);
+        foreach (var name in names)
+        {
+            yield return [name];
+        }
+    }
+
+    /// <summary>Describes the kind of a relation.</summary>
+    /// <param name="pair">Catalog entry.</param>
+    /// <returns>SQL table type.</returns>
+    private static string TableType(Entry pair)
+    {
+        if (pair.Value is SqlView)
+        {
+            return "VIEW";
+        }
+
+        return SqlSchemaNames.IsTemporary(pair.Key) ? "LOCAL TEMPORARY" : "BASE TABLE";
+    }
+
     /// <summary>Lists the active namespaces.</summary>
+    /// <param name="definitions">User schemas.</param>
     /// <returns>Schema descriptions.</returns>
-    private static IEnumerable<object?[]> SchemaRows()
+    private static IEnumerable<object?[]> SchemaRows(SqlDefinitions definitions)
     {
         yield return [Catalog, Schema, null, null, null, null, null];
         yield return [Catalog, "information_schema", null, null, null, null, null];
+        foreach (var schema in definitions.Schemas)
+        {
+            yield return [Catalog, schema, null, null, null, null, null];
+        }
     }
 
     /// <summary>Restricts work to the requested table when the predicate is a single name equality.</summary>
@@ -133,9 +185,12 @@ internal sealed partial class SqlInformation(string source, ImmutableDictionary<
         var filter = statement.Groups["filter"];
         if (filter.Success && !SqlSampling.Requested(statement) && TableFilter.Match(filter.Value).Groups["name"] is { Success: true } name)
         {
-            if (tables.TryGetKey(name.Value, out var stored))
+            foreach (var schema in definitions.Schemas.Union([Schema, SqlSchemaNames.Temporary]))
             {
-                yield return new(stored, tables[stored]);
+                if (tables.TryGetKey(SqlSchemaNames.Key(schema, name.Value), out var stored))
+                {
+                    yield return new(stored, tables[stored]);
+                }
             }
 
             yield break;
@@ -165,7 +220,7 @@ internal sealed partial class SqlInformation(string source, ImmutableDictionary<
                 ordinal++;
                 yield return
                 [
-                    Catalog, Schema, name, field, ordinal, column?.DefaultLiteral, required ? No : Yes, type.Name, null, null,
+                    Catalog, SqlSchemaNames.Split(name).Schema, SqlSchemaNames.Split(name).Name, field, ordinal, column?.DefaultLiteral, required ? No : Yes, type.Name, null, null,
                     type.Precision, type.Radix, type.Scale, type.TimePrecision, "NEVER", null,
                 ];
             }
@@ -179,10 +234,13 @@ internal sealed partial class SqlInformation(string source, ImmutableDictionary<
     {
         foreach (var (name, entry) in Entries(statement))
         {
-            if (entry is SqlView view)
+            if (entry is not SqlView view)
             {
-                yield return [Catalog, Schema, name, view.Definition, "NONE", No, No];
+                continue;
             }
+
+            var (schema, table) = SqlSchemaNames.Split(name);
+            yield return [Catalog, schema, table, SqlSchemaNames.Display(view.Definition), "NONE", No, No];
         }
     }
 

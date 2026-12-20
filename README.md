@@ -105,7 +105,7 @@ Starting with a new file, the first run reports one low-stock item. The second r
 
 Use the same snapshot to list tables and views, then inspect the inventory columns. These queries read the catalog without scanning the stored inventory rows.
 
-Use [`SHOW ALL TABLES`](docs/ShowCatalog.md) for column names and types across all relations. `SHOW DATABASES` lists available databases, and `SHOW TABLES FROM main` lists names in the main schema.
+Use [`SHOW ALL TABLES`](docs/ShowCatalog.md) for column names and types across all relations. `SHOW DATABASES` lists available databases, and `SHOW TABLES FROM main` lists names in the main schema. User schemas, `USE`, temporary tables and SQL macros are described in [Schemas](docs/Schemas.md).
 
 ```csharp continue: inventory
 var catalog = file.Current;
@@ -338,6 +338,10 @@ The parser streams records, but `InsertFromAsync` buffers the batch until parsin
 ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNION` and `UNION ALL`. Each relation can use its own `USING KEY` clause to retain one result per key.
 
 Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multi-level correlation, full type and function libraries, Parquet and extensions.
+
+## SQLite snapshot migration
+
+Use `SqliteMigration.ImportAsync` to transfer a standalone SQLite snapshot into typed memory or durable tables. Explicit converters preserve keys and nulls; atomic publication is the default. See [typed SQLite migration](docs/SqliteMigration.md) for schema checks, bounded batches, partial failure handling and a telemetry example.
 
 ## API guide
 

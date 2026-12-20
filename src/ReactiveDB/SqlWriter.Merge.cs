@@ -77,7 +77,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
         var assignments = action["assign"].Value;
         if (assignments.Length == 0)
         {
-            var targets = Targets(action, names);
+            var targets = Targets(action, names, true);
             var pairs = new string[targets.Length];
             for (var index = 0; index < targets.Length; index++)
             {
@@ -101,7 +101,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
         var action = clause.Action;
         var values = action["values"];
         var expressions = values.Success ? SqlGrammar.Split(values.Value) : names;
-        var targets = action["defaults"].Success ? [] : Targets(action, expressions);
+        var targets = action["defaults"].Success ? [] : Targets(action, expressions, !values.Success);
         var reads = new Func<TRow, object?>[targets.Length];
         for (var index = 0; index < targets.Length; index++)
         {

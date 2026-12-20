@@ -3,3 +3,4 @@ tests/ReactiveDB.Tests/Fixtures/LegacyR08/* binary
 tests/ReactiveDB.Tests/Fixtures/ArrowIpc/*.arrow* binary
 tests/ReactiveDB.Tests/Fixtures/MalformedInput/checkpoint/* binary
 tests/ReactiveDB.Tests/Fixtures/MalformedInput/parquet/* binary
+src/ReactiveDB/Generated/* linguist-generated=true

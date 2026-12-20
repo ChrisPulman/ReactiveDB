@@ -20,6 +20,11 @@ var query = table.ReadAsync().QuerySql("SELECT id FROM numbers WHERE id IS NOT N
 
 var rows = await query.ToSignal().CollectArrayAsync().ConfigureAwait(false);
 
+if (!await Smoke.SpatialChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+
 var database = new Database();
 
 if (!await Smoke.PortableChecks.VerifyTextAsync(database.Current).ConfigureAwait(false))

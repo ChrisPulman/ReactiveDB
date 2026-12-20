@@ -4,10 +4,12 @@
 // See the LICENSE file in the project root for full license information.
 
 #:project ../src/ReactiveDB/ReactiveDB.csproj
+#:include ReleasedCatalogGate.cs
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using ReactiveDB;
+using ReactiveDB.Verification;
 using Release = (string Version, string PackageHash, string Checkpoint, string Segment, string CheckpointHash, string SegmentHash, bool Paged);
 
 const int UsageError = 2;
@@ -123,9 +125,11 @@ static async Task VerifyAsync(string root, string cache, string framework, strin
         await RequireMigratedAsync(path, migrated);
     }
 
+    var gate = await CopyPairAsync(root, "catalog-gate", checkpoint, segment);
+    await ReleasedCatalogGate.VerifyAsync(gate, async target => (await RunAsync(released, target)).Trim(), release.Paged);
     await ExpectAsync(released, rollback, expected, "released package reopens the preserved rollback copy");
     await RequireUnchangedAsync(rollback, checkpoint, segment);
-    await Console.Out.WriteLineAsync($"PASS: ReactiveDB {release.Version} on {framework} recovered the released rows and version and enforced the migration compatibility boundary.");
+    await Console.Out.WriteLineAsync($"PASS: ReactiveDB {release.Version} on {framework} recovered the released rows and version and enforced the migration and catalog compatibility boundaries.");
 }
 
 static async Task CaptureAsync(string root, string cache, string framework, Release release, string destination)
