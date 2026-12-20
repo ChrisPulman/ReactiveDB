@@ -45,7 +45,35 @@ internal static class SqlTimeBucket
             throw new FormatException("Bucket width must be an interval.");
         }
 
+        if (alignment is string zone)
+        {
+            return Zoned(period, input, zone);
+        }
+
         return input is SqlExtendedTemporal { IsInfinite: true } ? input : SqlDateParts.TemporalResult(Calculate(period, Instant(input), alignment), input);
+    }
+
+    /// <summary>Aligns the grid on the local calendar and converts its boundary back to an instant.</summary>
+    /// <param name="period">Width on the local calendar.</param>
+    /// <param name="input">Timestamp with time zone.</param>
+    /// <param name="zone">IANA zone identifier.</param>
+    /// <returns>The boundary as a UTC instant.</returns>
+    /// <exception cref="FormatException">Unknown zone or timestamp without a time zone.</exception>
+    private static object Zoned(Interval period, object input, string zone)
+    {
+        if (!SqlExtendedTemporal.Aware(input) || SqlZoneRules.Find(zone) is not { } rules)
+        {
+            throw new FormatException("A named bucket zone requires TIMESTAMPTZ and a known IANA zone.");
+        }
+
+        if (input is SqlExtendedTemporal { IsInfinite: true })
+        {
+            return input;
+        }
+
+        var instant = Instant(input);
+        var boundary = Calculate(period, instant + rules.UtcOffset(instant), DefaultOffset);
+        return SqlDateParts.TemporalResult(boundary - rules.LocalOffset(boundary, out _), input);
     }
 
     /// <summary>Calculates a bucket boundary on exact epoch nanoseconds.</summary>
