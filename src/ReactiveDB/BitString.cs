@@ -2,16 +2,24 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 namespace ReactiveDB;
 
 /// <summary>An immutable, packed sequence of bits in most significant bit order.</summary>
-public sealed partial class BitString : IEquatable<BitString>, IComparable<BitString>
+[System.Diagnostics.DebuggerDisplay("BIT ({Length} bits)")]
+public sealed partial class BitString : IComparable, IEquatable<BitString>, IComparable<BitString>
 {
+    /// <summary>Number of bits per storage byte.</summary>
     private const int BitsPerByte = 8;
+
+    /// <summary>Leftmost bit of a storage byte.</summary>
     private const int HighBit = 128;
+
+    /// <summary>Owned, zero-padded bytes.</summary>
     private readonly byte[] _bytes;
 
-    /// <summary>Initializes a sequence using an owned, validated buffer.</summary>
+    /// <summary>Initializes a new instance of the <see cref="BitString"/> class.</summary>
     /// <param name="bytes">The owned buffer.</param>
     /// <param name="length">The logical length.</param>
     internal BitString(byte[] bytes, int length)
@@ -45,6 +53,7 @@ public sealed partial class BitString : IEquatable<BitString>, IComparable<BitSt
     /// <summary>Parses binary digits, including an empty sequence.</summary>
     /// <param name="text">The binary digits.</param>
     /// <returns>The packed sequence.</returns>
+    /// <exception cref="FormatException">An input digit is not binary.</exception>
     public static BitString Parse(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
@@ -61,13 +70,14 @@ public sealed partial class BitString : IEquatable<BitString>, IComparable<BitSt
             }
         }
 
-        return new BitString(bytes, text.Length);
+        return new(bytes, text.Length);
     }
 
     /// <summary>Copies a minimally sized packed representation with zero low padding.</summary>
     /// <param name="bytes">The packed bytes.</param>
     /// <param name="length">The logical bit length.</param>
     /// <returns>The immutable sequence.</returns>
+    /// <exception cref="ArgumentException">Packed bytes have invalid length or padding.</exception>
     public static BitString FromBytes(ReadOnlySpan<byte> bytes, int length)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(length);
@@ -83,8 +93,27 @@ public sealed partial class BitString : IEquatable<BitString>, IComparable<BitSt
             throw new ArgumentException("Unused low bits must be zero.", nameof(bytes));
         }
 
-        return new BitString(bytes.ToArray(), length);
+        return new(bytes.ToArray(), length);
     }
+
+    /// <summary>Tests value equality.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool operator ==(BitString? left, BitString? right) => Equals(left, right);
+
+    /// <summary>Tests value inequality.</summary>
+    public static bool operator !=(BitString? left, BitString? right) => !Equals(left, right);
+
+    /// <summary>Tests ordinal ordering.</summary>
+    public static bool operator <(BitString? left, BitString? right) => left is null ? right is not null : left.CompareTo(right) < 0;
+
+    /// <summary>Tests ordinal ordering.</summary>
+    public static bool operator >(BitString? left, BitString? right) => right < left;
+
+    /// <summary>Tests inclusive ordinal ordering.</summary>
+    public static bool operator <=(BitString? left, BitString? right) => left is null || left.CompareTo(right) <= 0;
+
+    /// <summary>Tests inclusive ordinal ordering.</summary>
+    public static bool operator >=(BitString? left, BitString? right) => right <= left;
 
     /// <summary>Returns an independent copy of the packed bytes.</summary>
     /// <returns>The packed representation.</returns>
@@ -108,7 +137,7 @@ public sealed partial class BitString : IEquatable<BitString>, IComparable<BitSt
     /// <inheritdoc/>
     public override int GetHashCode()
     {
-        var hash = new HashCode();
+        HashCode hash = default;
         hash.Add(Length);
         hash.AddBytes(Bytes);
         return hash.ToHashCode();
@@ -122,39 +151,13 @@ public sealed partial class BitString : IEquatable<BitString>, IComparable<BitSt
             return 1;
         }
 
-        var commonLength = Math.Min(Length, other.Length);
-        var fullBytes = commonLength / BitsPerByte;
-        var comparison = Bytes[..fullBytes].SequenceCompareTo(other.Bytes[..fullBytes]);
-        if (comparison != 0)
-        {
-            return comparison;
-        }
-
-        var remainder = commonLength % BitsPerByte;
-        if (remainder != 0)
-        {
-            var shift = BitsPerByte - remainder;
-            comparison = (_bytes[fullBytes] >> shift).CompareTo(other._bytes[fullBytes] >> shift);
-        }
-
+        // Unused low bits are zero, so a strict prefix cannot compare greater.
+        var comparison = Bytes.SequenceCompareTo(other.Bytes);
         return comparison != 0 ? comparison : Length.CompareTo(other.Length);
     }
 
-    /// <summary>Tests value equality.</summary>
-    public static bool operator ==(BitString? left, BitString? right) => ReferenceEquals(left, right) || (left?.Equals(right) ?? false);
-
-    /// <summary>Tests value inequality.</summary>
-    public static bool operator !=(BitString? left, BitString? right) => !(left == right);
-
-    /// <summary>Tests ordinal ordering.</summary>
-    public static bool operator <(BitString? left, BitString? right) => left is null ? right is not null : left.CompareTo(right) < 0;
-
-    /// <summary>Tests ordinal ordering.</summary>
-    public static bool operator >(BitString? left, BitString? right) => right < left;
-
-    /// <summary>Tests inclusive ordinal ordering.</summary>
-    public static bool operator <=(BitString? left, BitString? right) => !(left > right);
-
-    /// <summary>Tests inclusive ordinal ordering.</summary>
-    public static bool operator >=(BitString? left, BitString? right) => !(left < right);
+    /// <inheritdoc/>
+    int IComparable.CompareTo(object? obj) => obj is null or BitString
+        ? CompareTo((BitString?)obj)
+        : throw new ArgumentException("Expected a bit string.", nameof(obj));
 }

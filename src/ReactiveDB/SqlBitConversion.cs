@@ -20,6 +20,7 @@ internal static class SqlBitConversion
     {
         BitString bits => bits,
         string text => BitString.Parse(text),
+        Blob blob => BitString.FromBytes(blob.Bytes, checked(blob.Bytes.Length * BitsPerByte)),
         byte[] bytes => BitString.FromBytes(bytes, checked(bytes.Length * BitsPerByte)),
         sbyte number => FromInteger(number),
         byte number => FromInteger(number),
@@ -31,8 +32,6 @@ internal static class SqlBitConversion
         ulong number => FromInteger(number),
         Int128 number => FromInteger(number),
         UInt128 number => FromInteger(number),
-        nint number => FromInteger(number),
-        nuint number => FromInteger(number),
         _ => throw new FormatException("The value cannot be converted to BIT."),
     };
 
@@ -42,16 +41,7 @@ internal static class SqlBitConversion
     internal static byte[] Blob(BitString bits)
     {
         var bytes = new byte[bits.ByteCount];
-        var padding = (BitsPerByte - (bits.Length % BitsPerByte)) % BitsPerByte;
-        for (var index = 0; index < bits.Length; index++)
-        {
-            if (bits[index])
-            {
-                var destination = index + padding;
-                bytes[destination / BitsPerByte] |= (byte)(1 << (BitsPerByte - 1 - (destination % BitsPerByte)));
-            }
-        }
-
+        Align(bits, bytes);
         return bytes;
     }
 
@@ -63,14 +53,42 @@ internal static class SqlBitConversion
     internal static T Integer<T>(BitString bits)
         where T : IBinaryInteger<T>, IMinMaxValue<T>
     {
-        var value = new BigInteger(Blob(bits), isUnsigned: true, isBigEndian: true);
-        var width = checked(T.MaxValue.GetByteCount() * BitsPerByte);
-        if (T.IsNegative(T.MinValue) && bits.Length == width && bits[0])
+        var width = T.MaxValue.GetByteCount() * BitsPerByte;
+        if (bits.Length > width)
         {
-            value -= BigInteger.One << width;
+            throw new OverflowException("The BIT length exceeds the integer width.");
         }
 
-        return T.CreateChecked(value);
+        if (bits.Length == width)
+        {
+            return T.ReadBigEndian(bits.Bytes, !T.IsNegative(T.MinValue));
+        }
+
+        const int maximumBytes = 16;
+        Span<byte> bytes = stackalloc byte[maximumBytes];
+        Align(bits, bytes);
+        return T.ReadBigEndian(bytes[..bits.ByteCount], isUnsigned: true);
+    }
+
+    /// <summary>Aligns the final logical bit to the low end of the last output byte.</summary>
+    /// <param name="bits">Packed logical bits.</param>
+    /// <param name="output">Destination with room for the packed bytes.</param>
+    private static void Align(BitString bits, Span<byte> output)
+    {
+        var shift = (BitsPerByte - (bits.Length % BitsPerByte)) % BitsPerByte;
+        if (shift == 0)
+        {
+            bits.Bytes.CopyTo(output);
+            return;
+        }
+
+        var carry = 0;
+        for (var index = 0; index < bits.ByteCount; index++)
+        {
+            var current = bits.Bytes[index];
+            output[index] = (byte)(carry | (current >> shift));
+            carry = current << (BitsPerByte - shift);
+        }
     }
 
     /// <summary>Preserves the full two's complement width of a primitive integer.</summary>
@@ -81,7 +99,7 @@ internal static class SqlBitConversion
         where T : IBinaryInteger<T>
     {
         var bytes = new byte[value.GetByteCount()];
-        value.WriteBigEndian(bytes);
-        return BitString.FromBytes(bytes, checked(bytes.Length * BitsPerByte));
+        _ = value.WriteBigEndian(bytes);
+        return new(bytes, bytes.Length * BitsPerByte);
     }
 }

@@ -57,9 +57,9 @@ public sealed class BitStringOperationsTests
     [Test]
     public async Task OverlappingSearchMatchesOrdinalSearch()
     {
-        foreach (var text in new[] { "111110", "1010101011", "000000001", "11111111111111110" })
+        foreach (var text in new[] { "000000000000000000000000000000001", "111110", "1010101011", "000000001", "11111111111111110" })
         {
-            foreach (var needle in new[] { "11110", "10101", "0101011", "00001", "111111110", "0000000000" })
+            foreach (var needle in new[] { "000000000000001", "000000000000010", "11110", "10101", "0101011", "00001", "111111110", "0000000000" })
             {
                 await Assert.That(BitString.Parse(text).IndexOf(BitString.Parse(needle))).IsEqualTo(text.IndexOf(needle, StringComparison.Ordinal));
             }
@@ -79,6 +79,7 @@ public sealed class BitStringOperationsTests
         await Assert.That(() => bits.PadLeft(bits.Length - 1)).Throws<ArgumentOutOfRangeException>();
         await Assert.That(() => bits.IndexOf(null!)).Throws<ArgumentNullException>();
     }
+
     /// <summary>Counts reference digits with explicit iteration.</summary>
     /// <param name="text">Binary digits.</param>
     /// <returns>Number of set digits.</returns>
@@ -115,5 +116,5 @@ public sealed class BitStringOperationsTests
                 await Assert.That(bits.ToString()).IsEqualTo(text);
             }
         }
-    }}
-
+    }
+}

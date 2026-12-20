@@ -11,9 +11,14 @@ internal static class SqlBitCount
 {
     /// <summary>Counts set bits without sign extension.</summary>
     /// <param name="value">Non-null integer.</param>
-    /// <returns>A signed byte containing the population count.</returns>
+    /// <returns>The population count in the SQL result width.</returns>
     /// <exception cref="FormatException">The input is not an integer.</exception>
-    internal static object Count(object value) => value is BitString bits ? (long)bits.CountOnes() : value is Int128 wide ? (object)(short)Int128.PopCount(wide) : CountNarrow(value);
+    internal static object Count(object value) => value switch
+    {
+        BitString bits => (object)(long)bits.CountOnes(),
+        Int128 wide => (object)(short)Int128.PopCount(wide),
+        _ => CountNarrow(value),
+    };
 
     /// <summary>Counts supported narrow integer widths.</summary>
     /// <param name="value">Integer.</param>

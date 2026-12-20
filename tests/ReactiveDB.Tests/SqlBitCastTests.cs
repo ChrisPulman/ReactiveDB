@@ -40,7 +40,7 @@ public sealed class SqlBitCastTests
                 digits[index] = ((unsigned >> (width - index - 1)) & System.Numerics.BigInteger.One).IsZero ? '0' : '1';
             }
 
-            await Assert.That(row["bits"]).IsEqualTo(BitString.Parse(new string(digits)));
+            await Assert.That(row["bits"]).IsEqualTo(BitString.Parse(new(digits)));
             await Assert.That(Convert.ToString(row["value"], System.Globalization.CultureInfo.InvariantCulture)).IsEqualTo(number);
         }
     }
@@ -80,7 +80,9 @@ public sealed class SqlBitCastTests
     [Arguments("UHUGEINT", 128)]
     public async Task OverflowThrows(string type, int width)
     {
-        var bits = "1" + new string('0', width);
+        var bits = $"1{new string('0', width)}";
+        var row = await new Database().Current.QuerySql($"SELECT TRY_CAST('{bits}'::BIT AS {type}) AS result", CancellationToken.None).SingleAsync();
+        await Assert.That(row["result"]).IsNull();
         await Assert.That(async () => await new Database().Current.QuerySql($"SELECT '{bits}'::BIT::{type}", CancellationToken.None).SingleAsync()).Throws<OverflowException>();
     }
 
@@ -92,8 +94,6 @@ public sealed class SqlBitCastTests
     [Arguments("1.5::DOUBLE")]
     [Arguments("1.5::FLOAT")]
     [Arguments("1.5::DECIMAL(4,1)")]
-    public async Task NonintegerSourceThrows(string expression)
-    {
-        await Assert.That(async () => await new Database().Current.QuerySql($"SELECT ({expression})::BIT", CancellationToken.None).SingleAsync()).Throws<FormatException>();
-    }
+    public async Task NonintegerSourceThrows(string expression) =>
+        _ = await Assert.That(async () => await new Database().Current.QuerySql($"SELECT ({expression})::BIT", CancellationToken.None).SingleAsync()).Throws<FormatException>();
 }

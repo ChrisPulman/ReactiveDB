@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Verifies SQL BIT conversions involving text and binary values.</summary>
 public sealed class SqlBitTextTests
 {
+    /// <summary>Result alias.</summary>
+    private const string ValueColumn = "value";
+
     /// <summary>Checks that text casts preserve all digits, including leading zeroes.</summary>
     /// <param name="expression">SQL expression producing a bit string.</param>
     /// <param name="expected">Expected binary digits.</param>
@@ -20,8 +23,8 @@ public sealed class SqlBitTextTests
     public async Task TextAndBlobToBit(string expression, string expected)
     {
         var row = await new Database().Current.QuerySql($"SELECT {expression} AS value", CancellationToken.None).SingleAsync();
-        await Assert.That(row["value"]).IsTypeOf<BitString>();
-        await Assert.That(((BitString)row["value"]!).ToString()).IsEqualTo(expected);
+        await Assert.That(row[ValueColumn]).IsTypeOf<BitString>();
+        await Assert.That(((BitString)row[ValueColumn]!).ToString()).IsEqualTo(expected);
     }
 
     /// <summary>Checks text output preserves the logical width of a bit string.</summary>
@@ -33,8 +36,8 @@ public sealed class SqlBitTextTests
     public async Task BitToText(string digits)
     {
         var row = await new Database().Current.QuerySql($"SELECT CAST(CAST('{digits}' AS BIT) AS VARCHAR) AS value", CancellationToken.None).SingleAsync();
-        await Assert.That(row["value"]).IsTypeOf<string>();
-        await Assert.That(row["value"]).IsEqualTo(digits);
+        await Assert.That(row[ValueColumn]).IsTypeOf<string>();
+        await Assert.That(row[ValueColumn]).IsEqualTo(digits);
     }
 
     /// <summary>Checks binary output uses left zero padding for incomplete bytes.</summary>
@@ -49,8 +52,8 @@ public sealed class SqlBitTextTests
     public async Task BitToBlob(string digits, string hex)
     {
         var row = await new Database().Current.QuerySql($"SELECT CAST(CAST('{digits}' AS BIT) AS BLOB) AS value", CancellationToken.None).SingleAsync();
-        await Assert.That(row["value"]).IsTypeOf<Blob>();
-        await Assert.That(Convert.ToHexString(((Blob)row["value"]!).Bytes)).IsEqualTo(hex);
+        await Assert.That(row[ValueColumn]).IsTypeOf<Blob>();
+        await Assert.That(Convert.ToHexString(((Blob)row[ValueColumn]!).Bytes)).IsEqualTo(hex);
     }
 
     /// <summary>Checks strict and tolerant casts reject non-binary text.</summary>
@@ -65,7 +68,7 @@ public sealed class SqlBitTextTests
     {
         var snapshot = new Database().Current;
         var row = await snapshot.QuerySql($"SELECT TRY_CAST('{text}' AS BIT) AS value", CancellationToken.None).SingleAsync();
-        await Assert.That(row["value"]).IsNull();
+        await Assert.That(row[ValueColumn]).IsNull();
         await Assert.That(async () => await snapshot.QuerySql($"SELECT CAST('{text}' AS BITSTRING)", CancellationToken.None).SingleAsync()).Throws<FormatException>();
     }
 

@@ -18,7 +18,7 @@ internal static class BitStringChecks
         const long expectedCount = 4L;
         var database = new Database();
         _ = await database.WriteAsync(
-            async (transaction, token) =>
+            static async (transaction, token) =>
             {
                 _ = await transaction.ExecuteSqlAsync("CREATE TABLE bit_smoke (value BIT)", token).ConfigureAwait(false);
                 _ = await transaction.ExecuteSqlAsync("INSERT INTO bit_smoke VALUES (CAST('001011001' AS BIT))", token).ConfigureAwait(false);

@@ -1,7 +1,9 @@
-// Copyright (c) Chris Pulman. All rights reserved.
-// Licensed under the MIT license. See LICENSE file in the project root for full license information.
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
 
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
 
@@ -13,7 +15,13 @@ public sealed partial class BitString
     public int CountOnes()
     {
         var count = 0;
-        foreach (var item in _bytes)
+        var words = MemoryMarshal.Cast<byte, ulong>(Bytes);
+        foreach (var word in words)
+        {
+            count += BitOperations.PopCount(word);
+        }
+
+        foreach (var item in Bytes[(words.Length * sizeof(ulong))..])
         {
             count += BitOperations.PopCount((uint)item);
         }
@@ -27,32 +35,16 @@ public sealed partial class BitString
     public int IndexOf(BitString value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        const int bitsPerByte = 8;
-        const int byteMask = 255;
-        for (var start = 0; start <= Length - value.Length; start++)
+        const int probeLength = 15;
+        var limit = Length - value.Length;
+        if (value.Length >= probeLength && limit >= 0)
         {
-            var matched = true;
-            for (var offset = 0; offset < value.Length; offset += bitsPerByte)
-            {
-                var source = start + offset;
-                var shift = source % bitsPerByte;
-                var index = source / bitsPerByte;
-                var actual = (_bytes[index] << shift) & byteMask;
-                if (shift != 0 && index + 1 < _bytes.Length)
-                {
-                    actual |= _bytes[index + 1] >> (bitsPerByte - shift);
-                }
+            return FindAligned(value, limit);
+        }
 
-                var remaining = Math.Min(bitsPerByte, value.Length - offset);
-                var mask = (byteMask << (bitsPerByte - remaining)) & byteMask;
-                if ((actual & mask) != value._bytes[offset / bitsPerByte])
-                {
-                    matched = false;
-                    break;
-                }
-            }
-
-            if (matched)
+        for (var start = 0; start <= limit; start++)
+        {
+            if (Matches(value, start))
             {
                 return start;
             }
@@ -75,7 +67,7 @@ public sealed partial class BitString
         var mask = highBit >> (index % bitsPerByte);
         var byteIndex = index / bitsPerByte;
         bytes[byteIndex] = (byte)(value ? bytes[byteIndex] | mask : bytes[byteIndex] & ~mask);
-        return new BitString(bytes, Length);
+        return new(bytes, Length);
     }
 
     /// <summary>Pads the left side with zero bits to the requested length.</summary>
@@ -103,6 +95,75 @@ public sealed partial class BitString
             }
         }
 
-        return new BitString(bytes, length);
+        return new(bytes, length);
+    }
+
+    /// <summary>Searches for a full byte of the pattern at each possible alignment.</summary>
+    /// <param name="value">Pattern of at least fifteen bits.</param>
+    /// <param name="limit">Last possible start position.</param>
+    /// <returns>First matching position or minus one.</returns>
+    private int FindAligned(BitString value, int limit)
+    {
+        const int bitsPerByte = 8;
+        var best = limit + 1;
+        for (var offset = 0; offset < bitsPerByte && best > 0; offset++)
+        {
+            var probe = (byte)((value._bytes[0] << offset) | (value._bytes[1] >> (bitsPerByte - offset)));
+            var first = offset == 0 ? 0 : 1;
+            var end = ((best - 1 + offset) / bitsPerByte) + 1;
+            while (first < end)
+            {
+                var found = Bytes[first..end].IndexOf(probe);
+                if (found < 0)
+                {
+                    break;
+                }
+
+                first += found;
+                var start = (first * bitsPerByte) - offset;
+                if (Matches(value, start))
+                {
+                    best = start;
+                    break;
+                }
+
+                first++;
+            }
+        }
+
+        return best <= limit ? best : -1;
+    }
+
+    /// <summary>Checks a candidate position including any partial trailing byte.</summary>
+    /// <param name="value">Pattern.</param>
+    /// <param name="start">Candidate bit index.</param>
+    /// <returns>Whether every bit matches.</returns>
+    private bool Matches(BitString value, int start)
+    {
+        const int bitsPerByte = 8;
+        const int byteMask = 255;
+        for (var chunk = 0; chunk < value.ByteCount; chunk++)
+        {
+            var offset = chunk * bitsPerByte;
+            var source = start + offset;
+            var shift = source % bitsPerByte;
+            var index = source / bitsPerByte;
+            var actual = (_bytes[index] << shift) & byteMask;
+            if (shift != 0 && index + 1 < _bytes.Length)
+            {
+                actual |= _bytes[index + 1] >> (bitsPerByte - shift);
+            }
+
+            var remaining = Math.Min(bitsPerByte, value.Length - offset);
+            var mask = (byteMask << (bitsPerByte - remaining)) & byteMask;
+            if ((actual & mask) == value._bytes[chunk])
+            {
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 }

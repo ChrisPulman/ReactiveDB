@@ -53,12 +53,14 @@ public sealed class SqlBitKeyTests
         _ = await database.ExecuteSqlAsync("CREATE TABLE bits (id BIT PRIMARY KEY, value BIT)", token);
         _ = await database.ExecuteSqlAsync("INSERT INTO bits VALUES (CAST('1' AS BIT),CAST('10' AS BIT))", token);
         _ = await database.ExecuteSqlAsync("CREATE INDEX bit_values ON bits(value)", token);
-        await Assert.That(async () => await database.WriteAsync(async (transaction, cancellationToken) =>
-        {
-            _ = await transaction.ExecuteSqlAsync("DELETE FROM bits WHERE id = CAST('1' AS BIT)", cancellationToken);
-            _ = await transaction.ExecuteSqlAsync("INSERT INTO bits VALUES (CAST('10' AS BIT),CAST('1' AS BIT))", cancellationToken);
-            throw new InvalidOperationException("Abort staged bit changes.");
-        }, token)).Throws<InvalidOperationException>();
+        await Assert.That(async () => await database.WriteAsync(
+            static async (transaction, cancellationToken) =>
+            {
+                _ = await transaction.ExecuteSqlAsync("DELETE FROM bits WHERE id = CAST('1' AS BIT)", cancellationToken);
+                _ = await transaction.ExecuteSqlAsync("INSERT INTO bits VALUES (CAST('10' AS BIT),CAST('1' AS BIT))", cancellationToken);
+                throw new InvalidOperationException("Abort staged bit changes.");
+            },
+            token)).Throws<InvalidOperationException>();
         var restored = await database.Current.QuerySql("SELECT id FROM bits WHERE value = CAST('10' AS BIT)", token).SingleAsync();
         await Assert.That(restored["id"]).IsEqualTo(BitString.Parse("1"));
         var absent = await database.Current.QuerySql("SELECT id FROM bits WHERE id = CAST('10' AS BIT)", token).ToArrayAsync();

@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Bit sequence scalar functions.</summary>
 internal static class SqlBitStrings
 {
+    /// <summary>SQL function for replacing a bit.</summary>
+    private const string SetBitName = "SET_BIT";
+
     /// <summary>Binds bit sequence operations.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="name">Function name.</param>
@@ -27,14 +30,14 @@ internal static class SqlBitStrings
             return row => Decode(args[0](row));
         }
 
-        if (name is not ("BITSTRING" or "BIT_POSITION" or "GET_BIT" or "SET_BIT"))
+        if (name is not ("BITSTRING" or "BIT_POSITION" or "GET_BIT" or SetBitName))
         {
             return null;
         }
 
         const int triple = 3;
         const int pair = 2;
-        if (args.Count != (name == "SET_BIT" ? triple : pair))
+        if (args.Count != (name == SetBitName ? triple : pair))
         {
             throw new FormatException("Invalid bit function arity.");
         }
@@ -43,11 +46,12 @@ internal static class SqlBitStrings
         {
             var first = args[0](row);
             var second = args[1](row);
-            var third = name == "SET_BIT" ? args[2](row) : null;
-            if (first is null || second is null || (name == "SET_BIT" && third is null))
+            var third = name == SetBitName ? args[2](row) : null;
+            if (first is null || second is null || (name == SetBitName && third is null))
             {
                 return null;
             }
+
             if (name == "BIT_POSITION")
             {
                 return Validate(second).IndexOf(Validate(first)) + 1;
@@ -72,15 +76,7 @@ internal static class SqlBitStrings
     /// <summary>Decodes binary digits into bytes, padding the first byte on the left.</summary>
     /// <param name="value">Binary text or null.</param>
     /// <returns>Decoded bytes or null.</returns>
-    private static byte[]? Decode(object? value)
-    {
-        if (value is null)
-        {
-            return null;
-        }
-
-        return SqlBitConversion.Blob(Validate(value));
-    }
+    private static byte[]? Decode(object? value) => value is null ? null : SqlBitConversion.Blob(Validate(value));
 
     /// <summary>Pads a bit sequence.</summary>
     /// <param name="bits">Binary text.</param>

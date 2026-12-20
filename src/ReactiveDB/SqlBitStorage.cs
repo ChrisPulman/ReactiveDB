@@ -1,3 +1,7 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
 using System.Text.Json;
 
 namespace ReactiveDB;
@@ -42,7 +46,11 @@ internal static class SqlBitStorage
         {
             return BitString.FromBytes(bytesCell.GetBytesFromBase64(), length);
         }
-        catch (Exception exception) when (exception is FormatException or ArgumentException)
+        catch (FormatException exception)
+        {
+            throw new InvalidDataException("Invalid packed bit payload.", exception);
+        }
+        catch (ArgumentException exception)
         {
             throw new InvalidDataException("Invalid packed bit payload.", exception);
         }

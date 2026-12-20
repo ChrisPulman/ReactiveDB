@@ -27,7 +27,7 @@ public class BitStringBenchmarks
     private string _needleText = string.Empty;
 
     /// <summary>Gets or sets the bit length, including long non-byte-aligned values.</summary>
-    [Params(65, 4099, 65539)]
+    [Params(65, 4_099, 65_539)]
     public int Length { get; set; }
 
     /// <summary>Creates repeatable fixtures outside measured operations.</summary>
@@ -44,7 +44,9 @@ public class BitStringBenchmarks
             characters[index] = ((index * Multiplier) % Modulus) < Threshold ? '1' : '0';
         }
 
-        _text = new string(characters);
+        characters.AsSpan(Length - NeedleLength).Fill('1');
+        characters[Length - NeedleLength - 1] = '0';
+        _text = new(characters);
         _packed = BitString.Parse(_text);
         _needleText = _text.Substring(Length - NeedleLength, NeedleLength);
         _needle = BitString.Parse(_needleText);

@@ -23,6 +23,7 @@ public sealed class SortKeyTests
             [null, decimal.MinValue, negativeTen, -fraction, 0, tiny, 1, fraction, ulong.MaxValue, decimal.MaxValue, Int128.MaxValue],
             [double.NegativeInfinity, -double.MaxValue, negativeFraction, -0D, double.Epsilon, singleFraction, double.MaxValue, double.PositiveInfinity, double.NaN],
             [false, true],
+            [BitString.Parse(string.Empty), BitString.Parse("0"), BitString.Parse("1"), BitString.Parse("10")],
             [DateOnly.MinValue, DateTime.MinValue, DateTime.MaxValue],
             [TimeOnly.MinValue, TimeOnly.MaxValue],
             [TimeSpan.MinValue, TimeSpan.Zero, TimeSpan.MaxValue],

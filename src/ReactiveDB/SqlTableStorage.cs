@@ -217,6 +217,14 @@ internal static class SqlTableStorage
             return;
         }
 
+        WriteNonBitCell(writer, value);
+    }
+
+    /// <summary>Encodes decimal, nested and textual cell values.</summary>
+    /// <param name="writer">Checkpoint or journal writer.</param>
+    /// <param name="value">Remaining cell value.</param>
+    private static void WriteNonBitCell(Utf8JsonWriter writer, object? value)
+    {
         if (value is ExactDecimal exact)
         {
             writer.WriteStartObject();
@@ -408,4 +416,3 @@ internal static class SqlTableStorage
         return new(layout, data);
     }
 }
-

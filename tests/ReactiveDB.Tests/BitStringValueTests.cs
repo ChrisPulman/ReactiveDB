@@ -53,7 +53,7 @@ public sealed class BitStringValueTests
     {
         foreach (var text in new[] { "2", " 1", "1 ", "0b1", "１", "1\n" })
         {
-            await Assert.That(static () => BitString.Parse(text)).Throws<FormatException>();
+            await Assert.That(() => BitString.Parse(text)).Throws<FormatException>();
         }
 
         await Assert.That(static () => BitString.Parse(null!)).Throws<ArgumentNullException>();
@@ -87,18 +87,16 @@ public sealed class BitStringValueTests
         await Assert.That(longer > left).IsTrue();
         await Assert.That(left <= equal).IsTrue();
         await Assert.That(left >= equal).IsTrue();
-        await Assert.That(missing == null).IsTrue();
         await Assert.That(missing != left).IsTrue();
         await Assert.That(left != missing).IsTrue();
         await Assert.That(missing < left).IsTrue();
         await Assert.That(left > missing).IsTrue();
-        await Assert.That(missing <= missing).IsTrue();
-        await Assert.That(missing >= missing).IsTrue();
         await Assert.That(left < missing).IsFalse();
         await Assert.That(missing > left).IsFalse();
         await Assert.That(left <= missing).IsFalse();
         await Assert.That(missing >= left).IsFalse();
     }
+
     /// <summary>Checks operators with two independently supplied null operands.</summary>
     /// <param name="left">The left operand.</param>
     /// <param name="right">The right operand.</param>
@@ -125,5 +123,5 @@ public sealed class BitStringValueTests
         await Assert.That(comparable.CompareTo(BitString.Parse("1"))).IsEqualTo(0);
         await Assert.That(comparable.CompareTo(BitString.Parse("10")) < 0).IsTrue();
         await Assert.That(() => comparable.CompareTo("1")).Throws<ArgumentException>();
-    }}
-
+    }
+}

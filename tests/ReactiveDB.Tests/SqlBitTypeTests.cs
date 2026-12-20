@@ -7,19 +7,25 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks packed bit logical type metadata and set reconciliation.</summary>
 public sealed class SqlBitTypeTests
 {
+    /// <summary>Raw binary input with seven leading zeroes.</summary>
+    private static readonly byte[] BinaryInput = [1];
+
     /// <summary>Checks alias normalization and runtime scalar inference.</summary>
     /// <returns>The test task.</returns>
     [Test]
     public async Task Metadata()
     {
+        await Assert.That(SqlBitConversion.Convert(BinaryInput)).IsEqualTo(BitString.Parse("00000001"));
         var type = SqlLogicalType.Parse("BITSTRING[]");
         await Assert.That(type.Name).IsEqualTo("BIT[]");
         await Assert.That(type.Children[0].BaseName).IsEqualTo("BIT");
         SqlInferredType inferred = default;
         inferred.Observe(BitString.Parse("101"), 0);
         await Assert.That(inferred.Declaration()).IsEqualTo("BIT");
-        await Assert.That(SqlInferredType.IsScalar(BitString.Parse(""))).IsTrue();
+        await Assert.That(SqlInferredType.IsScalar(BitString.Parse(string.Empty))).IsTrue();
         await Assert.That(SqlSetType.Common("BIT", "BIT")).IsEqualTo("BIT");
+        await Assert.That(SqlSetType.Common("INTEGER", "BIT")).IsNull();
+        await Assert.That(SqlSetType.Common("BIT", "BITSTRING")).IsEqualTo("BIT");
         await Assert.That(SqlSetType.Common("BIT", "INTEGER")).IsNull();
     }
 

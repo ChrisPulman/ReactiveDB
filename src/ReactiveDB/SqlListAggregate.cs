@@ -20,6 +20,7 @@ internal static class SqlListAggregate
     private static readonly FrozenDictionary<string, string> Operations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         [SqlBitStringAggregate.Name] = SqlBitStringAggregate.Name,
+        ["BITSTRING"] = SqlBitStringAggregate.Name,
         [SqlHistogram.Name] = SqlHistogram.Name,
         [SqlHistogram.Exact] = SqlHistogram.Exact,
         [SqlTopK.Name] = SqlTopK.Name,
@@ -181,7 +182,7 @@ internal static class SqlListAggregate
     /// <param name="offset">First optional operand.</param>
     /// <returns>Bit string or null for no observations.</returns>
     /// <exception cref="FormatException">Invalid operand count or bounds.</exception>
-    private static string? BitString<T>(List<Func<T, object?>> args, T row, int offset)
+    private static BitString? BitString<T>(List<Func<T, object?>> args, T row, int offset)
     {
         if (args.Count != offset && args.Count != offset + Pair)
         {
