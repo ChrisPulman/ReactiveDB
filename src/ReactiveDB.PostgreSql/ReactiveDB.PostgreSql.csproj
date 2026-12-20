@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <Description>PostgreSQL schema discovery and streaming table access over caller-supplied PostgreSQL connections.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ReactiveDB.Relational/ReactiveDB.Relational.csproj" />
+  </ItemGroup>
+</Project>

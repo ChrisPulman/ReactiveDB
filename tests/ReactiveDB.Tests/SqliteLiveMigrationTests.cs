@@ -1,0 +1,124 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Data;
+
+namespace ReactiveDB.Tests;
+
+/// <summary>Live source migration publication and validation boundaries.</summary>
+public sealed class SqliteLiveMigrationTests
+{
+    /// <summary>Typed destination identity.</summary>
+    private static readonly TableDefinition<long, long> Keys = new("live_keys", static row => row);
+
+    /// <summary>Preserves typed values and bounded batch publication.</summary>
+    /// <param name="atomic">Whether publication is atomic.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task TypedRowsAndBatching(bool atomic)
+    {
+        var connection = Source();
+        var source = new RelationalDatabase(() => connection);
+        var destination = new Database();
+        var result = await SqliteLiveMigration.ImportAsync(destination, source, "source_rows", Keys, static row => (long)row["id"]!, new() { Atomic = atomic, BatchRows = 1, ExpectedRows = 2, ExpectedColumns = 3 });
+        await Assert.That(result.Rows).IsEqualTo(2L);
+        await Assert.That(result.Batches).IsEqualTo(2);
+        await Assert.That(result.Version).IsEqualTo(atomic ? 1L : 2L);
+        await Assert.That(result.Atomic).IsEqualTo(atomic);
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(1L)).IsTrue();
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(2L)).IsTrue();
+    }
+
+    /// <summary>Failures after conversion starts never publish an atomic transaction.</summary>
+    /// <param name="failure">Conversion, count, width or duplicate failure.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(2)]
+    [Arguments(3)]
+    public async Task AtomicFailures(int failure)
+    {
+        var source = new RelationalDatabase(() => Source());
+        var destination = new Database();
+        var failed = false;
+        try
+        {
+            await SqliteLiveMigration.ImportAsync(destination, source, "source_rows", Keys, row => failure switch
+            {
+                0 when (long)row["id"]! == 2L => throw new FormatException("Rejected conversion."),
+                3 => 1L,
+                _ => (long)row["id"]!,
+            }, new() { BatchRows = 1, ExpectedRows = failure == 1 ? 0 : 2, ExpectedColumns = failure == 2 ? 1 : 3 });
+        }
+        catch (Exception exception) when (exception is FormatException or InvalidDataException or InvalidOperationException)
+        {
+            failed = true;
+        }
+
+        await Assert.That(failed).IsTrue();
+        await Assert.That(destination.Current.Version).IsEqualTo(0L);
+    }
+
+    /// <summary>Cancellation during conversion rolls back atomic staging.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task CancellationRollsBack()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var destination = new Database();
+        var source = new RelationalDatabase(() => Source());
+        await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+        {
+            await SqliteLiveMigration.ImportAsync(destination, source, "source_rows", Keys, row =>
+            {
+                cancellation.Cancel();
+                return (long)row["id"]!;
+            }, cancellationToken: cancellation.Token);
+        });
+        await Assert.That(destination.Current.Version).IsEqualTo(0L);
+    }
+
+    /// <summary>Durable imports remain available after closing and reopening the catalog.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task FileReopen()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path = Path.Combine(directory, "live.dbrx");
+            var schema = new DatabaseSchema().Register(Keys, SqliteMigrationJson.Default.Int64Array);
+            var source = new RelationalDatabase(() => Source());
+            await using (var destination = await DatabaseFile.OpenAsync(path, schema, default))
+            {
+                await SqliteLiveMigration.ImportAsync(destination, source, "source_rows", Keys, static row => (long)row["id"]!);
+            }
+
+            await using var reopened = await DatabaseFile.OpenAsync(path, schema, default);
+            await Assert.That(reopened.Current.Open(Keys).Current.Rows.Count).IsEqualTo(2);
+            await Assert.That(reopened.Current.Open(Keys).Current.Rows.ContainsKey(2L)).IsTrue();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+    /// <summary>Creates typed SQLite-shaped rows with a nullable text column and binary payload.</summary>
+    /// <returns>Recording provider connection.</returns>
+    private static RecordingConnection Source()
+    {
+        var table = new DataTable();
+        table.Columns.Add("id", typeof(long));
+        table.Columns.Add("text", typeof(string));
+        table.Columns.Add("payload", typeof(byte[]));
+        table.Rows.Add(1L, DBNull.Value, new byte[] { 1 });
+        table.Rows.Add(2L, string.Empty, Array.Empty<byte>());
+        return new RecordingConnection { Results = table };
+    }
+}
+

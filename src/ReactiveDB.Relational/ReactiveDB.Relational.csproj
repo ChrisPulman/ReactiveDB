@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <Description>Asynchronous commands, streaming queries and transaction scopes over caller-supplied ADO.NET connection factories.</Description>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,259 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Data;
+
+namespace ReactiveDB.Tests;
+
+/// <summary>Checks owned provider lifetimes and transaction-scoped relational operations.</summary>
+public sealed class RelationalDatabaseTests
+{
+    /// <summary>Shared fixture text.</summary>
+    private const string IntegerParameter = "@a";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string NullParameter = "@b";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string CallbackFailure = "callback";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string CommandSql = "command";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string FirstValue = "first";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string ExpiredSql = "late";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string NameColumn = "name";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string FirstSql = "one";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string QuerySql = "query";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string SecondValue = "second";
+
+    /// <summary>Shared fixture text.</summary>
+    private const string UpdateSql = "UPDATE t SET a=@a, b=@b";
+
+    /// <summary>Provider affected row count.</summary>
+    private const int AffectedCount = 7;
+
+    /// <summary>Typed parameter value.</summary>
+    private const int ParameterValue = 42;
+
+    /// <summary>Independent operation count.</summary>
+    private const int ConnectionCount = 2;
+
+
+    /// <summary>Commands retain SQL and bind typed parameters while disposing owned resources.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CommandsOwnConnectionsAndBindParameters()
+    {
+        var connection = new RecordingConnection { AffectedRows = AffectedCount };
+        var database = new RelationalDatabase(() => connection);
+        var count = await database.ExecuteAsync(static command => command.CommandText = UpdateSql, new Dictionary<string, object?> { [IntegerParameter] = ParameterValue, [NullParameter] = null }, CancellationToken.None);
+        await Assert.That(count).IsEqualTo(AffectedCount);
+        await Assert.That(connection.Disposed).IsTrue();
+        var command = connection.Commands.Single();
+        await Assert.That(command.CommandText).IsEqualTo(UpdateSql);
+        await Assert.That(command.Parameters[IntegerParameter].Value).IsEqualTo(ParameterValue);
+        await Assert.That(command.Parameters[NullParameter].Value).IsSameReferenceAs(DBNull.Value);
+        await Assert.That(command.Disposed).IsTrue();
+    }
+
+    /// <summary>Every independent command acquires a fresh owned connection.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IndependentOperationsAcquireFreshConnections()
+    {
+        var connections = new List<RecordingConnection>();
+        var database = new RelationalDatabase(() =>
+        {
+            var connection = new RecordingConnection();
+            connections.Add(connection);
+            return connection;
+        });
+        _ = await database.ExecuteAsync(static command => command.CommandText = FirstValue, null, CancellationToken.None);
+        _ = await database.ExecuteAsync(static command => command.CommandText = SecondValue, null, CancellationToken.None);
+        await Assert.That(connections.Count).IsEqualTo(ConnectionCount);
+        await Assert.That(connections.All(static connection => connection.Disposed)).IsTrue();
+    }
+
+    /// <summary>Successful transaction callbacks share their provider transaction and expire their session.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task TransactionCommitsAndExpiresSession()
+    {
+        var connection = new RecordingConnection();
+        var database = new RelationalDatabase(() => connection);
+        RelationalSession? escaped = null;
+        await database.TransactionAsync(async (session, token) =>
+        {
+            escaped = session;
+            _ = await session.ExecuteAsync(static command => command.CommandText = FirstSql, null, token);
+            _ = await session.ExecuteAsync(static command => command.CommandText = "two", null, token);
+        }, CancellationToken.None);
+        await Assert.That(connection.LastTransaction!.Committed).IsTrue();
+        await Assert.That(connection.LastTransaction.RolledBack).IsFalse();
+        await Assert.That(connection.LastTransaction.Disposed).IsTrue();
+        await Assert.That(connection.Commands.All(command => ReferenceEquals(command.Transaction, connection.LastTransaction))).IsTrue();
+        await Assert.That(() => escaped!.ExecuteAsync(static command => command.CommandText = ExpiredSql, null, CancellationToken.None)).Throws<InvalidOperationException>();
+    }
+
+    /// <summary>Failed and canceled callbacks roll back with an uncanceled token and expire sessions.</summary>
+    /// <param name="cancel">Whether the callback cancels rather than throwing.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task FailureRollsBack(bool cancel)
+    {
+        var connection = new RecordingConnection();
+        var database = new RelationalDatabase(() => connection);
+        using var source = new CancellationTokenSource();
+        RelationalSession? escaped = null;
+        var operation = database.TransactionAsync(async (session, token) =>
+        {
+            escaped = session;
+            _ = await session.ExecuteAsync(static command => command.CommandText = FirstSql, null, token);
+            if (cancel)
+            {
+                await source.CancelAsync();
+                return;
+            }
+
+            throw new InvalidOperationException(CallbackFailure);
+        }, source.Token);
+        if (cancel)
+        {
+            await Assert.That(async () => await operation).Throws<OperationCanceledException>();
+        }
+        else
+        {
+            await Assert.That(async () => await operation).Throws<InvalidOperationException>();
+        }
+
+        await Assert.That(connection.LastTransaction!.RolledBack).IsTrue();
+        await Assert.That(connection.LastTransaction.Committed).IsFalse();
+        await Assert.That(connection.LastTransaction.RollbackToken.CanBeCanceled).IsFalse();
+        await Assert.That(connection.Disposed).IsTrue();
+        await Assert.That(() => escaped!.ExecuteAsync(static command => command.CommandText = ExpiredSql, null, CancellationToken.None)).Throws<InvalidOperationException>();
+    }
+
+    /// <summary>Rollback errors are surfaced alongside callback failures.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RollbackFailureIsReported()
+    {
+        var connection = new RecordingConnection { RollbackFailure = new DataException("rollback") };
+        var database = new RelationalDatabase(() => connection);
+        await Assert.That(() => database.TransactionAsync(static (_, _) => Task.FromException(new InvalidOperationException(CallbackFailure)), CancellationToken.None)).Throws<AggregateException>();
+        await Assert.That(connection.Disposed).IsTrue();
+    }
+
+    /// <summary>Queries detach rows and hold the owned connection until enumeration ends.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task StreamingRowsAreDetachedAndEarlyDisposalCleansUp()
+    {
+        var connection = CreateRows();
+        var database = new RelationalDatabase(() => connection);
+        await using var iterator = database.QueryAsync(static command => command.CommandText = QuerySql, null, CancellationToken.None).GetAsyncEnumerator();
+        await Assert.That(await iterator.MoveNextAsync()).IsTrue();
+        var first = iterator.Current;
+        await Assert.That(first[NameColumn]).IsEqualTo(FirstValue);
+        await Assert.That(first["VALUE"]).IsNull();
+        await Assert.That(connection.Disposed).IsFalse();
+        await Assert.That(await iterator.MoveNextAsync()).IsTrue();
+        await Assert.That(first["Name"]).IsEqualTo(FirstValue);
+        await iterator.DisposeAsync();
+        await Assert.That(connection.Disposed).IsTrue();
+        await Assert.That(connection.Commands.Single().Disposed).IsTrue();
+        await Assert.That(connection.Commands.Single().Reader!.IsClosed).IsTrue();
+    }
+
+    /// <summary>An active query rejects concurrent commands, and an escaped enumerator cannot resume after rollback.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task BusyAndEscapedQueryGuards()
+    {
+        var connection = CreateRows();
+        var database = new RelationalDatabase(() => connection);
+        IAsyncEnumerator<IReadOnlyDictionary<string, object?>>? iterator = null;
+        await Assert.That(() => database.TransactionAsync(async (session, token) =>
+        {
+            iterator = session.QueryAsync(static command => command.CommandText = QuerySql, null, token).GetAsyncEnumerator();
+            await Assert.That(await iterator.MoveNextAsync()).IsTrue();
+            await Assert.That(() => session.ExecuteAsync(static command => command.CommandText = "concurrent", null, token)).Throws<InvalidOperationException>();
+        }, CancellationToken.None)).Throws<InvalidOperationException>();
+        await Assert.That(connection.LastTransaction!.RolledBack).IsTrue();
+        try
+        {
+            await Assert.That(async () => await iterator!.MoveNextAsync()).Throws<InvalidOperationException>();
+        }
+        finally
+        {
+            await iterator!.DisposeAsync();
+        }
+    }
+
+    /// <summary>Cancellation before acquisition does not invoke the connection factory.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task PreCanceledDoesNotAcquireConnection()
+    {
+        var acquired = false;
+        var database = new RelationalDatabase(() =>
+        {
+            acquired = true;
+            return new RecordingConnection();
+        });
+        using var source = new CancellationTokenSource();
+        await source.CancelAsync();
+        await Assert.That(() => database.ExecuteAsync(static command => command.CommandText = CommandSql, null, source.Token)).Throws<OperationCanceledException>();
+        await Assert.That(acquired).IsFalse();
+    }
+
+    /// <summary>Open and execution failures still dispose their connection.</summary>
+    /// <param name="opening">Whether opening fails.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ProviderErrorsDisposeConnection(bool opening)
+    {
+        var connection = new RecordingConnection();
+        if (opening)
+        {
+            connection.OpenFailure = new DataException("open");
+        }
+        else
+        {
+            connection.ExecuteFailure = new DataException("execute");
+        }
+
+        var database = new RelationalDatabase(() => connection);
+        await Assert.That(() => database.ExecuteAsync(static command => command.CommandText = CommandSql, null, CancellationToken.None)).Throws<DataException>();
+        await Assert.That(connection.Disposed).IsTrue();
+    }
+
+    /// <summary>Creates a two-row reader fixture including a database null.</summary>
+    /// <returns>Recording provider connection.</returns>
+    private static RecordingConnection CreateRows()
+    {
+        var table = new DataTable();
+        table.Columns.Add("Name", typeof(string));
+        table.Columns.Add("Value", typeof(int));
+        table.Rows.Add(FirstValue, DBNull.Value);
+        table.Rows.Add(SecondValue, ConnectionCount);
+        return new RecordingConnection { Results = table };
+    }
+}
