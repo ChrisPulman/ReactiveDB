@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../tests/ReactiveDB.Tests/Fixtures/ArrowIpc/dictionary.arrows" LogicalName="dictionary.arrows" />
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteFixtureData.cs" Link="SqliteFixtureData.cs" />
     <PackageReference Include="BenchmarkDotNet" />
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />

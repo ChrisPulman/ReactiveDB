@@ -33,8 +33,19 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentException">The stream is unreadable or not seekable.</exception>
     /// <exception cref="FormatException">The magic, footer, blocks or messages are invalid.</exception>
     /// <exception cref="NotSupportedException">The file uses a valid Arrow feature outside the supported subset.</exception>
-    /// <remarks>The supported types and limits match <see cref="ReadStreamAsync"/>. Dictionary blocks raise <see cref="NotSupportedException"/>.</remarks>
-    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadFileAsync(Stream source, CancellationToken cancellationToken)
+    /// <remarks>The supported types and limits match <see cref="ReadStreamAsync"/>. Dictionary deltas are applied in footer order.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadFileAsync(Stream source, CancellationToken cancellationToken) =>
+        ReadRowsAsync(ReadFileBatchesAsync(source, cancellationToken), cancellationToken);
+
+    /// <summary>Reads managed IPC file batches in footer order, leaving the stream open.</summary>
+    /// <param name="source">Readable seekable stream.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Independent record batches with resolved dictionary values.</returns>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentException">The source is unreadable or not seekable.</exception>
+    /// <exception cref="FormatException">The file is malformed.</exception>
+    public static IAsyncEnumerable<ArrowManagedBatch> ReadFileBatchesAsync(Stream source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead || !source.CanSeek)
@@ -42,49 +53,37 @@ public static partial class ArrowIpc
             throw new ArgumentException("A readable seekable stream is required.", nameof(source));
         }
 
-        return ReadFileRowsAsync(source, cancellationToken);
+        return DecodeFileBatchesAsync(source, cancellationToken);
     }
 
     /// <summary>Validates the file framing and footer, then decodes each record batch block.</summary>
     /// <param name="source">The seekable stream.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Rows keyed by field name.</returns>
+    /// <returns>Decoded record batches.</returns>
     /// <exception cref="FormatException">The file is malformed.</exception>
-    /// <exception cref="NotSupportedException">The file contains dictionary blocks.</exception>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadFileRowsAsync(
+    private static async IAsyncEnumerable<ArrowManagedBatch> DecodeFileBatchesAsync(
         Stream source,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var (footer, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
         var fields = ReadSchema(footer.ReadTable(FooterSchemaField) ?? throw new FormatException("The Arrow IPC file footer has no schema."));
-        if (footer.ReadVector(FooterDictionariesField, BlockSize).Count != 0)
-        {
-            throw new NotSupportedException("Arrow dictionary batches are not supported.");
-        }
-
+        var (dictionaryBlocks, dictionaryCount) = footer.ReadVector(FooterDictionariesField, BlockSize);
         var (blocks, count) = footer.ReadVector(FooterBatchesField, BlockSize);
+        Dictionary<long, List<object?>>? dictionaries = null;
         var prefix = new byte[PrefixSize];
-        for (var block = 0; block < count; block++)
+        for (var block = -dictionaryCount; block < count; block++)
         {
-            var offset = footer.ReadInlineInt64(blocks + (block * BlockSize));
-            if (offset < FileMagicBytes.Length || offset >= footerStart)
+            var position = block < 0 ? dictionaryBlocks + ((dictionaryCount + block) * BlockSize) : blocks + (block * BlockSize);
+            var expected = block < 0 ? DictionaryHeader : RecordBatchHeader;
+            var batch = await ReadBlockAsync(source, footer, position, footerStart, expected, prefix, cancellationToken).ConfigureAwait(false);
+            if (block < 0)
             {
-                throw new FormatException("Arrow IPC file block lies outside the record batch region.");
+                ReadDictionary(batch.Header, batch.Body, fields, dictionaries ??= [], dictionaryCount + block);
+                continue;
             }
 
-            source.Position = offset;
-            var message = await ReadMessageAsync(source, prefix, true, cancellationToken).ConfigureAwait(false);
-            if (message is not { } batch || source.Position > footerStart)
-            {
-                throw new FormatException("Arrow IPC file block does not contain a record batch.");
-            }
-
-            var (length, columns) = ReadBatch(batch.Header, batch.Body, fields);
-            for (var row = 0; row < length; row++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return ReadRow(fields, columns, row);
-            }
+            var (length, columns) = ReadBatch(batch.Header, batch.Body, fields, dictionaries, block);
+            yield return new ArrowManagedBatch(fields, columns, 0, length);
         }
     }
 
@@ -128,5 +127,45 @@ public static partial class ArrowIpc
         }
 
         return (footer, start);
+    }
+
+    /// <summary>Validates and reads one footer block.</summary>
+    /// <param name="source">Seekable file.</param>
+    /// <param name="footer">Footer metadata.</param>
+    /// <param name="position">Block entry.</param>
+    /// <param name="footerStart">End of data.</param>
+    /// <param name="expected">Required message type.</param>
+    /// <param name="prefix">Reusable prefix buffer.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Header and buffers.</returns>
+    /// <exception cref="FormatException">Invalid block location or message.</exception>
+    private static async ValueTask<(ArrowFlatTable Header, byte[] Body)> ReadBlockAsync(
+        Stream source,
+        ArrowFlatTable footer,
+        int position,
+        long footerStart,
+        byte expected,
+        byte[] prefix,
+        CancellationToken cancellationToken)
+    {
+        var offset = footer.ReadInlineInt64(position);
+        if (offset < FileMagicBytes.Length || offset >= footerStart)
+        {
+            throw new FormatException("Arrow IPC file block lies outside the record batch region.");
+        }
+
+        source.Position = offset;
+        var message = await ReadMessageAsync(source, prefix, true, cancellationToken).ConfigureAwait(false);
+        if (message is not { } batch || source.Position > footerStart)
+        {
+            throw new FormatException("Arrow IPC file block does not contain a record batch.");
+        }
+
+        if (batch.HeaderType != expected)
+        {
+            throw new FormatException("Arrow IPC file block has an unexpected message type.");
+        }
+
+        return (batch.Header, batch.Body);
     }
 }

@@ -66,7 +66,7 @@ public static partial class ArrowIpc
     /// <remarks>
     /// Supported fields are top-level nullable or non-nullable signed and unsigned integers of 8, 16, 32 and 64 bits,
     /// HALF, SINGLE and DOUBLE floating-point values as <see cref="Half"/>, <see cref="float"/> and <see cref="double"/>,
-    /// Booleans, binary values and UTF-8 strings with 32-bit offsets. Dictionary encoding, body compression, nested types, big-endian
+    /// Booleans, binary values and UTF-8 strings with 32-bit offsets. Dictionary encoding is supported. Body compression, nested types, big-endian
     /// data and the Arrow IPC file format raise <see cref="NotSupportedException"/>.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -118,6 +118,8 @@ public static partial class ArrowIpc
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArrowIpcField[]? fields = null;
+        Dictionary<long, List<object?>>? dictionaries = null;
+        var ordinal = 0L;
         var prefix = new byte[PrefixSize];
         while (await ReadMessageAsync(source, prefix, fields is not null, cancellationToken).ConfigureAwait(false) is { } message)
         {
@@ -127,7 +129,14 @@ public static partial class ArrowIpc
                 continue;
             }
 
-            var (length, columns) = ReadBatch(message.Header, message.Body, fields);
+            if (message.HeaderType == DictionaryHeader)
+            {
+                ReadDictionary(message.Header, message.Body, fields, dictionaries ??= [], null);
+                continue;
+            }
+
+            var (length, columns) = ReadBatch(message.Header, message.Body, fields, dictionaries, ordinal);
+            ordinal++;
             yield return new ArrowManagedBatch(fields, columns, 0, length);
         }
 
@@ -145,7 +154,7 @@ public static partial class ArrowIpc
     /// <returns>The message header table and body, or null after the end-of-stream marker or a clean end.</returns>
     /// <exception cref="FormatException">The framing is invalid or truncated.</exception>
     /// <exception cref="NotSupportedException">The framing or message is outside the supported subset.</exception>
-    private static async ValueTask<(ArrowFlatTable Header, byte[] Body)?> ReadMessageAsync(Stream source, byte[] prefix, bool hasSchema, CancellationToken cancellationToken)
+    private static async ValueTask<(ArrowFlatTable Header, byte[] Body, byte HeaderType)?> ReadMessageAsync(Stream source, byte[] prefix, bool hasSchema, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var read = await source.ReadAtLeastAsync(prefix, PrefixSize, false, cancellationToken).ConfigureAwait(false);
@@ -184,10 +193,10 @@ public static partial class ArrowIpc
 
         var metadata = new byte[size];
         await ReadExactAsync(source, metadata, cancellationToken).ConfigureAwait(false);
-        var (header, bodyLength) = ReadMessage(metadata, hasSchema);
+        var (header, bodyLength, headerType) = ReadMessage(metadata, hasSchema);
         var body = new byte[bodyLength];
         await ReadExactAsync(source, body, cancellationToken).ConfigureAwait(false);
-        return (header, body);
+        return (header, body, headerType);
     }
 
     /// <summary>Validates a message table before its body is allocated.</summary>
@@ -196,7 +205,7 @@ public static partial class ArrowIpc
     /// <returns>The header table and validated body length.</returns>
     /// <exception cref="FormatException">The message is malformed or out of order.</exception>
     /// <exception cref="NotSupportedException">The message version or type is unsupported.</exception>
-    private static (ArrowFlatTable Header, int BodyLength) ReadMessage(byte[] metadata, bool hasSchema)
+    private static (ArrowFlatTable Header, int BodyLength, byte HeaderType) ReadMessage(byte[] metadata, bool hasSchema)
     {
         var message = ArrowFlatTable.Root(metadata);
         var version = message.ReadInt16(MessageVersionField);
@@ -206,19 +215,7 @@ public static partial class ArrowIpc
         }
 
         var headerType = message.ReadByte(MessageHeaderTypeField);
-        switch (headerType)
-        {
-            case SchemaHeader when hasSchema:
-                throw new FormatException("The Arrow IPC stream contains more than one schema message.");
-            case RecordBatchHeader when !hasSchema:
-                throw new FormatException("The Arrow IPC stream must begin with a schema message.");
-            case DictionaryHeader:
-                throw new NotSupportedException("Arrow dictionary batches are not supported.");
-            case SchemaHeader or RecordBatchHeader:
-                break;
-            default:
-                throw new FormatException($"Unexpected Arrow IPC message header type {headerType}.");
-        }
+        ValidateHeader(headerType, hasSchema);
 
         var header = message.ReadTable(MessageHeaderField) ?? throw new FormatException("The Arrow IPC message has no header.");
         var bodyLength = message.ReadInt64(MessageBodyLengthField);
@@ -227,7 +224,7 @@ public static partial class ArrowIpc
             throw new FormatException("Invalid Arrow IPC message body length.");
         }
 
-        return (header, (int)bodyLength);
+        return (header, (int)bodyLength, headerType);
     }
 
     /// <summary>Fills a buffer, converting a premature end into a format error.</summary>
@@ -258,9 +255,29 @@ public static partial class ArrowIpc
         var values = new Dictionary<string, object?>(fields.Length, StringComparer.Ordinal);
         for (var column = 0; column < fields.Length; column++)
         {
-            values.Add(fields[column].Name, columns[column][row]);
+            var value = columns[column][row];
+            values.Add(fields[column].Name, fields[column].DictionaryId.HasValue && value is byte[] bytes ? bytes.Clone() : value);
         }
 
         return values;
+    }
+
+    /// <summary>Checks message order before reading buffers.</summary>
+    /// <param name="headerType">Message kind.</param>
+    /// <param name="hasSchema">Whether a schema has already been read.</param>
+    /// <exception cref="FormatException">Invalid message kind or order.</exception>
+    private static void ValidateHeader(byte headerType, bool hasSchema)
+    {
+        switch (headerType)
+        {
+            case SchemaHeader when hasSchema:
+                throw new FormatException("The Arrow IPC stream contains more than one schema message.");
+            case RecordBatchHeader or DictionaryHeader when !hasSchema:
+                throw new FormatException("The Arrow IPC stream must begin with a schema message.");
+            case SchemaHeader or RecordBatchHeader or DictionaryHeader:
+                break;
+            default:
+                throw new FormatException($"Unexpected Arrow IPC message header type {headerType}.");
+        }
     }
 }

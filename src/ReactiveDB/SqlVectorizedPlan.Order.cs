@@ -1,0 +1,164 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers;
+
+namespace ReactiveDB;
+
+/// <summary>Orders direct integer columns from typed scan batches.</summary>
+internal sealed partial class SqlVectorizedPlan
+{
+    /// <summary>Bound integer ordering slot.</summary>
+    private int _orderSlot = -1;
+
+    /// <summary>Requested ordering policy.</summary>
+    private SqlOrder _scanOrder;
+
+    /// <summary>Binds a single stored integer ordering key.</summary>
+    /// <param name="order">Requested keys.</param>
+    /// <param name="reader">Direct key selector.</param>
+    /// <returns>Whether the ordering can use typed batches.</returns>
+    internal bool Order(SqlOrder order, object reader)
+    {
+        if (order.Collation is not null)
+        {
+            return false;
+        }
+
+        _orderSlot = Slot(reader, true);
+        _scanOrder = order;
+        return _orderSlot >= 0;
+    }
+
+    /// <summary>Retains a stable bounded prefix from filtered integer batches.</summary>
+    /// <param name="source">Input records.</param>
+    /// <param name="limit">Page size.</param>
+    /// <param name="offset">Skipped prefix.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Ordered page records.</returns>
+    internal async ValueTask<SqlRecord[]> OrderedScanAsync(
+        IAsyncEnumerable<SqlRecord> source,
+        int limit,
+        int offset,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var capacity = (long)limit + offset;
+        var heap = new PriorityQueue<byte, OrderedEntry>(Comparer<OrderedEntry>.Create((first, second) => Compare(second, first)));
+        var cursor = source.GetAsyncEnumerator(token);
+        var scan = new SqlVectorizedScan([.. _columns]);
+        var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
+        var selection = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
+        var scratch = RentScratch();
+        long position = 0;
+        try
+        {
+            var more = true;
+            while (more)
+            {
+                more = await scan.FillAsync(cursor, token, records).ConfigureAwait(false);
+                _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
+                position = RetainOrderedBatch(scan, records, (selection, scratch), heap, capacity, position, token);
+            }
+
+            return DrainOrderedPage(heap, offset, token);
+        }
+        finally
+        {
+            ReturnScanBuffers(scan, records, selection, scratch);
+            await cursor.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Drains the retained page in final order.</summary>
+    /// <param name="heap">Worst-first prefix.</param>
+    /// <param name="offset">Skipped prefix.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Only the requested page.</returns>
+    private static SqlRecord[] DrainOrderedPage(PriorityQueue<byte, OrderedEntry> heap, int offset, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var count = Math.Max(0, heap.Count - offset);
+        var rows = new SqlRecord[count];
+        for (var index = count - 1; index >= 0; index--)
+        {
+            token.ThrowIfCancellationRequested();
+            _ = heap.TryDequeue(out _, out var item);
+            rows[index] = item.Row;
+        }
+
+        return rows;
+    }
+
+    /// <summary>Retains the best prefix from one filtered typed batch.</summary>
+    /// <param name="scan">Typed input.</param>
+    /// <param name="records">Source rows.</param>
+    /// <param name="buffers">Predicate selection and scratch buffers.</param>
+    /// <param name="heap">Retained prefix.</param>
+    /// <param name="capacity">Prefix bound.</param>
+    /// <param name="position">Stable input position.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>The next stable position.</returns>
+    private long RetainOrderedBatch(
+        SqlVectorizedScan scan,
+        SqlRecord[] records,
+        (int[] Selection, int[][] Scratch) buffers,
+        PriorityQueue<byte, OrderedEntry> heap,
+        long capacity,
+        long position,
+        CancellationToken token)
+    {
+        var (selection, scratch) = buffers;
+        var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
+        var keys = scan.Integers(_orderSlot);
+        for (var index = 0; index < count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var physical = _filter is null ? index : selection[index];
+            var item = new OrderedEntry(records[physical], keys.Value(physical), keys.IsValid(physical), position);
+            position++;
+            if (heap.Count < capacity)
+            {
+                heap.Enqueue(0, item);
+            }
+            else
+            {
+                _ = heap.TryPeek(out _, out var worst);
+                if (Compare(item, worst) < 0)
+                {
+                    _ = heap.DequeueEnqueue(0, item);
+                }
+            }
+        }
+
+        return position;
+    }
+
+    /// <summary>Compares nullable integer keys and then stable positions.</summary>
+    /// <param name="left">First retained row.</param>
+    /// <param name="right">Second retained row.</param>
+    /// <returns>Requested ordering comparison.</returns>
+    private int Compare(in OrderedEntry left, in OrderedEntry right)
+    {
+        if (left.Valid != right.Valid)
+        {
+            return left.Valid == _scanOrder.NullsFirst ? 1 : -1;
+        }
+
+        var result = 0;
+        if (left.Valid)
+        {
+            result = _scanOrder.Descending ? right.Key.CompareTo(left.Key) : left.Key.CompareTo(right.Key);
+        }
+
+        return result == 0 ? left.Position.CompareTo(right.Position) : result;
+    }
+
+    /// <summary>One retained row with its typed key and stable position.</summary>
+    /// <param name="Row">Source row.</param>
+    /// <param name="Key">Integer key.</param>
+    /// <param name="Valid">Key validity.</param>
+    /// <param name="Position">Stable position.</param>
+    private readonly record struct OrderedEntry(SqlRecord Row, long Key, bool Valid, long Position);
+}

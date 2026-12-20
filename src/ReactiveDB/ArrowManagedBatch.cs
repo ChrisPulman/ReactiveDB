@@ -72,4 +72,12 @@ public sealed class ArrowManagedBatch
         ArgumentOutOfRangeException.ThrowIfGreaterThan(length, Length - start);
         return new(Fields, Columns, _offset + start, length);
     }
+
+    /// <summary>Returns a read-only view of one logical column for synchronous encoding.</summary>
+    /// <param name="column">Column index.</param>
+    /// <param name="start">Window-relative start.</param>
+    /// <param name="length">Rows in the requested chunk.</param>
+    /// <returns>Borrowed values within the selected window.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ReadOnlySpan<object?> Window(int column, int start, int length) => Columns[column].AsSpan(_offset + start, length);
 }

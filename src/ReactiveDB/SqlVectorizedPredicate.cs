@@ -31,11 +31,20 @@ internal sealed class SqlVectorizedPredicate
     /// <summary>Right operand of a leaf.</summary>
     private readonly long _constant;
 
+    /// <summary>Ordinal text constant, when this is a text leaf.</summary>
+    private readonly string? _text;
+
     /// <summary>DOUBLE comparison, when this leaf reads a DOUBLE slot.</summary>
     private readonly SqlDoublePredicateFilter? _double;
 
     /// <summary>Required validity for IS NULL or IS NOT NULL.</summary>
     private readonly bool? _valid;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for ordinal text.</summary>
+    /// <param name="slot">Text slot.</param>
+    /// <param name="comparison">Equality or inequality.</param>
+    /// <param name="text">Decoded constant.</param>
+    private SqlVectorizedPredicate(int slot, VectorComparison comparison, string text) => (_slot, _comparison, _text) = (slot, comparison, text);
 
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for a validity test.</summary>
     /// <param name="slot">Column slot.</param>
@@ -66,10 +75,11 @@ internal sealed class SqlVectorizedPredicate
     /// <param name="resolve">Returns the integer slot of a column name, or a negative value.</param>
     /// <param name="buffers">Number of scratch selections the predicate needs.</param>
     /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
+    /// <param name="textColumn">Whether a resolved slot stores ordinal text.</param>
     /// <returns>The predicate, or null when any part is unsupported.</returns>
-    internal static SqlVectorizedPredicate? Parse(string text, Func<string, int> resolve, out int buffers, Func<int, bool>? real = null)
+    internal static SqlVectorizedPredicate? Parse(string text, Func<string, int> resolve, out int buffers, Func<int, bool>? real = null, Func<int, bool>? textColumn = null)
     {
-        var parser = new Parser(Tokenize(text), resolve, real);
+        var parser = new Parser(Tokenize(text), resolve, real, textColumn);
         var result = parser.Any();
         buffers = parser.Buffers;
         return parser.Complete ? result : null;
@@ -90,6 +100,11 @@ internal sealed class SqlVectorizedPredicate
             if (_valid.HasValue)
             {
                 return scan.FilterValidity(_slot, _valid.Value, input, destination, token);
+            }
+
+            if (_text is not null)
+            {
+                return SqlOrdinalTextSelection.Filter(scan.Texts(_slot), _text, _comparison == VectorComparison.Equal, input, destination, token);
             }
 
             return _double is not null
@@ -173,8 +188,7 @@ internal sealed class SqlVectorizedPredicate
         var next = start + 1;
         if (symbol == '\'')
         {
-            var close = text.IndexOf('\'', next);
-            return close < 0 ? start : close + 1;
+            return StringEnd(text, start);
         }
 
         if (char.IsAsciiLetter(symbol) || symbol == '_')
@@ -185,6 +199,34 @@ internal sealed class SqlVectorizedPredicate
         return char.IsAsciiDigit(symbol) || (symbol is '-' or '+' or '.' && Next(text, next, char.IsAsciiDigit))
             ? NumberEnd(text, start)
             : SymbolEnd(text, symbol, start);
+    }
+
+    /// <summary>Finds the end of a quoted token with doubled quote escapes.</summary>
+    /// <param name="text">Predicate text.</param>
+    /// <param name="start">Opening quote.</param>
+    /// <returns>End index or the opening index for an unterminated token.</returns>
+    private static int StringEnd(string text, int start)
+    {
+        var next = start + 1;
+        while (next < text.Length)
+        {
+            var symbol = text[next];
+            next++;
+            if (symbol != '\'')
+            {
+                continue;
+            }
+
+            if (next < text.Length && text[next] == '\'')
+            {
+                next++;
+                continue;
+            }
+
+            return next;
+        }
+
+        return start;
     }
 
     /// <summary>Reads a signed fixed-point or exponent numeric token.</summary>
@@ -250,7 +292,8 @@ internal sealed class SqlVectorizedPredicate
     /// <param name="tokens">Predicate tokens, or null when tokenizing failed.</param>
     /// <param name="resolve">Integer slot lookup.</param>
     /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
-    private sealed class Parser(List<string>? tokens, Func<string, int> resolve, Func<int, bool>? real)
+    /// <param name="textColumn">Whether a resolved slot stores ordinal text.</param>
+    private sealed class Parser(List<string>? tokens, Func<string, int> resolve, Func<int, bool>? real, Func<int, bool>? textColumn)
     {
         /// <summary>Deepest supported parenthesis nesting.</summary>
         private const int MaximumDepth = 64;
@@ -392,7 +435,7 @@ internal sealed class SqlVectorizedPredicate
         private SqlVectorizedPredicate Compare()
         {
             var first = Literal();
-            var swapped = Number(first) is not null;
+            var swapped = Number(first) is not null || first.StartsWith('\'');
             if (!swapped && Take("IS"))
             {
                 var column = resolve(first);
@@ -426,13 +469,31 @@ internal sealed class SqlVectorizedPredicate
         private SqlVectorizedPredicate Leaf(int slot, VectorComparison comparison, string literal)
         {
             _failed |= slot < 0;
-            if (slot >= 0 && real?.Invoke(slot) == true && Number(literal) is { } number)
+            if (slot >= 0 && textColumn?.Invoke(slot) == true)
+            {
+                return TextLeaf(slot, comparison, literal);
+            }
+
+            var isReal = slot >= 0 && real?.Invoke(slot) == true;
+            if (isReal && Number(literal) is { } number)
             {
                 return new(slot, comparison, number);
             }
 
-            _failed |= !Integer(literal, out var constant) || (slot >= 0 && real?.Invoke(slot) == true);
+            _failed |= !Integer(literal, out var constant) || isReal;
             return new(slot, comparison, constant);
+        }
+
+        /// <summary>Binds an ordinal equality literal.</summary>
+        /// <param name="slot">Text slot.</param>
+        /// <param name="comparison">Requested comparison.</param>
+        /// <param name="literal">Quoted SQL literal.</param>
+        /// <returns>Text leaf or an unused failed leaf.</returns>
+        private SqlVectorizedPredicate TextLeaf(int slot, VectorComparison comparison, string literal)
+        {
+            var quoted = literal.Length >= 2 && literal[0] == '\'' && literal[^1] == '\'';
+            _failed |= comparison is not (VectorComparison.Equal or VectorComparison.NotEqual) || !quoted;
+            return new(slot, comparison, quoted ? SqlStringLiteral.Read(literal) : string.Empty);
         }
 
         /// <summary>Reads a numeric token or an explicit DOUBLE string cast.</summary>
