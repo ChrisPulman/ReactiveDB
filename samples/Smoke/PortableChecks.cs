@@ -83,6 +83,7 @@ internal static class PortableChecks
         }
 
         return await CheckCatalogAsync(database.Current).ConfigureAwait(false)
+            && await CheckMacroAndSearchPathAsync().ConfigureAwait(false)
             && await CheckBackupAsync(directory, database).ConfigureAwait(false)
             && await TransferChecks.VerifyAsync(directory).ConfigureAwait(false);
     }
@@ -96,6 +97,27 @@ internal static class PortableChecks
         var schemas = await snapshot.QuerySql("SHOW SCHEMAS FROM \"ReactiveDB\"", CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
         return table["name"] is "portable" && schemas is [var systemSchema, var mainSchema]
             && systemSchema["schema_name"] is "information_schema" && mainSchema["schema_name"] is "main";
+    }
+
+    /// <summary>Checks macro binding and changed search path in the packaged consumer.</summary>
+    /// <returns>Whether macro results and search path membership matched.</returns>
+    private static async Task<bool> CheckMacroAndSearchPathAsync()
+    {
+        var database = new Database();
+        const string script = "CREATE MACRO combine(a, b := 2) AS a + b, (a, b, c) AS a * b * c; "
+            + "CREATE SCHEMA reporting; SET search_path = 'reporting,main'";
+        _ = await database.ExecuteBatchAsync(script, CancellationToken.None).ConfigureAwait(false);
+        const string sql = "SELECT CAST(combine(3) AS BIGINT) AS default_value, CAST(combine(b := 4, a := 3) AS BIGINT) AS named_value, "
+            + "CAST(combine(2, c => 4, b => 3) AS BIGINT) AS overload_value, current_schemas(false) AS schemas, "
+            + "in_search_path('reactivedb', 'reporting') AS included, in_search_path('reactivedb', 'hidden') AS excluded";
+        var row = await database.Current.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        const long defaultValue = 5;
+        const long namedValue = 7;
+        const long overloadValue = 24;
+        return row["default_value"] is defaultValue && row["named_value"] is namedValue
+            && row["overload_value"] is overloadValue
+            && row["schemas"] is IReadOnlyList<object?> schemas && schemas is ["reporting", "main"]
+            && row["included"] is true && row["excluded"] is false;
     }
 
     /// <summary>Checks stream backup, integrity and reopen.</summary>

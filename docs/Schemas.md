@@ -38,7 +38,7 @@ DROP MACRO twice;
 
 `CREATE [OR REPLACE] MACRO name(params) AS expression` defines a scalar macro, and `... AS TABLE query` a table macro. `FUNCTION` is accepted in place of `MACRO`; `IF NOT EXISTS` keeps an existing definition. `DROP MACRO [TABLE] [IF EXISTS] name` removes either kind. A call is replaced by the parenthesized body, with each parameter replaced by its parenthesized argument. A table macro can only be called after `FROM` or `JOIN` and becomes a derived table named after the macro unless it has an alias. Views store the expanded text, so dropping a macro does not change them.
 
-Macros take positional parameters only: there are no defaults, named arguments, parameter types, overloads or temporary macros. The body is checked when the macro is called, not when it is created. A macro that calls itself directly is rejected; indirect recursion fails after 32 expansion passes. Parameter names are replaced as whole words wherever they appear in the body, including column aliases, so choose names that do not collide with body identifiers.
+Macros support [default expressions, named arguments and disjoint overloads](SqlMacroArguments.md). Typed parameters and temporary macros remain open. Signature checks run at creation and SQL expressions bind at invocation. Direct recursion in a body or default is rejected. Indirect recursion fails after 32 expansion passes. Parameters bind to unqualified references. Explicit `AS` aliases, function names, named argument labels and qualified column names remain intact. Qualify column references that share a name with a parameter.
 
 ## Storage
 

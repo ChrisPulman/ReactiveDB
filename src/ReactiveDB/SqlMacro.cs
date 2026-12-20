@@ -6,21 +6,22 @@ using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
-/// <summary>A persistent scalar or table SQL macro, expanded by token substitution before binding.</summary>
+/// <summary>A persistent scalar or table SQL macro, expanded before binding.</summary>
 /// <param name="Name">Macro name.</param>
-/// <param name="Parameters">Positional parameter names.</param>
-/// <param name="Table">Whether the body is a query used as a relation.</param>
-/// <param name="Body">Expression or query text.</param>
+/// <param name="Signatures">Validated overload signatures.</param>
 /// <param name="Definition">Normalized creation statement stored in the catalog.</param>
-internal sealed record SqlMacro(string Name, string[] Parameters, bool Table, string Body, string Definition)
+internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, string Definition)
 {
     /// <summary>Macro creation and removal.</summary>
     private static readonly Regex Statement = new(
         @"\A\s*(?:CREATE\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?:MACRO|FUNCTION)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<name>\w+)"
-        + @"\s*\(\s*(?<parameters>\w+(?:\s*,\s*\w+)*)?\s*\)\s+AS\s+(?:(?<table>TABLE)\s+)?(?<body>(?:[^\s;']|'(?:[^']|'')*')(?:[^;']|'(?:[^']|'')*')*?)"
+        + @"\s*(?<body>\((?:[^;']|'(?:[^']|'')*')*?)"
         + @"|DROP\s+(?:MACRO|FUNCTION)\s+(?:TABLE\s+)?(?:IF\s+(?<optional>EXISTS)\s+)?(?<name>\w+))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Gets whether the signatures produce a relation.</summary>
+    internal bool Table => Signatures[0].Table;
 
     /// <summary>Recognizes a macro statement.</summary>
     /// <param name="sql">Statement text.</param>
@@ -47,19 +48,30 @@ internal sealed record SqlMacro(string Name, string[] Parameters, bool Table, st
     /// <summary>Validates a parsed creation statement.</summary>
     /// <param name="match">Creation statement.</param>
     /// <returns>Macro definition.</returns>
-    /// <exception cref="FormatException">Duplicate parameters or direct recursion.</exception>
+    /// <exception cref="FormatException">The signatures are invalid or ambiguous.</exception>
     internal static SqlMacro Create(Match match)
     {
         var name = match.Groups["name"].Value;
-        var parameters = match.Groups["parameters"].Success ? match.Groups["parameters"].Value.Split(',', StringSplitOptions.TrimEntries) : [];
-        if (new HashSet<string>(parameters, StringComparer.OrdinalIgnoreCase).Count != parameters.Length)
+        var declarations = SqlMacroSyntax.Split(match.Groups["body"].Value, declarations: true);
+        var signatures = new SqlMacroSignature[declarations.Length];
+        for (var i = 0; i < signatures.Length; i++)
         {
-            throw new FormatException($"Macro '{name}' has duplicate parameter names.");
+            signatures[i] = SqlMacroDeclaration.Parse(name, declarations[i]);
+            declarations[i] = SqlMacroDeclaration.Format(signatures[i]);
+            if (signatures[i].Table != signatures[0].Table)
+            {
+                throw new FormatException($"Macro '{name}' cannot mix scalar and table signatures.");
+            }
+
+            for (var j = 0; j < i; j++)
+            {
+                if (signatures[i].Required <= signatures[j].Parameters.Length && signatures[j].Required <= signatures[i].Parameters.Length)
+                {
+                    throw new FormatException($"Macro '{name}' has overlapping signature argument counts.");
+                }
+            }
         }
 
-        var table = match.Groups["table"].Success;
-        var body = match.Groups["body"].Value.TrimEnd();
-        var macro = new SqlMacro(name, parameters, table, body, $"CREATE MACRO {name}({string.Join(", ", parameters)}) AS {(table ? "TABLE " : string.Empty)}{body}");
-        return SqlMacroExpander.Calls(body, name) ? throw new FormatException($"Macro '{name}' cannot call itself.") : macro;
+        return new(name, signatures, $"CREATE MACRO {name}{string.Join(", ", declarations)}");
     }
 }

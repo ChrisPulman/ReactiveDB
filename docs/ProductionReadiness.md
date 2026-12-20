@@ -19,6 +19,12 @@ Issue counts measure tracking status, not the percentage of product functionalit
 | R19 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalar and struct paths. | Complete repeated-element projection and remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
 | R25 | [PR #607](https://github.com/ChrisPulman/ReactiveDB/pull/607) provides telemetry batching and committed snapshot caching. | Before starting release acceptance, verify R01–R24 in full. Include concurrent ingestion and recovery, SQLite access and migration, cache consistency, and secure multi-client links in the deployment review. |
 
+### SQL binding
+
+R14 now includes [macro defaults and overloads](SqlMacroArguments.md) and
+[search path membership](SearchPathFunction.md). Remaining macro work includes
+typed parameters, temporary definitions and lexical scoping across nested queries.
+
 ### Interoperability boundary
 
 - [SQLite snapshots](SqliteSnapshots.md) support offline, read-only schema and
