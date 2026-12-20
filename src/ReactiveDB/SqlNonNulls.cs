@@ -61,6 +61,6 @@ internal sealed class SqlNonNulls<T>
         var lower = _prefix[frame.Lower];
         var length = _prefix[frame.Upper] - lower - gap.Count;
         var position = ordinal == 0 ? length : ordinal;
-        return position > 0 && position <= length ? _values[gap.Map(lower + position - 1)] : null;
+        return position > 0 && position <= length ? _values[gap.Map(lower + (position - 1))] : null;
     }
 }

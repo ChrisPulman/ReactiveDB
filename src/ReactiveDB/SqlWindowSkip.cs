@@ -31,6 +31,9 @@ internal sealed class SqlWindowSkip<T>
     /// <summary>One-based frame ordinal, or zero for the last non-null value.</summary>
     private readonly int _ordinal;
 
+    /// <summary>Current-row ordinal selector for NTH_VALUE.</summary>
+    private readonly Func<T, int>? _ordinalReader;
+
     /// <summary>Initializes a new instance of the <see cref="SqlWindowSkip{T}"/> class.</summary>
     /// <param name="name">Output label.</param>
     /// <param name="kind">Normalized function.</param>
@@ -54,11 +57,16 @@ internal sealed class SqlWindowSkip<T>
             return;
         }
 
+        if (kind == "NTH_VALUE" && args.Length == ordinalArguments)
+        {
+            _ordinalReader = SqlWindowOrdinal.Bind(args[1], columns, outer);
+            return;
+        }
+
         _ordinal = (kind, args.Length) switch
         {
             ("FIRST_VALUE", 1) => 1,
             ("LAST_VALUE", 1) => 0,
-            ("NTH_VALUE", ordinalArguments) => SqlGrammar.WindowNumber(args[1], 1),
             _ => throw new FormatException("Invalid arguments for IGNORE NULLS."),
         };
     }
@@ -79,6 +87,6 @@ internal sealed class SqlWindowSkip<T>
                 var distance = SqlWindowOffset.Read(_offset(frame.At(frame.Position)));
                 return distance == 0 ? _read(frame.At(frame.Position)) : values.Offset(frame, _direction * distance, _fallback);
             })
-            : new(_name, frame => values.Value(frame, _ordinal));
+            : new(_name, frame => values.Value(frame, _ordinalReader is null ? _ordinal : _ordinalReader(frame.At(frame.Position))));
     }
 }

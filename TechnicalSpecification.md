@@ -2721,13 +2721,17 @@ Approximate functions must publish algorithm version, accuracy parameters, merge
 | `dense_rank() -> BIGINT` | One-based peer-group ordinal without gaps. |
 | `percent_rank() -> DOUBLE` | (rank-1)/(partition_count-1), zero for a singleton. |
 | `cume_dist() -> DOUBLE` | Number of rows through the final peer divided by partition count. |
-| `ntile(buckets) -> BIGINT` | Distribute rows into buckets differing in size by at most one, larger buckets first. Positive integral bucket count required. |
+| `ntile(buckets) -> BIGINT` | For each row, evaluate the bucket count in that row's context and assign its partition ordinal using that count. Buckets differ in size by at most one, with larger buckets first. |
 | `lag(T[,offset[,default]])`, `lead(T[,offset[,default]])` | Value offset rows before or after current row, default offset one and default result null. Default and offset expressions evaluate in the current row context. |
 | `first_value(T)`, `last_value(T)` | First or last frame value. |
-| `nth_value(T,n)` | One-based nth frame value, null when absent. Positive integral n required. |
+| `nth_value(T,n)` | Evaluate n in the current row's context and return the one-based nth eligible frame value, or null when absent. |
 | `fill(N ORDER BY K)` | Replace nulls by linear interpolation along one arithmetic ordering key, extrapolating using the nearest usable pair at the ends. |
 
 Navigation accepts IGNORE NULLS and RESPECT NULLS, defaulting to respect. IGNORE NULLS counts only non-null values for navigation. It does not change the ordering or partition membership of other functions. Aggregate windows retain their aggregate null policy. All aggregate functions support OVER, including DISTINCT, FILTER and argument ORDER BY where meaningful. `first` and `last` in window position resolve to value-function behavior, and unsupported aggregate-only syntax on those spellings must receive a binding error.
+
+For `ntile(buckets)` and `nth_value(T,n)`, the current row's argument must evaluate to a non-null positive integral value within the signed 32-bit range. Null, fractional, non-positive and out-of-range values are errors. A varying bucket count is applied independently to each row's ordinal and the full partition size. Bucket sizes may vary across the result. `ntile` uses the partition, regardless of the frame or exclusion.
+
+`first_value`, `last_value` and `nth_value` accept an argument `ORDER BY` after their operands and before an optional null treatment, for example `nth_value(v, n ORDER BY k DESC IGNORE NULLS) OVER (...)`. Determine the frame using the window ordering and bounds, apply its exclusion, then order the remaining rows by the argument ordering. Ties in that ordering retain their window order. Without an argument ordering, use window order. Apply `IGNORE NULLS` to the ordered eligible values before selecting the first, last or nth value. `RESPECT NULLS` retains them. An empty eligible frame yields null. The argument ordering does not change partition membership, frame bounds, peers or exclusions.
 
 Function-local ordering is distinct from partition peer ordering. Support local ORDER BY for navigation and ranking overloads where declared by the compatibility catalog, excluding dense_rank. Evaluate that ordering over the function's eligible frame. Do not silently ignore unsupported modifiers. Final result ordering still requires an outer ORDER BY.
 
@@ -2748,6 +2752,8 @@ QUALIFY predicates may reference selected window aliases or contain their own wi
 ### 15.9 Execution and acceptance criteria
 
 **Proposed** implements composable aggregate descriptors with initialize, add, merge and finalize operations, plus optional remove and ordered-state capabilities. The runtime chooses hash grouping, streaming grouping, segmented window reduction or spillable sorting from capabilities. Exact sliding windows may use inverse updates only where numerically and semantically safe. DISTINCT sliding frames need reference counts. Ordered lists, quantiles and exclusions require order-aware state. A segment tree can combine disjoint included ranges without recomputing every aggregate from every frame. These choices remain implementation options and must preserve the target results.
+
+Window execution must observe cancellation during partition processing and potentially long frame scans and ordering operations, propagating cancellation rather than returning partial results.
 
 **Target** reactive execution must retract or recompute affected groups and partitions after inserts, deletes and key updates. Updates moving a row between partitions affect both partitions. No intermediate half-updated ranking or subtotal set may escape the transaction snapshot. Incremental approximation must declare whether deletions cause state rebuild. Snapshot and asynchronous observation paths must produce equivalent final results. Acceptance tests use TUnit assertions and the required test MCP server when implemented. The SQL below defines normative test vectors and has not been executed as part of this documentation work.
 

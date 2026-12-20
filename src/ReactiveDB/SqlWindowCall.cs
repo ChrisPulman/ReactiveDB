@@ -39,8 +39,8 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
 
         if (kind == "NTILE" && args.Length == 1)
         {
-            var buckets = SqlGrammar.WindowNumber(args[0], 1);
-            return new(name, f => f.Tile(buckets));
+            var buckets = SqlWindowOrdinal.Bind(args[0], columns, outer);
+            return new(name, f => f.Tile(buckets(f.At(f.Position))));
         }
 
         return BindValue(name, kind, args, columns, outer);
@@ -73,8 +73,12 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
 
         if (kind == "NTH_VALUE" && args.Length == 2)
         {
-            var ordinal = SqlGrammar.WindowNumber(args[1], 1);
-            return new(name, f => ordinal <= f.Length ? read(f.At(f.Gap.Map(f.Lower + ordinal - 1))) : null);
+            var ordinal = SqlWindowOrdinal.Bind(args[1], columns, outer);
+            return new(name, f =>
+            {
+                var position = ordinal(f.At(f.Position));
+                return position <= f.Length ? read(f.At(f.Gap.Map(f.Lower + (position - 1)))) : null;
+            });
         }
 
         return new(name, (kind, args.Length) switch
