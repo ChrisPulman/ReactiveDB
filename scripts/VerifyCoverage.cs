@@ -5,6 +5,7 @@
 
 #:include CoverageGate.cs
 
+using System.Xml;
 using ReactiveDB.Verification;
 
 const int maximumArguments = 2;
@@ -14,6 +15,19 @@ if (args.Length is < 1 or > maximumArguments)
     throw new ArgumentException("Supply the coverage report path and optional project name.");
 }
 
-var result = CoverageGate.Verify(args[0], args.Length == maximumArguments ? args[1] : "ReactiveDB");
+if (args.Length == maximumArguments)
+{
+    await Console.Out.WriteLineAsync(CoverageGate.Verify(args[0], args[1]));
+    return;
+}
 
-await Console.Out.WriteLineAsync(result);
+var document = new XmlDocument { XmlResolver = null };
+
+document.Load(args[0]);
+
+await Console.Out.WriteLineAsync(CoverageGate.Verify(document, "ReactiveDB"));
+
+foreach (var project in Directory.EnumerateFiles("src", "ReactiveDB.*.csproj", SearchOption.AllDirectories))
+{
+    await Console.Out.WriteLineAsync(CoverageGate.Verify(document, Path.GetFileNameWithoutExtension(project)));
+}

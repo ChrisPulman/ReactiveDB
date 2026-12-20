@@ -12,6 +12,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
+const string Configuration = "Release";
+
 const string Strict = "-warnaserror";
 
 const string SolutionFile = "Examples.slnx";
@@ -36,9 +38,10 @@ if (root.Parent?.FullName != Path.TrimEndingDirectorySeparator(Path.GetTempPath(
 try
 {
     var feed = Path.Combine(root.FullName, "feed");
-    var library = Path.Combine(repository, "src", "ReactiveDB", "ReactiveDB.csproj");
-    await RunAsync("pack", library, "-c", "Release", "--no-build", Strict, "-o", feed);
-    if (Directory.GetFiles(feed, "ReactiveDB.*.nupkg") is not [var package])
+    var sourceSolution = Path.Combine(repository, "ReactiveDB.slnx");
+    await RunAsync("pack", sourceSolution, "-c", Configuration, "--no-build", Strict, $"-p:PackageOutputPath={feed}");
+    var packages = Directory.GetFiles(feed, "ReactiveDB.*.nupkg");
+    if (Array.FindAll(packages, static path => char.IsAsciiDigit(Path.GetFileName(path)["ReactiveDB.".Length])) is not [var package])
     {
         throw new InvalidDataException("Expected one locally built ReactiveDB package.");
     }
@@ -52,6 +55,14 @@ try
     }
 
     var version = Path.GetFileNameWithoutExtension(package)["ReactiveDB.".Length..];
+    var optionalReferences = new StringBuilder();
+    foreach (var adapter in Directory.EnumerateFiles(Path.Combine(repository, "src"), "ReactiveDB.*.csproj", SearchOption.AllDirectories))
+    {
+        var id = Path.GetFileNameWithoutExtension(adapter);
+        _ = optionalReferences.AppendLine($"<PackageReference Include=\"{id}\" Version=\"[{version}]\" />");
+    }
+
+    var libraries = new HashSet<StringBuilder>();
     var solution = new XElement("Solution");
     var projects = new List<StringBuilder>();
     var blockCount = 0;
@@ -110,6 +121,11 @@ try
                         }
                     }
 
+                    if (Path.GetFileName(document) is "LiveDatabases.md" or "OptionalFileReaders.md")
+                    {
+                        _ = libraries.Add(project);
+                    }
+
                     _ = project.AppendLine($"#line {openingLine + 1} \"{document.Replace('\\', '/')}\"");
                 }
             }
@@ -137,19 +153,21 @@ try
 
     for (var index = 0; index < projects.Count; index++)
     {
+        var isLibrary = libraries.Contains(projects[index]);
         var name = $"Example{index + 1}";
         var directory = Directory.CreateDirectory(Path.Combine(root.FullName, name));
         await File.WriteAllTextAsync(Path.Combine(directory.FullName, $"{name}.csproj"), $"""
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
                 <TargetFramework>{framework}</TargetFramework>
-                <OutputType>Exe</OutputType>
+                <OutputType>{(isLibrary ? "Library" : "Exe")}</OutputType>
                 <ImplicitUsings>enable</ImplicitUsings>
                 <Nullable>enable</Nullable>
                 <IsAotCompatible>true</IsAotCompatible>
               </PropertyGroup>
               <ItemGroup>
                 <PackageReference Include="ReactiveDB" Version="[{version}]" />
+                {(isLibrary ? optionalReferences.ToString() : string.Empty)}
               </ItemGroup>
             </Project>
             """);
@@ -166,13 +184,13 @@ try
             <add key="nuget" value="https://api.nuget.org/v3/index.json" />
           </packageSources>
           <packageSourceMapping>
-            <packageSource key="local"><package pattern="ReactiveDB" /></packageSource>
+            <packageSource key="local"><package pattern="ReactiveDB" /><package pattern="ReactiveDB.*" /></packageSource>
             <packageSource key="nuget"><package pattern="*" /></packageSource>
           </packageSourceMapping>
         </configuration>
         """);
     await RunAsync("restore", SolutionFile, "--configfile", "NuGet.Config", "--packages", "packages", Strict);
-    await RunAsync("build", SolutionFile, "-c", "Release", "--no-restore", "--disable-build-servers", "-m:2", Strict);
+    await RunAsync("build", SolutionFile, "-c", Configuration, "--no-restore", "--disable-build-servers", "-m:2", Strict);
     await Console.Out.WriteLineAsync($"Compiled all {blockCount} C# blocks as {projects.Count} programs against ReactiveDB {version} on {framework}.");
 }
 finally

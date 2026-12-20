@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <Description>MySQL catalog access and streaming queries over caller-supplied MySQL connections.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ReactiveDB.Relational/ReactiveDB.Relational.csproj" />
+  </ItemGroup>
+</Project>
