@@ -3,13 +3,36 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.IO.Compression;
-using System.Text;
 
 namespace ReactiveDB.Tests;
 
 /// <summary>Encoded Avro container interoperability and corruption checks.</summary>
 public sealed class AvroFileTests
 {
+    /// <summary>Number of records and array elements in the fixture.</summary>
+    private const int PairCount = 2;
+
+    /// <summary>First record identifier.</summary>
+    private const long FirstId = 7;
+
+    /// <summary>Second record identifier.</summary>
+    private const long SecondId = 8;
+
+    /// <summary>Negative fixture array element.</summary>
+    private const int NegativeElement = -2;
+
+    /// <summary>Avro base-128 continuation bit.</summary>
+    private const ulong ContinuationBit = 128;
+
+    /// <summary>Mask of payload bits in an encoded byte.</summary>
+    private const ulong PayloadMask = 127;
+
+    /// <summary>Bits of payload per encoded byte.</summary>
+    private const int PayloadBits = 7;
+
+    /// <summary>Gets the metadata key used to select the codec.</summary>
+    private static ReadOnlySpan<byte> CodecKey => "avro.codec"u8;
+
     /// <summary>Reads nullable strings and arrays under both supported codecs.</summary>
     /// <param name="deflate">Whether the block uses raw deflate compression.</param>
     /// <returns>Test completion.</returns>
@@ -18,13 +41,18 @@ public sealed class AvroFileTests
     [Arguments(true)]
     public async Task ReadsRecords(bool deflate)
     {
-        using var stream = Container(deflate);
+        await using var stream = Container(deflate);
         var rows = await AvroFile.ReadAsync(stream).ToArrayAsync();
-        await Assert.That(rows.Length).IsEqualTo(2);
-        await Assert.That(rows[0]["id"]).IsEqualTo(7L);
+        await Assert.That(rows.Length).IsEqualTo(PairCount);
+        await Assert.That(rows[0]["id"]).IsEqualTo(FirstId);
         await Assert.That(rows[0]["name"]).IsEqualTo("hello");
-        await Assert.That((object?[])rows[0]["items"]!).IsEquivalentTo(new object?[] { 1, -2 });
+        var items = (object?[])rows[0]["items"]!;
+        await Assert.That(items.Length).IsEqualTo(PairCount);
+        await Assert.That(items[0]).IsEqualTo(1);
+        await Assert.That(items[1]).IsEqualTo(NegativeElement);
+        await Assert.That(rows[1]["id"]).IsEqualTo(SecondId);
         await Assert.That(rows[1]["name"]).IsNull();
+        await Assert.That(((object?[])rows[1]["items"]!).Length).IsEqualTo(0);
         await Assert.That(stream.CanRead).IsTrue();
     }
 
@@ -33,10 +61,10 @@ public sealed class AvroFileTests
     [Test]
     public async Task RejectsSyncMismatch()
     {
-        using var encoded = Container(false);
+        await using var encoded = Container(false);
         var bytes = encoded.ToArray();
         bytes[^1] ^= 1;
-        using var source = new MemoryStream(bytes);
+        await using var source = new MemoryStream(bytes);
         await Assert.That(async () => await AvroFile.ReadAsync(source).ToArrayAsync()).Throws<InvalidDataException>();
     }
 
@@ -45,15 +73,15 @@ public sealed class AvroFileTests
     [Test]
     public async Task RejectsInvalidHeader()
     {
-        using var encoded = Container(false);
+        await using var encoded = Container(false);
         var bytes = encoded.ToArray();
         bytes[0] = 0;
-        using var badMagic = new MemoryStream(bytes);
+        await using var badMagic = new MemoryStream(bytes);
         await Assert.That(async () => await AvroFile.ReadAsync(badMagic).ToArrayAsync()).Throws<InvalidDataException>();
         bytes = encoded.ToArray();
-        var codec = bytes.AsSpan().IndexOf("avro.codec"u8) + "avro.codec"u8.Length + 1;
+        var codec = bytes.AsSpan().IndexOf(CodecKey) + CodecKey.Length + 1;
         "brot"u8.CopyTo(bytes.AsSpan(codec));
-        using var badCodec = new MemoryStream(bytes);
+        await using var badCodec = new MemoryStream(bytes);
         await Assert.That(async () => await AvroFile.ReadAsync(badCodec).ToArrayAsync()).Throws<InvalidDataException>();
     }
 
@@ -62,8 +90,8 @@ public sealed class AvroFileTests
     [Test]
     public async Task RejectsTruncationAndCancellation()
     {
-        using var encoded = Container(false);
-        using var truncated = new MemoryStream(encoded.ToArray()[..^1]);
+        await using var encoded = Container(false);
+        await using var truncated = new MemoryStream(encoded.ToArray()[..^1]);
         await Assert.That(async () => await AvroFile.ReadAsync(truncated).ToArrayAsync()).Throws<EndOfStreamException>();
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
@@ -71,29 +99,35 @@ public sealed class AvroFileTests
     }
 
     /// <summary>Creates independent wire bytes for two records.</summary>
+    /// <param name="deflate">Whether to compress the block with deflate.</param>
+    /// <returns>A stream positioned at the start of the container.</returns>
     private static MemoryStream Container(bool deflate)
     {
-        const string schema = """{"type":"record","name":"sample","fields":[{"name":"id","type":"long"},{"name":"name","type":["null","string"]},{"name":"items","type":{"type":"array","items":"int"}}]}""";
+        var schema = """
+            {"type":"record","name":"sample","fields":[
+              {"name":"id","type":"long"},{"name":"name","type":["null","string"]},
+              {"name":"items","type":{"type":"array","items":"int"}}]}
+            """u8;
         var output = new MemoryStream();
         output.Write("Obj\u0001"u8);
-        WriteLong(output, 2);
-        WriteBytes(output, Encoding.UTF8.GetBytes("avro.schema"));
-        WriteBytes(output, Encoding.UTF8.GetBytes(schema));
-        WriteBytes(output, Encoding.UTF8.GetBytes("avro.codec"));
-        WriteBytes(output, Encoding.UTF8.GetBytes(deflate ? "deflate" : "null"));
+        WriteLong(output, PairCount);
+        WriteBytes(output, "avro.schema"u8);
+        WriteBytes(output, schema);
+        WriteBytes(output, CodecKey);
+        WriteBytes(output, deflate ? "deflate"u8 : "null"u8);
         WriteLong(output, 0);
         var sync = new byte[16];
         output.Write(sync);
         using var records = new MemoryStream();
-        WriteLong(records, 7);
+        WriteLong(records, FirstId);
         WriteLong(records, 1);
-        WriteBytes(records, "hello"u8.ToArray());
-        WriteLong(records, -2);
-        WriteLong(records, 2);
+        WriteBytes(records, "hello"u8);
+        WriteLong(records, NegativeElement);
+        WriteLong(records, PairCount);
         WriteLong(records, 1);
-        WriteLong(records, -2);
+        WriteLong(records, NegativeElement);
         WriteLong(records, 0);
-        WriteLong(records, 8);
+        WriteLong(records, SecondId);
         WriteLong(records, 0);
         WriteLong(records, 0);
         var payload = records.ToArray();
@@ -108,7 +142,7 @@ public sealed class AvroFileTests
             payload = compressed.ToArray();
         }
 
-        WriteLong(output, 2);
+        WriteLong(output, PairCount);
         WriteBytes(output, payload);
         output.Write(sync);
         output.Position = 0;
@@ -116,23 +150,26 @@ public sealed class AvroFileTests
     }
 
     /// <summary>Writes a length-prefixed value.</summary>
-    private static void WriteBytes(Stream output, byte[] bytes)
+    /// <param name="output">Destination stream.</param>
+    /// <param name="bytes">Bytes to write.</param>
+    private static void WriteBytes(Stream output, ReadOnlySpan<byte> bytes)
     {
         WriteLong(output, bytes.Length);
         output.Write(bytes);
     }
 
     /// <summary>Writes a zigzag integer.</summary>
+    /// <param name="output">Destination stream.</param>
+    /// <param name="value">Signed value to encode.</param>
     private static void WriteLong(Stream output, long value)
     {
         var encoded = (ulong)((value << 1) ^ (value >> 63));
-        while (encoded >= 128)
+        while (encoded >= ContinuationBit)
         {
-            output.WriteByte((byte)((encoded & 127) | 128));
-            encoded >>= 7;
+            output.WriteByte((byte)((encoded & PayloadMask) | ContinuationBit));
+            encoded >>= PayloadBits;
         }
 
         output.WriteByte((byte)encoded);
     }
 }
-
