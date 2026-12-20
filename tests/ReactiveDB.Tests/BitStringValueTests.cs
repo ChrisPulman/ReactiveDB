@@ -53,15 +53,15 @@ public sealed class BitStringValueTests
     {
         foreach (var text in new[] { "2", " 1", "1 ", "0b1", "１", "1\n" })
         {
-            await Assert.That(() => BitString.Parse(text)).Throws<FormatException>();
+            await Assert.That(static () => BitString.Parse(text)).Throws<FormatException>();
         }
 
-        await Assert.That(() => BitString.Parse(null!)).Throws<ArgumentNullException>();
-        await Assert.That(() => BitString.FromBytes([], -1)).Throws<ArgumentOutOfRangeException>();
-        await Assert.That(() => BitString.FromBytes([], 1)).Throws<ArgumentException>();
-        await Assert.That(() => BitString.FromBytes([0], 0)).Throws<ArgumentException>();
-        await Assert.That(() => BitString.FromBytes([0, 0], 1)).Throws<ArgumentException>();
-        await Assert.That(() => BitString.FromBytes([1], 1)).Throws<ArgumentException>();
+        await Assert.That(static () => BitString.Parse(null!)).Throws<ArgumentNullException>();
+        await Assert.That(static () => BitString.FromBytes([], -1)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(static () => BitString.FromBytes([], 1)).Throws<ArgumentException>();
+        await Assert.That(static () => BitString.FromBytes([0], 0)).Throws<ArgumentException>();
+        await Assert.That(static () => BitString.FromBytes([0, 0], 1)).Throws<ArgumentException>();
+        await Assert.That(static () => BitString.FromBytes([1], 1)).Throws<ArgumentException>();
     }
 
     /// <summary>Checks ordinal ordering, equality and null operators.</summary>
@@ -99,4 +99,31 @@ public sealed class BitStringValueTests
         await Assert.That(left <= missing).IsFalse();
         await Assert.That(missing >= left).IsFalse();
     }
-}
+    /// <summary>Checks operators with two independently supplied null operands.</summary>
+    /// <param name="left">The left operand.</param>
+    /// <param name="right">The right operand.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(null, null)]
+    public async Task NullOperators(BitString? left, BitString? right)
+    {
+        await Assert.That(left == right).IsTrue();
+        await Assert.That(left != right).IsFalse();
+        await Assert.That(left <= right).IsTrue();
+        await Assert.That(left >= right).IsTrue();
+        await Assert.That(left < right).IsFalse();
+        await Assert.That(left > right).IsFalse();
+    }
+
+    /// <summary>Checks the non-generic comparison contract.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ObjectComparison()
+    {
+        IComparable comparable = BitString.Parse("1");
+        await Assert.That(comparable.CompareTo(null) > 0).IsTrue();
+        await Assert.That(comparable.CompareTo(BitString.Parse("1"))).IsEqualTo(0);
+        await Assert.That(comparable.CompareTo(BitString.Parse("10")) < 0).IsTrue();
+        await Assert.That(() => comparable.CompareTo("1")).Throws<ArgumentException>();
+    }}
+
