@@ -165,6 +165,69 @@ public sealed class SqliteLiveMigrationTests
         await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(1L)).IsTrue();
     }
 
+    /// <summary>Empty sources create or open the destination without publishing an insert batch.</summary>
+    /// <param name="atomic">Whether the import uses one transaction.</param>
+    /// <param name="append">Whether the existing destination is retained.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, false)]
+    [Arguments(true, true)]
+    [Arguments(false, true)]
+    public async Task EmptySourcePublication(bool atomic, bool append)
+    {
+        var destination = new Database();
+        if (append)
+        {
+            var initial = new RelationalDatabase(static () => Source());
+            _ = await SqliteLiveMigration.ImportAsync(destination, initial, ("main", SourceTable), Keys, static row => (long)row["id"]!, null, default);
+        }
+
+        var connection = Source();
+        connection.Results.Rows.Clear();
+        var source = new RelationalDatabase(() => connection);
+        var result = await SqliteLiveMigration.ImportAsync(
+            destination,
+            source,
+            ("main", SourceTable),
+            Keys,
+            static row => (long)row["id"]!,
+            new() { Atomic = atomic, Append = append, ExpectedRows = 0 },
+            default);
+        await Assert.That(result.Rows).IsEqualTo(0L);
+        await Assert.That(result.Batches).IsEqualTo(0L);
+        await Assert.That(result.Atomic).IsEqualTo(atomic);
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.Count).IsEqualTo(append ? SourceRows : 0);
+    }
+
+    /// <summary>Appending new keys preserves previous rows across both transaction modes.</summary>
+    /// <param name="atomic">Whether all appended rows publish together.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task AppendPreservesExistingRows(bool atomic)
+    {
+        const long appendedKeyOffset = 10;
+        const int totalRows = SourceRows + SourceRows;
+        var destination = new Database();
+        var initial = new RelationalDatabase(static () => Source());
+        _ = await SqliteLiveMigration.ImportAsync(destination, initial, ("main", SourceTable), Keys, static row => (long)row["id"]!, null, default);
+        var source = new RelationalDatabase(static () => Source());
+        var result = await SqliteLiveMigration.ImportAsync(
+            destination,
+            source,
+            ("main", SourceTable),
+            Keys,
+            static row => (long)row["id"]! + appendedKeyOffset,
+            new() { Atomic = atomic, Append = true, BatchRows = 1 },
+            default);
+        await Assert.That(result.Rows).IsEqualTo((long)SourceRows);
+        await Assert.That(result.Batches).IsEqualTo((long)SourceRows);
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.Count).IsEqualTo(totalRows);
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(1L)).IsTrue();
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(appendedKeyOffset + SourceRows)).IsTrue();
+    }
     /// <summary>Creates typed SQLite-shaped rows with a nullable text column and binary payload.</summary>
     /// <returns>Recording provider connection.</returns>
     private static RecordingConnection Source()

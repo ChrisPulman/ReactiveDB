@@ -6,8 +6,15 @@
 using System.Diagnostics;
 using System.Text.Json;
 
+const string CoreName = "ReactiveDB";
+
+const string RelationalName = "ReactiveDB.Relational";
+
+const string PackageIdName = "PackageId";
+
 // MSBuild evaluation includes imported metadata and conditions without restoring or building.
 var root = Path.GetFullPath(args.Length == 0 ? Directory.GetCurrentDirectory() : args[0]);
+
 while (!File.Exists(Path.Combine(root, "Directory.Build.props")))
 {
     root = Directory.GetParent(root)?.FullName ?? throw new InvalidOperationException("Repository root not found.");
@@ -15,24 +22,39 @@ while (!File.Exists(Path.Combine(root, "Directory.Build.props")))
 
 var permitted = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
 {
-    ["ReactiveDB"] = [],
-    ["ReactiveDB.Relational"] = [],
-    ["ReactiveDB.Sqlite"] = ["ReactiveDB", "ReactiveDB.Relational"],
-    ["ReactiveDB.PostgreSql"] = ["ReactiveDB.Relational"],
-    ["ReactiveDB.MySql"] = ["ReactiveDB.Relational"],
-    ["ReactiveDB.SqlServer"] = ["ReactiveDB.Relational"],
+    [CoreName] = [],
+    [RelationalName] = [],
+    ["ReactiveDB.Sqlite"] = [CoreName, RelationalName],
+    ["ReactiveDB.PostgreSql"] = [RelationalName],
+    ["ReactiveDB.MySql"] = [RelationalName],
+    ["ReactiveDB.SqlServer"] = [RelationalName],
+    ["ReactiveDB.Excel"] = [],
+    ["ReactiveDB.Orc"] = [],
+    ["ReactiveDB.Avro"] = [],
+    ["ReactiveDB.Iceberg"] = [CoreName, "ReactiveDB.Avro"],
+    ["ReactiveDB.DeltaLake"] = [CoreName],
 };
+
 var failures = new List<string>();
+
 var projects = Directory.GetFiles(Path.Combine(root, "src"), "*.csproj", SearchOption.AllDirectories);
-var core = projects.Single(path => Path.GetFileNameWithoutExtension(path) == "ReactiveDB");
+
+var core = Array.Find(projects, static path => Path.GetFileNameWithoutExtension(path) == CoreName)
+    ?? throw new InvalidOperationException("Core project not found.");
+
 using var baseline = await Evaluate(core, null);
-var targets = Property(baseline, "TargetFrameworks").Split(';', StringSplitOptions.RemoveEmptyEntries).Order().ToArray();
+
+var targets = Property(baseline, "TargetFrameworks").Split(';', StringSplitOptions.RemoveEmptyEntries);
+
+Array.Sort(targets, StringComparer.Ordinal);
+
 if (targets.Length == 0)
 {
     failures.Add("Core must declare TargetFrameworks.");
 }
 
 var packageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
 foreach (var path in projects)
 {
     var name = Path.GetFileNameWithoutExtension(path);
@@ -43,8 +65,9 @@ foreach (var path in projects)
     }
 
     using var outer = await Evaluate(path, null);
-    var actualTargets = Property(outer, "TargetFrameworks").Split(';', StringSplitOptions.RemoveEmptyEntries).Order().ToArray();
-    Check(actualTargets.SequenceEqual(targets), "target frameworks must match core");
+    var actualTargets = Property(outer, "TargetFrameworks").Split(';', StringSplitOptions.RemoveEmptyEntries);
+    Array.Sort(actualTargets, StringComparer.Ordinal);
+    Check(actualTargets.AsSpan().SequenceEqual(targets), "target frameworks must match core");
     foreach (var target in targets)
     {
         using var evaluation = await Evaluate(path, target);
@@ -54,18 +77,19 @@ foreach (var path in projects)
         }
 
         Check(!Property(evaluation, "IsPackable").Equals("false", StringComparison.OrdinalIgnoreCase), $"{target}: package must be packable");
-        foreach (var field in new[] { "PackageId", "Authors", "PackageLicenseExpression", "Description", "PackageProjectUrl", "RepositoryUrl", "RepositoryType", "PackageReadmeFile", "PackageIcon" })
+        foreach (var field in new[] { PackageIdName, "Authors", "PackageLicenseExpression", "Description", "PackageProjectUrl", "RepositoryUrl", "RepositoryType", "PackageReadmeFile", "PackageIcon" })
         {
             Check(!string.IsNullOrWhiteSpace(Property(evaluation, field)), $"{target}: missing {field}");
         }
 
-        Check(Property(evaluation, "PackageId").Equals(name, StringComparison.Ordinal), $"{target}: PackageId must match project name");
+        Check(Property(evaluation, PackageIdName).Equals(name, StringComparison.Ordinal), $"{target}: PackageId must match project name");
         foreach (var reference in Items(evaluation, "ProjectReference"))
         {
             var identity = reference.GetProperty("Identity").GetString()!;
             var destination = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, identity));
-            Check(projects.Contains(destination, StringComparer.OrdinalIgnoreCase)
-                && allowed.Contains(Path.GetFileNameWithoutExtension(destination), StringComparer.OrdinalIgnoreCase),
+            Check(
+                Array.Exists(projects, candidate => candidate.Equals(destination, StringComparison.OrdinalIgnoreCase))
+                && Array.Exists(allowed, candidate => candidate.Equals(Path.GetFileNameWithoutExtension(destination), StringComparison.OrdinalIgnoreCase)),
                 $"{target}: forbidden project reference {identity}");
         }
 
@@ -75,13 +99,13 @@ foreach (var path in projects)
             var developmentOnly = reference.TryGetProperty("PrivateAssets", out var assets)
                 && assets.GetString()!.Equals("all", StringComparison.OrdinalIgnoreCase)
                 && identity is "MinVer" or "StyleSharp.Analyzers" or "PerformanceSharp.Analyzers" or "SecuritySharp.Analyzers" or "Roslynator.Analyzers";
-            var existingCore = name == "ReactiveDB" && identity is "ZstdSharp.Port" or "ReactiveUI.Primitives" or "ReactiveUI.Primitives.Async";
+            var existingCore = name == CoreName && identity is "ZstdSharp.Port" or "ReactiveUI.Primitives" or "ReactiveUI.Primitives.Async";
             Check(developmentOnly || existingCore, $"{target}: new runtime package dependency {identity}");
         }
     }
 
-    Check(packageIds.Add(Property(outer, "PackageId")), "duplicate PackageId");
-    Console.WriteLine($"Audited {name}");
+    Check(packageIds.Add(Property(outer, PackageIdName)), "duplicate PackageId");
+    await Console.Out.WriteLineAsync($"Audited {name}");
 
     void Check(bool valid, string message)
     {
@@ -92,21 +116,24 @@ foreach (var path in projects)
     }
 }
 
-foreach (var absent in permitted.Keys.Where(name => !projects.Any(path => Path.GetFileNameWithoutExtension(path).Equals(name, StringComparison.OrdinalIgnoreCase))))
+foreach (var absent in permitted.Keys)
 {
-    Console.WriteLine($"Optional project not present: {absent}");
+    if (!Array.Exists(projects, path => Path.GetFileNameWithoutExtension(path).Equals(absent, StringComparison.OrdinalIgnoreCase)))
+    {
+        await Console.Out.WriteLineAsync($"Optional project not present: {absent}");
+    }
 }
 
-foreach (var failure in failures.Distinct())
+foreach (var failure in new HashSet<string>(failures, StringComparer.Ordinal))
 {
-    Console.Error.WriteLine(failure);
+    await Console.Error.WriteLineAsync(failure);
 }
 
 return failures.Count == 0 ? 0 : 1;
 
 static string Property(JsonDocument document, string name) => document.RootElement.GetProperty("Properties").GetProperty(name).GetString() ?? string.Empty;
 
-static IEnumerable<JsonElement> Items(JsonDocument document, string name) => document.RootElement.GetProperty("Items").GetProperty(name).EnumerateArray();
+static IEnumerable<JsonElement> Items(JsonDocument document, string name) => document.RootElement.GetProperty(nameof(Items)).GetProperty(name).EnumerateArray();
 
 static async Task<JsonDocument> Evaluate(string path, string? target)
 {
@@ -129,8 +156,8 @@ static async Task<JsonDocument> Evaluate(string path, string? target)
     using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start MSBuild.");
     var output = process.StandardOutput.ReadToEndAsync();
     var error = process.StandardError.ReadToEndAsync();
-    await process.WaitForExitAsync();
-    if (process.ExitCode != 0)
+    var status = await process.WaitForExitStatusAsync();
+    if (status.Signal is not null || status.Canceled || status.ExitCode != 0)
     {
         throw new InvalidOperationException($"MSBuild evaluation failed for {path}: {await error}\n{await output}");
     }
