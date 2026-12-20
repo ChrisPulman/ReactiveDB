@@ -31,8 +31,16 @@ internal sealed class SqlJoinSchema
     /// <param name="shared">Keys coalesced by USING or NATURAL.</param>
     /// <param name="previous">Prior joined schema, if present.</param>
     /// <param name="lateral">Dependent right input.</param>
+    /// <param name="policies">Left and right source comparison policies.</param>
     /// <exception cref="ArgumentException">Duplicate source or unknown shared key.</exception>
-    internal SqlJoinSchema(Match statement, string[] left, string[] right, string[] shared, SqlJoinSchema? previous, SqlLateral? lateral)
+    internal SqlJoinSchema(
+        Match statement,
+        string[] left,
+        string[] right,
+        string[] shared,
+        SqlJoinSchema? previous,
+        SqlLateral? lateral,
+        (SqlCollation?[]? Left, SqlCollation?[]? Right) policies = default)
     {
         _chained = previous is not null;
         _left = SqlProjection.Source(statement, false);
@@ -45,11 +53,16 @@ internal sealed class SqlJoinSchema
         var kind = statement.Groups["kind"].Value;
         var existence = kind.Equals("SEMI", StringComparison.OrdinalIgnoreCase) || kind.Equals("ANTI", StringComparison.OrdinalIgnoreCase);
         var columns = BindLeft(left, previous);
+        if (previous is null)
+        {
+            ApplyPolicies(columns, left, _left, policies.Left);
+        }
+
         lateral?.Bind(statement, columns);
         var names = LeftNames(left, previous, existence ? [] : shared);
         Columns = existence ? new(columns, StringComparer.OrdinalIgnoreCase) : columns;
         Visible = existence ? [.. names] : [];
-        BindRight(left, right, shared, columns, names);
+        BindRight(left, right, shared, columns, names, policies.Right);
         Scope = columns;
         if (!existence)
         {
@@ -132,6 +145,26 @@ internal sealed class SqlJoinSchema
         return first.Equals(_right, StringComparison.OrdinalIgnoreCase) && IsLeft(second) ? (LeftKey(match.Groups["b"].Value, y), x, safe) : null;
     }
 
+    /// <summary>Attaches source policies to their qualified and unqualified readers.</summary>
+    /// <param name="columns">Join accessors.</param>
+    /// <param name="names">Source labels.</param>
+    /// <param name="alias">Source qualifier.</param>
+    /// <param name="policies">Source comparison policies.</param>
+    private static void ApplyPolicies(Dictionary<string, Func<SqlJoinPair, object?>> columns, string[] names, string alias, SqlCollation?[]? policies)
+    {
+        for (var index = 0; index < names.Length; index++)
+        {
+            if (policies?[index] is not { } policy)
+            {
+                continue;
+            }
+
+            var name = names[index];
+            columns[$"{alias}.{name}"] = SqlCollatedReader<SqlJoinPair>.Attach(columns[$"{alias}.{name}"], policy);
+            columns[name] = SqlCollatedReader<SqlJoinPair>.Attach(columns[name], policy);
+        }
+    }
+
     /// <summary>Checks for join modifiers that preclude a predicate.</summary>
     /// <param name="statement">Parsed selection.</param>
     /// <returns>Whether the join has no condition.</returns>
@@ -149,13 +182,14 @@ internal sealed class SqlJoinSchema
     /// <param name="shared">Shared keys.</param>
     /// <param name="columns">Join condition bindings.</param>
     /// <param name="names">Wildcard labels.</param>
+    /// <param name="policies">Right comparison policies.</param>
     /// <exception cref="ArgumentException">A key is missing or ambiguous.</exception>
-    private void BindRight(string[] left, string[] right, string[] shared, Dictionary<string, Func<SqlJoinPair, object?>> columns, List<string> names)
+    private void BindRight(string[] left, string[] right, string[] shared, Dictionary<string, Func<SqlJoinPair, object?>> columns, List<string> names, SqlCollation?[]? policies)
     {
         foreach (var name in right)
         {
             var qualified = $"{_right}.{name}";
-            Func<SqlJoinPair, object?> read = pair => pair.Right?[name];
+            var read = SqlCollatedReader<SqlJoinPair>.Attach(pair => pair.Right?[name], policies?[Array.IndexOf(right, name)]);
             columns.Add(qualified, read);
             if (Array.Exists(shared, key => name.Equals(key, StringComparison.OrdinalIgnoreCase)))
             {
@@ -176,12 +210,15 @@ internal sealed class SqlJoinSchema
 
         foreach (var key in shared)
         {
-            if (!columns.ContainsKey(key) || !columns.ContainsKey($"{_right}.{key}"))
+            if (!columns.TryGetValue(key, out var leftRead) || !columns.TryGetValue($"{_right}.{key}", out var rightRead))
             {
                 throw new ArgumentException("USING requires a column present on both sides.", nameof(shared));
             }
 
-            columns[key] = pair => SqlJoinLink.Read(pair.Left ?? pair.Right, key);
+            var leftPolicy = SqlCollatedReader<SqlJoinPair>.Policy(leftRead);
+            var rightPolicy = SqlCollatedReader<SqlJoinPair>.Policy(rightRead);
+            var policy = leftPolicy is null && rightPolicy is null ? null : SqlCollation.Resolve(leftPolicy, rightPolicy);
+            columns[key] = SqlCollatedReader<SqlJoinPair>.Attach(pair => SqlJoinLink.Read(pair.Left ?? pair.Right, key), policy);
         }
     }
 
@@ -196,7 +233,7 @@ internal sealed class SqlJoinSchema
         {
             foreach (var name in previous.Columns.Keys)
             {
-                columns.Add(name, pair => SqlJoinLink.Read(pair.Left, name));
+                columns.Add(name, SqlCollatedReader<SqlJoinPair>.Attach(pair => SqlJoinLink.Read(pair.Left, name), SqlCollatedReader<SqlJoinPair>.Policy(previous.Columns[name])));
             }
 
             return columns;

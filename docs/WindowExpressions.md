@@ -24,3 +24,21 @@ SELECT i, row_number() OVER (ORDER BY i) AS position,
 FROM (VALUES (1, 10), (2, 20)) t(i, v)
 ORDER BY i
 ```
+
+## Row-dependent offsets
+
+`lag` and `lead` evaluate the distance and default using the current row.
+A distance of zero returns that row's value. Positive distances count backward
+for `lag` and forward for `lead` within the current partition. With
+`IGNORE NULLS`, a positive distance counts only non-null values.
+
+```sql
+SELECT k, lag(v, distance, -k) OVER (ORDER BY k) AS previous
+FROM (VALUES (1, 10, 0), (2, 20, 1), (3, 30, 5)) t(k, v, distance)
+ORDER BY k;
+```
+
+The result column contains 10, 10 and −3. The third row requests a position
+outside the partition, so its own default is used. Offsets must be integral
+and within 0 through 2,147,483,647. Null, negative, fractional and oversized
+offsets raise a format error.

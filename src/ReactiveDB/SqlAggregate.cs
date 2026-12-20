@@ -786,6 +786,8 @@ internal sealed partial class SqlAggregate<T>
 
             var operation = match.Groups["function"].Value.ToUpperInvariant();
             var argument = match.Groups["argument"].Value;
+            ValidateQuantifier(match, argument);
+
             var order = SqlGrammar.SplitOrdering(ref argument);
             var distinct = match.Groups["distinct"].Success;
             if (SqlArgExtrema.Supports(operation))
@@ -824,6 +826,32 @@ internal sealed partial class SqlAggregate<T>
             var separator = Delimiter(operation, ref argument);
             var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator, Quantile = quantile };
             return BindOrdering(item, argument, order, columns);
+        }
+
+        /// <summary>Rejects explicit value quantifiers applied to wildcard input.</summary>
+        /// <param name="match">Recognized aggregate call.</param>
+        /// <param name="argument">Unbound aggregate argument.</param>
+        /// <exception cref="FormatException">ALL is applied to a wildcard.</exception>
+        private static void ValidateQuantifier(System.Text.RegularExpressions.Match match, string argument)
+        {
+            var all = match.Groups["all"].Success;
+            if (!all && !match.Groups["distinct"].Success)
+            {
+                return;
+            }
+
+            var span = argument.AsSpan().Trim();
+            var end = 0;
+            while (end < span.Length && !char.IsWhiteSpace(span[end]))
+            {
+                end++;
+            }
+
+            var first = span[..end];
+            if ((all && span.SequenceEqual("*")) || first.Equals("ALL", StringComparison.OrdinalIgnoreCase) || first.Equals("DISTINCT", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FormatException("Expected a single aggregate quantifier followed by a value expression.");
+            }
         }
 
         /// <summary>Identifies reductions that accept a complete Boolean predicate.</summary>

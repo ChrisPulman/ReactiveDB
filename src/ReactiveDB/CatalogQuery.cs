@@ -21,6 +21,7 @@ internal static class CatalogQuery
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static SqlResult Execute(string sql, in SqlCatalog catalog, CancellationToken cancellationToken, SqlSequenceBindings? sequences = null)
     {
+        sql = SqlPragmaShowTables.Normalize(sql);
         var (resolve, depth, started, random, bindings) = catalog;
         (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
         var instant = started ?? new SqlTransactionContext();
@@ -58,14 +59,14 @@ internal static class CatalogQuery
     /// <exception cref="ArgumentException">A shared key is unavailable.</exception>
     internal static SqlResult BindJoin(Match statement, SqlResult left, SqlResult right, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
-        var (pairs, schema) = Stage(statement, left.Rows, left.Names, right, null, queries, cancellationToken);
+        var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Collations), right, null, queries, cancellationToken);
         return SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible, queries);
     }
 
     /// <summary>Joins an input or prior chain without applying final SELECT clauses.</summary>
     /// <param name="statement">Current join specification.</param>
     /// <param name="left">Left stream.</param>
-    /// <param name="labels">Left column labels.</param>
+    /// <param name="metadata">Left column labels and comparison policies.</param>
     /// <param name="right">Right input.</param>
     /// <param name="previous">Prior joined schema.</param>
     /// <param name="queries">Bound subquery values.</param>
@@ -74,12 +75,13 @@ internal static class CatalogQuery
     internal static (IAsyncEnumerable<Pair> Rows, SqlJoinSchema Schema) Stage(
         Match statement,
         IAsyncEnumerable<object> left,
-        string[] labels,
+        (string[] Labels, SqlCollation?[]? Policies) metadata,
         SqlResult right,
         SqlJoinSchema? previous,
         SqlSubqueries? queries,
         CancellationToken token)
     {
+        var (labels, leftPolicies) = metadata;
         if (previous is null)
         {
             left = SqlSampling.Apply(left, statement.Groups["leftSample"], token);
@@ -90,13 +92,14 @@ internal static class CatalogQuery
         var kind = statement.Groups["kind"].Value.ToUpperInvariant();
         var condition = statement.Groups["condition"].Value;
         var lateral = queries?.Lateral(statement);
-        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral);
+        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral, (leftPolicies, right.Origin?.Collations));
         SqlVirtualColumns.Join(right, statement, schema);
 
         queries?.Map(schema.Scope);
         if (lateral is not null)
         {
-            return (lateral.Join(left, right.Rows, Predicate(statement, condition, schema, queries), (kind, shared), token), schema);
+            var lateralCollated = CollatedCondition(statement, schema, shared, previous, ref condition);
+            return (lateral.Join(left, right.Rows, Predicate(statement, condition, schema, queries), (kind, LateralKeys(shared, lateralCollated)), token), schema);
         }
 
         if (kind == "POSITIONAL")
@@ -109,9 +112,9 @@ internal static class CatalogQuery
             return (SqlAsOfJoin.Bind(left, right.Rows, schema, (shared, condition, kind), queries?.Outer, token), schema);
         }
 
+        var collated = CollatedCondition(statement, schema, shared, previous, ref condition);
         var test = Predicate(statement, condition, schema, queries);
-        var keys = shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
-        return keys is { } names
+        return JoinKeys(schema, shared, condition, collated) is { } names
             ? (KeyJoin(left, right.Rows, names, shared, kind, token), schema)
             : (SqlPredicateJoin.Execute(left, right.Rows, test, kind, token), schema);
     }
@@ -163,6 +166,60 @@ internal static class CatalogQuery
         }
 
         return Join(left, right, LeftKey, RightKey, kind, comparer, token);
+    }
+
+    /// <summary>Leaves collated shared-key comparisons to the bound predicate.</summary>
+    /// <param name="shared">Shared key columns.</param>
+    /// <param name="collated">Whether the predicate applies a collation policy.</param>
+    /// <returns>Keys requiring direct value comparison.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string[] LateralKeys(string[] shared, bool collated) => collated ? [] : shared;
+
+    /// <summary>Builds comparison-aware shared-key conditions when source policies require them.</summary>
+    /// <param name="statement">Join specification.</param>
+    /// <param name="schema">Bound readers.</param>
+    /// <param name="shared">Shared column names.</param>
+    /// <param name="previous">Previous chain stage.</param>
+    /// <param name="condition">Condition updated for shared keys.</param>
+    /// <returns>Whether a comparison policy requires predicate execution.</returns>
+    private static bool CollatedCondition(Match statement, SqlJoinSchema schema, string[] shared, SqlJoinSchema? previous, ref string condition)
+    {
+        var collated = false;
+        foreach (var read in schema.Scope.Values)
+        {
+            if (SqlCollatedReader<Pair>.Policy(read) is null)
+            {
+                continue;
+            }
+
+            collated = true;
+            break;
+        }
+
+        if (collated && shared.Length != 0)
+        {
+            var leftAlias = SqlProjection.Source(statement, false);
+            var rightAlias = SqlProjection.Source(statement, true);
+            condition = string.Join(" AND ", Array.ConvertAll(shared, key => $"{(previous is null ? $"{leftAlias}.{key}" : key)} = {rightAlias}.{key}"));
+        }
+
+        return collated;
+    }
+
+    /// <summary>Resolves direct equality keys for joins without collation policies.</summary>
+    /// <param name="schema">Joined readers.</param>
+    /// <param name="shared">Names shared by both sources.</param>
+    /// <param name="condition">Join condition.</param>
+    /// <param name="collated">Whether comparison needs the expression evaluator.</param>
+    /// <returns>Direct keys or null for predicate execution.</returns>
+    private static (string Left, string Right, bool NullSafe)? JoinKeys(SqlJoinSchema schema, string[] shared, string condition, bool collated)
+    {
+        if (collated)
+        {
+            return null;
+        }
+
+        return shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
     }
 
     /// <summary>Validates every condition before enumerating either source.</summary>

@@ -115,21 +115,38 @@ public static partial class Parquet
         return (start, size);
     }
 
+    /// <summary>Reads the footer once and prepares the physical layout for repeated groups.</summary>
+    /// <param name="source">Input file.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>Prepared metadata and row plan.</returns>
+    private static async ValueTask<PreparedRead> PrepareReadAsync(Stream source, CancellationToken token)
+    {
+        var footer = await ReadFooterAsync(source, token).ConfigureAwait(false);
+        return new(footer, ReadRowPlan(footer.Metadata, token));
+    }
+
     /// <summary>Enumerates validated row groups in file order.</summary>
     /// <param name="source">The readable, seekable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
     /// <param name="exclude">Optional conservative group exclusion predicate.</param>
     /// <param name="projection">Optional nested field projection.</param>
+    /// <param name="flatProjection">Optional selected physical flat ordinals.</param>
+    /// <param name="identifiers">Optional identifier projection aliases.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         Stream source,
         [EnumeratorCancellation] CancellationToken cancellationToken,
         Func<Dictionary<int, object>, bool>? exclude = null,
-        NestedProjection? projection = null)
+        NestedProjection? projection = null,
+        int[]? flatProjection = null,
+        Dictionary<string, int>? identifiers = null)
     {
-        var (metadata, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
-        var (schema, schemaRows, plan) = ReadRowPlan(metadata, cancellationToken);
+        var context = await PrepareReadAsync(source, cancellationToken).ConfigureAwait(false);
+        var (metadata, footerStart) = context.Footer;
+        var (schema, schemaRows, plan) = context.Layout;
+
+        (projection, flatProjection, var bindings) = PrepareIdentifierProjection(context, identifiers, projection, flatProjection, cancellationToken);
 
         long total = 0;
         foreach (var groupValue in ReadList(metadata, ReadValue4))
@@ -144,24 +161,19 @@ public static partial class Parquet
                 continue;
             }
 
-            if (plan is not null)
+            if (plan is not null && projection is not { Leaves.Count: 0 })
             {
                 foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart, projection), cancellationToken).ConfigureAwait(false))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    yield return nestedRow;
+                    yield return ProjectIdentifierRow(nestedRow, bindings);
                 }
 
                 continue;
             }
 
-            var columns = new object?[chunks.Count][];
-            var names = new string[chunks.Count];
-            for (var column = 0; column < chunks.Count; column++)
-            {
-                (names[column], columns[column]) = await ReadColumnAsync(source, schema[column + 1], chunks[column], rows, footerStart, cancellationToken).ConfigureAwait(false);
-            }
-
+            var (names, columns) = await ReadFlatColumnsAsync(source, schema, chunks, rows, footerStart, flatProjection, cancellationToken).ConfigureAwait(false);
+            (names, columns) = BindFlatColumns(names, columns, bindings);
             for (var row = 0; row < rows; row++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -173,6 +185,36 @@ public static partial class Parquet
         {
             throw new FormatException("File row count mismatch.");
         }
+    }
+
+    /// <summary>Decodes requested flat chunks in projection order.</summary>
+    /// <param name="source">Input stream.</param>
+    /// <param name="schema">Raw schema.</param>
+    /// <param name="chunks">Physical column metadata.</param>
+    /// <param name="rows">Logical row count.</param>
+    /// <param name="footerStart">End of data.</param>
+    /// <param name="flatProjection">Requested ordinals or null for every column.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Decoded names and values.</returns>
+    private static async ValueTask<(string[] Names, object?[][] Columns)> ReadFlatColumnsAsync(
+        Stream source,
+        List<object> schema,
+        List<object> chunks,
+        long rows,
+        long footerStart,
+        int[]? flatProjection,
+        CancellationToken cancellationToken)
+    {
+        var columnCount = flatProjection?.Length ?? chunks.Count;
+        var columns = new object?[columnCount][];
+        var names = new string[columnCount];
+        for (var column = 0; column < columnCount; column++)
+        {
+            var ordinal = flatProjection?[column] ?? column;
+            (names[column], columns[column]) = await ReadColumnAsync(source, schema[ordinal + 1], chunks[ordinal], rows, footerStart, cancellationToken).ConfigureAwait(false);
+        }
+
+        return (names, columns);
     }
 
     /// <summary>Checks physical column and logical row counts.</summary>
@@ -276,13 +318,59 @@ public static partial class Parquet
         var result = new Dictionary<string, object?>(names.Length, StringComparer.Ordinal);
         for (var column = 0; column < columns.Length; column++)
         {
-            if (!result.TryAdd(names[column], columns[column][row]))
-            {
-                throw new FormatException("Duplicate column names.");
-            }
+            AddFlatColumn(result, names[column], columns[column][row]);
         }
 
         return result;
+    }
+
+    /// <summary>Resolves aliases once per group and shares decoded columns across repeated projections.</summary>
+    /// <param name="names">Names of selected physical columns.</param>
+    /// <param name="columns">Decoded column arrays.</param>
+    /// <param name="bindings">Output names and physical paths.</param>
+    /// <returns>Columns in the requested output order.</returns>
+    private static (string[] Names, object?[][] Columns) BindFlatColumns(
+        string[] names,
+        object?[][] columns,
+        Dictionary<string, IReadOnlyList<string>>? bindings)
+    {
+        if (bindings is null)
+        {
+            return (names, columns);
+        }
+
+        var physical = new Dictionary<string, object?[]>(names.Length, StringComparer.Ordinal);
+        for (var index = 0; index < names.Length; index++)
+        {
+            AddFlatColumn(physical, names[index], columns[index]);
+        }
+
+        var aliases = new string[bindings.Count];
+        var selected = new object?[bindings.Count][];
+        var ordinal = 0;
+        foreach (var binding in bindings)
+        {
+            aliases[ordinal] = binding.Key;
+            selected[ordinal] = physical[binding.Value[0]];
+            ordinal++;
+        }
+
+        return (aliases, selected);
+    }
+
+    /// <summary>Rejects ambiguous column names before exposing a row.</summary>
+    /// <typeparam name="T">Column or scalar value.</typeparam>
+    /// <param name="target">Destination map.</param>
+    /// <param name="name">Column name.</param>
+    /// <param name="value">Decoded value.</param>
+    /// <exception cref="FormatException">A column name was repeated.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static void AddFlatColumn<T>(Dictionary<string, T> target, string name, T value)
+    {
+        if (!target.TryAdd(name, value))
+        {
+            throw new FormatException("Duplicate column names.");
+        }
     }
 
     /// <summary>Validates file markers and decodes the compact metadata footer.</summary>

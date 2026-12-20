@@ -13,7 +13,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
 {
     /// <summary>Qualified identifiers outside string literals and numeric constants.</summary>
     private static readonly Regex References = new(
-        @"'(?:[^']|'')*'|\b[\p{L}_]\w*(?:\.\w+)+",
+        @"'(?:[^']|'')*'|\b(?i:COLLATE)\s+[\p{L}_]\w*(?:\.\w+)*|\b[\p{L}_]\w*(?:\.\w+)+",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -40,7 +40,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     {
         var parameter = new Parameter(name);
         _parameters.Add(parameter);
-        return _ => parameter.Value;
+        return new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read;
     }
 
     /// <summary>Discovers qualified names after local aliases and nested operands have been resolved.</summary>
@@ -55,7 +55,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
         foreach (var match in References.EnumerateMatches(statement.ValueSpan))
         {
             var token = statement.ValueSpan.Slice(match.Index, match.Length);
-            if (token[0] == '\'' || match.Index == statement.Groups["table"].Index || match.Index == statement.Groups[nameof(right)].Index)
+            if (token[0] == '\'' || IsCollation(token) || match.Index == statement.Groups["table"].Index || match.Index == statement.Groups[nameof(right)].Index)
             {
                 continue;
             }
@@ -73,7 +73,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
             }
 
             var parameter = new Parameter(name);
-            if (columns.TryAdd(name, _ => parameter.Value))
+            if (columns.TryAdd(name, new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read))
             {
                 _parameters.Add(parameter);
             }
@@ -105,7 +105,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
 
         return source is SqlSeries series
             ? (IAsyncEnumerable<T>)series.Seek(() => parameter.Value, token)
-            : new SqlCorrelationIndex<T>(source, key, () => parameter.Value);
+            : new SqlCorrelationIndex<T>(source, key, () => parameter.Value, () => parameter.Policy() ?? SqlCollatedReader<T>.Policy(key));
     }
 
     /// <summary>Registers parameter reads without exposing them through wildcard expansion.</summary>
@@ -115,7 +115,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     {
         foreach (var parameter in _parameters)
         {
-            _ = columns.TryAdd(parameter.Name, _ => parameter.Value);
+            _ = columns.TryAdd(parameter.Name, new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read);
         }
     }
 
@@ -164,8 +164,18 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
                 throw new ArgumentException($"Unknown outer column '{name}'.", nameof(statement));
             }
 
+            parameter.Policy = () => SqlCollatedReader<T>.Policy(read);
             assignments.Add(row => parameter.Value = read(row));
         }
+    }
+
+    /// <summary>Recognizes a collation clause consumed by the reference scanner.</summary>
+    /// <param name="text">Matched token.</param>
+    /// <returns>Whether the token names a comparison policy.</returns>
+    private static bool IsCollation(ReadOnlySpan<char> text)
+    {
+        const string keyword = "COLLATE";
+        return text.Length > keyword.Length && text.StartsWith(keyword, StringComparison.OrdinalIgnoreCase) && char.IsWhiteSpace(text[keyword.Length]);
     }
 
     /// <summary>Checks a local struct before treating a path as an outer parameter.</summary>
@@ -229,5 +239,8 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
 
         /// <summary>Gets or sets the captured value for the current outer row.</summary>
         internal object? Value { get; set; }
+
+        /// <summary>Gets or sets the comparison metadata resolved by the outer binder.</summary>
+        internal Func<SqlCollation?> Policy { get; set; } = static () => null;
     }
 }

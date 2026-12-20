@@ -11,7 +11,8 @@ namespace ReactiveDB;
 /// <param name="source">Stable inner relation.</param>
 /// <param name="read">Selector for the inner key.</param>
 /// <param name="probe">Current outer key.</param>
-internal sealed class SqlCorrelationIndex<T>(IAsyncEnumerable<T> source, Func<T, object?> read, Func<object?> probe) : IAsyncEnumerable<T>
+/// <param name="policy">Late-bound comparison policy requiring the original predicate.</param>
+internal sealed class SqlCorrelationIndex<T>(IAsyncEnumerable<T> source, Func<T, object?> read, Func<object?> probe, Func<SqlCollation?> policy) : IAsyncEnumerable<T>
 {
     /// <summary>Published only after a complete, uncancelled scan.</summary>
     private Dictionary<object, List<T>>? _index;
@@ -21,6 +22,16 @@ internal sealed class SqlCorrelationIndex<T>(IAsyncEnumerable<T> source, Func<T,
     {
         if (probe() is not { } value)
         {
+            yield break;
+        }
+
+        if (policy() is not null)
+        {
+            await foreach (var row in source.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+
             yield break;
         }
 
