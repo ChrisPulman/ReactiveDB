@@ -15,7 +15,7 @@ internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[
     internal bool PathChanged => Path is not [var only] || !only.Equals(SqlInformation.Schema, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Gets a value indicating whether any statement may need rewriting.</summary>
-    internal bool Active => HasTemporary || PathChanged || !Definitions.Schemas.IsEmpty || !Definitions.Macros.IsEmpty;
+    internal bool Active => HasTemporary || PathChanged || !Definitions.Schemas.IsEmpty || !Definitions.Macros.IsEmpty || !Definitions.TemporaryMacros.IsEmpty;
 
     /// <summary>Resolves an explicitly named schema.</summary>
     /// <param name="name">Schema name.</param>

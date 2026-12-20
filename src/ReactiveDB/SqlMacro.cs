@@ -14,9 +14,9 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
 {
     /// <summary>Macro creation and removal.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:CREATE\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?:MACRO|FUNCTION)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<name>\w+)"
+        @"\A\s*(?:CREATE\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?:(?<temporary>TEMP(?:ORARY)?)\s+)?(?:MACRO|FUNCTION)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<name>\w+)"
         + @"\s*(?<body>\((?:[^;']|'(?:[^']|'')*')*?)"
-        + @"|DROP\s+(?:MACRO|FUNCTION)\s+(?:TABLE\s+)?(?:IF\s+(?<optional>EXISTS)\s+)?(?<name>\w+))\s*;?\s*\z",
+        + @"|DROP\s+(?:(?<temporary>TEMP(?:ORARY)?)\s+)?(?:MACRO|FUNCTION)\s+(?:TABLE\s+)?(?:IF\s+(?<optional>EXISTS)\s+)?(?<name>\w+))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -43,7 +43,7 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
     /// <returns>Validated macro.</returns>
     /// <exception cref="FormatException">The text is not a macro definition.</exception>
     internal static SqlMacro Parse(string definition) =>
-        Match(definition) is { } match && match.Groups["body"].Success ? Create(match) : throw new FormatException("Expected a macro definition.");
+        Match(definition) is { } match && match.Groups["body"].Success && !match.Groups["temporary"].Success ? Create(match) : throw new FormatException("Expected a macro definition.");
 
     /// <summary>Validates a parsed creation statement.</summary>
     /// <param name="match">Creation statement.</param>

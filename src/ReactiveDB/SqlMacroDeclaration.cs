@@ -21,7 +21,7 @@ internal static class SqlMacroDeclaration
         // parenthesis. Split has already validated all matching delimiters.
         var close = SqlTokens.Matching(tokens, 0);
         var entries = SqlMacroSyntax.Split(text[1..tokens[close].Start]);
-        var (parameters, defaults) = Parameters(name, entries);
+        var (parameters, defaults, types) = Parameters(name, entries);
 
         var remainder = text[(tokens[close].Start + tokens[close].Length)..].TrimStart();
         if (!Keyword(remainder, "AS"))
@@ -41,7 +41,7 @@ internal static class SqlMacroDeclaration
             throw new FormatException($"Macro '{name}' has an empty or recursive body.");
         }
 
-        return new(parameters, defaults, table, body);
+        return new(parameters, defaults, table, body, types);
     }
 
     /// <summary>Formats a declaration in the catalog's canonical form.</summary>
@@ -53,32 +53,40 @@ internal static class SqlMacroDeclaration
         for (var index = 0; index < parameters.Length; index++)
         {
             var parameter = signature.Parameters[index];
+            if (signature.Types?[index] is { } type)
+            {
+                parameter += $" {type}";
+            }
+
             parameters[index] = index < signature.Required ? parameter : $"{parameter} := {signature.Defaults[index - signature.Required]}";
         }
 
         return $"({string.Join(", ", parameters)}) AS {(signature.Table ? "TABLE " : string.Empty)}{signature.Body}";
     }
 
-    /// <summary>Validates names and trailing defaults.</summary>
+    /// <summary>Validates names, types, and trailing defaults.</summary>
     /// <param name="name">Macro name.</param>
     /// <param name="entries">Parameter declarations.</param>
-    /// <returns>Names and defaults.</returns>
-    /// <exception cref="FormatException">An argument name or default is invalid.</exception>
-    private static (string[] Parameters, string[] Defaults) Parameters(string name, string[] entries)
+    /// <returns>Names, defaults, and optional types.</returns>
+    /// <exception cref="FormatException">An argument name, type, or default is invalid.</exception>
+    private static (string[] Parameters, string[] Defaults, string?[]? Types) Parameters(string name, string[] entries)
     {
         var parameters = new string[entries.Length];
+        string?[]? types = null;
         var defaults = new List<string>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < entries.Length; index++)
         {
-            var assignment = SqlMacroSyntax.Assignment(entries[index]);
-            var parameter = (assignment < 0 ? entries[index] : entries[index][..assignment]).Trim();
-            if (parameter.Length == 0 || !Identifier(parameter) || !names.Add(parameter))
+            var assignment = DefaultMarker(entries[index]);
+            var declaration = (assignment < 0 ? entries[index] : entries[index][..assignment]).Trim();
+            var (parameter, separator) = ParameterName(name, declaration, names);
+            parameters[index] = parameter;
+            if (separator < declaration.Length)
             {
-                throw new FormatException($"Macro '{name}' has an invalid or duplicate parameter.");
+                types ??= new string?[entries.Length];
+                types[index] = SqlMacroType.Validate(declaration[separator..].Trim());
             }
 
-            parameters[index] = parameter;
             if (assignment >= 0)
             {
                 var value = entries[index][(assignment + ":=".Length)..].Trim();
@@ -95,7 +103,40 @@ internal static class SqlMacroDeclaration
             }
         }
 
-        return (parameters, defaults.ToArray());
+        return (parameters, defaults.ToArray(), types);
+    }
+
+    /// <summary>Finds the first assignment after a name and optional type dimensions.</summary>
+    /// <param name="entry">One declaration, including any default expression.</param>
+    /// <returns>Assignment position or minus one.</returns>
+    private static int DefaultMarker(string entry)
+    {
+        var colon = entry.IndexOf(":=", StringComparison.Ordinal);
+        var arrow = entry.IndexOf("=>", StringComparison.Ordinal);
+        return colon < 0 || (arrow >= 0 && arrow < colon) ? arrow : colon;
+    }
+
+    /// <summary>Separates a unique parameter identifier from its optional type declaration.</summary>
+    /// <param name="name">Macro name.</param>
+    /// <param name="declaration">Parameter without its default.</param>
+    /// <param name="names">Names already bound in this signature.</param>
+    /// <returns>The identifier and end position.</returns>
+    /// <exception cref="FormatException">An identifier is invalid or repeated.</exception>
+    private static (string Name, int End) ParameterName(string name, string declaration, HashSet<string> names)
+    {
+        var separator = 0;
+        while (separator < declaration.Length && !char.IsWhiteSpace(declaration[separator]))
+        {
+            separator++;
+        }
+
+        var parameter = declaration[..separator];
+        if (parameter.Length == 0 || !Identifier(parameter) || !names.Add(parameter))
+        {
+            throw new FormatException($"Macro '{name}' has an invalid or duplicate parameter.");
+        }
+
+        return (parameter, separator);
     }
 
     /// <summary>Checks an unquoted parameter identifier.</summary>

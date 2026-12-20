@@ -1,6 +1,17 @@
 # SQL macro arguments
 
-A macro expands a SQL expression or table query at the call site. Macro names are database-wide. Use `CREATE MACRO` (or its `CREATE FUNCTION` synonym) to define one, `CREATE OR REPLACE` to replace it, and `IF NOT EXISTS` to retain an existing definition. `DROP MACRO [TABLE] [IF EXISTS] name` removes a macro.
+A macro expands a SQL expression or table query at the call site. Use `CREATE MACRO` (or its `CREATE FUNCTION` synonym) to define one, `CREATE OR REPLACE` to replace it, and `IF NOT EXISTS` to retain an existing definition. `DROP MACRO [TABLE] [IF EXISTS] name` removes the visible macro.
+
+## Typed parameters
+
+Parameters may have a SQL type after the name. Typed and untyped parameters can be mixed, including optional parameters:
+
+```sql
+CREATE MACRO add_scaled(x INTEGER, factor, offset INTEGER := 2) AS x * factor + offset;
+SELECT add_scaled(3, 4); -- 14
+```
+
+A typed parameter expands to `CAST((expression) AS type)` at each reference, including when the expression comes from a default. Conversion and errors follow normal SQL cast semantics. Unused parameters produce no cast. The declaration accepts registered scalar cast names and aliases, including `DECIMAL(precision,scale)` and `NUMERIC`. Composite and list type declarations remain outside this syntax. Argument count selects the overload.
 
 ## Defaults and named arguments
 
@@ -16,7 +27,7 @@ CREATE MACRO answer() AS 42;
 SELECT answer();                     -- 42
 ```
 
-Named arguments accept `:=` or `=>`; parameter names match without regard to case. A required parameter can be supplied by name. Positional arguments must precede named arguments, and each parameter can be supplied only once. Unknown names, duplicate bindings, missing required arguments, excess arguments and positional arguments after named arguments are rejected with `FormatException`.
+Named arguments accept `:=` or `=>`. Parameter names match without regard to case. A required parameter can be supplied by name. Positional arguments must precede named arguments, and each parameter can be supplied only once. Unknown names, duplicate bindings, missing required arguments, excess arguments and positional arguments after named arguments are rejected with `FormatException`.
 
 ## Overloads
 
@@ -40,10 +51,39 @@ SELECT i FROM rows_after() ORDER BY i;       -- 3, 4
 SELECT i FROM rows_after(n => 3) ORDER BY i; -- 4
 ```
 
+## Temporary macros
+
+Use `CREATE TEMP MACRO` or `CREATE TEMPORARY MACRO` for a temporary definition. `FUNCTION` is also accepted in place of `MACRO`, and `OR REPLACE` may precede `TEMP` or `TEMPORARY`.
+
+```sql
+CREATE MACRO adjustment(x) AS x + 1;
+CREATE TEMP MACRO adjustment(x) AS x + 10;
+SELECT adjustment(1); -- 11
+DROP TEMP MACRO adjustment;
+SELECT adjustment(1); -- 2
+```
+
+A temporary macro shadows a permanent macro with the same name. Temporary definitions belong to the database instance and last for its lifetime. They are never persisted. Changes to them follow database snapshot behavior. `DROP MACRO` removes the visible definition, while `DROP TEMP MACRO` explicitly removes the temporary definition. Dropping a shadowing temporary macro makes the permanent definition visible again.
+
+## Local variable shadowing
+
+Lambda parameters and list-comprehension variables shadow macro parameters of the same name within their local scope. Macro parameters remain available outside that scope and can be captured when their names are not shadowed.
+
+```sql
+CREATE MACRO local_values(x) AS list_transform([1, 2], lambda x: x + 1);
+CREATE MACRO with_offset(offset) AS [x + offset FOR x IN [1, 2]];
+SELECT local_values(100); -- [2, 3]
+SELECT with_offset(10);   -- [11, 12]
+```
+
 ## Boundaries
 
-- Defaults must form a suffix. A required parameter cannot follow an optional one. Parameter types and temporary macros are not supported.
-- Direct self-recursion in a body or default is rejected. Indirect recursion is limited by the expansion pass limit.
+- Defaults must form a suffix. A required parameter cannot follow an optional one.
+- Direct self-recursion in a body or default is rejected. Expansion stops with `FormatException` if a query needs more than 32 passes or a single pass would substitute more than 1,048,576 UTF-16 code units across all calls. Repeated parameter uses and inserted casts count separately.
 - A table macro is called after `FROM` or `JOIN`. Its expansion is a derived table, named after the macro unless an alias is supplied. A scalar macro is used as an expression.
-- At creation the binder records parameter references in the body. Explicit `AS` aliases, qualified names, function names and named argument labels keep their original spelling. At invocation the binder renders parenthesized expressions for the SQL parser. Qualify columns that have the same names as parameters. Full lexical scoping for subqueries and lambda variables remains open.
+- At creation the binder records parameter references in the body. Explicit `AS` aliases, qualified names, function names and named argument labels keep their original spelling. At invocation the binder renders parenthesized expressions for the SQL parser. Qualify columns that have the same names as parameters. Full lexical scoping for subqueries remains open.
 - Views store expanded text, so subsequently dropping a macro does not change an existing view. Existing macros and their stored definitions remain readable. Catalog persistence and schema behavior are described in [Schemas](Schemas.md).
+
+## Expansion costs
+
+`SqlMacroTypedBenchmarks` compares substitution with equivalent explicit casts after verifying the SQL results. In a Windows x64 .NET 10 BenchmarkDotNet run with two warmups and eight 100 ms iterations, both approaches allocated 1.42 KB per call for one reference and 2.30 KB for three references. Typed expansion averaged 792 ns and 1,233 ns respectively. The explicit casts averaged 773 ns and 1,194 ns. These measurements cover expansion only. They exclude execution and database I/O.
