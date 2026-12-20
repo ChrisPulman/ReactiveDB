@@ -59,7 +59,9 @@ Named zones come from the full IANA time zone database (release `2025b`), compil
 
 ## Bit sequences
 
-[Bit sequence functions](bit-sequence-functions.md) document the packed `BIT`/`BITSTRING` type, conversions, typed C# results, and durable SQL cell representation. `BITSTRING`, `SET_BIT`, `BITSTRING_AGG`, and `LIST_BITSTRING_AGG` return `BitString` instead of legacy strings. The existing `TimezoneNamesTests` cover [zone catalog inspection](TimezoneNames.md).
+[Bit sequence functions](bit-sequence-functions.md) document the packed `BIT`/`BITSTRING` type, conversions, typed C# results, durable SQL cell representation, bitwise operators and grouped, list and windowed bitwise reductions. `BITSTRING`, `SET_BIT`, `BITSTRING_AGG`, and `LIST_BITSTRING_AGG` return `BitString` instead of legacy strings. BIT bitwise operations preserve logical length and require equal lengths for binary operations and reductions; NULL values propagate in scalar operations and are ignored by reductions. The existing `TimezoneNamesTests` cover [zone catalog inspection](TimezoneNames.md).
+
+This inventory's named conformance fixture does not yet contain a dedicated packed bitwise operator or aggregate case. Coverage of those contracts belongs in the focused bit sequence and aggregate tests; the inventory mapping itself is not evidence of full overload coverage.
 
 ## Remaining release evidence
 
