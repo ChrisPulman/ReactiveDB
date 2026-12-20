@@ -8,7 +8,7 @@ namespace ReactiveDB;
 
 /// <summary>Name resolution settings owned by one database handle.</summary>
 /// <remarks>Settings apply immediately to later statements on the handle and are not undone by rollback.</remarks>
-internal sealed class SqlSession
+internal sealed partial class SqlSession
 {
     /// <summary>Path used when no setting has been applied.</summary>
     private static readonly string[] DefaultPath = [SqlInformation.Schema];
@@ -46,7 +46,7 @@ internal sealed class SqlSession
             return false;
         }
 
-        return Apply(sql, definitions);
+        return TryApplyVariable(sql) || Apply(sql, definitions);
     }
 
     /// <summary>Resolves one optionally catalog-qualified schema.</summary>
@@ -135,3 +135,4 @@ internal sealed class SqlSession
         return true;
     }
 }
+

@@ -33,7 +33,7 @@ internal sealed class SqlSequenceBindings
     /// <returns>Bindings when this query uses counter functions.</returns>
     internal static SqlSequenceBindings? Bind(string sql, ImmutableDictionary<string, SqlSequence> sequences, DatabaseTransaction? writer, SqlConnectionRandom? random = null)
     {
-        if (!sql.Contains("random", StringComparison.OrdinalIgnoreCase) && !sql.Contains("setseed", StringComparison.OrdinalIgnoreCase))
+        if (!sql.Contains("getvariable", StringComparison.OrdinalIgnoreCase) && !sql.Contains("random", StringComparison.OrdinalIgnoreCase) && !sql.Contains("setseed", StringComparison.OrdinalIgnoreCase))
         {
             random = null;
         }
@@ -139,3 +139,4 @@ internal sealed class SqlSequenceBindings
             : () => writer.CurrentValue(name);
     }
 }
+

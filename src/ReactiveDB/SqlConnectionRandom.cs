@@ -34,6 +34,7 @@ internal sealed class SqlConnectionRandom
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args, Dictionary<string, Func<T, object?>> columns) =>
         !columns.TryGetValue(Key, out var owner) || owner.Target is not SqlConnectionRandom state ? null : (name, args.Count) switch
         {
+            ("GETVARIABLE", 1) => row => state.Session.Variable(args[0](row)),
             ("RANDOM", 0) => _ => state.Next(),
             ("SETSEED", 1) => row => state.Seed(args[0](row)),
             _ => null,
@@ -84,3 +85,4 @@ internal sealed class SqlConnectionRandom
         return null;
     }
 }
+
