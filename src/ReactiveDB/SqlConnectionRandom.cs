@@ -20,7 +20,7 @@ internal sealed class SqlConnectionRandom
     private SqlSession? _session;
 
     /// <summary>Gets the connection's name resolution settings, created on first use.</summary>
-    internal SqlSession Session => LazyInitializer.EnsureInitialized(ref _session, static () => new());
+    internal SqlSession Session => Volatile.Read(ref _session) ?? LazyInitializer.EnsureInitialized(ref _session, CreateSession);
 
     /// <summary>Gets the connection's search path without creating settings.</summary>
     internal string[] SearchPath => SqlSession.PathOf(Volatile.Read(ref _session));
@@ -34,6 +34,7 @@ internal sealed class SqlConnectionRandom
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args, Dictionary<string, Func<T, object?>> columns) =>
         !columns.TryGetValue(Key, out var owner) || owner.Target is not SqlConnectionRandom state ? null : (name, args.Count) switch
         {
+            ("GETVARIABLE", 1) => row => state.Session.Variable(args[0](row)),
             ("RANDOM", 0) => _ => state.Next(),
             ("SETSEED", 1) => row => state.Seed(args[0](row)),
             _ => null,
@@ -83,4 +84,8 @@ internal sealed class SqlConnectionRandom
 
         return null;
     }
+
+    /// <summary>Creates session state for this connection.</summary>
+    /// <returns>The new settings.</returns>
+    private SqlSession CreateSession() => new(this);
 }

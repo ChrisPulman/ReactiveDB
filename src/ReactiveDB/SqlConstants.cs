@@ -46,8 +46,11 @@ internal ref struct SqlConstants
     /// <summary>Clock for expressions in VALUES rows.</summary>
     private SqlClock? _clock;
 
-    /// <summary>Immutable extension services for VALUES expressions.</summary>
-    private SqlStatementBindings? _bindings;
+    /// <summary>Query bindings for standalone VALUES expressions.</summary>
+    private SqlSubqueries? _queries;
+
+    /// <summary>Handle for direct insert expressions.</summary>
+    private SqlConnectionRandom? _connection;
 
     /// <summary>Whether any field must run at enumeration time.</summary>
     private bool _deferred;
@@ -83,8 +86,7 @@ internal ref struct SqlConstants
         }
 
         parser._outer = queries?.Outer;
-        parser._clock = queries?.Clock;
-        parser._bindings = queries?.Bindings;
+        parser._queries = queries;
         var rows = parser.ReadRows(false, cancellationToken);
         var columns = new Dictionary<string, Func<object?[], object?>>(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < rows[0].Length; index++)
@@ -103,7 +105,7 @@ internal ref struct SqlConstants
     /// <param name="started">Transaction start.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Bound positional rows or null for a general query.</returns>
-    internal static SqlResult? Insert(string sql, SqlTransactionContext? started, CancellationToken token)
+    internal static SqlResult? Insert(string sql, SqlTransactionContext started, CancellationToken token)
     {
         const string verb = "VALUES";
         var input = sql.AsSpan().TrimStart();
@@ -112,7 +114,7 @@ internal ref struct SqlConstants
             return null;
         }
 
-        var parser = new SqlConstants { _clock = SqlClock.Bind(sql, started), _rest = input[verb.Length..].TrimStart() };
+        var parser = new SqlConstants { _clock = SqlClock.Bind(sql, started), _connection = started.Connection, _rest = input[verb.Length..].TrimStart() };
         var rows = parser.ReadRows(true, token);
         if (!parser._rest.IsEmpty)
         {
@@ -187,6 +189,15 @@ internal ref struct SqlConstants
         var value = parser.ReadContainer(0);
         literal = source[..(source.Length - parser._rest.Length)].TrimEnd().ToString();
         return value;
+    }
+
+    /// <summary>Checks whether the entire argument is one literal.</summary>
+    /// <param name="text">Trimmed scalar expression.</param>
+    /// <returns>Whether the literal parser can consume the whole input.</returns>
+    internal static bool IsLiteral(ReadOnlySpan<char> text)
+    {
+        var matches = Literal.EnumerateMatches(text);
+        return matches.MoveNext() && matches.Current.Length == text.Length;
     }
 
     /// <summary>Converts a recognized literal using invariant SQL syntax.</summary>
@@ -446,7 +457,12 @@ internal ref struct SqlConstants
         var length = SqlGrammar.FieldLength(start, depth);
         var columns = new Dictionary<string, Func<int, object?>>();
         _clock?.Map(columns);
-        _bindings?.Map(columns);
+        _queries?.Map(columns);
+        if (_connection is not null)
+        {
+            columns[SqlConnectionRandom.Key] = _connection.Read;
+        }
+
         var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), columns, predicate: true) { Outer = _outer };
         var read = parser.Bind();
         _rest = start[length..].TrimStart();

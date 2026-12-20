@@ -80,7 +80,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     /// <returns>Projected rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        SqlQueryScope.Apply(
+        SqlSession.IsExecute(sql) ? Session.Execute(sql, cancellationToken).Query(this, cancellationToken) : SqlQueryScope.Apply(
             sql,
             QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken),
             Extensions,

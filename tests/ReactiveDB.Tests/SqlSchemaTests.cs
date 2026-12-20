@@ -103,7 +103,7 @@ public sealed class SqlSchemaTests
     [Arguments("", "SET search_path = 'other.main'", typeof(KeyNotFoundException))]
     [Arguments("CREATE SCHEMA s; USE s; DROP SCHEMA s", "CREATE TABLE t (i INTEGER)", typeof(KeyNotFoundException))]
     [Arguments("", "SHOW TABLES FROM missing", typeof(KeyNotFoundException))]
-    [Arguments("", "SET VARIABLE x = 1", typeof(FormatException))]
+    [Arguments("", "SET VARIABLE x =", typeof(FormatException))]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task Rejects(string setup, string sql, Type error) => RejectsAsync(setup, sql, error);
 

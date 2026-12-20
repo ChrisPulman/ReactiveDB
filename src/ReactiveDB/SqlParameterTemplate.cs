@@ -30,6 +30,12 @@ public sealed class SqlParameterTemplate
         _named = lexer.Named;
     }
 
+    /// <summary>Gets a value indicating whether named arguments are required.</summary>
+    internal bool Named => _named;
+
+    /// <summary>Gets the number of distinct input parameters.</summary>
+    internal int ParameterCount => _names.Length;
+
     /// <summary>Binds exactly the positional values, retaining their CLR types.</summary>
     /// <param name="values">Values in one based index order.</param>
     /// <returns>An immutable execution binding.</returns>
