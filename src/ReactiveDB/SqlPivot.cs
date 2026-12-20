@@ -106,12 +106,12 @@ internal sealed class SqlPivot
     {
         if (_axes.Length == 0)
         {
-            return alias.Success ? alias.Groups["output"].Value : call;
+            return alias.Success ? SqlIdentifier.Decode(alias.Groups["output"].Value) : call;
         }
 
         if (alias.Success)
         {
-            return $"_{alias.Groups["output"].Value}";
+            return $"_{SqlIdentifier.Decode(alias.Groups["output"].Value)}";
         }
 
         return _empty.Length == 1 ? string.Empty : $"_{call.ToLowerInvariant()}";

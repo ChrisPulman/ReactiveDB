@@ -16,6 +16,15 @@ internal sealed class SqlConnectionRandom
     /// <summary>Current generator.</summary>
     private SqlSampleRandom _random = new(null);
 
+    /// <summary>Name resolution settings, created on first use.</summary>
+    private SqlSession? _session;
+
+    /// <summary>Gets the connection's name resolution settings, created on first use.</summary>
+    internal SqlSession Session => LazyInitializer.EnsureInitialized(ref _session, static () => new());
+
+    /// <summary>Gets the connection's search path without creating settings.</summary>
+    internal string[] SearchPath => SqlSession.PathOf(Volatile.Read(ref _session));
+
     /// <summary>Binds an authenticated connection scalar.</summary>
     /// <typeparam name="T">Input type.</typeparam>
     /// <param name="name">Function name.</param>

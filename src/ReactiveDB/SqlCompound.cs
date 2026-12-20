@@ -18,7 +18,7 @@ internal static class SqlCompound
 
     /// <summary>Quoted strings, grouping, set operators and query modifiers.</summary>
     private static readonly Regex Tokens = new(
-        @"'(?:[^']|'')*'|[();]|\b(?:UNION(?:\s+ALL)?(?:\s+BY\s+NAME)?|(?:INTERSECT|EXCEPT)(?:\s+ALL)?|ORDER\s+BY|LIMIT|OFFSET)\b",
+        """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|[();]|\b(?:UNION(?:\s+ALL)?(?:\s+BY\s+NAME)?|(?:INTERSECT|EXCEPT)(?:\s+ALL)?|ORDER\s+BY|LIMIT|OFFSET)\b""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -231,6 +231,6 @@ internal static class SqlCompound
             return depth >= 0 ? true : throw new FormatException("Unexpected closing parenthesis.");
         }
 
-        return initial == '\'' || depth != 0;
+        return initial is '\'' or '\"' || depth != 0;
     }
 }

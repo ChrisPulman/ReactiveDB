@@ -61,6 +61,22 @@ public class SqlMutationJoinBenchmarks
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ValueTask<long> MergeEquality() => _database.ExecuteSqlAsync($"{Merge}{Action}", CancellationToken.None);
 
+    /// <summary>Matches reordered source columns by name for a shorthand update.</summary>
+    /// <returns>Updated row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> MergeShorthandNames() => _database.ExecuteSqlAsync(
+        "MERGE INTO items t USING (SELECT delta AS amount, id FROM changes) s ON t.id = s.id WHEN MATCHED THEN UPDATE",
+        CancellationToken.None);
+
+    /// <summary>Aligns the same update by explicit source positions.</summary>
+    /// <returns>Updated row count.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> MergeShorthandPositions() => _database.ExecuteSqlAsync(
+        "MERGE INTO items t USING changes s ON t.id = s.id WHEN MATCHED THEN UPDATE BY POSITION",
+        CancellationToken.None);
+
     /// <summary>Reuses materialized source rows across two read sites.</summary>
     /// <returns>Updated row count.</returns>
     [Benchmark]

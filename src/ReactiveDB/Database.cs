@@ -38,7 +38,7 @@ public sealed class Database : ISqlReturningExecutor
             return 0;
         }
 
-        if (SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
+        if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
         {
             return 0;
         }
