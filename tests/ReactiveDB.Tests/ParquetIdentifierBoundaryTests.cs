@@ -116,21 +116,53 @@ public sealed class ParquetIdentifierBoundaryTests
         await Assert.That(async () => await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { ["v"] = RequestedId }, default).ToArrayAsync()).Throws<FormatException>();
     }
 
-    /// <summary>Collection descendants require an explicit shape.</summary>
+    /// <summary>Collection descendants preserve values, empty collections and null collections.</summary>
     /// <param name="map">Whether to exercise a map instead of a list.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task RejectsCollectionDescendants(bool map)
+    public async Task ProjectsCollectionDescendants(bool map)
     {
         await using var stream = new MemoryStream();
         var field = map
             ? ParquetField.Map(ItemsName, ParquetField.Scalar("key", typeof(string)), ParquetField.Scalar("value", typeof(int)).WithFieldId(RequestedId))
             : ParquetField.List(ItemsName, ParquetField.Scalar("element", typeof(int)).WithFieldId(RequestedId));
-        IReadOnlyDictionary<string, object?>[] rows = [new Dictionary<string, object?> { [ItemsName] = null }];
+        object populated = map
+            ? new Dictionary<string, object?> { ["first"] = Payload, ["second"] = null }
+            : new object?[] { Payload, null };
+        object empty = map ? new Dictionary<string, object?>() : Array.Empty<object?>();
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?> { [ItemsName] = populated },
+            new Dictionary<string, object?> { [ItemsName] = empty },
+            new Dictionary<string, object?> { [ItemsName] = null },
+        ];
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), [field], stream, default);
-        await Assert.That(async () => await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { ["v"] = RequestedId }, default).ToArrayAsync()).Throws<NotSupportedException>();
+        var projected = await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { ["v"] = RequestedId }, default).ToArrayAsync();
+        await Assert.That(projected.Length).IsEqualTo(rows.Length);
+        await Assert.That(((System.Collections.Immutable.ImmutableArray<object?>)projected[0]["v"]!).SequenceEqual([Payload, null])).IsTrue();
+        await Assert.That(((System.Collections.Immutable.ImmutableArray<object?>)projected[1]["v"]!).Length).IsEqualTo(0);
+        await Assert.That(projected[ChildId]["v"]).IsNull();
+    }
+
+    /// <summary>Duplicate identities across list and map descendants remain ambiguous.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsAmbiguousCollectionDescendants()
+    {
+        await using var stream = new MemoryStream();
+        ParquetField[] fields =
+        [
+            ParquetField.List("list", ParquetField.Scalar("element", typeof(int)).WithFieldId(RequestedId)),
+            ParquetField.Map("map", ParquetField.Scalar("key", typeof(string)), ParquetField.Scalar("value", typeof(int)).WithFieldId(RequestedId)),
+        ];
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?> { ["list"] = new object?[] { Payload }, ["map"] = new Dictionary<string, object?> { ["key"] = Payload } },
+        ];
+        await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);
+        await Assert.That(async () => await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { ["v"] = RequestedId }, default).ToArrayAsync()).Throws<FormatException>();
     }
 
     /// <summary>Creates a one-row nested fixture with identities on group and leaf.</summary>

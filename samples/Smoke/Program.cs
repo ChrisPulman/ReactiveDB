@@ -8,6 +8,8 @@ using ReactiveUI.Primitives.Async;
 
 await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
+
 var table = new Table<int, int>(static value => value);
 
 var input = new Table<int, int>(static value => value);

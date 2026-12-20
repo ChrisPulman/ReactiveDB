@@ -166,7 +166,7 @@ public static partial class Parquet
                 foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart, projection), cancellationToken).ConfigureAwait(false))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    yield return ProjectIdentifierRow(nestedRow, bindings);
+                    yield return ProjectIdentifierRow(nestedRow, bindings, cancellationToken);
                 }
 
                 continue;

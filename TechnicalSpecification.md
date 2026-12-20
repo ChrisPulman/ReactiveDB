@@ -3148,6 +3148,10 @@ Nested reconstruction must implement repetition and definition levels for every 
 
 Field identity uses stable field IDs when requested and present. Name matching obeys SQL identifier rules with collision detection before execution. Multi-file scans support positional compatibility and explicit union-by-name. Union-by-name inserts typed nulls for missing fields and computes a lossless common type recursively. Incompatible signedness, decimal overflow or conflicting nested shapes require an explicit cast or fail before rows are returned.
 
+**Target for `Parquet.ReadByFieldIdAsync`.** The alias-to-ID map is snapshotted at the call and each exact alias names its result, including multiple aliases for one ID. Resolution uses the file schema, not the field's current name. A selected whole list retains its normal `ImmutableArray<object?>` value; a selected whole map retains its `SqlMap` value. A selected scalar or struct descendant through a repeated boundary instead returns an `ImmutableArray<object?>` for each repetition, preserving encounter order, nulls, empty sequences and every nested repetition level without flattening. A null ancestor produces null at that position. Map key and map value descendants each return separate arrays in entry order, not maps. Selecting a whole collection and a descendant together preserves both shapes.
+
+The projection reads only leaves needed by the requested fields. In particular, a key-only map projection does not read value leaves and a value-only projection does not read key leaves; selecting a whole collection requires its leaves. An absent ID raises `KeyNotFoundException`; an ID identifying multiple schema fields raises `FormatException`. Cancellation remains observable as `OperationCanceledException`. The readable, seekable stream remains caller-owned, and an empty projection yields one empty dictionary per input row.
+
 ### 18.3 File layout, pages and decoding
 
 **Target** validates file magic, footer length, compact metadata, offsets and chunk ranges before allocation. Checked arithmetic applies to offset-plus-length, row counts and buffer sizes. Unknown metadata fields can be skipped using their wire types. Unknown required encodings and codecs fail explicitly. Metadata-controlled paths to external column files require the same path and access policy as direct input.
@@ -3235,6 +3239,10 @@ Arrow batches represent snapshots. Reactive database notifications use ReactiveU
 **PARQUET-13** A trusted C Stream fixture yields one batch and end-of-stream. Expect one batch, independent batch lifetime and one release per acquired resource. A provider error must preserve its message after stream disposal.
 
 **PARQUET-14** Publish-trimmed smoke executables on both target frameworks read and write Parquet and Arrow IPC without runtime code generation. Execute malformed-input fixtures under allocation budgets and expect bounded failure with no partial atomic `.dbrx` import.
+
+**PARQUET-15** Write rows with a nullable list of nullable structs whose child has an ID. Project the child by ID and expect null for a null list, an empty array for an empty list, and `[null, 7]` for a list containing a null struct and a struct whose child is 7. Project a child through two repeated boundaries and expect `[[1, null], [], null]` with both levels intact. Selecting the whole list alongside its child returns the whole list and the child array under their respective exact aliases.
+
+**PARQUET-16** Write an ordered map with entries `a → 1` and `b → 2`, with IDs on key and value fields. Key and value projections return `[a, b]` and `[1, 2]`, respectively, as separate arrays in entry order; the whole-map projection returns a `SqlMap`. Verify key-only and value-only reads do not request the opposite leaf, including when that unselected chunk is unreadable. Verify absent and duplicate IDs fail with their specified exceptions, and cancellation propagates during enumeration.
 
 ## Chapter 19 Extensions, connectors and application integration
 
