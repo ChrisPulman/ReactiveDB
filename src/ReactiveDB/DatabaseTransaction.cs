@@ -10,7 +10,7 @@ namespace ReactiveDB;
 /// <summary>Stages catalog and table changes for one transaction. Use from one logical writer.</summary>
 /// <remarks>Use the transaction only in its write callback. Await operations sequentially before returning; the staging catalog is not thread-safe.</remarks>
 [System.Diagnostics.DebuggerDisplay("Base version = {Basis.Version}")]
-public sealed partial class DatabaseTransaction : ISqlReturningExecutor
+public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCatalogKeys
 {
     /// <summary>Conditional creation capture.</summary>
     private const string Preserve = "preserve";
@@ -41,6 +41,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
         _sequences = basis.Sequences;
         Relations = basis.Relations;
         _originals = basis.Tables;
+        _definitions = basis.Definitions;
     }
 
     /// <summary>Gets the immutable state preceding all staged operations.</summary>
@@ -131,7 +132,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <returns>Rows at the time this query was created.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        BindSql(sql, cancellationToken).Rows;
+        SqlQueryScope.Apply(sql, BindSql(sql, cancellationToken).Rows, Basis.Extensions, cancellationToken);
 
     /// <summary>Validates the requested result shape before applying a mutation.</summary>
     /// <param name="sql">Statement to execute.</param>
@@ -142,6 +143,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (Define(sql))
+        {
+            return new(0L);
+        }
+
+        sql = SqlNameBinder.Bind(sql, NameScope());
         if (sql.AsSpan().TrimStart().StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
         {
             return ExecuteWithAsync(sql, output, cancellationToken);
@@ -150,6 +157,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
         if (output is not null && SqlSequenceQuery.IsSelection(sql))
         {
             return CollectSequenceAsync(sql, output, cancellationToken);
+        }
+
+        var normalized = SqlComments.Normalize(sql);
+        if (SqlTransfer.Owns(normalized))
+        {
+            return TransferAsync(normalized, cancellationToken);
         }
 
         var command = SqlCommand.Parse(sql, output is not null);
@@ -248,6 +261,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal SqlResult BindSql(string sql, CancellationToken token)
     {
+        sql = SqlNameBinder.Bind(sql, NameScope());
         var capture = Basis.Extensions?.CaptureStatement();
         return SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
@@ -286,11 +300,14 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
             catalog[pair.Key] = pair.Value.Fork(false);
         }
 
-        return new(Basis.Version + 1, catalog.ToImmutable(), _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState)
+        var tables = catalog.ToImmutable();
+        var temporary = HasTemporary() && FindTemporary(tables);
+        return new(Basis.Version + 1, tables, _trackChanges ? Guid.NewGuid() : Guid.Empty, Basis.RandomState)
         {
             Relations = Relations,
             Sequences = Sequences,
             Extensions = Basis.Extensions,
+            Definitions = _definitions.HasTemporary == temporary ? _definitions : _definitions with { HasTemporary = temporary },
         };
     }
 
@@ -298,6 +315,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <param name="name">Table identifier.</param>
     /// <returns>Whether the table exists.</returns>
     internal bool Contains(string name) => _writes.ContainsKey(name) || _originals.ContainsKey(name);
+
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    bool ISqlCatalogKeys.Contains(string key) => Contains(key);
 
     /// <summary>Captures virtual relation contents before returning a query stream.</summary>
     /// <param name="capture">Atomic statement state.</param>
@@ -308,7 +329,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor
     /// <summary>Resolves a staged table or built-in metadata relation.</summary>
     /// <param name="name">SQL input identifier.</param>
     /// <returns>Staged source.</returns>
-    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, _originals.SetItems(_writes), Sequences) : Resolve(name);
+    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, _originals.SetItems(_writes), Sequences, _definitions) : Resolve(name);
 
     /// <summary>Resolves the latest staged entry or the original snapshot.</summary>
     /// <param name="name">Catalog name.</param>

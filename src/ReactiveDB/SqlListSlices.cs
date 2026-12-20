@@ -96,7 +96,7 @@ internal static class SqlListSlices
     /// <param name="slice">Slice flag.</param>
     /// <param name="value">First endpoint.</param>
     /// <returns>Whether temporal binding applies.</returns>
-    private static bool IsTemporal(bool slice, object? value) => !slice && value is DateOnly or DateTime;
+    private static bool IsTemporal(bool slice, object? value) => !slice && value is DateOnly or DateTime or DateTimeOffset or SqlExtendedTemporal;
 
     /// <summary>Normalizes slice bounds.</summary>
     /// <param name="args">Values.</param>

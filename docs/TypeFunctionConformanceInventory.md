@@ -11,12 +11,20 @@ Each row names a case in `TypeFunctionConformanceTests`. The case ID is part of 
 | R15-NULLS | 10.4, 10.6, TYPES-08/11 | Three-valued and null-safe comparisons; atomic nested `TRY_CAST` failure. |
 | R15-SCHEMA | 10.7, 14.2, 15.3, TYPES-05/15 | Declared decimals and recursive list/struct types with empty or all-null inputs. |
 | R15-COLLATION | 10.6, TYPES-14 | Bound policies in grouping sets, sorting, boundary peers, duplicate elimination, window partitions and aggregate-local sorting; first retained text is not rewritten. |
+| R15-COLLATION-DISTINCT | 10.6, TYPES-14 | Aggregate-local `DISTINCT` in `count`, `string_agg`, `list`, `array_agg` and windowed aggregates uses the argument's policy; the first retained spelling is kept. |
+| R15-COLLATION-DERIVED | 10.6, TYPES-14 | Subquery, CTE and view outputs keep their explicit policy for outer comparisons, grouping, sorting, `DISTINCT`, windows and aggregate-local `DISTINCT`, including a view reopened after checkpoint. As within one query, an outer `COLLATE` on an expression replaces the inherited policy, while an `ORDER BY` key `COLLATE` that differs from it is a conflict. |
 | R15-TEMPORAL | 10.5, 13.2, TIME-06, TYPES-13 | Negative epoch fractions and instant equality across offsets. |
 | R15-ARITHMETIC | 11.2.1 | `add`, `subtract`, `multiply` share arithmetic operator promotion, overflow and nulls. |
 | R15-BYTE-SIZE | 11.7, 12.8 | Binary `pg_size_pretty` alias, decimal `formatReadableDecimalSize`, signed extrema and nulls. |
 | R15-SEM | 15.5 | Sample standard error in grouped, windowed, range and list reductions; null when fewer than two observations contribute. |
 | R15-SUM | 15.4 | `sum_no_overflow` uses the ordinary checked/widening sum policy, including filters, distinct and window frames. |
 | R15-LIST | 14.3, 23.2 | List and array aliases, and child-type retention when popping the only element or a typed null. |
+| R15-TEMPORAL-FORMAT | 10.5, 13.7, TIME-14/16 | `strftime` and `strptime` across BC years, years past 9999, infinities and nanoseconds; nanosecond layouts declare `TIMESTAMP_NS` and survive recovery. |
+| R15-TEMPORAL-DIFF | 13.5, TIME-14 | `date_diff`, `date_sub` and `age` on extended dates and timestamps, including the nanosecond unit; infinite operands give NULL differences and an `age` error. |
+| R15-TEMPORAL-BUCKET | 13.6 | `time_bucket` on BC and post-9999 values, infinities and nanosecond timestamps, with month and fixed-width buckets. |
+| R15-TEMPORAL-SERIES | 13.9, TIME-12/13 | Timestamp `generate_series` and `range` across the 9999/10000 boundary, BC dates and nanosecond steps, as tables and lists. |
+| R15-ZONE | 10.5, 13.8, TIME-11 | Named zones and links from the embedded IANA `2025b` database: full history, northern and southern daylight rules, half-hour changes, a skipped date, folds, gaps, extended years and recovered results. |
+| R15-UTILITY | 11.7, 23.4 | `icu_sort_key`, `stats`, `sleep_ms` and `get_block_size` contracts. |
 | R15-RECOVERY-NUMERIC | 10.2, 10.7, TYPES-16 | SQL nulls and representative values for integer widths through signed 128-bit and unsigned 64-bit, exact 38-digit decimal, floating-point, and Boolean. |
 | R15-RECOVERY-SCALAR | 10.2.2, 10.7, TYPES-12/16 | UTF-8 text, non-enforcing text length annotations, empty binary, and canonical UUID. |
 | R15-RECOVERY-TEMPORAL | 10.5, 10.7, 13.2, TIME-16 | Dates including BC, local and offset clocks, naive and aware timestamps including nanoseconds, and signed interval components. |
@@ -26,6 +34,28 @@ Recovery cases verify the catalog declaration and SQL values after journal repla
 
 Byte-size formatting selects the largest available unit that does not exceed the magnitude and truncates to one decimal place toward zero. It reports counts below the first unit in bytes. Binary formatting keeps the existing IEC suffixes; decimal formatting uses powers of 1000 (`kB` through `EB`).
 
+Extended temporal functions work on exact epoch nanoseconds, so they cover the whole stored DATE and TIMESTAMP range rather than the CLR calendar.
+
+- `strftime` renders proleptic Gregorian fields. `%Y` and `%G` print astronomical years with at least four digits, so 44 BC is `-0043`. Infinite values render as `infinity` or `-infinity`. Aware timestamps render in UTC.
+- `strptime` first tries the invariant CLR layout, then a managed parser that accepts signed years of up to six digits. A layout with `%n` returns `TIMESTAMP_NS`. Zone-qualified layouts (`%z`, `%Z`) still return CLR-range `TIMESTAMP WITH TIME ZONE` values at microsecond precision.
+- Differences with an infinite operand are NULL. `age` rejects infinite operands.
+- Series keep the start's unit (`TIMESTAMP_S`, `_MS`, `_NS` or `WITH TIME ZONE`). A step that does not move the value, or an infinite endpoint, is an error. A step past the representable range ends the series.
+
+Named zones come from the full IANA time zone database (release `2025b`), compiled into the library instead of read from the host's ICU or Windows data, so Windows, Linux and macOS give the same results. Every zone and backward-compatible link resolves, case-insensitively, with its whole history from local mean time onward, including `Etc/GMT±N` fixed offsets. After a zone's last listed transition its two recurring daylight saving rules apply, so far-future dates keep changing clocks. Unknown names raise an error that names the release. For local times, a repeated time takes the later occurrence (standard time when daylight saving ends) and a skipped time applies the offset before the transition, as TIME-11 requires. See [time zone conversions](timezone.md) for the data file and how to regenerate it.
+
+`icu_sort_key(text, collation)` returns a version byte (`1`) followed by the UTF-8 key of a managed collation (`binary`, `nocase`, `noaccent` and their combinations). Keys compare like their collation, but are not portable across key versions. ICU locale names are rejected.
+
+`stats(expression)` returns `STRUCT(type, min, max, has_null, has_no_null)`. Bounds and null flags are known only for literals; for other expressions they are NULL (unknown).
+
+`sleep_ms(ms)` waits between 0 and 60,000 milliseconds and returns NULL. It stops with `OperationCanceledException` when the query's cancellation token fires. Outside a query (for example `CREATE TABLE AS`), the wait cannot be cancelled.
+
+`get_block_size('reactivedb')` returns 4096 for a paged checkpoint, 16384 for a format-3 checkpoint, and NULL for in-memory databases, legacy checkpoints and files without a checkpoint. Other catalog names are rejected. It can be used only in queries.
+
+`getenv` is shell-only: database sessions always get `UnauthorizedAccessException`. ReactiveDB is an embedded library with no shell, so nothing enables it.
+
 ## Remaining release evidence
 
-The inventory does not yet cover the full `UHUGEINT` and `BIGNUM` domains, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, or recursive conversion diagnostics beyond lists and arrays. Extended temporal ranges still need `strftime`/`strptime`, `date_diff`/`date_sub`/`age`, buckets, series, and pinned named-zone data. Aggregate-local `DISTINCT` and derived queries still need collation propagation. The `icu_sort_key`, `stats`, `sleep_ms`, `get_block_size`, and shell-only `getenv` contracts remain open.
+- The full `UHUGEINT` and `BIGNUM` domains, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, and recursive conversion diagnostics beyond lists and arrays.
+- Zone data: zone catalog inspection (for example a `pg_timezone_names`-style listing) and recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
+- Zone-qualified `strptime` outside the CLR range, and `%n` combined with `%z` or `%Z` beyond microsecond precision.
+- Collation propagation through joins over derived relations and through set operations, and dynamic-row views.

@@ -6,6 +6,8 @@ using ReactiveDB;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Async;
 
+await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
+
 var table = new Table<int, int>(static value => value);
 
 var input = new Table<int, int>(static value => value);
@@ -19,6 +21,11 @@ var columns = new Dictionary<string, Func<int, object?>> { ["id"] = static value
 var query = table.ReadAsync().QuerySql("SELECT id FROM numbers WHERE id IS NOT NULL ORDER BY 1 DESC NULLS FIRST, id LIMIT 1", columns);
 
 var rows = await query.ToSignal().CollectArrayAsync().ConfigureAwait(false);
+
+if (!await Smoke.SpatialChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
 
 var database = new Database();
 

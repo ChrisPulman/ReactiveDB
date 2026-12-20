@@ -81,13 +81,14 @@ public static class SqlExtensions
             var operands = new SqlDependent<SqlApplied<T>>();
             var rows = queries.Apply(source, statement, columns, operands, cancellationToken);
             var applied = new SqlPlan<SqlApplied<T>>(rows, statement, mapped, visible, queries, operands);
-            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs));
+            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs, applied.Collations));
         }
 
         var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null);
-        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs));
+        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs, plan.Collations));
 
-        SqlOrigin? Origin(string?[]? types, ISqlStruct?[]? structs) => layout is null && types is null && structs is null ? null : new(layout, statement, types, structs);
+        SqlOrigin? Origin(string?[]? types, ISqlStruct?[]? structs, SqlCollation?[]? collations) =>
+            layout is null && types is null && structs is null && collations is null ? null : new(layout, statement, types, structs) { Collations = collations };
     }
 
     /// <summary>Parsed query state.</summary>
@@ -230,6 +231,9 @@ public static class SqlExtensions
         /// <summary>Gets struct fields by result position.</summary>
         internal ISqlStruct?[]? Structs { get; }
 
+        /// <summary>Gets explicit output collations by result position, or null when none are collated.</summary>
+        internal SqlCollation?[]? Collations => Collate();
+
         /// <summary>Gets the maximum count after retaining boundary peers.</summary>
         private int PageLimit => _withTies ? int.MaxValue : _limit;
 
@@ -346,14 +350,49 @@ public static class SqlExtensions
             }
 
             var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var name in _names)
+            var policies = Collate();
+            for (var index = 0; index < _names.Length; index++)
             {
-                var policy = _aggregate?.Collation(name) ?? _window?.Collation(name);
-                columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], policy));
+                var name = _names[index];
+                columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], policies?[index]));
             }
 
             var output = new SqlDistinct<Row>(keys, columns, _order, static row => row, false);
             return token => output.Run(Completed(token), null, (_offset, _limit, _withTies), token);
+        }
+
+        /// <summary>Finds the explicit collation of each output so derived queries can inherit it.</summary>
+        /// <returns>Policies by output position, or null when none are collated.</returns>
+        private SqlCollation?[]? Collate()
+        {
+            SqlCollation?[]? policies = null;
+            for (var index = 0; index < _names.Length; index++)
+            {
+                if (Collation(_names[index]) is not { } policy)
+                {
+                    continue;
+                }
+
+                policies ??= new SqlCollation?[_names.Length];
+                policies[index] = policy;
+            }
+
+            return policies;
+        }
+
+        /// <summary>Finds the explicit collation of one output.</summary>
+        /// <param name="name">Output name.</param>
+        /// <returns>The output's policy, or null when it is not collated.</returns>
+        private SqlCollation? Collation(string name)
+        {
+            if (_window is not null)
+            {
+                return _window.Collation(name);
+            }
+
+            return _aggregate is not null
+                ? _aggregate.Collation(name)
+                : SqlCollatedReader<T>.Policy(_mapping.GetValueOrDefault(name));
         }
 
         /// <summary>Yields materialized rows before pagination.</summary>
@@ -426,7 +465,7 @@ public static class SqlExtensions
                     continue;
                 }
 
-                yield return projector.Project(row, conversions);
+                yield return projector.ProjectScan(row, conversions);
                 remaining--;
                 if (remaining == 0)
                 {

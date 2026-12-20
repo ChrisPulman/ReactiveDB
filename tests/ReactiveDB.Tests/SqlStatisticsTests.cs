@@ -74,6 +74,45 @@ public sealed class SqlStatisticsTests
         }
     }
 
+    /// <summary>Resolves ANALYZE targets through the same schema and search path as queries.</summary>
+    /// <param name="persistent">Whether to exercise the file-backed dispatcher.</param>
+    /// <param name="target">Qualified or search-path target.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false, "reporting.st")]
+    [Arguments(false, "reactivedb.reporting.st")]
+    [Arguments(false, "st")]
+    [Arguments(true, "reporting.st")]
+    [Arguments(true, "reactivedb.reporting.st")]
+    [Arguments(true, "st")]
+    public async Task AnalyzeResolvesSchemaTargets(bool persistent, string target)
+    {
+        var token = CancellationToken.None;
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var file = await DatabaseFile.OpenAsync(Path.Combine(directory.FullName, "schemas.dbrx"), new(), token);
+            var memory = new Database();
+            ISqlExecutor executor = persistent ? file : memory;
+            foreach (var statement in new[] { CreateStats, "CREATE SCHEMA reporting", "CREATE TABLE reporting.st(id INT PRIMARY KEY)", "INSERT INTO reporting.st VALUES (1)", "USE reporting" })
+            {
+                _ = await executor.ExecuteSqlAsync(statement, token);
+            }
+
+            var snapshot = persistent ? file.Current : memory.Current;
+            await Assert.That(await executor.ExecuteSqlAsync($"ANALYZE {target}", token)).IsEqualTo(0L);
+            var layout = ((SqlTable)snapshot.Tables[SqlSchemaNames.Key("reporting", "st")]).Layout;
+            await Assert.That(SqlStatistics.Find(layout)!.Rows).IsEqualTo(1L);
+            await Assert.That(SqlStatistics.Find(((SqlTable)snapshot.Tables["st"]).Layout)).IsNull();
+            await Assert.That(Value(await Plan(snapshot, "SELECT id FROM reporting.st"), StatisticsVersion)).IsNotEqualTo("none");
+            await Assert.That(async () => await executor.ExecuteSqlAsync("ANALYZE reporting.missing", token)).Throws<KeyNotFoundException>();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     /// <summary>Never replaces newer statistics with statistics collected from an older table version.</summary>
     /// <returns>Test completion.</returns>
     [Test]

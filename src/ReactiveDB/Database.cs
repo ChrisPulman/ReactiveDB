@@ -14,8 +14,36 @@ public sealed class Database : ISqlReturningExecutor
     /// <summary>All tables and their common commit sequence.</summary>
     private DatabaseSnapshot _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create() };
 
+    /// <summary>Host-granted directory for SQL file transfer.</summary>
+    private SqlFileAccess? _files;
+
+    /// <summary>Initializes a new instance of the <see cref="Database"/> class.</summary>
+    public Database()
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="Database"/> class with application scalar bundles.</summary>
+    /// <param name="extensions">Statically rooted bundles; selected once and activated with SQL LOAD.</param>
+    /// <exception cref="ArgumentNullException">The sequence or an entry is null.</exception>
+    /// <exception cref="InvalidOperationException">An extension identity or exported name collides.</exception>
+    public Database(IEnumerable<ApplicationScalarExtension> extensions) =>
+        _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create(extensions) };
+
     /// <summary>Gets a consistent catalog for repeatable reads.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
+
+    /// <summary>Gets or sets the only directory that SQL COPY, EXPORT DATABASE and IMPORT DATABASE may read or write.</summary>
+    /// <exception cref="ArgumentException">The directory is a file-system root.</exception>
+    /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
+    /// <remarks>
+    /// Null, the default, disables SQL file access. Paths resolve relative to this directory and must stay inside it.
+    /// Remote paths, URLs, globs and links are rejected. Grant it only when the SQL text is trusted to use that directory.
+    /// </remarks>
+    public string? FileTransferRoot
+    {
+        get => Volatile.Read(ref _files)?.Root;
+        set => Volatile.Write(ref _files, SqlFileAccess.Grant(value));
+    }
 
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
@@ -38,9 +66,14 @@ public sealed class Database : ISqlReturningExecutor
             return 0;
         }
 
-        if (SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
+        if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
         {
             return 0;
+        }
+
+        if (SqlTransfer.IsReadOnly(sql))
+        {
+            return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
         }
 
         var command = new SqlCommand(sql);
@@ -58,7 +91,7 @@ public sealed class Database : ISqlReturningExecutor
         ArgumentNullException.ThrowIfNull(write);
         cancellationToken.ThrowIfCancellationRequested();
         var before = Current;
-        var transaction = new DatabaseTransaction(before, false);
+        var transaction = new DatabaseTransaction(before, false) { Files = Volatile.Read(ref _files) };
         await write(transaction, cancellationToken).ConfigureAwait(false);
         var after = transaction.Freeze();
         cancellationToken.ThrowIfCancellationRequested();

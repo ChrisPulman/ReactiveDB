@@ -13,6 +13,9 @@ internal sealed class SqlTransactionContext
     /// <summary>Gets the UTC transaction start at SQL timestamp precision.</summary>
     internal DateTime Started { get; private init; } = CaptureStart();
 
+    /// <summary>Gets the UTC instant captured for this statement independently of transaction start.</summary>
+    internal DateTime StatementStarted { get; } = CaptureStart();
+
     /// <summary>Gets the unique unsigned identity, independent of wall time.</summary>
     internal ulong Identity { get; private init; } = Interlocked.Increment(ref _next);
 

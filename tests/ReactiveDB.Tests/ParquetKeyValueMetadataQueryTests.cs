@@ -13,6 +13,9 @@ public sealed class ParquetKeyValueMetadataQueryTests
     /// <summary>Value column.</summary>
     private const string ValueColumn = "value";
 
+    /// <summary>Hexadecimal value of the first entry.</summary>
+    private const string FirstValue = "00FF80";
+
     /// <summary>Fixture entry count.</summary>
     private const int EntryCount = 3;
 
@@ -30,16 +33,22 @@ public sealed class ParquetKeyValueMetadataQueryTests
         await Assert.That(rows[0].Count).IsEqualTo(EntryCount);
         await Assert.That(rows[0]["file_name"]).IsEqualTo("input");
         await Assert.That(Convert.ToHexString((byte[])rows[0]["key"]!)).IsEqualTo("6B");
-        await Assert.That(Convert.ToHexString((byte[])rows[0][ValueColumn]!)).IsEqualTo("00FF80");
+        await Assert.That(Convert.ToHexString((byte[])rows[0][ValueColumn]!)).IsEqualTo(FirstValue);
         await Assert.That(Convert.ToHexString((byte[])rows[1]["key"]!)).IsEqualTo("6B");
         await Assert.That(rows[1][ValueColumn]).IsNull();
         await Assert.That(((byte[])rows[2][ValueColumn]!).Length).IsEqualTo(0);
+        var starOrdered = await Collect(source, $"{AllMetadata} ORDER BY ordinal");
+        await Assert.That(starOrdered.Count).IsEqualTo(EntryCount);
+        await Assert.That(Convert.ToHexString((byte[])starOrdered[0]["key"]!)).IsEqualTo("6B");
+        await Assert.That(Convert.ToHexString((byte[])starOrdered[0][ValueColumn]!)).IsEqualTo(FirstValue);
+        await Assert.That(Convert.ToHexString((byte[])starOrdered[1]["key"]!)).IsEqualTo("6B");
+        await Assert.That(starOrdered[1][ValueColumn]).IsNull();
         var ordered = await Collect(source, "SELECT ordinal, key, value FROM parquet_kv_metadata('input') WHERE ordinal < 2 ORDER BY ordinal DESC");
         await Assert.That(ordered.Count).IsEqualTo(DuplicateCount);
         await Assert.That(ordered[0]["ordinal"]).IsEqualTo(1L);
         await Assert.That(ordered[0][ValueColumn]).IsNull();
         await Assert.That(ordered[1]["ordinal"]).IsEqualTo(0L);
-        await Assert.That(Convert.ToHexString((byte[])ordered[1][ValueColumn]!)).IsEqualTo("00FF80");
+        await Assert.That(Convert.ToHexString((byte[])ordered[1][ValueColumn]!)).IsEqualTo(FirstValue);
         await using (var iterator = source.QueryKeyValueMetadataAsync(AllMetadata, default).GetAsyncEnumerator())
         {
             await Assert.That(await iterator.MoveNextAsync()).IsTrue();

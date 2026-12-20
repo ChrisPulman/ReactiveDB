@@ -12,7 +12,7 @@ public sealed partial class DatabaseTransaction
 {
     /// <summary>Captures the staged catalog and its cumulative transaction changes.</summary>
     /// <returns>Reusable savepoint.</returns>
-    internal Savepoint CaptureSavepoint() => new(_originals, CopyWrites(_writes), Sequences, Relations);
+    internal Savepoint CaptureSavepoint() => new(_originals, CopyWrites(_writes), Sequences, Relations, _definitions);
 
     /// <summary>Restores a savepoint without mutating its captured state.</summary>
     /// <param name="point">Previously captured savepoint.</param>
@@ -25,6 +25,7 @@ public sealed partial class DatabaseTransaction
         _cursor = null;
         _owners = null;
         Relations = point.Relations;
+        _definitions = point.Definitions;
     }
 
     /// <summary>Clones mutable staging handles while sharing immutable row and index snapshots.</summary>
@@ -47,9 +48,11 @@ public sealed partial class DatabaseTransaction
     /// <param name="Writes">Staged entries.</param>
     /// <param name="Sequences">Transactional counters.</param>
     /// <param name="Relations">Referential constraint state.</param>
+    /// <param name="Definitions">Schemas and macros.</param>
     internal sealed record Savepoint(
         ImmutableDictionary<string, ITableState> Originals,
         Dictionary<string, ITableState> Writes,
         ImmutableDictionary<string, SqlSequence> Sequences,
-        ImmutableArray<SqlRelation> Relations);
+        ImmutableArray<SqlRelation> Relations,
+        SqlDefinitions Definitions);
 }

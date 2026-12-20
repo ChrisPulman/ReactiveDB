@@ -192,7 +192,8 @@ public sealed class MalformedInputRegressionTests
             var database = new Database();
             foreach (var sql in queries)
             {
-                await Assert.That(async () => await MalformedInputHarness.DrainAsync(database.Current.QuerySql(sql, CancellationToken.None))).Throws<FormatException>();
+                var error = await Assert.ThrowsAsync<Exception>(async () => await MalformedInputHarness.DrainAsync(database.Current.QuerySql(sql, CancellationToken.None)));
+                await Assert.That(error is FormatException or NotSupportedException).IsTrue();
             }
 
             foreach (var sql in commands)

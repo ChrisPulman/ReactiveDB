@@ -8,7 +8,7 @@ namespace ReactiveDB;
 
 /// <summary>Captures all table indexes at one commit boundary.</summary>
 [System.Diagnostics.DebuggerDisplay("Version = {Version}, Count = {Tables.Count}")]
-public sealed class DatabaseSnapshot
+public sealed class DatabaseSnapshot : ISqlCatalogKeys
 {
     /// <summary>Initializes a new instance of the <see cref="DatabaseSnapshot"/> class.</summary>
     /// <param name="version">Commit sequence.</param>
@@ -26,8 +26,17 @@ public sealed class DatabaseSnapshot
     /// <summary>Gets the database commit number.</summary>
     public long Version { get; }
 
-    /// <summary>Gets table and view names in unspecified order.</summary>
-    public IEnumerable<string> Names => Tables.Keys;
+    /// <summary>Gets table and view names in unspecified order. Names outside <c>main</c> are schema-qualified.</summary>
+    public IEnumerable<string> Names
+    {
+        get
+        {
+            foreach (var key in Tables.Keys)
+            {
+                yield return SqlSchemaNames.Display(key);
+            }
+        }
+    }
 
     /// <summary>Gets the names of committed sequences.</summary>
     public IEnumerable<string> SequenceNames => Sequences.Keys;
@@ -40,6 +49,18 @@ public sealed class DatabaseSnapshot
 
     /// <summary>Gets the committed sequence state.</summary>
     internal ImmutableDictionary<string, SqlSequence> Sequences { get; init; } = SqlSequence.Empty;
+
+    /// <summary>Gets the persistent user schemas and macros.</summary>
+    internal SqlDefinitions Definitions { get; init; } = SqlDefinitions.Empty;
+
+    /// <summary>Gets the name resolution settings of the owning handle.</summary>
+    internal SqlSession Session => RandomState.Session;
+
+    /// <summary>Gets the search path without creating settings for a handle that never changed them.</summary>
+    internal string[] SearchPath => RandomState.SearchPath;
+
+    /// <summary>Gets a value indicating whether the catalog holds a temporary relation.</summary>
+    internal bool HasTemporary => Definitions.HasTemporary;
 
     /// <summary>Gets the immutable reference counts shared across transaction versions.</summary>
     internal ImmutableArray<SqlRelation> Relations { get; init; } = [];
@@ -59,7 +80,11 @@ public sealed class DatabaseSnapshot
     /// <returns>Projected rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken);
+        SqlQueryScope.Apply(
+            sql,
+            QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken),
+            Extensions,
+            cancellationToken);
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
@@ -76,6 +101,16 @@ public sealed class DatabaseSnapshot
         return (Table<TKey, TRow>)Tables[definition.Name].Fork(false);
     }
 
+    /// <summary>Applies a USE, SET or RESET statement to the owning handle.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <returns>Whether the statement was a session setting.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool TryApplySession(string sql) => Session.TryApply(sql, Definitions);
+
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    bool ISqlCatalogKeys.Contains(string key) => Tables.ContainsKey(key);
+
     /// <summary>Creates the uninstrumented query.</summary>
     /// <param name="sql">SQL statement.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -83,6 +118,7 @@ public sealed class DatabaseSnapshot
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken)
     {
+        sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary));
         var capture = Extensions?.CaptureStatement();
         return SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
@@ -104,5 +140,5 @@ public sealed class DatabaseSnapshot
     /// <summary>Resolves a built-in metadata relation or stored table.</summary>
     /// <param name="name">SQL source identifier.</param>
     /// <returns>Snapshot source.</returns>
-    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences) : Tables[name];
+    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences, Definitions) : Tables[name];
 }

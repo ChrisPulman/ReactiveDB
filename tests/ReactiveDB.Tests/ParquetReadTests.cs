@@ -402,6 +402,65 @@ public sealed class ParquetReadTests
         await Assert.ThrowsAsync<FormatException>(() => Count(stream));
     }
 
+    /// <summary>Checks that encrypted footers are rejected explicitly instead of as corrupt framing.</summary>
+    /// <param name="hex">The complete file bytes.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("504152450000000050415245")]
+    [Arguments("504152310000000050415245")]
+    public async Task RejectsEncryptedFooter(string hex)
+    {
+        await using var stream = new MemoryStream(Convert.FromHexString(hex));
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => Count(stream));
+        await Assert.That(error!.Message).StartsWith("ParquetEncryptionUnsupported:");
+    }
+
+    /// <summary>Checks that plaintext-footer encryption metadata is rejected before page decoding.</summary>
+    /// <param name="scenario">The encryption marker to add.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(Wire2)]
+    [Arguments(Wire3)]
+    public async Task RejectsEncryptedMetadata(int scenario)
+    {
+        var (metadata, chunk, _) = EncryptionFixture();
+        Action[] changes =
+        [
+            () => metadata[Wire8] = new Dictionary<int, object> { [1] = new Dictionary<int, object>() },
+            () => metadata[Wire9] = "key"u8.ToArray(),
+            () => chunk[Wire8] = new Dictionary<int, object> { [1] = new Dictionary<int, object>() },
+            () => chunk[Wire9] = "secret"u8.ToArray(),
+        ];
+        changes[scenario]();
+        await using var stream = File(metadata);
+        var error = await Assert.ThrowsAsync<NotSupportedException>(() => Count(stream));
+        await Assert.That(error!.Message).StartsWith("ParquetEncryptionUnsupported:");
+        await Assert.That(error.Message).DoesNotContain("secret");
+    }
+
+    /// <summary>Checks that malformed row-group shapes still fail as format errors after the encryption scan.</summary>
+    /// <param name="scenario">The malformed shape to apply.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(Wire2)]
+    public async Task EncryptionScanKeepsFormatErrors(int scenario)
+    {
+        var (metadata, _, group) = EncryptionFixture();
+        Action[] changes =
+        [
+            () => metadata[Wire4] = new List<object> { 0 },
+            () => group[1] = 0,
+            () => group[1] = new List<object> { 0 },
+        ];
+        changes[scenario]();
+        await using var stream = File(metadata);
+        await Assert.ThrowsAsync<FormatException>(() => Count(stream));
+    }
+
     /// <summary>Checks required integer wire pages with legacy and modern annotations.</summary>
     /// <param name="scenario">The annotation variant.</param>
     /// <returns>The assertion task.</returns>
@@ -638,6 +697,19 @@ public sealed class ParquetReadTests
             () => (field[1], detail[1]) = (long.MaxValue, long.MaxValue),
         ];
         changes[scenario]();
+    }
+
+    /// <summary>Builds the readable one-column footer used by encryption checks.</summary>
+    /// <returns>The footer, its column chunk and its row group.</returns>
+    private static (Dictionary<int, object> Metadata, Dictionary<int, object> Chunk, Dictionary<int, object> Group) EncryptionFixture()
+    {
+        var field = new Dictionary<int, object> { [1] = 1, [Wire3] = 0, [Wire4] = "x"u8.ToArray() };
+        var root = new Dictionary<int, object> { [Wire5] = 1 };
+        var detail = new Dictionary<int, object> { [1] = 1, [Wire3] = new List<object> { "x"u8.ToArray() }, [Wire4] = 0, [Wire5] = 1L, [Wire7] = Wire21L, [Wire9] = Wire4L };
+        var chunk = new Dictionary<int, object> { [Wire3] = detail };
+        var group = new Dictionary<int, object> { [1] = new List<object> { chunk }, [Wire3] = 1L };
+        var metadata = new Dictionary<int, object> { [Wire2] = new List<object> { root, field }, [Wire3] = 1L, [Wire4] = new List<object> { group } };
+        return (metadata, chunk, group);
     }
 
     /// <summary>Builds an independent required INT32 page and compact footer.</summary>

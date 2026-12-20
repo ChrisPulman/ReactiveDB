@@ -1,0 +1,77 @@
+# SQL COPY, EXPORT DATABASE and IMPORT DATABASE
+
+SQL file transfer is off by default. A host turns it on by naming one existing local directory:
+
+```csharp
+using ReactiveDB;
+
+var transfer = Directory.CreateTempSubdirectory().FullName;
+var database = new Database { FileTransferRoot = transfer };
+_ = await database.ExecuteSqlAsync("CREATE TABLE items (id INTEGER PRIMARY KEY, label VARCHAR)", CancellationToken.None);
+long written = await database.ExecuteSqlAsync("COPY items TO 'items.csv'", CancellationToken.None);
+```
+
+`DatabaseFile` has the same property. Set it to `null` to turn transfer off again. Without it, these statements raise `NotSupportedException("InterchangeUnsupported: …")`.
+
+## Paths
+
+- Paths are SQL string literals, resolved relative to the root. They must stay inside it.
+- URLs, URI schemes such as `s3://`, network shares and glob characters (`* ? [ {`) raise `NotSupportedException`.
+- A path outside the root, or one that passes through a symbolic link or junction below the root, raises `UnauthorizedAccessException`.
+- The root cannot be a file-system root. Error messages do not include the path.
+
+## COPY
+
+```sql
+COPY items TO 'items.csv';
+COPY items (id, label) TO 'items.json' (FORMAT json, ARRAY true);
+COPY (SELECT * FROM items WHERE id > 10) TO 'recent.parquet' (COMPRESSION zstd, OVERWRITE true);
+COPY items FROM 'items.csv' (HEADER true, DELIMITER ';');
+```
+
+COPY returns the number of rows transferred. The format comes from `FORMAT csv|json|parquet` or, if absent, from the extension (`.csv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`). Options are checked before any data is read or written.
+
+| Option | Applies to | Default |
+| --- | --- | --- |
+| `FORMAT` | all | from the extension |
+| `HEADER` | CSV | `true` |
+| `DELIMITER` (`DELIM`, `SEP`), `QUOTE` | CSV | `,` and `"` |
+| `ARRAY` | JSON, `TO` only | `false` (JSON Lines) |
+| `COMPRESSION` | Parquet, `TO` only | `uncompressed`; also `snappy`, `gzip`, `brotli`, `lz4`, `zstd` |
+| `OVERWRITE` | `TO` only | `false` |
+
+### Writing
+
+- `COPY TO` reads one consistent snapshot. Through `Database.ExecuteSqlAsync` it commits no new version.
+- Output is staged beside the destination and published by rename only after it is complete. An existing destination fails with `IOException` unless `OVERWRITE true` is set.
+- CSV writes each value as its `CAST(... AS VARCHAR)` text. SQL null is an empty unquoted field and an empty string is `""`.
+- JSON writes booleans, strings, integers, decimals and finite floating-point values natively. Other values, including NaN, infinity, dates, timestamps, UUIDs and BLOBs, are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
+- Parquet writes BOOLEAN, integer, REAL, DOUBLE, VARCHAR, BLOB, UUID and DATE columns. Other types raise `NotSupportedException` before output starts.
+- List, struct and map values raise `NotSupportedException` in every format.
+
+### Loading
+
+- `COPY FROM` loads an existing SQL table through the `INSERT` path, so conversions, defaults, `NOT NULL`, `CHECK`, keys, unique indexes and foreign keys apply.
+- With a column list, CSV fields map to those columns in order and other columns get their defaults. Without one, fields map to every column in declaration order.
+- JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON values are passed as JSON text.
+- JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB.
+- The whole file is read and converted before any row is inserted. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
+
+## EXPORT DATABASE and IMPORT DATABASE
+
+```sql
+EXPORT DATABASE 'backup/2026-12-19' (FORMAT parquet);
+IMPORT DATABASE 'backup/2026-12-19';
+```
+
+`EXPORT DATABASE` writes into a new directory, which must not exist:
+
+- `schema.sql`: sequences, tables (referenced tables first), unique and non-unique indexes, then views in dependency order.
+- One data file per table, named `<table>.<format>`, and `load.sql` with the matching `COPY` statements.
+- `manifest.json`, written last: format marker, version 1, data format, schema statements, table files and the last value of each used sequence.
+
+The files are written to a staging directory that is renamed into place only after every file succeeds. A failure leaves nothing behind. Host-registered typed tables cannot be exported and raise `NotSupportedException`. The default format is CSV.
+
+`IMPORT DATABASE` reads only `manifest.json`. It checks the marker, version, size (16 MiB at most), that every schema statement is a `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `CREATE VIEW` or `CREATE SEQUENCE`, that each data file is named `<table>.<format>` and exists, and that no path passes through a link. Only then does it create the schema, load each table and restore sequence positions, all in one transaction. A malformed manifest raises `InvalidDataException`, a missing file raises `FileNotFoundException`, and an existing object raises `InvalidOperationException`. In each case the catalog is unchanged.
+
+Identifiers are written unquoted, because the DDL grammar accepts only simple identifiers. A `.dbrx` file remains the native database format. An export is a portable logical copy, not a replacement for it.

@@ -33,6 +33,19 @@ internal static class DatabaseExtensionFactory
                 "ST_Area(geometry)",
                 "ST_Perimeter(geometry)",
                 "ST_Length(geometry)",
+                "ST_Envelope(geometry)",
+                "ST_XMin(geometry)",
+                "ST_XMax(geometry)",
+                "ST_YMin(geometry)",
+                "ST_YMax(geometry)",
+                "ST_Centroid(geometry)",
+                "ST_FlipCoordinates(geometry)",
+                "ST_Reverse(geometry)",
+                "ST_PointN(geometry,integer)",
+                "ST_StartPoint(geometry)",
+                "ST_EndPoint(geometry)",
+                "ST_NPoints(geometry)",
+                "ST_NumPoints(geometry)",
                 "ST_Contains(geometry,geometry)",
                 "ST_Intersects(geometry,geometry)",
                 "ST_Within(geometry,geometry)",
@@ -53,4 +66,20 @@ internal static class DatabaseExtensionFactory
         Contract,
         static (entry, _) => ValueTask.FromResult(entry.Factory(entry)),
         static _ => ValueTask.CompletedTask));
+
+    /// <summary>Combines application bundles with the reserved built-in catalog.</summary>
+    /// <param name="extensions">Application-selected bundles.</param>
+    /// <returns>An independent lifecycle and immutable dispatch catalog.</returns>
+    internal static DatabaseExtensions Create(IEnumerable<ApplicationScalarExtension> extensions)
+    {
+        ArgumentNullException.ThrowIfNull(extensions);
+        var descriptors = Registry.CreatePlan(Contract).ToBuilder();
+        foreach (var extension in extensions)
+        {
+            ArgumentNullException.ThrowIfNull(extension);
+            descriptors.Add(extension.Descriptor);
+        }
+
+        return new(new(new(descriptors), Contract, static (entry, _) => ValueTask.FromResult(entry.Factory(entry)), static _ => ValueTask.CompletedTask));
+    }
 }

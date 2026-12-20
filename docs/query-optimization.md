@@ -40,6 +40,8 @@ ANALYZE;           -- every SQL table
 ANALYZE opt_i;     -- one table
 ```
 
+Table targets use the session search path and accept schema-qualified or catalog-qualified names, such as `ANALYZE reporting.opt_i` and `ANALYZE reactivedb.reporting.opt_i`.
+
 The statement returns zero. It doesn't create a commit, change the catalog version or write to the journal. It reads one committed snapshot and collects exact values for each SQL table:
 
 - Row count.

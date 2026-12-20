@@ -83,7 +83,7 @@ internal static class SqlGrammar
 
     /// <summary>Recognizes an explicit output alias on a column reference.</summary>
     internal static readonly Regex ColumnAlias = new(
-        @"\A(?<input>[\s\S]+?)\s+AS\s+(?<output>\w+)\z",
+        """\A(?<input>[\s\S]+?)\s+AS\s+(?<output>\w+|"(?:[^"]|"")*")\z""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -107,19 +107,19 @@ internal static class SqlGrammar
 
     /// <summary>Matches a window projection including an optional alias.</summary>
     internal static readonly Regex WindowCall = new(
-        @"\A(?<function>\w+)\s*\((?<args>(?:[^']|'(?:[^']|'')*')*?)\)(?:\s*FILTER\s*\(\s*(?:WHERE\s+)?(?<predicate>(?:[^']|'(?:[^']|'')*')*?)\))?\s*OVER(?:\s*\((?<spec>[\s\S]*)\)|\s+(?<named>\w+))(?:\s+AS\s+\w+)?\z",
+        """\A(?<function>\w+)\s*\((?<args>(?:[^']|'(?:[^']|'')*')*?)\)(?:\s*FILTER\s*\(\s*(?:WHERE\s+)?(?<predicate>(?:[^']|'(?:[^']|'')*')*?)\))?\s*OVER(?:\s*\((?<spec>[\s\S]*)\)|\s+(?<named>\w+))(?:\s+AS\s+(?:\w+|"(?:[^"]|"")*"))?\z""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Matches an entire scalar constant.</summary>
     internal static readonly Regex ScalarLiteral = new(
-        @"\A(?:\$[1-9]\d*\b|'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|NULL|TRUE|FALSE)\z",
+        @"\A(?:\$[1-9]\d*\b|" + SqlStringLiteral.Pattern + @"|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|NULL|TRUE|FALSE)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
-        """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|'(?:[^']|'')*'|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
+        """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|""" + SqlStringLiteral.Pattern + """|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -131,21 +131,21 @@ internal static class SqlGrammar
 
     /// <summary>Bounded, linear-time grammar shared by all row types.</summary>
     internal static readonly Regex Statement = new(
-        @"\A\s*SELECT\s+(?<unique>DISTINCT\s+)?(?<select>(?:[^';]|'(?:[^']|'')*')+?)"
+        """\A\s*SELECT\s+(?<unique>DISTINCT\s+)?(?<select>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?)"""
         + @"\s+FROM\s+(?<table>(?:(?:information_schema|recurring)\.)?\w+)(?:\s*\((?<args>(?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*)\))?(?:\s+WITH\s+ORDINALITY(?<ordinality>))?(?:\s+(?:AS\s+)?(?<alias>\w+)(?:\s*\(\s*(?<column>\w+(?:\s*,\s*\w+)*)\s*\))?)??"
         + @"(?:\s+TABLESAMPLE\b\s*(?<leftSample>" + SqlSampling.Relation + "))?"
         + @"(?:\s+(?:(?<natural>NATURAL\s+)|(?<asof>ASOF\s+))?(?:(?:(?<kind>INNER|SEMI|ANTI|CROSS|POSITIONAL)|(?<kind>LEFT|RIGHT|FULL)(?:\s+OUTER)?)\s+)?JOIN\s+"
         + @"(?<right>(?:(?:information_schema|recurring)\.)?\w+)"
         + @"(?:\s*\((?<rightArgs>(?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*)\))?(?:\s+WITH\s+ORDINALITY(?<rightOrdinality>))?(?:\s+(?:AS\s+)?(?<rightAlias>\w+)(?:\s*\(\s*(?<rightColumn>\w+(?:\s*,\s*\w+)*)\s*\))?)??"
         + @"(?:\s+TABLESAMPLE\b\s*(?<rightSample>" + SqlSampling.Relation + "))?"
-        + @"(?:\s+USING\s*\(\s*(?<key>\w+(?:\s*,\s*\w+)*)\s*\)|\s+ON\s+(?<condition>(?:[^';]|'(?:[^']|'')*')+?))?)?"
-        + @"(?:\s+WHERE\s+(?<filter>(?:[^';]|'(?:[^']|'')*')+?))?"
-        + @"(?:\s+GROUP\s+BY\s+(?<group>(?:[^';]|'(?:[^']|'')*')+?))?"
-        + @"(?:\s+HAVING\s+(?<having>(?:[^';]|'(?:[^']|'')*')+?))?"
-        + @"(?:\s+WINDOW\s+(?<windows>(?:[^';]|'(?:[^']|'')*')+?\)))?"
-        + @"(?:\s+QUALIFY\s+(?<qualify>(?:[^';]|'(?:[^']|'')*')+?))?"
+        + """(?:\s+USING\s*\(\s*(?<key>\w+(?:\s*,\s*\w+)*)\s*\)|\s+ON\s+(?<condition>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?))?)?"""
+        + """(?:\s+WHERE\s+(?<filter>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?))?"""
+        + """(?:\s+GROUP\s+BY\s+(?<group>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?))?"""
+        + """(?:\s+HAVING\s+(?<having>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?))?"""
+        + """(?:\s+WINDOW\s+(?<windows>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?\)))?"""
+        + """(?:\s+QUALIFY\s+(?<qualify>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?))?"""
         + @"(?:\s+USING\s+SAMPLE\b\s*(?<sample>[\w.,()%\s]+?))?"
-        + @"(?:\s+ORDER\s+BY\s+(?<order>(?:[\w\s,.]|\((?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*\))+?))?"
+        + """(?:\s+ORDER\s+BY\s+(?<order>(?:"(?:[^"]|"")*"|[\w\s,.]|\((?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*\))+?))?"""
         + @"(?:\s+LIMIT\s+(?<limit>ALL|\d+|(?:\d+(?:\.\d*)?|\.\d+)\s*%))?(?:\s+OFFSET\s+(?<offset>\d+)(?:\s+ROWS?)?)?(?:\s+FETCH\s+(?:FIRST|NEXT)\s+(?<fetch>\d+)\s+ROWS?\s+(?<fetchmode>ONLY|WITH\s+TIES))?\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
@@ -158,13 +158,13 @@ internal static class SqlGrammar
 
     /// <summary>Top-level keywords and protected regions.</summary>
     private static readonly Regex Clauses = new(
-        @"'(?:[^']|'')*'|[()]|\b(?:PIVOT_WIDER|PIVOT|UNPIVOT|FROM|ON|INTO|IN|USING|GROUP|ORDER|LIMIT|OFFSET|FOR)\b",
+        """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|[()]|\b(?:PIVOT_WIDER|PIVOT|UNPIVOT|FROM|ON|INTO|IN|USING|GROUP|ORDER|LIMIT|OFFSET|FOR)\b""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Ordering keyword outside string constants and nested calls.</summary>
     private static readonly Regex OrderTokens = new(
-        @"'(?:[^']|'')*'|[()]|\bORDER\s+BY\b",
+        """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|[()]|\bORDER\s+BY\b""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -176,7 +176,7 @@ internal static class SqlGrammar
 
     /// <summary>Finds aggregate openings and skips quoted literals.</summary>
     private static readonly Regex ReductionStart = new(
-        @"'(?:[^']|'')*'|\b(?:grouping_id|grouping|percentile_cont|percentile_disc|" + AggregateNames + @")\s*\(",
+        """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|\b(?:grouping_id|grouping|percentile_cont|percentile_disc|""" + AggregateNames + @")\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -272,7 +272,7 @@ internal static class SqlGrammar
     {
         foreach (var match in ReductionStart.EnumerateMatches(expression))
         {
-            if (expression[match.Index] != '\'')
+            if (expression[match.Index] is not ('\'' or '\"'))
             {
                 return true;
             }

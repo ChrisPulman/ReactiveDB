@@ -124,6 +124,57 @@ public sealed class ReleasedPackageFixtureTests
         }
     }
 
+    /// <summary>
+    /// Adds a macro and a schema to a released history: the released files stay unchanged, the new segments and checkpoint
+    /// use the gated versions, and dropping both returns the checkpoint to the released version.
+    /// </summary>
+    /// <param name="checkpointName">Released checkpoint.</param>
+    /// <param name="segmentName">Released WAL fixture.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(CheckpointName, SegmentName)]
+    [Arguments("alpha2.dbrx", "alpha2.wal")]
+    [Arguments("alpha3.dbrx", "alpha3.wal")]
+    public async Task CatalogFeaturesGateReleasedHistory(string checkpointName, string segmentName)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, checkpointName);
+        try
+        {
+            var checkpoint = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(checkpointName));
+            var segment = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(segmentName));
+            var segmentPath = await WritePairAsync(path, checkpoint, segment);
+            await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                _ = await database.ExecuteBatchAsync("CREATE MACRO twice(x) AS x * 2; CREATE SCHEMA s", CancellationToken.None);
+            }
+
+            await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(checkpoint);
+            await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
+            await Assert.That(await CatalogFormatGateTests.TagAsync(Path.Combine($"{path}.wal", "00000000000000000004.wal"))).IsEqualTo(RecoveryFraming.CatalogJournal);
+            await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                await AssertRowsAsync(database.Current);
+                await database.CheckpointAsync(CancellationToken.None);
+            }
+
+            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(RecoveryFraming.CatalogCheckpoint);
+            await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+            {
+                _ = await database.ExecuteBatchAsync("DROP MACRO twice; DROP SCHEMA s", CancellationToken.None);
+                await database.CheckpointAsync(CancellationToken.None);
+            }
+
+            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(RecoveryFraming.Checkpoint);
+            await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+            await AssertRowsAsync(reopened.Current);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>Opens released-package files without rewriting them, then checkpoints and migrates to paged format.</summary>
     /// <param name="paged">Whether to publish the opt-in paged checkpoint.</param>
     /// <returns>Verification completion.</returns>
@@ -293,9 +344,17 @@ public sealed class ReleasedPackageFixtureTests
     /// <returns>Verification completion.</returns>
     private static async Task AssertRecoveredAsync(DatabaseSnapshot snapshot, Guid? commit = null)
     {
-        const int journalId = 2;
         await Assert.That(snapshot.Version).IsEqualTo(ReplayedVersion);
         await Assert.That(snapshot.CommitId).IsEqualTo(commit ?? ReplayedCommit);
+        await AssertRowsAsync(snapshot);
+    }
+
+    /// <summary>Checks the full ordered row set written by the released package.</summary>
+    /// <param name="snapshot">Recovered snapshot.</param>
+    /// <returns>Verification completion.</returns>
+    private static async Task AssertRowsAsync(DatabaseSnapshot snapshot)
+    {
+        const int journalId = 2;
         var rows = await snapshot.QuerySql("SELECT id, name FROM items ORDER BY id", CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(RowCount);
         await Assert.That(rows[0]["id"]).IsEqualTo(1);

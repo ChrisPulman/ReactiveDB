@@ -44,6 +44,28 @@ internal static class SqlCalendarMath
         return right is Interval offset ? Add(left, offset, subtract) : DifferenceOrDays(left, right, subtract);
     }
 
+    /// <summary>Applies calendar months and days before elapsed microseconds to an exact epoch count.</summary>
+    /// <param name="nanos">Signed epoch nanoseconds.</param>
+    /// <param name="offset">Interval.</param>
+    /// <param name="direction">One to add or minus one to subtract.</param>
+    /// <returns>Shifted epoch nanoseconds.</returns>
+    internal static Int128 ShiftNanoseconds(Int128 nanos, Interval offset, int direction)
+    {
+        var originalDay = (long)SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerDay);
+        var day = originalDay;
+        if (offset.Months != 0)
+        {
+            var (year, month, dayOfMonth) = SqlGregorian.Fields(day);
+            var totalMonths = (year * SqlGregorian.MonthsPerYear) + month - 1 + ((long)offset.Months * direction);
+            year = (long)SqlExtendedTemporal.FloorDivide(totalMonths, SqlGregorian.MonthsPerYear);
+            month = (int)(totalMonths - (year * SqlGregorian.MonthsPerYear)) + 1;
+            day = SqlGregorian.Days(year, month, Math.Min(dayOfMonth, SqlGregorian.DaysInMonth(year, month)));
+        }
+
+        var deltaDays = day - originalDay + ((long)offset.Days * direction);
+        return nanos + ((Int128)deltaDays * SqlExtendedTemporal.NanosPerDay) + ((Int128)offset.Microseconds * SqlExtendedTemporal.NanosPerMicrosecond * direction);
+    }
+
     /// <summary>Combines independent interval components without normalization.</summary>
     /// <param name="left">First interval.</param>
     /// <param name="right">Second interval.</param>
@@ -86,21 +108,7 @@ internal static class SqlCalendarMath
             return new SqlExtendedTemporal(infinity.Count, unit);
         }
 
-        var direction = subtract ? -1 : 1;
-        var nanos = SqlExtendedTemporal.EpochNanoseconds(instant);
-        var originalDay = (long)SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerDay);
-        var day = originalDay;
-        if (offset.Months != 0)
-        {
-            var (year, month, dayOfMonth) = SqlGregorian.Fields(day);
-            var totalMonths = (year * SqlGregorian.MonthsPerYear) + month - 1 + ((long)offset.Months * direction);
-            year = (long)SqlExtendedTemporal.FloorDivide(totalMonths, SqlGregorian.MonthsPerYear);
-            month = (int)(totalMonths - (year * SqlGregorian.MonthsPerYear)) + 1;
-            day = SqlGregorian.Days(year, month, Math.Min(dayOfMonth, SqlGregorian.DaysInMonth(year, month)));
-        }
-
-        var deltaDays = day - originalDay + ((long)offset.Days * direction);
-        return SqlExtendedTemporal.Finite(nanos + ((Int128)deltaDays * SqlExtendedTemporal.NanosPerDay) + ((Int128)offset.Microseconds * SqlExtendedTemporal.NanosPerMicrosecond * direction), unit);
+        return SqlExtendedTemporal.Finite(ShiftNanoseconds(SqlExtendedTemporal.EpochNanoseconds(instant), offset, subtract ? -1 : 1), unit);
     }
 
     /// <summary>Adds elapsed clock time modulo one day.</summary>
