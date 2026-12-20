@@ -66,6 +66,60 @@ static async Task PrintQueryAsync(
 
 Cancellation is passed to connection opening, commands, and row reads. Actual interruption depends on the provider. A cancellation request is not proof that a remote write never happened; reconcile application state before retrying writes.
 
+## Write and read a SQLite measurement
+
+This example uses a SQLite provider installed by the host application. Supply a connection string for a persistent file. The table uses a device and sequence number as its key so replaying a measurement cannot add a second row.
+
+```csharp
+using Microsoft.Data.Sqlite;
+using ReactiveDB;
+
+static async Task StoreReadingAsync(
+    string connectionString,
+    string device,
+    long sequence,
+    double temperature,
+    CancellationToken token)
+{
+    var database = SqliteLive.Connect(() => new SqliteConnection(connectionString));
+    await database.ExecuteAsync(
+        static command => command.CommandText = """
+            CREATE TABLE IF NOT EXISTS readings (
+                device TEXT NOT NULL, seq INTEGER NOT NULL,
+                temperature REAL NOT NULL, PRIMARY KEY (device, seq)
+            )
+            """,
+        null, token);
+
+    await database.ExecuteAsync(
+        static command => command.CommandText = """
+            INSERT INTO readings(device, seq, temperature)
+            VALUES (@device, @seq, @temperature)
+            ON CONFLICT(device, seq) DO NOTHING
+            """,
+        new Dictionary<string, object?>
+        {
+            ["@device"] = device,
+            ["@seq"] = sequence,
+            ["@temperature"] = temperature,
+        },
+        token);
+
+    await foreach (var row in database.QueryAsync(
+        static command => command.CommandText = """
+            SELECT seq, temperature FROM readings
+            WHERE device = @device ORDER BY seq DESC LIMIT 10
+            """,
+        new Dictionary<string, object?> { ["@device"] = device },
+        token))
+    {
+        Console.WriteLine($"{row["seq"]} {row["temperature"]}");
+    }
+}
+```
+
+Create the table once during initialization in a long-running service. Group related writes in one transaction to reduce commit overhead. The callback runs trusted application code. Keep the connection assigned by the session and use fixed SQL with bound parameters. A SQLite provider retains SQLite's own locking and concurrency rules.
+
 ## Transactions
 
 `TransactionAsync` opens one connection and passes a scoped `RelationalSession` to a callback. The callback must await all operations and finish all query enumeration before returning. Use session operations sequentially; do not retain the session for later or run overlapping operations on it. Successful completion with no active operations commits. Commands or readers still active when the callback ends force rollback. Failure or cancellation also attempts rollback; rollback failure may be reported alongside the original failure.

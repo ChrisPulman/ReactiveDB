@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
+using System.Collections.Frozen;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -34,9 +35,6 @@ public static class AvroFile
     /// <summary>Last possible variable length integer shift.</summary>
     private const int LastShift = 63;
 
-    /// <summary>Variable length integer shift limit.</summary>
-    private const int ShiftLimit = 70;
-
     /// <summary>Variable length integer payload mask.</summary>
     private const int PayloadMask = 127;
 
@@ -49,6 +47,22 @@ public static class AvroFile
     /// <summary>Strict UTF-8 decoder.</summary>
     /// <returns>The decoded or validated result.</returns>
     private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    /// <summary>Shared registry for validating and decoding supported schema types.</summary>
+    private static readonly FrozenDictionary<string, Func<Stream, JsonElement, CancellationToken, object?>> Decoders =
+        new Dictionary<string, Func<Stream, JsonElement, CancellationToken, object?>>(StringComparer.Ordinal)
+        {
+            ["null"] = static (_, _, _) => null,
+            ["boolean"] = static (source, _, _) => Boolean(source),
+            ["int"] = static (source, _, token) => Integer(source, token),
+            ["long"] = static (source, _, token) => Long(source, token),
+            ["float"] = static (source, _, token) => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(Fixed(source, sizeof(float), token))),
+            ["double"] = static (source, _, token) => BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(Fixed(source, sizeof(double), token))),
+            ["bytes"] = static (source, _, token) => Bytes(source, token),
+            ["string"] = static (source, _, token) => Utf8.GetString(Bytes(source, token)),
+            ["record"] = Record,
+            ["array"] = static (source, schema, token) => Array(source, schema.GetProperty("items"), token),
+        }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Streams records from an Avro object container.</summary>
     /// <param name="source">Readable stream, left open after enumeration.</param>
@@ -222,20 +236,7 @@ public static class AvroFile
             return Value(source, schema[(int)branch], token);
         }
 
-        return Type(schema) switch
-        {
-            "null" => null,
-            "boolean" => Boolean(source),
-            "int" => Integer(source, token),
-            "long" => Long(source, token),
-            "float" => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(Fixed(source, sizeof(float), token))),
-            "double" => BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(Fixed(source, sizeof(double), token))),
-            "bytes" => Bytes(source, token),
-            "string" => Utf8.GetString(Bytes(source, token)),
-            "record" => Record(source, schema, token),
-            "array" => Array(source, schema.GetProperty("items"), token),
-            _ => throw new InvalidDataException("Unsupported Avro value type."),
-        };
+        return Decoders[Type(schema)!](source, schema, token);
     }
 
     /// <summary>Reads a record in schema field order.</summary>
@@ -348,7 +349,10 @@ public static class AvroFile
     private static long Long(Stream source, int first, CancellationToken token)
     {
         ulong value = 0;
-        for (var shift = 0; shift < ShiftLimit; shift += VarintBits)
+        var shift = 0;
+
+        // At the last shift, the overflow check rejects every continuation byte.
+        while (true)
         {
             token.ThrowIfCancellationRequested();
             var next = shift == 0 && first >= 0 ? first : source.ReadByte();
@@ -367,9 +371,9 @@ public static class AvroFile
             {
                 return (long)(value >> 1) ^ -((long)value & 1);
             }
-        }
 
-        throw new InvalidDataException("Invalid Avro variable length integer.");
+            shift += VarintBits;
+        }
     }
 
     /// <summary>Reads a length-prefixed byte sequence.</summary>
@@ -422,18 +426,12 @@ public static class AvroFile
 
     /// <summary>Rejects unsupported schemas before reading records.</summary>
     /// <param name="schema">Schema describing the datum.</param>
-    /// <param name="depth">Current schema nesting depth.</param>
     /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
-    private static void Validate(JsonElement schema, int depth)
+    private static void Validate(JsonElement schema)
     {
-        if (depth > MaximumDepth)
-        {
-            throw new InvalidDataException("Avro schema nesting exceeds the limit.");
-        }
-
         if (schema.ValueKind == JsonValueKind.Array)
         {
-            ValidateUnion(schema, depth);
+            ValidateUnion(schema);
             return;
         }
 
@@ -441,19 +439,19 @@ public static class AvroFile
         {
             case "record":
             {
-                ValidateRecord(schema, depth);
+                ValidateRecord(schema);
                 break;
             }
 
             case "array":
             {
-                Validate(schema.GetProperty("items"), depth + 1);
+                Validate(schema.GetProperty("items"));
                 break;
             }
 
             default:
             {
-                if (!Primitive(Type(schema)))
+                if (!Decoders.ContainsKey(Type(schema) ?? string.Empty))
                 {
                     throw new InvalidDataException("Unsupported Avro schema type or named reference.");
                 }
@@ -463,16 +461,10 @@ public static class AvroFile
         }
     }
 
-    /// <summary>Recognizes supported primitive schema names.</summary>
-    /// <param name="type">Schema type name.</param>
-    /// <returns>Whether the type has a primitive decoder.</returns>
-    private static bool Primitive(string? type) => type is "null" or "boolean" or "int" or "long" or "float" or "double" or "bytes" or "string";
-
     /// <summary>Validates inline record fields.</summary>
     /// <param name="schema">Record schema.</param>
-    /// <param name="depth">Current nesting.</param>
     /// <exception cref="InvalidDataException">Field names are duplicated.</exception>
-    private static void ValidateRecord(JsonElement schema, int depth)
+    private static void ValidateRecord(JsonElement schema)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var field in schema.GetProperty("fields").EnumerateArray())
@@ -482,15 +474,14 @@ public static class AvroFile
                 throw new InvalidDataException("Duplicate Avro record field.");
             }
 
-            Validate(field.GetProperty("type"), depth + 1);
+            Validate(field.GetProperty("type"));
         }
     }
 
     /// <summary>Validates a two-branch nullable union.</summary>
     /// <param name="schema">Union schema.</param>
-    /// <param name="depth">Current nesting.</param>
     /// <exception cref="InvalidDataException">The union is unsupported.</exception>
-    private static void ValidateUnion(JsonElement schema, int depth)
+    private static void ValidateUnion(JsonElement schema)
     {
         if (schema.GetArrayLength() != NullableBranches)
         {
@@ -500,7 +491,7 @@ public static class AvroFile
         var nullable = false;
         foreach (var item in schema.EnumerateArray())
         {
-            Validate(item, depth + 1);
+            Validate(item);
             nullable |= Type(item) == "null";
         }
 
@@ -534,7 +525,7 @@ public static class AvroFile
         var schema = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaximumDepth });
         try
         {
-            Validate(schema.RootElement, 0);
+            Validate(schema.RootElement);
             if (Type(schema.RootElement) != "record")
             {
                 throw new InvalidDataException("The root Avro schema must be a record.");

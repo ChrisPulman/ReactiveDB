@@ -155,6 +155,7 @@ public sealed class OrcFileTests
         await Assert.That(metadata.RowCount).IsEqualTo(0UL);
         await Assert.That(metadata.Types.Count).IsEqualTo(1);
     }
+
     /// <summary>Constructs uncompressed file framing around independent protobuf footer bytes.</summary>
     /// <param name="footer">Serialized footer.</param>
     /// <returns>Complete ORC file.</returns>

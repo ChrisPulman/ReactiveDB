@@ -5,6 +5,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 namespace ReactiveDB;
 
@@ -66,6 +67,7 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
         await OpenConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var session = new RelationalSession(connection, transaction);
+        ExceptionDispatchInfo? failure = null;
         try
         {
             await action(session, cancellationToken).ConfigureAwait(false);
@@ -77,20 +79,21 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
 
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception failure)
+        catch (Exception error)
         {
+            failure = ExceptionDispatchInfo.Capture(error);
+            _ = await session.CloseAsync().ConfigureAwait(false);
             try
             {
-                _ = await session.CloseAsync().ConfigureAwait(false);
                 await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception rollbackFailure)
             {
-                throw new AggregateException("The transaction failed and rollback also failed.", failure, rollbackFailure);
+                throw new AggregateException("The transaction failed and rollback also failed.", error, rollbackFailure);
             }
-
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         }
+
+        failure?.Throw();
     }
 
     /// <summary>Runs a provider catalog query built by a trusted adapter from quoted identifiers and bound values.</summary>

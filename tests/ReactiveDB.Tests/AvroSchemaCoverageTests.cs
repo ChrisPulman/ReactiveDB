@@ -38,6 +38,7 @@ public sealed class AvroSchemaCoverageTests
     [Arguments("\"int\"")]
     [Arguments("\"unresolved\"")]
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":"unknown"}]}""")]
+    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":{"type":null}}]}""")]
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":"int"},{"name":"x","type":"long"}]}""")]
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":["null"]}]}""")]
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":["int","long"]}]}""")]

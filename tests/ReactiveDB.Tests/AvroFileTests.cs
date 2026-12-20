@@ -30,6 +30,12 @@ public sealed class AvroFileTests
     /// <summary>Bits of payload per encoded byte.</summary>
     private const int PayloadBits = 7;
 
+    /// <summary>Final deflate block with a reserved block type.</summary>
+    private const byte ReservedDeflateHeader = 0x07;
+
+    /// <summary>Final deflate block with a reserved block type.</summary>
+    private static readonly byte[] InvalidDeflate = [ReservedDeflateHeader];
+
     /// <summary>Gets the metadata key used to select the codec.</summary>
     private static ReadOnlySpan<byte> CodecKey => "avro.codec"u8;
 
@@ -42,7 +48,9 @@ public sealed class AvroFileTests
     public async Task ReadsRecords(bool deflate)
     {
         await using var stream = Container(deflate);
-        var rows = await AvroFile.ReadAsync(stream).ToArrayAsync();
+        using var operation = new CancellationTokenSource();
+        using var consumer = new CancellationTokenSource();
+        var rows = await AvroFile.ReadAsync(stream, operation.Token).ToArrayAsync(consumer.Token);
         await Assert.That(rows.Length).IsEqualTo(PairCount);
         await Assert.That(rows[0]["id"]).IsEqualTo(FirstId);
         await Assert.That(rows[0]["name"]).IsEqualTo("hello");
@@ -168,11 +176,31 @@ public sealed class AvroFileTests
         await Assert.That(async () => await AvroFile.ReadAsync(encoded).ToArrayAsync()).Throws<InvalidDataException>();
     }
 
+    /// <summary>Rejects a compressed block that expands beyond the decoded-size limit.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsOversizedDecodedBlock()
+    {
+        await using var encoded = Container(true, oversizedBlock: true);
+        await Assert.That(async () => await AvroFile.ReadAsync(encoded).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects a compressed block containing an invalid deflate block type.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsInvalidDeflateBlock()
+    {
+        await using var encoded = Container(true, malformedDeflate: true);
+        await Assert.That(async () => await AvroFile.ReadAsync(encoded).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
     /// <summary>Creates independent wire bytes for two records.</summary>
     /// <param name="deflate">Whether to compress the block with deflate.</param>
     /// <param name="trailingByte">Whether to append an extra byte to the record block.</param>
+    /// <param name="oversizedBlock">Whether the compressed block expands past the limit.</param>
+    /// <param name="malformedDeflate">Whether to replace compressed data with an invalid block.</param>
     /// <returns>A stream positioned at the start of the container.</returns>
-    private static MemoryStream Container(bool deflate, bool trailingByte = false)
+    private static MemoryStream Container(bool deflate, bool trailingByte = false, bool oversizedBlock = false, bool malformedDeflate = false)
     {
         var schema = """
             {"type":"record","name":"sample","fields":[
@@ -209,13 +237,7 @@ public sealed class AvroFileTests
         var payload = records.ToArray();
         if (deflate)
         {
-            using var compressed = new MemoryStream();
-            using (var encoder = new DeflateStream(compressed, CompressionLevel.Fastest, true))
-            {
-                encoder.Write(payload);
-            }
-
-            payload = compressed.ToArray();
+            payload = malformedDeflate ? InvalidDeflate : Compress(payload, oversizedBlock);
         }
 
         WriteLong(output, PairCount);
@@ -223,6 +245,34 @@ public sealed class AvroFileTests
         output.Write(sync);
         output.Position = 0;
         return output;
+    }
+
+    /// <summary>Compresses the record payload or an oversized sequence of zero bytes.</summary>
+    /// <param name="payload">Ordinary uncompressed record bytes.</param>
+    /// <param name="oversized">Whether to generate a block beyond the decoded limit.</param>
+    /// <returns>Raw deflate bytes.</returns>
+    private static byte[] Compress(byte[] payload, bool oversized)
+    {
+        using var compressed = new MemoryStream();
+        using (var encoder = new DeflateStream(compressed, CompressionLevel.Fastest, true))
+        {
+            if (oversized)
+            {
+                const int chunkBytes = 8192;
+                const int chunks = (64 * 1024 * 1024 / chunkBytes) + 1;
+                var chunk = new byte[chunkBytes];
+                for (var index = 0; index < chunks; index++)
+                {
+                    encoder.Write(chunk);
+                }
+            }
+            else
+            {
+                encoder.Write(payload);
+            }
+        }
+
+        return compressed.ToArray();
     }
 
     /// <summary>Writes a length-prefixed value.</summary>

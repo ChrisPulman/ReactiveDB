@@ -415,6 +415,27 @@ public sealed class RelationalDatabaseTests
             .Throws<InvalidOperationException>();
     }
 
+    /// <summary>Configuration cannot detach the command from its transaction connection.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsCommandConnectionReplacement()
+    {
+        var connection = new RecordingConnection();
+        var database = new RelationalDatabase(() => connection);
+        await Assert.That(() => database.TransactionAsync(
+            static (session, token) => session.ExecuteAsync(
+                static command =>
+                {
+                    command.CommandText = CommandSql;
+                    command.Connection = null;
+                },
+                null,
+                token),
+            CancellationToken.None)).Throws<InvalidOperationException>();
+        await Assert.That(connection.LastTransaction!.RolledBack).IsTrue();
+        await Assert.That(connection.Commands[0].Disposed).IsTrue();
+    }
+
     /// <summary>Catalog sources never expose provider credentials or acquire a connection for metadata.</summary>
     /// <returns>Test completion.</returns>
     [Test]

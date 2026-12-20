@@ -201,9 +201,15 @@ public sealed class RelationalSession
     /// <param name="command">Owned command.</param>
     /// <param name="configure">Sets the provider command text and options. Bind values separately.</param>
     /// <param name="parameters">Parameter values.</param>
+    /// <exception cref="InvalidOperationException">Configuration changed the owned connection.</exception>
     private void Bind(DbCommand command, Action<DbCommand> configure, IReadOnlyDictionary<string, object?>? parameters)
     {
         configure(command);
+        if (!ReferenceEquals(command.Connection, _connection))
+        {
+            throw new InvalidOperationException("Command configuration must preserve the session connection.");
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(command.CommandText);
         command.Transaction = _transaction;
         AddParameters(command, parameters);
