@@ -7,7 +7,11 @@ namespace ReactiveDB;
 /// <summary>Binds field lists and map entries for scalar expressions.</summary>
 internal sealed partial class SqlExpression<T>
 {
-    /// <summary>Reads a struct or map cast target, including outer list dimensions.</summary>
+    /// <summary>Recognizes recursive type declarations in cast targets.</summary>
+    /// <returns>Whether the next type has a parenthesized list of children.</returns>
+    private bool IsCompositeTarget() => Is("MAP") || Is("STRUCT") || Is("TUPLE") || Is("UNION");
+
+    /// <summary>Reads a composite cast target, including outer list dimensions.</summary>
     /// <param name="input">Input reader.</param>
     /// <param name="tolerant">Whether conversion failures return null.</param>
     /// <returns>Typed record or list reader.</returns>

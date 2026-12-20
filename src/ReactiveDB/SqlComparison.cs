@@ -106,6 +106,28 @@ internal static class SqlComparison
             return SqlExtendedTemporal.Compare(left, right);
         }
 
+        if (left is SqlTuple tuple && right is SqlTuple otherTuple)
+        {
+            return CompareTuples(tuple, otherTuple, depth);
+        }
+
+        if (left is SqlUnion.Value union && right is SqlUnion.Value otherUnion)
+        {
+            SqlKeyComparer.CheckDepth(depth);
+            var tag = StringComparer.OrdinalIgnoreCase.Compare(union.Label, otherUnion.Label);
+            return tag != 0 ? tag : CompareValue(union.Member, otherUnion.Member, depth + 1);
+        }
+
+        return CompareSequenceOrScalar(left, right, depth);
+    }
+
+    /// <summary>Compares remaining lists or ordinary scalar values.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <param name="depth">Current nesting depth.</param>
+    /// <returns>Relative order.</returns>
+    private static int CompareSequenceOrScalar(object left, object right, int depth)
+    {
         if (left is IList first && left is not byte[] && right is IList second && right is not byte[])
         {
             SqlKeyComparer.CheckDepth(depth);
@@ -129,6 +151,27 @@ internal static class SqlComparison
             (SqlEndOfDay, SqlEndOfDay) => 0,
             _ => CompareObjects(PromoteDate(left)!, PromoteDate(right)!),
         };
+    }
+
+    /// <summary>Compares tuple fields lexicographically, with shorter prefixes first.</summary>
+    /// <param name="left">First tuple.</param>
+    /// <param name="right">Second tuple.</param>
+    /// <param name="depth">Active composite depth.</param>
+    /// <returns>Relative order.</returns>
+    private static int CompareTuples(SqlTuple left, SqlTuple right, int depth)
+    {
+        SqlKeyComparer.CheckDepth(depth);
+        var common = Math.Min(left.Count, right.Count);
+        for (var i = 0; i < common; i++)
+        {
+            var result = CompareValue(left[i], right[i], depth + 1);
+            if (result != 0)
+            {
+                return result;
+            }
+        }
+
+        return left.Count.CompareTo(right.Count);
     }
 
     /// <summary>Compares maps or compatible CLR values after list handling.</summary>

@@ -25,6 +25,12 @@ internal sealed class SqlTuple(object?[] values) : IReadOnlyList<object?>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => obj is SqlTuple other && SqlKeyComparer.Equal(this, other, 0);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => SqlKeyComparer.Hash(this, 0);
+
     /// <summary>Reads a one-based SQL tuple position.</summary>
     /// <param name="position">Position or SQL null.</param>
     /// <returns>Field or null.</returns>

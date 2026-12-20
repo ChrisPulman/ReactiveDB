@@ -62,9 +62,11 @@ Named zones come from the full IANA time zone database (release `2025b`), compil
 
 [Bit sequence functions](bit-sequence-functions.md) document the packed `BIT`/`BITSTRING` type, conversions, typed C# results, durable SQL cell representation, bitwise operators and grouped, list and windowed bitwise reductions. `BITSTRING`, `SET_BIT`, `BITSTRING_AGG`, and `LIST_BITSTRING_AGG` return `BitString` instead of legacy strings. BIT bitwise operations preserve logical length and require equal lengths for binary operations and reductions; NULL values propagate in scalar operations and are ignored by reductions. The existing `TimezoneNamesTests` cover [zone catalog inspection](TimezoneNames.md).
 
+[Tuple and union columns](tuple-union-columns.md) support recursive declarations, conversion, metadata, ordering and structural key comparison. `SqlTaggedRecoveryTests` covers journal and checkpoint replay, including deletion and reinsertion of equal composite keys. `SqlTaggedStorageTests` covers invalid stored shapes and union tags.
+
 ## Remaining release evidence
 
-- Configurable `BIGNUM` allocation limits and extended integer coverage across all numeric functions, durable `TUPLE`, `UNION`, `VARIANT` and extension values, and recursive conversion diagnostics beyond lists and arrays.
+- Configurable `BIGNUM` allocation limits and extended integer coverage across all numeric functions, durable `VARIANT` and extension values, and recursive conversion diagnostics beyond lists and arrays.
 - Zone data: recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
 - Zone-qualified `strptime` outside the CLR calendar range for layouts without `%n`.
 - Collation propagation through joins over derived relations and through set operations, and dynamic-row views.

@@ -84,5 +84,12 @@ internal static class SqlUnion
     /// <summary>Retains the active tag even for a null member.</summary>
     /// <param name="Label">Active tag.</param>
     /// <param name="Member">Member value.</param>
-    private sealed record Value(string Label, object? Member);
+    internal sealed record Value(string Label, object? Member)
+    {
+        /// <inheritdoc/>
+        public bool Equals(Value? other) => other is not null && SqlKeyComparer.Equal(this, other, 0);
+
+        /// <inheritdoc/>
+        public override int GetHashCode() => SqlKeyComparer.Hash(this, 0);
+    }
 }

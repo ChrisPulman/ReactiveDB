@@ -217,6 +217,27 @@ internal static class SqlTableStorage
             return;
         }
 
+        if (value is SqlTuple tuple)
+        {
+            writer.WriteStartArray();
+            for (var index = 0; index < tuple.Count; index++)
+            {
+                WriteCell(writer, tuple[index]);
+            }
+
+            writer.WriteEndArray();
+            return;
+        }
+
+        if (value is SqlUnion.Value union)
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName(union.Label);
+            WriteCell(writer, union.Member);
+            writer.WriteEndObject();
+            return;
+        }
+
         WriteNonBitCell(writer, value);
     }
 
@@ -284,32 +305,19 @@ internal static class SqlTableStorage
     /// <summary>Reads scalar text or nested elements for validation by the stored schema.</summary>
     /// <param name="cell">Serialized value.</param>
     /// <returns>Scalar text, null or a list of unconverted values.</returns>
+    /// <exception cref="FormatException">The stored scalar has an invalid encoding.</exception>
     private static object? ReadCell(JsonElement cell)
     {
         if (cell.ValueKind == JsonValueKind.Object)
         {
-            if (cell.TryGetProperty(SqlBitStorage.Tag, out var bitVersion) && bitVersion.ValueKind == JsonValueKind.Number)
-            {
-                return SqlBitStorage.Read(cell, bitVersion);
-            }
-
-            if (cell.TryGetProperty(DecimalTag, out var version) && version.ValueKind == JsonValueKind.Number)
-            {
-                return ReadDecimalCell(cell, version);
-            }
-
-            var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var field in cell.EnumerateObject())
-            {
-                fields.Add(field.Name, ReadCell(field.Value));
-            }
-
-            return fields;
+            return ReadObjectCell(cell);
         }
 
         if (cell.ValueKind != JsonValueKind.Array)
         {
-            return cell.GetString();
+            return cell.ValueKind is JsonValueKind.Null or JsonValueKind.String
+                ? cell.GetString()
+                : throw new FormatException("Invalid stored scalar.");
         }
 
         var items = new object?[cell.GetArrayLength()];
@@ -321,6 +329,34 @@ internal static class SqlTableStorage
         }
 
         return items;
+    }
+
+    /// <summary>Restores tagged scalars or the fields of a stored object.</summary>
+    /// <param name="cell">Serialized object.</param>
+    /// <returns>Decoded object.</returns>
+    /// <exception cref="FormatException">A field occurs more than once.</exception>
+    private static object ReadObjectCell(JsonElement cell)
+    {
+        if (cell.TryGetProperty(SqlBitStorage.Tag, out var bitVersion) && bitVersion.ValueKind == JsonValueKind.Number)
+        {
+            return SqlBitStorage.Read(cell, bitVersion);
+        }
+
+        if (cell.TryGetProperty(DecimalTag, out var version) && version.ValueKind == JsonValueKind.Number)
+        {
+            return ReadDecimalCell(cell, version);
+        }
+
+        var fields = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in cell.EnumerateObject())
+        {
+            if (!fields.TryAdd(field.Name, ReadCell(field.Value)))
+            {
+                throw new FormatException("Duplicate stored field.");
+            }
+        }
+
+        return fields;
     }
 
     /// <summary>Reads the versioned coefficient and validates the SQL decimal domain.</summary>

@@ -67,6 +67,11 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
     /// <returns>Whether both values belong to the same group.</returns>
     internal static bool Equal(object? left, object? right, int depth)
     {
+        if (Tagged(left) || Tagged(right))
+        {
+            return EqualComposite(left, right, depth);
+        }
+
         if (left is not IList first || left is byte[] || right is not IList second || right is byte[])
         {
             return EqualScalar(left, right);
@@ -91,6 +96,24 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
     /// <returns>Content hash.</returns>
     internal static int Hash(object? value, int depth)
     {
+        if (value is SqlTuple tuple)
+        {
+            CheckDepth(depth);
+            HashCode tupleHash = default;
+            for (var i = 0; i < tuple.Count; i++)
+            {
+                tupleHash.Add(Hash(tuple[i], depth + 1));
+            }
+
+            return tupleHash.ToHashCode();
+        }
+
+        if (value is SqlUnion.Value union)
+        {
+            CheckDepth(depth);
+            return HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(union.Label), Hash(union.Member, depth + 1));
+        }
+
         if (value is not IList list || value is byte[])
         {
             return NumericHash(value);
@@ -104,6 +127,50 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
         }
 
         return hash.ToHashCode();
+    }
+
+    /// <summary>Recognizes positional and tagged keys.</summary>
+    /// <param name="value">Key component.</param>
+    /// <returns>Whether the value has a composite wrapper.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool Tagged(object? value) => value is SqlTuple or SqlUnion.Value;
+
+    /// <summary>Compares corresponding fields without conflating a tuple with a list.</summary>
+    /// <param name="left">First component.</param>
+    /// <param name="right">Second component.</param>
+    /// <param name="depth">Current nesting.</param>
+    /// <returns>Whether both components have equal tags, shapes and values.</returns>
+    private static bool EqualComposite(object? left, object? right, int depth)
+    {
+        CheckDepth(depth);
+        return left is SqlUnion.Value || right is SqlUnion.Value
+            ? left is SqlUnion.Value first && right is SqlUnion.Value second
+                && StringComparer.OrdinalIgnoreCase.Equals(first.Label, second.Label)
+                && Equal(first.Member, second.Member, depth + 1)
+            : EqualTuple(left, right, depth);
+    }
+
+    /// <summary>Matches the arity and each tuple component.</summary>
+    /// <param name="left">First key.</param>
+    /// <param name="right">Second key.</param>
+    /// <param name="depth">Active nesting.</param>
+    /// <returns>Whether the keys have identical positions.</returns>
+    private static bool EqualTuple(object? left, object? right, int depth)
+    {
+        if (left is not SqlTuple tuple || right is not SqlTuple other || tuple.Count != other.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < tuple.Count; i++)
+        {
+            if (!Equal(tuple[i], other[i], depth + 1))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Hashes ordinary numeric and scalar values.</summary>

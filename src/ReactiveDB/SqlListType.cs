@@ -119,5 +119,5 @@ internal static class SqlListType
     /// <param name="item">Source element.</param>
     /// <param name="scalar">Leaf converter.</param>
     /// <returns>Converted element or null on failure.</returns>
-    private static object? ConvertLeaf(object item, Func<object, object?> scalar) => item is IList and not byte[] ? null : scalar(item);
+    private static object? ConvertLeaf(object item, Func<object, object?> scalar) => item is IList and not byte[] && scalar.Target is not SqlTupleType ? null : scalar(item);
 }

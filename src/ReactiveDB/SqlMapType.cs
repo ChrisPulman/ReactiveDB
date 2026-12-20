@@ -21,7 +21,7 @@ internal static class SqlMapType
     /// <param name="align">Allow missing fields.</param>
     /// <returns>Composite converter or null.</returns>
     internal static Func<object, object?>? TakeComposite(ref string text, int depth, bool align) =>
-        Take(ref text, depth, align) ?? SqlStructType.Take(ref text, depth, align);
+        Take(ref text, depth, align) ?? SqlStructType.Take(ref text, depth, align) ?? SqlTaggedType.Take(ref text, depth, align);
 
     /// <summary>Extracts map types while retaining outer constraints.</summary>
     /// <param name="text">Column declaration.</param>
