@@ -18,7 +18,7 @@ child under its alias. An empty selection yields an empty dictionary per row.
 ### Repeated fields
 
 Selecting a list or map itself returns the whole collection: a list is an
-`ImmutableArray<object?>` and a map is a `SqlMap`. Selecting a scalar or
+`ImmutableArray<object?>` and a map exposes an ordered `IReadOnlyList<KeyValuePair<object, object?>>`. Selecting a scalar or
 struct descendant through a repeated field instead returns an
 `ImmutableArray<object?>` for each repetition. Arrays preserve element order,
 nulls, empty sequences and every repeated level; they are not flattened.

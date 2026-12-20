@@ -36,6 +36,27 @@ public sealed class ParquetIdListTests
     /// <summary>Value in the last populated element.</summary>
     private const int LastNumber = 7;
 
+    /// <summary>Round-trips the three PARQUET-03 list shapes through both reader APIs.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RoundTripsNullableIntegers()
+    {
+        ParquetField[] fields = [ParquetField.List(ItemsName, ParquetField.Scalar("element", typeof(int)).WithFieldId(NumberId))];
+        IReadOnlyDictionary<string, object?>[] source =
+        [
+            new Dictionary<string, object?> { [ItemsName] = null },
+            new Dictionary<string, object?> { [ItemsName] = Array.Empty<object?>() },
+            new Dictionary<string, object?> { [ItemsName] = new object?[] { null, LastNumber } },
+        ];
+        await using var stream = new MemoryStream();
+        _ = await Parquet.WriteFieldsAsync(source.ToAsyncEnumerable(), fields, stream, default);
+        var full = await Parquet.ReadAsync(stream, default).ToArrayAsync();
+        var aliases = new Dictionary<string, int> { [ItemsName] = NumberId };
+        var selected = await Parquet.ReadByFieldIdAsync(stream, aliases, default).ToArrayAsync();
+        await Assert.That(ParquetValueText.RenderAll(full)).IsEquivalentTo(["{items:null}", "{items:[]}", "{items:[null,7]}"]);
+        await Assert.That(ParquetValueText.RenderAll(selected)).IsEquivalentTo(ParquetValueText.RenderAll(full));
+    }
+
     /// <summary>Projects a single child while preserving element order, nulls, and list boundaries.</summary>
     /// <returns>Test completion.</returns>
     [Test]
