@@ -426,7 +426,7 @@ public static class SqlExtensions
                     continue;
                 }
 
-                yield return projector.Project(row, conversions);
+                yield return projector.ProjectScan(row, conversions);
                 remaining--;
                 if (remaining == 0)
                 {
