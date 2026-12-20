@@ -85,7 +85,7 @@ internal static class SqlPrecision
         double n => (object)Floating(n, precision, mode),
         float n => (float)Floating(n, precision, mode),
         decimal n => Fixed(n, precision, mode),
-        SqlExactDecimal n => SqlDecimalMath.Round(n, precision, mode),
+        ExactDecimal n => SqlDecimalMath.Round(n, precision, mode),
         _ when SqlComparison.IsNumber(value) => RoundInteger(value, precision, mode),
         _ => throw new FormatException("Expected a numeric operand."),
     };

@@ -187,15 +187,15 @@ public static partial class Parquet
     /// <returns>The SQL type or null for groups.</returns>
     private static string? SchemaSqlType(ParquetSchemaRow row)
     {
+        if (row.LogicalType is ReadValue7 or ReadValue8)
+        {
+            return SchemaTemporalSqlType(row);
+        }
+
         var annotationType = SchemaSimpleSqlType(row);
         if (annotationType is not null)
         {
             return annotationType;
-        }
-
-        if (row.LogicalType is ReadValue7 or ReadValue8)
-        {
-            return SchemaTemporalSqlType(row);
         }
 
         return row.LogicalType == SchemaInteger

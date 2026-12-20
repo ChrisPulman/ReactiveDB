@@ -175,7 +175,7 @@ internal sealed partial class SqlExpression<T>(
         int number => (object)Math.Abs(number),
         long number => Math.Abs(number),
         decimal number => Math.Abs(number),
-        SqlExactDecimal number => number with { Coefficient = Int128.Abs(number.Coefficient) },
+        ExactDecimal number => new ExactDecimal(Int128.Abs(number.Coefficient), number.Scale),
         _ => Math.Abs(Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture)),
     };
 

@@ -74,6 +74,7 @@ public static partial class ArrowIpc
             {
                 ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
                 ArrowIpcField.Utf8Width => ReadStrings(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
+                ArrowIpcField.BinaryWidth => ReadBinary(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
                 _ when field.Floating => ReadFloats(validity, data, rows, field),
                 _ => ReadIntegers(validity, data, rows, field),
             };

@@ -129,145 +129,28 @@ public static partial class Parquet
         bool dictionaryEncoding,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(schema);
-        ArgumentNullException.ThrowIfNull(destination);
-
-        if (!destination.CanWrite)
-        {
-            throw new ArgumentException("Stream must be writable.", nameof(destination));
-        }
-
-        if (!Enum.IsDefined(compression))
-        {
-            throw new ArgumentOutOfRangeException(nameof(compression));
-        }
-
-        var columnList = new List<KeyValuePair<string, Type>>();
+        WriteValidate(rows, destination, compression);
+        var fields = new List<ParquetField>();
         foreach (var column in schema)
         {
-            columnList.Add(column);
+            fields.Add(ParquetField.Scalar(column.Key, column.Value));
         }
 
-        var columns = columnList.ToArray();
-        if (columns.Length == 0)
+        if (fields.Count == 0)
         {
             throw new ArgumentException("Schema must contain columns.", nameof(schema));
         }
 
-        foreach (var c in columns)
-        {
-            ArgumentException.ThrowIfNullOrEmpty(c.Key);
-            _ = WriteType(c.Value);
-        }
-
-        using var compressor = compression == ParquetCompression.Zstandard ? new ParquetZstandard.Encoder() : null;
-        var writer = new WriteOutput(columns, destination, compression, writePageChecksums, dictionaryEncoding, compressor, cancellationToken);
-        return await writer.Run(rows).ConfigureAwait(false);
+        return await WritePlannedAsync(rows, [.. fields], destination, (compression, writePageChecksums, dictionaryEncoding, null), cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Encodes optional levels and plain values.</summary>
-    /// <param name="batch">Buffered rows.</param>
-    /// <param name="index">Column index.</param>
-    /// <param name="type">Physical type name.</param>
-    /// <returns>Data page bytes.</returns>
-    private static byte[] WriteBody(List<object?[]> batch, int index, string type)
-    {
-        var levels = new uint[batch.Count];
-        var nonNull = new List<object>();
-        for (var rowIndex = 0; rowIndex < batch.Count; rowIndex++)
-        {
-            var value = batch[rowIndex][index];
-            if (value is null)
-            {
-                continue;
-            }
-
-            levels[rowIndex] = 1;
-            nonNull.Add(value is string text ? Encoding.UTF8.GetBytes(text) : value);
-        }
-
-        var values = nonNull.ToArray();
-        using var bodyStream = new MemoryStream();
-        bodyStream.Write(ParquetRle.Encode(levels, 1, true));
-        bodyStream.Write(ParquetPlain.Encode(type, values, type == "FIXED_LEN_BYTE_ARRAY" ? Logical16 : 0));
-        return bodyStream.ToArray();
-    }
-
-    /// <summary>Builds dictionary pages only for repeated nonnull string values.</summary>
-    /// <param name="batch">Buffered rows.</param>
-    /// <param name="index">Column index.</param>
-    /// <returns>Dictionary values and data body, or null for plain encoding.</returns>
-    private static (object[] Values, byte[] Body)? WriteDictionary(List<object?[]> batch, int index)
-    {
-        var lookup = new Dictionary<string, uint>(StringComparer.Ordinal);
-        var values = new List<object>();
-        var indices = new List<uint>();
-        var levels = new uint[batch.Count];
-        for (var row = 0; row < batch.Count; row++)
-        {
-            if (batch[row][index] is not string text)
-            {
-                continue;
-            }
-
-            levels[row] = 1;
-            if (!lookup.TryGetValue(text, out var id))
-            {
-                id = (uint)values.Count;
-                lookup.Add(text, id);
-                values.Add(Encoding.UTF8.GetBytes(text));
-            }
-
-            indices.Add(id);
-        }
-
-        if (values.Count == indices.Count)
-        {
-            return null;
-        }
-
-        var width = 0;
-        for (var maximum = values.Count - 1; maximum > 0; maximum >>= 1)
-        {
-            width++;
-        }
-
-        using var stream = new MemoryStream();
-        stream.Write(ParquetRle.Encode(levels, 1, true));
-        stream.WriteByte((byte)width);
-        stream.Write(ParquetRle.Encode(indices.ToArray(), width));
-        return (values.ToArray(), stream.ToArray());
-    }
-
-    /// <summary>Validates and snapshots one input row.</summary>
-    /// <param name="row">Input row.</param>
-    /// <param name="columns">Validated schema.</param>
-    /// <returns>Snapshot values.</returns>
-    /// <exception cref="ArgumentException">Value type mismatch.</exception>
-    private static object?[] WriteRow(IReadOnlyDictionary<string, object?> row, KeyValuePair<string, Type>[] columns)
-    {
-        var values = new object?[columns.Length];
-        for (var i = 0; i < columns.Length; i++)
-        {
-            _ = row.TryGetValue(columns[i].Key, out var value);
-            if (value is not null && value.GetType() != columns[i].Value)
-            {
-                throw new ArgumentException("Value does not match schema.", nameof(row));
-            }
-
-            values[i] = WritePhysicalValue(value);
-        }
-
-        return values;
-    }
-
-    /// <summary>Maps supported schema types.</summary>
+    /// <summary>Maps supported scalar schema types.</summary>
     /// <param name="type">CLR type.</param>
     /// <returns>Physical type.</returns>
     /// <exception cref="ArgumentException">Unsupported type.</exception>
     /// <exception cref="ArgumentNullException">Null type.</exception>
-    private static (int Id, string Name) WriteType(Type type)
+    internal static (int Id, string Name) WriteType(Type type)
     {
         ArgumentNullException.ThrowIfNull(type);
         if (type == typeof(Guid))
@@ -308,6 +191,147 @@ public static partial class Parquet
         throw new ArgumentException("Unsupported schema type.", nameof(type));
     }
 
+    /// <summary>Validates the arguments shared by every stream writer overload.</summary>
+    /// <param name="rows">Input rows.</param>
+    /// <param name="destination">Output stream.</param>
+    /// <param name="compression">Page codec.</param>
+    /// <exception cref="ArgumentException">The stream is not writable.</exception>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Unknown codec.</exception>
+    private static void WriteValidate(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, Stream destination, ParquetCompression compression)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite)
+        {
+            throw new ArgumentException("Stream must be writable.", nameof(destination));
+        }
+
+        if (!Enum.IsDefined(compression))
+        {
+            throw new ArgumentOutOfRangeException(nameof(compression));
+        }
+    }
+
+    /// <summary>Plans validated fields and writes the file.</summary>
+    /// <param name="rows">Input rows.</param>
+    /// <param name="fields">Validated top-level fields.</param>
+    /// <param name="destination">Output stream.</param>
+    /// <param name="options">Page codec, checksum and dictionary choices.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Written row count.</returns>
+    private static async ValueTask<long> WritePlannedAsync(
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
+        ParquetField[] fields,
+        Stream destination,
+        (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata) options,
+        CancellationToken cancellationToken)
+    {
+        var leaves = new List<WriteLeaf>();
+        var nodes = new WriteNode[fields.Length];
+        for (var index = 0; index < fields.Length; index++)
+        {
+            var required = fields[index].IsRequired;
+            nodes[index] = WritePlan(fields[index], [], (0, required ? 0 : 1, required), leaves);
+        }
+
+        using var compressor = options.Compression == ParquetCompression.Zstandard ? new ParquetZstandard.Encoder() : null;
+        var writer = new WriteOutput(nodes, [.. leaves], destination, options, compressor, cancellationToken);
+        return await writer.Run(rows).ConfigureAwait(false);
+    }
+
+    /// <summary>Encodes repetition and definition levels for one leaf.</summary>
+    /// <param name="leaf">Buffered leaf.</param>
+    /// <param name="stream">Page body.</param>
+    private static void WriteLevels(WriteLeaf leaf, MemoryStream stream)
+    {
+        if (leaf.MaxRepetition > 0)
+        {
+            stream.Write(ParquetRle.Encode([.. leaf.Repetitions], WriteBitWidth(leaf.MaxRepetition), true));
+        }
+
+        if (leaf.MaxDefinition > 0)
+        {
+            stream.Write(ParquetRle.Encode([.. leaf.Definitions], WriteBitWidth(leaf.MaxDefinition), true));
+        }
+    }
+
+    /// <summary>Computes the bit width of a positive level maximum.</summary>
+    /// <param name="maximum">Level maximum.</param>
+    /// <returns>Bit width.</returns>
+    private static int WriteBitWidth(int maximum) => (sizeof(int) * WriteValue8) - int.LeadingZeroCount(maximum);
+
+    /// <summary>Encodes levels and plain values.</summary>
+    /// <param name="leaf">Buffered leaf.</param>
+    /// <returns>Data page bytes.</returns>
+    private static byte[] WriteBody(WriteLeaf leaf)
+    {
+        var values = new object[leaf.Values.Count];
+        for (var index = 0; index < values.Length; index++)
+        {
+            var value = leaf.Values[index];
+            values[index] = value is string text ? Encoding.UTF8.GetBytes(text) : value;
+        }
+
+        using var bodyStream = new MemoryStream();
+        WriteLevels(leaf, bodyStream);
+        bodyStream.Write(ParquetPlain.Encode(leaf.Physical.Name, values, leaf.Physical.Width));
+        return bodyStream.ToArray();
+    }
+
+    /// <summary>Builds dictionary pages only for repeated nonnull string values.</summary>
+    /// <param name="leaf">Buffered string leaf.</param>
+    /// <returns>Dictionary values and data body, or null for plain encoding.</returns>
+    private static (object[] Values, byte[] Body)? WriteDictionary(WriteLeaf leaf)
+    {
+        var lookup = new Dictionary<string, uint>(StringComparer.Ordinal);
+        var values = new List<object>();
+        var indices = new uint[leaf.Values.Count];
+        for (var index = 0; index < indices.Length; index++)
+        {
+            var text = (string)leaf.Values[index];
+            if (!lookup.TryGetValue(text, out var id))
+            {
+                id = (uint)values.Count;
+                lookup.Add(text, id);
+                values.Add(Encoding.UTF8.GetBytes(text));
+            }
+
+            indices[index] = id;
+        }
+
+        if (values.Count == indices.Length)
+        {
+            return null;
+        }
+
+        var width = 0;
+        for (var maximum = values.Count - 1; maximum > 0; maximum >>= 1)
+        {
+            width++;
+        }
+
+        using var stream = new MemoryStream();
+        WriteLevels(leaf, stream);
+        stream.WriteByte((byte)width);
+        stream.Write(ParquetRle.Encode(indices, width));
+        return (values.ToArray(), stream.ToArray());
+    }
+
+    /// <summary>Serializes a column path as compact strings.</summary>
+    /// <param name="path">Schema path.</param>
+    /// <returns>Encoded list items.</returns>
+    private static List<byte[]> WritePath(string[] path)
+    {
+        var items = new List<byte[]>(path.Length);
+        foreach (var segment in path)
+        {
+            items.Add(WriteString(segment));
+        }
+
+        return items;
+    }
+
     /// <summary>Serializes a signed compact integer.</summary>
     /// <param name="value">Value to encode.</param>
     /// <returns>Compact bytes.</returns>
@@ -345,27 +369,25 @@ public static partial class Parquet
     }
 
     /// <summary>Owns state for one output file.</summary>
-    /// <param name="columns">Validated schema.</param>
+    /// <param name="nodes">Planned top-level fields.</param>
+    /// <param name="leaves">Planned physical leaves in schema preorder.</param>
     /// <param name="destination">Output stream.</param>
-    /// <param name="compression">Page codec.</param>
-    /// <param name="writePageChecksums">Whether to emit stored page checksums.</param>
-    /// <param name="dictionaryEncoding">Whether to dictionary encode repeated strings.</param>
+    /// <param name="options">Page codec, checksum and dictionary choices.</param>
     /// <param name="compressor">Optional export-owned Zstandard compressor.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     private sealed class WriteOutput(
-        KeyValuePair<string, Type>[] columns,
+        WriteNode[] nodes,
+        WriteLeaf[] leaves,
         Stream destination,
-        ParquetCompression compression,
-        bool writePageChecksums,
-        bool dictionaryEncoding,
+        (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata) options,
         ParquetZstandard.Encoder? compressor,
         CancellationToken cancellationToken)
     {
         /// <summary>Accumulated row group metadata.</summary>
         private readonly List<byte[]> _groups = [];
 
-        /// <summary>Current row group.</summary>
-        private readonly List<object?[]> _batch = [];
+        /// <summary>Rows in the current row group.</summary>
+        private int _rows;
 
         /// <summary>Current file _position.</summary>
         private long _position;
@@ -383,16 +405,21 @@ public static partial class Parquet
                 var row = enumerator.Current;
                 cancellationToken.ThrowIfCancellationRequested();
                 ArgumentNullException.ThrowIfNull(row);
-                var values = WriteRow(row, columns);
-                _batch.Add(values);
+                foreach (var node in nodes)
+                {
+                    _ = row.TryGetValue(node.Field.Name, out var value);
+                    WriteShred(node, value, 0, leaves);
+                }
+
+                _rows++;
                 count++;
-                if (_batch.Count == WriteValue1024)
+                if (_rows == WriteValue1024)
                 {
                     await Flush();
                 }
             }
 
-            if (_batch.Count != 0)
+            if (_rows != 0)
             {
                 await Flush();
             }
@@ -414,7 +441,7 @@ public static partial class Parquet
         /// <summary>Compresses one dictionary body with the selected page codec.</summary>
         /// <param name="body">Plain page body.</param>
         /// <returns>Stored bytes.</returns>
-        private byte[] Compress(byte[] body) => compression switch
+        private byte[] Compress(byte[] body) => options.Compression switch
         {
             ParquetCompression.Zstandard => compressor!.Compress(body),
             ParquetCompression.Brotli => ParquetBrotli.Compress(body),
@@ -440,7 +467,7 @@ public static partial class Parquet
                 dictionaryPage.Int(1, WriteValue2);
                 dictionaryPage.Int(WriteValue2, dictionaryBody.Length);
                 dictionaryPage.Int(WriteValue3, dictionaryEncoded.Length);
-                if (writePageChecksums)
+                if (options.Checksums)
                 {
                     dictionaryPage.Int(WriteValue4, unchecked((int)ParquetGzip.Checksum(dictionaryEncoded)));
                 }
@@ -460,14 +487,13 @@ public static partial class Parquet
         }
 
         /// <summary>Writes one column chunk.</summary>
-        /// <param name="i">Column index.</param>
+        /// <param name="leaf">Buffered leaf.</param>
         /// <returns>Chunk metadata and raw size.</returns>
-        private async ValueTask<(byte[] Chunk, long RawSize)> WriteColumn(int i)
+        private async ValueTask<(byte[] Chunk, long RawSize)> WriteColumn(WriteLeaf leaf)
         {
-            var c = columns[i];
-            var type = WriteType(c.Value);
-            var dictionary = dictionaryEncoding && c.Value == typeof(string) ? WriteDictionary(_batch, i) : null;
-            var body = dictionary is null ? WriteBody(_batch, i, type.Name) : dictionary.Value.Body;
+            var type = leaf.Physical;
+            var dictionary = options.Dictionary && leaf.Field.ClrType == typeof(string) ? WriteDictionary(leaf) : null;
+            var body = dictionary is null ? WriteBody(leaf) : dictionary.Value.Body;
             var dictionaryOffset = _position;
             var (dictionaryStoredSize, dictionaryRawSize) = await EmitDictionary(dictionary, type.Name);
             var encoded = Compress(body);
@@ -475,13 +501,14 @@ public static partial class Parquet
             page.Int(1, 0);
             page.Int(WriteValue2, body.Length);
             page.Int(WriteValue3, encoded.Length);
-            if (writePageChecksums)
+            if (options.Checksums)
             {
                 page.Int(WriteValue4, unchecked((int)ParquetGzip.Checksum(encoded)));
             }
 
+            var levelCount = leaf.Definitions.Count;
             var data = new WriteCompact();
-            data.Int(1, _batch.Count);
+            data.Int(1, levelCount);
             data.Int(WriteValue2, dictionary is null ? 0 : WriteValue8);
             data.Int(WriteValue3, WriteValue3);
             data.Int(WriteValue4, WriteValue3);
@@ -495,17 +522,17 @@ public static partial class Parquet
             var meta = new WriteCompact();
             meta.Int(1, type.Id);
             meta.List(WriteValue2, WriteValue5, dictionary is null ? [WriteNumber(0), WriteNumber(WriteValue3)] : [WriteNumber(0), WriteNumber(WriteValue3), WriteNumber(WriteValue8)]);
-            meta.List(WriteValue3, WriteValue8, [WriteString(c.Key)]);
+            meta.List(WriteValue3, WriteValue8, WritePath(leaf.Path));
             const int ZstandardWireCodec = 6;
             const int Lz4RawWireCodec = 7;
-            meta.Int(WriteValue4, compression switch
+            meta.Int(WriteValue4, options.Compression switch
             {
                 ParquetCompression.Brotli => WriteValue4,
                 ParquetCompression.Zstandard => ZstandardWireCodec,
                 ParquetCompression.Lz4Raw => Lz4RawWireCodec,
-                _ => (int)compression,
+                _ => (int)options.Compression,
             });
-            meta.Int(WriteValue5, _batch.Count, true);
+            meta.Int(WriteValue5, levelCount, true);
             meta.Int(WriteValue6, header.Length + body.Length + dictionaryRawSize, true);
             meta.Int(WriteValue7, length + dictionaryStoredSize, true);
             meta.Int(WriteValue9, offset, true);
@@ -518,6 +545,7 @@ public static partial class Parquet
             var chunk = new WriteCompact();
             chunk.Int(WriteValue2, offset, true);
             chunk.Struct(WriteValue3, meta.Finish());
+            leaf.Clear();
             return (chunk.Finish(), rawSize);
         }
 
@@ -527,9 +555,9 @@ public static partial class Parquet
         {
             var chunks = new List<byte[]>();
             long size = 0;
-            for (var i = 0; i < columns.Length; i++)
+            foreach (var leaf in leaves)
             {
-                var (chunk, rawSize) = await WriteColumn(i);
+                var (chunk, rawSize) = await WriteColumn(leaf);
                 chunks.Add(chunk);
                 size += rawSize;
             }
@@ -537,9 +565,9 @@ public static partial class Parquet
             var group = new WriteCompact();
             group.List(1, WriteValue12, chunks);
             group.Int(WriteValue2, size, true);
-            group.Int(WriteValue3, _batch.Count, true);
+            group.Int(WriteValue3, _rows, true);
             _groups.Add(group.Finish());
-            _batch.Clear();
+            _rows = 0;
         }
 
         /// <summary>Writes final schema and metadata.</summary>
@@ -550,26 +578,11 @@ public static partial class Parquet
             var elements = new List<byte[]>();
             var root = new WriteCompact();
             root.Binary(WriteValue4, "schema");
-            root.Int(WriteValue5, columns.Length);
+            root.Int(WriteValue5, nodes.Length);
             elements.Add(root.Finish());
-            foreach (var c in columns)
+            foreach (var node in nodes)
             {
-                var element = new WriteCompact();
-                element.Int(1, WriteType(c.Value).Id);
-                if (c.Value == typeof(Guid))
-                {
-                    element.Int(WriteValue2, Logical16);
-                }
-
-                element.Int(WriteValue3, 1);
-                element.Binary(WriteValue4, c.Key);
-                if (c.Value == typeof(string))
-                {
-                    element.Int(WriteValue6, 0);
-                }
-
-                WriteLogicalAnnotation(element, c.Value);
-                elements.Add(element.Finish());
+                WriteElements(node, elements);
             }
 
             var footer = new WriteCompact();
@@ -577,6 +590,11 @@ public static partial class Parquet
             footer.List(WriteValue2, WriteValue12, elements);
             footer.Int(WriteValue3, count, true);
             footer.List(WriteValue4, WriteValue12, _groups);
+            if (options.Metadata is { Count: > 0 } metadata)
+            {
+                footer.List(WriteValue5, WriteValue12, metadata);
+            }
+
             var bytes = footer.Finish();
             await Emit(bytes);
             var trailer = new byte[WriteValue8];

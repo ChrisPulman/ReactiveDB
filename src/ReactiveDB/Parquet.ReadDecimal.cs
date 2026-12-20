@@ -190,14 +190,15 @@ public static partial class Parquet
         return (first == 0 && (next & signMask) == 0) || (first == byte.MaxValue && (next & signMask) != 0);
     }
 
-    /// <summary>Constructs an exact CLR decimal.</summary>
+    /// <summary>Constructs an exact CLR decimal, or an exact SQL decimal beyond CLR decimal capacity.</summary>
     /// <param name="coefficient">Unscaled signed integer.</param>
     /// <param name="scale">Declared scale.</param>
     /// <param name="precisionLimit">Exclusive unscaled magnitude limit.</param>
     /// <returns>The exact value.</returns>
-    /// <exception cref="FormatException">The value exceeds precision or CLR capacity.</exception>
-    private static decimal ReadDecimalValue(BigInteger coefficient, long scale, BigInteger precisionLimit)
+    /// <exception cref="FormatException">The value exceeds the declared precision.</exception>
+    private static object ReadDecimalValue(BigInteger coefficient, long scale, BigInteger precisionLimit)
     {
+        var declared = (int)scale;
         const int maximumScale = 28;
         const int wordBits = 32;
         const int coefficientBits = 96;
@@ -217,11 +218,11 @@ public static partial class Parquet
 
         if (scale > maximumScale || magnitude >= (BigInteger.One << coefficientBits))
         {
-            throw new FormatException("Decimal cannot be represented exactly.");
+            return new ExactDecimal((Int128)coefficient, declared);
         }
 
         var mask = new BigInteger(uint.MaxValue);
-        return new(
+        return new decimal(
             unchecked((int)(uint)(magnitude & mask)),
             unchecked((int)(uint)((magnitude >> wordBits) & mask)),
             unchecked((int)(uint)(magnitude >> (wordBits * ReadValue2))),

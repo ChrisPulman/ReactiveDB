@@ -119,12 +119,14 @@ public static partial class Parquet
     /// <param name="source">The readable, seekable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
     /// <param name="exclude">Optional conservative group exclusion predicate.</param>
+    /// <param name="projection">Optional nested field projection.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         Stream source,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        Func<Dictionary<int, object>, bool>? exclude = null)
+        Func<Dictionary<int, object>, bool>? exclude = null,
+        NestedProjection? projection = null)
     {
         var (metadata, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
         var (schema, schemaRows, plan) = ReadRowPlan(metadata, cancellationToken);
@@ -144,7 +146,7 @@ public static partial class Parquet
 
             if (plan is not null)
             {
-                foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart), cancellationToken).ConfigureAwait(false))
+                foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart, projection), cancellationToken).ConfigureAwait(false))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     yield return nestedRow;
@@ -246,19 +248,21 @@ public static partial class Parquet
         List<ParquetSchemaRow> schemaRows,
         ParquetNestedPlan plan,
         List<object> chunks,
-        (long Rows, long FooterStart) bounds,
+        (long Rows, long FooterStart, NestedProjection? Projection) bounds,
         CancellationToken cancellationToken)
     {
-        var decoded = new ParquetDecodedLeaf[chunks.Count];
-        foreach (var leaf in plan.Leaves)
+        var leaves = bounds.Projection?.Leaves ?? plan.Leaves;
+        var decoded = new ParquetDecodedLeaf[leaves.Count];
+        for (var index = 0; index < leaves.Count; index++)
         {
+            var leaf = leaves[index];
             var chunk = await ReadNestedChunkAsync(source, schema[leaf.SchemaIndex], chunks[leaf.Ordinal], leaf, bounds.Rows, bounds.FooterStart, cancellationToken).ConfigureAwait(false);
             var page = ParquetPages.DecodeNested(chunk.Data, chunk.Type, chunk.Width, chunk.Codec, chunk.ValueCount, (leaf.MaxRepetitionLevel, leaf.MaxDefinitionLevel), cancellationToken);
             ReadUuidOrConvert(chunk.Field, chunk.Physical, chunk.Width, page.Values);
-            decoded[leaf.Ordinal] = new(page.Repetition, page.Definition, page.Values);
+            decoded[index] = new(page.Repetition, page.Definition, page.Values);
         }
 
-        return ParquetNestedRows.Create(schemaRows, decoded, (int)bounds.Rows, cancellationToken);
+        return ParquetNestedRows.Create(bounds.Projection?.Schema ?? schemaRows, decoded, (int)bounds.Rows, cancellationToken);
     }
 
     /// <summary>Materializes one row and rejects duplicate column names.</summary>

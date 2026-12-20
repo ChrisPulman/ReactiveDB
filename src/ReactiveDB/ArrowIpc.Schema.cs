@@ -58,6 +58,9 @@ public static partial class ArrowIpc
     /// <summary>Byte width of a binary16 value; each higher precision doubles it.</summary>
     private const int HalfWidth = 2;
 
+    /// <summary>Type union value for Binary.</summary>
+    private const byte BinaryType = 4;
+
     /// <summary>Type union value for Utf8.</summary>
     private const byte Utf8Type = 5;
 
@@ -129,6 +132,7 @@ public static partial class ArrowIpc
             IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
             FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
             Utf8Type => (ArrowIpcField.Utf8Width, false, false),
+            BinaryType => (ArrowIpcField.BinaryWidth, false, false),
             BoolType => (ArrowIpcField.BooleanWidth, false, false),
             _ => throw new NotSupportedException(
                 $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),

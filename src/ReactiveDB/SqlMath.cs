@@ -34,7 +34,7 @@ internal static class SqlMath
     internal static object? Negate(object? value) => value switch
     {
         Interval interval => SqlIntervalScale.Negate(interval),
-        SqlExactDecimal number => number with { Coefficient = -number.Coefficient },
+        ExactDecimal number => new ExactDecimal(-number.Coefficient, number.Scale),
         _ => Binary(0, value, "-"),
     };
 
@@ -71,7 +71,7 @@ internal static class SqlMath
     /// <returns>Numeric result.</returns>
     private static object Promoted(object left, object right, string operation)
     {
-        if (left is SqlExactDecimal || right is SqlExactDecimal)
+        if (left is ExactDecimal || right is ExactDecimal)
         {
             return operation is "/" or "//" || Floating(left) || Floating(right)
                 ? Apply(SqlWideMath.ToDouble(left), SqlWideMath.ToDouble(right), operation)

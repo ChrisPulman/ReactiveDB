@@ -1,4 +1,4 @@
-# Arrow IPC stream reader
+# Arrow IPC streams and files
 
 `ArrowIpc.ReadStreamAsync(Stream, CancellationToken)` reads rows from the [Apache Arrow IPC streaming format](https://arrow.apache.org/docs/format/Columnar.html#ipc-streaming-format). It is a bounded, pure managed reader for one subset of the format. It supports Native AOT and trimming, generates no code at runtime and has no native dependencies.
 
@@ -13,6 +13,16 @@ await foreach (var row in ArrowIpc.ReadStreamAsync(input, CancellationToken.None
 ```
 
 The stream must be readable. The reader does not need to seek. It consumes messages sequentially, changes the stream position and leaves the stream open. Argument validation happens at the call site. Reading starts during enumeration. Cancellation is checked before each message and before each row. Early disposal stops reading without closing the stream.
+
+`ArrowIpc.ReadFileAsync(Stream, CancellationToken)` reads the [IPC file format](https://arrow.apache.org/docs/format/Columnar.html#ipc-file-format) from a readable, seekable stream. It checks the leading and trailing `ARROW1` magic and the footer length, reads the schema from the footer, then reads each record batch block in footer order using the same message validation as the stream reader. Blocks must start after the leading magic and end before the footer. Footer dictionary blocks raise `NotSupportedException`.
+
+## Writing
+
+`ArrowIpc.WriteStreamAsync` and `ArrowIpc.WriteFileAsync` take rows, such as query results, and an ordered dictionary mapping column names to `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `Half`, `float`, `double`, `bool` or `string`. They return the number of rows written and leave the stream open.
+
+The stream writer emits a V5 schema message, one record batch per 4096 rows and the end-of-stream marker. The file writer adds the leading magic, a footer with the schema and one block per record batch, the footer length and the trailing magic. Every field is nullable. Missing keys and null values clear validity bits; a column without nulls writes an empty validity buffer. Buffers are 8-byte aligned. There are no dictionaries and no body compression. Values must match the declared type exactly. Invalid arguments, schemas and values raise `ArgumentException`. Cancellation is checked before every write and every row and leaves partial output in the stream.
+
+Tests round trip every type, extreme values, nulls, empty strings, empty results and multiple batches through both readers. The independent primitive stream is rewritten and compared value for value, and the independent `primitives.arrow` file fixture is read. Apache Arrow C# 23 also reads both formats.
 
 ## Supported subset
 
@@ -48,14 +58,13 @@ Malformed framing, metadata and buffers raise `FormatException`, including strea
 
 These Chapter 18 requirements remain outside this reader and raise `NotSupportedException` where they are detected:
 
-- The Arrow IPC file format (`ARROW1` magic, footer and block validation). Supply the stream format instead.
 - Dictionary-encoded fields and `DictionaryBatch` messages, including replacement and delta semantics.
 - Body compression (LZ4 frame and ZSTD).
 - Every other type, including decimal, temporal, binary, large and view layouts, nested, union, map and run-end encoded types.
 - Big-endian streams and metadata versions before V4 or after V5.
 - Duplicate top-level field names, which cannot be represented in a row dictionary.
 
-The reader also does not yet expose schema metadata, nullability or custom metadata. It does not provide SQL table functions, `.dbrx` import, writing, managed batch exchange, borrowed buffers or C Data and C Stream interfaces. Legacy pre-0.15 streams without continuation markers raise `FormatException`.
+The reader also does not yet expose schema metadata, nullability or custom metadata. It does not provide SQL table functions, `.dbrx` import, SQL `COPY` to Arrow, managed batch exchange, borrowed buffers or C Data and C Stream interfaces. Legacy pre-0.15 streams without continuation markers raise `FormatException`.
 
 ## Evidence
 

@@ -113,7 +113,7 @@ public sealed class ParquetDecimalTests
         await Assert.That(static () => Parquet.ReadDecimal(Field(Two), bytesType, [Array.Empty<byte>()])).Throws<FormatException>();
     }
 
-    /// <summary>Rejects scale loss and overflow while accepting exact reductions.</summary>
+    /// <summary>Accepts exact reductions and keeps values beyond CLR decimal capacity as exact SQL decimals.</summary>
     /// <returns>The assertion task.</returns>
     [Test]
     public async Task ExactRepresentation()
@@ -128,9 +128,13 @@ public sealed class ParquetDecimalTests
         await Assert.That(Parquet.ReadDecimal(field, binaryType, exact)).IsTrue();
         await Assert.That(exact[0]).IsEqualTo(0M);
         await Assert.That(exact[1]).IsEqualTo(Smallest);
-        await Assert.That(() => Parquet.ReadDecimal(field, binaryType, [new byte[] { 1 }])).Throws<FormatException>();
+        object?[] fine = [new byte[] { 1 }];
+        await Assert.That(Parquet.ReadDecimal(field, binaryType, fine)).IsTrue();
+        await Assert.That(fine[0]).IsEqualTo(new ExactDecimal(1, excessiveScale));
         field[scaleField] = 0;
-        await Assert.That(() => Parquet.ReadDecimal(field, binaryType, [Convert.FromHexString("01000000000000000000000000")])).Throws<FormatException>();
+        object?[] wide = [Convert.FromHexString("01000000000000000000000000")];
+        await Assert.That(Parquet.ReadDecimal(field, binaryType, wide)).IsTrue();
+        await Assert.That(wide[0]).IsEqualTo(new ExactDecimal((Int128)decimal.MaxValue + 1, 0));
         field[scaleField] = 1;
         object?[] large = [Convert.FromHexString("09FFFFFFFFFFFFFFFFFFFFFFF6")];
         await Assert.That(Parquet.ReadDecimal(field, binaryType, large)).IsTrue();
@@ -201,7 +205,9 @@ public sealed class ParquetDecimalTests
         await Assert.That(extended[0]).IsEqualTo(-Hundredth);
         await Assert.That(static () => Parquet.ReadDecimal(Field(unsupportedPrecision), binaryType, [])).Throws<FormatException>();
         field[scaleField] = supportedPrecision;
-        await Assert.That(() => Parquet.ReadDecimal(field, binaryType, [new byte[] { 1 }])).Throws<FormatException>();
+        object?[] tiny = [new byte[] { 1 }];
+        await Assert.That(Parquet.ReadDecimal(field, binaryType, tiny)).IsTrue();
+        await Assert.That(tiny[0]).IsEqualTo(new ExactDecimal(1, supportedPrecision));
     }
 
     /// <summary>Preserves required sign bytes on positive and negative values.</summary>

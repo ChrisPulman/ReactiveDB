@@ -62,7 +62,7 @@ internal static class SqlWideMath
     internal static double ToDouble(object? value) => value switch
     {
         Int128 wide => (double)wide,
-        SqlExactDecimal exact => exact.ToDouble(),
+        ExactDecimal exact => exact.ToDouble(),
         _ => Convert.ToDouble(value, CultureInfo.InvariantCulture),
     };
 

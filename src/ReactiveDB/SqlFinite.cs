@@ -67,7 +67,7 @@ internal static class SqlFinite
             return (double)wide;
         }
 
-        if (value is SqlExactDecimal exact)
+        if (value is ExactDecimal exact)
         {
             return exact.ToDouble();
         }

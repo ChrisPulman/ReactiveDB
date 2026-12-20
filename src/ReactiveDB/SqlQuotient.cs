@@ -17,7 +17,7 @@ internal static class SqlQuotient
     /// <param name="right">Divisor.</param>
     /// <returns>Whether the original width can be used directly.</returns>
     internal static bool SameWidth(object left, object right) =>
-        left.GetType() == right.GetType() && left is not (decimal or SqlExactDecimal or double);
+        left.GetType() == right.GetType() && left is not (decimal or ExactDecimal or double);
 
     /// <summary>Divides like-typed operands without widening or a floating-point intermediate.</summary>
     /// <param name="left">Dividend.</param>
@@ -49,7 +49,7 @@ internal static class SqlQuotient
         && (right switch
         {
             Int128 wide => wide == 0,
-            SqlExactDecimal exact => exact.Coefficient == 0,
+            ExactDecimal exact => exact.Coefficient == 0,
             _ => Convert.ToDecimal(right, System.Globalization.CultureInfo.InvariantCulture) == 0,
         });
 

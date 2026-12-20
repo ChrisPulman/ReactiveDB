@@ -376,6 +376,7 @@ nullability, exceptions and Native AOT serialization requirements.
 | `rows.Pivot(rowKey, columnKey, seed, add, token)` | Accumulate a dictionary of observed column values for each row key. |
 | `rows.Unpivot(keySelector, columns, includeNulls, token)` | Stream named measurements in selector order. |
 | `DatabaseSnapshot.QuerySql(sql, token)` | Query tables and views as asynchronous rows with named column values. |
+| [`ExactDecimal`](docs/Queries.md#exact-decimal-values) | Read and write exact DECIMAL values of up to 38 digits that `decimal` cannot hold. |
 | `DatabaseSchema.Register` | Register a typed table and source-generated recovery metadata. SQL-created tables need no registration. |
 | `DatabaseFile.OpenAsync(path, schema, token)` | Open or create a persistent database. |
 | `DatabaseFile.CheckpointAsync(token)` | Compact the checkpoint and prune covered journal segments. |
@@ -389,7 +390,7 @@ nullability, exceptions and Native AOT serialization requirements.
 | `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
 | `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |
-| [`ArrowIpc.ReadStreamAsync`](docs/arrow-ipc-stream.md) | Read integer, floating-point, Boolean and UTF-8 columns from an Arrow IPC stream without seeking. |
+| [`ArrowIpc.ReadStreamAsync`, `ReadFileAsync`, `WriteStreamAsync`, `WriteFileAsync`](docs/arrow-ipc-stream.md) | Read and write integer, floating-point, Boolean and UTF-8 columns as Arrow IPC streams or files. |
 | `TableStorage.SaveAsync`, `LoadAsync` | Persist standalone table snapshots. |
 
 Table and database write methods return the committed version. Pass cancellation tokens through queries, watchers and file operations. Use `await using` for an open `DatabaseFile`.

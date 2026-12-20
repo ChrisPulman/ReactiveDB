@@ -85,39 +85,14 @@ public sealed class ParquetNestedPlanTests
     {
         const int listDefinition = 7;
         const int listRepetition = 3;
-        await using var lists = new MemoryStream(Convert.FromBase64String(
-            "UEFSMRUEFTwVPEwVDBUEAAAeEAEAAABhAQUAYgEFPGMBAAAAZAEAAABlAQAAAGYVABVCFUQsFSQVBBUGFQYcGAFmGAFhFgYAAAAhLAcAAAAHbLInuwkACgEL"
-            + "QP/5/+f//zwAAAMFiIZoRDQWFQQVCBUMTBUCFQQAAAQMAQAAABUAFQQVCCwVBhUEFQgVCBwYBAEAAAAYBAEAAAAWAAAAAAIEAAMVAhmcSAxzcGFya19zY2hl"
-            + "bWEVBAA1AhgBYRUCFQYANQQYBGxpc3QVAgA1AhgHZWxlbWVudBUCFQYANQQYBGxpc3QVAgA1AhgHZWxlbWVudBUCFQYANQQYBGxpc3QVAgAVDCUCGAdlbGVt"
-            + "ZW50JQAAFQIlABgBYgAWBhkcGSwmCBwVDBklBgQZeAFhBGxpc3QHZWxlbWVudARsaXN0B2VsZW1lbnQEbGlzdAdlbGVtZW50FQIWJBbOARbQASYIPBgBZhgB"
-            + "YRYGABksFQQVBBUCABUAFQQVAgAAACbYARwVAhklCAQZGAFiFQIWBhZoFnAm2AE8GAQBAAAAGAQBAAAAFgAAGSwVBBUEFQIAFQAVBBUCAAAAFrYCFgYAGRwY"
-            + "KW9yZy5hcGFjaGUuc3Bhcmsuc3FsLnBhcnF1ZXQucm93Lm1ldGFkYXRhGK0CeyJ0eXBlIjoic3RydWN0IiwiZmllbGRzIjpbeyJuYW1lIjoiYSIsInR5cGUi"
-            + "OnsidHlwZSI6ImFycmF5IiwiZWxlbWVudFR5cGUiOnsidHlwZSI6ImFycmF5IiwiZWxlbWVudFR5cGUiOnsidHlwZSI6ImFycmF5IiwiZWxlbWVudFR5cGUi"
-            + "OiJzdHJpbmciLCJjb250YWluc051bGwiOnRydWV9LCJjb250YWluc051bGwiOnRydWV9LCJjb250YWluc051bGwiOnRydWV9LCJudWxsYWJsZSI6dHJ1ZSwi"
-            + "bWV0YWRhdGEiOnt9fSx7Im5hbWUiOiJiIiwidHlwZSI6ImludGVnZXIiLCJudWxsYWJsZSI6ZmFsc2UsIm1ldGFkYXRhIjp7fX1dfQAYSXBhcnF1ZXQtbXIg"
-            + "dmVyc2lvbiAxLjguMiAoYnVpbGQgYzY1MjI3ODg2MjllNTkwYTUzZWI3OTg3NGI5NWY2YzNmZjExZjE2YykAxQIAAFBBUjE="));
+        await using var lists = new MemoryStream(ParquetReferenceFixtures.NestedLists);
         var listPlan = ParquetNestedPlan.Create(await Parquet.ReadSchemaAsync(lists, default), default);
         await Assert.That(listPlan.Leaves.Count).IsEqualTo(Two);
         await Assert.That(string.Join("/", listPlan.Leaves[0].Path)).IsEqualTo("a/list/element/list/element/list/element");
         await Assert.That(listPlan.Leaves[0].MaxDefinitionLevel).IsEqualTo(listDefinition);
         await Assert.That(listPlan.Leaves[0].MaxRepetitionLevel).IsEqualTo(listRepetition);
         await Assert.That(string.Join(",", listPlan.Leaves[0].RepeatedAncestorDefinitionLevels)).IsEqualTo("2,4,6");
-        await using var maps = new MemoryStream(Convert.FromBase64String(
-            "UEFSMRUAFVYVVCwVDBUAFQYVBhwYAWYYAWEWAAAAACsYAgAAAAMAAwEGGKoKAQAAAGEBBQBiAQU8YwEAAABkAQAAAGUBAAAAZhUEFSgVLEwVChUEAAAUTAEA"
-            + "AAACAAAAAwAAAAQAAAAFAAAAFQAVMhU2LBUSFQQVBhUGHBgEBQAAABgEAQAAABYEAAAAGWAFAAAABQiAAgAHAAAABSQ1kgQAAAMDCKARFQAVKhUuLBUSFQAV"
-            + "BhUGHBgBARgBABYEAAAAFVAFAAAABQiAAgAHAAAABSQ1kgQAAF0VBBUIFQxMFQIVBAAABAwBAAAAFQAVBBUILBUMFQQVCBUIHBgEAQAAABgEAQAAABYAAAAA"
-            + "AgQAAxUEFRAVFEwVAhUEAAAIHAAAAAAAAPA/FQAVBBUILBUMFQQVCBUIHBgIAAAAAAAA8D8YCAAAAAAAAPA/FgAAAAACBAADFQIZrEgMc3Bhcmtfc2NoZW1h"
-            + "FQYANQIYAWEVAhUCADUEGAlrZXlfdmFsdWUVBAAVDCUAGANrZXklAAA1AhgFdmFsdWUVAhUCADUEGAlrZXlfdmFsdWUVBAAVAiUAGANrZXkAFQAlABgFdmFs"
-            + "dWUAFQIlABgBYgAVCiUAGAFjABYMGRwZXCYIHBUMGSUABhk4AWEJa2V5X3ZhbHVlA2tleRUCFgwWjAEWigEmCDwYAWYYAWEWAAAZHBUAFQAVAgAAACaSARwV"
-            + "AhklBgQZWAFhCWtleV92YWx1ZQV2YWx1ZQlrZXlfdmFsdWUDa2V5FQIWEha2ARa+ASaSATwYBAUAAAAYBAEAAAAWBAAZLBUEFQQVAgAVABUEFQIAAAAm0AIc"
-            + "FQAZJQAGGVgBYQlrZXlfdmFsdWUFdmFsdWUJa2V5X3ZhbHVlBXZhbHVlFQIWEhZgFmQm0AI8GAEBGAEAFgQAGRwVABUAFQIAAAAmtAMcFQIZJQQIGRgBYhUC"
-            + "FgwWaBZwJrQDPBgEAQAAABgEAQAAABYAABksFQQVBBUCABUAFQQVAgAAACakBBwVChklBAgZGAFjFQIWDBaAARaIASakBDwYCAAAAAAAAPA/GAgAAAAAAADw"
-            + "PxYAABksFQQVBBUCABUAFQQVAgAAABaKBRYMABkcGClvcmcuYXBhY2hlLnNwYXJrLnNxbC5wYXJxdWV0LnJvdy5tZXRhZGF0YRjhAnsidHlwZSI6InN0cnVj"
-            + "dCIsImZpZWxkcyI6W3sibmFtZSI6ImEiLCJ0eXBlIjp7InR5cGUiOiJtYXAiLCJrZXlUeXBlIjoic3RyaW5nIiwidmFsdWVUeXBlIjp7InR5cGUiOiJtYXAi"
-            + "LCJrZXlUeXBlIjoiaW50ZWdlciIsInZhbHVlVHlwZSI6ImJvb2xlYW4iLCJ2YWx1ZUNvbnRhaW5zTnVsbCI6ZmFsc2V9LCJ2YWx1ZUNvbnRhaW5zTnVsbCI6"
-            + "dHJ1ZX0sIm51bGxhYmxlIjp0cnVlLCJtZXRhZGF0YSI6e319LHsibmFtZSI6ImIiLCJ0eXBlIjoiaW50ZWdlciIsIm51bGxhYmxlIjpmYWxzZSwibWV0YWRh"
-            + "dGEiOnt9fSx7Im5hbWUiOiJjIiwidHlwZSI6ImRvdWJsZSIsIm51bGxhYmxlIjpmYWxzZSwibWV0YWRhdGEiOnt9fV19ABhJcGFycXVldC1tciB2ZXJzaW9u"
-            + "IDEuOC4yIChidWlsZCBjNjUyMjc4ODYyOWU1OTBhNTNlYjc5ODc0Yjk1ZjZjM2ZmMTFmMTZjKQDOAwAAUEFSMQ=="));
+        await using var maps = new MemoryStream(ParquetReferenceFixtures.NestedMaps);
         var mapPlan = ParquetNestedPlan.Create(await Parquet.ReadSchemaAsync(maps, default), default);
         const int mapLeafCount = 5;
         const int nestedMapDefinition = 4;

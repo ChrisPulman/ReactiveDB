@@ -69,7 +69,7 @@ internal record struct SqlInferredType
     /// <summary>Identifies supported scalar constants without invoking deferred expressions.</summary>
     /// <param name="value">Non-null cell.</param>
     /// <returns>Whether the value has a scalar declaration.</returns>
-    internal static bool IsScalar(object value) => value is decimal or SqlExactDecimal or SqlExtendedTemporal or NanosecondTimestamp || Types.ContainsKey(value.GetType());
+    internal static bool IsScalar(object value) => value is decimal or ExactDecimal or SqlExtendedTemporal or NanosecondTimestamp || Types.ContainsKey(value.GetType());
 
     /// <summary>Widens integral inputs and decimals without narrowing a later row.</summary>
     /// <param name="prior">Existing type or null.</param>
@@ -97,7 +97,7 @@ internal record struct SqlInferredType
 
         static bool Integral(Type type) => type == typeof(int) || type == typeof(long);
 
-        static bool Numeric(Type type) => Integral(type) || type == typeof(decimal) || type == typeof(SqlExactDecimal) || type == typeof(float) || type == typeof(double);
+        static bool Numeric(Type type) => Integral(type) || type == typeof(decimal) || type == typeof(ExactDecimal) || type == typeof(float) || type == typeof(double);
 
         static Type Widen(Type first, Type second)
         {
@@ -111,7 +111,7 @@ internal record struct SqlInferredType
                 return typeof(float);
             }
 
-            return first == typeof(SqlExactDecimal) || second == typeof(SqlExactDecimal) ? typeof(SqlExactDecimal) : typeof(decimal);
+            return first == typeof(ExactDecimal) || second == typeof(ExactDecimal) ? typeof(ExactDecimal) : typeof(decimal);
         }
     }
 
@@ -162,7 +162,7 @@ internal record struct SqlInferredType
         {
             scalar = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL(28,{_scale})");
         }
-        else if (type == typeof(SqlExactDecimal))
+        else if (type == typeof(ExactDecimal))
         {
             scalar = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL(38,{_scale})");
         }
@@ -255,7 +255,7 @@ internal record struct SqlInferredType
         {
             _scale = Math.Max(_scale, number.Scale);
         }
-        else if (value is SqlExactDecimal exact)
+        else if (value is ExactDecimal exact)
         {
             _scale = Math.Max(_scale, exact.Scale);
         }
