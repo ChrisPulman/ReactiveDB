@@ -16,7 +16,7 @@ public sealed class SqlVectorizedTopTests
     [Arguments("WHERE s = 'x' AND a > 0 ORDER BY b DESC LIMIT 2 OFFSET 1", "scan, filter, top n, projection")]
     [Arguments("WHERE s = 'y' OR a > 0 ORDER BY a LIMIT 4", "scan, filter, top n, projection")]
     [Arguments("ORDER BY a, b LIMIT 2", "none")]
-    [Arguments("ORDER BY s LIMIT 2", "none")]
+    [Arguments("ORDER BY s LIMIT 2", "scan, top n, projection")]
     [Arguments("ORDER BY s COLLATE nocase LIMIT 2", "none")]
     public async Task OrderedPlans(string clause, string operators)
     {

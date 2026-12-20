@@ -23,8 +23,7 @@ Published result rows remain independent of subsequent batches.
 ## Text filters and ordered pages
 
 A direct `VARCHAR` or `TEXT` column can be compared with a quoted string using
-`=`, `<>` or `!=` on either side of the comparison. Matching is ordinal and
-case-sensitive. Null values qualify for neither equality nor inequality. Use
+`=`, `<>`, `!=`, `<`, `<=`, `>` or `>=` in either operand order. `BETWEEN` includes both endpoints. Equality is ordinal and case-sensitive. Ranges and extrema use SQL binary Unicode order, including supplementary characters. A comparison with a null operand yields unknown. Two adjacent comparisons on the same text column can share one scan without an intermediate selection. Use
 `IS NULL` to include them. Explicit collations use the ordinary evaluator.
 
 ```sql
@@ -33,9 +32,9 @@ WHERE name <> 'retired' AND amount > 0
 ORDER BY amount DESC NULLS LAST LIMIT 25 OFFSET 10;
 ```
 
-For a bounded page ordered by a single stored INTEGER or BIGINT column, the
+For a bounded page ordered by a single stored INTEGER, BIGINT, DOUBLE, VARCHAR or TEXT column, the
 engine scans all matching batches and retains the best LIMIT + OFFSET rows.
-Equal keys keep input order. The example retains at most 35 candidates and
+Equal keys keep input order. Text keys are compared directly on retained rows so the heap holds no additional string copies. DOUBLE keys use the same decimal comparison domain as the row engine and order NaN above positive infinity. The example retains at most 35 candidates and
 skips the first ten when returning the page. Both ascending and descending
 sorts respect explicit null placement. Large offsets increase memory use.
 
@@ -43,9 +42,11 @@ Computed projections, unsupported predicates, other orderings, DISTINCT, windows
 percentage pagination retain their existing execution paths. Joins and general
 mapped asynchronous streams keep scalar execution. Aggregate lowering remains
 independent. EXPLAIN reports `scan, projection` or `scan, filter, projection`
-for direct scans. When integer ordering is lowered, the plan reports
+for direct scans. When bounded ordering is lowered, the plan reports
 `scan, top n, projection` or `scan, filter, top n, projection`. EXPLAIN
 ANALYZE also reports the number of nonempty batches.
+
+A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan, including when grouped by a nullable integer key. Nulls are skipped. An all-null group returns zero counts and null extrema. The distinct sets retain one entry per different non-null value in each group.
 
 `SqlVectorizedScanBenchmarks` compares ordinary row execution with lowered scans,
 filtered projections and bounded pages using identical input and SQL.

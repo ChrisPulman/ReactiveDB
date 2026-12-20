@@ -6,16 +6,16 @@ using System.Buffers;
 
 namespace ReactiveDB;
 
-/// <summary>Orders direct integer columns from typed scan batches.</summary>
+/// <summary>Orders direct numeric and text columns from typed scan batches.</summary>
 internal sealed partial class SqlVectorizedPlan
 {
-    /// <summary>Bound integer ordering slot.</summary>
+    /// <summary>Bound ordering slot.</summary>
     private int _orderSlot = -1;
 
     /// <summary>Requested ordering policy.</summary>
     private SqlOrder _scanOrder;
 
-    /// <summary>Binds a single stored integer ordering key.</summary>
+    /// <summary>Binds a single stored numeric or text ordering key.</summary>
     /// <param name="order">Requested keys.</param>
     /// <param name="reader">Direct key selector.</param>
     /// <returns>Whether the ordering can use typed batches.</returns>
@@ -26,12 +26,12 @@ internal sealed partial class SqlVectorizedPlan
             return false;
         }
 
-        _orderSlot = Slot(reader, true);
+        _orderSlot = Slot(reader, false, true);
         _scanOrder = order;
         return _orderSlot >= 0;
     }
 
-    /// <summary>Retains a stable bounded prefix from filtered integer batches.</summary>
+    /// <summary>Retains a stable bounded prefix from filtered typed batches.</summary>
     /// <param name="source">Input records.</param>
     /// <param name="limit">Page size.</param>
     /// <param name="offset">Skipped prefix.</param>
@@ -91,6 +91,16 @@ internal sealed partial class SqlVectorizedPlan
         return rows;
     }
 
+    /// <summary>Matches SQL decimal-normalized ties and its NaN-above-infinity ordering without boxing.</summary>
+    /// <param name="left">First DOUBLE key.</param>
+    /// <param name="right">Second DOUBLE key.</param>
+    /// <returns>SQL numeric comparison.</returns>
+    private static int CompareDouble(double left, double right) =>
+        left > (double)decimal.MinValue && left < (double)decimal.MaxValue
+        && right > (double)decimal.MinValue && right < (double)decimal.MaxValue
+            ? ((decimal)left).CompareTo((decimal)right)
+            : DoubleVectorKernel.Order(left, right);
+
     /// <summary>Retains the best prefix from one filtered typed batch.</summary>
     /// <param name="scan">Typed input.</param>
     /// <param name="records">Source rows.</param>
@@ -111,12 +121,12 @@ internal sealed partial class SqlVectorizedPlan
     {
         var (selection, scratch) = buffers;
         var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
-        var keys = scan.Integers(_orderSlot);
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
             var physical = _filter is null ? index : selection[index];
-            var item = new OrderedEntry(records[physical], keys.Value(physical), keys.IsValid(physical), position);
+            var (valid, key) = scan.OrderKey(_orderSlot, physical);
+            var item = new OrderedEntry(records[physical], key, valid, position);
             position++;
             if (heap.Count < capacity)
             {
@@ -135,7 +145,7 @@ internal sealed partial class SqlVectorizedPlan
         return position;
     }
 
-    /// <summary>Compares nullable integer keys and then stable positions.</summary>
+    /// <summary>Compares nullable typed keys and then stable positions.</summary>
     /// <param name="left">First retained row.</param>
     /// <param name="right">Second retained row.</param>
     /// <returns>Requested ordering comparison.</returns>
@@ -149,7 +159,17 @@ internal sealed partial class SqlVectorizedPlan
         var result = 0;
         if (left.Valid)
         {
-            result = _scanOrder.Descending ? right.Key.CompareTo(left.Key) : left.Key.CompareTo(right.Key);
+            var (offset, kind) = _columns[_orderSlot];
+            result = kind switch
+            {
+                SqlVectorizedKind.Text => SqlComparison.CompareText((string)left.Row.Values[offset]!, (string)right.Row.Values[offset]!),
+                SqlVectorizedKind.Double => CompareDouble(BitConverter.Int64BitsToDouble(left.Key), BitConverter.Int64BitsToDouble(right.Key)),
+                _ => left.Key.CompareTo(right.Key),
+            };
+            if (_scanOrder.Descending)
+            {
+                result = -result;
+            }
         }
 
         return result == 0 ? left.Position.CompareTo(right.Position) : result;
@@ -157,7 +177,7 @@ internal sealed partial class SqlVectorizedPlan
 
     /// <summary>One retained row with its typed key and stable position.</summary>
     /// <param name="Row">Source row.</param>
-    /// <param name="Key">Integer key.</param>
+    /// <param name="Key">Integer key or raw DOUBLE bits.</param>
     /// <param name="Valid">Key validity.</param>
     /// <param name="Position">Stable position.</param>
     private readonly record struct OrderedEntry(SqlRecord Row, long Key, bool Valid, long Position);

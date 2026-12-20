@@ -16,7 +16,7 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="columns">Bindings used for the row engine's filter.</param>
     /// <returns>The lowered plan, or null to keep the row engine.</returns>
     /// <remarks>Eligible: at most one INTEGER or BIGINT grouping column, no grouping sets, and only COUNT(*) or plain
-    /// COUNT/SUM/AVG/MIN/MAX or integral COUNT DISTINCT without aggregate FILTER. HAVING, output expressions and ordering still run on
+    /// COUNT/SUM/AVG/MIN/MAX or integral and text COUNT DISTINCT without aggregate FILTER. HAVING, output expressions and ordering still run on
     /// the completed groups exactly as on the row engine.</remarks>
     internal SqlVectorizedPlan? Vectorize(SqlLayout? layout, string filter, Dictionary<string, Func<T, object?>> columns)
     {

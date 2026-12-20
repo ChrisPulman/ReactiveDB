@@ -6,10 +6,10 @@ using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
 
-/// <summary>Integral distinct-count lowering and accumulation.</summary>
+/// <summary>Integral and ordinal text distinct-count lowering and accumulation.</summary>
 internal sealed partial class SqlVectorizedPlan
 {
-    /// <summary>Internal operation identifying integral distinct counts.</summary>
+    /// <summary>Internal operation identifying distinct counts.</summary>
     private const string DistinctOperation = "COUNT DISTINCT";
 
     /// <summary>Column slots requiring distinct sets.</summary>
@@ -31,10 +31,10 @@ internal sealed partial class SqlVectorizedPlan
         }
     }
 
-    /// <summary>Binds an integral COUNT DISTINCT argument.</summary>
+    /// <summary>Binds an integral or ordinal text COUNT DISTINCT argument.</summary>
     /// <param name="operation">Aggregate name.</param>
     /// <param name="reader">Input column reader.</param>
-    /// <returns>Whether a plain integral column can be counted.</returns>
+    /// <returns>Whether a plain integral or ordinal text column can be counted.</returns>
     private bool DistinctItem(string operation, object reader)
     {
         if (operation != CountOperation)
@@ -42,7 +42,7 @@ internal sealed partial class SqlVectorizedPlan
             return false;
         }
 
-        var slot = Slot(reader, true);
+        var slot = Slot(reader, true, true);
         if (slot < 0)
         {
             return false;
@@ -53,7 +53,7 @@ internal sealed partial class SqlVectorizedPlan
         return true;
     }
 
-    /// <summary>Accumulates non-null selected integral values in execution-local sets.</summary>
+    /// <summary>Accumulates non-null selected values in execution-local sets.</summary>
     /// <param name="scan">Current input columns.</param>
     /// <param name="run">Execution state.</param>
     /// <param name="selection">Selected row indices.</param>
@@ -62,7 +62,13 @@ internal sealed partial class SqlVectorizedPlan
     {
         foreach (var slot in _distinct!)
         {
-            var sets = run.Distinct ??= new DistinctValues?[_columns.Count];
+            if (_columns[slot].Kind == SqlVectorizedKind.Text)
+            {
+                AccumulateTextDistinct(scan, run, slot, selection, token);
+                continue;
+            }
+
+            var sets = run.Distinct ??= new DistinctValues<long>?[_columns.Count];
             var column = sets[slot] ??= new();
             var values = new VectorBatch<long>(scan.Integers(slot), selection);
             if (_key < 0)
@@ -87,19 +93,22 @@ internal sealed partial class SqlVectorizedPlan
     }
 
     /// <summary>Unique inputs for one column, with null keys stored separately from zero.</summary>
-    private sealed class DistinctValues
+    /// <typeparam name="T">Non-null stored value type.</typeparam>
+    /// <remarks>Default equality is exact for integers and ordinal for strings.</remarks>
+    private sealed class DistinctValues<T>
+        where T : notnull
     {
         /// <summary>Per-key sets for non-null integral keys.</summary>
-        private readonly Dictionary<long, HashSet<long>> _groups = [];
+        private readonly Dictionary<long, HashSet<T>> _groups = [];
 
         /// <summary>Gets the global or null-key set.</summary>
-        internal HashSet<long> Ungrouped { get; } = [];
+        internal HashSet<T> Ungrouped { get; } = [];
 
         /// <summary>Gets or initializes the input set for a key.</summary>
         /// <param name="key">Non-null key.</param>
         /// <returns>Set for this group.</returns>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        internal HashSet<long> Group(long key) => CollectionsMarshal.GetValueRefOrAddDefault(_groups, key, out _) ??= [];
+        internal HashSet<T> Group(long key) => CollectionsMarshal.GetValueRefOrAddDefault(_groups, key, out _) ??= [];
 
         /// <summary>Finishes a group without creating a set for all-null arguments.</summary>
         /// <param name="key">Grouping key.</param>
@@ -119,6 +128,6 @@ internal sealed partial class SqlVectorizedPlan
     private sealed partial class Run
     {
         /// <summary>Gets or sets distinct integral values indexed by column and nullable grouping key.</summary>
-        internal DistinctValues?[]? Distinct { get; set; }
+        internal DistinctValues<long>?[]? Distinct { get; set; }
     }
 }
