@@ -16,6 +16,8 @@ internal static class SqlBitCount
     internal static object Count(object value) => value switch
     {
         BitString bits => (object)(long)bits.CountOnes(),
+        UInt128 unsigned => (object)(short)UInt128.PopCount(unsigned),
+        BigInteger number => (int)BigInteger.PopCount(BigInteger.Abs(number)),
         Int128 wide => (object)(short)Int128.PopCount(wide),
         _ => CountNarrow(value),
     };

@@ -3,12 +3,16 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Numerics;
 
 namespace ReactiveDB;
 
-/// <summary>Exact signed 128-bit binomial coefficients.</summary>
+/// <summary>Exact fixed-width and extended binomial coefficients.</summary>
 internal static class SqlBinomial
 {
+    /// <summary>Conservative maximum exponent allowed by the decimal digit budget.</summary>
+    private const int MaximumSelection = 332_193;
+
     /// <summary>Computes a coefficient with cancellation before multiplication.</summary>
     /// <param name="left">Population.</param>
     /// <param name="right">Selection.</param>
@@ -20,6 +24,11 @@ internal static class SqlBinomial
         if (left is null || right is null)
         {
             return null;
+        }
+
+        if (SqlBigNumber.IsExtended(left) || SqlBigNumber.IsExtended(right))
+        {
+            return CalculateBig(SqlBigNumber.RequireInteger(left), SqlBigNumber.RequireInteger(right));
         }
 
         var n = Integer(left);
@@ -42,6 +51,41 @@ internal static class SqlBinomial
             var divisor = Gcd(numerator, i);
             numerator /= divisor;
             result = checked((result / (i / divisor)) * numerator);
+        }
+
+        return result;
+    }
+
+    /// <summary>Computes an arbitrary precision coefficient within the decimal digit budget.</summary>
+    /// <param name="n">Population.</param>
+    /// <param name="k">Selection.</param>
+    /// <returns>The exact coefficient.</returns>
+    /// <exception cref="OverflowException">Negative arguments or an oversized coefficient.</exception>
+    private static BigInteger CalculateBig(BigInteger n, BigInteger k)
+    {
+        if (n.Sign < 0 || k.Sign < 0)
+        {
+            throw new OverflowException("Binomial arguments must be nonnegative.");
+        }
+
+        if (k > n)
+        {
+            return BigInteger.Zero;
+        }
+
+        k = BigInteger.Min(k, n - k);
+        if (k >= MaximumSelection)
+        {
+            throw new OverflowException("Binomial result exceeds the decimal digit limit.");
+        }
+
+        // For the symmetric selection, C(n,k) >= 2^k bounds work before iteration.
+        var count = (int)k;
+        var start = n - k;
+        var result = BigInteger.One;
+        for (var i = 1; i <= count; i++)
+        {
+            result = SqlBigNumber.Checked((result * (start + i)) / i);
         }
 
         return result;

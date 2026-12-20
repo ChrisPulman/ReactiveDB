@@ -9,11 +9,12 @@ namespace Smoke;
 /// <summary>Runs the SQL binding and execution checks against one database.</summary>
 internal static class SqlExecutionChecks
 {
-    /// <summary>Checks macro scopes, windows and typed batch operators.</summary>
+    /// <summary>Checks macro scopes, windows, extended math and typed batch operators.</summary>
     /// <param name="database">Database shared by smoke checks.</param>
     /// <returns>Whether each operator produced the expected output.</returns>
     internal static async Task<bool> VerifyAsync(Database database) =>
         await MacroScopeChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await ExtendedMathChecks.VerifyAsync(database).ConfigureAwait(false)
         && await WindowOrdinalChecks.VerifyAsync(database).ConfigureAwait(false)
         && await VectorizedGroupChecks.VerifyAsync(database).ConfigureAwait(false)
         && await VectorizedSortChecks.VerifyAsync(database).ConfigureAwait(false);

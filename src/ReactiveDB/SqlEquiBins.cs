@@ -4,6 +4,7 @@
 
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Numerics;
 
 namespace ReactiveDB;
 
@@ -52,8 +53,10 @@ internal static class SqlEquiBins
             return null;
         }
 
-        var count = Convert.ToInt64(bins, CultureInfo.InvariantCulture);
-        if (count is <= 0 or > MaximumBins)
+        var count = Wide(bins)
+            ? SqlBigNumber.RequireInteger(bins)
+            : new BigInteger(Convert.ToInt64(bins, CultureInfo.InvariantCulture));
+        if (count <= 0 || count > MaximumBins)
         {
             throw new FormatException("Invalid histogram bin count.");
         }
@@ -70,13 +73,20 @@ internal static class SqlEquiBins
     /// <param name="count">Requested count.</param>
     /// <param name="nice">Round boundaries.</param>
     /// <returns>Ascending boundaries.</returns>
-    private static ReadOnlyCollection<object?> Numeric(object minimum, object maximum, int count, bool nice) =>
-        Integral(minimum) && Integral(maximum)
-            ? SqlEquiInteger.Create(Convert.ToInt64(minimum, CultureInfo.InvariantCulture), Convert.ToInt64(maximum, CultureInfo.InvariantCulture), count, nice)
-            : SqlEquiDouble.Create(Convert.ToDouble(minimum, CultureInfo.InvariantCulture), Convert.ToDouble(maximum, CultureInfo.InvariantCulture), count, nice);
+    private static ReadOnlyCollection<object?> Numeric(object minimum, object maximum, int count, bool nice)
+    {
+        if (!SqlBigNumber.IsInteger(minimum) || !SqlBigNumber.IsInteger(maximum))
+        {
+            return SqlEquiDouble.Create(SqlWideMath.ToDouble(minimum), SqlWideMath.ToDouble(maximum), count, nice);
+        }
 
-    /// <summary>Identifies signed integer-compatible inputs.</summary>
-    /// <param name="value">Input.</param>
-    /// <returns>Whether integral.</returns>
-    private static bool Integral(object value) => value is sbyte or byte or short or ushort or int or uint or long;
+        return Wide(minimum) || Wide(maximum)
+            ? SqlEquiBigInteger.Create(SqlBigNumber.RequireInteger(minimum), SqlBigNumber.RequireInteger(maximum), count, nice)
+            : SqlEquiInteger.Create(Convert.ToInt64(minimum, CultureInfo.InvariantCulture), Convert.ToInt64(maximum, CultureInfo.InvariantCulture), count, nice);
+    }
+
+    /// <summary>Identifies integers requiring the arbitrary precision interpolation domain.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Whether wide interpolation is required.</returns>
+    private static bool Wide(object value) => value is ulong or Int128 or UInt128 or BigInteger;
 }

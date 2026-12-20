@@ -2,7 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
+using System.Numerics;
 
 namespace ReactiveDB;
 
@@ -14,6 +14,9 @@ internal sealed class SqlDispersion
 
     /// <summary>Sum of squared deviations from the running mean.</summary>
     private double _squares;
+
+    /// <summary>Exact origin for wide integer observations, when present.</summary>
+    private BigInteger? _origin;
 
     /// <summary>Recognizes normalized dispersion operations.</summary>
     /// <param name="operation">Uppercase aggregate name.</param>
@@ -38,7 +41,17 @@ internal sealed class SqlDispersion
     /// <param name="count">Count including this value.</param>
     internal void Add(object value, long count)
     {
-        var number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+        const long threshold = 1L << 52;
+        if (_origin is null && value is BigInteger or UInt128 or Int128 or >= threshold or <= -threshold or >= (ulong)threshold)
+        {
+            _origin = SqlBigNumber.Integer(value);
+            if (count > 1)
+            {
+                _mean -= (double)_origin.Value;
+            }
+        }
+
+        var number = Offset(value);
         var delta = number - _mean;
         _mean += delta / count;
         _squares += delta * (number - _mean);
@@ -71,5 +84,20 @@ internal sealed class SqlDispersion
         }
 
         return operation.StartsWith("STDDEV", StringComparison.Ordinal) ? Math.Sqrt(variance) : variance;
+    }
+
+    /// <summary>Converts integral offsets exactly before projecting them to floating point.</summary>
+    /// <param name="value">Non-null numeric observation.</param>
+    /// <returns>Observation relative to the wide integer origin, if any.</returns>
+    private double Offset(object value)
+    {
+        if (_origin is not { } origin)
+        {
+            return SqlWideMath.ToDouble(value);
+        }
+
+        return value is float or double or decimal or ExactDecimal
+            ? SqlWideMath.ToDouble(value) - (double)origin
+            : (double)(SqlBigNumber.Integer(value) - origin);
     }
 }
