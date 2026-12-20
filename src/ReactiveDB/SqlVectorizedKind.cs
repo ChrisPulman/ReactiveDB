@@ -15,4 +15,6 @@ internal enum SqlVectorizedKind
 
     /// <summary>DOUBLE, stored as <see cref="double"/>.</summary>
     Double = 2,
+    /// <summary>Ordinal text lanes.</summary>
+    Text = 3,
 }

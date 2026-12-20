@@ -18,11 +18,14 @@ internal sealed class SqlVectorizedScan : IDisposable
     /// <summary>Record offset and stored type of each slot.</summary>
     private readonly (int Offset, SqlVectorizedKind Kind)[] _columns;
 
-    /// <summary>Integer values by slot; empty for double slots.</summary>
+    /// <summary>Integer values by slot. Empty for other types.</summary>
     private readonly long[][] _integers;
 
-    /// <summary>Double values by slot; empty for integer slots.</summary>
+    /// <summary>Double values by slot. Empty for other types.</summary>
     private readonly double[][] _doubles;
+
+    /// <summary>Nullable text lanes by slot.</summary>
+    private readonly string?[][] _texts;
 
     /// <summary>Non-null row bits by slot.</summary>
     private readonly ulong[][] _validity;
@@ -37,12 +40,15 @@ internal sealed class SqlVectorizedScan : IDisposable
         _columns = columns;
         _integers = new long[columns.Length][];
         _doubles = new double[columns.Length][];
+        _texts = new string?[columns.Length][];
         _validity = new ulong[columns.Length][];
         for (var slot = 0; slot < columns.Length; slot++)
         {
             var real = columns[slot].Kind == SqlVectorizedKind.Double;
-            _integers[slot] = real ? [] : ArrayPool<long>.Shared.Rent(Capacity);
+            var text = columns[slot].Kind == SqlVectorizedKind.Text;
+            _integers[slot] = real || text ? [] : ArrayPool<long>.Shared.Rent(Capacity);
             _doubles[slot] = real ? ArrayPool<double>.Shared.Rent(Capacity) : [];
+            _texts[slot] = text ? ArrayPool<string?>.Shared.Rent(Capacity) : [];
             _validity[slot] = new ulong[Words];
         }
     }
@@ -64,6 +70,10 @@ internal sealed class SqlVectorizedScan : IDisposable
             {
                 ArrayPool<double>.Shared.Return(_doubles[slot], clearArray: true);
             }
+            else if (_columns[slot].Kind == SqlVectorizedKind.Text)
+            {
+                ArrayPool<string?>.Shared.Return(_texts[slot], clearArray: true);
+            }
             else
             {
                 ArrayPool<long>.Shared.Return(_integers[slot], clearArray: true);
@@ -82,6 +92,11 @@ internal sealed class SqlVectorizedScan : IDisposable
         foreach (var mask in _validity)
         {
             Array.Clear(mask);
+        }
+
+        foreach (var texts in _texts)
+        {
+            Array.Clear(texts);
         }
 
         Count = 0;
@@ -136,7 +151,13 @@ internal sealed class SqlVectorizedScan : IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal VectorColumn<double> Doubles(int slot) => VectorColumns.Flat<double>(_doubles[slot].AsMemory(0, Count), _validity[slot]);
 
-    /// <summary>Copies one record into every slot.</summary>
+    /// <summary>Gets nullable text lanes of the current batch.</summary>
+    /// <param name="slot">Text slot.</param>
+    /// <returns>Borrowed text lanes.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ReadOnlySpan<string?> Texts(int slot) => _texts[slot].AsSpan(0, Count);
+
+    /// <summary>Copies stored record lanes.</summary>
     /// <param name="values">Stored record values.</param>
     /// <param name="row">Batch row.</param>
     private void Read(object?[] values, int row)
@@ -150,7 +171,11 @@ internal sealed class SqlVectorizedScan : IDisposable
             }
 
             _validity[slot][row / VectorColumns.BitsPerWord] |= 1UL << (row % VectorColumns.BitsPerWord);
-            if (kind == SqlVectorizedKind.Double)
+            if (kind == SqlVectorizedKind.Text)
+            {
+                _texts[slot][row] = (string)value;
+            }
+            else if (kind == SqlVectorizedKind.Double)
             {
                 _doubles[slot][row] = (double)value;
             }

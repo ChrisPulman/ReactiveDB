@@ -2,7 +2,38 @@
 
 ReactiveDB remains under development. Production readiness requires evidence for every open release blocker below, including the full engine scope already requested for this project. Passing coverage alone does not establish correctness, durability or operational suitability.
 
-The blocker tables list open work only. Each task gets its own worktree, agent and reviewable PR. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
+The blocker tables list open work only. Use separate worktrees and agents for independent tasks. Group related changes into larger PRs so they share a CI run. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
+
+## Status on 20 December 2026
+
+**Five requirements remain open.** R14, R15, R18 and R19 are active engineering
+work. R25 is deferred. The other 20 requirements have closed tracking issues,
+but the integrated release candidate still needs a fresh review of R01–R24.
+Issue counts measure tracking status, not the percentage of product functionality delivered.
+
+| Requirement | Evidence available | Work still needed |
+| --- | --- | --- |
+| R14 | [PR #613](https://github.com/ChrisPulman/ReactiveDB/pull/613) added prepared statements, session variables, extended string literals and lateral calendar series. | Complete [SQL conformance](SqlConformance.md) cases for catalog commands, aggregate and window syntax, and recursive query semantics, including errors and resource limits. |
+| R15 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added time-zone-aware bucketing and list comprehensions. [PR #616](https://github.com/ChrisPulman/ReactiveDB/pull/616) covers unsigned 128-bit and arbitrary-precision integer handling. | Finish the [type and function inventory](TypeFunctionConformanceInventory.md), including collation propagation across joins, nested result inference, and persistence checks. |
+| R18 | [PR #612](https://github.com/ChrisPulman/ReactiveDB/pull/612) added null filters, grouped DOUBLE reductions and integral distinct counts. This change adds [ordinal text filters and bounded integer ordering](SqlVectorizedScans.md). | Verify the remaining [operator matrix](vectorized-execution.md), including computed projections, joins, general sorting, windows and recursion. Measure allocations, cancellation and spill behavior against the row engine. |
+| R19 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. | Complete Parquet field-ID projection and the remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
+| R25 | [PR #607](https://github.com/ChrisPulman/ReactiveDB/pull/607) provides telemetry batching and committed snapshot caching. | Before starting release acceptance, verify R01–R24 in full. Include concurrent ingestion and recovery, SQLite access and migration, cache consistency, and secure multi-client links in the deployment review. |
+
+### Interoperability boundary
+
+- [SQLite snapshots](SqliteSnapshots.md) support offline, read-only schema and
+  rowid table access. [Typed migration](SqliteMigration.md) imports one table
+  at a time into an explicitly defined destination. Live SQLite access, WAL
+  replay, writing back, automatic schema translation, virtual tables and
+  `WITHOUT ROWID` tables remain outside this path.
+- [SQL file transfers](sql-copy.md) cover CSV, JSON, JSON Lines and Parquet
+  under a host-configured local root. SQL `COPY` has a narrower type range than
+  the managed Parquet APIs. [Arrow IPC](ArrowManagedBatch.md) uses managed
+  stream and file APIs. Application-provided streams also support bounded
+  UTF-8 text and binary reads.
+- File exchange does not establish live database connectivity. There are no
+  bundled PostgreSQL, MySQL or SQL Server connectors. The deployment audit
+  must separately verify linked databases, transport and client isolation.
 
 ## Release acceptance evidence
 
@@ -22,17 +53,7 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 - [M6 – Performance & Security](https://github.com/ChrisPulman/ReactiveDB/milestone/6)
 - [M7 – Production Release](https://github.com/ChrisPulman/ReactiveDB/milestone/7)
 
-## Recovery and correctness blockers
-
-| ID | Open task | Required completion evidence |
-| --- | --- | --- |
-
-## API and platform blockers
-
-| ID | Open task | Required completion evidence |
-| --- | --- | --- |
-
-### Completed API evidence
+## Recorded API evidence
 
 **R13 ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)).** The
 [public API review](api-review.md) records contracts for 71 named exported types
@@ -41,7 +62,7 @@ and 379 public member entries on each target. The
 assemblies with the latest published release and rejects per-framework API
 removals. The released baseline for this review was `0.0.1-alpha.3`.
 
-The [packaged example gate](api-compatibility.md#compile-documented-c-examples)
+At the time of the R13 review, the [packaged example gate](api-compatibility.md#compile-documented-c-examples)
 compiled all 33 C# blocks as 22 programs on each target. Local Windows x64
 verification passed the warnings-as-errors solution build, the packaged
 Native AOT consumer runs, and 5,960 TUnit tests with exact 100% library line
@@ -83,8 +104,8 @@ with R18. Known limits are listed in the optimization guide.
 [CI performance gate](end-to-end-benchmarks.md#ci-performance-gate) measures
 ten end-to-end read, write, join, aggregation and recovery workloads at two
 sizes, plus two scalar SQL microbenchmarks, on hosted Linux, Windows and macOS.
-Main and the candidate run in four balanced alternating rounds on the same
+The PR base revision and the candidate run in four balanced alternating rounds on the same
 runner. The agreed limits fail a case when its median time per operation is
-more than 15% above `main`, or its median allocated bytes are more than 10%
-above `main`. Raw samples, host details and the comparison are kept as CI
+more than 15% above the base revision, or its median allocated bytes are more
+than 10% above that revision. Raw samples, host details and the comparison are kept as CI
 artifacts.
