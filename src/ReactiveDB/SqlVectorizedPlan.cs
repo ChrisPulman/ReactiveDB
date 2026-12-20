@@ -208,13 +208,20 @@ internal sealed partial class SqlVectorizedPlan
             return false;
         }
 
-        var slot = Slot(reader, false);
+        var slot = Slot(reader, false, !sum);
         if (slot < 0)
         {
             return false;
         }
 
         _items.Add((operation, slot));
+        if (_columns[slot].Kind == SqlVectorizedKind.Text)
+        {
+            _ = (_textSlots ??= []).Add(slot);
+            _extrema[slot] |= extrema;
+            return true;
+        }
+
         _reduced[slot] = true;
         _sums[slot] |= sum;
         _extrema[slot] |= extrema;
@@ -224,7 +231,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Finds or adds the slot of a table column.</summary>
     /// <param name="reader">Bound column reader.</param>
     /// <param name="integer">Whether only INTEGER and BIGINT are accepted.</param>
-    /// <param name="text">Whether text slots may be bound for a filter.</param>
+    /// <param name="text">Whether ordinal text slots may be bound.</param>
     /// <returns>Slot, or -1 for other readers and types.</returns>
     private int Slot(object reader, bool integer, bool text = false)
     {
@@ -270,6 +277,11 @@ internal sealed partial class SqlVectorizedPlan
             selection = run.Selection.AsMemory(0, _filter.Evaluate(scan, null, run.Selection, run.Scratch, _mode, token));
         }
 
+        if (_textSlots is not null)
+        {
+            ReduceText(scan, run, selection, token);
+        }
+
         if (_distinct is not null)
         {
             AccumulateDistinct(scan, run, selection, token);
@@ -281,6 +293,16 @@ internal sealed partial class SqlVectorizedPlan
             return;
         }
 
+        ReduceGlobal(scan, run, selection, token);
+    }
+
+    /// <summary>Reduces the global numeric columns in one selected batch.</summary>
+    /// <param name="scan">Typed source vectors.</param>
+    /// <param name="run">Execution state.</param>
+    /// <param name="selection">Selected positions, or all rows.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    private void ReduceGlobal(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
+    {
         run.Rows += selection?.Length ?? scan.Count;
         for (var slot = 0; slot < _columns.Count; slot++)
         {
@@ -392,7 +414,8 @@ internal sealed partial class SqlVectorizedPlan
             values[start + index] = slot switch
             {
                 < 0 => rows,
-                _ when operation == DistinctOperation => run.Distinct![slot]!.Count(key),
+                _ when operation == DistinctOperation => DistinctCount(run, slot, key),
+                _ when _columns[slot].Kind == SqlVectorizedKind.Text => run.TextGroups![slot]!.Result(key, operation),
                 _ when _key < 0 => Result(run, operation, slot, run.Integers[slot].Result),
                 _ when _columns[slot].Kind == SqlVectorizedKind.Double => run.DoubleGroups![slot]!.Result(key, operation),
                 _ => Result(run, operation, slot, states[slot][group].Reduction),

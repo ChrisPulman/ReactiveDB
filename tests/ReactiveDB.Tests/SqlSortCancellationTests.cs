@@ -96,9 +96,8 @@ public sealed class SqlSortCancellationTests
     /// <summary>A table scan yields to the thread pool after each scan batch, so a rejecting filter cannot hold a dedicated caller thread.</summary>
     /// <returns>Assertion completion.</returns>
     /// <remarks>
-    /// A yield releases the caller, but when the pool resumes the scan before the caller has awaited the pending row the caller
-    /// legitimately continues synchronously until the next batch boundary. The scan therefore spans several batches and the
-    /// handoff is asserted to occur at a batch boundary and to be final.
+    /// The first pool continuation waits for the dedicated caller to return its pending task.
+    /// This prevents a fast worker from completing MoveNextAsync before the caller can await it.
     /// </remarks>
     [Test]
     public async Task TableScanLeavesTheCallerAtABatchBoundary()
@@ -110,12 +109,24 @@ public sealed class SqlSortCancellationTests
         var onCaller = new List<bool>(Rows);
         var columns = new Dictionary<string, Func<int, object?>>(StringComparer.OrdinalIgnoreCase) { ["v"] = Record };
         var rows = table.ReadAsync(CancellationToken.None);
-        var results = await OnDedicatedThread(() => rows.QuerySql("SELECT v FROM t WHERE v < 0", columns, CancellationToken.None).ToArrayAsync().AsTask());
+        var boundary = new AsyncLocal<Lock?>(static change =>
+        {
+            if (change.ThreadContextChanged && change.CurrentValue is { } gate)
+            {
+                using var scope = gate.EnterScope();
+            }
+        });
+        var results = await OnDedicatedThread(() =>
+        {
+            var gate = new Lock();
+            using var scope = gate.EnterScope();
+            boundary.Value = gate;
+            return rows.QuerySql("SELECT v FROM t WHERE v < 0", columns, CancellationToken.None).ToArrayAsync().AsTask();
+        });
         var handoff = onCaller.IndexOf(false);
         await Assert.That(results).IsEmpty();
         await Assert.That(onCaller.Count).IsEqualTo(Rows);
-        await Assert.That(handoff).IsGreaterThanOrEqualTo(AsyncWork.ScanBatch - 1);
-        await Assert.That((handoff + 1) % AsyncWork.ScanBatch).IsEqualTo(0);
+        await Assert.That(handoff).IsEqualTo(AsyncWork.ScanBatch - 1);
         await Assert.That(onCaller.LastIndexOf(true)).IsEqualTo(handoff - 1);
 
         object? Record(int row)

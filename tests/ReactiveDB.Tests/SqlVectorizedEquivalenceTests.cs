@@ -16,6 +16,10 @@ public sealed class SqlVectorizedEquivalenceTests
     /// <summary>Queries that lower, with their EXPLAIN value.</summary>
     private static readonly (string Sql, string Operators)[] Lowered =
     [
+        ("SELECT COUNT(*) AS c FROM t WHERE s < 'z'", SqlVectorizedFixture.FilteredAggregate),
+        ("SELECT a FROM t WHERE s > 'w'", "scan, filter, projection"),
+        ("SELECT COUNT(s) AS c FROM t", SqlVectorizedFixture.Aggregate),
+        ("SELECT k, MIN(s) AS lo, MAX(s) AS hi, COUNT(s) AS c FROM t WHERE a > 0 GROUP BY k", SqlVectorizedFixture.FilteredGrouped),
         ("SELECT COUNT(*) AS c FROM t WHERE s = 'x'", SqlVectorizedFixture.FilteredAggregate),
         ("SELECT a FROM t WHERE a > 3 ORDER BY a LIMIT 3", "scan, filter, top n, projection"),
         ("SELECT COUNT(*) AS c, COUNT(a) AS ca, SUM(a) AS s, AVG(a) AS v, MIN(a) AS lo, MAX(a) AS hi FROM t", SqlVectorizedFixture.Aggregate),
@@ -54,10 +58,8 @@ public sealed class SqlVectorizedEquivalenceTests
         "SELECT d, COUNT(*) AS c FROM t GROUP BY d ORDER BY d LIMIT 5",
         "SELECT COUNT(*) AS c FROM t WHERE a > 1.5",
         "SELECT COUNT(*) AS c FROM t WHERE a + 1 > 2",
-        "SELECT COUNT(*) AS c FROM t WHERE s < 'z'",
         "SELECT SUM(a + 1) AS s FROM t",
         "SELECT MEDIAN(a) AS m FROM t",
-        "SELECT COUNT(s) AS c FROM t",
         "SELECT a, b FROM t WHERE a > 3 ORDER BY a, b LIMIT 3",
         "SELECT SUM(x) AS s FROM (VALUES (1), (2)) v(x)",
     ];

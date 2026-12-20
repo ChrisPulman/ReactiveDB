@@ -16,10 +16,11 @@ public sealed class SqlVectorizedTextTests
         var output = new int[values.Length];
         var duplicates = new int[values.Length];
         var token = CancellationToken.None;
-        await Assert.That(SqlOrdinalTextSelection.Filter(values, null, false, null, output, token)).IsEqualTo(0);
-        await Assert.That(() => SqlOrdinalTextSelection.Filter(values, "x", true, null, [], token)).Throws<ArgumentException>();
-        await Assert.That(() => SqlOrdinalTextSelection.Filter(values, "x", true, new[] { values.Length }, output, token)).Throws<ArgumentException>();
-        await Assert.That(() => SqlOrdinalTextSelection.Filter(values, "x", true, duplicates, output, token)).Throws<ArgumentException>();
+        await Assert.That(() => SqlOrdinalTextSelection.Filter(values, "x", (VectorComparison)(-1), null, output, token)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(SqlOrdinalTextSelection.Filter(values, null, VectorComparison.NotEqual, null, output, token)).IsEqualTo(0);
+        await Assert.That(() => SqlOrdinalTextSelection.Filter(values, "x", VectorComparison.Equal, null, [], token)).Throws<ArgumentException>();
+        await Assert.That(() => SqlOrdinalTextSelection.Filter(values, "x", VectorComparison.Equal, new[] { values.Length }, output, token)).Throws<ArgumentException>();
+        await Assert.That(() => SqlOrdinalTextSelection.Filter(values, "x", VectorComparison.Equal, duplicates, output, token)).Throws<ArgumentException>();
     }
 
     /// <summary>Text comparisons preserve null semantics, quoting and ordinal case distinctions.</summary>
