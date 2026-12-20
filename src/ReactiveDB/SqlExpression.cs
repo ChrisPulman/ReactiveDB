@@ -693,7 +693,13 @@ internal sealed partial class SqlExpression<T>(
                 || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC" || SqlClock.Function(upper) is not null);
         }
 
-        return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper) : ContextCall(name, upper);
+        var separator = name.IndexOf(SqlSchemaNames.Separator, StringComparison.Ordinal);
+        if (separator >= 0 && SqlCatalogFunctions.UsesPath(upper[..separator]))
+        {
+            return CatalogCall(upper[..separator], Array.AsReadOnly(name[(separator + 1)..].Split(SqlSchemaNames.Separator)));
+        }
+
+        return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper, SqlCatalogFunctions.SearchPath) : ContextCall(name, upper);
     }
 
     /// <summary>Resolves mapped columns and catalog keywords.</summary>
@@ -703,8 +709,9 @@ internal sealed partial class SqlExpression<T>(
 
     /// <summary>Binds a catalog context function.</summary>
     /// <param name="name">Function name.</param>
+    /// <param name="path">Immutable path at binding time.</param>
     /// <returns>Reader.</returns>
-    private Func<T, object?> CatalogCall(string name)
+    private Func<T, object?> CatalogCall(string name, IReadOnlyList<string> path)
     {
         Advance();
         if (name == "IN_SEARCH_PATH")
@@ -713,14 +720,14 @@ internal sealed partial class SqlExpression<T>(
             Require(",");
             var schema = Value();
             Require(")");
-            return row => SqlCatalogFunctions.InSearchPath(catalog(row), schema(row));
+            return row => SqlCatalogFunctions.InSearchPath(path, catalog(row), schema(row));
         }
 
         if (name == "CURRENT_SCHEMAS")
         {
             var include = Value();
             Require(")");
-            return row => SqlCatalogFunctions.Schemas(include(row));
+            return row => SqlCatalogFunctions.Schemas(path, include(row));
         }
 
         Require(")");

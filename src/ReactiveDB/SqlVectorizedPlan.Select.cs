@@ -12,7 +12,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Whether this plan streams direct projections rather than reducing rows.</summary>
     private bool _projection;
 
-    /// <summary>Binds a direct-column scan with an optional integer predicate.</summary>
+    /// <summary>Binds a direct-column scan with an optional typed predicate.</summary>
     /// <typeparam name="T">Source row type.</typeparam>
     /// <param name="layout">Direct table layout, or null for other sources.</param>
     /// <param name="names">Projected labels.</param>

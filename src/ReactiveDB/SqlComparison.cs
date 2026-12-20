@@ -43,6 +43,18 @@ internal static class SqlComparison
     /// <returns>The normalized scalar.</returns>
     internal static object? PromoteDate(object? value) => value is DateOnly date ? date.ToDateTime(TimeOnly.MinValue) : value;
 
+    /// <summary>Compares text in binary UTF-8 order without allocating encoded buffers.</summary>
+    /// <param name="text">Left value.</param>
+    /// <param name="other">Right value.</param>
+    /// <returns>Relative order.</returns>
+    internal static int CompareText(string text, string other)
+    {
+        var common = text.AsSpan().CommonPrefixLength(other.AsSpan());
+        return common == Math.Min(text.Length, other.Length)
+            ? text.Length.CompareTo(other.Length)
+            : ScalarOrder(text[common]).CompareTo(ScalarOrder(other[common]));
+    }
+
     /// <summary>Compares scalar and nested values using SQL null ordering.</summary>
     /// <param name="left">First value.</param>
     /// <param name="right">Second value.</param>
@@ -137,18 +149,6 @@ internal static class SqlComparison
         }
 
         throw new InvalidOperationException("SQL values must have compatible comparable types.");
-    }
-
-    /// <summary>Compares text in binary UTF-8 order without allocating encoded buffers.</summary>
-    /// <param name="text">Left value.</param>
-    /// <param name="other">Right value.</param>
-    /// <returns>Relative order.</returns>
-    private static int CompareText(string text, string other)
-    {
-        var common = text.AsSpan().CommonPrefixLength(other.AsSpan());
-        return common == Math.Min(text.Length, other.Length)
-            ? text.Length.CompareTo(other.Length)
-            : ScalarOrder(text[common]).CompareTo(ScalarOrder(other[common]));
     }
 
     /// <summary>Ranks supplementary characters after the BMP at the first differing UTF-16 code unit.</summary>

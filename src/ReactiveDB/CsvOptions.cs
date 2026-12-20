@@ -13,7 +13,20 @@ public sealed class CsvOptions
     /// <param name="quote">Quoting character.</param>
     /// <exception cref="ArgumentOutOfRangeException">A syntax character is invalid.</exception>
     public CsvOptions(char delimiter, char quote)
+        : this(delimiter, quote, string.Empty)
     {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="CsvOptions"/> class.</summary>
+    /// <param name="delimiter">Field separator.</param>
+    /// <param name="quote">Quoting character.</param>
+    /// <param name="nullString">Unquoted text representing null.</param>
+    /// <exception cref="ArgumentException">A marker contains syntax characters.</exception>
+    /// <exception cref="ArgumentNullException">The marker is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A syntax character is invalid.</exception>
+    public CsvOptions(char delimiter, char quote, string nullString)
+    {
+        ArgumentNullException.ThrowIfNull(nullString);
         if ((char.IsControl(delimiter) && delimiter != '\t') || char.IsSurrogate(delimiter))
         {
             throw new ArgumentOutOfRangeException(nameof(delimiter));
@@ -24,12 +37,21 @@ public sealed class CsvOptions
             throw new ArgumentOutOfRangeException(nameof(quote));
         }
 
+        if (nullString.AsSpan().ContainsAny([delimiter, quote, '\r', '\n']))
+        {
+            throw new ArgumentException("A null marker cannot contain CSV syntax characters.", nameof(nullString));
+        }
+
+        NullString = nullString;
         Delimiter = delimiter;
         Quote = quote;
     }
 
     /// <summary>Gets the standard comma and double quote dialect.</summary>
     public static CsvOptions Default { get; } = new(',', '"');
+
+    /// <summary>Gets the unquoted text representing null.</summary>
+    public string NullString { get; }
 
     /// <summary>Gets the field separator.</summary>
     public char Delimiter { get; }

@@ -139,6 +139,10 @@ public static class Csv
             {
                 AppendField(value, buffer, options, cancellationToken);
             }
+            else
+            {
+                _ = buffer.Append(options.NullString);
+            }
         }
 
         _ = buffer.Append('\n');
@@ -151,7 +155,7 @@ public static class Csv
     /// <param name="cancellationToken">Cancellation request.</param>
     private static void AppendField(string value, StringBuilder buffer, CsvOptions options, CancellationToken cancellationToken)
     {
-        if (value.Length > 0 && !NeedsQuotes(value, options, cancellationToken))
+        if (!value.Equals(options.NullString, StringComparison.Ordinal) && !NeedsQuotes(value, options, cancellationToken))
         {
             for (var offset = 0; offset < value.Length; offset += BufferSize)
             {
@@ -323,7 +327,8 @@ public static class Csv
         /// <summary>Finalizes a field.</summary>
         private void Field()
         {
-            _fields.Add(_closed || _text.Length > 0 ? _text.ToString() : null);
+            var text = _text.ToString();
+            _fields.Add(!_closed && text.Equals(options.NullString, StringComparison.Ordinal) ? null : text);
             _ = _text.Clear();
             _closed = false;
         }

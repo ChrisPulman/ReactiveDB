@@ -42,7 +42,7 @@ internal sealed class SqlVectorizedPredicate
 
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for ordinal text.</summary>
     /// <param name="slot">Text slot.</param>
-    /// <param name="comparison">Equality or inequality.</param>
+    /// <param name="comparison">SQL comparison operation.</param>
     /// <param name="text">Decoded constant.</param>
     private SqlVectorizedPredicate(int slot, VectorComparison comparison, string text) => (_slot, _comparison, _text) = (slot, comparison, text);
 
@@ -104,12 +104,17 @@ internal sealed class SqlVectorizedPredicate
 
             if (_text is not null)
             {
-                return SqlOrdinalTextSelection.Filter(scan.Texts(_slot), _text, _comparison == VectorComparison.Equal, input, destination, token);
+                return SqlOrdinalTextSelection.Filter(scan.Texts(_slot), _text, _comparison, input, destination, token);
             }
 
             return _double is not null
                 ? _double.Filter(new(scan.Doubles(_slot), input), _comparison, mode, destination, token)
                 : VectorOperators.Filter<long, Int64VectorKernel>(new(scan.Integers(_slot), input), _comparison, _constant, mode, destination, token);
+        }
+
+        if (_buffer < 0)
+        {
+            return SqlOrdinalTextSelection.Filter(scan.Texts(_left._slot), _left._text, _left._comparison, input, destination, token, (_right!._text!, _right._comparison));
         }
 
         var first = scratch[_buffer];
@@ -407,7 +412,7 @@ internal sealed class SqlVectorizedPredicate
             var left = Unit();
             while (Take("AND"))
             {
-                left = new(left, Unit(), false, Reserve(1));
+                left = Conjoin(left, Unit());
             }
 
             return left;
@@ -428,6 +433,16 @@ internal sealed class SqlVectorizedPredicate
             _depth--;
             _failed |= !Take(")");
             return inner;
+        }
+
+        /// <summary>Combines two comparisons on the same text slot without an intermediate selection.</summary>
+        /// <param name="left">First operand.</param>
+        /// <param name="right">Second operand.</param>
+        /// <returns>Conjunction with a negative scratch index for a fused text scan.</returns>
+        private SqlVectorizedPredicate Conjoin(SqlVectorizedPredicate left, SqlVectorizedPredicate right)
+        {
+            var fused = left._text is not null && right._text is not null && left._slot == right._slot;
+            return new(left, right, false, fused ? -1 : Reserve(1));
         }
 
         /// <summary>Parses a column compared with a number in either order, or a column BETWEEN two numbers.</summary>
@@ -451,7 +466,7 @@ internal sealed class SqlVectorizedPredicate
                 var conjunction = Take("AND");
                 var high = Literal();
                 _failed |= !conjunction;
-                return new(Leaf(column, VectorComparison.GreaterOrEqual, low), Leaf(column, VectorComparison.LessOrEqual, high), false, Reserve(1));
+                return Conjoin(Leaf(column, VectorComparison.GreaterOrEqual, low), Leaf(column, VectorComparison.LessOrEqual, high));
             }
 
             var comparison = Comparison(Next(), swapped);
@@ -484,7 +499,7 @@ internal sealed class SqlVectorizedPredicate
             return new(slot, comparison, constant);
         }
 
-        /// <summary>Binds an ordinal equality literal.</summary>
+        /// <summary>Binds a binary SQL text comparison literal.</summary>
         /// <param name="slot">Text slot.</param>
         /// <param name="comparison">Requested comparison.</param>
         /// <param name="literal">Quoted SQL literal.</param>
@@ -492,7 +507,7 @@ internal sealed class SqlVectorizedPredicate
         private SqlVectorizedPredicate TextLeaf(int slot, VectorComparison comparison, string literal)
         {
             var quoted = literal.Length >= 2 && literal[0] == '\'' && literal[^1] == '\'';
-            _failed |= comparison is not (VectorComparison.Equal or VectorComparison.NotEqual) || !quoted;
+            _failed |= !quoted;
             return new(slot, comparison, quoted ? SqlStringLiteral.Read(literal) : string.Empty);
         }
 

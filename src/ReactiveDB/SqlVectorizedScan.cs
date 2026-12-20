@@ -49,7 +49,7 @@ internal sealed class SqlVectorizedScan : IDisposable
             _integers[slot] = real || text ? [] : ArrayPool<long>.Shared.Rent(Capacity);
             _doubles[slot] = real ? ArrayPool<double>.Shared.Rent(Capacity) : [];
             _texts[slot] = text ? ArrayPool<string?>.Shared.Rent(Capacity) : [];
-            _validity[slot] = new ulong[Words];
+            _validity[slot] = ArrayPool<ulong>.Shared.Rent(Words);
         }
     }
 
@@ -66,6 +66,7 @@ internal sealed class SqlVectorizedScan : IDisposable
 
         for (var slot = 0; slot < _columns.Length; slot++)
         {
+            ArrayPool<ulong>.Shared.Return(_validity[slot], clearArray: true);
             if (_columns[slot].Kind == SqlVectorizedKind.Double)
             {
                 ArrayPool<double>.Shared.Return(_doubles[slot], clearArray: true);
@@ -120,6 +121,22 @@ internal sealed class SqlVectorizedScan : IDisposable
     /// <returns>Borrowed flat column.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal VectorColumn<long> Integers(int slot) => VectorColumns.Flat<long>(_integers[slot].AsMemory(0, Count), _validity[slot]);
+
+    /// <summary>Reads a bounded ordering key directly from the selected column.</summary>
+    /// <param name="slot">Ordering column.</param>
+    /// <param name="row">Physical row.</param>
+    /// <returns>Validity and numeric bits. Text keys stay in the retained source row.</returns>
+    internal (bool Valid, long Bits) OrderKey(int slot, int row)
+    {
+        var valid = (_validity[slot][row / VectorColumns.BitsPerWord] & (1UL << (row % VectorColumns.BitsPerWord))) != 0;
+        var bits = _columns[slot].Kind switch
+        {
+            SqlVectorizedKind.Double => BitConverter.DoubleToInt64Bits(_doubles[slot][row]),
+            SqlVectorizedKind.Text => 0L,
+            _ => _integers[slot][row],
+        };
+        return (valid, bits);
+    }
 
     /// <summary>Selects matching validity bits without loading column values.</summary>
     /// <param name="slot">Column slot.</param>

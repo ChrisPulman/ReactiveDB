@@ -304,7 +304,19 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope)
     /// <returns>Last token consumed.</returns>
     private int CurrentSchema(int index, int end, List<string> parts, bool call)
     {
-        if (!scope.PathChanged || parts is not [var name] || !name.Equals("CURRENT_SCHEMA", StringComparison.OrdinalIgnoreCase))
+        if (!scope.PathChanged || parts is not [var name])
+        {
+            return end;
+        }
+
+        if (call && SqlCatalogFunctions.UsesPath(name))
+        {
+            const char separator = SqlSchemaNames.Separator;
+            _edits.Add(Span(index, end, $"{name}{separator}{string.Join(separator, scope.Path)}"));
+            return end;
+        }
+
+        if (!name.Equals("CURRENT_SCHEMA", StringComparison.OrdinalIgnoreCase))
         {
             return end;
         }

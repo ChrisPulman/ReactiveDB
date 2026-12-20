@@ -15,8 +15,8 @@ long written = await database.ExecuteSqlAsync("COPY items TO 'items.csv'", Cance
 
 ## Paths
 
-- Paths are SQL string literals, resolved relative to the root. They must stay inside it.
-- URLs, URI schemes such as `s3://`, network shares and glob characters (`* ? [ {`) raise `NotSupportedException`.
+- Paths are SQL string literals, resolved relative to the root; absolute local paths are allowed if they stay inside it.
+- URLs, URI schemes such as `s3://` and network shares raise `NotSupportedException`. Glob characters are unsupported except for `*` and `?` in the final path component of `COPY FROM` inputs. `[` and `{` and wildcards in directory components remain unsupported.
 - A path outside the root, or one that passes through a symbolic link or junction below the root, raises `UnauthorizedAccessException`.
 - The root cannot be a file-system root. Error messages do not include the path.
 
@@ -27,14 +27,20 @@ COPY items TO 'items.csv';
 COPY items (id, label) TO 'items.json' (FORMAT json, ARRAY true);
 COPY (SELECT * FROM items WHERE id > 10) TO 'recent.parquet' (COMPRESSION zstd, OVERWRITE true);
 COPY items FROM 'items.csv' (HEADER true, DELIMITER ';');
+COPY items FROM ['a.csv', 'b.csv'] (HEADER true);
+COPY items FROM 'sub/*.csv';
+COPY items FROM ['a.csv', 'sub/part-?.csv'];
 ```
 
 COPY returns the number of rows transferred. The format comes from `FORMAT csv|json|parquet` or, if absent, from the extension (`.csv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`). Options are checked before any data is read or written.
+
+Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entries are expanded in order, including repeated paths. Each glob matches nonrecursively, with ordinal case-sensitive matching and ordinal sorting. A glob with no matches in an existing directory raises `FileNotFoundException`. Invalid syntax raises `FormatException`. Without `FORMAT`, the first expanded path determines the format and mixed inferred formats raise `FormatException`. An explicit `FORMAT` applies to every file. `COPY TO`, database transfer paths and SQL table readers do not accept lists or globs.
 
 | Option | Applies to | Default |
 | --- | --- | --- |
 | `FORMAT` | all | from the extension |
 | `HEADER` | CSV | `true` |
+| `NULL` | CSV | Unquoted empty field |
 | `DELIMITER` (`DELIM`, `SEP`), `QUOTE` | CSV | `,` and `"` |
 | `ARRAY` | JSON, `TO` only | `false` (JSON Lines) |
 | `COMPRESSION` | Parquet, `TO` only | `uncompressed`; also `snappy`, `gzip`, `brotli`, `lz4`, `zstd` |
@@ -44,18 +50,20 @@ COPY returns the number of rows transferred. The format comes from `FORMAT csv|j
 
 - `COPY TO` reads one consistent snapshot. Through `Database.ExecuteSqlAsync` it commits no new version.
 - Output is staged beside the destination and published by rename only after it is complete. An existing destination fails with `IOException` unless `OVERWRITE true` is set.
-- CSV writes each value as its `CAST(... AS VARCHAR)` text. SQL null is an empty unquoted field and an empty string is `""`.
-- JSON writes booleans, strings, integers, decimals and finite floating-point values natively. Other values, including NaN, infinity, dates, timestamps, UUIDs and BLOBs, are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
+- CSV writes each value as its `CAST(... AS VARCHAR)` text. By default, an unquoted empty field is SQL null and `""` is empty text. Use the same marker on export and import, for example `COPY items TO 'items.csv' (NULL 'NA')` and `COPY items FROM 'items.csv' (NULL 'NA')`. A quoted `"NA"` stays literal text. Markers cannot contain delimiters, quotes or line breaks.
+- JSON writes booleans, strings, integers, .NET decimals and finite floating-point values natively. Wide `ExactDecimal` values are written as strings to preserve all digits. Other values, including NaN, infinity, dates, timestamps, UUIDs and BLOBs, are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
 - Parquet writes BOOLEAN, integer, REAL, DOUBLE, VARCHAR, BLOB, UUID and DATE columns. Other types raise `NotSupportedException` before output starts.
 - List, struct and map values raise `NotSupportedException` in every format.
 
 ### Loading
 
 - `COPY FROM` loads an existing SQL table through the `INSERT` path, so conversions, defaults, `NOT NULL`, `CHECK`, keys, unique indexes and foreign keys apply.
-- With a column list, CSV fields map to those columns in order and other columns get their defaults. Without one, fields map to every column in declaration order.
+- With a column list, CSV fields map to those columns in order and other columns get their defaults. Without a column list, fields map to every column in declaration order.
+- CSV conversion failures identify the record and target column without printing the field value. A single input counts its header as record one.
 - JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON values are passed as JSON text.
 - JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB.
-- The whole file is read and converted before any row is inserted. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
+- CSV, JSON and Parquet rows are streamed across input files without concatenating them into a list. The CSV header option applies separately to each file. When more than one file is read, CSV conversion diagnostics count data rows across all files from one, excluding headers. Width errors count records within the current file. The insert writer buffers converted rows until all inputs succeed.
+- All input files form one atomic `INSERT` statement. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
 
 ## EXPORT DATABASE and IMPORT DATABASE
 

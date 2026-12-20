@@ -37,7 +37,8 @@ public sealed class Database : ISqlReturningExecutor
     /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
     /// <remarks>
     /// Null, the default, disables SQL file access. Paths resolve relative to this directory and must stay inside it.
-    /// Remote paths, URLs, globs and links are rejected. Grant it only when the SQL text is trusted to use that directory.
+    /// COPY FROM accepts ordered input lists and file-name wildcards (* and ?) in one directory per pattern.
+    /// Remote paths, URLs and links are rejected. Grant access only to trusted SQL and directories.
     /// </remarks>
     public string? FileTransferRoot
     {
@@ -67,6 +68,11 @@ public sealed class Database : ISqlReturningExecutor
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (SqlSession.IsQueryVariable(sql))
+        {
+            return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+        }
+
         if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
         {
             return 0;

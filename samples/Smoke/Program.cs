@@ -29,6 +29,11 @@ if (!await Smoke.SpatialChecks.VerifyAsync().ConfigureAwait(false))
 
 var database = new Database();
 
+if (!await Smoke.SqlSessionChecks.VerifyAsync(database).ConfigureAwait(false))
+{
+    return 1;
+}
+
 if (!await Smoke.PortableChecks.VerifyTextAsync(database.Current).ConfigureAwait(false))
 {
     return 1;

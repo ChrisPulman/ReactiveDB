@@ -153,7 +153,6 @@ public sealed class SqlVectorizedSelectTests
         string[] queries =
         [
             "SELECT a + 1 AS n FROM t",
-            "SELECT a FROM t WHERE s > 'w'",
             "SELECT a FROM t ORDER BY a",
             "SELECT DISTINCT a FROM t",
             "SELECT a FROM t LIMIT 20%",

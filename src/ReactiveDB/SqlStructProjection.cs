@@ -53,7 +53,7 @@ internal static class SqlStructProjection
         for (var i = first; i < expanded.Count; i++)
         {
             var alias = SqlGrammar.ColumnAlias.Match(expanded[i]);
-            var name = alias.Groups["output"].Value;
+            var name = SqlIdentifier.Decode(alias.Groups["output"].Value);
             fields.Add(new(name, alias.Groups["input"].Value, name));
         }
 
@@ -61,7 +61,7 @@ internal static class SqlStructProjection
         expanded.RemoveRange(first, expanded.Count - first);
         foreach (var field in fields)
         {
-            expanded.Add($"{field.Value} AS {field.Name}");
+            expanded.Add($"{field.Value} AS {SqlIdentifier.Quote(field.Name)}");
         }
     }
 
