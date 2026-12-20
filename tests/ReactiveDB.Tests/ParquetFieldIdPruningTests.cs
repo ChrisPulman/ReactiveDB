@@ -73,4 +73,99 @@ public sealed class ParquetFieldIdPruningTests
         await Assert.That(actual[0][AliasName]).IsEqualTo(1);
         await Assert.That(actual[1][AliasName]).IsNull();
     }
-}
+    /// <summary>Repeated struct projection never reads the unselected sibling chunk.</summary>
+    /// <param name="compression">Physical page codec.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(ParquetCompression.Uncompressed)]
+    [Arguments(ParquetCompression.Gzip)]
+    public async Task SkipsDeniedListStructSibling(ParquetCompression compression)
+    {
+        const string element = "element";
+        ParquetField[] fields =
+        [
+            ParquetField.List(GroupName, ParquetField.Struct(element,
+            [
+                ParquetField.Scalar(SelectedName, typeof(int)).WithFieldId(SelectedId),
+                ParquetField.Scalar(SiblingName, typeof(string)),
+            ])),
+        ];
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?>
+            {
+                [GroupName] = new object?[]
+                {
+                    new Dictionary<string, object?> { [SelectedName] = 1, [SiblingName] = UnusedName },
+                    null,
+                    new Dictionary<string, object?> { [SelectedName] = null, [SiblingName] = UnusedName },
+                },
+            },
+            new Dictionary<string, object?> { [GroupName] = Array.Empty<object?>() },
+            new Dictionary<string, object?> { [GroupName] = null },
+        ];
+        await using var source = new MemoryStream();
+        await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, source, compression, false, true, default);
+        var metadata = await Parquet.ReadColumnMetadataAsync(source, default);
+        var sibling = metadata.Single(column => column.Path[^1] == SiblingName);
+        var offset = sibling.DictionaryPageOffset ?? sibling.DataPageOffset;
+        await Assert.That(sibling.CompressedSize).IsGreaterThan(0);
+        await using var guarded = new DeniedChunkStream(source.ToArray(), offset, sibling.CompressedSize);
+        var actual = await Parquet.ReadByFieldIdAsync(guarded, new Dictionary<string, int> { [AliasName] = SelectedId }, default).ToArrayAsync();
+        await Assert.That(ParquetValueText.RenderAll(actual)).IsEquivalentTo(
+        [
+            "{alias:[1,null,null]}",
+            "{alias:[]}",
+            "{alias:null}",
+        ]);
+    }
+
+    /// <summary>Rejects any read overlapping an unselected physical column chunk.</summary>
+    private sealed class DeniedChunkStream(byte[] bytes, long start, long length) : MemoryStream(bytes)
+    {
+        /// <inheritdoc/>
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            CheckRead(count);
+            return base.Read(buffer, offset, count);
+        }
+
+        /// <inheritdoc/>
+        public override int Read(Span<byte> buffer)
+        {
+            CheckRead(buffer.Length);
+            return base.Read(buffer);
+        }
+
+        /// <inheritdoc/>
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            CheckRead(count);
+            return base.ReadAsync(buffer, offset, count, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            CheckRead(buffer.Length);
+            return base.ReadAsync(buffer, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public override int ReadByte()
+        {
+            CheckRead(1);
+            return base.ReadByte();
+        }
+
+        /// <summary>Checks the requested interval before accessing the underlying bytes.</summary>
+        /// <param name="count">Requested byte count.</param>
+        private void CheckRead(int count)
+        {
+            if (count > 0 && Position < start + length && Position + count > start)
+            {
+                throw new IOException("An unselected sibling column chunk was read.");
+            }
+        }
+    }}
+
