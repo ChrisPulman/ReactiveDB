@@ -39,7 +39,7 @@ internal sealed class SqlUnnest<T>
             var alias = SqlGrammar.ColumnAlias.Match(names[i]);
             var input = alias.Success ? alias.Groups["input"].Value : names[i];
             var rewritten = Rewrite(input, columns, bindings);
-            names[i] = alias.Success ? alias.Groups["output"].Value : input;
+            names[i] = alias.Success ? SqlIdentifier.Decode(alias.Groups["output"].Value) : input;
             expressions[i] = rewritten;
         }
 

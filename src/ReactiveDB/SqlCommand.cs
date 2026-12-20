@@ -77,13 +77,14 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <param name="returning">Require a result projection.</param>
     /// <returns>Parsed write.</returns>
     /// <exception cref="FormatException">Unsupported or malformed statement.</exception>
+    /// <exception cref="NotSupportedException">A known interchange or attachment statement is not available.</exception>
     internal static Match Parse(string text, bool returning)
     {
         ArgumentNullException.ThrowIfNull(text);
         text = SqlComments.Normalize(text);
         var match = (returning ? Projected : Statement).Match(text);
         SqlNesting.ValidateAliases(match);
-        return match.Success ? match : throw new FormatException("Expected one table, sequence, view, index or row mutation statement.");
+        return match.Success ? match : throw SqlInterchangeRejection.Statement(text);
     }
 
     /// <summary>Runs the command in a database-owned transaction.</summary>

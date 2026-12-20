@@ -112,7 +112,7 @@ internal static class SqlComments
             var tail = text.AsSpan(i);
             var opening = tail.StartsWith("/*", StringComparison.Ordinal);
             var closing = tail.StartsWith("*/", StringComparison.Ordinal);
-            result[i] = ' ';
+            result[i] = text[i] is '\r' or '\n' ? text[i] : ' ';
             if (!opening && !closing)
             {
                 continue;

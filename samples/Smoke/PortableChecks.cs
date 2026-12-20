@@ -12,6 +12,36 @@ internal static class PortableChecks
     /// <summary>Portable text column.</summary>
     private const string Label = "label";
 
+    /// <summary>Typed Boolean column.</summary>
+    private const string Flag = "flag";
+
+    /// <summary>Typed signed 64-bit column.</summary>
+    private const string Count = "count";
+
+    /// <summary>Typed unsigned 64-bit column.</summary>
+    private const string Size = "size";
+
+    /// <summary>Typed floating-point column.</summary>
+    private const string Ratio = "ratio";
+
+    /// <summary>Typed binary column.</summary>
+    private const string Payload = "payload";
+
+    /// <summary>Typed UUID column.</summary>
+    private const string Key = "key";
+
+    /// <summary>Typed column count.</summary>
+    private const int ColumnCount = 6;
+
+    /// <summary>Binary payload length.</summary>
+    private const int PayloadLength = 2;
+
+    /// <summary>Parquet magic length.</summary>
+    private const int MagicLength = 4;
+
+    /// <summary>Gets the UUID written in network byte order.</summary>
+    private static Guid TypedKey { get; } = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+
     /// <summary>Checks Unicode text scalar results.</summary>
     /// <param name="snapshot">Catalog used for scalar evaluation.</param>
     /// <returns>Whether all text operations matched.</returns>
@@ -53,7 +83,8 @@ internal static class PortableChecks
         }
 
         return await CheckCatalogAsync(database.Current).ConfigureAwait(false)
-            && await CheckBackupAsync(directory, database).ConfigureAwait(false);
+            && await CheckBackupAsync(directory, database).ConfigureAwait(false)
+            && await TransferChecks.VerifyAsync(directory).ConfigureAwait(false);
     }
 
     /// <summary>Checks table and schema discovery in the packaged consumer.</summary>
@@ -92,7 +123,8 @@ internal static class PortableChecks
             return false;
         }
 
-        return await CheckParquetAsync(reopened.Current).ConfigureAwait(false) && await CheckArrowAsync().ConfigureAwait(false) && await WriterChecks.VerifyAsync().ConfigureAwait(false);
+        return await CheckParquetAsync(reopened.Current).ConfigureAwait(false) && await CheckParquetTypesAsync().ConfigureAwait(false)
+            && await CheckArrowAsync().ConfigureAwait(false) && await WriterChecks.VerifyAsync().ConfigureAwait(false);
     }
 
     /// <summary>Checks dictionary output, materialized input and schema path projection.</summary>
@@ -134,6 +166,69 @@ internal static class PortableChecks
             && (nulls, texts) == (expectedCopies, expectedCopies);
     }
 
+    /// <summary>Round-trips typed columns through Zstandard pages and rejects truncated and encrypted input.</summary>
+    /// <returns>Whether values, nulls and both rejections matched.</returns>
+    private static async Task<bool> CheckParquetTypesAsync()
+    {
+        var schema = new Dictionary<string, Type> { [Flag] = typeof(bool), [Count] = typeof(long), [Size] = typeof(ulong), [Ratio] = typeof(double), [Payload] = typeof(byte[]), [Key] = typeof(Guid) };
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?> { [Flag] = true, [Count] = long.MinValue, [Size] = ulong.MaxValue, [Ratio] = -0D, [Payload] = new byte[] { 0, byte.MaxValue }, [Key] = TypedKey },
+            new Dictionary<string, object?>(),
+        ];
+        await using var parquet = new MemoryStream();
+        var written = await Parquet.WriteAsync(rows.ToAsyncEnumerable(), schema, parquet, ParquetCompression.Zstandard, CancellationToken.None).ConfigureAwait(false);
+        parquet.Position = 0;
+        var actual = await Parquet.ReadAsync(parquet, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        var whole = parquet.ToArray();
+        return written == rows.Length && actual.Length == rows.Length && CheckTypedRow(actual[0]) && CheckNullRow(actual[1])
+            && await RejectsAsync<FormatException>(whole[..^1]).ConfigureAwait(false)
+            && await RejectsAsync<NotSupportedException>([.. "PARE"u8, .. whole[MagicLength..^MagicLength], .. "PARE"u8]).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks exact typed values in the first round-tripped row.</summary>
+    /// <param name="row">The decoded row.</param>
+    /// <returns>Whether every value matched.</returns>
+    private static bool CheckTypedRow(IReadOnlyDictionary<string, object?> row) =>
+        row[Flag] is true && row[Count] is long.MinValue && row[Size] is ulong.MaxValue
+        && row[Ratio] is double ratio && double.IsNegative(ratio)
+        && row[Payload] is byte[] { Length: PayloadLength } payload && payload[1] == byte.MaxValue && row[Key] is Guid key && key == TypedKey;
+
+    /// <summary>Checks that every column of an absent-value row decoded as null.</summary>
+    /// <param name="row">The decoded row.</param>
+    /// <returns>Whether every value was null.</returns>
+    private static bool CheckNullRow(IReadOnlyDictionary<string, object?> row)
+    {
+        foreach (var value in row.Values)
+        {
+            if (value is not null)
+            {
+                return false;
+            }
+        }
+
+        return row.Count == ColumnCount;
+    }
+
+    /// <summary>Checks that malformed Parquet bytes fail with the expected exception type.</summary>
+    /// <typeparam name="TException">The expected exception.</typeparam>
+    /// <param name="bytes">The malformed file.</param>
+    /// <returns>Whether reading failed as expected.</returns>
+    private static async Task<bool> RejectsAsync<TException>(byte[] bytes)
+        where TException : Exception
+    {
+        await using var input = new MemoryStream(bytes, false);
+        try
+        {
+            _ = await Parquet.ReadAsync(input, CancellationToken.None).CountAsync().ConfigureAwait(false);
+            return false;
+        }
+        catch (TException)
+        {
+            return true;
+        }
+    }
+
     /// <summary>Checks an Arrow IPC stream written by the independent Apache Arrow C# implementation.</summary>
     /// <returns>Whether every value, null, Boolean, signed zero, NaN and infinity matched.</returns>
     /// <remarks>The bytes are smoke.arrows from docs/arrow-ipc/Generate.cs.</remarks>
@@ -160,15 +255,15 @@ internal static class PortableChecks
         var rows = await ArrowIpc.ReadStreamAsync(input, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
         const int secondId = 2;
         return rows.Length == secondId && CheckFirstArrowRow(rows[0])
-            && rows[1]["id"] is secondId && rows[1][Label] is null && rows[1]["flag"] is false
-            && rows[1]["ratio"] is double.PositiveInfinity && rows[1]["scale"] is null;
+            && rows[1]["id"] is secondId && rows[1][Label] is null && rows[1][Flag] is false
+            && rows[1][Ratio] is double.PositiveInfinity && rows[1]["scale"] is null;
     }
 
     /// <summary>Checks text, Boolean, negative zero and NaN in the first Arrow row.</summary>
     /// <param name="row">The first decoded row.</param>
     /// <returns>Whether every value matched.</returns>
     private static bool CheckFirstArrowRow(IReadOnlyDictionary<string, object?> row) =>
-        row["id"] is 1 && row[Label] is "東京" && row["flag"] is true
-        && row["ratio"] is double ratio && ratio == 0 && double.IsNegative(ratio)
+        row["id"] is 1 && row[Label] is "東京" && row[Flag] is true
+        && row[Ratio] is double ratio && ratio == 0 && double.IsNegative(ratio)
         && row["scale"] is float scale && float.IsNaN(scale);
 }

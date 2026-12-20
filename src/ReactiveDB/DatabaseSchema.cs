@@ -44,19 +44,25 @@ public sealed class DatabaseSchema
         return new(_tables.Add(definition.Name, codec));
     }
 
-    /// <summary>Serializes a consistent catalog to a JSON array.</summary>
+    /// <summary>Serializes a consistent catalog to a JSON array, using the oldest payload version that can hold it.</summary>
     /// <param name="writer">Destination.</param>
     /// <param name="snapshot">Committed database state.</param>
     /// <param name="cancellationToken">Stops the operation before replacement.</param>
     internal void Write(Utf8JsonWriter writer, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
         writer.WriteStartArray();
-        writer.WriteStringValue(RecoveryFraming.Checkpoint);
+        writer.WriteStringValue(snapshot.Definitions.IsEmpty ? RecoveryFraming.Checkpoint : RecoveryFraming.CatalogCheckpoint);
         writer.WriteNumberValue(snapshot.Version);
         writer.WriteStringValue(snapshot.CommitId);
         SqlSequenceStorage.Write(writer, SqlSequence.Empty, snapshot.Sequences);
+        SqlDefinitions.Write(writer, SqlDefinitions.Empty, snapshot.Definitions);
         foreach (var pair in snapshot.Tables)
         {
+            if (SqlSchemaNames.IsTemporary(pair.Key))
+            {
+                continue;
+            }
+
             writer.WriteStartArray();
             writer.WriteStringValue(pair.Key);
             if (pair.Value is SqlView view)
@@ -113,7 +119,7 @@ public sealed class DatabaseSchema
         }
     }
 
-    /// <summary>Records changed rows, new tables and dropped names at a commit boundary.</summary>
+    /// <summary>Records changed rows, new tables and dropped names at a commit boundary, using the oldest payload version that can hold them.</summary>
     /// <param name="writer">Segment destination.</param>
     /// <param name="transaction">Original snapshot and tracked keys.</param>
     /// <param name="after">Frozen state being committed.</param>
@@ -122,14 +128,15 @@ public sealed class DatabaseSchema
     {
         var before = transaction.Basis.Tables;
         writer.WriteStartArray();
-        writer.WriteStringValue(RecoveryFraming.Journal);
+        writer.WriteStringValue(transaction.Basis.Definitions.IsEmpty && after.Definitions.IsEmpty ? RecoveryFraming.Journal : RecoveryFraming.CatalogJournal);
         writer.WriteNumberValue(after.Version);
         writer.WriteStringValue(transaction.Basis.CommitId);
         writer.WriteStringValue(after.CommitId);
         SqlSequenceStorage.Write(writer, transaction.Basis.Sequences, after.Sequences);
+        SqlDefinitions.Write(writer, transaction.Basis.Definitions, after.Definitions);
         foreach (var original in before)
         {
-            if (after.Tables.ContainsKey(original.Key))
+            if (after.Tables.ContainsKey(original.Key) || SqlSchemaNames.IsTemporary(original.Key))
             {
                 continue;
             }
@@ -142,6 +149,11 @@ public sealed class DatabaseSchema
         foreach (var pair in transaction.Writes)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (SqlSchemaNames.IsTemporary(pair.Key))
+            {
+                continue;
+            }
+
             writer.WriteStartArray();
             writer.WriteStringValue(pair.Key);
             _ = before.TryGetValue(pair.Key, out var previous);
@@ -223,7 +235,7 @@ public sealed class DatabaseSchema
         const int identityIndex = 2;
         var firstTable = identityIndex;
         Guid identity;
-        if (root[0].ValueEquals(RecoveryFraming.Checkpoint))
+        if (!root[0].ValueEquals(RecoveryFraming.LegacyCheckpoint))
         {
             identity = root[identityIndex].GetGuid();
             firstTable++;
@@ -236,6 +248,7 @@ public sealed class DatabaseSchema
         }
 
         var sequences = SqlSequence.Empty;
+        var definitions = SqlDefinitions.Empty;
         var tables = ImmutableDictionary.CreateBuilder<string, ITableState>(StringComparer.OrdinalIgnoreCase);
         for (var index = firstTable; index < root.GetArrayLength(); index++)
         {
@@ -248,6 +261,12 @@ public sealed class DatabaseSchema
             }
 
             var name = entry[0].GetString()!;
+            if (name.StartsWith('\0'))
+            {
+                definitions = definitions.Read(entry);
+                continue;
+            }
+
             tables.Add(name, entry[1].ValueKind switch
             {
                 JsonValueKind.Array => SqlView.Read(entry[1]),
@@ -256,7 +275,7 @@ public sealed class DatabaseSchema
             });
         }
 
-        return new(root[1].GetInt64(), tables.ToImmutable(), identity) { Sequences = sequences };
+        return new(root[1].GetInt64(), tables.ToImmutable(), identity) { Sequences = sequences, Definitions = definitions };
     }
 
     /// <summary>Applies a single checksum-verified transaction to an isolated catalog.</summary>
@@ -270,12 +289,13 @@ public sealed class DatabaseSchema
         RecoveryFraming.Validate(root, true, cancellationToken);
         const int parentIndex = 2;
         const int commitIndex = 3;
-        if (!root[0].ValueEquals(RecoveryFraming.Journal) || root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
+        if (root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
         {
-            throw new InvalidDataException("Unexpected journal format, version or parent commit.");
+            throw new InvalidDataException("Unexpected journal version or parent commit.");
         }
 
         var sequences = before.Sequences;
+        var definitions = before.Definitions;
         var tables = before.Tables.ToBuilder();
         const int firstEntry = commitIndex + 1;
         for (var index = firstEntry; index < root.GetArrayLength(); index++)
@@ -289,6 +309,12 @@ public sealed class DatabaseSchema
             }
 
             var name = entry[0].GetString()!;
+            if (name.StartsWith('\0'))
+            {
+                definitions = definitions.Read(entry);
+                continue;
+            }
+
             if (entry.GetArrayLength() == 1)
             {
                 _ = tables.Remove(name);
@@ -304,7 +330,7 @@ public sealed class DatabaseSchema
             };
         }
 
-        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid()) { Sequences = sequences };
+        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid()) { Sequences = sequences, Definitions = definitions };
     }
 
     /// <summary>Resolves a typed entry by its registered codec.</summary>

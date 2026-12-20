@@ -290,6 +290,7 @@ public static partial class Parquet
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
+    /// <exception cref="NotSupportedException">The file uses modular encryption.</exception>
     private static async Task<(Dictionary<int, object> Metadata, long Start)> ReadFooterAsync(Stream source, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -305,6 +306,7 @@ public static partial class Parquet
         var trailer = new byte[ReadValue8];
         source.Position = length - ReadValue8;
         await source.ReadExactlyAsync(trailer, cancellationToken).ConfigureAwait(false);
+        RejectEncryptedMagic(header, trailer.AsSpan(ReadValue4));
         if (!header.AsSpan().SequenceEqual("PAR1"u8) || !trailer.AsSpan(ReadValue4).SequenceEqual("PAR1"u8))
         {
             throw new FormatException("Invalid Parquet magic.");
@@ -327,6 +329,7 @@ public static partial class Parquet
             throw new FormatException("Trailing footer bytes.");
         }
 
+        RejectEncryptedMetadata(metadata);
         return (metadata, footerStart);
     }
 

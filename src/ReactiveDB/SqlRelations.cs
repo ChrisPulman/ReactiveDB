@@ -145,5 +145,5 @@ internal static class SqlRelations
     /// <param name="relations">Validated reverse indexes.</param>
     /// <returns>Snapshot with its validated relations.</returns>
     private static DatabaseSnapshot WithRelations(DatabaseSnapshot snapshot, ImmutableArray<SqlRelation> relations) =>
-        relations.IsEmpty ? snapshot : new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = relations, Sequences = snapshot.Sequences };
+        relations.IsEmpty ? snapshot : new(snapshot.Version, snapshot.Tables, snapshot.CommitId) { Relations = relations, Sequences = snapshot.Sequences, Definitions = snapshot.Definitions };
 }

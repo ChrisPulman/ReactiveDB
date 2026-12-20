@@ -59,7 +59,7 @@ internal sealed class SqlWindowProjection<T>
         {
             var alias = SqlGrammar.ColumnAlias.Match(names[index]);
             var input = alias.Success ? alias.Groups["input"].Value : names[index];
-            var name = alias.Success ? alias.Groups["output"].Value : input;
+            var name = SqlIdentifier.Decode(alias.Success ? alias.Groups["output"].Value : input);
             names[index] = name;
             if (!outputs.TryAdd(name, row => row[name]))
             {
@@ -99,8 +99,15 @@ internal sealed class SqlWindowProjection<T>
     /// <returns>Explicit collation, if any.</returns>
     internal SqlCollation? Collation(string name)
     {
-        var position = Array.FindIndex(_names, output => StringComparer.OrdinalIgnoreCase.Equals(output, name));
-        return position < 0 ? null : SqlCollatedReader<T>.Policy(_readers[position]);
+        for (var position = 0; position < _names.Length; position++)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(_names[position], name))
+            {
+                return SqlCollatedReader<T>.Policy(_readers[position]);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Materializes filtered rows once for all orderings.</summary>

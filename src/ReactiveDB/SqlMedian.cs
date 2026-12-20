@@ -44,6 +44,7 @@ internal sealed class SqlMedian
             decimal number => DecimalMiddle(number, SqlWideMath.ToDecimal(right)),
             DateOnly day => Middle(day.ToDateTime(TimeOnly.MinValue), ((DateOnly)right).ToDateTime(TimeOnly.MinValue)),
             DateTime stamp => Middle(stamp, (DateTime)right),
+            DateTimeOffset instant => new DateTimeOffset(Middle(instant.UtcDateTime, ((DateTimeOffset)right).UtcDateTime)),
             TimeOnly time => new TimeOnly(time.Ticks + ((((TimeOnly)right).Ticks - time.Ticks) / Pair)),
             _ when SqlComparison.IsNumber(left) => (double)DecimalMiddle(SqlWideMath.ToDecimal(left), SqlWideMath.ToDecimal(right)),
             _ => left,

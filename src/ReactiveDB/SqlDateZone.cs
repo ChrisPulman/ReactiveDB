@@ -99,7 +99,7 @@ internal static class SqlDateZone
     /// <param name="selection">Cached complete-layout selector.</param>
     /// <param name="read">Calendar reader with timezone replaced by a literal.</param>
     /// <returns>UTC instant or null.</returns>
-    internal static DateTimeOffset? Parse(string text, string format, int position, SqlDateZoneSelection selection, Func<string, string, DateTime?> read)
+    internal static object? Parse(string text, string format, int position, SqlDateZoneSelection selection, Func<string, string, object?> read)
     {
         const int directiveLength = 2;
         var token = selection.Find(text);
@@ -121,18 +121,45 @@ internal static class SqlDateZone
     /// <param name="numeric">Whether the token is an offset.</param>
     /// <param name="read">Calendar parser.</param>
     /// <returns>Validated instant or null.</returns>
-    private static DateTimeOffset? Instant(string text, string layout, int position, int length, bool numeric, Func<string, string, DateTime?> read)
+    private static object? Instant(string text, string layout, int position, int length, bool numeric, Func<string, string, object?> read)
     {
         var local = read(string.Concat(text.AsSpan(0, position), "!", text.AsSpan(position + length)), layout);
-        if (local is null || !Offset(text[position..(position + length)], numeric, local.Value, out var offset))
+        var wall = Wall(local);
+        if (wall is null || !Offset(text[position..(position + length)], numeric, wall.Value, out var offset))
         {
             return null;
         }
 
-        var ticks = local.Value.Ticks - offset.Ticks;
+        if (local is NanosecondTimestamp exact)
+        {
+            var adjusted = exact.NanosecondsSinceUnixEpoch - ((Int128)offset.Ticks * SqlExtendedTemporal.NanosPerTick);
+            return adjusted <= long.MinValue || adjusted >= long.MaxValue ? null : new NanosecondTimestamp(adjusted, true);
+        }
+
+        var ticks = wall.Value.Ticks - offset.Ticks;
         return ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks
             ? null
             : new DateTimeOffset(new DateTime(ticks, DateTimeKind.Utc));
+    }
+
+    /// <summary>Obtains a calendar for clocks that an offset of less than a day can bring into range.</summary>
+    /// <param name="value">Exact parsed wall clock.</param>
+    /// <returns>Calendar value, or null when no permitted offset can produce a finite nanosecond instant.</returns>
+    private static DateTime? Wall(object? value)
+    {
+        if (value is not NanosecondTimestamp nanos)
+        {
+            return value as DateTime?;
+        }
+
+        var count = nanos.NanosecondsSinceUnixEpoch;
+        if (count <= (Int128)long.MinValue - SqlExtendedTemporal.NanosPerDay || count >= (Int128)long.MaxValue + SqlExtendedTemporal.NanosPerDay)
+        {
+            return null;
+        }
+
+        var ticks = SqlExtendedTemporal.FloorDivide(count, SqlExtendedTemporal.NanosPerTick) + DateTime.UnixEpoch.Ticks;
+        return new DateTime((long)ticks, DateTimeKind.Unspecified);
     }
 
     /// <summary>Validates an offset or named timezone for a local calendar value.</summary>
@@ -148,22 +175,21 @@ internal static class SqlDateZone
             return NumericOffset(token, out offset);
         }
 
-        var zone = Zone(token);
         offset = default;
-        if (zone is null || zone.IsInvalidTime(local))
+        if (Zone(token) is not { } zone)
         {
             return false;
         }
 
-        offset = zone.GetUtcOffset(local);
-        return true;
+        offset = TimeSpan.FromTicks(zone.LocalOffset(SqlExtendedTemporal.EpochNanoseconds(local), out var gap) / SqlExtendedTemporal.NanosPerTick);
+        return !gap;
     }
 
-    /// <summary>Resolves portable aliases and system timezone identifiers.</summary>
+    /// <summary>Resolves portable aliases and IANA zone identifiers.</summary>
     /// <param name="token">Timezone token.</param>
-    /// <returns>System timezone, or null when unknown.</returns>
-    private static TimeZoneInfo? Zone(string token) =>
-        TimeZoneInfo.TryFindSystemTimeZoneById(Aliases.GetValueOrDefault(token, token), out var zone) ? zone : null;
+    /// <returns>Zone, or null when unknown.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static SqlZoneRules? Zone(string token) => SqlZoneRules.Find(Aliases.GetValueOrDefault(token, token));
 
     /// <summary>Validates a signed numeric UTC offset.</summary>
     /// <param name="token">Offset text.</param>

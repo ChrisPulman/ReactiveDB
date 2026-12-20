@@ -2,59 +2,25 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Collections.Frozen;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
 
-/// <summary>Formats SQL dates and timestamps without consulting the machine culture or time zone.</summary>
+/// <summary>Formats SQL dates and timestamps from exact Gregorian fields without consulting the machine culture or time zone.</summary>
 internal static class SqlDateFormat
 {
-    /// <summary>Invariant date and time patterns indexed by SQL format code.</summary>
-    private static readonly FrozenDictionary<char, string> Patterns = new Dictionary<char, string>
-    {
-        ['a'] = "ddd",
-        ['A'] = "dddd",
-        ['b'] = "MMM",
-        ['h'] = "MMM",
-        ['B'] = "MMMM",
-        ['d'] = "dd",
-        ['m'] = "MM",
-        ['y'] = "yy",
-        ['Y'] = "yyyy",
-        ['H'] = "HH",
-        ['I'] = "hh",
-        ['p'] = "tt",
-        ['M'] = "mm",
-        ['S'] = "ss",
-        ['g'] = "fff",
-        ['f'] = "ffffff",
-        ['n'] = "fffffff'00'",
-        ['x'] = "yyyy-MM-dd",
-        ['T'] = "HH:mm:ss",
-        ['X'] = "HH:mm:ss",
-        ['c'] = "yyyy-MM-dd HH:mm:ss",
-        ['%'] = "'%'",
-        ['z'] = "'+00'",
-        ['Z'] = "''",
-    }.ToFrozenDictionary();
+    /// <summary>Two-digit numeric pattern.</summary>
+    private const string TwoDigits = "D2";
 
-    /// <summary>Equivalent ISO layouts handled by one invariant formatting pass.</summary>
-    private static readonly FrozenDictionary<string, string> Layouts = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["%Y-%m-%d %H:%M:%S"] = Patterns['c'],
-        ["%c"] = Patterns['c'],
-        ["%Y-%m-%d"] = Patterns['x'],
-        ["%x"] = Patterns['x'],
-        ["%H:%M:%S"] = Patterns['T'],
-        ["%T"] = Patterns['T'],
-        ["%X"] = Patterns['X'],
-    }.ToFrozenDictionary(StringComparer.Ordinal);
+    /// <summary>Width of a space-padded day of the month.</summary>
+    private const int FieldWidth = 2;
 
-    /// <summary>Formats which permit omitting leading zeroes.</summary>
-    private static readonly FrozenDictionary<char, string> Unpadded = new Dictionary<char, string>
-    { ['d'] = "%d", ['m'] = "%M", ['y'] = "%y", ['H'] = "%H", ['I'] = "%h", ['M'] = "%m", ['S'] = "%s" }.ToFrozenDictionary();
+    /// <summary>Days in a week.</summary>
+    private const int DaysPerWeek = 7;
+
+    /// <summary>Invariant English calendar names.</summary>
+    private static readonly DateTimeFormatInfo Names = CultureInfo.InvariantCulture.DateTimeFormat;
 
     /// <summary>Reads both argument orders, preserving null input.</summary>
     /// <param name="left">Value or format.</param>
@@ -73,28 +39,21 @@ internal static class SqlDateFormat
             (left, right) = (right, left);
         }
 
-        var date = left switch
+        if (!SqlExtendedTemporal.IsCalendar(left))
         {
-            DateOnly day => day.ToDateTime(TimeOnly.MinValue),
-            DateTime timestamp => timestamp,
-            _ => throw new FormatException("Expected a DATE or TIMESTAMP."),
-        };
-        return FormatDate(date, right as string ?? throw new FormatException("Expected a format string."));
+            throw new FormatException("Expected a DATE or TIMESTAMP.");
+        }
+
+        var format = right as string ?? throw new FormatException("Expected a format string.");
+        return left is SqlExtendedTemporal { IsInfinite: true } infinity ? infinity.ToString() : Render(Civil.From(left), format);
     }
 
-    /// <summary>Formats common ISO layouts in a single pass.</summary>
-    /// <param name="date">Temporal value.</param>
-    /// <param name="format">Requested layout.</param>
-    /// <returns>Invariant text.</returns>
-    private static string FormatDate(DateTime date, string format) =>
-        Layouts.TryGetValue(format, out var pattern) ? date.ToString(pattern, CultureInfo.InvariantCulture) : Render(date, format);
-
     /// <summary>Copies literal spans and writes fields into a stack buffer that grows for long output.</summary>
-    /// <param name="date">Temporal value.</param>
+    /// <param name="date">Calendar fields.</param>
     /// <param name="format">Format string.</param>
     /// <returns>Formatted result.</returns>
     /// <exception cref="FormatException">Incomplete field.</exception>
-    private static string Render(DateTime date, ReadOnlySpan<char> format)
+    private static string Render(in Civil date, ReadOnlySpan<char> format)
     {
         const int capacity = 128;
         var output = new DefaultInterpolatedStringHandler(0, 0, CultureInfo.InvariantCulture, stackalloc char[capacity]);
@@ -114,14 +73,9 @@ internal static class SqlDateFormat
                 throw new FormatException("Incomplete date format code.");
             }
 
-            var code = format[0];
-            if ((plain ? Unpadded : Patterns).TryGetValue(code, out var pattern))
+            if (!Number(ref output, date, format[0], plain))
             {
-                output.AppendFormatted(date, pattern);
-            }
-            else
-            {
-                Calendar(ref output, date, code, plain);
+                Text(ref output, date, format[0], plain);
             }
 
             format = format[1..];
@@ -131,38 +85,116 @@ internal static class SqlDateFormat
         return output.ToStringAndClear();
     }
 
-    /// <summary>Writes ordinal fields and week numbers.</summary>
+    /// <summary>Writes a numeric field, padded unless the unpadded form was requested.</summary>
     /// <param name="output">Destination.</param>
-    /// <param name="date">Temporal input.</param>
-    /// <param name="code">Field identifier.</param>
-    /// <param name="plain">Whether to suppress padding.</param>
-    /// <exception cref="FormatException">Invalid field or modifier.</exception>
-    private static void Calendar(ref DefaultInterpolatedStringHandler output, DateTime date, char code, bool plain)
+    /// <param name="date">Calendar fields.</param>
+    /// <param name="code">Format code.</param>
+    /// <param name="plain">Whether leading zeroes are omitted.</param>
+    /// <returns>Whether the code is numeric.</returns>
+    private static bool Number(ref DefaultInterpolatedStringHandler output, in Civil date, char code, bool plain)
     {
-        if (code == 'j')
+        const int hoursPerHalfDay = 12;
+        const int centuryYears = 100;
+        var weekday = date.DayOfWeek;
+        var monday = (weekday + DaysPerWeek - 1) % DaysPerWeek;
+        var hour = (int)(date.Clock / SqlExtendedTemporal.NanosPerHour);
+        (long Value, string? Pattern) field = code switch
         {
-            output.AppendFormatted(date.DayOfYear, plain ? "D" : "D3");
-            return;
+            'd' => (date.Day, TwoDigits),
+            'm' => (date.Month, TwoDigits),
+            'y' => (date.Year - ((long)SqlExtendedTemporal.FloorDivide(date.Year, centuryYears) * centuryYears), TwoDigits),
+            'H' => (hour, TwoDigits),
+            'I' => (hour % hoursPerHalfDay == 0 ? hoursPerHalfDay : hour % hoursPerHalfDay, TwoDigits),
+            'M' => (date.Clock % SqlExtendedTemporal.NanosPerHour / SqlExtendedTemporal.NanosPerMinute, TwoDigits),
+            'S' => (date.Clock % SqlExtendedTemporal.NanosPerMinute / SqlExtendedTemporal.NanosPerSecond, TwoDigits),
+            'j' => (date.DayOfYear, "D3"),
+            'U' => ((date.DayOfYear + DaysPerWeek - 1 - weekday) / DaysPerWeek, TwoDigits),
+            'W' => ((date.DayOfYear + DaysPerWeek - 1 - monday) / DaysPerWeek, TwoDigits),
+            _ => (0, null),
+        };
+        if (field.Pattern is null)
+        {
+            return false;
         }
 
+        output.AppendFormatted(field.Value, plain ? "D" : field.Pattern);
+        return true;
+    }
+
+    /// <summary>Writes names, fractions, composites and fields without an unpadded form.</summary>
+    /// <param name="output">Destination.</param>
+    /// <param name="date">Calendar fields.</param>
+    /// <param name="code">Format code.</param>
+    /// <param name="plain">Whether the unpadded form was requested.</param>
+    /// <exception cref="FormatException">Unknown or unpaddable code.</exception>
+    private static void Text(ref DefaultInterpolatedStringHandler output, in Civil date, char code, bool plain)
+    {
         if (plain)
         {
             throw new FormatException("Invalid unpadded date format code.");
         }
 
-        const int daysPerWeek = 7;
-        var weekday = (int)date.DayOfWeek;
-        var monday = (weekday + (daysPerWeek - 1)) % daysPerWeek;
-        var (number, pattern) = code switch
+        const int halfDay = 12;
+        var fraction = date.Clock % SqlExtendedTemporal.NanosPerSecond;
+        var text = code switch
         {
-            'w' => (weekday, "D"),
-            'u' => (monday + 1, "D"),
-            'G' => (ISOWeek.GetYear(date), "D4"),
-            'V' => (ISOWeek.GetWeekOfYear(date), "D2"),
-            'U' => ((date.DayOfYear + daysPerWeek - 1 - weekday) / daysPerWeek, "D2"),
-            'W' => ((date.DayOfYear + daysPerWeek - 1 - monday) / daysPerWeek, "D2"),
+            'a' => Names.AbbreviatedDayNames[date.DayOfWeek],
+            'A' => Names.DayNames[date.DayOfWeek],
+            'b' or 'h' => Names.AbbreviatedMonthNames[date.Month - 1],
+            'B' => Names.MonthNames[date.Month - 1],
+            'e' => date.Day.ToString(CultureInfo.InvariantCulture).PadLeft(FieldWidth),
+            'Y' => Year(date.Year),
+            'G' => Year(SqlIsoCalendar.IsoWeek(date.Days).Year),
+            'V' => SqlIsoCalendar.IsoWeek(date.Days).Week.ToString(TwoDigits, CultureInfo.InvariantCulture),
+            'w' => date.DayOfWeek.ToString(CultureInfo.InvariantCulture),
+            'u' => (((date.DayOfWeek + DaysPerWeek - 1) % DaysPerWeek) + 1).ToString(CultureInfo.InvariantCulture),
+            'p' => date.Clock / SqlExtendedTemporal.NanosPerHour < halfDay ? "AM" : "PM",
+            'g' => (fraction / SqlExtendedTemporal.NanosPerMillisecond).ToString("D3", CultureInfo.InvariantCulture),
+            'f' => (fraction / SqlExtendedTemporal.NanosPerMicrosecond).ToString("D6", CultureInfo.InvariantCulture),
+            'n' => fraction.ToString("D9", CultureInfo.InvariantCulture),
+            'x' => Render(date, "%Y-%m-%d"),
+            'T' or 'X' => Render(date, "%H:%M:%S"),
+            'c' => Render(date, "%Y-%m-%d %H:%M:%S"),
+            '%' => "%",
+            't' => "\t",
+            'N' => "\n",
+            'z' => "+00",
+            'Z' => string.Empty,
             _ => throw new FormatException("Unknown date format code."),
         };
-        output.AppendFormatted(number, pattern);
+        output.AppendFormatted(text);
+    }
+
+    /// <summary>Writes an astronomical year with at least four digits and a sign before year one.</summary>
+    /// <param name="year">Astronomical year, where zero is 1 BC.</param>
+    /// <returns>Year text.</returns>
+    private static string Year(long year) => year < 0
+        ? string.Create(CultureInfo.InvariantCulture, $"-{-year:D4}")
+        : year.ToString("D4", CultureInfo.InvariantCulture);
+
+    /// <summary>Exact proleptic Gregorian fields of a finite date or timestamp.</summary>
+    /// <param name="Year">Astronomical year.</param>
+    /// <param name="Month">One-based month.</param>
+    /// <param name="Day">One-based day of the month.</param>
+    /// <param name="Days">Unix epoch day.</param>
+    /// <param name="Clock">Nanoseconds since midnight.</param>
+    private readonly record struct Civil(long Year, int Month, int Day, long Days, long Clock)
+    {
+        /// <summary>Gets the Sunday-based day of the week.</summary>
+        internal int DayOfWeek => (SqlIsoCalendar.MondayIndex(Days) + 1) % DaysPerWeek;
+
+        /// <summary>Gets the one-based day of the year.</summary>
+        internal int DayOfYear => (int)(Days - SqlGregorian.Days(Year, 1, 1)) + 1;
+
+        /// <summary>Reads the UTC or local fields of a finite calendar value.</summary>
+        /// <param name="value">Finite date or timestamp.</param>
+        /// <returns>Calendar fields.</returns>
+        internal static Civil From(object value)
+        {
+            var nanos = SqlExtendedTemporal.EpochNanoseconds(value);
+            var days = (long)SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerDay);
+            var (year, month, day) = SqlGregorian.Fields(days);
+            return new(year, month, day, days, (long)(nanos - ((Int128)days * SqlExtendedTemporal.NanosPerDay)));
+        }
     }
 }

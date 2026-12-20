@@ -177,6 +177,45 @@ public sealed class ParquetWriteTests
         await Assert.ThrowsAsync<OperationCanceledException>(() => Parquet.WriteAsync(Rows(), schema, output, cancellation.Token).AsTask());
     }
 
+    /// <summary>Cancels a caller-stream write after the first row group reaches the stream.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CancelledStreamWriteLeavesOpenPartialOutput()
+    {
+        var schema = new Dictionary<string, Type> { ["x"] = typeof(int) };
+        await using var output = new MemoryStream();
+        using var cancellation = new CancellationTokenSource();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Parquet.WriteAsync(CancellingRows(cancellation), schema, output, cancellation.Token).AsTask());
+        await Assert.That(output.CanWrite).IsTrue();
+        await Assert.That(output.CanRead).IsTrue();
+        var bytes = output.ToArray();
+        await Assert.That(bytes.Length).IsGreaterThan(Fixture4);
+        await Assert.That(bytes.AsSpan(0, Fixture4).SequenceEqual("PAR1"u8)).IsTrue();
+        await Assert.That(bytes.AsSpan(bytes.Length - Fixture4).SequenceEqual("PAR1"u8)).IsFalse();
+        output.Position = 0;
+        await Assert.ThrowsAsync<FormatException>(async () =>
+        {
+            await foreach (var row in Parquet.ReadAsync(output, CancellationToken.None))
+            {
+                _ = row;
+            }
+        });
+    }
+
+    /// <summary>Produces one complete row group and then cancels the write.</summary>
+    /// <param name="cancellation">The source cancelled after the first group.</param>
+    /// <returns>Input rows.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> CancellingRows(CancellationTokenSource cancellation)
+    {
+        for (var i = 0; i < Fixture1025; i++)
+        {
+            yield return new Dictionary<string, object?> { ["x"] = i };
+        }
+
+        await cancellation.CancelAsync();
+        yield return new Dictionary<string, object?> { ["x"] = 0 };
+    }
+
     /// <summary>Produces a single integer row.</summary>
     /// <returns>Input rows.</returns>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Rows()

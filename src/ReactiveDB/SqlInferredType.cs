@@ -241,7 +241,7 @@ internal record struct SqlInferredType
         {
             SqlExtendedTemporal { Unit: SqlTemporalUnit.Date } => typeof(DateOnly),
             SqlExtendedTemporal { Unit: SqlTemporalUnit.Microsecond } => typeof(DateTime),
-            SqlExtendedTemporal { Unit: SqlTemporalUnit.Instant } => typeof(DateTimeOffset),
+            SqlExtendedTemporal { Unit: SqlTemporalUnit.Instant } or NanosecondTimestamp { IsAdjustedToUtc: true } => typeof(DateTimeOffset),
             NanosecondTimestamp => typeof(SqlExtendedTemporal),
             _ => SqlTimeWithOffset.ClockType(value),
         };

@@ -50,10 +50,11 @@ internal static class SqlStatistics
             return false;
         }
 
-        var name = text[Keyword.Length..].Trim();
+        var bound = SqlNameBinder.Bind(text.ToString(), new(snapshot.Definitions, snapshot.SearchPath, snapshot, snapshot.HasTemporary));
+        var name = bound.AsSpan()[Keyword.Length..].Trim();
         foreach (var character in name)
         {
-            if (!char.IsLetterOrDigit(character) && character != '_')
+            if (!char.IsLetterOrDigit(character) && character != '_' && character != SqlSchemaNames.Separator)
             {
                 throw new FormatException("Expected ANALYZE or ANALYZE table_name.");
             }

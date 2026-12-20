@@ -18,7 +18,7 @@ internal static class SqlCompound
 
     /// <summary>Quoted strings, grouping, set operators and query modifiers.</summary>
     private static readonly Regex Tokens = new(
-        @"'(?:[^']|'')*'|[();]|\b(?:UNION(?:\s+ALL)?(?:\s+BY\s+NAME)?|(?:INTERSECT|EXCEPT)(?:\s+ALL)?|ORDER\s+BY|LIMIT|OFFSET)\b",
+        """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|[();]|\b(?:UNION(?:\s+ALL)?(?:\s+BY\s+NAME)?|(?:INTERSECT|EXCEPT)(?:\s+ALL)?|ORDER\s+BY|LIMIT|OFFSET)\b""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -137,9 +137,10 @@ internal static class SqlCompound
         }
 
         var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in result.Names)
+        for (var index = 0; index < result.Names.Length; index++)
         {
-            columns.Add(name, row => row[name]);
+            var name = result.Names[index];
+            columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], result.Origin?.Collations?[index]));
         }
 
         return SqlExtensions.Bind(result.Rows, SqlGrammar.Parse($"SELECT * FROM combined {text[tail..]}"), columns, cancellationToken, queries: queries) with { Origin = result.Origin };
@@ -231,6 +232,6 @@ internal static class SqlCompound
             return depth >= 0 ? true : throw new FormatException("Unexpected closing parenthesis.");
         }
 
-        return initial == '\'' || depth != 0;
+        return initial is '\'' or '\"' || depth != 0;
     }
 }

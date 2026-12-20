@@ -105,7 +105,7 @@ internal sealed class SqlPivotAxis
 
         var value = SqlConstants.ConvertLiteral(literal);
         var fallback = value is null ? "NULL" : SqlMath.Text(value)!;
-        var label = alias.Success ? alias.Groups["output"].Value : fallback;
+        var label = alias.Success ? SqlIdentifier.Decode(alias.Groups["output"].Value) : fallback;
         if (!_labels.TryAdd(Comparer.Scalar(value)!, new(label)))
         {
             throw new FormatException("Repeated PIVOT category.");
