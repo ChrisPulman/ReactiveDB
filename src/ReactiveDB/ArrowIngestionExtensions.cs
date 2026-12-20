@@ -71,14 +71,23 @@ public static class ArrowIngestionExtensions
         where TKey : notnull
     {
         var rows = new List<TRow>();
-        await foreach (var batch in batches.WithCancellation(cancellationToken).ConfigureAwait(false))
+        var cursor = batches.GetAsyncEnumerator(cancellationToken);
+        try
         {
-            _ = rows.EnsureCapacity(checked(rows.Count + batch.Length));
-            for (var row = 0; row < batch.Length; row++)
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                rows.Add(projector(batch, row));
+                var batch = cursor.Current;
+                _ = rows.EnsureCapacity(checked(rows.Count + batch.Length));
+                for (var row = 0; row < batch.Length; row++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    rows.Add(projector(batch, row));
+                }
             }
+        }
+        finally
+        {
+            await cursor.DisposeAsync().ConfigureAwait(false);
         }
 
         return await table.InsertAsync(rows, cancellationToken).ConfigureAwait(false);
