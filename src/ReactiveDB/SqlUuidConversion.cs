@@ -10,7 +10,10 @@ internal static class SqlUuidConversion
     /// <summary>Converts UUID values to sixteen bytes or applies ordinary binary conversion.</summary>
     /// <param name="value">Input value.</param>
     /// <returns>Binary value or null when conversion fails.</returns>
-    internal static Blob? Blob(object value) => value is Guid uuid
-        ? new Blob(uuid.ToByteArray(bigEndian: true))
-        : ReactiveDB.Blob.ConvertValue(value);
+    internal static Blob? Blob(object value) => value switch
+    {
+        Guid uuid => new Blob(uuid.ToByteArray(bigEndian: true)),
+        BitString bits => new Blob(SqlBitConversion.Blob(bits)),
+        _ => ReactiveDB.Blob.ConvertValue(value),
+    };
 }

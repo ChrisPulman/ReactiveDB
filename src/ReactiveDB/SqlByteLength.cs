@@ -22,6 +22,6 @@ internal static class SqlByteLength
     internal static object Bits(object value)
     {
         const int bitsPerByte = 8;
-        return Text(value) * bitsPerByte;
+        return value is BitString bits ? (long)bits.Length : Text(value) * bitsPerByte;
     }
 }

@@ -112,7 +112,7 @@ public sealed class SqlLogicalType : IEquatable<SqlLogicalType>
             ["UINT128"] = "UHUGEINT",
             ["INT8"] = "BIGINT", ["LONG"] = "BIGINT", ["BOOL"] = "BOOLEAN", ["LOGICAL"] = "BOOLEAN", ["TEXT"] = "VARCHAR", ["STRING"] = "VARCHAR", ["BPCHAR"] = "VARCHAR",
             ["REAL"] = "FLOAT", ["FLOAT4"] = "FLOAT", ["FLOAT8"] = "DOUBLE", ["NUMERIC"] = "DECIMAL", ["DATETIME"] = "TIMESTAMP",
-            ["TIMESTAMPTZ"] = "TIMESTAMP WITH TIME ZONE", ["TIMETZ"] = "TIME WITH TIME ZONE", ["BINARY"] = "BLOB", ["BYTEA"] = "BLOB", ["VARBINARY"] = "BLOB",
+            ["TIMESTAMPTZ"] = "TIMESTAMP WITH TIME ZONE", ["TIMETZ"] = "TIME WITH TIME ZONE", ["BITSTRING"] = "BIT", ["BINARY"] = "BLOB", ["BYTEA"] = "BLOB", ["VARBINARY"] = "BLOB",
         };
 
         /// <summary>Supported canonical names.</summary>

@@ -1,6 +1,6 @@
 # Public API contracts
 
-This review covers the consumer-visible `ReactiveDB.dll` surface on .NET 10 and
+The initial R13 review covered the consumer-visible `ReactiveDB.dll` surface on .NET 10 and
 .NET 11: 71 named exported types and 379 declared public member entries on each
 target. The inventory includes overloads, constructors, properties, enum values
 and generated record members. It counts property accessors once and omits the
@@ -84,6 +84,8 @@ describes the independent package metadata check.
 
 | Members | Specific contract |
 | --- | --- |
+| `BitString.Parse`, `FromBytes`, `ToByteArray`, `ToString`, `ByteCount`, `Length`, indexer | [Packed sequences](bit-sequence-functions.md) copy incoming and outgoing bytes. The index starts at zero on the left. Parsing rejects nonbinary digits. Byte input requires minimal storage and zero low padding. |
+| `BitString.CountOnes`, `IndexOf`, `SetBit`, `PadLeft`, equality, hashing and ordering | Immutable values support concurrent reads. Search returns a zero-based offset or −1. Updates preserve the source. Invalid indices and shrinking pads throw. Shorter prefixes sort first and equality includes length. |
 | `Interval.Months`, `Days`, `Microseconds`, `CompareTo` | Calendar components remain separate. Comparison is not a substitute for component-wise equality. |
 | `ExactDecimal.Coefficient`, `Scale`, `Precision`, `MaximumPrecision`, `Parse`, `TryParse`, `ToString`, `FromDecimal`, `ToDecimal` and explicit `decimal` conversions | The constructor rejects a scale outside 0 to 38 or a coefficient of 39 or more digits. Parsing never rounds; `Parse` throws on bad text while `TryParse` accepts null and reports failure. Conversion to `decimal` throws `OverflowException` unless the value fits exactly. Record equality compares coefficient and scale. |
 | `NanosecondTimestamp.NanosecondsSinceUnixEpoch`, `IsAdjustedToUtc`, `FromDateTimeOffset`, `FromLocalDateTime`, `FromEpochMicroseconds`, `FromJulianDay`, `ToEpochMicroseconds`, `ToJulianDay`, `TryGetDateTimeOffset`, `TryGetLocalDateTime` | Offset input becomes a UTC instant; local date/time is not shifted. Conversion to microseconds floors fractional parts. Invalid time-of-day or arithmetic overflow can fail; the `TryGet…` members report when the kind, range or precision cannot be represented. |

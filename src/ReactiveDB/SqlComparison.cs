@@ -77,6 +77,11 @@ internal static class SqlComparison
             return CompareText(text, other);
         }
 
+        if (left is BitString bits && right is BitString otherBits)
+        {
+            return bits.CompareTo(otherBits);
+        }
+
         return left is Blob binary && right is Blob payload ? binary.Bytes.SequenceCompareTo(payload.Bytes) : CompareNumeric(left, right, depth);
     }
 

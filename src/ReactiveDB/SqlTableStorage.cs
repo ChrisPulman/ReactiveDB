@@ -211,6 +211,20 @@ internal static class SqlTableStorage
     /// <param name="value">Converted cell or element.</param>
     private static void WriteCell(Utf8JsonWriter writer, object? value)
     {
+        if (value is BitString bits)
+        {
+            SqlBitStorage.Write(writer, bits);
+            return;
+        }
+
+        WriteNonBitCell(writer, value);
+    }
+
+    /// <summary>Encodes decimal, nested and textual cell values.</summary>
+    /// <param name="writer">Checkpoint or journal writer.</param>
+    /// <param name="value">Remaining cell value.</param>
+    private static void WriteNonBitCell(Utf8JsonWriter writer, object? value)
+    {
         if (value is ExactDecimal exact)
         {
             writer.WriteStartObject();
@@ -274,6 +288,11 @@ internal static class SqlTableStorage
     {
         if (cell.ValueKind == JsonValueKind.Object)
         {
+            if (cell.TryGetProperty(SqlBitStorage.Tag, out var bitVersion) && bitVersion.ValueKind == JsonValueKind.Number)
+            {
+                return SqlBitStorage.Read(cell, bitVersion);
+            }
+
             if (cell.TryGetProperty(DecimalTag, out var version) && version.ValueKind == JsonValueKind.Number)
             {
                 return ReadDecimalCell(cell, version);

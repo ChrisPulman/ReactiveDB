@@ -94,6 +94,7 @@ internal static class SqlCast
         Register(static value => SqlTemporalParse.Convert(value, SqlTemporalUnit.Nanosecond), new("TIMESTAMP_NS", TimePrecision: 9));
         Register(SqlDateZone.Convert, new("TIMESTAMP WITH TIME ZONE", TimePrecision: fractionalSeconds), "TIMESTAMPTZ");
         Register(Identifier, new("UUID"));
+        Register(SqlBitConversion.Convert, new("BIT"), "BITSTRING");
         Register(SqlUuidConversion.Blob, new("BLOB"), "BINARY", "VARBINARY", "BYTEA");
         return types.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
@@ -172,6 +173,7 @@ internal static class SqlCast
         where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber> => value switch
         {
             TNumber => value,
+            BitString bits => SqlBitConversion.Integer<TNumber>(bits),
             Int128 wide => Narrow<TNumber>(wide),
             UInt128 wide => NarrowUnsigned<TNumber>(wide),
             BigInteger arbitrary => NarrowBig<TNumber>(arbitrary),
@@ -329,6 +331,7 @@ internal static class SqlCast
     /// <exception cref="InvalidDataException">A stored exact decimal has a nondecimal declaration.</exception>
     private static string? Format(object value) => value switch
     {
+        BitString bits => bits.ToString(),
         true => "true",
         false => "false",
         SqlExactDecimal.Stored => throw new InvalidDataException("An exact decimal cell must have a decimal declaration."),

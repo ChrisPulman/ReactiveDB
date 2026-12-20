@@ -70,7 +70,20 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
             return null;
         }
 
-        var result = convert(value);
+        object? result;
+        try
+        {
+            result = convert(value);
+        }
+        catch (FormatException) when (tolerant)
+        {
+            return null;
+        }
+        catch (OverflowException) when (tolerant)
+        {
+            return null;
+        }
+
         return result is null && !tolerant ? throw new FormatException($"Cannot convert value to {Declaration}.") : result;
     }
 }

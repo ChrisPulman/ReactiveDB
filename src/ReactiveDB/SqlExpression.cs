@@ -185,6 +185,7 @@ internal sealed partial class SqlExpression<T>(
     /// <exception cref="FormatException">Binary values have no character length.</exception>
     private static long LengthValue(object value) => value switch
     {
+        BitString bits => bits.Length,
         byte[] or Blob => throw new FormatException("Expected text or a list."),
         System.Collections.IList list => (long)list.Count,
         _ => Length(SqlMath.Text(value)!),
