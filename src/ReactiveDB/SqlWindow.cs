@@ -25,8 +25,8 @@ internal sealed class SqlWindow<T>
     /// <summary>Bound scalar window functions.</summary>
     private readonly List<SqlWindowCall<T>> _calls = [];
 
-    /// <summary>Execution-local interpolation factories.</summary>
-    private readonly List<Func<CancellationToken, SqlWindowCall<T>>> _fills = [];
+    /// <summary>Execution-local window evaluators.</summary>
+    private readonly List<Func<CancellationToken, SqlWindowCall<T>>> _factories = [];
 
     /// <summary>Partition key accessors.</summary>
     private readonly Func<T, object?>[] _partition;
@@ -199,28 +199,37 @@ internal sealed class SqlWindow<T>
     {
         if (function.Equals("FILL", StringComparison.OrdinalIgnoreCase))
         {
-            _fills.Add(SqlFill<T>.Bind(name, arguments, _order, columns, _outer));
+            _factories.Add(SqlFill<T>.Bind(name, arguments, _order, columns, _outer));
             return;
         }
 
+        var kind = function.ToUpperInvariant();
         var treatment = SqlWindowNullTreatment.Parse(arguments.AsSpan(), out var ignore);
         if (treatment >= 0)
         {
-            var kind = function.ToUpperInvariant();
-            if (kind is not ("LAG" or "LEAD" or "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE"))
+            if (!SupportsTreatment(kind))
             {
                 throw new FormatException("Null treatment requires an offset or value function.");
             }
 
             arguments = arguments[..treatment];
-            if (ignore)
-            {
-                (_skip ??= []).Add(new(name, kind, arguments, columns, _outer));
-                return;
-            }
+        }
+
+        if (kind is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" && SqlGrammar.SplitOrdering(ref arguments) is { } ordering)
+        {
+            _factories.Add(SqlOrderedWindow<T>.Bind(name, kind, arguments, ordering, ignore, columns, _outer));
+            return;
+        }
+
+        if (ignore)
+        {
+            (_skip ??= []).Add(new(name, kind, arguments, columns, _outer));
+            return;
         }
 
         _calls.Add(SqlWindowCall<T>.Bind(name, function, arguments, columns, _outer));
+
+        static bool SupportsTreatment(string functionName) => functionName is "LAG" or "LEAD" or "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE";
     }
 
     /// <summary>Prepares lookups for this execution only.</summary>
@@ -231,11 +240,11 @@ internal sealed class SqlWindow<T>
     private List<SqlWindowCall<T>> Prepare(List<T> rows, int[] indices, CancellationToken token)
     {
         Dictionary<string, SqlNonNulls<T>> cache = [];
-        var calls = new List<SqlWindowCall<T>>(_calls.Count + _fills.Count);
+        var calls = new List<SqlWindowCall<T>>(_calls.Count + _factories.Count);
         calls.AddRange(_calls);
-        foreach (var fill in _fills)
+        foreach (var factory in _factories)
         {
-            calls.Add(fill(token));
+            calls.Add(factory(token));
         }
 
         foreach (var function in _skip ?? [])
