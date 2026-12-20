@@ -98,10 +98,81 @@ public sealed class AvroFileTests
         await Assert.That(async () => await AvroFile.ReadAsync(encoded, cancellation.Token).ToArrayAsync()).Throws<OperationCanceledException>();
     }
 
+    /// <summary>Rejects zero and negative record counts following a complete block.</summary>
+    /// <param name="countByte">Zigzag-encoded invalid count.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments((byte)0)]
+    [Arguments((byte)1)]
+    public async Task RejectsInvalidBlockCount(byte countByte)
+    {
+        await using var encoded = Container(false);
+        encoded.Position = encoded.Length;
+        encoded.WriteByte(countByte);
+        encoded.Position = 0;
+        await Assert.That(async () => await AvroFile.ReadAsync(encoded).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects a block count whose variable-length integer is truncated.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsTruncatedBlockCount()
+    {
+        await using var encoded = Container(false);
+        encoded.Position = encoded.Length;
+        encoded.WriteByte((byte)ContinuationBit);
+        encoded.Position = 0;
+        await Assert.That(async () => await AvroFile.ReadAsync(encoded).ToArrayAsync()).Throws<EndOfStreamException>();
+    }
+
+    /// <summary>Rejects a record count beyond the supported block limit.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsOversizedBlockCount()
+    {
+        const int oversizedCount = 1_000_001;
+        await using var encoded = Container(false);
+        encoded.Position = encoded.Length;
+        WriteLong(encoded, oversizedCount);
+        encoded.Position = 0;
+        await Assert.That(async () => await AvroFile.ReadAsync(encoded).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects a variable-length block count that exceeds 64 bits.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsOverflowingBlockCount()
+    {
+        const int precedingBytes = 9;
+        await using var encoded = Container(false);
+        encoded.Position = encoded.Length;
+        for (var index = 0; index < precedingBytes; index++)
+        {
+            encoded.WriteByte((byte)ContinuationBit);
+        }
+
+        encoded.WriteByte(PairCount);
+        encoded.Position = 0;
+        await Assert.That(async () => await AvroFile.ReadAsync(encoded).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects bytes left over after decoding the declared records.</summary>
+    /// <param name="deflate">Whether the block is compressed.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task RejectsTrailingRecordBytes(bool deflate)
+    {
+        await using var encoded = Container(deflate, trailingByte: true);
+        await Assert.That(async () => await AvroFile.ReadAsync(encoded).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
     /// <summary>Creates independent wire bytes for two records.</summary>
     /// <param name="deflate">Whether to compress the block with deflate.</param>
+    /// <param name="trailingByte">Whether to append an extra byte to the record block.</param>
     /// <returns>A stream positioned at the start of the container.</returns>
-    private static MemoryStream Container(bool deflate)
+    private static MemoryStream Container(bool deflate, bool trailingByte = false)
     {
         var schema = """
             {"type":"record","name":"sample","fields":[
@@ -130,6 +201,11 @@ public sealed class AvroFileTests
         WriteLong(records, SecondId);
         WriteLong(records, 0);
         WriteLong(records, 0);
+        if (trailingByte)
+        {
+            records.WriteByte(0);
+        }
+
         var payload = records.ToArray();
         if (deflate)
         {

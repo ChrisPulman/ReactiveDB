@@ -1,0 +1,45 @@
+# Optional file readers
+
+These development projects target .NET 10 and .NET 11. Reference the project for the files you consume and import the `ReactiveDB` namespace. The embedded database has no dependency on any of these readers.
+
+| Project | Entry point | Supported scope |
+| --- | --- | --- |
+| ReactiveDB.Excel | `ExcelWorkbook.ReadAsync` | XLSX worksheet rows, including sparse cells and stored values. This reader does not evaluate formulas or load legacy XLS files. |
+| ReactiveDB.Avro | `AvroFile.ReadAsync` | Object container records with null or deflate compression. The maximum block size is 64 MiB. |
+| ReactiveDB.Orc | `OrcFile.ReadMetadata` | Uncompressed, unencrypted ORC metadata only. Row decoding is still outstanding. |
+| ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests and Parquet data. Delete manifests are unsupported. |
+| ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `ReadAsync` | Replay JSON commits from version zero for unpartitioned Parquet tables. Checkpoint-only histories, deletion vectors and advanced protocol features are unsupported. |
+
+## Read an XLSX worksheet
+
+```csharp
+using ReactiveDB;
+
+static async Task PrintSheetAsync(Stream input, string name, CancellationToken token)
+{
+    await foreach (var cells in ExcelWorkbook.ReadAsync(input, name, token))
+    {
+        Console.WriteLine(string.Join(" | ", cells));
+    }
+}
+```
+
+## Read an Avro container
+
+```csharp
+using ReactiveDB;
+
+static async Task PrintReadingsAsync(Stream input, CancellationToken token)
+{
+    await foreach (var record in AvroFile.ReadAsync(input, token))
+    {
+        Console.WriteLine(record["device_id"]);
+    }
+}
+```
+
+## Resolve table resources
+
+The application controls access to manifests, logs and data files. Supply a resolver returning a fresh readable stream for each requested location. Restrict access to trusted table roots and approved storage accounts. Validate resolved paths, including encoded components, symbolic links and redirects, before opening a resource. Enforce cancellation and size limits in the resolver.
+
+These APIs read external data. They do not register SQL table functions or write changes back to source files.

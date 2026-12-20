@@ -72,4 +72,85 @@ public sealed class OrcFileTests
         var file = Convert.FromHexString("4F52432202080C300052000808100004");
         await Assert.That(() => OrcFile.ReadMetadata(file)).Throws<NotSupportedException>();
     }
+
+    /// <summary>Reads both protobuf encodings of child identifiers and UTF-8 field names.</summary>
+    /// <param name="root">Serialized root type.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("080C10011A0178")]
+    [Arguments("080C1201011A0178")]
+    public async Task ReadsCompoundTypes(string root)
+    {
+        const int typeCount = 2;
+        var type = Convert.FromHexString(root);
+        var footer = Convert.FromHexString($"22{type.Length.ToString("X2", System.Globalization.CultureInfo.InvariantCulture)}{root}220208033000");
+        var metadata = OrcFile.ReadMetadata(FileWithFooter(footer));
+        await Assert.That(metadata.Types.Count).IsEqualTo(typeCount);
+        await Assert.That(metadata.Types[0].Children[0]).IsEqualTo(1UL);
+        await Assert.That(metadata.Types[0].FieldNames[0]).IsEqualTo("x");
+    }
+
+    /// <summary>Rejects malformed type graphs, names and protobuf wire encodings.</summary>
+    /// <param name="encoded">Serialized footer bytes.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("2200")]
+    [Arguments("2205080C1A01FF")]
+    [Arguments("2207080C10001A0178")]
+    [Arguments("2207080C10021A0178")]
+    [Arguments("2204080C1001")]
+    [Arguments("2207080C10011A01782202080A")]
+    [Arguments("2207080C10011A01782202080B")]
+    [Arguments("2202080A")]
+    [Arguments("2202080B")]
+    [Arguments("00")]
+    [Arguments("0B")]
+    [Arguments("0A7F")]
+    [Arguments("0A")]
+    [Arguments("08FFFFFFFFFFFFFFFFFF02")]
+    [Arguments("08FFFFFFFFFFFFFFFFFFFF")]
+    [Arguments("2000")]
+    [Arguments("22020A00")]
+    public async Task RejectsInvalidFooter(string encoded)
+    {
+        var file = FileWithFooter(Convert.FromHexString(encoded));
+        await Assert.That(() => OrcFile.ReadMetadata(file)).Throws<FormatException>();
+    }
+
+    /// <summary>Skips unknown fixed-width fields while retaining valid metadata.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task ReadsUnknownFixedFields()
+    {
+        var footer = Convert.FromHexString("2202080C30003900000000000000004500000000");
+        var metadata = OrcFile.ReadMetadata(FileWithFooter(footer));
+        await Assert.That(metadata.RowCount).IsEqualTo(0UL);
+        await Assert.That(metadata.Types.Count).IsEqualTo(1);
+    }
+
+    /// <summary>Validates optional postscript magic and tail boundaries.</summary>
+    /// <param name="postscript">Serialized postscript.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("0806100082F40303424144")]
+    [Arguments("08061000287F")]
+    [Arguments("0806100000")]
+    public async Task RejectsInvalidPostscript(string postscript)
+    {
+        var footer = Convert.FromHexString("2202080C3000");
+        var post = Convert.FromHexString(postscript);
+        byte[] file = [.. "ORC"u8, .. footer, .. post, checked((byte)post.Length)];
+        await Assert.That(() => OrcFile.ReadMetadata(file)).Throws<FormatException>();
+    }
+
+    /// <summary>Constructs uncompressed file framing around independent protobuf footer bytes.</summary>
+    /// <param name="footer">Serialized footer.</param>
+    /// <returns>Complete ORC file.</returns>
+    private static byte[] FileWithFooter(byte[] footer)
+    {
+        const byte footerLengthTag = 0x08;
+        const byte compressionTag = 0x10;
+        const byte postscriptLength = 0x04;
+        return [.. "ORC"u8, .. footer, footerLengthTag, checked((byte)footer.Length), compressionTag, 0, postscriptLength];
+    }
 }

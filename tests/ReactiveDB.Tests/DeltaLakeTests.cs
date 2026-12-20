@@ -54,6 +54,9 @@ public sealed class DeltaLakeTests
     [Arguments("{\"add\":{\"path\":\"x.parquet\",\"deletionVector\":{}}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":3,\"minWriterVersion\":7}}")]
     [Arguments("{\"metaData\":{\"format\":{\"provider\":\"parquet\"},\"partitionColumns\":[\"p\"]}}")]
+    [Arguments("{\"unknown\":{}}")]
+    [Arguments("{\"metaData\":{\"format\":{\"provider\":\"parquet\"},\"partitionColumns\":[],\"configuration\":{\"delta.feature\":\"true\"}}}")]
+    [Arguments("{\"add\":{\"path\":\"x.parquet\",\"partitionValues\":{\"p\":\"v\"}}}")]
     public async Task RejectsUnsupportedFeatures(string action)
     {
         ValueTask<Stream> Resolve(string _, CancellationToken token)
@@ -131,6 +134,48 @@ public sealed class DeltaLakeTests
             throw new InvalidOperationException("Resolver should not run.");
         }
         await Assert.That(async () => await DeltaLakeSnapshot.LoadAsync(0, Resolve, cancellation.Token)).Throws<OperationCanceledException>();
+    }
+
+    /// <summary>Rejects unsafe path forms and missing path values before reading data.</summary>
+    /// <param name="action">Invalid file action.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments("{\"add\":{\"path\":null}}")]
+    [Arguments("{\"add\":{\"path\":\"\"}}")]
+    [Arguments("{\"add\":{\"path\":\"file:secret\"}}")]
+    [Arguments("{\"add\":{\"path\":\"folder\\\\secret\"}}")]
+    [Arguments("{\"add\":{\"path\":\"/secret\"}}")]
+    [Arguments("{\"add\":{\"path\":\"folder/./secret\"}}")]
+    [Arguments("{\"add\":{\"path\":\"folder//secret\"}}")]
+    public async Task RejectsInvalidFileActions(string action)
+    {
+        var bytes = CreateLog(action);
+        ValueTask<Stream> Resolve(string _, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<Stream>(new MemoryStream(bytes));
+        }
+
+        await Assert.That(async () => await DeltaLakeSnapshot.LoadAsync(0, Resolve, CancellationToken.None)).Throws<FormatException>();
+    }
+
+    /// <summary>Accepts inert actions, null deletion vectors and empty partition values.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task AcceptsInertAndOptionalActions()
+    {
+        const string actions = "{\"commitInfo\":{}}\n{\"txn\":{}}\n"
+            + "{\"metaData\":{\"format\":{\"provider\":\"parquet\"},\"partitionColumns\":[],\"configuration\":{\"custom\":\"value\"}}}\n"
+            + "{\"add\":{\"path\":\"safe.parquet\",\"deletionVector\":null,\"partitionValues\":{}}}";
+        var bytes = CreateLog(actions);
+        ValueTask<Stream> Resolve(string _, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            return ValueTask.FromResult<Stream>(new MemoryStream(bytes));
+        }
+
+        var snapshot = await DeltaLakeSnapshot.LoadAsync(0, Resolve, CancellationToken.None);
+        await Assert.That(snapshot.ActiveFiles[0]).IsEqualTo("safe.parquet");
     }
 
     /// <summary>Encodes one log with the shared protocol and metadata prefix.</summary>

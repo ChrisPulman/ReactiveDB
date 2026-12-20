@@ -9,6 +9,15 @@ namespace ReactiveDB.Tests;
 /// <summary>Exercises real ZIP workbook parts through the streaming reader.</summary>
 public sealed class ExcelWorkbookTests
 {
+    /// <summary>Workbook package part.</summary>
+    private const string WorkbookPart = "xl/workbook.xml";
+
+    /// <summary>Workbook relationships package part.</summary>
+    private const string RelationshipsPart = "xl/_rels/workbook.xml.rels";
+
+    /// <summary>Worksheet package part.</summary>
+    private const string WorksheetPart = "xl/worksheets/sheet1.xml";
+
     /// <summary>Preserves sparse cells, strings and cached formula values in a real file.</summary>
     /// <returns>Completion.</returns>
     [Test]
@@ -22,10 +31,10 @@ public sealed class ExcelWorkbookTests
             await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             await using (var archive = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: true))
             {
-                await PartAsync(archive, "xl/workbook.xml", "<workbook xmlns:r='urn:relationships'><sheets><sheet name='Data' r:id='r1'/></sheets></workbook>");
-                await PartAsync(archive, "xl/_rels/workbook.xml.rels", "<Relationships><Relationship Id='r1' Target='worksheets/sheet1.xml'/></Relationships>");
+                await PartAsync(archive, WorkbookPart, "<workbook xmlns:r='urn:relationships'><sheets><sheet name='Data' r:id='r1'/></sheets></workbook>");
+                await PartAsync(archive, RelationshipsPart, "<Relationships><Relationship Id='r1' Target='worksheets/sheet1.xml'/></Relationships>");
                 await PartAsync(archive, "xl/sharedStrings.xml", "<sst><si><r><t>hel</t></r><r><t>lo</t></r></si></sst>");
-                await PartAsync(archive, "xl/worksheets/sheet1.xml", "<worksheet><sheetData><row>"
+                await PartAsync(archive, WorksheetPart, "<worksheet><sheetData><row>"
                     + "<c r='A1' t='s'><v>0</v></c><c r='C1' t='b'><v>1</v></c><c r='D1'><f>1+2</f><v>3</v></c></row>"
                     + "<row/><row><c r='B3' t='inlineStr'><is><t></t></is></c></row></sheetData></worksheet>");
             }
@@ -73,14 +82,109 @@ public sealed class ExcelWorkbookTests
         await using var stream = new MemoryStream();
         await using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
         {
-            await PartAsync(archive, "xl/workbook.xml", "<workbook xmlns:r='urn:r'><sheets><sheet name='Data' r:id='r1'/></sheets></workbook>");
-            await PartAsync(archive, "xl/_rels/workbook.xml.rels", "<Relationships><Relationship Id='r1' Target='worksheets/sheet1.xml'/></Relationships>");
-            await PartAsync(archive, "xl/worksheets/sheet1.xml", $"<worksheet><sheetData><row>{cell}</row></sheetData></worksheet>");
+            await PartAsync(archive, WorkbookPart, "<workbook xmlns:r='urn:r'><sheets><sheet name='Data' r:id='r1'/></sheets></workbook>");
+            await PartAsync(archive, RelationshipsPart, "<Relationships><Relationship Id='r1' Target='worksheets/sheet1.xml'/></Relationships>");
+            await PartAsync(archive, WorksheetPart, $"<worksheet><sheetData><row>{cell}</row></sheetData></worksheet>");
         }
 
         stream.Position = 0;
         await Assert.That(async () => await ExcelWorkbook.ReadAsync(stream).ToArrayAsync()).Throws<InvalidDataException>();
         await Assert.That(stream.CanRead).IsTrue();
+    }
+
+    /// <summary>Rejects unsafe worksheet relationships and missing package parts.</summary>
+    /// <param name="relationship">Relationship XML.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("<Relationship Id='r1' TargetMode='External' Target='https://example.invalid'/>")]
+    [Arguments("<Relationship Id='r1' Target='../outside.xml'/>")]
+    [Arguments("<Relationship Id='r1' Target='c:outside.xml'/>")]
+    [Arguments("<Relationship Id='r1' Target='a\\outside.xml'/>")]
+    [Arguments("<Relationship Id='r1'/>")]
+    [Arguments("<Relationship Id='other' Target='worksheets/sheet1.xml'/>")]
+    public async Task RejectsUnsafeRelationships(string relationship)
+    {
+        await using var stream = new MemoryStream();
+        await using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            await PartAsync(archive, WorkbookPart, "<workbook xmlns:r='urn:r'><sheet name='Data' r:id='r1'/></workbook>");
+            await PartAsync(archive, RelationshipsPart, $"<Relationships>{relationship}</Relationships>");
+        }
+
+        stream.Position = 0;
+        await Assert.That(async () => await ExcelWorkbook.ReadAsync(stream).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects duplicate package names before reading metadata.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task RejectsDuplicateParts()
+    {
+        await using var stream = new MemoryStream();
+        await using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            await PartAsync(archive, WorkbookPart, "<workbook/>");
+            await PartAsync(archive, WorkbookPart, "<workbook/>");
+        }
+
+        stream.Position = 0;
+        await Assert.That(async () => await ExcelWorkbook.ReadAsync(stream).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects descending or out-of-range sparse cell references.</summary>
+    /// <param name="cells">Invalid row content.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("<c r='B1'/><c r='A1'/>")]
+    [Arguments("<c r='XFE1'/>")]
+    [Arguments("<c t='s'><v>invalid</v></c>")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RejectsCellLayout(string cells) => RejectsInvalidCells(cells);
+
+    /// <summary>Reads cached text, errors, dates and missing values with implicit cell positions.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task ReadsImplicitCellsAndAbsoluteTargets()
+    {
+        const int expectedCells = 5;
+        const int dateCell = 2;
+        await using var stream = new MemoryStream();
+        await using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            await PartAsync(archive, WorkbookPart, "<workbook><sheet name='Data'/></workbook>");
+            await PartAsync(archive, RelationshipsPart, "<Relationships><Relationship Target='/xl/worksheets/sheet1.xml'/></Relationships>");
+            await PartAsync(archive, WorksheetPart, "<worksheet><row>"
+                + "<c t='str'><v>text</v></c><c t='e'><v>#N/A</v></c><c t='d'><v>2024-01-01</v></c>"
+                + "<c t='b'><v>0</v></c><c/></row></worksheet>");
+        }
+
+        stream.Position = 0;
+        var row = await ExcelWorkbook.ReadAsync(stream, CancellationToken.None).SingleAsync();
+        await Assert.That(row.Length).IsEqualTo(expectedCells);
+        await Assert.That(row[0]).IsEqualTo("text");
+        await Assert.That(row[1]).IsEqualTo("#N/A");
+        await Assert.That(row[dateCell]).IsEqualTo("2024-01-01");
+        await Assert.That((bool)row[^2]!).IsFalse();
+        await Assert.That(row[^1]).IsNull();
+    }
+
+    /// <summary>Rejects excessive part counts before metadata parsing.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task RejectsExcessivePartCount()
+    {
+        const int excessiveEntries = 4_097;
+        await using var stream = new MemoryStream();
+        await using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            for (var index = 0; index < excessiveEntries; index++)
+            {
+                _ = archive.CreateEntry($"part{index}");
+            }
+        }
+
+        stream.Position = 0;
+        await Assert.That(async () => await ExcelWorkbook.ReadAsync(stream).ToArrayAsync()).Throws<InvalidDataException>();
     }
 
     /// <summary>Writes a real XML ZIP part.</summary>
