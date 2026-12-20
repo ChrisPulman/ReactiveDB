@@ -142,9 +142,8 @@ public static class JoinExtensions
         [EnumeratorCancellation] CancellationToken cancellationToken)
         where TKey : notnull
     {
-        var index = new Dictionary<TKey, List<TRight>>(comparer);
-        var matched = project.Right is null ? null : new HashSet<TKey>(comparer);
-        var nulls = await IndexAsync(right, rightKey, index, project.Right is not null, cancellationToken).ConfigureAwait(false);
+        var index = new Dictionary<TKey, (TRight First, List<TRight>? Duplicates)>(comparer);
+        var (nulls, matched) = await IndexAsync(right, rightKey, index, project.Right is not null, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         await foreach (var row in left.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
@@ -153,7 +152,14 @@ public static class JoinExtensions
             if (key is not null && index.TryGetValue(key, out var bucket))
             {
                 _ = matched?.Add(key);
-                foreach (var match in bucket)
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return project.Both(row, bucket.First);
+                if (bucket.Duplicates is null)
+                {
+                    continue;
+                }
+
+                foreach (var match in bucket.Duplicates)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     yield return project.Both(row, match);
@@ -184,11 +190,11 @@ public static class JoinExtensions
     /// <param name="index">Destination buckets.</param>
     /// <param name="keepNulls">Whether unmatched right rows are needed.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Unmatchable right rows.</returns>
-    private static async ValueTask<List<TRight>> IndexAsync<TKey, TRight>(
+    /// <returns>Unmatchable rows and optional match tracking for right-side output.</returns>
+    private static async ValueTask<(List<TRight> Nulls, HashSet<TKey>? Matched)> IndexAsync<TKey, TRight>(
         IAsyncEnumerable<TRight> right,
         Func<TRight, TKey> selector,
-        Dictionary<TKey, List<TRight>> index,
+        Dictionary<TKey, (TRight First, List<TRight>? Duplicates)> index,
         bool keepNulls,
         CancellationToken cancellationToken)
         where TKey : notnull
@@ -210,7 +216,7 @@ public static class JoinExtensions
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return nulls;
+        return (nulls, keepNulls ? new HashSet<TKey>(index.Comparer) : null);
     }
 
     /// <summary>Appends one value to the matching bucket.</summary>
@@ -219,12 +225,18 @@ public static class JoinExtensions
     /// <param name="index">Bucket index.</param>
     /// <param name="key">Join key.</param>
     /// <param name="row">Value to append.</param>
-    private static void Add<TKey, TRight>(Dictionary<TKey, List<TRight>> index, TKey key, TRight row)
+    private static void Add<TKey, TRight>(Dictionary<TKey, (TRight First, List<TRight>? Duplicates)> index, TKey key, TRight row)
         where TKey : notnull
     {
-        ref var bucket = ref CollectionsMarshal.GetValueRefOrAddDefault(index, key, out _);
-        bucket ??= [];
-        bucket.Add(row);
+        ref var bucket = ref CollectionsMarshal.GetValueRefOrAddDefault(index, key, out var exists);
+        if (exists)
+        {
+            (bucket.Duplicates ??= []).Add(row);
+        }
+        else
+        {
+            bucket.First = row;
+        }
     }
 
     /// <summary>Enumerates right buckets without a matching left key.</summary>
@@ -235,7 +247,11 @@ public static class JoinExtensions
     /// <param name="nulls">Unmatchable null-key rows.</param>
     /// <param name="cancellationToken">Scan cancellation.</param>
     /// <returns>Unmatched rows.</returns>
-    private static IEnumerable<TRight> Unmatched<TKey, TRight>(Dictionary<TKey, List<TRight>> index, HashSet<TKey> matched, List<TRight> nulls, CancellationToken cancellationToken)
+    private static IEnumerable<TRight> Unmatched<TKey, TRight>(
+        Dictionary<TKey, (TRight First, List<TRight>? Duplicates)> index,
+        HashSet<TKey> matched,
+        List<TRight> nulls,
+        CancellationToken cancellationToken)
         where TKey : notnull
     {
         foreach (var item in nulls)
@@ -248,7 +264,13 @@ public static class JoinExtensions
             cancellationToken.ThrowIfCancellationRequested();
             if (!matched.Contains(pair.Key))
             {
-                foreach (var item in pair.Value)
+                yield return pair.Value.First;
+                if (pair.Value.Duplicates is null)
+                {
+                    continue;
+                }
+
+                foreach (var item in pair.Value.Duplicates)
                 {
                     yield return item;
                 }

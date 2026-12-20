@@ -66,6 +66,21 @@ public class JoinTests
         await Assert.That(string.Join(",", result)).IsEqualTo("aa,Lb,L,R,Rc");
     }
 
+    /// <summary>Expands matched and unmatched duplicate buckets in their original per-key order.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    public async Task PreservesBucketOrder()
+    {
+        var result = await Rows("a", "b", "a").OuterHashJoin(
+            Rows("a1", "c1", "b1", "c2", "a2", "a3", "d1", "c3"),
+            static x => x!,
+            static x => x![..1],
+            (static (x, y) => x + y, static x => $"L{x}", static y => $"R{y}"),
+            StringComparer.Ordinal,
+            CancellationToken.None).ToArrayAsync();
+        await Assert.That(string.Join(",", result)).IsEqualTo("aa1,aa2,aa3,bb1,aa1,aa2,aa3,Rc1,Rc2,Rc3,Rd1");
+    }
+
     /// <summary>Verifies existence filtering without duplicate expansion.</summary>
     /// <returns>The test task.</returns>
     [Test]
