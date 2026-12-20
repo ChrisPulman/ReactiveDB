@@ -7,6 +7,7 @@
     <EmbeddedResource Include="../../TechnicalSpecification.md" LogicalName="TechnicalSpecification.md" />
     <EmbeddedResource Include="../../docs/readiness-audit/R14-review.md" LogicalName="R14-review.md" />
     <EmbeddedResource Include="../../docs/SqlConformance.md" LogicalName="SqlConformance.md" />
+    <Compile Include="../../scripts/ReleasePackages.cs" Link="ReleasePackages.cs" />
     <Compile Include="../../scripts/HostedPlatformRelease.cs" Link="HostedPlatformRelease.cs" />
     <Compile Include="../../scripts/PortablePdbIdentity.cs" Link="PortablePdbIdentity.cs" />
     <PackageReference Include="TUnit" />

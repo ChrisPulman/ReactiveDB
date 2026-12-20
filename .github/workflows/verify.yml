@@ -128,6 +128,7 @@ jobs:
           sparse-checkout: |
             scripts/VerifyAnalyzerVersions.cs
             scripts/VerifyReleaseOutputs.cs
+            scripts/ReleasePackages.cs
           sparse-checkout-cone-mode: false
       - name: Verify resolved analyzer versions
         env:
@@ -184,23 +185,34 @@ jobs:
           dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -o "$work/candidate"
           dotnet run --file scripts/CheckApi.cs -- "$work/baseline.nupkg" "$work"/candidate/ReactiveDB.*.nupkg
       # The solution build compiles both targets. Pack its outputs once without rebuilding.
-      - name: Pack release library and portable symbols
-        if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
-        run: dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -o packages
+      - name: Pack all release libraries and portable symbols
+        if: matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: dotnet pack ReactiveDB.slnx -c Release --no-build -warnaserror -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -o packages
+      - name: Rehearse complete package validation on pull requests
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: |
+          set -euo pipefail
+          core=(packages/ReactiveDB.[0-9]*.nupkg)
+          test "${#core[@]}" -eq 1 && test -s "${core[0]}" || exit 1
+          version="${core[0]#packages/ReactiveDB.}"
+          version="${version%.nupkg}"
+          dotnet run --file scripts/VerifyReleaseOutputs.cs -- packages "$version" "$(git rev-parse HEAD)"
+          dotnet run --file scripts/TestPackageConsumer.cs -- "$TFM" packages "$version" samples/Smoke
       - name: Validate release package and symbol outputs
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         env:
           SOURCE_SHA: ${{ inputs.sourceSha }}
-        run: dotnet run --file release-tools/scripts/VerifyReleaseOutputs.cs -- packages "$MinVerVersionOverride" "$SOURCE_SHA" src/ReactiveDB/obj/project.assets.json
+        run: dotnet run --file release-tools/scripts/VerifyReleaseOutputs.cs -- packages "$MinVerVersionOverride" "$SOURCE_SHA"
       - uses: actions/upload-artifact@v7
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         with:
           name: unsigned-nuget
           path: |
-            packages/ReactiveDB.${{ inputs.releaseVersion }}.nupkg
-            packages/ReactiveDB.${{ inputs.releaseVersion }}.snupkg
+            packages/*.${{ inputs.releaseVersion }}.nupkg
+            packages/*.${{ inputs.releaseVersion }}.snupkg
           if-no-files-found: error
       - name: Publish and run an isolated Native AOT package consumer
+        if: inputs.releaseVersion != '' || matrix.os != 'windows-latest' || matrix.framework != 'net11.0'
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
       - name: Kill and recover an allocated checkpoint writer in Native AOT
         if: inputs.releaseVersion == '' && (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest')

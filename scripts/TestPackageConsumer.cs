@@ -3,12 +3,15 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+#:include ReleasePackages.cs
+
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using ReactiveDB.Verification;
 
 const int ExistingPackageArgumentCount = 3;
 
@@ -49,7 +52,20 @@ try
     const string runtime = "--use-current-runtime";
     const string configuration = "Release";
 
-    if (useExistingPackage)
+    var allPackages = useExistingPackage && Directory.Exists(args[1]);
+    var packageIds = allPackages ? ReleasePackages.Ids : ["ReactiveDB"];
+
+    if (allPackages)
+    {
+        ReleasePackages.Validate(Path.GetFullPath(args[1]), args[2]);
+        _ = Directory.CreateDirectory(feed);
+        foreach (var id in packageIds)
+        {
+            var name = $"{id}.{args[2]}.nupkg";
+            File.Copy(Path.Combine(Path.GetFullPath(args[1]), name), Path.Combine(feed, name));
+        }
+    }
+    else if (useExistingPackage)
     {
         var supplied = Path.GetFullPath(args[1]);
         if (!File.Exists(supplied) || !string.Equals(Path.GetFileName(supplied), $"ReactiveDB.{args[2]}.nupkg", StringComparison.Ordinal))
@@ -65,7 +81,16 @@ try
         await RunAsync(host, "pack", library, "-c", configuration, "--no-build", strict, "-o", feed);
     }
 
-    if (Directory.GetFiles(feed, "ReactiveDB.*.nupkg") is not [var package])
+    string package;
+    if (allPackages)
+    {
+        package = Path.Combine(feed, $"ReactiveDB.{args[2]}.nupkg");
+    }
+    else if (Directory.GetFiles(feed, "ReactiveDB.*.nupkg") is [var single])
+    {
+        package = single;
+    }
+    else
     {
         throw new InvalidDataException("Expected one locally built package.");
     }
@@ -82,6 +107,45 @@ try
         File.Copy(file, Path.Combine(root.FullName, Path.GetFileName(file)));
     }
 
+    if (allPackages)
+    {
+        await File.WriteAllTextAsync(Path.Combine(root.FullName, "ReleasePackageTypes.cs"), """
+            internal static class ReleasePackageTypes
+            {
+                [System.Runtime.CompilerServices.ModuleInitializer]
+                internal static void Verify()
+                {
+                    System.Type[] types =
+                    [
+                        typeof(ReactiveDB.Database),
+                        typeof(ReactiveDB.AvroFile),
+                        typeof(ReactiveDB.DeltaLakeSnapshot),
+                        typeof(ReactiveDB.ExcelWorkbook),
+                        typeof(ReactiveDB.IcebergSnapshot),
+                        typeof(ReactiveDB.MySqlLive),
+                        typeof(ReactiveDB.OrcFile),
+                        typeof(ReactiveDB.PostgreSqlLive),
+                        typeof(ReactiveDB.RelationalDatabase),
+                        typeof(ReactiveDB.SqliteLive),
+                        typeof(ReactiveDB.SqlServerLive),
+                    ];
+                    foreach (var type in types)
+                    {
+                        System.Console.WriteLine(type.FullName);
+                    }
+                }
+            }
+            """);
+    }
+
+    var references = new StringBuilder();
+    var mappings = new StringBuilder();
+    foreach (var id in packageIds)
+    {
+        _ = references.AppendLine($"<PackageReference Include=\"{id}\" Version=\"[{version}]\" />");
+        _ = mappings.AppendLine($"<package pattern=\"{id}\" />");
+    }
+
     await File.WriteAllTextAsync(project, $"""
         <Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
@@ -93,11 +157,11 @@ try
             <Features Condition="'{framework}' == 'net11.0'">runtime-async=on</Features>
           </PropertyGroup>
           <ItemGroup>
-            <PackageReference Include="ReactiveDB" Version="[{version}]" />
+            {references}
           </ItemGroup>
         </Project>
         """);
-    await File.WriteAllTextAsync(config, """
+    await File.WriteAllTextAsync(config, $"""
         <configuration>
           <packageSources>
             <clear />
@@ -105,7 +169,7 @@ try
             <add key="nuget" value="https://api.nuget.org/v3/index.json" />
           </packageSources>
           <packageSourceMapping>
-            <packageSource key="local"><package pattern="ReactiveDB" /></packageSource>
+            <packageSource key="local">{mappings}</packageSource>
             <packageSource key="nuget"><package pattern="*" /></packageSource>
           </packageSourceMapping>
         </configuration>
@@ -118,12 +182,17 @@ try
     }
 
     await RunAsync(host, [.. restoreArguments]);
-    var installed = Path.Combine(cache, "reactivedb", version.ToLowerInvariant(), Path.GetFileName(package).ToLowerInvariant());
     var localHash = await HashAsync(package);
-    var installedHash = await HashAsync(installed);
-    if (!CryptographicOperations.FixedTimeEquals(localHash, installedHash))
+    foreach (var id in packageIds)
     {
-        throw new InvalidDataException($"Restored SHA256 {Convert.ToHexString(installedHash)} differs from local SHA256 {Convert.ToHexString(localHash)}.");
+        var name = $"{id}.{version}.nupkg";
+        var installed = Path.Combine(cache, id.ToLowerInvariant(), version.ToLowerInvariant(), name.ToLowerInvariant());
+        var expectedHash = await HashAsync(Path.Combine(feed, name));
+        var installedHash = await HashAsync(installed);
+        if (!CryptographicOperations.FixedTimeEquals(expectedHash, installedHash))
+        {
+            throw new InvalidDataException($"{id} restored SHA256 {Convert.ToHexString(installedHash)} differs from local SHA256 {Convert.ToHexString(expectedHash)}.");
+        }
     }
 
     await RunAsync(host, "publish", project, "--disable-build-servers", "--no-restore", "-c", configuration, runtime, strict, "-o", output);
