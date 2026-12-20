@@ -9,6 +9,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks repeated field identity across aliases and renamed stored schemas.</summary>
 public sealed class ParquetIdRepeatedAliasesTests
 {
+    /// <summary>Fixture name for sibling.</summary>
+    private const string SiblingName = "sibling";
+
     /// <summary>A signed identifier that remains stable across files.</summary>
     private const int ReadingId = -17;
 
@@ -28,18 +31,13 @@ public sealed class ParquetIdRepeatedAliasesTests
     {
         await using var first = await WriteFileAsync("old.items", "Reading", "reading");
         await using var second = await WriteFileAsync("New.Items", "new.reading", "New.Reading");
-        var aliases = new Dictionary<string, int>
-        {
-            ["value"] = ReadingId,
-            ["VALUE"] = ReadingId,
-            ["value.copy"] = ReadingId,
-            ["sibling"] = OtherId,
-        };
+        var aliases = new Dictionary<string, int> { ["value"] = ReadingId, ["VALUE"] = ReadingId, ["value.copy"] = ReadingId, [SiblingName] = OtherId };
 
         foreach (var stream in new[] { first, second })
         {
             var rows = await Parquet.ReadByFieldIdAsync(stream, aliases, CancellationToken.None).ToArrayAsync();
-            await Assert.That(rows.Length).IsEqualTo(3);
+            const int rowCount = 3;
+            await Assert.That(rows.Length).IsEqualTo(rowCount);
             foreach (var alias in new[] { "value", "VALUE", "value.copy" })
             {
                 await Assert.That(rows[0][alias] is ImmutableArray<object?>).IsTrue();
@@ -48,9 +46,9 @@ public sealed class ParquetIdRepeatedAliasesTests
                 await Assert.That(rows[2][alias]).IsNull();
             }
 
-            await Assert.That(ParquetValueText.Render(rows[0]["sibling"])).IsEqualTo("[42,null,42]");
-            await Assert.That(ParquetValueText.Render(rows[1]["sibling"])).IsEqualTo("[]");
-            await Assert.That(rows[2]["sibling"]).IsNull();
+            await Assert.That(ParquetValueText.Render(rows[0][SiblingName])).IsEqualTo("[42,null,42]");
+            await Assert.That(ParquetValueText.Render(rows[1][SiblingName])).IsEqualTo("[]");
+            await Assert.That(rows[2][SiblingName]).IsNull();
         }
     }
 
@@ -63,7 +61,8 @@ public sealed class ParquetIdRepeatedAliasesTests
     {
         ParquetField[] fields =
         [
-            ParquetField.List(listName, ParquetField.Struct("element",
+            ParquetField.List(listName, ParquetField.Struct(
+            "element",
             [
                 ParquetField.Scalar(readingName, typeof(int)).WithFieldId(ReadingId),
                 ParquetField.Scalar(otherName, typeof(int)).WithFieldId(OtherId),

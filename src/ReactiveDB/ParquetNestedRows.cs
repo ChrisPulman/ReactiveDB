@@ -200,6 +200,7 @@ internal static class ParquetNestedRows
 
         return result.ToImmutable();
     }
+
     /// <summary>Checks whether an entry continues a deeper repeated descendant.</summary>
     /// <param name="repetition">Repetition stream.</param>
     /// <param name="entry">Candidate entry.</param>

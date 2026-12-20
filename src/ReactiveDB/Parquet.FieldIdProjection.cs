@@ -2,7 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.CompilerServices;
+using System.Collections.Immutable;
 
 namespace ReactiveDB;
 
@@ -18,7 +18,6 @@ public static partial class Parquet
     /// <exception cref="ArgumentException">A stream or alias is invalid.</exception>
     /// <exception cref="KeyNotFoundException">A requested identifier is absent.</exception>
     /// <exception cref="FormatException">A requested identifier identifies multiple fields.</exception>
-    /// <exception cref="NotSupportedException">A path traverses a collection or repeated field.</exception>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadByFieldIdAsync(
         Stream source,
         IReadOnlyDictionary<string, int> projection,
@@ -44,10 +43,12 @@ public static partial class Parquet
     /// <summary>Maps selected physical fields to requested output aliases.</summary>
     /// <param name="row">Decoded physical fields.</param>
     /// <param name="bindings">Optional aliases and schema paths.</param>
+    /// <param name="token">Cancellation during repeated element extraction.</param>
     /// <returns>Original or identifier-projected row.</returns>
-    private static IReadOnlyDictionary<string, object?> ProjectIdentifierRow(
+    internal static IReadOnlyDictionary<string, object?> ProjectIdentifierRow(
         IReadOnlyDictionary<string, object?> row,
-        Dictionary<string, IReadOnlyList<string>>? bindings)
+        Dictionary<string, IReadOnlyList<string>>? bindings,
+        CancellationToken token)
     {
         if (bindings is null)
         {
@@ -57,16 +58,57 @@ public static partial class Parquet
         var projected = new Dictionary<string, object?>(bindings.Count, StringComparer.Ordinal);
         foreach (var binding in bindings)
         {
-            var value = row[binding.Value[0]];
-            for (var index = 1; index < binding.Value.Count; index++)
-            {
-                value = IdentifierFieldValue(value, binding.Value[index]);
-            }
-
-            projected.Add(binding.Key, value);
+            var path = binding.Value;
+            projected.Add(binding.Key, IdentifierValue(row[path[0]], path, 1, token));
         }
 
         return projected;
+    }
+
+    /// <summary>Retains selected ancestors and descendants in schema order.</summary>
+    /// <param name="schema">Original preorder tree.</param>
+    /// <param name="plan">Physical leaf plan.</param>
+    /// <param name="include">Selected nodes, expanded in place.</param>
+    /// <param name="paths">Physical to logical path translation.</param>
+    /// <returns>Reduced tree with the original physical ordinals.</returns>
+    internal static NestedProjection CreateIdentifierProjection(List<ParquetSchemaRow> schema, ParquetNestedPlan plan, bool[] include, out ParquetIdentifierPaths paths)
+    {
+        var parents = IdentityParents(schema, include);
+        var counts = new int[schema.Count];
+        var pruned = new bool[schema.Count];
+        for (var index = schema.Count - 1; index > 0; index--)
+        {
+            pruned[parents[index]] |= !include[index] || pruned[index];
+            if (!include[index])
+            {
+                continue;
+            }
+
+            include[parents[index]] = true;
+            counts[parents[index]]++;
+        }
+
+        include[0] = true;
+        paths = new(schema, parents);
+        var rows = new List<ParquetSchemaRow>();
+        for (var index = 0; index < schema.Count; index++)
+        {
+            if (include[index])
+            {
+                rows.Add(paths.Project(index, pruned[index], counts[index]));
+            }
+        }
+
+        var leaves = new List<ParquetNestedLeaf>();
+        foreach (var leaf in plan.Leaves)
+        {
+            if (include[leaf.SchemaIndex])
+            {
+                leaves.Add(leaf);
+            }
+        }
+
+        return new(rows, leaves);
     }
 
     /// <summary>Prepares identifier selection using the already validated file layout.</summary>
@@ -97,10 +139,20 @@ public static partial class Parquet
         }
 
         var include = new bool[schema.Count];
-        var bindings = BindIdentities(schema, identifiers, include);
-        return (plan is null ? null : CreateIdentifierProjection(schema, plan, include),
-            plan is null ? FlatIdentities(include) : [],
-            bindings);
+        var indices = IndexIdentities(schema);
+        var bindings = BindIdentities(schema, identifiers, include, indices);
+        if (plan is null)
+        {
+            return (null, FlatIdentities(include), bindings);
+        }
+
+        var nested = CreateIdentifierProjection(schema, plan, include, out var paths);
+        foreach (var request in identifiers)
+        {
+            bindings[request.Key] = paths.Path(indices[request.Value]);
+        }
+
+        return (nested, [], bindings);
     }
 
     /// <summary>Indexes schema identities and remembers ambiguous IDs.</summary>
@@ -124,12 +176,12 @@ public static partial class Parquet
     /// <param name="schema">Preorder schema.</param>
     /// <param name="requested">Requested output names.</param>
     /// <param name="include">Explicitly selected fields.</param>
+    /// <param name="indices">Unique schema positions by identity.</param>
     /// <returns>Output aliases and their exact paths.</returns>
     /// <exception cref="FormatException">The identifier is ambiguous.</exception>
     /// <exception cref="KeyNotFoundException">The identifier is absent.</exception>
-    private static Dictionary<string, IReadOnlyList<string>> BindIdentities(List<ParquetSchemaRow> schema, Dictionary<string, int> requested, bool[] include)
+    private static Dictionary<string, IReadOnlyList<string>> BindIdentities(List<ParquetSchemaRow> schema, Dictionary<string, int> requested, bool[] include, Dictionary<long, int> indices)
     {
-        var indices = IndexIdentities(schema);
         var bindings = new Dictionary<string, IReadOnlyList<string>>(requested.Count, StringComparer.Ordinal);
         foreach (var entry in requested)
         {
@@ -150,57 +202,13 @@ public static partial class Parquet
         return bindings;
     }
 
-    /// <summary>Retains selected ancestors and descendants in schema order.</summary>
-    /// <param name="schema">Original preorder tree.</param>
-    /// <param name="plan">Physical leaf plan.</param>
-    /// <param name="include">Selected nodes, expanded in place.</param>
-    /// <returns>Reduced tree with the original physical ordinals.</returns>
-    private static NestedProjection CreateIdentifierProjection(List<ParquetSchemaRow> schema, ParquetNestedPlan plan, bool[] include)
-    {
-        var parents = IdentityParents(schema, include);
-        var counts = new int[schema.Count];
-        for (var index = schema.Count - 1; index > 0; index--)
-        {
-            if (!include[index])
-            {
-                continue;
-            }
-
-            include[parents[index]] = true;
-            counts[parents[index]]++;
-        }
-
-        include[0] = true;
-        var rows = new List<ParquetSchemaRow>();
-        for (var index = 0; index < schema.Count; index++)
-        {
-            if (include[index])
-            {
-                rows.Add(schema[index] with { ChildCount = counts[index] });
-            }
-        }
-
-        var leaves = new List<ParquetNestedLeaf>();
-        foreach (var leaf in plan.Leaves)
-        {
-            if (include[leaf.SchemaIndex])
-            {
-                leaves.Add(leaf);
-            }
-        }
-
-        return new(rows, leaves);
-    }
-
-    /// <summary>Expands selected subtrees and checks explicit paths for repetition.</summary>
+    /// <summary>Expands selected subtrees without losing physical ancestors.</summary>
     /// <param name="schema">Preorder schema.</param>
     /// <param name="include">Explicit selection flags.</param>
     /// <returns>Parent index for each field.</returns>
-    /// <exception cref="NotSupportedException">A path crosses a collection.</exception>
     private static int[] IdentityParents(List<ParquetSchemaRow> schema, bool[] include)
     {
         var parents = new int[schema.Count];
-        var blocked = new bool[schema.Count];
         for (var index = 1; index < schema.Count; index++)
         {
             var field = schema[index];
@@ -211,12 +219,6 @@ public static partial class Parquet
             }
 
             parents[index] = parent;
-            if (include[index] && (blocked[parent] || field.Repetition == ReadValue2))
-            {
-                throw new NotSupportedException("Field identifier projection cannot traverse a collection or repeated field.");
-            }
-
-            blocked[index] = blocked[parent] || !NestedProjectionStruct(field);
             include[index] |= include[parent];
         }
 
@@ -240,13 +242,48 @@ public static partial class Parquet
         return [.. ordinals];
     }
 
-    /// <summary>Extracts an ordinal schema name and propagates null ancestors.</summary>
-    /// <param name="value">Struct value.</param>
-    /// <param name="name">Exact stored name.</param>
-    /// <returns>Selected value.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static object? IdentifierFieldValue(object? value, string name) =>
-        ((IReadOnlyDictionary<string, object?>?)value)?[name];
+    /// <summary>Follows the bound path without collapsing repetition or nulls.</summary>
+    /// <param name="value">Current decoded value.</param>
+    /// <param name="path">Resolved logical path.</param>
+    /// <param name="index">Next component.</param>
+    /// <param name="token">Cancellation during collection reads.</param>
+    /// <returns>Selected scalar or immutable collection.</returns>
+    private static object? IdentifierValue(object? value, IReadOnlyList<string> path, int index, CancellationToken token)
+    {
+        if (value is null || index == path.Count)
+        {
+            return value;
+        }
+
+        if (value is ImmutableArray<object?> items)
+        {
+            var result = ImmutableArray.CreateBuilder<object?>(items.Length);
+            foreach (var item in items)
+            {
+                token.ThrowIfCancellationRequested();
+                result.Add(IdentifierValue(item, path, index, token));
+            }
+
+            return result.MoveToImmutable();
+        }
+
+        if (value is SqlMap map)
+        {
+            var result = ImmutableArray.CreateBuilder<object?>(map.Count);
+            var keys = path[index] == ParquetIdentifierPaths.MapKey;
+            for (var entry = 0; entry < map.Count; entry++)
+            {
+                token.ThrowIfCancellationRequested();
+                var pair = map[entry];
+                result.Add(IdentifierValue(keys ? pair.Key : pair.Value, path, index + 1, token));
+            }
+
+            return result.MoveToImmutable();
+        }
+
+        var fields = (IReadOnlyDictionary<string, object?>)value;
+        return IdentifierValue(fields[path[index]], path, index + 1, token);
+    }
 
     /// <summary>Validated file layout and metadata shared across the projection and row reader.</summary>
     /// <param name="Footer">Footer and data boundary.</param>

@@ -9,6 +9,12 @@ namespace ReactiveDB.Tests;
 /// <summary>Repeated identifier projections remain stable across compressed row groups.</summary>
 public sealed class ParquetIdCollectionGroupsTests
 {
+    /// <summary>Fixture name for ordinal.</summary>
+    private const string OrdinalName = "ordinal";
+
+    /// <summary>Fixture name for values.</summary>
+    private const string ValuesName = "values";
+
     /// <summary>Number of fixture rows.</summary>
     private const int RowCount = 137;
 
@@ -34,9 +40,9 @@ public sealed class ParquetIdCollectionGroupsTests
         await Assert.That(rows.Length).IsEqualTo(RowCount);
         for (var index = 0; index < rows.Length; index++)
         {
-            await Assert.That(rows[index]["ordinal"]).IsEqualTo(index);
-            await Assert.That(rows[index]["values"]).IsTypeOf<ImmutableArray<object?>>();
-            var values = (ImmutableArray<object?>)rows[index]["values"]!;
+            await Assert.That(rows[index][OrdinalName]).IsEqualTo(index);
+            await Assert.That(rows[index][ValuesName]).IsTypeOf<ImmutableArray<object?>>();
+            var values = (ImmutableArray<object?>)rows[index][ValuesName]!;
             await Assert.That(values.Length).IsEqualTo(ValueCount);
             await Assert.That(values[0]).IsEqualTo(index);
             await Assert.That(values[1]).IsNull();
@@ -61,8 +67,8 @@ public sealed class ParquetIdCollectionGroupsTests
 
         await cancellation.CancelAsync();
         await Assert.That(async () => await cursor.MoveNextAsync()).Throws<OperationCanceledException>();
-        await Assert.That(retained["ordinal"]).IsEqualTo(0);
-        var values = (ImmutableArray<object?>)retained["values"]!;
+        await Assert.That(retained[OrdinalName]).IsEqualTo(0);
+        var values = (ImmutableArray<object?>)retained[ValuesName]!;
         await Assert.That(values.Length).IsEqualTo(ValueCount);
         await Assert.That(values[0]).IsEqualTo(0);
         await Assert.That(values[1]).IsNull();
@@ -71,7 +77,7 @@ public sealed class ParquetIdCollectionGroupsTests
 
     /// <summary>Creates alias bindings for repeated and flat leaves.</summary>
     /// <returns>Projection aliases.</returns>
-    private static Dictionary<string, int> Projection() => new() { ["ordinal"] = FlatId, ["values"] = LeafId };
+    private static Dictionary<string, int> Projection() => new() { [OrdinalName] = FlatId, [ValuesName] = LeafId };
 
     /// <summary>Creates a compressed file containing multiple row groups.</summary>
     /// <returns>The caller-owned fixture stream.</returns>
@@ -89,12 +95,8 @@ public sealed class ParquetIdCollectionGroupsTests
             ParquetField.List("items", ParquetField.Scalar("element", typeof(int)).WithFieldId(LeafId)),
         ];
         var stream = new MemoryStream();
-        await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, new ParquetWriteOptions
-        {
-            Compression = ParquetCompression.Snappy,
-            RowGroupSize = GroupSize,
-            WritePageChecksums = true,
-        }, default);
+        var options = new ParquetWriteOptions { Compression = ParquetCompression.Snappy, RowGroupSize = GroupSize, WritePageChecksums = true };
+        await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, options, default);
         return stream;
     }
 }

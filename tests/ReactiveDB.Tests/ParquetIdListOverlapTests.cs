@@ -9,6 +9,24 @@ namespace ReactiveDB.Tests;
 /// <summary>Overlapping identifier projections through list elements retain their independent shapes.</summary>
 public sealed class ParquetIdListOverlapTests
 {
+    /// <summary>Fixture name for label.</summary>
+    private const string LabelName = "label";
+
+    /// <summary>Fixture name for items.</summary>
+    private const string ItemsName = "items";
+
+    /// <summary>Fixture name for number.</summary>
+    private const string NumberName = "number";
+
+    /// <summary>Fixture name for elements.</summary>
+    private const string ElementsName = "elements";
+
+    /// <summary>Fixture name for numbers.</summary>
+    private const string NumbersName = "numbers";
+
+    /// <summary>Fixture name for whole.</summary>
+    private const string WholeName = "whole";
+
     /// <summary>Identifier for the containing struct.</summary>
     private const int RootId = 10;
 
@@ -28,47 +46,55 @@ public sealed class ParquetIdListOverlapTests
     {
         ParquetField[] schema =
         [
-            ParquetField.Struct("root",
+            ParquetField.Struct(
+            "root",
             [
-                ParquetField.Scalar("label", typeof(string)),
-                ParquetField.List("items", ParquetField.Struct("element",
+                ParquetField.Scalar(LabelName, typeof(string)),
+                ParquetField.List(ItemsName, ParquetField.Struct(
+                "element",
                 [
-                    ParquetField.Scalar("number", typeof(int)).WithFieldId(ChildId),
+                    ParquetField.Scalar(NumberName, typeof(int)).WithFieldId(ChildId),
                     ParquetField.Scalar("note", typeof(string)),
                 ]).WithFieldId(ElementId)).WithFieldId(ListId),
             ]).WithFieldId(RootId),
         ];
+        object?[] samples =
+        [
+            new Dictionary<string, object?> { [NumberName] = 1, ["note"] = "first" },
+            null,
+            new Dictionary<string, object?> { [NumberName] = null, ["note"] = "last" },
+        ];
         IReadOnlyDictionary<string, object?>[] rows =
         [
-            new Dictionary<string, object?> { ["root"] = new Dictionary<string, object?> { ["label"] = "kept", ["items"] = new object?[] { new Dictionary<string, object?> { ["number"] = 1, ["note"] = "first" }, null, new Dictionary<string, object?> { ["number"] = null, ["note"] = "last" } } } },
-            new Dictionary<string, object?> { ["root"] = new Dictionary<string, object?> { ["label"] = "empty", ["items"] = Array.Empty<object?>() } },
-            new Dictionary<string, object?> { ["root"] = new Dictionary<string, object?> { ["label"] = "null-list", ["items"] = null } },
+            new Dictionary<string, object?> { ["root"] = new Dictionary<string, object?> { [LabelName] = "kept", [ItemsName] = samples } },
+            new Dictionary<string, object?> { ["root"] = new Dictionary<string, object?> { [LabelName] = "empty", [ItemsName] = Array.Empty<object?>() } },
+            new Dictionary<string, object?> { ["root"] = new Dictionary<string, object?> { [LabelName] = "null-list", [ItemsName] = null } },
             new Dictionary<string, object?> { ["root"] = null },
         ];
         await using var stream = new MemoryStream();
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), schema, stream, CancellationToken.None);
-        var selected = new Dictionary<string, int> { ["whole"] = RootId, ["list"] = ListId, ["elements"] = ElementId, ["numbers"] = ChildId };
+        var selected = new Dictionary<string, int> { [WholeName] = RootId, ["list"] = ListId, [ElementsName] = ElementId, [NumbersName] = ChildId };
         var actual = await Parquet.ReadByFieldIdAsync(stream, selected, CancellationToken.None).ToArrayAsync();
 
         await Assert.That(actual.Length).IsEqualTo(rows.Length);
-        await Assert.That(ParquetValueText.Render(actual[0]["whole"])).IsEqualTo("{label:kept,items:[{number:1,note:first},null,{number:null,note:last}]}");
+        await Assert.That(ParquetValueText.Render(actual[0][WholeName])).IsEqualTo("{label:kept,items:[{number:1,note:first},null,{number:null,note:last}]}");
         await Assert.That(ParquetValueText.Render(actual[0]["list"])).IsEqualTo("[{number:1,note:first},null,{number:null,note:last}]");
-        await Assert.That(ParquetValueText.Render(actual[0]["elements"])).IsEqualTo("[{number:1,note:first},null,{number:null,note:last}]");
-        await Assert.That(ParquetValueText.Render(actual[0]["numbers"])).IsEqualTo("[1,null,null]");
+        await Assert.That(ParquetValueText.Render(actual[0][ElementsName])).IsEqualTo("[{number:1,note:first},null,{number:null,note:last}]");
+        await Assert.That(ParquetValueText.Render(actual[0][NumbersName])).IsEqualTo("[1,null,null]");
         await Assert.That(actual[0]["list"]).IsTypeOf<ImmutableArray<object?>>();
-        await Assert.That(actual[0]["elements"]).IsTypeOf<ImmutableArray<object?>>();
-        await Assert.That(actual[0]["numbers"]).IsTypeOf<ImmutableArray<object?>>();
-        await Assert.That(ParquetValueText.Render(actual[1]["whole"])).IsEqualTo("{label:empty,items:[]}");
+        await Assert.That(actual[0][ElementsName]).IsTypeOf<ImmutableArray<object?>>();
+        await Assert.That(actual[0][NumbersName]).IsTypeOf<ImmutableArray<object?>>();
+        await Assert.That(ParquetValueText.Render(actual[1][WholeName])).IsEqualTo("{label:empty,items:[]}");
         await Assert.That(ParquetValueText.Render(actual[1]["list"])).IsEqualTo("[]");
-        await Assert.That(ParquetValueText.Render(actual[1]["elements"])).IsEqualTo("[]");
-        await Assert.That(ParquetValueText.Render(actual[1]["numbers"])).IsEqualTo("[]");
-        await Assert.That(ParquetValueText.Render(actual[2]["whole"])).IsEqualTo("{label:null-list,items:null}");
+        await Assert.That(ParquetValueText.Render(actual[1][ElementsName])).IsEqualTo("[]");
+        await Assert.That(ParquetValueText.Render(actual[1][NumbersName])).IsEqualTo("[]");
+        await Assert.That(ParquetValueText.Render(actual[2][WholeName])).IsEqualTo("{label:null-list,items:null}");
         await Assert.That(actual[2]["list"]).IsNull();
-        await Assert.That(actual[2]["elements"]).IsNull();
-        await Assert.That(actual[2]["numbers"]).IsNull();
-        await Assert.That(actual[3]["whole"]).IsNull();
+        await Assert.That(actual[2][ElementsName]).IsNull();
+        await Assert.That(actual[2][NumbersName]).IsNull();
+        await Assert.That(actual[3][WholeName]).IsNull();
         await Assert.That(actual[3]["list"]).IsNull();
-        await Assert.That(actual[3]["elements"]).IsNull();
-        await Assert.That(actual[3]["numbers"]).IsNull();
+        await Assert.That(actual[3][ElementsName]).IsNull();
+        await Assert.That(actual[3][NumbersName]).IsNull();
     }
 }

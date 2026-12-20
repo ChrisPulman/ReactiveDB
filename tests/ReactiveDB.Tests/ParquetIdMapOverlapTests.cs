@@ -9,6 +9,12 @@ namespace ReactiveDB.Tests;
 /// <summary>Overlapping map identifiers retain whole maps and ordered descendant arrays.</summary>
 public sealed class ParquetIdMapOverlapTests
 {
+    /// <summary>Fixture name for attributes.</summary>
+    private const string AttributesName = "attributes";
+
+    /// <summary>Fixture name for label.</summary>
+    private const string LabelName = "label";
+
     /// <summary>Whole map identifier.</summary>
     private const int MapId = 101;
 
@@ -28,22 +34,24 @@ public sealed class ParquetIdMapOverlapTests
     {
         ParquetField[] fields =
         [
-            ParquetField.Map("attributes", ParquetField.Scalar("key", typeof(string)).WithFieldId(KeyId),
-                ParquetField.Struct("value", [ParquetField.Scalar("label", typeof(string)).WithFieldId(LeafId)]).WithFieldId(ValueId)).WithFieldId(MapId),
+            ParquetField.Map(
+                AttributesName,
+                ParquetField.Scalar("key", typeof(string)).WithFieldId(KeyId),
+                ParquetField.Struct("value", [ParquetField.Scalar(LabelName, typeof(string)).WithFieldId(LeafId)]).WithFieldId(ValueId)).WithFieldId(MapId),
         ];
         IReadOnlyDictionary<string, object?>[] rows =
         [
             new Dictionary<string, object?>
             {
-                ["attributes"] = new Dictionary<string, object?>
+                [AttributesName] = new Dictionary<string, object?>
                 {
-                    ["z"] = new Dictionary<string, object?> { ["label"] = "last" },
+                    ["z"] = new Dictionary<string, object?> { [LabelName] = "last" },
                     ["a"] = null,
-                    ["m"] = new Dictionary<string, object?> { ["label"] = null },
+                    ["m"] = new Dictionary<string, object?> { [LabelName] = null },
                 },
             },
-            new Dictionary<string, object?> { ["attributes"] = new Dictionary<string, object?>() },
-            new Dictionary<string, object?> { ["attributes"] = null },
+            new Dictionary<string, object?> { [AttributesName] = new Dictionary<string, object?>() },
+            new Dictionary<string, object?> { [AttributesName] = null },
         ];
         await using var stream = new MemoryStream();
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);
@@ -54,7 +62,8 @@ public sealed class ParquetIdMapOverlapTests
         await Assert.That(actual[0]["keys"] is ImmutableArray<object?>).IsTrue();
         await Assert.That(actual[0]["values"] is ImmutableArray<object?>).IsTrue();
         await Assert.That(actual[0]["labels"] is ImmutableArray<object?>).IsTrue();
-        await Assert.That(ParquetValueText.Render(actual[0])).IsEqualTo("{whole:map[z:{label:last},a:null,m:{label:null}],keys:[z,a,m],values:[{label:last},null,{label:null}],labels:[last,null,null]}");
+        const string expected = "{whole:map[z:{label:last},a:null,m:{label:null}],keys:[z,a,m],values:[{label:last},null,{label:null}],labels:[last,null,null]}";
+        await Assert.That(ParquetValueText.Render(actual[0])).IsEqualTo(expected);
         await Assert.That(ParquetValueText.Render(actual[1])).IsEqualTo("{whole:map[],keys:[],values:[],labels:[]}");
         await Assert.That(ParquetValueText.Render(actual[2])).IsEqualTo("{whole:null,keys:null,values:null,labels:null}");
     }

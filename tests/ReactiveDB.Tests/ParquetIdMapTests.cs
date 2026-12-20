@@ -9,6 +9,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Map descendant identities preserve entry order and nullable collection shapes.</summary>
 public sealed class ParquetIdMapTests
 {
+    /// <summary>Fixture name for renamed_map.</summary>
+    private const string RenamedMapName = "renamed_map";
+
     /// <summary>Stable key identity.</summary>
     private const int KeyId = 41;
 
@@ -60,12 +63,8 @@ public sealed class ParquetIdMapTests
     public async Task ProjectsWholeMapAlongsideDescendants()
     {
         await using var stream = await WriteFixtureAsync();
-        var rows = await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int>
-        {
-            ["whole"] = MapId,
-            ["keys"] = KeyId,
-            ["values"] = ValueId,
-        }, default).ToArrayAsync();
+        var projection = new Dictionary<string, int> { ["whole"] = MapId, ["keys"] = KeyId, ["values"] = ValueId };
+        var rows = await Parquet.ReadByFieldIdAsync(stream, projection, default).ToArrayAsync();
         await Assert.That(ParquetValueText.Render(rows[0])).IsEqualTo("{whole:map[z:19,a:null,m:1],keys:[z,a,m],values:[19,null,1]}");
         await Assert.That(ParquetValueText.Render(rows[1])).IsEqualTo("{whole:map[],keys:[],values:[]}");
         await Assert.That(ParquetValueText.Render(rows[2])).IsEqualTo("{whole:null,keys:null,values:null}");
@@ -77,14 +76,16 @@ public sealed class ParquetIdMapTests
     {
         ParquetField[] fields =
         [
-            ParquetField.Map("renamed_map", ParquetField.Scalar("key", typeof(string)).WithFieldId(KeyId),
+            ParquetField.Map(
+                RenamedMapName,
+                ParquetField.Scalar("key", typeof(string)).WithFieldId(KeyId),
                 ParquetField.Scalar("value", typeof(int)).WithFieldId(ValueId)).WithFieldId(MapId),
         ];
         IReadOnlyDictionary<string, object?>[] rows =
         [
-            new Dictionary<string, object?> { ["renamed_map"] = new Dictionary<string, object?> { ["z"] = SampleValue, ["a"] = null, ["m"] = 1 } },
-            new Dictionary<string, object?> { ["renamed_map"] = new Dictionary<string, object?>() },
-            new Dictionary<string, object?> { ["renamed_map"] = null },
+            new Dictionary<string, object?> { [RenamedMapName] = new Dictionary<string, object?> { ["z"] = SampleValue, ["a"] = null, ["m"] = 1 } },
+            new Dictionary<string, object?> { [RenamedMapName] = new Dictionary<string, object?>() },
+            new Dictionary<string, object?> { [RenamedMapName] = null },
         ];
         var stream = new MemoryStream();
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);

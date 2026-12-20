@@ -9,6 +9,15 @@ namespace ReactiveDB.Tests;
 /// <summary>Projects field identifiers through lists of nullable structs.</summary>
 public sealed class ParquetIdListTests
 {
+    /// <summary>Fixture name for numbers.</summary>
+    private const string NumbersName = "numbers";
+
+    /// <summary>Fixture name for labels.</summary>
+    private const string LabelsName = "labels";
+
+    /// <summary>Fixture name for items.</summary>
+    private const string ItemsName = "items";
+
     /// <summary>Identifier for the list.</summary>
     private const int ListId = 10;
 
@@ -33,17 +42,17 @@ public sealed class ParquetIdListTests
     public async Task ProjectsScalarChildThroughNullableList()
     {
         await using var stream = await WriteFixtureAsync();
-        var rows = await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { ["numbers"] = NumberId }, default).ToArrayAsync();
+        var rows = await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { [NumbersName] = NumberId }, default).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(ElementCount);
         await Assert.That(rows[0].Count).IsEqualTo(1);
-        var numbers = (ImmutableArray<object?>)rows[0]["numbers"]!;
+        var numbers = (ImmutableArray<object?>)rows[0][NumbersName]!;
         await Assert.That(numbers.Length).IsEqualTo(ElementCount);
         await Assert.That(numbers[0]).IsEqualTo(1);
         await Assert.That(numbers[1]).IsNull();
         await Assert.That(numbers[2]).IsEqualTo(LastNumber);
-        var empty = (ImmutableArray<object?>)rows[1]["numbers"]!;
+        var empty = (ImmutableArray<object?>)rows[1][NumbersName]!;
         await Assert.That(empty.Length).IsEqualTo(0);
-        await Assert.That(rows[2]["numbers"]).IsNull();
+        await Assert.That(rows[2][NumbersName]).IsNull();
     }
 
     /// <summary>Projects sibling children independently in the same element order.</summary>
@@ -52,10 +61,10 @@ public sealed class ParquetIdListTests
     public async Task ProjectsSiblingChildren()
     {
         await using var stream = await WriteFixtureAsync();
-        var rows = await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { ["numbers"] = NumberId, ["labels"] = TextId }, default).ToArrayAsync();
+        var rows = await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { [NumbersName] = NumberId, [LabelsName] = TextId }, default).ToArrayAsync();
         await Assert.That(rows[0].Count).IsEqualTo(AliasCount);
-        var numbers = (ImmutableArray<object?>)rows[0]["numbers"]!;
-        var labels = (ImmutableArray<object?>)rows[0]["labels"]!;
+        var numbers = (ImmutableArray<object?>)rows[0][NumbersName]!;
+        var labels = (ImmutableArray<object?>)rows[0][LabelsName]!;
         await Assert.That(numbers.Length).IsEqualTo(ElementCount);
         await Assert.That(labels.Length).IsEqualTo(ElementCount);
         await Assert.That(numbers[0]).IsEqualTo(1);
@@ -64,10 +73,10 @@ public sealed class ParquetIdListTests
         await Assert.That(labels[0]).IsEqualTo("first");
         await Assert.That(labels[1]).IsNull();
         await Assert.That(labels[2]).IsEqualTo("last");
-        await Assert.That(((ImmutableArray<object?>)rows[1]["numbers"]!).Length).IsEqualTo(0);
-        await Assert.That(((ImmutableArray<object?>)rows[1]["labels"]!).Length).IsEqualTo(0);
-        await Assert.That(rows[2]["numbers"]).IsNull();
-        await Assert.That(rows[2]["labels"]).IsNull();
+        await Assert.That(((ImmutableArray<object?>)rows[1][NumbersName]!).Length).IsEqualTo(0);
+        await Assert.That(((ImmutableArray<object?>)rows[1][LabelsName]!).Length).IsEqualTo(0);
+        await Assert.That(rows[2][NumbersName]).IsNull();
+        await Assert.That(rows[2][LabelsName]).IsNull();
     }
 
     /// <summary>Writes a nullable list with populated, empty and null rows.</summary>
@@ -76,7 +85,8 @@ public sealed class ParquetIdListTests
     {
         ParquetField[] fields =
         [
-            ParquetField.List("items", ParquetField.Struct("element",
+            ParquetField.List(ItemsName, ParquetField.Struct(
+            "element",
             [
                 ParquetField.Scalar("number", typeof(int)).WithFieldId(NumberId),
                 ParquetField.Scalar("text", typeof(string)).WithFieldId(TextId),
@@ -84,9 +94,9 @@ public sealed class ParquetIdListTests
         ];
         IReadOnlyDictionary<string, object?>[] rows =
         [
-            new Dictionary<string, object?> { ["items"] = new object?[] { Item(1, "first"), null, Item(LastNumber, "last") } },
-            new Dictionary<string, object?> { ["items"] = Array.Empty<object?>() },
-            new Dictionary<string, object?> { ["items"] = null },
+            new Dictionary<string, object?> { [ItemsName] = new object?[] { Item(1, "first"), null, Item(LastNumber, "last") } },
+            new Dictionary<string, object?> { [ItemsName] = Array.Empty<object?>() },
+            new Dictionary<string, object?> { [ItemsName] = null },
         ];
         var stream = new MemoryStream();
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);

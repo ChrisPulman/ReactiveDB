@@ -9,12 +9,28 @@ namespace ReactiveDB.Benchmarks;
 
 /// <summary>Measures allocations when projecting telemetry through repeated structs.</summary>
 [MemoryDiagnoser]
+[System.Diagnostics.DebuggerDisplay("Rows = {RowCount}")]
 public class ParquetRepeatedProjectionBenchmarks
 {
+    /// <summary>Fixture name for telemetry.</summary>
+    private const string TelemetryName = "telemetry";
+
+    /// <summary>Fixture name for samples.</summary>
+    private const string SamplesName = "samples";
+
+    /// <summary>Projected identifier.</summary>
     private const int TelemetryId = 17;
+
+    /// <summary>Repeated elements per row.</summary>
     private const int SamplesPerRow = 8;
+
+    /// <summary>Unselected text length.</summary>
     private const int PayloadLength = 4096;
+
+    /// <summary>Requested column alias.</summary>
     private readonly Dictionary<string, int> _projection = new() { ["selected"] = TelemetryId };
+
+    /// <summary>Serialized input.</summary>
     private byte[] _data = [];
 
     /// <summary>Gets or sets the number of telemetry rows.</summary>
@@ -23,6 +39,7 @@ public class ParquetRepeatedProjectionBenchmarks
 
     /// <summary>Materializes and serializes input, then checks both consumers outside measurement.</summary>
     /// <returns>Fixture preparation completion.</returns>
+    /// <exception cref="InvalidOperationException">Checksums differ.</exception>
     [GlobalSetup]
     public async Task Setup()
     {
@@ -32,18 +49,15 @@ public class ParquetRepeatedProjectionBenchmarks
             var samples = new object?[SamplesPerRow];
             for (var sample = 0; sample < SamplesPerRow; sample++)
             {
-                samples[sample] = new Dictionary<string, object?>
-                {
-                    ["telemetry"] = rowIndex + sample,
-                    ["payload"] = new string((char)('a' + sample), PayloadLength),
-                };
+                samples[sample] = new Dictionary<string, object?> { [TelemetryName] = rowIndex + sample, ["payload"] = new string((char)('a' + sample), PayloadLength) };
             }
 
-            rows.Add(new Dictionary<string, object?> { ["samples"] = samples });
+            rows.Add(new Dictionary<string, object?> { [SamplesName] = samples });
         }
 
-        ParquetField[] schema = [ParquetField.List("samples", ParquetField.Struct("element",
-            [ParquetField.Scalar("telemetry", typeof(int)).WithFieldId(TelemetryId), ParquetField.Scalar("payload", typeof(string))]))];
+        ParquetField[] schema = [ParquetField.List(SamplesName, ParquetField.Struct(
+            "element",
+            [ParquetField.Scalar(TelemetryName, typeof(int)).WithFieldId(TelemetryId), ParquetField.Scalar("payload", typeof(string))]))];
         await using var stream = new MemoryStream();
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), schema, stream, default);
         _data = stream.ToArray();
@@ -73,9 +87,9 @@ public class ParquetRepeatedProjectionBenchmarks
         long checksum = 0;
         await foreach (var row in Parquet.ReadAsync(stream, default))
         {
-            foreach (var sample in (ImmutableArray<object?>)row["samples"]!)
+            foreach (var sample in (ImmutableArray<object?>)row[SamplesName]!)
             {
-                checksum += (int)((IReadOnlyDictionary<string, object?>)sample!)["telemetry"]!;
+                checksum += (int)((IReadOnlyDictionary<string, object?>)sample!)[TelemetryName]!;
             }
         }
 

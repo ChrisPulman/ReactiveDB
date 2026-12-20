@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Identifier projection retains the shape of two nested list boundaries.</summary>
 public sealed class ParquetIdNestedListTests
 {
+    /// <summary>Fixture name for matrix.</summary>
+    private const string MatrixName = "matrix";
+
     /// <summary>Stable outer collection identifier.</summary>
     private const int OuterId = 41;
 
@@ -52,13 +55,13 @@ public sealed class ParquetIdNestedListTests
     {
         ParquetField[] fields =
         [
-            ParquetField.List("matrix", ParquetField.List("element", ParquetField.Scalar("element", typeof(int)).WithFieldId(ChildId))).WithFieldId(OuterId),
+            ParquetField.List(MatrixName, ParquetField.List("element", ParquetField.Scalar("element", typeof(int)).WithFieldId(ChildId))).WithFieldId(OuterId),
         ];
         IReadOnlyDictionary<string, object?>[] rows =
         [
-            new Dictionary<string, object?> { ["matrix"] = new object?[] { new object?[] { Sample, null }, null, Array.Empty<object?>(), new object?[] { null }, new object?[] { Sample } } },
-            new Dictionary<string, object?> { ["matrix"] = Array.Empty<object?>() },
-            new Dictionary<string, object?> { ["matrix"] = null },
+            new Dictionary<string, object?> { [MatrixName] = new object?[] { new object?[] { Sample, null }, null, Array.Empty<object?>(), new object?[] { null }, new object?[] { Sample } } },
+            new Dictionary<string, object?> { [MatrixName] = Array.Empty<object?>() },
+            new Dictionary<string, object?> { [MatrixName] = null },
         ];
         var stream = new MemoryStream();
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);

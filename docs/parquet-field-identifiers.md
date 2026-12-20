@@ -41,9 +41,9 @@ arrays remain separate, including the empty inner array.
 
 For a map with field ID 20, key ID 21 and scalar value ID 22, suppose the
 entries in order are `("a", 4)` and `("b", null)`. The selection
-`{"whole": 20, "keys": 21, "values": 22}` returns `whole` as a `SqlMap`,
+`{"whole": 20, "keys": 21, "values": 22}` returns `whole` as an ordered `IReadOnlyList<KeyValuePair<object, object?>>`,
 `keys` as `["a", "b"]`, and `values` as `[4, null]`. Key and value
-descendants are separate arrays in entry order, not maps. Selecting the whole
+descendants are separate arrays in entry order. Selecting the whole
 collection alongside a descendant preserves both shapes.
 
 ### Pruning and errors
@@ -54,3 +54,14 @@ does not read values and selecting values alone does not read keys. Selecting
 the whole collection also requires its descendants. Nested field names are
 case-sensitive during extraction. An absent or ambiguous identifier fails the
 read, and cancellation is honored during enumeration.
+
+### Measuring the cost of projection
+
+Run `dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter '*ParquetRepeatedProjectionBenchmarks*'` to compare a full read with a field-ID read. Each row contains eight samples. Each sample has an integer and a 4,096-character payload. Both queries sum the integers, and setup checks both sums against the expected result.
+
+A short Windows x64 .NET 10 run on 20 December 2026 measured these means with two warmups and four measured iterations per case. The unused text dominates the full read. Files with small or compressed sibling columns will have a different cost profile.
+
+| Rows | Full read | Field-ID read | Full allocation | Field-ID allocation |
+| ---: | ---: | ---: | ---: | ---: |
+| 128 | 16.94 ms | 1.49 ms | 25,525 KB | 870 KB |
+| 4,096 | 516.62 ms | 24.24 ms | 816,074 KB | 27,127 KB |

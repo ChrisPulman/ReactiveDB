@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Deep identifier projections retain mixed collection boundaries.</summary>
 public sealed class ParquetIdMixedCollectionTests
 {
+    /// <summary>Fixture name for source.</summary>
+    private const string SourceName = "source";
+
     /// <summary>Deep scalar identity.</summary>
     private const int LeafId = 123;
 
@@ -15,17 +18,18 @@ public sealed class ParquetIdMixedCollectionTests
     [Test]
     public async Task ProjectsListInsideMapValue()
     {
-        ParquetField[] fields = [ParquetField.Map("source", ParquetField.Scalar("key", typeof(string)), ParquetField.List("value", ParquetField.Scalar("element", typeof(int)).WithFieldId(LeafId)))];
+        ParquetField[] fields = [ParquetField.Map(SourceName, ParquetField.Scalar("key", typeof(string)), ParquetField.List("value", ParquetField.Scalar("element", typeof(int)).WithFieldId(LeafId)))];
+        var populated = new Dictionary<string, object?> { ["first"] = new object?[] { 1, null }, ["empty"] = Array.Empty<object?>(), ["null"] = null, ["last"] = new object?[] { 1 } };
         IReadOnlyDictionary<string, object?>[] rows =
         [
-            new Dictionary<string, object?> { ["source"] = new Dictionary<string, object?> { ["first"] = new object?[] { 1, null }, ["empty"] = Array.Empty<object?>(), ["null"] = null, ["last"] = new object?[] { 1 } } },
-            new Dictionary<string, object?> { ["source"] = new Dictionary<string, object?>() },
-            new Dictionary<string, object?> { ["source"] = null },
+            new Dictionary<string, object?> { [SourceName] = populated },
+            new Dictionary<string, object?> { [SourceName] = new Dictionary<string, object?>() },
+            new Dictionary<string, object?> { [SourceName] = null },
         ];
         await using var stream = new MemoryStream();
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);
         var actual = await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { ["deep"] = LeafId }, default).ToArrayAsync();
-        await Assert.That(ParquetValueText.RenderAll(actual)).IsEquivalentTo(new[] { "{deep:[[1,null],[],null,[1]]}", "{deep:[]}", "{deep:null}" });
+        await Assert.That(ParquetValueText.RenderAll(actual)).IsEquivalentTo(["{deep:[[1,null],[],null,[1]]}", "{deep:[]}", "{deep:null}"]);
     }
 
     /// <summary>Projects map values inside lists and preserves null and empty maps.</summary>
@@ -33,16 +37,23 @@ public sealed class ParquetIdMixedCollectionTests
     [Test]
     public async Task ProjectsMapInsideList()
     {
-        ParquetField[] fields = [ParquetField.List("source", ParquetField.Map("element", ParquetField.Scalar("key", typeof(string)), ParquetField.Scalar("value", typeof(int)).WithFieldId(LeafId)))];
+        ParquetField[] fields = [ParquetField.List(SourceName, ParquetField.Map("element", ParquetField.Scalar("key", typeof(string)), ParquetField.Scalar("value", typeof(int)).WithFieldId(LeafId)))];
+        object?[] populated =
+        [
+            new Dictionary<string, object?> { ["first"] = 1, ["second"] = null },
+            new Dictionary<string, object?>(),
+            null,
+            new Dictionary<string, object?> { ["last"] = 1 },
+        ];
         IReadOnlyDictionary<string, object?>[] rows =
         [
-            new Dictionary<string, object?> { ["source"] = new object?[] { new Dictionary<string, object?> { ["first"] = 1, ["second"] = null }, new Dictionary<string, object?>(), null, new Dictionary<string, object?> { ["last"] = 1 } } },
-            new Dictionary<string, object?> { ["source"] = Array.Empty<object?>() },
-            new Dictionary<string, object?> { ["source"] = null },
+            new Dictionary<string, object?> { [SourceName] = populated },
+            new Dictionary<string, object?> { [SourceName] = Array.Empty<object?>() },
+            new Dictionary<string, object?> { [SourceName] = null },
         ];
         await using var stream = new MemoryStream();
         await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);
         var actual = await Parquet.ReadByFieldIdAsync(stream, new Dictionary<string, int> { ["deep"] = LeafId }, default).ToArrayAsync();
-        await Assert.That(ParquetValueText.RenderAll(actual)).IsEquivalentTo(new[] { "{deep:[[1,null],[],null,[1]]}", "{deep:[]}", "{deep:null}" });
+        await Assert.That(ParquetValueText.RenderAll(actual)).IsEquivalentTo(["{deep:[[1,null],[],null,[1]]}", "{deep:[]}", "{deep:null}"]);
     }
 }
