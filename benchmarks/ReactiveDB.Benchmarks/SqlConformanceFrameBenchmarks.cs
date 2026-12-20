@@ -16,12 +16,16 @@ public class SqlConformanceFrameBenchmarks
     /// <summary>Measures a moving preceding sum.</summary>
     /// <returns>Number of projected rows.</returns>
     [Benchmark(Baseline = true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<int> Preceding() => Snapshot.QuerySql(
-        "SELECT sum(i) OVER (ORDER BY i ROWS 1 PRECEDING) AS v FROM range(1000) t(i)", CancellationToken.None).CountAsync();
+        "SELECT sum(i) OVER (ORDER BY i ROWS 1 PRECEDING) AS v FROM range(1000) t(i)",
+        CancellationToken.None).CountAsync();
 
     /// <summary>Measures a following frame including empty trailing frames.</summary>
     /// <returns>Number of projected rows.</returns>
     [Benchmark]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<int> Following() => Snapshot.QuerySql(
-        "SELECT count(*) OVER (ORDER BY i ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING) AS v FROM range(1000) t(i)", CancellationToken.None).CountAsync();
+        "SELECT count(*) OVER (ORDER BY i ROWS BETWEEN 1 FOLLOWING AND 2 FOLLOWING) AS v FROM range(1000) t(i)",
+        CancellationToken.None).CountAsync();
 }
