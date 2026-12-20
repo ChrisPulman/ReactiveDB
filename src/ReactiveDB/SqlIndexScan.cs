@@ -23,8 +23,9 @@ internal static class SqlIndexScan
     /// <param name="table">Captured table version.</param>
     /// <param name="statement">Query containing the predicate.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="pointLookup">Whether an exact index lookup has at most one candidate.</param>
     /// <returns>Matching candidates or a full scan.</returns>
-    internal static IAsyncEnumerable<SqlRecord> Read(SqlTable table, Match statement, CancellationToken token)
+    internal static IAsyncEnumerable<SqlRecord> Read(SqlTable table, Match statement, CancellationToken token, out bool pointLookup)
     {
         var filter = statement.Groups["filter"];
         var snapshot = table.Data.Current;
@@ -40,6 +41,7 @@ internal static class SqlIndexScan
             Explain(table.Layout, rows, (filter.Success, terms), (paths, best), statistics);
         }
 
+        pointLookup = best is { Candidates: <= 1 };
         return best is null ? snapshot.ReadAsync(token) : best.Read(rows, token);
     }
 

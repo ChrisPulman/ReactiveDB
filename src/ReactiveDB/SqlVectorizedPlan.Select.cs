@@ -1,0 +1,129 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers;
+
+namespace ReactiveDB;
+
+/// <summary>Streams direct column projections through the batch predicate kernels.</summary>
+internal sealed partial class SqlVectorizedPlan
+{
+    /// <summary>Whether this plan streams direct projections rather than reducing rows.</summary>
+    private bool _projection;
+
+    /// <summary>Binds a direct-column scan with an optional integer predicate.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="layout">Direct table layout, or null for other sources.</param>
+    /// <param name="names">Projected labels.</param>
+    /// <param name="columns">Bound projection and filter readers.</param>
+    /// <param name="filter">WHERE text.</param>
+    /// <returns>A lowered plan, or null for the row engine.</returns>
+    internal static SqlVectorizedPlan? Select<T>(SqlLayout? layout, string[] names, Dictionary<string, Func<T, object?>> columns, string filter)
+    {
+        if (layout is null || !SqlVectorization.Enabled)
+        {
+            return null;
+        }
+
+        foreach (var name in names)
+        {
+            if (!IsColumn(layout, columns[name]))
+            {
+                return null;
+            }
+        }
+
+        var plan = new SqlVectorizedPlan(layout, SqlVectorization.Mode) { _projection = true };
+        return filter.Length == 0 || plan.Filter(filter, name => columns.TryGetValue(name, out var read) ? read : null) ? plan : null;
+    }
+
+    /// <summary>Streams matching records in source order without reading beyond the requested page.</summary>
+    /// <param name="source">Source records.</param>
+    /// <param name="limit">Maximum output rows.</param>
+    /// <param name="offset">Matching rows to skip.</param>
+    /// <param name="token">Cancellation between input and output records.</param>
+    /// <returns>Records retained by the predicate and page.</returns>
+    internal async IAsyncEnumerable<SqlRecord> ScanAsync(
+        IAsyncEnumerable<SqlRecord> source,
+        int limit,
+        int offset,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var cursor = source.GetAsyncEnumerator(token);
+        var scan = new SqlVectorizedScan([.. _columns]);
+        var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
+        var selection = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
+        var scratch = RentScratch();
+        try
+        {
+            while (limit > 0)
+            {
+                var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, (long)limit + offset);
+                var more = await scan.FillAsync(cursor, token, records, capacity).ConfigureAwait(false);
+                _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
+                var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
+                for (var index = 0; index < count; index++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (offset > 0)
+                    {
+                        offset--;
+                        continue;
+                    }
+
+                    yield return records[_filter is null ? index : selection[index]];
+                    limit--;
+                }
+
+                if (!more)
+                {
+                    yield break;
+                }
+            }
+        }
+        finally
+        {
+            scan.Dispose();
+            ArrayPool<SqlRecord>.Shared.Return(records, clearArray: true);
+            ArrayPool<int>.Shared.Return(selection, clearArray: true);
+            foreach (var buffer in scratch)
+            {
+                ArrayPool<int>.Shared.Return(buffer, clearArray: true);
+            }
+
+            await cursor.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Checks selector identity without treating computed expressions as stored columns.</summary>
+    /// <param name="layout">Scanned table layout.</param>
+    /// <param name="reader">Bound output reader.</param>
+    /// <returns>Whether the reader is a direct column selector.</returns>
+    private static bool IsColumn(SqlLayout layout, object reader)
+    {
+        foreach (var selector in layout.Selectors.Values)
+        {
+            if (ReferenceEquals(selector, reader))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Rents one selection per predicate buffer.</summary>
+    /// <returns>Selections owned by the current enumeration.</returns>
+    private int[][] RentScratch()
+    {
+        var scratch = new int[_buffers][];
+        for (var index = 0; index < scratch.Length; index++)
+        {
+            scratch[index] = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
+        }
+
+        return scratch;
+    }
+}

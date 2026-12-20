@@ -74,6 +74,23 @@ internal static class SqlExplain
         rows.Add(["window", window.ToString()]);
     }
 
+    /// <summary>Records whether the bound pipeline runs on the vector batch kernels.</summary>
+    /// <param name="plan">Lowered plan, or null for the row engine.</param>
+    /// <remarks>EXPLAIN ANALYZE also reports the batches the lowered plan processed.</remarks>
+    internal static void Vectorized(SqlVectorizedPlan? plan)
+    {
+        if (Capture.Value is not { } capture)
+        {
+            return;
+        }
+
+        capture.Rows.Add(["vectorized", plan?.Operators ?? "none"]);
+        if (plan is not null)
+        {
+            capture.Rows.Add(["vectorized_batches", plan]);
+        }
+    }
+
     /// <summary>Binds a SELECT and returns its recorded decisions.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="resolve">Captured source resolver.</param>
@@ -141,6 +158,11 @@ internal static class SqlExplain
             Capture.Value = previous;
         }
 
+        if (!analyze)
+        {
+            _ = rows.RemoveAll(static row => row[1] is SqlVectorizedPlan);
+        }
+
         return analyze
             ? new SqlResult(["explain_key", "explain_value"], Analyze(result, rows, token))
             : new SqlMetadata("explain_key explain_value").Bind(rows, SqlGrammar.Parse("SELECT * FROM explanation"), token);
@@ -180,7 +202,12 @@ internal static class SqlExplain
         foreach (var row in measured)
         {
             token.ThrowIfCancellationRequested();
-            var value = row[1] is SqlExplainCounter counter ? counter.Rows.ToString(System.Globalization.CultureInfo.InvariantCulture) : row[1];
+            var value = row[1] switch
+            {
+                SqlVectorizedPlan plan => plan.Batches.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                SqlExplainCounter counter => counter.Rows.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                _ => row[1],
+            };
             yield return new Dictionary<string, object?> { ["explain_key"] = row[0], ["explain_value"] = value };
         }
     }

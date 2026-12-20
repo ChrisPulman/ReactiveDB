@@ -20,3 +20,5 @@ For a native SQL table, the scan also reports:
 The planner chooses the access path with the fewest exact candidates. Statistics change only the estimates. See [query optimization](query-optimization.md) for recognized predicates, `ANALYZE`, estimate formulas and known limits.
 
 [`EXPLAIN ANALYZE`](explain-analyze.md) also executes the query and reports its actual output count and elapsed time.
+
+Each bound SELECT pipeline also reports `vectorized`. Its value lists the operators that run on the vector batch kernels, such as `scan, filter, grouped aggregate`, or `none` when the pipeline stays on the row engine. See [vectorized execution](vectorized-execution.md#sql-lowering).

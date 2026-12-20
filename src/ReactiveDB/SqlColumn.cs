@@ -165,6 +165,11 @@ internal sealed class SqlColumn
     /// <returns>Whether the two columns have compatible key types.</returns>
     internal bool Compatible(SqlColumn other) => _convert == other._convert || TypeName.Equals(other.TypeName, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Checks whether stored values use the plain scalar conversion of a type.</summary>
+    /// <param name="type">Scalar type name.</param>
+    /// <returns>Whether every stored value is null or the CLR type of <paramref name="type"/>.</returns>
+    internal bool Stores(string type) => _convert == SqlCast.Resolve(type);
+
     /// <summary>Accepts each attribute at most once.</summary>
     /// <param name="group">Recognized attribute.</param>
     /// <param name="seen">Whether it already appeared.</param>
