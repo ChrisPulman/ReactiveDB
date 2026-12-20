@@ -3,6 +3,8 @@
 A database handle owns a set of named SQL templates. Register a template once, then supply typed scalar expressions for each execution. Statement names ignore case. Different handles can use the same name independently.
 
 ```csharp
+using ReactiveDB;
+
 var db = new Database();
 var token = CancellationToken.None;
 await db.ExecuteSqlAsync("CREATE TABLE sensor (id INTEGER, reading DOUBLE)", token);
