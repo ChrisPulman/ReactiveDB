@@ -109,6 +109,7 @@ public sealed class SqlLogicalType : IEquatable<SqlLogicalType>
         private static readonly Dictionary<string, string> Aliases = new(StringComparer.OrdinalIgnoreCase)
         {
             ["INT"] = "INTEGER", ["INT4"] = "INTEGER", ["SIGNED"] = "INTEGER", ["INT1"] = "TINYINT", ["INT2"] = "SMALLINT", ["SHORT"] = "SMALLINT",
+            ["UINT128"] = "UHUGEINT",
             ["INT8"] = "BIGINT", ["LONG"] = "BIGINT", ["BOOL"] = "BOOLEAN", ["LOGICAL"] = "BOOLEAN", ["TEXT"] = "VARCHAR", ["STRING"] = "VARCHAR", ["BPCHAR"] = "VARCHAR",
             ["REAL"] = "FLOAT", ["FLOAT4"] = "FLOAT", ["FLOAT8"] = "DOUBLE", ["NUMERIC"] = "DECIMAL", ["DATETIME"] = "TIMESTAMP",
             ["TIMESTAMPTZ"] = "TIMESTAMP WITH TIME ZONE", ["TIMETZ"] = "TIME WITH TIME ZONE", ["BINARY"] = "BLOB", ["BYTEA"] = "BLOB", ["VARBINARY"] = "BLOB",
@@ -116,7 +117,7 @@ public sealed class SqlLogicalType : IEquatable<SqlLogicalType>
 
         /// <summary>Supported canonical names.</summary>
         private static readonly HashSet<string> Names = new(
-            ("INTEGER TINYINT SMALLINT BIGINT HUGEINT UHUGEINT UTINYINT USMALLINT UINTEGER UBIGINT BOOLEAN VARCHAR FLOAT DOUBLE DECIMAL DATE TIME "
+            ("INTEGER TINYINT SMALLINT BIGINT HUGEINT UHUGEINT BIGNUM UTINYINT USMALLINT UINTEGER UBIGINT BOOLEAN VARCHAR FLOAT DOUBLE DECIMAL DATE TIME "
             + "TIMESTAMP TIMESTAMP_S TIMESTAMP_MS TIMESTAMP_NS INTERVAL UUID BLOB BIT JSON NULL SQLNULL VARIANT STRUCT UNION MAP TUPLE LIST TYPE").Split(' '),
             StringComparer.Ordinal);
 

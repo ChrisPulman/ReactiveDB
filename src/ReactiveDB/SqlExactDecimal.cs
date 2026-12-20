@@ -91,7 +91,7 @@ internal static class SqlExactDecimal
             return (wide.Coefficient, wide.Scale);
         }
 
-        return value is Int128 integer ? (integer, 0) : Parts(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+        return value is Int128 or UInt128 or BigInteger ? (SqlBigNumber.Integer(value), 0) : Parts(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
     }
 
     /// <summary>Decomposes a CLR decimal without rounding.</summary>

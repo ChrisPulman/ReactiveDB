@@ -28,6 +28,8 @@ internal record struct SqlInferredType
         [typeof(long)] = "BIGINT",
         [typeof(ulong)] = "UBIGINT",
         [typeof(Int128)] = "HUGEINT",
+        [typeof(UInt128)] = "UHUGEINT",
+        [typeof(System.Numerics.BigInteger)] = "BIGNUM",
         [typeof(float)] = "REAL",
         [typeof(double)] = "DOUBLE",
         [typeof(bool)] = "BOOLEAN",

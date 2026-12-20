@@ -16,6 +16,9 @@ internal static class SqlSetType
     /// <summary>Bits per byte.</summary>
     private const int BitsPerByte = 8;
 
+    /// <summary>Arbitrary precision integer name.</summary>
+    private const string BigName = "BIGNUM";
+
     /// <summary>Double precision declaration.</summary>
     private const string DoubleName = "DOUBLE";
 
@@ -32,7 +35,7 @@ internal static class SqlSetType
     private static readonly string[] Signed = ["TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT"];
 
     /// <summary>Unsigned types ordered by increasing register width.</summary>
-    private static readonly string[] Unsigned = ["UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"];
+    private static readonly string[] Unsigned = ["UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "UHUGEINT"];
 
     /// <summary>Integral decimal digits for signed widths.</summary>
     private static readonly int[] Digits = [3, 5, 10, 19, 39];
@@ -224,6 +227,15 @@ internal static class SqlSetType
             return string.Create(CultureInfo.InvariantCulture, $"DECIMAL({width},{scale})");
         }
 
+        return a.Name == BigName || b.Name == BigName ? BigName : Integral(a, b);
+    }
+
+    /// <summary>Promotes fixed-width integers without losing an unsigned high bit.</summary>
+    /// <param name="a">First operand.</param>
+    /// <param name="b">Second operand.</param>
+    /// <returns>Common integer type.</returns>
+    private static string Integral(in SqlTypeInfo a, in SqlTypeInfo b)
+    {
         var x = Rank(a);
         var y = Rank(b);
         var first = a.Name![0] == 'U';
@@ -233,7 +245,8 @@ internal static class SqlSetType
             return (first ? Unsigned : Signed)[Math.Max(x, y)];
         }
 
-        return Signed[first ? Math.Max(x + 1, y) : Math.Max(x, y + 1)];
+        var rank = first ? Math.Max(x + 1, y) : Math.Max(x, y + 1);
+        return rank == Signed.Length ? BigName : Signed[rank];
     }
 
     /// <summary>Reserves enough digits to the left of the decimal point.</summary>
@@ -242,6 +255,11 @@ internal static class SqlSetType
     private static int Whole(in SqlTypeInfo type)
     {
         const int unsignedDigits = 20;
+        if (type.Name == BigName)
+        {
+            return SqlCast.MaximumWidth;
+        }
+
         if (type.Radix == DecimalRadix)
         {
             return type.Precision!.Value - type.Scale!.Value;
