@@ -101,4 +101,5 @@ internal static class SqlTransfer
         }
 
         return paths;
-    }}
+    }
+}

@@ -7,11 +7,12 @@ namespace ReactiveDB;
 /// <summary>Tracks logical record numbers while COPY feeds rows to the insert writer.</summary>
 /// <param name="value">Bound source.</param>
 /// <param name="options">File format and header policy.</param>
+/// <param name="multiple">Whether to count only data rows across files.</param>
 [System.Diagnostics.DebuggerDisplay("{Value}")]
-internal sealed class SqlWriteInput(SqlResult value, SqlTransferOptions options)
+internal sealed class SqlWriteInput(SqlResult value, SqlTransferOptions options, bool multiple)
 {
     /// <summary>Number of records before the next data row.</summary>
-    private long _record = options.Header ? 1 : 0;
+    private long _record = options.Header && !multiple ? 1 : 0;
 
     /// <summary>Gets the bound data stream.</summary>
     internal SqlResult Value { get; } = value;

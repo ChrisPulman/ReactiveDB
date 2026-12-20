@@ -2,6 +2,9 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
 namespace ReactiveDB;
 
 /// <summary>Runs SQL COPY, EXPORT DATABASE and IMPORT DATABASE against the staged catalog.</summary>
@@ -26,6 +29,13 @@ public sealed partial class DatabaseTransaction
         }
 
         var groups = SqlTransfer.Parse(sql);
+        var columns = groups["columns"].Success ? groups["columns"].Value.Split(',', StringSplitOptions.TrimEntries) : null;
+        if (groups["direction"].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
+        {
+            var paths = files.ResolveInputs(SqlTransfer.PathsOf(groups), token);
+            return CopyFromAsync(groups["table"].Value, columns, paths, SqlTransferOptions.ParseInputs(groups[OptionsGroup].Value, paths), token);
+        }
+
         var text = SqlTransfer.PathOf(groups);
         var path = files.Resolve(text);
         if (groups["export"].Success)
@@ -38,33 +48,38 @@ public sealed partial class DatabaseTransaction
             return ImportAsync(path, token);
         }
 
-        var columns = groups["columns"].Success ? groups["columns"].Value.Split(',', StringSplitOptions.TrimEntries) : null;
-        if (groups["direction"].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
-        {
-            return CopyFromAsync(groups["table"].Value, columns, path, SqlTransferOptions.Parse(groups[OptionsGroup].Value, text, SqlTransferOptions.CopyFrom), token);
-        }
-
         var options = SqlTransferOptions.Parse(groups[OptionsGroup].Value, text, SqlTransferOptions.CopyTo);
         var query = groups["query"].Success ? groups["query"].Value : $"SELECT {(columns is null ? "*" : string.Join(", ", columns))} FROM {groups["table"].Value}";
         return SqlTransferFiles.WriteAsync(BindSql(query, token), path, options, token);
     }
 
-    /// <summary>Loads a file through the INSERT path so defaults, constraints and statement atomicity apply.</summary>
+    /// <summary>Loads all sources through the INSERT path so defaults, constraints and statement atomicity apply.</summary>
     /// <param name="name">Target table.</param>
     /// <param name="columns">Explicit target columns, or null for every column in declaration order.</param>
-    /// <param name="path">Validated local source.</param>
+    /// <param name="paths">Ordered local inputs.</param>
     /// <param name="options">Format options.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Rows inserted.</returns>
     /// <exception cref="FormatException">The target is not an SQL table, or a value cannot be converted.</exception>
-    private async ValueTask<long> CopyFromAsync(string name, string[]? columns, string path, SqlTransferOptions options, CancellationToken token)
+    private async ValueTask<long> CopyFromAsync(string name, string[]? columns, string[] paths, SqlTransferOptions options, CancellationToken token)
     {
         var table = Resolve(name) as SqlTable ?? throw new FormatException("COPY FROM requires an SQL table.");
         var targets = columns ?? Array.ConvertAll(table.Layout.Columns, static column => column.Name);
-        var rows = await SqlTransferFiles.ReadAsync(path, targets, options, token).ConfigureAwait(false);
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
-        var input = new SqlWriteInput(new(targets, rows.ToAsyncEnumerable()), options);
+        var input = new SqlWriteInput(new(targets, ReadInputsAsync(token)), options, paths.Length > 1);
         return await Writable(name).ExecuteAsync(command, new(this, null, input), null, token).ConfigureAwait(false);
+
+        async IAsyncEnumerable<Row> ReadInputsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            foreach (var path in paths)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await foreach (var row in SqlTransferFiles.ReadAsync(path, targets, options, cancellationToken).ConfigureAwait(false))
+                {
+                    yield return row;
+                }
+            }
+        }
     }
 
     /// <summary>Writes a schema script, one data file per table and a completion manifest, then publishes the directory.</summary>
@@ -135,7 +150,7 @@ public sealed partial class DatabaseTransaction
         var options = SqlTransferOptions.For(plan.Format);
         for (var index = 0; index < files.Length; index++)
         {
-            total += await CopyFromAsync(plan.Tables[index], null, files[index], options, token).ConfigureAwait(false);
+            total += await CopyFromAsync(plan.Tables[index], null, [files[index]], options, token).ConfigureAwait(false);
         }
 
         foreach (var (name, current) in plan.Sequences)

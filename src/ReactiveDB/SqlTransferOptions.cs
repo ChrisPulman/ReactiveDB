@@ -117,7 +117,6 @@ internal sealed class SqlTransferOptions
             Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
             Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
         };
-    }
 
     /// <summary>Gets the conventional file extension for a format.</summary>
     /// <param name="format">Data format.</param>
