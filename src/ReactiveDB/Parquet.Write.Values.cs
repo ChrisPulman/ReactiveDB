@@ -111,6 +111,12 @@ public static partial class Parquet
 
             default:
             {
+                // Legacy readers require converted annotations even for local TIME values.
+                if (field.Unit != ParquetTimeUnit.Nanoseconds)
+                {
+                    element.Int(WriteValue6, WriteValue7 + (int)field.Unit);
+                }
+
                 logical.Struct(WriteValue7, WriteTemporal(false, field.Unit));
                 break;
             }
