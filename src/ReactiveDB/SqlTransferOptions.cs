@@ -72,7 +72,43 @@ internal sealed class SqlTransferOptions
     {
         var values = Read(text, allowed);
         var format = values.Remove("FORMAT", out var named) ? ParseFormat(named) : Infer(path);
-        return new SqlTransferOptions
+        return Create(values, format);
+    }
+
+    /// <summary>Parses COPY FROM options for validated, expanded input paths.</summary>
+    /// <param name="text">Text between the option parentheses.</param>
+    /// <param name="paths">Nonempty array of validated input paths in transfer order.</param>
+    /// <returns>Validated options shared by all inputs.</returns>
+    /// <exception cref="FormatException">Options are invalid or inferred input formats differ.</exception>
+    internal static SqlTransferOptions ParseInputs(string text, string[] paths)
+    {
+        var values = Read(text, CopyFrom);
+        SqlTransferFormat format;
+        if (values.Remove("FORMAT", out var named))
+        {
+            format = ParseFormat(named);
+        }
+        else
+        {
+            format = Infer(paths[0]);
+            for (var index = 1; index < paths.Length; index++)
+            {
+                if (Infer(paths[index]) != format)
+                {
+                    throw new FormatException("Input files have different inferred formats. Specify FORMAT csv, json or parquet.");
+                }
+            }
+        }
+
+        return Create(values, format);
+    }
+
+    /// <summary>Validates remaining options for the selected format.</summary>
+    /// <param name="values">Options after removing FORMAT.</param>
+    /// <param name="format">Selected data format.</param>
+    /// <returns>Validated options.</returns>
+    private static SqlTransferOptions Create(Dictionary<string, string> values, SqlTransferFormat format) =>
+        new()
         {
             Format = format,
             Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
