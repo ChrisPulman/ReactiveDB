@@ -4,7 +4,6 @@
 
 using System.Buffers.Binary;
 using System.Numerics;
-using System.Text;
 
 namespace ReactiveDB;
 
@@ -22,6 +21,9 @@ public static partial class ArrowIpc
 
     /// <summary>Leading and trailing file magic, padded to eight bytes at the start.</summary>
     private static readonly byte[] FileMagicBytes = "ARROW1\0\0"u8.ToArray();
+
+    /// <summary>Little-endian continuation marker and zero message length.</summary>
+    private static readonly byte[] EndMarker = [.. BitConverter.GetBytes(Continuation), 0, 0, 0, 0];
 
     /// <summary>Supported column types with their Arrow type, byte width and signedness.</summary>
     private static readonly Dictionary<Type, (byte Kind, int Width, bool Signed)> WriteTypes = new()
@@ -114,11 +116,12 @@ public static partial class ArrowIpc
 
     /// <summary>Creates the schema table.</summary>
     /// <param name="columns">Validated columns.</param>
+    /// <param name="fields">Original fields when exporting a managed batch.</param>
     /// <returns>The schema table.</returns>
-    private static SortedDictionary<int, object> WriteSchema(KeyValuePair<string, Type>[] columns)
+    private static SortedDictionary<int, object> WriteSchema(KeyValuePair<string, Type>[] columns, ArrowIpcField[]? fields = null)
     {
-        var fields = new SortedDictionary<int, object>[columns.Length];
-        for (var index = 0; index < fields.Length; index++)
+        var schemaFields = new SortedDictionary<int, object>[columns.Length];
+        for (var index = 0; index < schemaFields.Length; index++)
         {
             var (kind, width, signed) = WriteTypes[columns[index].Value];
             var type = kind switch
@@ -127,17 +130,17 @@ public static partial class ArrowIpc
                 FloatingPointType => new SortedDictionary<int, object> { [FloatingPointPrecisionField] = (short)(BitOperations.Log2((uint)width) - 1) },
                 _ => [],
             };
-            fields[index] = new()
+            schemaFields[index] = new()
             {
                 [FieldNameField] = columns[index].Key,
-                [FieldNullableField] = true,
+                [FieldNullableField] = fields is null || fields[index].Nullable || fields[index].DictionaryId.HasValue,
                 [FieldTypeTypeField] = kind,
                 [FieldTypeField] = type,
                 [FieldChildrenField] = Array.Empty<SortedDictionary<int, object>>(),
             };
         }
 
-        return new() { [SchemaEndiannessField] = (short)0, [SchemaFieldsField] = fields };
+        return new() { [SchemaEndiannessField] = (short)0, [SchemaFieldsField] = schemaFields };
     }
 
     /// <summary>Encodes one column into body buffers and returns its null count.</summary>
@@ -146,7 +149,7 @@ public static partial class ArrowIpc
     /// <param name="body">Message body.</param>
     /// <param name="buffers">Buffer offset and length words.</param>
     /// <returns>The null count.</returns>
-    private static long WriteColumn(object?[] values, Type type, MemoryStream body, List<long> buffers)
+    private static long WriteColumn(ReadOnlySpan<object?> values, Type type, MemoryStream body, List<long> buffers)
     {
         var (kind, width, _) = WriteTypes[type];
         var validity = new byte[(values.Length + BitsPerByte - 1) / BitsPerByte];
@@ -176,7 +179,7 @@ public static partial class ArrowIpc
         }
         else if (width < 0)
         {
-            WriteVariable(values, body, buffers, kind);
+            WriteVariable(values, body, buffers);
         }
         else
         {
@@ -190,28 +193,6 @@ public static partial class ArrowIpc
         }
 
         return nulls;
-    }
-
-    /// <summary>Encodes UTF-8 offsets and value bytes.</summary>
-    /// <param name="values">Column values.</param>
-    /// <param name="body">Message body.</param>
-    /// <param name="buffers">Buffer offset and length words.</param>
-    private static void WriteStrings(object?[] values, MemoryStream body, List<long> buffers)
-    {
-        var offsets = new byte[(values.Length + 1) * OffsetWidth];
-        using var text = new MemoryStream();
-        for (var row = 0; row < values.Length; row++)
-        {
-            if (values[row] is string value)
-            {
-                text.Write(Encoding.UTF8.GetBytes(value));
-            }
-
-            BinaryPrimitives.WriteInt32LittleEndian(offsets.AsSpan((row + 1) * OffsetWidth), checked((int)text.Length));
-        }
-
-        WriteBuffer(body, buffers, offsets);
-        WriteBuffer(body, buffers, text.ToArray());
     }
 
     /// <summary>Writes one little-endian fixed-width value; nulls leave zero bytes.</summary>
@@ -243,7 +224,7 @@ public static partial class ArrowIpc
     /// <param name="body">Message body.</param>
     /// <param name="buffers">Buffer offset and length words.</param>
     /// <param name="bytes">Buffer bytes.</param>
-    private static void WriteBuffer(MemoryStream body, List<long> buffers, byte[] bytes)
+    private static void WriteBuffer(MemoryStream body, List<long> buffers, ReadOnlySpan<byte> bytes)
     {
         buffers.Add(body.Length);
         buffers.Add(bytes.Length);
@@ -273,7 +254,7 @@ public static partial class ArrowIpc
     /// <param name="columns">Validated columns.</param>
     /// <param name="destination">Writable stream.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
-    private sealed class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, CancellationToken cancellationToken)
+    private sealed partial class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, CancellationToken cancellationToken)
     {
         /// <summary>Buffered rows of the current batch.</summary>
         private readonly List<object?[]> _batch = [];
@@ -315,7 +296,7 @@ public static partial class ArrowIpc
                 await Flush();
             }
 
-            await Emit([.. BitConverter.GetBytes(Continuation), 0, 0, 0, 0]);
+            await Emit(EndMarker);
             if (file)
             {
                 await Footer(schema);
@@ -361,17 +342,28 @@ public static partial class ArrowIpc
                 nodes[(index * PairWords) + 1] = WriteColumn(values, columns[index].Value, body, buffers);
             }
 
+            await WriteRecord(_batch.Count, body, nodes, buffers);
+            _batch.Clear();
+        }
+
+        /// <summary>Writes the metadata and body without copying the encoded buffer.</summary>
+        /// <param name="count">Rows in this record batch.</param>
+        /// <param name="body">Encoded column data.</param>
+        /// <param name="nodes">Node metadata.</param>
+        /// <param name="buffers">Buffer layout.</param>
+        /// <returns>Write completion.</returns>
+        private async ValueTask WriteRecord(int count, MemoryStream body, long[] nodes, List<long> buffers)
+        {
             var batch = new SortedDictionary<int, object>
             {
-                [BatchLengthField] = (long)_batch.Count,
+                [BatchLengthField] = (long)count,
                 [BatchNodesField] = new ArrowFlatStructs(columns.Length, nodes),
                 [BatchBuffersField] = new ArrowFlatStructs(buffers.Count / PairWords, [.. buffers]),
             };
             var frame = WriteMessage(RecordBatchHeader, batch, body.Length);
             _blocks.AddRange([_position, frame.Length, body.Length]);
             await Emit(frame);
-            await Emit(body.ToArray());
-            _batch.Clear();
+            await Emit(body.GetBuffer().AsMemory(0, (int)body.Length));
         }
 
         /// <summary>Writes the file footer, its length and the trailing magic.</summary>
@@ -396,7 +388,7 @@ public static partial class ArrowIpc
         /// <summary>Writes bytes and advances the position.</summary>
         /// <param name="bytes">Bytes to write.</param>
         /// <returns>Write completion.</returns>
-        private async ValueTask Emit(byte[] bytes)
+        private async ValueTask Emit(ReadOnlyMemory<byte> bytes)
         {
             cancellationToken.ThrowIfCancellationRequested();
             await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);

@@ -90,6 +90,20 @@ public sealed class ArrowIpcTests
         await Assert.That((await ReadAllAsync(stream, CancellationToken.None)).Count).IsEqualTo(0);
     }
 
+    /// <summary>Reads the independent UTF-8 dictionary fixture through the managed batch API.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task ReadsDictionaryFixture()
+    {
+        const int last = 2;
+        await using var stream = new MemoryStream(await ReadFixtureAsync("dictionary.arrows"));
+        var batch = await ArrowIpc.ReadBatchesAsync(stream, CancellationToken.None).SingleAsync();
+        await Assert.That(batch.GetName(0)).IsEqualTo("tag");
+        await Assert.That(batch.GetValue(0, 0)).IsEqualTo("x");
+        await Assert.That(batch.GetValue(1, 0)).IsEqualTo("y");
+        await Assert.That(batch.GetValue(last, 0)).IsEqualTo("x");
+    }
+
     /// <summary>Rejects valid Arrow features outside the supported subset with explicit errors.</summary>
     /// <param name="name">Fixture name.</param>
     /// <param name="message">Expected message fragment.</param>
@@ -98,7 +112,6 @@ public sealed class ArrowIpcTests
     [Arguments("primitives.arrow", "file format")]
     [Arguments("zstd.arrows", "Compressed")]
     [Arguments("date32.arrows", "Date")]
-    [Arguments("dictionary.arrows", "Dictionary-encoded")]
     [Arguments("large-utf8.arrows", "LargeUtf8")]
     public async Task RejectsUnsupportedFeatures(string name, string message)
     {
