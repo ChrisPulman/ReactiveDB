@@ -67,6 +67,7 @@ public static class PostgreSqlLive
     /// <returns>Rows in the order returned by PostgreSQL.</returns>
     /// <exception cref="ArgumentNullException">The database, table name or schema is null.</exception>
     /// <exception cref="ArgumentException">The table name or schema is empty.</exception>
+    /// <exception cref="ArgumentException">An identifier contains a null character.</exception>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadTableAsync(
         RelationalDatabase database,
         string tableName,
@@ -76,6 +77,11 @@ public static class PostgreSqlLive
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrEmpty(tableName);
         ArgumentException.ThrowIfNullOrEmpty(schema);
+        if (schema.Contains('\0') || tableName.Contains('\0'))
+        {
+            throw new ArgumentException("Identifiers cannot contain a null character.");
+        }
+
         return database.ReadCatalogAsync($"SELECT * FROM {QuoteIdentifier(schema)}.{QuoteIdentifier(tableName)}", null, cancellationToken);
     }
 

@@ -51,7 +51,6 @@ public sealed class RelationalDatabaseTests
     /// <summary>Independent operation count.</summary>
     private const int ConnectionCount = 2;
 
-
     /// <summary>Commands retain SQL and bind typed parameters while disposing owned resources.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -59,10 +58,13 @@ public sealed class RelationalDatabaseTests
     {
         var connection = new RecordingConnection { AffectedRows = AffectedCount };
         var database = new RelationalDatabase(() => connection);
-        var count = await database.ExecuteAsync(static command => command.CommandText = UpdateSql, new Dictionary<string, object?> { [IntegerParameter] = ParameterValue, [NullParameter] = null }, CancellationToken.None);
+        var count = await database.ExecuteAsync(
+            static command => command.CommandText = UpdateSql,
+            new Dictionary<string, object?> { [IntegerParameter] = ParameterValue, [NullParameter] = null },
+            CancellationToken.None);
         await Assert.That(count).IsEqualTo(AffectedCount);
         await Assert.That(connection.Disposed).IsTrue();
-        var command = connection.Commands.Single();
+        var command = connection.Commands[0];
         await Assert.That(command.CommandText).IsEqualTo(UpdateSql);
         await Assert.That(command.Parameters[IntegerParameter].Value).IsEqualTo(ParameterValue);
         await Assert.That(command.Parameters[NullParameter].Value).IsSameReferenceAs(DBNull.Value);
@@ -84,7 +86,10 @@ public sealed class RelationalDatabaseTests
         _ = await database.ExecuteAsync(static command => command.CommandText = FirstValue, null, CancellationToken.None);
         _ = await database.ExecuteAsync(static command => command.CommandText = SecondValue, null, CancellationToken.None);
         await Assert.That(connections.Count).IsEqualTo(ConnectionCount);
-        await Assert.That(connections.All(static connection => connection.Disposed)).IsTrue();
+        foreach (var connection in connections)
+        {
+            await Assert.That(connection.Disposed).IsTrue();
+        }
     }
 
     /// <summary>Successful transaction callbacks share their provider transaction and expire their session.</summary>
@@ -95,16 +100,22 @@ public sealed class RelationalDatabaseTests
         var connection = new RecordingConnection();
         var database = new RelationalDatabase(() => connection);
         RelationalSession? escaped = null;
-        await database.TransactionAsync(async (session, token) =>
+        await database.TransactionAsync(
+            async (session, token) =>
         {
             escaped = session;
             _ = await session.ExecuteAsync(static command => command.CommandText = FirstSql, null, token);
             _ = await session.ExecuteAsync(static command => command.CommandText = "two", null, token);
-        }, CancellationToken.None);
+            },
+            CancellationToken.None);
         await Assert.That(connection.LastTransaction!.Committed).IsTrue();
         await Assert.That(connection.LastTransaction.RolledBack).IsFalse();
         await Assert.That(connection.LastTransaction.Disposed).IsTrue();
-        await Assert.That(connection.Commands.All(command => ReferenceEquals(command.Transaction, connection.LastTransaction))).IsTrue();
+        foreach (var command in connection.Commands)
+        {
+            await Assert.That(command.Transaction).IsSameReferenceAs(connection.LastTransaction);
+        }
+
         await Assert.That(() => escaped!.ExecuteAsync(static command => command.CommandText = ExpiredSql, null, CancellationToken.None)).Throws<InvalidOperationException>();
     }
 
@@ -120,7 +131,8 @@ public sealed class RelationalDatabaseTests
         var database = new RelationalDatabase(() => connection);
         using var source = new CancellationTokenSource();
         RelationalSession? escaped = null;
-        var operation = database.TransactionAsync(async (session, token) =>
+        var operation = database.TransactionAsync(
+            async (session, token) =>
         {
             escaped = session;
             _ = await session.ExecuteAsync(static command => command.CommandText = FirstSql, null, token);
@@ -131,7 +143,8 @@ public sealed class RelationalDatabaseTests
             }
 
             throw new InvalidOperationException(CallbackFailure);
-        }, source.Token);
+            },
+            source.Token);
         if (cancel)
         {
             await Assert.That(async () => await operation).Throws<OperationCanceledException>();
@@ -166,7 +179,7 @@ public sealed class RelationalDatabaseTests
     {
         var connection = CreateRows();
         var database = new RelationalDatabase(() => connection);
-        await using var iterator = database.QueryAsync(static command => command.CommandText = QuerySql, null, CancellationToken.None).GetAsyncEnumerator();
+        await using var iterator = database.QueryAsync(static command => command.CommandText = QuerySql, null, CancellationToken.None).GetAsyncEnumerator(CancellationToken.None);
         await Assert.That(await iterator.MoveNextAsync()).IsTrue();
         var first = iterator.Current;
         await Assert.That(first[NameColumn]).IsEqualTo(FirstValue);
@@ -176,8 +189,8 @@ public sealed class RelationalDatabaseTests
         await Assert.That(first["Name"]).IsEqualTo(FirstValue);
         await iterator.DisposeAsync();
         await Assert.That(connection.Disposed).IsTrue();
-        await Assert.That(connection.Commands.Single().Disposed).IsTrue();
-        await Assert.That(connection.Commands.Single().Reader!.IsClosed).IsTrue();
+        await Assert.That(connection.Commands[0].Disposed).IsTrue();
+        await Assert.That(connection.Commands[0].Reader!.IsClosed).IsTrue();
     }
 
     /// <summary>An active query rejects concurrent commands, and an escaped enumerator cannot resume after rollback.</summary>
@@ -188,12 +201,14 @@ public sealed class RelationalDatabaseTests
         var connection = CreateRows();
         var database = new RelationalDatabase(() => connection);
         IAsyncEnumerator<IReadOnlyDictionary<string, object?>>? iterator = null;
-        await Assert.That(() => database.TransactionAsync(async (session, token) =>
+        await Assert.That(() => database.TransactionAsync(
+            async (session, token) =>
         {
-            iterator = session.QueryAsync(static command => command.CommandText = QuerySql, null, token).GetAsyncEnumerator();
+            iterator = session.QueryAsync(static command => command.CommandText = QuerySql, null, token).GetAsyncEnumerator(token);
             await Assert.That(await iterator.MoveNextAsync()).IsTrue();
             await Assert.That(() => session.ExecuteAsync(static command => command.CommandText = "concurrent", null, token)).Throws<InvalidOperationException>();
-        }, CancellationToken.None)).Throws<InvalidOperationException>();
+            },
+            CancellationToken.None)).Throws<InvalidOperationException>();
         await Assert.That(connection.LastTransaction!.RolledBack).IsTrue();
         try
         {
@@ -245,15 +260,77 @@ public sealed class RelationalDatabaseTests
         await Assert.That(connection.Disposed).IsTrue();
     }
 
+    /// <summary>Null factory results fail before creating a session.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NullConnectionFactoryResultIsRejected()
+    {
+        var database = new RelationalDatabase(static () => null!);
+        await Assert.That(() => database.ExecuteAsync(static command => command.CommandText = CommandSql, null, CancellationToken.None))
+            .Throws<InvalidOperationException>();
+    }
+
+    /// <summary>Already-open factory connections are rejected and disposed.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task OpenConnectionFactoryResultIsRejected()
+    {
+        var connection = new RecordingConnection();
+        await connection.OpenAsync(CancellationToken.None);
+        var database = new RelationalDatabase(() => connection);
+        await Assert.That(() => database.ExecuteAsync(static command => command.CommandText = CommandSql, null, CancellationToken.None))
+            .Throws<InvalidOperationException>();
+        await Assert.That(connection.Disposed).IsTrue();
+        await Assert.That(connection.Commands.Count).IsEqualTo(0);
+    }
+
+    /// <summary>Returning with a pending nonquery drains it before rollback and expires its session.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task EscapedPendingCommandDrainsBeforeRollback()
+    {
+        var completion = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = new RecordingConnection { PendingCommand = completion.Task };
+        var database = new RelationalDatabase(() => connection);
+        RelationalSession? escaped = null;
+        Task<int>? pending = null;
+        var transaction = database.TransactionAsync(
+            (session, token) =>
+            {
+                escaped = session;
+                pending = session.ExecuteAsync(static command => command.CommandText = CommandSql, null, token);
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+        try
+        {
+            await Assert.That(transaction.IsCompleted).IsFalse();
+            await Assert.That(connection.LastTransaction!.RolledBack).IsFalse();
+            await Assert.That(connection.Disposed).IsFalse();
+        }
+        finally
+        {
+            _ = completion.TrySetResult(AffectedCount);
+        }
+
+        await Assert.That(async () => await transaction).Throws<InvalidOperationException>();
+        await Assert.That(await pending!).IsEqualTo(AffectedCount);
+        await Assert.That(connection.LastTransaction!.RolledBack).IsTrue();
+        await Assert.That(connection.LastTransaction.Committed).IsFalse();
+        await Assert.That(connection.Disposed).IsTrue();
+        await Assert.That(() => escaped!.ExecuteAsync(static command => command.CommandText = ExpiredSql, null, CancellationToken.None))
+            .Throws<InvalidOperationException>();
+    }
+
     /// <summary>Creates a two-row reader fixture including a database null.</summary>
     /// <returns>Recording provider connection.</returns>
     private static RecordingConnection CreateRows()
     {
         var table = new DataTable();
-        table.Columns.Add("Name", typeof(string));
-        table.Columns.Add("Value", typeof(int));
-        table.Rows.Add(FirstValue, DBNull.Value);
-        table.Rows.Add(SecondValue, ConnectionCount);
+        _ = table.Columns.Add("Name", typeof(string));
+        _ = table.Columns.Add("Value", typeof(int));
+        _ = table.Rows.Add(FirstValue, DBNull.Value);
+        _ = table.Rows.Add(SecondValue, ConnectionCount);
         return new RecordingConnection { Results = table };
     }
 }

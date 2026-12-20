@@ -5,6 +5,8 @@
 
   <PropertyGroup Condition="'$(IsPackable)' != 'false'">
     <PackageIcon>ReactiveDB.png</PackageIcon>
+    <ReactiveDBReadme Condition="'$(MSBuildProjectName)' == 'ReactiveDB'">NuGet</ReactiveDBReadme>
+    <ReactiveDBReadme Condition="'$(ReactiveDBReadme)' == ''">LiveDatabases</ReactiveDBReadme>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/ChrisPulman/ReactiveDB</PackageProjectUrl>
     <RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
@@ -15,6 +17,6 @@
 
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
     <None Include="$(MSBuildThisFileDirectory)branding/ReactiveDB.png" Pack="true" PackagePath="/" />
-    <None Include="$(MSBuildThisFileDirectory)docs/NuGet.md" Pack="true" PackagePath="README.md" />
+    <None Include="$(MSBuildThisFileDirectory)docs/$(ReactiveDBReadme).md" Pack="true" PackagePath="README.md" />
   </ItemGroup>
 </Project>

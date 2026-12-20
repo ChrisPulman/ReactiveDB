@@ -9,6 +9,21 @@ namespace ReactiveDB.Tests;
 /// <summary>Live source migration publication and validation boundaries.</summary>
 public sealed class SqliteLiveMigrationTests
 {
+    /// <summary>Number of source rows.</summary>
+    private const int SourceRows = 2;
+
+    /// <summary>Number of source columns.</summary>
+    private const int SourceColumns = 3;
+
+    /// <summary>Duplicate-key failure selector.</summary>
+    private const int DuplicateFailure = 3;
+
+    /// <summary>Source relation name.</summary>
+    private const string SourceTable = "source_rows";
+
+    /// <summary>Fixture payload.</summary>
+    private static readonly byte[] Payload = [1];
+
     /// <summary>Typed destination identity.</summary>
     private static readonly TableDefinition<long, long> Keys = new("live_keys", static row => row);
 
@@ -23,13 +38,20 @@ public sealed class SqliteLiveMigrationTests
         var connection = Source();
         var source = new RelationalDatabase(() => connection);
         var destination = new Database();
-        var result = await SqliteLiveMigration.ImportAsync(destination, source, "source_rows", Keys, static row => (long)row["id"]!, new() { Atomic = atomic, BatchRows = 1, ExpectedRows = 2, ExpectedColumns = 3 });
-        await Assert.That(result.Rows).IsEqualTo(2L);
-        await Assert.That(result.Batches).IsEqualTo(2);
-        await Assert.That(result.Version).IsEqualTo(atomic ? 1L : 2L);
+        var result = await SqliteLiveMigration.ImportAsync(
+            destination,
+            source,
+            ("main", SourceTable),
+            Keys,
+            static row => (long)row["id"]!,
+            new() { Atomic = atomic, BatchRows = 1, ExpectedRows = SourceRows, ExpectedColumns = SourceColumns },
+            default);
+        await Assert.That(result.Rows).IsEqualTo((long)SourceRows);
+        await Assert.That(result.Batches).IsEqualTo((long)SourceRows);
+        await Assert.That(result.Version).IsEqualTo(atomic ? 1L : (long)SourceRows);
         await Assert.That(result.Atomic).IsEqualTo(atomic);
         await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(1L)).IsTrue();
-        await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(2L)).IsTrue();
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey((long)SourceRows)).IsTrue();
     }
 
     /// <summary>Failures after conversion starts never publish an atomic transaction.</summary>
@@ -42,17 +64,24 @@ public sealed class SqliteLiveMigrationTests
     [Arguments(3)]
     public async Task AtomicFailures(int failure)
     {
-        var source = new RelationalDatabase(() => Source());
+        var source = new RelationalDatabase(static () => Source());
         var destination = new Database();
         var failed = false;
         try
         {
-            await SqliteLiveMigration.ImportAsync(destination, source, "source_rows", Keys, row => failure switch
+            await SqliteLiveMigration.ImportAsync(
+                destination,
+                source,
+                ("main", SourceTable),
+                Keys,
+                row => failure switch
             {
-                0 when (long)row["id"]! == 2L => throw new FormatException("Rejected conversion."),
-                3 => 1L,
-                _ => (long)row["id"]!,
-            }, new() { BatchRows = 1, ExpectedRows = failure == 1 ? 0 : 2, ExpectedColumns = failure == 2 ? 1 : 3 });
+                    0 when (long)row["id"]! == (long)SourceRows => throw new FormatException("Rejected conversion."),
+                    DuplicateFailure => 1L,
+                        _ => (long)row["id"]!,
+                },
+                new() { BatchRows = 1, ExpectedRows = failure == 1 ? 0 : SourceRows, ExpectedColumns = failure == SourceRows ? 1 : SourceColumns },
+                default);
         }
         catch (Exception exception) when (exception is FormatException or InvalidDataException or InvalidOperationException)
         {
@@ -70,14 +99,21 @@ public sealed class SqliteLiveMigrationTests
     {
         using var cancellation = new CancellationTokenSource();
         var destination = new Database();
-        var source = new RelationalDatabase(() => Source());
+        var source = new RelationalDatabase(static () => Source());
         await Assert.ThrowsAsync<OperationCanceledException>(async () =>
         {
-            await SqliteLiveMigration.ImportAsync(destination, source, "source_rows", Keys, row =>
+            await SqliteLiveMigration.ImportAsync(
+                destination,
+                source,
+                ("main", SourceTable),
+                Keys,
+                row =>
             {
                 cancellation.Cancel();
                 return (long)row["id"]!;
-            }, cancellationToken: cancellation.Token);
+            },
+                null,
+                cancellation.Token);
         });
         await Assert.That(destination.Current.Version).IsEqualTo(0L);
     }
@@ -88,37 +124,57 @@ public sealed class SqliteLiveMigrationTests
     public async Task FileReopen()
     {
         var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
-        Directory.CreateDirectory(directory);
+        _ = Directory.CreateDirectory(directory);
         try
         {
             var path = Path.Combine(directory, "live.dbrx");
             var schema = new DatabaseSchema().Register(Keys, SqliteMigrationJson.Default.Int64Array);
-            var source = new RelationalDatabase(() => Source());
+            var source = new RelationalDatabase(static () => Source());
             await using (var destination = await DatabaseFile.OpenAsync(path, schema, default))
             {
-                await SqliteLiveMigration.ImportAsync(destination, source, "source_rows", Keys, static row => (long)row["id"]!);
+                await SqliteLiveMigration.ImportAsync(destination, source, ("main", SourceTable), Keys, static row => (long)row["id"]!, null, default);
             }
 
             await using var reopened = await DatabaseFile.OpenAsync(path, schema, default);
-            await Assert.That(reopened.Current.Open(Keys).Current.Rows.Count).IsEqualTo(2);
-            await Assert.That(reopened.Current.Open(Keys).Current.Rows.ContainsKey(2L)).IsTrue();
+            await Assert.That(reopened.Current.Open(Keys).Current.Rows.Count).IsEqualTo(SourceRows);
+            await Assert.That(reopened.Current.Open(Keys).Current.Rows.ContainsKey((long)SourceRows)).IsTrue();
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    /// <summary>Nonatomic failures preserve completed batches while leaving failed rows unpublished.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task NonatomicFailurePreservesBatch()
+    {
+        var destination = new Database();
+        var source = new RelationalDatabase(static () => Source());
+        await Assert.That(async () => await SqliteLiveMigration.ImportAsync(
+            destination,
+            source,
+            ("main", SourceTable),
+            Keys,
+            static row => (long)row["id"]! == SourceRows ? throw new FormatException("Rejected conversion.") : (long)row["id"]!,
+            new() { Atomic = false, BatchRows = 1 },
+            default)).Throws<FormatException>();
+        await Assert.That(destination.Current.Version).IsEqualTo(1L);
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.Count).IsEqualTo(1);
+        await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(1L)).IsTrue();
+    }
+
     /// <summary>Creates typed SQLite-shaped rows with a nullable text column and binary payload.</summary>
     /// <returns>Recording provider connection.</returns>
     private static RecordingConnection Source()
     {
         var table = new DataTable();
-        table.Columns.Add("id", typeof(long));
-        table.Columns.Add("text", typeof(string));
-        table.Columns.Add("payload", typeof(byte[]));
-        table.Rows.Add(1L, DBNull.Value, new byte[] { 1 });
-        table.Rows.Add(2L, string.Empty, Array.Empty<byte>());
+        _ = table.Columns.Add("id", typeof(long));
+        _ = table.Columns.Add("text", typeof(string));
+        _ = table.Columns.Add("payload", typeof(byte[]));
+        _ = table.Rows.Add(1L, DBNull.Value, Payload);
+        _ = table.Rows.Add((long)SourceRows, string.Empty, Array.Empty<byte>());
         return new RecordingConnection { Results = table };
     }
 }
-

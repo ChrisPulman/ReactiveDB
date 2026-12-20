@@ -10,6 +10,15 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks live catalog facades against recording provider connections.</summary>
 public sealed class LiveCatalogTests
 {
+    /// <summary>Fixture output column.</summary>
+    private const string ValueColumn = "value";
+
+    /// <summary>Column discovery operation.</summary>
+    private const string ColumnsOperation = "columns";
+
+    /// <summary>Fixture table name.</summary>
+    private const string ItemsTable = "items";
+
     /// <summary>Checks catalog parameters, row streaming and identifier escaping.</summary>
     /// <param name="provider">Provider identifier.</param>
     /// <returns>The test task.</returns>
@@ -24,31 +33,31 @@ public sealed class LiveCatalogTests
         const string table = "odd\"`].table";
         const string value = "recorded";
         var results = new DataTable();
-        results.Columns.Add("value", typeof(string));
-        results.Rows.Add(value);
+        _ = results.Columns.Add(ValueColumn, typeof(string));
+        _ = results.Rows.Add(value);
         var connection = new RecordingConnection { Results = results };
         var database = Connect(provider, () => connection);
         var rows = await Query(provider, database, "tables", table, schema).ToArrayAsync();
-        await Assert.That(rows.Single()["value"]).IsEqualTo(value);
-        var command = connection.Commands.Single();
-        await Assert.That(command.Parameters.Cast<DbParameter>().Any(parameter => Equals(parameter.Value, schema))).IsTrue();
+        await Assert.That(rows[0][ValueColumn]).IsEqualTo(value);
+        var command = connection.Commands[0];
+        await Assert.That(HasValue(command, schema)).IsTrue();
         await Assert.That(command.CommandText.Contains("ORDER BY", StringComparison.OrdinalIgnoreCase)).IsTrue();
 
-        connection = new RecordingConnection { Results = results };
+        connection = new() { Results = results };
         database = Connect(provider, () => connection);
-        rows = await Query(provider, database, "columns", table, schema).ToArrayAsync();
-        await Assert.That(rows.Single()["value"]).IsEqualTo(value);
-        command = connection.Commands.Single();
-        await Assert.That(command.Parameters.Cast<DbParameter>().Any(parameter => Equals(parameter.Value, table))).IsTrue();
-        await Assert.That(command.Parameters.Cast<DbParameter>().Any(parameter => Equals(parameter.Value, schema))).IsTrue();
+        rows = await Query(provider, database, ColumnsOperation, table, schema).ToArrayAsync();
+        await Assert.That(rows[0][ValueColumn]).IsEqualTo(value);
+        command = connection.Commands[0];
+        await Assert.That(HasValue(command, table)).IsTrue();
+        await Assert.That(HasValue(command, schema)).IsTrue();
         await Assert.That(command.CommandText.Contains(table, StringComparison.Ordinal)).IsFalse();
 
-        connection = new RecordingConnection { Results = results };
+        connection = new() { Results = results };
         database = Connect(provider, () => connection);
         rows = await Query(provider, database, "read", table, schema).ToArrayAsync();
-        await Assert.That(rows.Single()["value"]).IsEqualTo(value);
-        command = connection.Commands.Single();
-        var expected = "SELECT * FROM " + Quote(provider, schema) + "." + Quote(provider, table);
+        await Assert.That(rows[0][ValueColumn]).IsEqualTo(value);
+        command = connection.Commands[0];
+        var expected = $"SELECT * FROM {Quote(provider, schema)}.{Quote(provider, table)}";
         await Assert.That(command.CommandText).IsEqualTo(expected);
         await Assert.That(command.Parameters.Count).IsEqualTo(0);
     }
@@ -64,12 +73,48 @@ public sealed class LiveCatalogTests
     public async Task Guards(string provider)
     {
         await Assert.That(() => Connect(provider, null!)).Throws<ArgumentNullException>();
-        await Assert.That(() => Query(provider, null!, "tables", "items", "main")).Throws<ArgumentNullException>();
-        await Assert.That(() => Query(provider, null!, "columns", "items", "main")).Throws<ArgumentNullException>();
-        await Assert.That(() => Query(provider, null!, "read", "items", "main")).Throws<ArgumentNullException>();
+        await Assert.That(() => Query(provider, null!, "tables", ItemsTable, "main")).Throws<ArgumentNullException>();
+        await Assert.That(() => Query(provider, null!, ColumnsOperation, ItemsTable, "main")).Throws<ArgumentNullException>();
+        await Assert.That(() => Query(provider, null!, "read", ItemsTable, "main")).Throws<ArgumentNullException>();
         var database = Connect(provider, static () => new RecordingConnection());
-        await Assert.That(() => Query(provider, database, "columns", string.Empty, "main")).Throws<ArgumentException>();
+        await Assert.That(() => Query(provider, database, ColumnsOperation, string.Empty, "main")).Throws<ArgumentException>();
         await Assert.That(() => Query(provider, database, "read", string.Empty, "main")).Throws<ArgumentException>();
+        await Assert.That(() => Query(provider, database, ColumnsOperation, null!, "main")).Throws<ArgumentNullException>();
+        await Assert.That(() => Query(provider, database, "read", null!, "main")).Throws<ArgumentNullException>();
+    }
+
+    /// <summary>Rejects embedded null characters in dialects that validate identifier terminators.</summary>
+    /// <param name="provider">Provider identifier.</param>
+    /// <returns>The test task.</returns>
+    [Test]
+    [Arguments("sqlite")]
+    [Arguments("mysql")]
+    [Arguments("postgres")]
+    [Arguments("sqlserver")]
+    public async Task RejectsIdentifierTerminators(string provider)
+    {
+        var database = Connect(provider, static () => new RecordingConnection());
+        const string invalid = "bad\0identifier";
+        await Assert.That(() => Query(provider, database, "read", invalid, "main")).Throws<ArgumentException>();
+        await Assert.That(() => Query(provider, database, "read", ItemsTable, invalid)).Throws<ArgumentException>();
+    }
+
+    /// <summary>Passes a SQL null schema parameter when MySQL should use the current database.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    public async Task MySqlCurrentDatabase()
+    {
+        var connection = new RecordingConnection();
+        var database = MySqlLive.Connect(() => connection);
+        _ = await MySqlLive.TablesAsync(database, null, CancellationToken.None).ToArrayAsync();
+        var command = connection.Commands[0];
+        await Assert.That(command.CommandText.Contains("COALESCE(@schema, DATABASE())", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(command.Parameters[0].Value).IsEqualTo(DBNull.Value);
+
+        connection = new();
+        database = MySqlLive.Connect(() => connection);
+        _ = await MySqlLive.ReadTableAsync(database, "t`name", null, CancellationToken.None).ToArrayAsync();
+        await Assert.That(connection.Commands[0].CommandText).IsEqualTo("SELECT * FROM `t``name`");
     }
 
     /// <summary>Constructs the selected live facade.</summary>
@@ -92,20 +137,24 @@ public sealed class LiveCatalogTests
     /// <param name="schema">Schema identifier.</param>
     /// <returns>Provider rows.</returns>
     private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Query(
-        string provider, RelationalDatabase database, string operation, string table, string schema) => (provider, operation) switch
+        string provider,
+        RelationalDatabase database,
+        string operation,
+        string table,
+        string schema) => (provider, operation) switch
     {
-        ("sqlite", "tables") => SqliteLive.TablesAsync(database, schema),
-        ("sqlite", "columns") => SqliteLive.ColumnsAsync(database, table, schema),
-        ("sqlite", _) => SqliteLive.ReadTableAsync(database, table, schema),
-        ("postgres", "tables") => PostgreSqlLive.TablesAsync(database, schema),
-        ("postgres", "columns") => PostgreSqlLive.ColumnsAsync(database, table, schema),
-        ("postgres", _) => PostgreSqlLive.ReadTableAsync(database, table, schema),
-        ("mysql", "tables") => MySqlLive.TablesAsync(database, schema),
-        ("mysql", "columns") => MySqlLive.ColumnsAsync(database, table, schema),
-        ("mysql", _) => MySqlLive.ReadTableAsync(database, table, schema),
-        (_, "tables") => SqlServerLive.TablesAsync(database, schema),
-        (_, "columns") => SqlServerLive.ColumnsAsync(database, table, schema),
-        _ => SqlServerLive.ReadTableAsync(database, table, schema),
+        ("sqlite", "tables") => SqliteLive.TablesAsync(database, schema, CancellationToken.None),
+        ("sqlite", ColumnsOperation) => SqliteLive.ColumnsAsync(database, table, schema, CancellationToken.None),
+        ("sqlite", _) => SqliteLive.ReadTableAsync(database, table, schema, CancellationToken.None),
+        ("postgres", "tables") => PostgreSqlLive.TablesAsync(database, schema, CancellationToken.None),
+        ("postgres", ColumnsOperation) => PostgreSqlLive.ColumnsAsync(database, table, schema, CancellationToken.None),
+        ("postgres", _) => PostgreSqlLive.ReadTableAsync(database, table, schema, CancellationToken.None),
+        ("mysql", "tables") => MySqlLive.TablesAsync(database, schema, CancellationToken.None),
+        ("mysql", ColumnsOperation) => MySqlLive.ColumnsAsync(database, table, schema, CancellationToken.None),
+        ("mysql", _) => MySqlLive.ReadTableAsync(database, table, schema, CancellationToken.None),
+        (_, "tables") => SqlServerLive.TablesAsync(database, schema, CancellationToken.None),
+        (_, ColumnsOperation) => SqlServerLive.ColumnsAsync(database, table, schema, CancellationToken.None),
+        _ => SqlServerLive.ReadTableAsync(database, table, schema, CancellationToken.None),
     };
 
     /// <summary>Builds the expected delimited identifier for each dialect.</summary>
@@ -114,8 +163,25 @@ public sealed class LiveCatalogTests
     /// <returns>Delimited identifier.</returns>
     private static string Quote(string provider, string identifier) => provider switch
     {
-        "mysql" => "`" + identifier.Replace("`", "``", StringComparison.Ordinal) + "`",
-        "sqlserver" => "[" + identifier.Replace("]", "]]", StringComparison.Ordinal) + "]",
-        _ => "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"",
+        "mysql" => $"`{identifier.Replace("`", "``", StringComparison.Ordinal)}`",
+        "sqlserver" => $"[{identifier.Replace("]", "]]", StringComparison.Ordinal)}]",
+        _ => $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\"",
     };
+
+    /// <summary>Checks the bound provider values.</summary>
+    /// <param name="command">Recorded command.</param>
+    /// <param name="value">Expected parameter value.</param>
+    /// <returns>Whether the value was bound.</returns>
+    private static bool HasValue(DbCommand command, string value)
+    {
+        foreach (DbParameter parameter in command.Parameters)
+        {
+            if (Equals(parameter.Value, value))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

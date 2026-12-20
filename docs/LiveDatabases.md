@@ -4,11 +4,11 @@ The optional `ReactiveDB.Sqlite`, `ReactiveDB.PostgreSql`, `ReactiveDB.MySql`, a
 
 Each adapter supplies catalog discovery and table reads for its database dialect. `RelationalDatabase` supplies parameterized commands, streaming queries, and transaction callbacks. These packages do not bundle an ADO.NET provider. Your application selects, references, configures, and deploys a compatible provider, including any native dependencies it requires.
 
-| Optional package | Entry point | Default schema |
+| Optional package | Entry point | Example schema argument |
 | --- | --- | --- |
 | ReactiveDB.Sqlite | `SqliteLive.Connect` | `main` |
 | ReactiveDB.PostgreSql | `PostgreSqlLive.Connect` | `public` |
-| ReactiveDB.MySql | `MySqlLive.Connect` | Connection's current database |
+| ReactiveDB.MySql | `MySqlLive.Connect` | `null` for the current database |
 | ReactiveDB.SqlServer | `SqlServerLive.Connect` | `dbo` |
 
 All types below use the `ReactiveDB` namespace.
@@ -36,7 +36,7 @@ static async Task PrintSqliteTablesAsync(
 }
 ```
 
-Use the corresponding `Connect` method for the other providers. Each adapter offers `TablesAsync`, `ColumnsAsync`, and `ReadTableAsync`. Pass schema and table names separately as literal, unquoted identifiers. Helpers quote identifiers and parameterize catalog filters. Table reads have no guaranteed order; use an explicit query with `ORDER BY` when order matters. Catalog visibility depends on the connected user's permissions.
+Use the corresponding `Connect` method for the other providers. Each adapter requires an explicit schema argument and cancellation token. Each adapter offers `TablesAsync`, `ColumnsAsync`, and `ReadTableAsync`. Pass schema and table names separately as literal, unquoted identifiers. Helpers quote identifiers and parameterize catalog filters. Table reads have no guaranteed order; use an explicit query with `ORDER BY` when order matters. Catalog visibility depends on the connected user's permissions.
 
 ## Execute commands and stream queries
 
@@ -85,13 +85,13 @@ static Task ExecutePairAsync(
     }, cancellationToken);
 ```
 
-Separate database operations use separate connections. SQLite attachments, temporary tables, and private in-memory databases are connection-scoped: configure every factory-created connection appropriately, or use a suitable shared database configuration maintained by your application. Do not assume settings from one operation carry into another.
+Complete each operation and dispose each reader before the transaction callback returns. The session rejects overlapping commands and rolls back if the callback leaves an operation active. Separate database operations use separate connections. SQLite attachments, temporary tables, and private in-memory databases are connection-scoped: configure every factory-created connection appropriately, or use a suitable shared database configuration maintained by your application. Do not assume settings from one operation carry into another.
 
 ## SQLite snapshots and migration
 
 `SqliteLive` queries a live SQLite database through your provider. The standalone SQLite file/snapshot facilities in the core package read supplied SQLite content without turning it into a provider-backed live connection. Choose the live adapter for provider SQL, transactional writes, or querying the active database. Choose snapshot import when processing an explicitly acquired, consistent file snapshot. Neither path automatically subscribes to future source changes.
 
-`SqliteLiveMigration.ImportAsync` copies live table rows into an explicitly mapped typed ReactiveDB table. Supply the destination `Database` or `DatabaseFile`, source handle, source table name, registered `TableDefinition<TKey, TRow>`, converter, and cancellation token. The converter must explicitly handle provider value types and nulls and return independent immutable rows. For an existing typed destination, this helper leaves all domain choices with the caller:
+`SqliteLiveMigration.ImportAsync` copies live table rows into an explicitly mapped typed ReactiveDB table. Pass the schema and table together as a tuple. Supply the destination `Database` or `DatabaseFile`, source handle, source table name, registered `TableDefinition<TKey, TRow>`, converter, and cancellation token. The converter must explicitly handle provider value types and nulls and return independent immutable rows. For an existing typed destination, this helper leaves all domain choices with the caller:
 
 ```csharp
 static ValueTask<SqliteMigrationResult> ImportLiveAsync<TKey, TRow>(
@@ -103,7 +103,7 @@ static ValueTask<SqliteMigrationResult> ImportLiveAsync<TKey, TRow>(
     CancellationToken cancellationToken)
     where TKey : notnull =>
     SqliteLiveMigration.ImportAsync(
-        destination, source, sourceTable, definition, convert,
+        destination, source, ("main", sourceTable), definition, convert, options: null,
         cancellationToken: cancellationToken);
 ```
 

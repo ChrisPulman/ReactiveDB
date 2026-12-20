@@ -81,6 +81,7 @@ public static class SqlServerLive
     /// <returns>Table rows.</returns>
     /// <exception cref="ArgumentNullException">The database is null.</exception>
     /// <exception cref="ArgumentException">A table or schema name is empty.</exception>
+    /// <exception cref="ArgumentException">An identifier contains a null character.</exception>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadTableAsync(
         RelationalDatabase database,
         string tableName,
@@ -92,6 +93,11 @@ public static class SqlServerLive
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         var quotedSchema = schema.Replace("]", "]]", StringComparison.Ordinal);
         var quotedTable = tableName.Replace("]", "]]", StringComparison.Ordinal);
+        if (schema.Contains('\0') || tableName.Contains('\0'))
+        {
+            throw new ArgumentException("Identifiers cannot contain a null character.");
+        }
+
         return database.ReadCatalogAsync($"SELECT * FROM [{quotedSchema}].[{quotedTable}]", null, cancellationToken);
     }
 }
