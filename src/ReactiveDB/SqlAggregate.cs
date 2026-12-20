@@ -348,11 +348,18 @@ internal sealed partial class SqlAggregate<T>
 
     /// <summary>Finds the policy carried by a projected value.</summary>
     /// <param name="selectors">Bound result selectors.</param>
-    /// <param name="name">Output label.</param>
+    /// <param name="name">Output label, which callers have already resolved to a projected output.</param>
     /// <returns>Explicit collation, if any.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static SqlCollation? OutputCollation((string Name, Func<object?[], object?> Read)[] selectors, string name) =>
-        SqlCollatedReader<object?[]>.Policy(Array.Find(selectors, output => StringComparer.OrdinalIgnoreCase.Equals(output.Name, name)).Read);
+    private static SqlCollation? OutputCollation((string Name, Func<object?[], object?> Read)[] selectors, string name)
+    {
+        var index = 0;
+        while (!StringComparer.OrdinalIgnoreCase.Equals(selectors[index].Name, name))
+        {
+            index++;
+        }
+
+        return SqlCollatedReader<object?[]>.Policy(selectors[index].Read);
+    }
 
     /// <summary>Finds a reduction's static result type, leaving JSON documents to their own finalizer.</summary>
     /// <param name="expression">Aggregate call.</param>
@@ -1473,6 +1480,24 @@ internal sealed partial class SqlAggregate<T>
         /// <returns>Whether to accumulate the input.</returns>
         private bool Accept(in Projection item, object? value) =>
             (value is not null || item.Operation is FirstOperation or LastOperation or ListOperation)
-            && (!item.Distinct || item.Operation is SqlEntropy.Name or SqlApproxDistinct.Name || (_seen ??= []).Add(value));
+            && (!item.Distinct || item.Operation is SqlEntropy.Name or SqlApproxDistinct.Name || Seen(item).Add(value));
+
+        /// <summary>Creates the duplicate filter on first use, comparing text by the argument's explicit collation.</summary>
+        /// <param name="item">Bound aggregate.</param>
+        /// <returns>Previously accepted inputs.</returns>
+        private HashSet<object?> Seen(in Projection item)
+        {
+            if (_seen is null)
+            {
+                IEqualityComparer<object?>? comparer = SqlCollatedReader<T>.Policy(item.Read);
+#if NET11_0_OR_GREATER
+                _seen = [with(comparer)];
+#else
+                _seen = new(comparer);
+#endif
+            }
+
+            return _seen;
+        }
     }
 }

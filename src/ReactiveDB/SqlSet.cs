@@ -46,7 +46,7 @@ internal static class SqlSet
         var plan = new SqlSetPlan(left, right, names, byName, cancellationToken);
         var first = plan.First;
         var second = plan.Second;
-        var comparer = new RowComparer(names);
+        var comparer = new RowComparer(names, plan.Origin.Collations);
         if (operation.StartsWith("UNION", StringComparison.OrdinalIgnoreCase))
         {
             return new(names, all ? first.Concat(second) : first.Union(second, comparer), plan.Origin);
@@ -124,14 +124,20 @@ internal static class SqlSet
 
     /// <summary>Compares projected values, treating two nulls as equal for set operations.</summary>
     /// <param name="names">Shared row layout.</param>
-    internal sealed class RowComparer(string[] names) : IEqualityComparer<Row>
+    /// <param name="collations">Optional policy per aligned position.</param>
+    internal sealed class RowComparer(string[] names, SqlCollation?[]? collations = null) : IEqualityComparer<Row>
     {
         /// <inheritdoc/>
         public bool Equals(Row? x, Row? y)
         {
-            foreach (var name in names)
+            for (var index = 0; index < names.Length; index++)
             {
-                if (!SqlJoinKeys.Equal(x![name], y![name]))
+                var left = x![names[index]];
+                var right = y![names[index]];
+                var equal = collations?[index] is { } policy && left is string a && right is string b
+                    ? policy.Equals(a, b)
+                    : SqlJoinKeys.Equal(left, right);
+                if (!equal)
                 {
                     return false;
                 }
@@ -144,9 +150,10 @@ internal static class SqlSet
         public int GetHashCode(Row obj)
         {
             HashCode hash = default;
-            foreach (var name in names)
+            for (var index = 0; index < names.Length; index++)
             {
-                hash.Add(SqlJoinKeys.Hash(obj[name]));
+                var value = obj[names[index]];
+                hash.Add(collations?[index] is { } policy && value is string text ? policy.GetHashCode(text) : SqlJoinKeys.Hash(value));
             }
 
             return hash.ToHashCode();

@@ -78,6 +78,7 @@ internal sealed class SqlMad
         var domain = value switch
         {
             DateOnly or DateTime => typeof(DateTime),
+            DateTimeOffset => typeof(DateTimeOffset),
             TimeOnly => typeof(TimeOnly),
             _ => throw new FormatException("MAD expects compatible numeric or temporal observations."),
         };
@@ -99,6 +100,7 @@ internal sealed class SqlMad
         {
             DateOnly date => date.ToDateTime(TimeOnly.MinValue).Ticks,
             DateTime instant => instant.Ticks,
+            DateTimeOffset instant => instant.UtcTicks,
             _ => ((TimeOnly)value).Ticks,
         });
         var micros = (long)decimal.Round(ticks / TimeSpan.TicksPerMicrosecond, MidpointRounding.AwayFromZero);

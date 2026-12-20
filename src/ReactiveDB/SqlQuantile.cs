@@ -216,6 +216,7 @@ internal sealed class SqlQuantile
             decimal number => (number * (1 - weight)) + (SqlWideMath.ToDecimal(right) * weight),
             DateOnly day => Timestamp(day.ToDateTime(TimeOnly.MinValue), ((DateOnly)right).ToDateTime(TimeOnly.MinValue), weight),
             DateTime stamp => Timestamp(stamp, (DateTime)right, weight),
+            DateTimeOffset instant => new DateTimeOffset(Timestamp(instant.UtcDateTime, ((DateTimeOffset)right).UtcDateTime, weight)),
             TimeOnly time => time.Add(TimeSpan.FromTicks((long)((((TimeOnly)right).Ticks - time.Ticks) * weight))),
             _ when SqlComparison.IsNumber(left) => (SqlWideMath.ToDouble(left) * (double)(1 - weight))
                 + (SqlWideMath.ToDouble(right) * (double)weight),

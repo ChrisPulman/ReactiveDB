@@ -55,7 +55,7 @@ internal sealed class SqlDateZoneSelection(string format, int directive)
         ['A'] = new("(?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)", Options),
         ['b'] = Month, ['h'] = Month, ['B'] = new("(?:January|February|March|April|May|June|July|August|September|October|November|December)", Options),
         ['p'] = new("(?:AM|PM)", Options), ['g'] = new("[0-9]{3}", Options), ['f'] = new("[0-9]{6}", Options),
-        ['n'] = new("[0-9]{7}(?:[0-9]{2})?", Options), ['x'] = new("[0-9]{4}-[0-9]{2}-[0-9]{2}", Options), ['T'] = Clock, ['X'] = Clock,
+        ['n'] = new("[0-9]{1,9}", Options), ['x'] = new("[0-9]{4}-[0-9]{2}-[0-9]{2}", Options), ['T'] = Clock, ['X'] = Clock,
         ['c'] = new("[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", Options), ['%'] = new("%", Options),
     }.ToFrozenDictionary();
 

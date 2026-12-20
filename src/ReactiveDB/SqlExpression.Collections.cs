@@ -7,34 +7,44 @@ namespace ReactiveDB;
 /// <summary>Binds field lists and map entries for scalar expressions.</summary>
 internal sealed partial class SqlExpression<T>
 {
-    /// <summary>Consumes a map target with nested child declarations.</summary>
-    /// <param name="input">Source selector.</param>
+    /// <summary>Reads a struct or map cast target, including outer list dimensions.</summary>
+    /// <param name="input">Input reader.</param>
     /// <param name="tolerant">Whether conversion failures return null.</param>
-    /// <returns>Declared conversion.</returns>
-    private Func<T, object?> MapCast(Func<T, object?> input, bool tolerant)
+    /// <returns>Typed record or list reader.</returns>
+    /// <exception cref="FormatException">Invalid target declaration.</exception>
+    private Func<T, object?> CompositeCast(Func<T, object?> input, bool tolerant)
     {
         var start = _offset - _current.Length;
         Advance();
         Require("(");
         var depth = 1;
-        while (depth != 0 && _current.Length != 0)
+        while (depth > 0)
         {
-            if (_current == "(")
+            if (_current.Length == 0)
             {
-                depth++;
-            }
-            else if (_current == ")")
-            {
-                depth--;
+                throw new FormatException("Unterminated composite target.");
             }
 
+            depth += _current switch { "(" => 1, ")" => -1, _ => 0 };
             Advance();
         }
 
-        var declaration = text[start..(_offset - _current.Length)].Trim();
-        var column = new SqlColumn($"value {declaration}", [], []);
-        object? Convert(object value)
+        while (_current == "[")
         {
+            Advance();
+            if (_current != "]")
+            {
+                Advance();
+            }
+
+            Require("]");
+        }
+
+        var declaration = text[start..(_offset - _current.Length)];
+        var column = new SqlColumn($"result {declaration}", [], []);
+        object? Read(T row)
+        {
+            var value = input(row);
             try
             {
                 return column.ConvertValue(value);
@@ -44,8 +54,7 @@ internal sealed partial class SqlExpression<T>
                 return null;
             }
         }
-
-        return new SqlCastReader<T>(input, Convert, declaration, tolerant).Read;
+        return column.Structure is { } structure ? structure.Bind<T>(Read) : SqlDeclaredReader<T>.Bind(Read, declaration);
     }
 
     /// <summary>Reads alternating map key and value expressions.</summary>

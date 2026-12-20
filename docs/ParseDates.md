@@ -14,11 +14,11 @@ SELECT strptime('2020-W53-5', '%G-W%V-%u');  -- 2021-01-01
 SELECT try_strptime('2023-366', '%Y-%j');     -- NULL
 ```
 
-%n is supported only as the final field. Nine fractional digits are truncated to the seven digits representable by DateTime. Escaped %%n remains literal text.
+`%n` reads one through nine fractional digits exactly. It must be the final field in unzoned layouts; timezone layouts also permit it before the zone field. See [nanosecond parsing](NanosecondParsing.md) for precision and range details. Escaped `%%n` remains literal text.
 
 `%z` accepts signed UTC offsets in `+HH`, `+HHMM`, or `+HH:MM` form, with hours from 00 to 23 and minutes from 00 to 59. `%Z` accepts recognized named timezones, including IANA names, UTC, GMT and common US timezone abbreviations. Named zones apply the offset for the parsed calendar date. Invalid names, malformed offsets, daylight-saving gaps and instants outside the supported calendar return null for `try_strptime` and raise `FormatException` for `strptime`. Each layout accepts one timezone field; padding modifiers on timezone fields are invalid.
 
-Timezone layouts return UTC `DateTimeOffset` instants and declare `TIMESTAMP WITH TIME ZONE` for a literal format or constant format list. A list containing any timezone layout promotes successful ordinary layouts to UTC instants too. Ordinary layouts return `DateTime` timestamps. Parsing a zone does not depend on the machine's current timezone.
+Timezone layouts return UTC `DateTimeOffset` instants (or exact UTC `NanosecondTimestamp` values for `%n`) and declare `TIMESTAMP WITH TIME ZONE` for a literal format or constant format list. A list containing any timezone layout promotes successful ordinary layouts to UTC instants too. Ordinary layouts return `DateTime` timestamps. Parsing a zone does not depend on the machine's current timezone.
 
 Use `TIMESTAMPTZ` for typed columns and casts of absolute instants. Casting an ordinary timestamp or date to this type interprets its calendar fields in UTC. Casting an instant to `TIMESTAMP`, `DATE`, or `TIME` extracts its UTC calendar fields. `typeof` and `pg_typeof` retain the aware type even for null results.
 

@@ -1,0 +1,65 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Exposes the running query's cancellation and storage to utility functions evaluated inside it.</summary>
+/// <param name="Storage">Database file path, or null for an in-memory database.</param>
+/// <param name="Token">Query cancellation.</param>
+internal sealed record SqlQueryScope(string? Storage, CancellationToken Token)
+{
+    /// <summary>Scope of the query whose rows are being produced on this asynchronous flow.</summary>
+    private static readonly AsyncLocal<SqlQueryScope?> Ambient = new();
+
+    /// <summary>Gets the scope of the enclosing query, or null outside a scoped query.</summary>
+    internal static SqlQueryScope? Active => Ambient.Value;
+
+    /// <summary>Scopes a query only when it calls a function that reads the scope.</summary>
+    /// <param name="sql">Query text.</param>
+    /// <param name="rows">Unscoped rows.</param>
+    /// <param name="extensions">Database-owned services carrying the storage path.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Rows produced inside the scope.</returns>
+    internal static IAsyncEnumerable<Row> Apply(string sql, IAsyncEnumerable<Row> rows, DatabaseExtensions? extensions, CancellationToken token) =>
+        sql.Contains("sleep_ms", StringComparison.OrdinalIgnoreCase) || sql.Contains("get_block_size", StringComparison.OrdinalIgnoreCase)
+            ? new Scoped(rows, new(extensions?.Storage, token))
+            : rows;
+
+    /// <summary>Rows whose enumeration steps run inside a query scope.</summary>
+    /// <param name="rows">Unscoped rows.</param>
+    /// <param name="scope">Query scope.</param>
+    private sealed class Scoped(IAsyncEnumerable<Row> rows, SqlQueryScope scope) : IAsyncEnumerable<Row>
+    {
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
+            new Cursor(rows.GetAsyncEnumerator(cancellationToken), scope);
+    }
+
+    /// <summary>Starts each inner step with the scope set, so continuations of that step keep it.</summary>
+    /// <param name="inner">Unscoped cursor.</param>
+    /// <param name="scope">Query scope.</param>
+    private sealed class Cursor(IAsyncEnumerator<Row> inner, SqlQueryScope scope) : IAsyncEnumerator<Row>
+    {
+        /// <inheritdoc />
+        public Row Current => inner.Current;
+
+        /// <inheritdoc />
+        public ValueTask<bool> MoveNextAsync()
+        {
+            var previous = Ambient.Value;
+            Ambient.Value = scope;
+            var step = inner.MoveNextAsync();
+            Ambient.Value = previous;
+            return step;
+        }
+
+        /// <inheritdoc />
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+}

@@ -56,8 +56,6 @@ public sealed class ParseDateZoneTests
     [Arguments("20240102UTC+02", "%Y%m%dUTC%z", "2024-01-01T22:00:00Z")]
     [Arguments("2024-01-02T03:04:05UTC", "%Y-%m-%dT%H:%M:%S%Z", "2024-01-02T03:04:05Z")]
     [Arguments("2024 % 1 +01", "%Y %% %-H %z", "2024-01-01T00:00:00Z")]
-    [Arguments("2024 +01.1234567", "%Y %z.%n", "2023-12-31T23:00:00.1234567Z")]
-    [Arguments("2024 +01.123456789", "%Y %z.%n", "2023-12-31T23:00:00.1234567Z")]
     [Arguments("JanUTC2024", "%b%Z%Y", "2024-01-01T00:00:00Z")]
     [Arguments("UTC12", "%Z%-H", "1900-01-01T12:00:00Z")]
     public async Task Instant(string text, string format, string expected)

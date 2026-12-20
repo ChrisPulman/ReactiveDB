@@ -86,6 +86,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         Guid identity)
     {
         _path = path;
+        _extensions.Store(path);
         _lease = lease;
         _schema = schema;
         _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId)
