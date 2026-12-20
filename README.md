@@ -427,6 +427,8 @@ Table and database write methods return the committed version. Pass cancellation
 
 ## More SQL examples
 
+See [tuple and union columns](docs/tuple-union-columns.md) for examples of storing fixed-length records and tagged values, extracting fields and converting nested values.
+
 Use an [uncorrelated subquery](docs/Queries.md#subqueries) to compare rows with an aggregate. This example returns 3 and 4.
 
 ```sql

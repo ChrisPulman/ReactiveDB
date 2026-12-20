@@ -2505,6 +2505,29 @@ Map access shall cast lookup keys to the declared key type or report a binding/c
 
 `union_value(member := expression)` constructs a tagged value. `union_tag(u)` returns its active member name using a bound enumeration over the member set. `union_extract(u,'member')` and `u.member` return the member value when active and typed null otherwise. Unknown member names fail binding. A union whose active member contains null remains distinct from a SQL null union. Casts between unions require compatible named members and conversions. Persist the tag and member validity independently.
 
+#### 14.5.4 Durable tuple and union columns
+
+The durable SQL column contract supports declarations such as `TUPLE(INTEGER, VARCHAR)` and `UNION(i INTEGER, s VARCHAR)`,
+including nested declarations and `[]` suffixes. `ROW(1, 'a')` supplies an ordered tuple and `union_value(s := 'a')`
+supplies a tagged union. Tuple positions follow declaration order and must match its arity. Union labels match declared
+members case insensitively; the resulting value retains the spelling of the declared label. A SQL null column is distinct
+from a present union whose active member is null.
+
+Each tuple element or active union payload is converted using its declared child column conversion rules. The same recursive
+conversion applies to nested values, list elements and casts. Unknown runtime tags, incompatible child values and incorrect
+tuple lengths raise `FormatException`. Conversion and constraint validation complete before publication, so a failing row in
+a multirow mutation leaves no partial effects. Normal column constraints, defaults and mutation rules apply to these types.
+`CAST` uses the same validation and conversion; `TRY_CAST` returns SQL null when conversion fails. Existing `union_extract`
+behavior for a known but inactive tag is unchanged by durable column support; the broader catalog above remains a target.
+
+For current SQL table storage, tuple values are JSON arrays in position order and union values are single-property JSON
+objects containing the active label and payload. SQL null remains JSON null, distinct from an object with a null payload.
+The cell reader materializes arrays as `object?[]` and objects as dictionaries; declared column converters rebuild typed
+immutable tuple and union values recursively. Malformed shapes, multiple or missing union properties, unknown labels,
+incorrect tuple arity and invalid payloads fail conversion rather than yielding partial values. This encoding requires no
+schema or file format version change. The future physical encoding and safety requirements in the type and storage chapters
+remain targets.
+
 ### 14.6 JSON scalar and transformation catalog
 
 #### 14.6.1 Values, paths and extraction
@@ -2569,6 +2592,17 @@ Both expose `key VARCHAR`, `value JSON`, `type VARCHAR`, `atom JSON`, `id UBIGIN
 - **NESTED-16** `SELECT unnest([1,2]),unnest([9])` returns `(1,9)` and `(2,NULL)`. `SELECT unnest([])` emits zero rows.
 - **NESTED-17** `SELECT array_inner_product(array_value(1,2),array_value(3,4)), array_cross_product(array_value(1,0,0),array_value(0,1,0))` returns `11` and `[0,0,1]`.
 - **NESTED-18** `SELECT range(1,5,2),generate_series(1,5,2)` returns `([1,3],[1,3,5])`. Persist nested structs containing null lists, empty lists and `[NULL]` into a `.dbrx` table and require identical typed values after reopen.
+
+- **NESTED-19** Create `t(id INTEGER PRIMARY KEY, pair TUPLE(INTEGER, VARCHAR), choice UNION(i INTEGER, s VARCHAR))`.
+  Insert `ROW(1,'a')`, `union_value(S := 'a')`, a SQL null union and an active null member. Reopen the database and verify
+  tuple positions, payloads, declared tag spelling and the distinction between null union and active null. Repeat with nested
+  tuples, unions and `[]` suffixes.
+- **NESTED-20** Exercise declared child coercions through insertion, update, `CAST` and `TRY_CAST`. Wrong tuple arity,
+  unknown tags and invalid nested values fail with `FormatException`, while `TRY_CAST` returns SQL null. A multirow mutation
+  with an invalid later value and a constraint failure each leave the table unchanged.
+- **NESTED-21** Reopen fixtures with malformed tuple arrays or union objects, including wrong arity, zero or multiple
+  properties, unknown tags and invalid child values. Recovery or conversion rejects each without exposing a partial typed
+  value. Check existing inactive-tag `union_extract` behavior independently.
 
 ## Chapter 15 Grouping, aggregates and windows
 

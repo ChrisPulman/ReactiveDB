@@ -178,6 +178,7 @@ try
                 _ = await transaction.ExecuteSqlAsync("UPDATE amounts SET amount = amount + 1", token).ConfigureAwait(false);
             },
             CancellationToken.None).ConfigureAwait(false);
+        await Smoke.TupleUnionChecks.WriteAsync(file).ConfigureAwait(false);
     }
 
     await using (var paged = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false))
@@ -186,6 +187,7 @@ try
     }
 
     await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false);
+    await Smoke.TupleUnionChecks.VerifyAsync(recovered).ConfigureAwait(false);
     const string metadata = "SELECT data_type FROM information_schema.columns WHERE table_name = 'details' AND column_name = 'quantity'";
     var field = await recovered.Current.QuerySql(metadata, CancellationToken.None).SingleAsync().ConfigureAwait(false);
     if (field["data_type"] is not "INTEGER")
