@@ -186,9 +186,9 @@ internal readonly record struct SqlStar(IEnumerable<string> Visible, IEnumerable
         }
 
         var input = alias.Groups["input"].Value;
-        var output = alias.Groups["output"].Value;
+        var output = SqlIdentifier.Decode(alias.Groups["output"].Value);
         var rename = kind == "RENAME";
-        var index = Find(fields, rename ? input : output);
+        var index = Find(fields, rename ? SqlIdentifier.Decode(input) : output);
         var current = fields[index];
         fields[index] = rename ? current with { Name = output } : current with { Value = input };
     }

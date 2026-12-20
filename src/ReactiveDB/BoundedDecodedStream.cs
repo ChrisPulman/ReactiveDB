@@ -1,0 +1,85 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Read-only forward stream enforcing a cumulative decoded byte ceiling.</summary>
+/// <param name="source">Owned decoder.</param>
+/// <param name="maximum">Decoded byte budget.</param>
+internal sealed class BoundedDecodedStream(Stream source, long maximum) : Stream
+{
+    /// <summary>Total decoded bytes consumed.</summary>
+    private long _read;
+
+    /// <inheritdoc/>
+    public override bool CanRead => source.CanRead;
+
+    /// <inheritdoc/>
+    public override bool CanSeek => false;
+
+    /// <inheritdoc/>
+    public override bool CanWrite => false;
+
+    /// <inheritdoc/>
+    public override long Length => throw new NotSupportedException();
+
+    /// <inheritdoc/>
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    /// <inheritdoc/>
+    public override void Flush() => throw new NotSupportedException();
+
+    /// <inheritdoc/>
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    /// <inheritdoc/>
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    /// <inheritdoc/>
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    /// <inheritdoc/>
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    /// <inheritdoc/>
+    public override int Read(Span<byte> buffer) => Account(source.Read(buffer[..Allowed(buffer.Length)]));
+
+    /// <inheritdoc/>
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    /// <inheritdoc/>
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var count = await source.ReadAsync(buffer[..Allowed(buffer.Length)], cancellationToken).ConfigureAwait(false);
+        return Account(count);
+    }
+
+    /// <inheritdoc/>
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            source.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    /// <summary>Limits each read to the remaining budget plus one overflow detection byte.</summary>
+    /// <param name="requested">Requested bytes.</param>
+    /// <returns>Bounded read size.</returns>
+    private int Allowed(int requested) => (int)Math.Min(requested, Math.Max(1, maximum - _read + 1));
+
+    /// <summary>Accounts for bytes consumed by every read entry point.</summary>
+    /// <param name="count">Decoded bytes.</param>
+    /// <returns>Read count.</returns>
+    /// <exception cref="InvalidDataException">Decoded budget exceeded.</exception>
+    private int Account(int count)
+    {
+        _read += count;
+        return _read <= maximum ? count : throw new InvalidDataException("Compressed input exceeds the decoded byte ceiling.");
+    }
+}

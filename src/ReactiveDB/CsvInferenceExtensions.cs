@@ -26,7 +26,7 @@ public static partial class CsvQueryExtensions
         }
     }
 
-    /// <summary>Samples complete records and delegates to the explicit schema query.</summary>
+    /// <summary>Infers missing settings and converts input records in schema order.</summary>
     /// <param name="reader">Input.</param>
     /// <param name="sql">Query.</param>
     /// <param name="token">Cancellation.</param>
@@ -36,28 +36,59 @@ public static partial class CsvQueryExtensions
         string sql,
         [EnumeratorCancellation] CancellationToken token)
     {
+        var masked = Mask(sql);
+        var auto = AutoSource.Match(masked);
+        var binding = CsvReaderBinding.Parse(sql, auto.Success ? auto : Source.Match(masked));
         var prefix = await Sample(reader, token).ConfigureAwait(false);
-        var options = Dialect(FirstRecord(prefix), prefix);
-        const int sampleLimit = 65_536;
-        var complete = prefix.Length == sampleLimit ? CompleteSample(prefix) : prefix;
-        using var sampleReader = new StringReader(complete);
-        var records = await Csv.ReadAsync(sampleReader, options, token).ToArrayAsync(token).ConfigureAwait(false);
-        var header = HasInferredHeader(records);
-        var schema = InferSchema(records, header);
-        if (header)
+        var options = binding.Dialect(Dialect(FirstRecord(prefix), prefix));
+        var schema = binding.Columns;
+        var header = binding.Header;
+        if (schema is null || header is null)
         {
-            await using var writer = new StringWriter(CultureInfo.InvariantCulture);
-            var names = new List<string?>(schema.Keys).ToArray();
-            await Csv.WriteAsync(Header(names), writer, options, token).ConfigureAwait(false);
-            var firstLength = FirstRecord(prefix).Length;
-            prefix = writer.ToString() + prefix[Math.Min(firstLength + 1, prefix.Length)..];
+            const int sampleLimit = 65_536;
+            var complete = prefix.Length == sampleLimit ? CompleteSample(prefix, options) : prefix;
+            using var sampleReader = new StringReader(complete);
+            var records = await Csv.ReadAsync(sampleReader, options, token).ToArrayAsync(token).ConfigureAwait(false);
+            header ??= HasInferredHeader(records);
+            schema ??= InferSchema(records, header.Value);
+        }
+
+        var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(schema.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in schema.Keys)
+        {
+            columns.Add(name, row => row[name]);
         }
 
         using var replay = new CsvAutoReplayReader(prefix, reader);
-        await foreach (var row in replay.QueryCsvAutoAsync(sql, schema, token).ConfigureAwait(false))
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> data = Csv.ReadAsync(replay, options, token).Skip(header.Value ? 1 : 0).Select(row => ConvertRecord(row, schema));
+        await foreach (var row in data.QuerySql(binding.Sql, columns, token).ConfigureAwait(false))
         {
             yield return row;
         }
+    }
+
+    /// <summary>Converts one record in schema order without a second CSV parse.</summary>
+    /// <param name="row">Physical cells.</param>
+    /// <param name="schema">Ordered conversion rules.</param>
+    /// <returns>Detached row keyed by projected column names.</returns>
+    /// <exception cref="FormatException">Column count differs from the bound schema.</exception>
+    private static Dictionary<string, object?> ConvertRecord(string?[] row, Dictionary<string, Func<string, object?>> schema)
+    {
+        if (row.Length != schema.Count)
+        {
+            throw new FormatException("CSV width differs from the bound schema.");
+        }
+
+        var result = new Dictionary<string, object?>(schema.Count, StringComparer.OrdinalIgnoreCase);
+        var index = 0;
+        foreach (var (name, convert) in schema)
+        {
+            var value = row[index];
+            result.Add(name, value is null ? null : convert(value));
+            index++;
+        }
+
+        return result;
     }
 
     /// <summary>Creates ordered converters for sampled records.</summary>
@@ -158,8 +189,9 @@ public static partial class CsvQueryExtensions
 
     /// <summary>Retains only complete logical records from a full sample.</summary>
     /// <param name="prefix">Sample text.</param>
+    /// <param name="options">Bound dialect.</param>
     /// <returns>Complete record prefix.</returns>
-    private static string CompleteSample(string prefix)
+    private static string CompleteSample(string prefix, CsvOptions options)
     {
         var quote = '\0';
         var end = 0;
@@ -171,7 +203,7 @@ public static partial class CsvQueryExtensions
             }
             else if (quote == '\0')
             {
-                if (StartsQuote(prefix, index))
+                if (prefix[index] == options.Quote && (index == 0 || prefix.AsSpan(index - 1, 1).ContainsAny(options.Delimiter, '\r', '\n')))
                 {
                     quote = prefix[index];
                 }

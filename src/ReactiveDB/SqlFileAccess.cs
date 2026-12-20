@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.IO.Enumeration;
 
 namespace ReactiveDB;
 
@@ -75,6 +76,29 @@ internal sealed class SqlFileAccess
         return full;
     }
 
+    /// <summary>Expands local input literals and leaf globs in literal order.</summary>
+    /// <param name="literals">Input literals, including optional leaf wildcards.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Validated full paths, retaining duplicates.</returns>
+    internal string[] ResolveInputs(string[] literals, CancellationToken token)
+    {
+        var inputs = new List<string>(literals.Length);
+        token.ThrowIfCancellationRequested();
+        foreach (var literal in literals)
+        {
+            token.ThrowIfCancellationRequested();
+            if (IsRemote(literal) || literal.AsSpan().IndexOfAny("[{") >= 0 || literal.AsSpan().IndexOfAny("*?") < 0)
+            {
+                inputs.Add(Resolve(literal));
+                continue;
+            }
+
+            Expand(literal, inputs, token);
+        }
+
+        return [.. inputs];
+    }
+
     /// <summary>Recognizes URLs, URI schemes and network shares.</summary>
     /// <param name="path">Path text.</param>
     /// <returns>Whether the path names a non-local resource.</returns>
@@ -87,6 +111,45 @@ internal sealed class SqlFileAccess
 
         var colon = path.IndexOf(':');
         return colon > 1 && char.IsAsciiLetter(path[0]) && !path.AsSpan(0, colon).ContainsAnyExcept(SchemeCharacters);
+    }
+
+    /// <summary>Appends matching files in deterministic order after checking the directory.</summary>
+    /// <param name="literal">Leaf pattern inside the grant.</param>
+    /// <param name="inputs">Inputs in SQL order.</param>
+    /// <param name="token">Transfer cancellation.</param>
+    /// <exception cref="NotSupportedException">A directory contains wildcards.</exception>
+    /// <exception cref="FileNotFoundException">No file matches the requested pattern.</exception>
+    private void Expand(string literal, List<string> inputs, CancellationToken token)
+    {
+        var leaf = Path.GetFileName(literal);
+        var parent = Path.GetDirectoryName(literal);
+        if (parent.AsSpan().IndexOfAny("*?") >= 0)
+        {
+            throw new NotSupportedException("InterchangeUnsupported: wildcards are supported only in the file name.");
+        }
+
+        var directory = Path.GetFullPath(string.IsNullOrEmpty(parent) ? "." : parent, Root);
+        if (!directory.Equals(Root, StringComparison.Ordinal))
+        {
+            directory = Resolve(directory);
+        }
+
+        var start = inputs.Count;
+        foreach (var candidate in Directory.EnumerateFiles(directory))
+        {
+            token.ThrowIfCancellationRequested();
+            if (FileSystemName.MatchesSimpleExpression(leaf, Path.GetFileName(candidate), ignoreCase: false))
+            {
+                inputs.Add(Resolve(candidate));
+            }
+        }
+
+        if (inputs.Count == start)
+        {
+            throw new FileNotFoundException("The input glob did not match any files.");
+        }
+
+        inputs.Sort(start, inputs.Count - start, StringComparer.Ordinal);
     }
 
     /// <summary>Rejects a path whose existing components below the root include a symbolic link or junction.</summary>

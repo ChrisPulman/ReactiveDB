@@ -27,11 +27,12 @@ Issue counts measure tracking status, not the percentage of product functionalit
   replay, writing back, automatic schema translation, virtual tables and
   `WITHOUT ROWID` tables remain outside this path.
 - [SQL file transfers](sql-copy.md) cover CSV, JSON, JSON Lines and Parquet
-  under a host-configured local root. SQL `COPY` has a narrower type range than
+  under a host-configured local root. `COPY FROM` accepts ordered file lists
+  and leaf globs in one atomic insert. SQL `COPY` has a narrower type range than
   the managed Parquet APIs. [Arrow IPC](ArrowManagedBatch.md) uses managed
   stream and file APIs. Application-provided streams also support bounded
   UTF-8 text and binary reads.
-- [Optional live adapters](LiveDatabases.md) use application-supplied ADO.NET
+- [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
   live commands, transaction scopes and typed imports. Validate provider
   versions, server behavior, Native AOT deployment, transport and client
@@ -57,6 +58,8 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 ## Recorded API evidence
 
+R19 now includes named CSV reader options, configurable COPY null markers, redacted conversion errors, signed decimal round trips, full JSON schema discovery and bounded compressed stream reads. The [interchange inventory](InterchangeInventory.md) tracks the remaining gaps, including multi-file binding, reject capture and remote upload. R19 remains open.
+
 **R13 ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)).** The
 [public API review](api-review.md) records contracts for 71 named exported types
 and 379 public member entries on each target. The
@@ -69,6 +72,8 @@ compiled all 33 C# blocks as 22 programs on each target. Local Windows x64
 verification passed the warnings-as-errors solution build, the packaged
 Native AOT consumer runs, and 5,960 TUnit tests with exact 100% library line
 and branch coverage on both .NET 10 and .NET 11.
+
+The R14 [conformance inventory](SqlConformance.md) now records prepared common table expressions, decimal and composite declarations, quoted projection aliases and scalar subquery assignments. R14 and R15 remain open for the outstanding grammar, type and function cases.
 
 ## Complete engine scope blockers
 

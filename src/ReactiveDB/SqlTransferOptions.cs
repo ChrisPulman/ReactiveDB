@@ -11,10 +11,10 @@ namespace ReactiveDB;
 internal sealed class SqlTransferOptions
 {
     /// <summary>Options accepted by COPY TO.</summary>
-    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ARRAY COMPRESSION OVERWRITE";
+    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE NULL ARRAY COMPRESSION OVERWRITE";
 
     /// <summary>Options accepted by COPY FROM.</summary>
-    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE";
+    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE NULL";
 
     /// <summary>Options accepted by EXPORT DATABASE.</summary>
     internal const string Export = "FORMAT";
@@ -72,15 +72,35 @@ internal sealed class SqlTransferOptions
     {
         var values = Read(text, allowed);
         var format = values.Remove("FORMAT", out var named) ? ParseFormat(named) : Infer(path);
-        return new SqlTransferOptions
+        return Create(values, format);
+    }
+
+    /// <summary>Parses COPY FROM options for validated, expanded input paths.</summary>
+    /// <param name="text">Text between the option parentheses.</param>
+    /// <param name="paths">Nonempty array of validated input paths in transfer order.</param>
+    /// <returns>Validated options shared by all inputs.</returns>
+    /// <exception cref="FormatException">Options are invalid or inferred input formats differ.</exception>
+    internal static SqlTransferOptions ParseInputs(string text, string[] paths)
+    {
+        var values = Read(text, CopyFrom);
+        SqlTransferFormat format;
+        if (values.Remove("FORMAT", out var named))
         {
-            Format = format,
-            Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
-            Csv = new(Character(values, "DELIMITER", format, ','), Character(values, "QUOTE", format, '"')),
-            Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
-            Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
-            Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
-        };
+            format = ParseFormat(named);
+        }
+        else
+        {
+            format = Infer(paths[0]);
+            for (var index = 1; index < paths.Length; index++)
+            {
+                if (Infer(paths[index]) != format)
+                {
+                    throw new FormatException("Input files have different inferred formats. Specify FORMAT csv, json or parquet.");
+                }
+            }
+        }
+
+        return Create(values, format);
     }
 
     /// <summary>Gets the conventional file extension for a format.</summary>
@@ -104,6 +124,21 @@ internal sealed class SqlTransferOptions
         "PARQUET" => SqlTransferFormat.Parquet,
         _ => throw new FormatException("Unsupported FORMAT. Supported formats: csv, json, parquet."),
     };
+
+    /// <summary>Validates remaining options for the selected format.</summary>
+    /// <param name="values">Options after removing FORMAT.</param>
+    /// <param name="format">Selected data format.</param>
+    /// <returns>Validated options.</returns>
+    private static SqlTransferOptions Create(Dictionary<string, string> values, SqlTransferFormat format) =>
+        new()
+        {
+            Format = format,
+            Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
+            Csv = new(Character(values, "DELIMITER", format, ','), Character(values, "QUOTE", format, '"'), NullMarker(values, format)),
+            Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
+            Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
+            Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
+        };
 
     /// <summary>Reads option names and values, rejecting unknown and repeated names.</summary>
     /// <param name="text">Option list.</param>
@@ -223,6 +258,13 @@ internal sealed class SqlTransferOptions
             ? single[0]
             : throw new FormatException($"Option '{name}' must be one character.");
     }
+
+    /// <summary>Reads the CSV null representation.</summary>
+    /// <param name="values">Remaining options.</param>
+    /// <param name="format">Selected format.</param>
+    /// <returns>Explicit marker or the default empty marker.</returns>
+    private static string NullMarker(Dictionary<string, string> values, SqlTransferFormat format) =>
+        values.Remove("NULL", out var text) ? Require("NULL", SqlTransferFormat.Csv, format, text) : string.Empty;
 
     /// <summary>Parses a Parquet codec name.</summary>
     /// <param name="name">Codec text.</param>

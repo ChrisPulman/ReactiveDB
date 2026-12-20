@@ -19,7 +19,7 @@ internal readonly record struct SqlColumns(SqlStar Schema)
 
     /// <summary>Final output alias with optional capture placeholders.</summary>
     private static readonly Regex Alias = new(
-        """\s+AS\s+(?<name>\w+|'[^']*'|"[^"]*")\z""",
+        """\s+AS\s+(?<name>\w+|'(?:[^']|'')*'|"(?:[^"]|"")*")\z""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -62,7 +62,7 @@ internal readonly record struct SqlColumns(SqlStar Schema)
             if (expanded is null)
             {
                 output.Add(text);
-                _ = used.Add(alias.Success ? alias.Groups["name"].Value : text);
+                _ = used.Add(alias.Success ? SqlIdentifier.Decode(alias.Groups["name"].Value) : text);
                 continue;
             }
 
@@ -137,7 +137,7 @@ internal readonly record struct SqlColumns(SqlStar Schema)
             suffix++;
         }
 
-        output.Add(value == label ? value : $"{value} AS {label}");
+        output.Add(value == label ? value : $"{value} AS {SqlIdentifier.Quote(label)}");
     }
 
     /// <summary>Substitutes capture references in an alias.</summary>
@@ -147,7 +147,7 @@ internal readonly record struct SqlColumns(SqlStar Schema)
     /// <exception cref="FormatException">Missing capture.</exception>
     private static string Label(string alias, SqlField field)
     {
-        var template = alias.Trim('\'', '"');
+        var template = alias.StartsWith('"') ? SqlIdentifier.Decode(alias) : alias.Trim('\'').Replace("''", "'", StringComparison.Ordinal);
         return Capture.Replace(template, match =>
         {
             var index = int.Parse(match.Groups["number"].ValueSpan, System.Globalization.CultureInfo.InvariantCulture);

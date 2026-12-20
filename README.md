@@ -339,6 +339,15 @@ await regions.InsertFromAsync(Csv.ReadAsync(input, CancellationToken.None), Canc
 
 The parser streams records, but `InsertFromAsync` buffers the batch until parsing completes so malformed input can abort the insert. Treat arrays stored in a table as immutable.
 
+SQL `COPY FROM` can import several local files into an existing SQL table after the host grants a directory with `Database.FileTransferRoot` or `DatabaseFile.FileTransferRoot`:
+
+```sql
+COPY items FROM ['a.csv', 'b.csv'] (HEADER true);
+COPY items FROM 'sub/*.csv' (HEADER true);
+```
+
+Lists retain their order and repeated paths. Each `*` or `?` glob matches filenames in one directory, case-sensitively, in ordinal order; an unmatched glob fails. Wildcards in directory names, character classes, recursive globs and remote paths are unsupported. With no explicit `FORMAT`, the first expanded file determines the format and all files must infer the same format. CSV headers are consumed per file, and the import is one atomic statement. See [SQL file transfers](docs/sql-copy.md) for the grant and format options.
+
 `TableStorage.SaveAsync` and `TableStorage.LoadAsync` use JSON snapshots with source-generated array metadata. See [the storage tests](tests/ReactiveDB.Tests/StorageTests.cs). Saves write a sibling temporary file before replacing the destination. Concurrent saves have last-replacement-wins semantics. Standalone table commits are in memory until explicitly saved. Loading builds a new table with a new version history. A null, malformed or duplicate-key snapshot raises `JsonException`.
 
 ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNION` and `UNION ALL`. Each relation can use its own `USING KEY` clause to retain one result per key.

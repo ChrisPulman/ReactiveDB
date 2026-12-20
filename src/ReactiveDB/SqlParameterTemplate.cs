@@ -74,6 +74,27 @@ public sealed class SqlParameterTemplate
         return Create(ordered);
     }
 
+    /// <summary>Binds session-owned arguments after conversion to the declared SQL storage types.</summary>
+    /// <param name="values">Evaluated positional arguments.</param>
+    /// <param name="types">One validated converter per positional argument, or none for ordinary scalar binding.</param>
+    /// <returns>Execution-owned values in lexer order.</returns>
+    internal BoundSqlParameters BindPrepared(object?[] values, SqlPreparedType[] types)
+    {
+        if (types.Length == 0)
+        {
+            return Bind(values);
+        }
+
+        var ordered = new object?[_names.Length];
+        for (var index = 0; index < ordered.Length; index++)
+        {
+            var position = int.Parse(_names[index], CultureInfo.InvariantCulture) - 1;
+            ordered[index] = values[position] is { } value ? types[position].Convert(value) : null;
+        }
+
+        return new(_sql, ordered);
+    }
+
     /// <summary>Checks binding count and style.</summary>
     /// <param name="named">Requested style.</param>
     /// <param name="count">Supplied value count.</param>

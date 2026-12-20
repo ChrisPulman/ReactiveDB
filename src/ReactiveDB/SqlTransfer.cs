@@ -12,8 +12,23 @@ internal static class SqlTransfer
     /// <summary>Single-quoted local path.</summary>
     private const string PathLiteral = "'(?<path>(?:[^']|'')*)'";
 
+    /// <summary>Ordered path list, captured without capture history.</summary>
+    private const string PathList = @"\[(?<paths>\s*'(?:[^']|'')*'(?:\s*,\s*'(?:[^']|'')*')*\s*)\]";
+
     /// <summary>Optional parenthesized option list.</summary>
     private const string Options = @"(?:\s*\((?<options>(?:[^()']|'(?:[^']|'')*')*)\))?";
+
+    /// <summary>Direction capture.</summary>
+    private const string DirectionGroup = "direction";
+
+    /// <summary>Path list capture.</summary>
+    private const string PathsGroup = "paths";
+
+    /// <summary>Individual literals in a validated list.</summary>
+    private static readonly Regex ListLiteral = new(
+        "'(?<path>(?:[^']|'')*)'",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
 
     /// <summary>Statement prefixes handled by this grammar.</summary>
     private static readonly Regex Keyword = new(
@@ -23,7 +38,7 @@ internal static class SqlTransfer
 
     /// <summary>Complete transfer grammar.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:COPY(?:\s+(?<table>\w+)(?:\s*\((?<columns>\s*\w+(?:\s*,\s*\w+)*\s*)\))?|\s*\((?<query>.+)\))\s+(?<direction>TO|FROM)\s+" + PathLiteral + Options
+        @"\A\s*(?:COPY(?:\s+(?<table>\w+)(?:\s*\((?<columns>\s*\w+(?:\s*,\s*\w+)*\s*)\))?|\s*\((?<query>.+)\))\s+(?<direction>TO|FROM)\s+" + "(?:" + PathLiteral + "|" + PathList + ")" + Options
         + @"|(?<export>EXPORT)\s+DATABASE\s+" + PathLiteral + Options
         + @"|IMPORT\s+DATABASE\s+" + PathLiteral + @")\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Singleline,
@@ -41,7 +56,7 @@ internal static class SqlTransfer
     internal static bool IsReadOnly(string sql)
     {
         var match = Statement.Match(SqlComments.Normalize(sql));
-        return match.Success && (match.Groups["export"].Success || match.Groups["direction"].ValueSpan.Equals("TO", StringComparison.OrdinalIgnoreCase));
+        return match.Success && (match.Groups["export"].Success || match.Groups[DirectionGroup].ValueSpan.Equals("TO", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Parses a complete transfer statement.</summary>
@@ -58,7 +73,12 @@ internal static class SqlTransfer
         }
 
         var groups = match.Groups;
-        return groups["query"].Success && groups["direction"].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase)
+        if (groups[PathsGroup].Success && !groups[DirectionGroup].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new FormatException("Path lists are supported only by COPY FROM.");
+        }
+
+        return groups["query"].Success && groups[DirectionGroup].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase)
             ? throw new FormatException("COPY FROM requires a target table, not a query.")
             : groups;
     }
@@ -68,4 +88,24 @@ internal static class SqlTransfer
     /// <returns>Path text.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static string PathOf(GroupCollection groups) => groups["path"].Value.Replace("''", "'", StringComparison.Ordinal);
+
+    /// <summary>Reads the ordered path literals without SQL quote escapes.</summary>
+    /// <param name="groups">Statement captures.</param>
+    /// <returns>The single path or all listed paths, preserving duplicates.</returns>
+    internal static string[] PathsOf(GroupCollection groups)
+    {
+        if (!groups[PathsGroup].Success)
+        {
+            return [PathOf(groups)];
+        }
+
+        var matches = ListLiteral.Matches(groups[PathsGroup].Value);
+        var paths = new string[matches.Count];
+        for (var i = 0; i < matches.Count; i++)
+        {
+            paths[i] = PathOf(matches[i].Groups);
+        }
+
+        return paths;
+    }
 }

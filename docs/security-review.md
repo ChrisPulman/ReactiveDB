@@ -65,8 +65,11 @@ implementation details.
 - SQL `COPY`, `EXPORT DATABASE` and `IMPORT DATABASE` are disabled by default.
   When the host sets `Database.FileTransferRoot` or `DatabaseFile.FileTransferRoot`,
   paths are canonicalized against that directory and must stay inside it. URLs,
-  URI schemes, network shares, globs and any symbolic link or junction below the
-  root are rejected. Outputs are staged with `FileMode.CreateNew` and published by
+  URI schemes, network shares and symbolic links or junctions below the
+  root are rejected. `COPY FROM` can expand `*` and `?` in file names. The
+  engine checks the directory before enumeration and each input before opening.
+  Use a trusted directory because another process could replace a path between
+  checking it and opening it. Outputs are staged with `FileMode.CreateNew` and published by
   rename; existing destinations fail unless `OVERWRITE true` is given. Import
   manifests are size-limited and may only contain `CREATE` statements.
 - The `.lock` file is held open with an exclusive handle while a database is

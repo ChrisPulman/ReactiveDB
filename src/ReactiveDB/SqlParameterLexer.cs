@@ -49,15 +49,12 @@ internal sealed class SqlParameterLexer(string sql)
         }
 
         var result = _output.ToString();
-        var text = result.AsSpan().TrimStart();
-        var length = 0;
-        while (length < text.Length && char.IsAsciiLetter(text[length]))
+        var verb = SqlParameterCte.Verb(result);
+        if (verb == "WITH")
         {
-            length++;
+            SqlParameterCte.Validate(result);
         }
-
-        var verb = text[..length].ToString().ToUpperInvariant();
-        if (verb is not ("SELECT" or "VALUES" or "INSERT" or "UPDATE" or "DELETE"))
+        else if (verb is not ("SELECT" or "VALUES" or "INSERT" or "UPDATE" or "DELETE"))
         {
             throw new FormatException("Parameters require transient queries or data mutations.");
         }
