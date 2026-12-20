@@ -75,7 +75,11 @@ removals. The released baseline for this review was `0.0.1-alpha.3`.
 
 **R15 ([#332](https://github.com/ChrisPulman/ReactiveDB/issues/332)).** The
 [packed BIT API](bit-sequence-functions.md) preserves logical lengths in
-SQL casts, sort keys, nested lists, journal replay and checkpoints. Applications
+SQL casts, sort keys, nested lists, journal replay and checkpoints.
+The `R15-BITWISE` inventory case checks width preservation, nulls and
+aggregate results. Focused tests also cover grouped, list and windowed
+reductions, including sliding frames and rollback after a width mismatch.
+Applications
 expecting text from bit constructors and aggregates must explicitly cast to
 `VARCHAR` or call `ToString()`. The R13 counts above predate this addition.
 

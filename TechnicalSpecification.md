@@ -1979,6 +1979,16 @@ Factorial postfix binding must be defined in the grammar and tested independentl
 
 ### 11.4 Integral bit operations
 
+#### 11.4.1 Packed BIT operands
+
+The packed overloads preserve the left operand's logical bit length. Position zero is the most significant bit of the first byte. The final byte uses its high bits first. Clear unused low bits before a result can be compared, hashed or persisted. A zero-length BIT value is valid. A null scalar operand makes the result null.
+
+For `a & b`, `a | b` and `xor(a,b)`, require two BIT operands with equal logical lengths. Equal storage byte counts alone are insufficient. Apply conjunction, inclusive disjunction or exclusive disjunction to each corresponding bit. Reject mixed BIT and integer operands. The unary operator `~a` inverts every logical bit.
+
+For an integral shift count `k`, the bit at output index `i` comes from index `i + k` for `a << k` and `i - k` for `a >> k`. Fill out-of-range positions with zero. Reject negative counts. Compare the original count with the logical width before narrowing it to an index. A shift by at least the width produces an all-zero value of the original length. For example, shifting `101` left by one yields `010`.
+
+#### 11.4.2 Integer operands
+
 **Target.** `I & I`, `I \| I`, `xor(I,I)` and `~I` operate over the bound integral width. Signed values use two's-complement representation. The binary operators first resolve a common integral type. Fractional operands fail binding. `I << I` shifts left with checked representability and `I >> I` performs arithmetic right shift for signed inputs and logical right shift for unsigned inputs. Counts outside the usable width require explicit SQL handling and must never inherit CLR shift-count masking. Preserve baseline boundary vectors when defining the compatibility profile.
 
 `bit_count(I)` counts set bits in the operand's declared width, including sign bits. Thus `bit_count(-1::TINYINT)` is 8 and `bit_count(-1::BIGINT)` is 64. BIT overloads belong to the bit-string type contract and share the name through normal overload resolution. A null input to a binary bit operator yields null.
@@ -2616,6 +2626,7 @@ Overflow follows the result type contract and raises an error when a widened exa
 | `arg_min(T,K,n)`, `arg_max(T,K,n)` | Return up to n associated values in extremal-key order with the binary variants' null rules. |
 | `bool_and(BOOLEAN)`, `bool_or(BOOLEAN)` | Reduce non-null booleans. All-null input returns null. |
 | `bit_and(INTEGER)`, `bit_or(INTEGER)`, `bit_xor(INTEGER)` | Reduce fixed-width bit patterns, preserving the declared integer width. |
+| `bit_and(BIT)`, `bit_or(BIT)`, `bit_xor(BIT)` | Initialize each group, list or window frame from its first non-null input. Skip nulls and return null when no value contributes. Apply the corresponding packed operator from §11.4.1 to each later input. Reject unequal lengths within one reduction. Preserve published results when a frame advances or the accumulator changes. |
 | `bitstring_agg(INTEGER [, min, max]) -> BIT` | One bit per integer in the inclusive range, with duplicates setting the same bit. Explicit bounds determine output range and must reject out-of-range values. |
 | `list(T)`, `array_agg(T) -> LIST<T>` | Collect accepted values including nulls. |
 | `string_agg(VARCHAR [, delimiter])`, `group_concat(...)`, `listagg(...)` | Join non-null strings in consumption order, defaulting to comma. Delimiter is a query-level scalar argument with explicit null propagation. |

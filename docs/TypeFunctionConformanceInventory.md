@@ -16,6 +16,7 @@ Each row names a case in `TypeFunctionConformanceTests`. The case ID is part of 
 | R15-TEMPORAL | 10.5, 13.2, TIME-06, TYPES-13 | Negative epoch fractions and instant equality across offsets. |
 | R15-ARITHMETIC | 11.2.1 | `add`, `subtract`, `multiply` share arithmetic operator promotion, overflow and nulls. |
 | R15-BYTE-SIZE | 11.7, 12.8 | Binary `pg_size_pretty` alias, decimal `formatReadableDecimalSize`, signed extrema and nulls. |
+| R15-BITWISE | 10.2, 11.4, 15.4 | Packed XOR and shifts, list AND, grouped OR with NULL inputs, empty aggregate results and logical widths. |
 | R15-SEM | 15.5 | Sample standard error in grouped, windowed, range and list reductions; null when fewer than two observations contribute. |
 | R15-SUM | 15.4 | `sum_no_overflow` uses the ordinary checked/widening sum policy, including filters, distinct and window frames. |
 | R15-LIST | 14.3, 23.2 | List and array aliases, and child-type retention when popping the only element or a typed null. |
@@ -59,7 +60,7 @@ Named zones come from the full IANA time zone database (release `2025b`), compil
 
 ## Bit sequences
 
-[Bit sequence functions](bit-sequence-functions.md) document the packed `BIT`/`BITSTRING` type, conversions, typed C# results, and durable SQL cell representation. `BITSTRING`, `SET_BIT`, `BITSTRING_AGG`, and `LIST_BITSTRING_AGG` return `BitString` instead of legacy strings. The existing `TimezoneNamesTests` cover [zone catalog inspection](TimezoneNames.md).
+[Bit sequence functions](bit-sequence-functions.md) document the packed `BIT`/`BITSTRING` type, conversions, typed C# results, durable SQL cell representation, bitwise operators and grouped, list and windowed bitwise reductions. `BITSTRING`, `SET_BIT`, `BITSTRING_AGG`, and `LIST_BITSTRING_AGG` return `BitString` instead of legacy strings. BIT bitwise operations preserve logical length and require equal lengths for binary operations and reductions; NULL values propagate in scalar operations and are ignored by reductions. The existing `TimezoneNamesTests` cover [zone catalog inspection](TimezoneNames.md).
 
 ## Remaining release evidence
 
