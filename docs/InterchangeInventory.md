@@ -18,6 +18,13 @@ For JSON, pass a positive sample size for bounded inference or use `sample_size=
 
 The stream overloads accepting `QueryCompression` require a positive decoded byte limit. This limits the bytes consumed by the decoder, including read-ahead. It does not bound the memory of materialized records or SQL operators. Early disposal leaves the caller's stream open.
 
+## R19 repeated field-ID projection conformance
+
+This optional Parquet API case belongs to R19's columnar integration scope; it does not change the chapter 17 or 19 acceptance and section counts below.
+
+| Case | API and fixture | Required result | Evidence |
+| --- | --- | --- | --- |
+| R19-PARQUET-REPEATED-ID | Write nested list and map fixtures with `Parquet.WriteFieldsAsync`, then select collection and descendant field IDs together through `Parquet.ReadByFieldIdAsync`, using exact caller aliases. | A selected collection retains its whole-object shape (`ImmutableArray<object?>` for lists and `SqlMap` for maps). A descendant scalar or struct becomes an `ImmutableArray<object?>` at each repeated boundary, retaining entry order, nulls, empty sequences and nested levels without flattening. Map keys and values selected separately produce arrays in entry order. Whole and descendant selections coexist. Unselected siblings, including the opposite map side, are not read. Missing and ambiguous IDs and cancellation retain their existing errors. | `ParquetIdListTests`, `ParquetIdNestedListTests`, `ParquetIdMapOverlapTests`, `ParquetIdMixedCollectionTests`, `ParquetIdMapPruningTests`; existing identity and pruning checks: `ParquetFieldIdProjectionTests`, `ParquetFieldIdIdentityTests`, `ParquetFieldIdPruningTests`. |
 ## Architectural boundary
 
 Every interchange reader is a managed C# extension over a caller-owned `Stream` or `TextReader`. The SQL source must be the literal `'input'`. SQL table functions never open a path, glob or URL.
