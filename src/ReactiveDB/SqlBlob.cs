@@ -33,7 +33,7 @@ internal static class SqlBlob
         ["TO_BINARY"] = BinaryDigits,
         ["ENCODE"] = static value => new Blob(Utf8.GetBytes(Text(value))),
         ["DECODE"] = static value => Utf8.GetString(Bytes(value)),
-        ["OCTET_LENGTH"] = static value => (long)Bytes(value).Length,
+        ["OCTET_LENGTH"] = static value => value is BitString bits ? (long)bits.ByteCount : (long)Bytes(value).Length,
         ["BASE64"] = static value => Convert.ToBase64String(Bytes(value)),
         ["TO_BASE64"] = static value => Convert.ToBase64String(Bytes(value)),
         ["FROM_BASE64"] = static value => new Blob(Convert.FromBase64String(Text(value))),
