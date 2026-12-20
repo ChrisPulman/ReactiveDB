@@ -172,6 +172,22 @@ public sealed class RelationalDatabaseTests
         await Assert.That(connection.Disposed).IsTrue();
     }
 
+    /// <summary>A commit failure is preserved after rollback and resource cleanup.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CommitFailureRollsBack()
+    {
+        var failure = new DataException(CallbackFailure);
+        var connection = new RecordingConnection { CommitFailure = failure };
+        var database = new RelationalDatabase(() => connection);
+        var thrown = await Assert.That(() => database.TransactionAsync(static (_, _) => Task.CompletedTask, CancellationToken.None)).Throws<DataException>();
+        await Assert.That(thrown).IsSameReferenceAs(failure);
+        await Assert.That(connection.LastTransaction!.RolledBack).IsTrue();
+        await Assert.That(connection.LastTransaction.Committed).IsFalse();
+        await Assert.That(connection.LastTransaction.Disposed).IsTrue();
+        await Assert.That(connection.Disposed).IsTrue();
+    }
+
     /// <summary>Queries detach rows and hold the owned connection until enumeration ends.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -268,6 +284,85 @@ public sealed class RelationalDatabaseTests
         var database = new RelationalDatabase(static () => null!);
         await Assert.That(() => database.ExecuteAsync(static command => command.CommandText = CommandSql, null, CancellationToken.None))
             .Throws<InvalidOperationException>();
+    }
+
+    /// <summary>Rejects a missing connection factory immediately.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NullConnectionFactoryIsRejected()
+    {
+        await Assert.That(static () => new RelationalDatabase(null!)).Throws<ArgumentNullException>();
+    }
+
+    /// <summary>Rejects output columns differing only by case and disposes the owned reader and connection.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DuplicateOutputNamesAreRejected()
+    {
+        var table = new DataTable();
+        _ = table.Columns.Add("Name", typeof(string));
+        _ = table.Columns.Add("name", typeof(string));
+        var connection = new RecordingConnection { Results = table };
+        var database = new RelationalDatabase(() => connection);
+        await Assert.That(async () => await database.QueryAsync(static command => command.CommandText = QuerySql, null, CancellationToken.None).ToArrayAsync())
+            .Throws<InvalidOperationException>();
+        await Assert.That(connection.Commands[0].Reader!.IsClosed).IsTrue();
+        await Assert.That(connection.Commands[0].Disposed).IsTrue();
+        await Assert.That(connection.Disposed).IsTrue();
+    }
+
+    /// <summary>A provider reader failure disposes both its command and connection.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReaderFailureDisposesOwnedResources()
+    {
+        var connection = new RecordingConnection { ExecuteFailure = new DataException(CallbackFailure) };
+        var database = new RelationalDatabase(() => connection);
+        await Assert.That(async () => await database.QueryAsync(static command => command.CommandText = QuerySql, null, CancellationToken.None).ToArrayAsync())
+            .Throws<DataException>();
+        await Assert.That(connection.Commands[0].Disposed).IsTrue();
+        await Assert.That(connection.Disposed).IsTrue();
+    }
+
+    /// <summary>Fully consumed nonempty and empty queries release their provider resources.</summary>
+    /// <param name="empty">Whether the reader has no rows.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CompleteQueryDisposesOwnedResources(bool empty)
+    {
+        var connection = CreateRows();
+        if (empty)
+        {
+            connection.Results.Rows.Clear();
+        }
+
+        var database = new RelationalDatabase(() => connection);
+        var rows = await database.QueryAsync(static command => command.CommandText = QuerySql, null, CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo(empty ? 0 : ConnectionCount);
+        await Assert.That(connection.Commands[0].Reader!.IsClosed).IsTrue();
+        await Assert.That(connection.Commands[0].Disposed).IsTrue();
+        await Assert.That(connection.Disposed).IsTrue();
+    }
+
+    /// <summary>Pre-canceled queries and transactions do not invoke the connection factory.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task PreCanceledQueryAndTransactionDoNotAcquireConnection()
+    {
+        var acquired = false;
+        var database = new RelationalDatabase(() =>
+        {
+            acquired = true;
+            return new RecordingConnection();
+        });
+        using var source = new CancellationTokenSource();
+        await source.CancelAsync();
+        await Assert.That(async () => await database.QueryAsync(static command => command.CommandText = QuerySql, null, source.Token).ToArrayAsync())
+            .Throws<OperationCanceledException>();
+        await Assert.That(() => database.TransactionAsync(static (_, _) => Task.CompletedTask, source.Token)).Throws<OperationCanceledException>();
+        await Assert.That(acquired).IsFalse();
     }
 
     /// <summary>Already-open factory connections are rejected and disposed.</summary>

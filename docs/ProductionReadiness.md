@@ -31,9 +31,11 @@ Issue counts measure tracking status, not the percentage of product functionalit
   the managed Parquet APIs. [Arrow IPC](ArrowManagedBatch.md) uses managed
   stream and file APIs. Application-provided streams also support bounded
   UTF-8 text and binary reads.
-- File exchange does not establish live database connectivity. There are no
-  bundled PostgreSQL, MySQL or SQL Server connectors. The deployment audit
-  must separately verify linked databases, transport and client isolation.
+- [Optional live adapters](LiveDatabases.md) use application-supplied ADO.NET
+  providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
+  live commands, transaction scopes and typed imports. Validate provider
+  versions, server behavior, Native AOT deployment, transport and client
+  isolation before release. SQL attachment and federation remain open.
 
 ## Release acceptance evidence
 
