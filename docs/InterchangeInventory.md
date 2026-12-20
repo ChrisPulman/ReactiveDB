@@ -27,7 +27,7 @@ The only SQL statements that touch files are `COPY`, `EXPORT DATABASE` and `IMPO
 `SqlInterchangeRejection.cs` turns the reachable unsupported surface into stable diagnostics:
 
 - `ATTACH` and `DETACH` raise `NotSupportedException("InterchangeUnsupported: …")`. `COPY`, `EXPORT DATABASE` and `IMPORT DATABASE` raise it too when no file transfer root is granted.
-- With a root, remote paths, URLs and globs raise `InterchangeUnsupported`, and paths outside the root or through a link raise `UnauthorizedAccessException` (`SqlCopyTests.RejectsRemoteAndGlobPaths`, `SqlCopyTests.ConfinesPathsToTheRoot`).
+- With a root, remote paths and URLs raise `InterchangeUnsupported`, and paths outside the root or through a link raise `UnauthorizedAccessException`. `COPY FROM` accepts lists and leaf-name `*` and `?` globs; other transfer paths do not accept globs. See [sql-copy.md](sql-copy.md) for expansion and confinement rules.
 - The SQL file readers (`read_csv*`, `read_json*`, `read_ndjson*`, `read_text`, `read_blob`, `read_parquet` and the Parquet metadata functions) raise `NotSupportedException` when they reach the database binder.
 - Format, lakehouse and connector sources (`read_avro`, `read_orc`, `read_xlsx`, `iceberg_scan`, `delta_scan`, `postgres_scan`, `mysql_scan`, `sqlite_scan`) raise `ExtensionNotBundled`.
 
@@ -40,7 +40,7 @@ None of these messages echo paths or credentials. Proof is in `InterchangeReject
 | ID | Status | Verified tests | Gap |
 | --- | --- | --- | --- |
 | IO-01 | Implemented | `CsvExhaustiveSplitTests`, `CsvDifferentialTests.SeededFragmentation`, `CsvNamedOptionTests` | Every two-buffer split of the selected fixtures, seeded fragmentation, quoted newlines and explicit header handling. |
-| IO-02 | Implemented | `CsvReadBoundaryTests.MalformedDataHasContext`, `SqlCopyTests.FailedLoadsAreAtomic`, `SqlCopyConversionDiagnosticsTests` | COPY reports one-based logical record and target column on conversion errors without echoing the rejected value. A header counts as record one. |
+| IO-02 | Implemented | `CsvReadBoundaryTests.MalformedDataHasContext`, `SqlCopyTests.FailedLoadsAreAtomic`, `SqlCopyConversionDiagnosticsTests` | COPY reports the target column and a global 1-based data row number on conversion errors without echoing the rejected value. |
 | IO-03 | Partial | `CsvNamedOptionTests`, `CsvDeclaredColumnTests`, `CsvNullMarkerTests` | Bind header, column order and types, separator, quote and null text on the supplied CSV reader. Direct SQL paths remain unavailable. |
 | IO-04 | Partial | `CsvInterchangeTests.RejectsValuesOutsideSample` (fixed Int64/Double/Boolean schema, then a column-named error without the value), `CsvInterchangeTests.KeepsPublishedSchemaAfterSample`, `CsvInferenceTests.BoundedReplay` | No `ignore_errors` and no reject capture. |
 | IO-05 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` | Multi-file and union-by-name reads need path binding. |
@@ -56,9 +56,11 @@ None of these messages echo paths or credentials. Proof is in `InterchangeReject
 
 ### Section contracts
 
+`COPY FROM` accepts local lists and leaf-name globs under the transfer root. It streams rows across inputs as one atomic INSERT, with CSV headers applied per file. The details and limits are in [sql-copy.md](sql-copy.md).
+
 | Section | Status | Evidence | Gap |
 | --- | --- | --- | --- |
-| 17.2 resolution and ownership | Partial | Caller streams stay open. Sampling replays non-seekable input once (`CsvAutoReplayReader.cs`; `CsvAutoQueryTests.FragmentedReplay`, `CsvAutoQueryTests.StopsEarly`, `CsvAutoQueryTests.LinkedCancellation`). | Paths, lists, globs, partitions and access roots are not available (rejected). |
+| 17.2 resolution and ownership | Partial | Caller streams stay open. Sampling replays non-seekable input once (`CsvAutoReplayReader.cs`; `CsvAutoQueryTests.FragmentedReplay`, `CsvAutoQueryTests.StopsEarly`, `CsvAutoQueryTests.LinkedCancellation`). | SQL table readers do not accept paths, lists or globs; partitions are unavailable. |
 | 17.3 CSV read and inference | Partial | `CsvInferenceExtensions.cs`. Tests: `CsvInferenceTests.InfersScalars`, `CsvAutoQueryTests.DetectsDialect`, `CsvInterchangeTests.AmbiguousDatesRemainText` (only ISO dates infer, so `01/02/2024` stays text), `CsvInterchangeTests.RejectsValuesOutsideSample` | SQL supports `header`, `delim`/`sep`, `quote`, `nullstr` and `columns` through `CsvNamedOptionTests`. `types` and CSV `sample_size` remain unsupported. Decimals infer as double. No escape or comment options. No sniff output. |
 | 17.4 CSV writing | Partial | `Csv.cs`, `SqlTransferFiles.cs`. Tests: `CsvTests.RoundTrip`, `CsvDialectTests.RoundTrip`, `CsvDictionariesTests.RoundTrip`, `CsvRoundtripGeneratedTests.GeneratedRecordsRoundtrip`, `SqlCopyTests.RoundTripsEveryFormat` | COPY TO supports `HEADER`, `DELIMITER`, `NULL` and `QUOTE`, and writes canonical `CAST … AS VARCHAR` text. The default null spelling is an empty unquoted field. No forced quoting, newline, temporal format, encoding or compression options. |
 | 17.5 JSON | Partial | `JsonObjectStream.cs` accepts one leading UTF-8 BOM and rejects invalid UTF-8. The parser depth bound of 64 applies to raw objects and inference alike. COPY TO writes JSON Lines or one array (`SqlCopyTests.WritesJsonValues`, NaN and infinity as text). Tests: `JsonInterchangeTests.AcceptsLeadingByteOrderMark`, `JsonInterchangeTests.RejectsInvalidEncoding`, `JsonInterchangeTests.BoundsDepth`, `JsonObjectStreamTests.Rejects` (size bound), `JsonLinesTests.BoundedGrowth` | Nested list, struct and map values cannot be written. Depth is not configurable. Duplicate keys resolve as case-insensitive last-wins, which is untested. |
@@ -127,7 +129,7 @@ These capabilities remain unavailable through the core SQL interface. Optional a
 - The Arrow C Stream bridge.
 - A public function registration API (scalar, aggregate and table UDFs, EXT-04 to EXT-06).
 - ICU locale data (EXT-11).
-- Remote and glob paths for every reader and for `COPY` (`InterchangeUnsupported`).
+- Remote paths for every reader and `COPY`; glob paths for SQL table readers and transfer operations other than `COPY FROM` (`InterchangeUnsupported`).
 
 R19 also tracks optional integrations and the unresolved columnar and extension requirements.
 

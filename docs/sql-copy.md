@@ -15,8 +15,8 @@ long written = await database.ExecuteSqlAsync("COPY items TO 'items.csv'", Cance
 
 ## Paths
 
-- Paths are SQL string literals, resolved relative to the root. They must stay inside it.
-- URLs, URI schemes such as `s3://`, network shares and glob characters (`* ? [ {`) raise `NotSupportedException`.
+- Paths are SQL string literals, resolved relative to the root; absolute local paths are allowed if they stay inside it.
+- URLs, URI schemes such as `s3://` and network shares raise `NotSupportedException`. Glob characters are unsupported except for `*` and `?` in the final path component of `COPY FROM` inputs. `[` and `{` and wildcards in directory components remain unsupported.
 - A path outside the root, or one that passes through a symbolic link or junction below the root, raises `UnauthorizedAccessException`.
 - The root cannot be a file-system root. Error messages do not include the path.
 
@@ -27,9 +27,14 @@ COPY items TO 'items.csv';
 COPY items (id, label) TO 'items.json' (FORMAT json, ARRAY true);
 COPY (SELECT * FROM items WHERE id > 10) TO 'recent.parquet' (COMPRESSION zstd, OVERWRITE true);
 COPY items FROM 'items.csv' (HEADER true, DELIMITER ';');
+COPY items FROM ['a.csv', 'b.csv'] (HEADER true);
+COPY items FROM 'sub/*.csv';
+COPY items FROM ['a.csv', 'sub/part-?.csv'];
 ```
 
 COPY returns the number of rows transferred. The format comes from `FORMAT csv|json|parquet` or, if absent, from the extension (`.csv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`). Options are checked before any data is read or written.
+
+Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entries are expanded in order, including repeated paths. Each glob matches nonrecursively, with ordinal case-sensitive matching and ordinal sorting; a glob with no matches raises `FileNotFoundException`. Invalid syntax raises `FormatException`. Without `FORMAT`, the first expanded path determines the format and mixed inferred formats raise `FormatException`. An explicit `FORMAT` applies to every file. `COPY TO`, database transfer paths and SQL table readers do not accept lists or globs.
 
 | Option | Applies to | Default |
 | --- | --- | --- |
@@ -54,10 +59,11 @@ COPY returns the number of rows transferred. The format comes from `FORMAT csv|j
 
 - `COPY FROM` loads an existing SQL table through the `INSERT` path, so conversions, defaults, `NOT NULL`, `CHECK`, keys, unique indexes and foreign keys apply.
 - With a column list, CSV fields map to those columns in order and other columns get their defaults. Without a column list, fields map to every column in declaration order.
-- CSV conversion failures report the record number and target column without printing the field value. A header counts as record one.
+- CSV conversion failures report the data row number and target column without printing the field value. Headers do not count as data rows.
 - JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON values are passed as JSON text.
 - JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB.
-- The whole file is read and converted before any row is inserted. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
+- CSV, JSON and Parquet rows are streamed across input files without concatenating them into a list. The CSV header option applies separately to each file. Conversion diagnostics use a global, 1-based data row number across the inputs.
+- All input files form one atomic `INSERT` statement. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
 
 ## EXPORT DATABASE and IMPORT DATABASE
 
