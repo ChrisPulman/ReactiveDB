@@ -65,6 +65,20 @@ These observations cover retained query text on one development machine under
 concurrent build load. Measure freshly generated SQL separately when sizing a
 deployment. The CI gate compares each platform with its own baseline.
 
+### Hash join storage
+
+For a non-null key the build index stores the first right row directly.
+Additional matches share a list allocated on the first duplicate. A four-round
+alternating Windows x64 .NET 10 short-gate comparison with the same grouping
+implementation on each side measured the following medians. The customer key in
+this fixture is unique. Duplicate-heavy joins can have different costs.
+
+| Workload | Orders | List per key | First row inline | Before B/op | After B/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| InnerJoin | 1,024 | 0.796 ms | 0.752 ms | 228,928 | 220,488 |
+| LeftJoin | 16,384 | 13.225 ms | 12.801 ms | 2,849,840 | 2,731,104 |
+| RegionJoinAggregate | 16,384 | 18.636 ms | 16.933 ms | 2,237,420 | 2,118,684 |
+
 ## Measurements
 
 `EndToEndConfig` enables `MemoryDiagnoser`. It adds Min, P50, P95, Max and Op/s columns and exports full JSON, CSV and GitHub Markdown. The percentile columns summarize per-iteration operation means. They are not per-request latency percentiles. Throughput is operations per second for the composite operation described above. Allocation is bytes per operation, together with Gen0 and Gen1 collection counts.

@@ -728,7 +728,7 @@ var byPosition = await pairs.ToArrayAsync(token); // [3, 2]
 
 ### Fluent joins and set operations
 
-- Fluent `InnerHashJoin` and `OuterHashJoin` buffer right rows. The outer projection tuple specifies the matched projection and optional left-only and right-only projections. Supply both for full outer joins. `SemiJoin` and `AntiJoin` index right keys and preserve left multiplicity. Null keys never match.
+- Fluent `InnerHashJoin` and `OuterHashJoin` buffer right rows. Each non-null key stores the first row directly and adds a list only if another right row has the same key. Repeated matches for a left row follow right input order. The outer projection tuple specifies the matched projection and optional left-only and right-only projections. Supply both for full outer joins. `SemiJoin` and `AntiJoin` index right keys and preserve left multiplicity. Null keys never match.
 - `IntersectAll` and `ExceptAll` preserve multiplicities using row equality. Supply a structural comparer for reference types without value equality.
 - Use a nonrecursive `WITH` clause to define local tables in dependency order. For example, `WITH totals(region, revenue) AS (SELECT region, SUM(amount) FROM sales GROUP BY region) SELECT region FROM totals WHERE revenue > 100`. The optional column list must name every output. Names are case-insensitive and local names take precedence over catalog entries.
 - By default, each nonrecursive common table expression buffers its rows on first use within an enumeration. `AS MATERIALIZED` makes that behavior explicit. `AS NOT MATERIALIZED` streams the definition for each reference. Repeated references to a streamed definition need a reusable input. Concurrent enumerations have separate caches and share the captured catalog view.
