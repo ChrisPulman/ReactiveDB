@@ -3185,6 +3185,25 @@ Validity bitmap bits distinguish nulls from default payload values. Boolean payl
 
 Managed batch import supports borrowed and owned memory through explicit lifetime contracts. Borrowed arrays remain valid until query completion or transfer into owned buffers. Exported batches retain their owners until consumer disposal. Zero-copy requires compatible alignment, endianness, layout, immutability and lifetime. Any required conversion is surfaced in diagnostics. Cancellation and consumer early disposal release every buffer once. Batch size follows both row and byte limits, and backpressure prevents producers from allocating an unbounded queue.
 
+**Implemented managed export (PARQUET-12)**
+
+```csharp
+public static IAsyncEnumerable<ArrowExportBatch> ExportBatchesAsync(
+    ArrowManagedBatch batch,
+    int maxRows,
+    int maxBytes,
+    System.Buffers.MemoryPool<byte> pool,
+    CancellationToken cancellationToken);
+```
+
+`ArrowIpc.ExportBatchesAsync` encodes the visible rows of a managed batch or slice in source order. Each disposable `ArrowExportBatch` exposes an `int RowCount` and a `ReadOnlyMemory<byte> Memory` containing a complete, independently readable IPC stream with its own schema and end marker. An empty input yields one stream with zero rows. Each stream carries at most `min(maxRows, 4096)` rows. The `maxBytes` limit applies to the entire encoded stream, including framing and padding. Input storage, temporary encoding space and unused capacity in a rented buffer are outside that limit.
+
+The call rejects a null batch or pool with `ArgumentNullException` and a nonpositive limit with `ArgumentOutOfRangeException` before enumeration. If the next individual row and its framing or the empty stream cannot fit within `maxBytes`, enumeration throws `InvalidDataException`. Earlier streams remain complete.
+
+The consumer owns each yielded handle. Calling `Retain()` returns a new `ArrowExportBatch` sharing the same bytes. Dispose each handle when its consumer finishes reading. Disposal is idempotent. Accessing `Memory` or calling `Retain()` on a disposed handle throws `ObjectDisposedException`. A copied memory view does not extend the lease. Only the final release returns the buffer to the caller-supplied pool, exactly once.
+
+The enumerator performs no prefetch. Before producing another stream, `MoveNextAsync` waits for all handles on the previous stream to be disposed. Release those handles before awaiting the next stream on the same consumer path. Cancellation can interrupt this wait. Cancellation and early enumerator disposal leave all previously yielded handles under consumer ownership. This API encodes a snapshot. Borrowed input ownership and zero-copy exchange remain separate target requirements.
+
 ### 18.8 C interfaces and reactive integration
 
 **Target** keeps Arrow C Data and C Stream interoperation optional and separate from mandatory pure managed execution. Pointer addresses cannot be serialized into SQL strings or accepted from untrusted files. Native callbacks require an explicit trusted in-process bridge and supported Native AOT callback declarations. The bridge documents ABI, platform and calling convention restrictions.

@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using ReactiveDB;
 
 namespace Smoke;
@@ -72,6 +73,31 @@ internal static class WriterChecks
         var fromStream = await ArrowIpc.ReadStreamAsync(stream, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
         var fromFile = await ArrowIpc.ReadFileAsync(file, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
         return fromStream is [{ } first, { } second] && first[Value] is long.MinValue && second[Value] is null
-            && fromFile is [{ } fileFirst, { } fileSecond] && fileFirst[Value] is long.MinValue && fileSecond[Value] is null;
+            && fromFile is [{ } fileFirst, { } fileSecond] && fileFirst[Value] is long.MinValue && fileSecond[Value] is null
+            && await CheckRetainedExportAsync(stream).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads a retained stream after early enumeration exit and disposal of the original handle.</summary>
+    /// <param name="stream">Two-row source stream.</param>
+    /// <returns>Whether the retained stream contains exactly the first row.</returns>
+    private static async Task<bool> CheckRetainedExportAsync(MemoryStream stream)
+    {
+        const int maxBytes = 4096;
+        var token = CancellationToken.None;
+        stream.Position = 0;
+        var batch = await ArrowIpc.ReadBatchesAsync(stream, token).SingleAsync(token).ConfigureAwait(false);
+        var exports = ArrowIpc.ExportBatchesAsync(batch, 1, maxBytes, MemoryPool<byte>.Shared, token);
+        ArrowExportBatch retained;
+        using (var first = await exports.FirstAsync(token).ConfigureAwait(false))
+        {
+            retained = first.Retain();
+        }
+
+        using (retained)
+        {
+            await using var input = new MemoryStream(retained.Memory.ToArray(), false);
+            var row = await ArrowIpc.ReadStreamAsync(input, token).SingleAsync(token).ConfigureAwait(false);
+            return retained.RowCount == 1 && input.Length <= maxBytes && row[Value] is long.MinValue;
+        }
     }
 }

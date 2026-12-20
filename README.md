@@ -354,6 +354,10 @@ ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNI
 
 Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multi-level correlation, full type and function libraries, Parquet and extensions.
 
+## Arrow IPC export
+
+To send telemetry in standalone Arrow IPC streams of up to 1,024 rows and 1 MiB each, iterate over `ArrowIpc.ExportBatchesAsync(batch, 1024, 1_048_576, System.Buffers.MemoryPool<byte>.Shared, token)` with `await foreach`. Inside the loop, use `using (lease) { await SendAsync(lease.Memory, token); }` so the buffer stays valid until your send completes. The next batch waits for you to dispose the lease and any copies created with `Retain()`. See [managed Arrow export](docs/arrow-managed-export.md) for examples and limits.
+
 ## Live databases
 
 The [optional live adapters](docs/LiveDatabases.md) support parameterized commands, streaming queries and transactions over application-supplied SQLite, PostgreSQL, MySQL and SQL Server providers. Use the SQLite adapter to import live rows into typed tables. These development projects are separate from the core package.
@@ -410,6 +414,7 @@ nullability, exceptions and Native AOT serialization requirements.
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
 | `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |
 | [`ArrowIpc.ReadStreamAsync`, `ReadFileAsync`, `WriteStreamAsync`, `WriteFileAsync`](docs/arrow-ipc-stream.md) | Read and write integer, floating-point, Boolean and UTF-8 columns as Arrow IPC streams or files. |
+| [`ArrowIpc.ReadBatchesAsync`, `ExportBatchesAsync`](docs/arrow-managed-export.md) | Read managed batches and export them as separate IPC streams with row and byte limits. |
 | `TableStorage.SaveAsync`, `LoadAsync` | Persist standalone table snapshots. |
 
 Table and database write methods return the committed version. Pass cancellation tokens through queries, watchers and file operations. Use `await using` for an open `DatabaseFile`.

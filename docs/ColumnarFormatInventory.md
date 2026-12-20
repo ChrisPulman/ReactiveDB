@@ -27,7 +27,7 @@ Every reader is bound to a caller-supplied stream named `'input'`. Paths, globs 
 | PARQUET-09 | Not supported | `Parquet.Encryption.cs`, called from `Parquet.Read.cs` `ReadFooterAsync` | `ParquetReadTests.RejectsEncryptedFooter` (`PARE` magic), `ParquetReadTests.RejectsEncryptedMetadata` (FileMetaData fields 8/9, ColumnChunk fields 8/9; message excludes key bytes), `ParquetReadTests.EncryptionScanKeepsFormatErrors` | Every read, metadata, schema, Bloom and query entry point raises `NotSupportedException` starting `ParquetEncryptionUnsupported:` before any page is decoded. Authenticated AES-GCM decryption with key providers needs a scope decision. |
 | PARQUET-10 | Implemented | `ArrowIpc.cs`, `ArrowIpc.Batch.cs`, `ArrowIpc.Export.cs`, `ArrowIpc.Schema.cs` | `ArrowIpcTests.ReadsIndependentStream`, `ArrowIpcTests.RejectsUnsupportedFeatures` (compression) | ArrowIpcWriteTests covers IPC stream and file round trips. [Managed batches](ArrowManagedBatch.md) support IPC stream and file import, shared slices and direct window export. `ArrowManagedExportTests.RoundTripsNonzeroSlice` checks validity, false, empty and nonempty strings, and binary values through both modes. `ChunkBoundary` checks the split at 4,096 rows. |
 | PARQUET-11 | Implemented | `ArrowIpc.Dictionary.cs`, `ArrowIpc.File.cs` | `ArrowDictionaryStreamTests.ReadsDictionaryLifecycle`, `RejectsInvalidIndices`, `ArrowDictionaryFileTests.ReadsDictionaryBlocks`, `RejectsMalformedDictionaryBlocks`, `ArrowIpcTests.ReadsDictionaryFixture` | [Dictionary import](ArrowDictionaries.md) supports stream replacements and deltas in both modes. File replacements and invalid indices report the batch. Writers emit plain columns. |
-| PARQUET-12 | Partial | `ArrowIpc.Export.cs` | `ArrowManagedExportTests.ValidatesExportArguments` | Exports await each write and retain managed columns. Explicit buffer ownership, release accounting and configurable byte budgets for slow consumers remain open. |
+| PARQUET-12 | Implemented | [Leased IPC export](arrow-managed-export.md), `ArrowIpc.Leases.cs`, `ArrowExportBatch.cs` | `ArrowExportBackpressureTests.WaitsForLastRetainedHandle`, `ArrowExportRetentionTests.RetainedStreamOutlivesEnumeration`, `ArrowExportCancellationTests`, `ArrowExportConcurrencyTests`, `ArrowExportPoolFailureTests` | `ArrowExportVariableTests` and `ArrowExportFixedTests` verify exact byte limits. The limit covers the visible IPC message including framing. It excludes pool slack and encoding scratch space. |
 | PARQUET-13 | Not supported | — | — | The optional Arrow C Stream bridge is absent and unreachable. |
 | PARQUET-14 | Partial | `samples/Smoke/PortableChecks.cs` | `CheckParquetAsync` (dictionary and checksums), `CheckParquetTypesAsync` (Zstandard typed round trip plus truncated and `PARE` rejection), `CheckArrowAsync` (independent Arrow stream). Run by `scripts/TestPackageConsumer.cs` on net10.0 and net11.0 Native AOT. | WriterChecks verifies Arrow stream and file and typed Parquet round trips. No allocation-budget measurement. No `.dbrx` atomic import path. |
 
@@ -42,17 +42,17 @@ Every reader is bound to a caller-supplied stream named `'input'`. Paths, globs 
 | 18.5 metadata SQL | Implemented for streams | `parquet_metadata`, `parquet_schema`, `parquet_file_metadata`, `parquet_kv_metadata` over `'input'`. Tests: `ParquetMetadataQueryTests.QueriesMetadata`, `ParquetSchemaQueryTests`, PARQUET-07 tests. | No payload validation mode. Encrypted files are rejected instead of exposing an encryption-visibility column. |
 | 18.6 writing and publication | Partial | `Parquet.Write.cs`, `Parquet.Export.cs`, PARQUET-08 tests, `ParquetWriteTests.Invalid` | `COPY … TO (FORMAT parquet, COMPRESSION …)` writes the types the writer supports (`SqlCopyTests.RoundTripsEveryFormat`); other types fail before output (`SqlCopyTests.RejectsUnsupportedValues`). The managed writer supports [row groups](parquet-row-groups.md), checksums, dictionaries, key-value metadata, [field IDs](parquet-field-identifiers.md) and required fields. Partitioned output and independent page size controls remain open. |
 | 18.6 encryption | Not supported | PARQUET-09 | Explicit rejection only. |
-| 18.7 Arrow IPC | Partial | Stream read of int/uint 8–64, half/float/double, bool and utf8. `ArrowIpcValidationTests.RejectsFraming`, `ArrowIpcValidationTests.RejectsBuffers`, `ArrowIpcValidationTests.RejectsShortOffsets`, `ArrowIpcTests.ObservesCancellation` | No dictionaries, nested types or compression (each rejected with `NotSupportedException`). |
+| 18.7 Arrow IPC | Partial | Stream read of int/uint 8–64, half/float/double, bool and utf8. `ArrowIpcValidationTests.RejectsFraming`, `ArrowIpcValidationTests.RejectsBuffers`, `ArrowIpcValidationTests.RejectsShortOffsets`, `ArrowIpcTests.ObservesCancellation` | [Dictionary reads](ArrowDictionaries.md) cover stream and file batches. Nested types and compressed IPC remain unsupported. |
 | 18.8 C interfaces | Not supported | — | Optional by specification. Absent and unreachable. |
 
 ## Counts
 
-- Acceptance IDs: 2 implemented, 8 partial, 4 not supported.
+- Acceptance IDs: 5 implemented, 7 partial, 2 not supported.
 - Section contracts: 2 implemented, 5 partial, 2 not supported.
 
-## Scope decisions required
+## Remaining scope
 
 - SQL path, glob and remote binding for `read_parquet` and the metadata functions.
 - Authenticated Parquet modular encryption: AES-GCM and AES-GCM-CTR, key providers and interoperability fixtures.
-- Arrow IPC dictionaries and managed batch import/export (PARQUET-10–12).
+- Arrow nested values, IPC compression and borrowed input buffer contracts.
 - Arrow C Stream bridge (PARQUET-13).

@@ -36,7 +36,9 @@ typed parameters, temporary definitions and lexical scoping across nested querie
   under a host-configured local root. `COPY FROM` accepts ordered file lists
   and leaf globs in one atomic insert. SQL `COPY` has a narrower type range than
   the managed Parquet APIs. [Arrow IPC](ArrowManagedBatch.md) uses managed
-  stream and file APIs. Application-provided streams also support bounded
+  stream and file APIs. [Leased exports](arrow-managed-export.md) bound each
+  standalone IPC stream by encoded bytes and row count, waiting for the final
+  consumer to release it before renting another. Application-provided streams also support bounded
   UTF-8 text and binary reads.
 - [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
