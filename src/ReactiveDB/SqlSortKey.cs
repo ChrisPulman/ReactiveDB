@@ -86,7 +86,7 @@ internal static class SqlSortKey
     private static void AppendValue(List<byte> output, object value, bool descending)
     {
         var payload = Payload(value);
-        if (value is string or Blob)
+        if (value is string or Blob or BitString)
         {
             AppendPayload(output, payload, descending);
             return;
@@ -132,6 +132,7 @@ internal static class SqlSortKey
         {
             string text => Encoding.UTF8.GetBytes(text),
             Blob blob => blob.Bytes.ToArray(),
+            BitString bits => Encoding.ASCII.GetBytes(bits.ToString()),
             bool flag => [flag ? (byte)1 : (byte)0],
             DateTime time => Number(time.Ticks),
             DateTimeOffset offset => Number(offset.UtcTicks),
