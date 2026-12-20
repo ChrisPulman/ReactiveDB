@@ -17,7 +17,7 @@ internal static class SqlComprehension
 
     /// <summary>Skips quoted strings as single tokens and tracks nested arguments and lists.</summary>
     private static readonly Regex Delimiters = new(
-        @"'(?:[^']|'')*'|[\[\](),]|\bFOR\b",
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|[\[\](),]|\bFOR\b""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
