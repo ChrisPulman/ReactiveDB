@@ -2,17 +2,18 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
-/// <summary>Bounded schema discovery for caller-owned JSON streams.</summary>
+/// <summary>Schema discovery for caller-owned JSON streams.</summary>
 public static class JsonAutoQueryExtensions
 {
     /// <summary>SQL tokens and stream readers.</summary>
     private static readonly Regex Source = new(
-        "'(?:(?:'')|[^'])*'|\"(?:(?:\"\")|[^\"])*\"|\\bread_(?:json_auto|json|ndjson_auto)\\s*\\(\\s*'input'\\s*\\)",
+        "'(?:(?:'')|[^'])*'|\"(?:(?:\"\")|[^\"])*\"|\\bread_(?:json_auto|json|ndjson_auto)\\s*\\(\\s*'input'\\s*(?:,\\s*sample_size\\s*=\\s*(?<size>-1|[1-9][0-9]*)\\s*)?\\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -20,13 +21,14 @@ public static class JsonAutoQueryExtensions
     /// <param name="stream">Readable input.</param>
     extension(Stream stream)
     {
-        /// <summary>Infers ordered columns from a bounded prefix and queries the replayed stream.</summary>
-        /// <param name="sampleSize">Positive maximum sampled records.</param>
+        /// <summary>Infers ordered columns from a prefix or the full input and queries the replayed stream.</summary>
+        /// <param name="sampleSize">Positive record count or -1 to inspect all records. SQL sample_size overrides this setting.</param>
         /// <param name="maxObjectBytes">Positive maximum bytes per record.</param>
         /// <param name="sql">Query over a JSON reader of 'input'.</param>
         /// <param name="cancellationToken">Cancellation.</param>
         /// <returns>Projected rows.</returns>
         /// <exception cref="FormatException">No stream reader is present.</exception>
+        /// <remarks>Full sampling rewinds seekable streams and buffers all rows on forward-only streams.</remarks>
         public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryJsonAutoAsync(
             int sampleSize,
             int maxObjectBytes,
@@ -35,7 +37,11 @@ public static class JsonAutoQueryExtensions
         {
             ArgumentNullException.ThrowIfNull(stream);
             ArgumentNullException.ThrowIfNull(sql);
-            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleSize);
+            if (sampleSize != -1)
+            {
+                ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleSize);
+            }
+
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxObjectBytes);
             var found = false;
             var newline = false;
@@ -44,6 +50,11 @@ public static class JsonAutoQueryExtensions
                 if (!match.Value.StartsWith("read_", StringComparison.OrdinalIgnoreCase))
                 {
                     return match.Value;
+                }
+
+                if (match.Groups["size"] is { Success: true } size && !int.TryParse(size.ValueSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out sampleSize))
+                {
+                    throw new FormatException("JSON sample_size exceeds the supported range.");
                 }
 
                 found = true;
@@ -59,7 +70,7 @@ public static class JsonAutoQueryExtensions
         }
     }
 
-    /// <summary>Samples and binds without seeking or consuming records twice.</summary>
+    /// <summary>Samples the input and replays either buffered records or a rewound stream.</summary>
     /// <param name="stream">Input.</param>
     /// <param name="sampleSize">Sample bound.</param>
     /// <param name="limit">Record bound.</param>
@@ -75,14 +86,19 @@ public static class JsonAutoQueryExtensions
         bool newline,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var origin = ReplayOrigin(stream, sampleSize);
         await using var cursor = new JsonObjectStream(limit, newline).Read(stream, cancellationToken).GetAsyncEnumerator(cancellationToken);
         var sample = new List<IReadOnlyDictionary<string, object?>>();
         var schema = new Dictionary<string, JsonAutoColumn>(StringComparer.OrdinalIgnoreCase);
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
-        while (sample.Count < sampleSize && await cursor.MoveNextAsync().ConfigureAwait(false))
+        while ((sampleSize == -1 || sample.Count < sampleSize) && await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             var row = JsonRecord.Parse(cursor.Current);
-            sample.Add(row);
+            if (!origin.HasValue)
+            {
+                sample.Add(row);
+            }
+
             foreach (var name in row.Keys)
             {
                 if (!schema.TryGetValue(name, out var column))
@@ -96,11 +112,29 @@ public static class JsonAutoQueryExtensions
             }
         }
 
-        await foreach (var row in Replay(sample, (cursor, cancellationToken)).QuerySql(sql, columns, cancellationToken).ConfigureAwait(false))
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> records;
+        if (origin.HasValue)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            stream.Position = origin.Value;
+            records = new JsonObjectStream(limit, newline).Read(stream, cancellationToken).Select(JsonRecord.Parse);
+        }
+        else
+        {
+            records = Replay(sample, (cursor, cancellationToken));
+        }
+
+        await foreach (var row in records.QuerySql(sql, columns, cancellationToken).ConfigureAwait(false))
         {
             yield return row;
         }
     }
+
+    /// <summary>Records the starting offset only for a two-pass read.</summary>
+    /// <param name="stream">Source to replay.</param>
+    /// <param name="sampleSize">Sampling policy.</param>
+    /// <returns>Starting position or null for a buffered prefix.</returns>
+    private static long? ReplayOrigin(Stream stream, int sampleSize) => sampleSize == -1 && stream.CanSeek ? stream.Position : null;
 
     /// <summary>Replays the bounded prefix before reading the remaining records.</summary>
     /// <param name="sample">Buffered prefix.</param>

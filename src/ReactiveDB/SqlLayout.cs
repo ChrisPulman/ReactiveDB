@@ -148,8 +148,9 @@ internal sealed class SqlLayout
     /// <summary>Converts an insert or replacement into an owned row.</summary>
     /// <param name="input">Named scalar values.</param>
     /// <param name="transaction">Source for generated defaults.</param>
+    /// <param name="csvRecord">Logical CSV record number, or zero outside COPY CSV.</param>
     /// <returns>A validated record.</returns>
-    internal SqlRecord Create(Row input, DatabaseTransaction transaction)
+    internal SqlRecord Create(Row input, DatabaseTransaction transaction, long csvRecord = 0)
     {
         var values = new object?[Columns.Length];
         for (var index = 0; index < values.Length; index++)
@@ -159,20 +160,22 @@ internal sealed class SqlLayout
             values[index] = SqlSequenceCall.Resolve(ReferenceEquals(field, SqlWriteValue.Default) ? column.DefaultValue : field, transaction);
         }
 
-        return Build(values, null);
+        return Build(values, null, csvRecord);
     }
 
     /// <summary>Converts values and assigns an explicit key or a private identity for duplicate rows.</summary>
     /// <param name="values">Owned storage in column order.</param>
     /// <param name="identity">Recovered identity of a keyless row.</param>
+    /// <param name="csvRecord">Logical CSV record number, or zero outside COPY CSV.</param>
     /// <returns>Indexed record.</returns>
+    /// <exception cref="FormatException">CSV conversion failed.</exception>
     /// <exception cref="InvalidOperationException">Null in a required column.</exception>
-    internal SqlRecord Build(object?[] values, long? identity)
+    internal SqlRecord Build(object?[] values, long? identity, long csvRecord = 0)
     {
         for (var index = 0; index < Columns.Length; index++)
         {
             var column = Columns[index];
-            values[index] = column.ConvertValue(values[index]);
+            values[index] = csvRecord == 0 ? column.ConvertValue(values[index]) : ConvertCsv(column, values[index], csvRecord);
             if (values[index] is null && (column.Required || KeyColumns.Contains(column.Name)))
             {
                 throw new InvalidOperationException($"Column '{column.Name}' cannot be null.");
@@ -196,6 +199,24 @@ internal sealed class SqlLayout
         }
 
         return record;
+    }
+
+    /// <summary>Reports a conversion failure without exposing the input field.</summary>
+    /// <param name="column">Destination column.</param>
+    /// <param name="value">Raw scalar.</param>
+    /// <param name="csvRecord">One-based logical record.</param>
+    /// <returns>Converted value.</returns>
+    /// <exception cref="FormatException">CSV conversion failed.</exception>
+    private static object? ConvertCsv(SqlColumn column, object? value, long csvRecord)
+    {
+        try
+        {
+            return column.ConvertValue(value);
+        }
+        catch (Exception error) when (error is FormatException or OverflowException or InvalidCastException or ArgumentException)
+        {
+            throw new FormatException($"CSV record {csvRecord}, column '{column.Name}' cannot be converted to its declared type.");
+        }
     }
 
     /// <summary>Validates a primary key declaration.</summary>

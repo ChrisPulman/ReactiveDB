@@ -63,10 +63,10 @@ public sealed class CsvInterchangeTests
     /// <param name="sql">The query with options.</param>
     /// <returns>Completion.</returns>
     [Test]
-    [Arguments("SELECT * FROM read_csv('input', delim=';')")]
+    [Arguments("SELECT * FROM read_csv('input', delim=';;')")]
     [Arguments("SELECT * FROM read_csv('input', sep=';', delim=',')")]
-    [Arguments("SELECT * FROM read_csv('input', nullstr='NA')")]
-    [Arguments("SELECT * FROM read_csv('input', header=true, columns={'id':'INTEGER'})")]
+    [Arguments("SELECT * FROM read_csv('input', nullstr=NA)")]
+    [Arguments("SELECT * FROM read_csv('input', header=maybe, columns={'id':'INTEGER'})")]
     public async Task RejectsReaderOptions(string sql)
     {
         using var reader = new StringReader("id\n1\n");

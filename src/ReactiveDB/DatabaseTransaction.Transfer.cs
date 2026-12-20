@@ -63,7 +63,7 @@ public sealed partial class DatabaseTransaction
         var targets = columns ?? Array.ConvertAll(table.Layout.Columns, static column => column.Name);
         var rows = await SqlTransferFiles.ReadAsync(path, targets, options, token).ConfigureAwait(false);
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
-        var input = new System.Runtime.CompilerServices.StrongBox<SqlResult>(new(targets, rows.ToAsyncEnumerable()));
+        var input = new SqlWriteInput(new(targets, rows.ToAsyncEnumerable()), options);
         return await Writable(name).ExecuteAsync(command, new(this, null, input), null, token).ConfigureAwait(false);
     }
 

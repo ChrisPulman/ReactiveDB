@@ -11,10 +11,10 @@ namespace ReactiveDB;
 internal sealed class SqlTransferOptions
 {
     /// <summary>Options accepted by COPY TO.</summary>
-    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ARRAY COMPRESSION OVERWRITE";
+    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE NULL ARRAY COMPRESSION OVERWRITE";
 
     /// <summary>Options accepted by COPY FROM.</summary>
-    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE";
+    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE NULL";
 
     /// <summary>Options accepted by EXPORT DATABASE.</summary>
     internal const string Export = "FORMAT";
@@ -76,7 +76,7 @@ internal sealed class SqlTransferOptions
         {
             Format = format,
             Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
-            Csv = new(Character(values, "DELIMITER", format, ','), Character(values, "QUOTE", format, '"')),
+            Csv = new(Character(values, "DELIMITER", format, ','), Character(values, "QUOTE", format, '"'), NullMarker(values, format)),
             Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
             Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
             Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
@@ -223,6 +223,13 @@ internal sealed class SqlTransferOptions
             ? single[0]
             : throw new FormatException($"Option '{name}' must be one character.");
     }
+
+    /// <summary>Reads the CSV null representation.</summary>
+    /// <param name="values">Remaining options.</param>
+    /// <param name="format">Selected format.</param>
+    /// <returns>Explicit marker or the default empty marker.</returns>
+    private static string NullMarker(Dictionary<string, string> values, SqlTransferFormat format) =>
+        values.Remove("NULL", out var text) ? Require("NULL", SqlTransferFormat.Csv, format, text) : string.Empty;
 
     /// <summary>Parses a Parquet codec name.</summary>
     /// <param name="name">Codec text.</param>

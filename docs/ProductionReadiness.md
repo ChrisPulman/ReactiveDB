@@ -55,6 +55,8 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 ## Recorded API evidence
 
+R19 now includes named CSV reader options, configurable COPY null markers, redacted conversion errors, signed decimal round trips, full JSON schema discovery and bounded compressed stream reads. The [interchange inventory](InterchangeInventory.md) tracks the remaining gaps, including multi-file binding, reject capture and remote upload. R19 remains open.
+
 **R13 ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)).** The
 [public API review](api-review.md) records contracts for 71 named exported types
 and 379 public member entries on each target. The
