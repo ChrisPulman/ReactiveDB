@@ -120,6 +120,8 @@ var group = await filtered.QuerySql(aggregateQuery, columns).SingleAsync().Confi
 
 await Smoke.SeriesChecks.VerifyAsync(database.Current).ConfigureAwait(false);
 
+await Smoke.BitStringChecks.VerifyAsync().ConfigureAwait(false);
+
 var lag = await current.Lag(static _ => 0, static x => x).CountAsync().ConfigureAwait(false);
 
 const decimal expectedTotal = 2M;
