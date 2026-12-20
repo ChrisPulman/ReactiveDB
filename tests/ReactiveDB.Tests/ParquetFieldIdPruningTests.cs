@@ -73,4 +73,48 @@ public sealed class ParquetFieldIdPruningTests
         await Assert.That(actual[0][AliasName]).IsEqualTo(1);
         await Assert.That(actual[1][AliasName]).IsNull();
     }
+
+    /// <summary>Repeated struct projection never reads the unselected sibling chunk.</summary>
+    /// <param name="compression">Physical page codec.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(ParquetCompression.Uncompressed)]
+    [Arguments(ParquetCompression.Gzip)]
+    public async Task SkipsDeniedListStructSibling(ParquetCompression compression)
+    {
+        const string element = "element";
+        ParquetField[] fields =
+        [
+            ParquetField.List(GroupName, ParquetField.Struct(
+            element,
+            [
+                ParquetField.Scalar(SelectedName, typeof(int)).WithFieldId(SelectedId),
+                ParquetField.Scalar(SiblingName, typeof(string)),
+            ])),
+        ];
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?>
+            {
+                [GroupName] = new object?[]
+                {
+                    new Dictionary<string, object?> { [SelectedName] = 1, [SiblingName] = UnusedName },
+                    null,
+                    new Dictionary<string, object?> { [SelectedName] = null, [SiblingName] = UnusedName },
+                },
+            },
+            new Dictionary<string, object?> { [GroupName] = Array.Empty<object?>() },
+            new Dictionary<string, object?> { [GroupName] = null },
+        ];
+        await using var source = new MemoryStream();
+        await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, source, compression, false, true, default);
+        await using var guarded = await ParquetDeniedChunkStream.CreateAsync(source, SiblingName);
+        var actual = await Parquet.ReadByFieldIdAsync(guarded, new Dictionary<string, int> { [AliasName] = SelectedId }, default).ToArrayAsync();
+        await Assert.That(ParquetValueText.RenderAll(actual)).IsEquivalentTo(
+        [
+            "{alias:[1,null,null]}",
+            "{alias:[]}",
+            "{alias:null}",
+        ]);
+    }
 }

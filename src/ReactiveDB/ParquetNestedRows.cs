@@ -157,48 +157,48 @@ internal static class ParquetNestedRows
     /// <exception cref="FormatException">Sibling repeated counts differ.</exception>
     private static ImmutableArray<object?> Sequence(Node node, IReadOnlyList<ParquetDecodedLeaf> columns, Range[] ranges, CancellationToken cancellationToken)
     {
-        var slices = new List<Range[]>();
-        for (var ordinal = node.FirstLeaf; ordinal < node.EndLeaf; ordinal++)
+        var slice = (Range[])ranges.Clone();
+        var result = ImmutableArray.CreateBuilder<object?>();
+        while (slice[node.FirstLeaf].Start.Value < ranges[node.FirstLeaf].End.Value)
         {
-            var range = ranges[ordinal];
-            var start = range.Start.Value;
-            var occurrence = 0;
-            for (var entry = start + 1; entry <= range.End.Value; entry++)
+            for (var ordinal = node.FirstLeaf; ordinal < node.EndLeaf; ordinal++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (Continues(columns[ordinal].Repetition, entry, range.End.Value, node.Repetition))
-                {
-                    continue;
-                }
-
-                if (ordinal == node.FirstLeaf)
-                {
-                    slices.Add((Range[])ranges.Clone());
-                }
-
-                if (occurrence >= slices.Count)
+                var start = slice[ordinal].Start.Value;
+                var end = ranges[ordinal].End.Value;
+                if (start >= end)
                 {
                     throw new FormatException("Sibling repeated element counts differ.");
                 }
 
-                slices[occurrence][ordinal] = new(start, entry);
-                occurrence++;
-                start = entry;
+                var entry = start + 1;
+                while (Continues(columns[ordinal].Repetition, entry, end, node.Repetition))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    entry++;
+                }
+
+                slice[ordinal] = new(start, entry);
             }
 
-            if (occurrence != slices.Count)
+            result.Add(Value(node, columns, slice, cancellationToken));
+            for (var ordinal = node.FirstLeaf; ordinal < node.EndLeaf; ordinal++)
+            {
+                var end = slice[ordinal].End.Value;
+                slice[ordinal] = new(end, end);
+            }
+        }
+
+        for (var ordinal = node.FirstLeaf; ordinal < node.EndLeaf; ordinal++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (slice[ordinal].Start.Value != ranges[ordinal].End.Value)
             {
                 throw new FormatException("Sibling repeated element counts differ.");
             }
         }
 
-        var result = ImmutableArray.CreateBuilder<object?>(slices.Count);
-        foreach (var slice in slices)
-        {
-            result.Add(Value(node, columns, slice, cancellationToken));
-        }
-
-        return result.MoveToImmutable();
+        return result.ToImmutable();
     }
 
     /// <summary>Checks whether an entry continues a deeper repeated descendant.</summary>
