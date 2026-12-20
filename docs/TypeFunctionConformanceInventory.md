@@ -38,7 +38,7 @@ Byte-size formatting selects the largest available unit that does not exceed the
 Extended temporal functions work on exact epoch nanoseconds, so they cover the whole stored DATE and TIMESTAMP range rather than the CLR calendar.
 
 - `strftime` renders proleptic Gregorian fields. `%Y` and `%G` print astronomical years with at least four digits, so 44 BC is `-0043`. Infinite values render as `infinity` or `-infinity`. Aware timestamps render in UTC.
-- `strptime` first tries the invariant CLR layout, then a managed parser that accepts signed years of up to six digits. A layout with `%n` returns `TIMESTAMP_NS`. Zone-qualified layouts (`%z`, `%Z`) still return CLR-range `TIMESTAMP WITH TIME ZONE` values at microsecond precision.
+- `strptime` first tries the invariant CLR layout, then a managed parser that accepts signed years of up to six digits. An unzoned layout with `%n` returns `TIMESTAMP_NS`. Zone-qualified layouts declare `TIMESTAMP WITH TIME ZONE`. With `%n`, numeric offsets (`%z`) and named zones (`%Z`) preserve up to nine fractional digits in a UTC-adjusted `NanosecondTimestamp`. [Nanosecond parsing](NanosecondParsing.md) describes the finite range after offset adjustment. `ParseDateNanosecondZoneTests.Exact` verifies fractional precision and boundaries. `ListPromotion` covers mixed format lists.
 - Differences with an infinite operand are NULL. `age` rejects infinite operands.
 - Series keep the start's unit (`TIMESTAMP_S`, `_MS`, `_NS` or `WITH TIME ZONE`). A step that does not move the value, or an infinite endpoint, is an error. A step past the representable range ends the series.
 
@@ -66,5 +66,5 @@ Named zones come from the full IANA time zone database (release `2025b`), compil
 
 - Configurable `BIGNUM` allocation limits and extended integer coverage across all numeric functions, durable `TUPLE`, `UNION`, `VARIANT` and extension values, and recursive conversion diagnostics beyond lists and arrays.
 - Zone data: recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
-- Zone-qualified `strptime` outside the CLR range, and `%n` combined with `%z` or `%Z` beyond microsecond precision.
+- Zone-qualified `strptime` outside the CLR calendar range for layouts without `%n`.
 - Collation propagation through joins over derived relations and through set operations, and dynamic-row views.
