@@ -35,9 +35,6 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Dependent sources by generated relation name.</summary>
     private Dictionary<string, SqlLateral>? _lateral;
 
-    /// <summary>Gets the immutable extension services.</summary>
-    internal SqlStatementBindings? Bindings => bindings;
-
     /// <summary>Gets the shared temporal values.</summary>
     internal SqlClock? Clock { get; } = time;
 

@@ -100,7 +100,14 @@ internal sealed class SqlClock(SqlTransactionContext context, string query)
     /// <param name="started">Transaction start.</param>
     /// <param name="columns">Expression bindings.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static void MapWrite<T>(string sql, SqlTransactionContext? started, Dictionary<string, Func<T, object?>> columns) => Bind(sql, started)?.Map(columns);
+    internal static void MapWrite<T>(string sql, SqlTransactionContext? started, Dictionary<string, Func<T, object?>> columns)
+    {
+        Bind(sql, started)?.Map(columns);
+        if (started?.Connection is { } owner)
+        {
+            columns[SqlConnectionRandom.Key] = owner.Read;
+        }
+    }
 
     /// <summary>Exposes hidden readers after column expansion.</summary>
     /// <typeparam name="T">Input row.</typeparam>

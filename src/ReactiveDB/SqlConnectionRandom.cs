@@ -20,7 +20,7 @@ internal sealed class SqlConnectionRandom
     private SqlSession? _session;
 
     /// <summary>Gets the connection's name resolution settings, created on first use.</summary>
-    internal SqlSession Session => LazyInitializer.EnsureInitialized(ref _session, static () => new());
+    internal SqlSession Session => Volatile.Read(ref _session) ?? LazyInitializer.EnsureInitialized(ref _session, CreateSession);
 
     /// <summary>Gets the connection's search path without creating settings.</summary>
     internal string[] SearchPath => SqlSession.PathOf(Volatile.Read(ref _session));
@@ -84,5 +84,8 @@ internal sealed class SqlConnectionRandom
 
         return null;
     }
-}
 
+    /// <summary>Creates session state for this connection.</summary>
+    /// <returns>The new settings.</returns>
+    private SqlSession CreateSession() => new(this);
+}

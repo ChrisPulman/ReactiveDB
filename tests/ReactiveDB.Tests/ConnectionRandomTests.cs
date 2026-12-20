@@ -65,14 +65,19 @@ public sealed class ConnectionRandomTests
     [Test]
     public async Task AuthenticatesOwner()
     {
+        const string function = "RANDOM";
         var columns = new Dictionary<string, Func<int, object?>>();
-        await Assert.That(SqlConnectionRandom.Bind("RANDOM", [], columns)).IsNull();
+        await Assert.That(SqlConnectionRandom.Bind(function, [], columns)).IsNull();
         columns[SqlConnectionRandom.Key] = static _ => throw new InvalidOperationException();
-        await Assert.That(SqlConnectionRandom.Bind("RANDOM", [], columns)).IsNull();
+        await Assert.That(SqlConnectionRandom.Bind(function, [], columns)).IsNull();
         var state = new SqlConnectionRandom();
         columns[SqlConnectionRandom.Key] = state.Read;
         await Assert.That(columns[SqlConnectionRandom.Key](0)).IsSameReferenceAs(state);
         await Assert.That(SqlConnectionRandom.Bind("UNKNOWN", [], columns)).IsNull();
+        await Assert.That(SqlConnectionRandom.Bind("GETVARIABLE", [], columns)).IsNull();
+        await Assert.That(SqlConnectionRandom.Bind("SETSEED", [], columns)).IsNull();
+        await Assert.That(SqlConnectionRandom.Bind(function, [static _ => 0], columns)).IsNull();
+        await Assert.That(SqlConnectionRandom.Bind("UNKNOWN", [static _ => 0], columns)).IsNull();
         await Assert.That(() => state.Seed(double.NegativeInfinity)).Throws<ArgumentOutOfRangeException>();
         await Assert.That(SqlRandom.Bind<int>(1)).IsNull();
         await Assert.That(SqlRandom.Bind<int>(0)!(0) is double).IsTrue();

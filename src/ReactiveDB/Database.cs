@@ -66,6 +66,7 @@ public sealed class Database : ISqlReturningExecutor
             return 0;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
         {
             return 0;

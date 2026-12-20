@@ -67,8 +67,13 @@ public sealed partial class DatabaseTransaction
     /// <returns>Affected rows.</returns>
     internal async ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
+        if (SqlSession.IsExecute(sql))
+        {
+            return await Basis.Session.Execute(sql, cancellationToken).ExecutePreparedAsync(this, output, cancellationToken).ConfigureAwait(false);
+        }
+
         var transaction = Started;
-        Started = transaction.Statement(sql);
+        Started = transaction.Statement(sql, SqlSequenceBindings.UsesConnection(sql) ? Basis.RandomState : null);
         try
         {
             var before = Sequences;

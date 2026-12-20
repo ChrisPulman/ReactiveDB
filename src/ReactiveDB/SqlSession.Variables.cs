@@ -9,21 +9,22 @@ namespace ReactiveDB;
 /// <summary>Typed session variables shared by statements on one handle.</summary>
 internal sealed partial class SqlSession
 {
-    /// <summary>Serializes variable reads and changes.</summary>
-    private readonly Lock _variableGate = new();
-
-    /// <summary>Case insensitive variable names.</summary>
-    private readonly Dictionary<string, object?> _variables = new(StringComparer.OrdinalIgnoreCase);
-
     /// <summary>Recognizes complete variable commands.</summary>
     private static readonly Regex VariableStatement = new(
         @"\A\s*(?:(?<set>SET)\s+VARIABLE\s+(?<name>\w+)\s*=\s*(?<value>.+?)|RESET\s+VARIABLE\s+(?<name>\w+))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Serializes variable and template registry access.</summary>
+    private readonly Lock _sessionGate = new();
+
+    /// <summary>Case insensitive variable names.</summary>
+    private Dictionary<string, object?>? _variables;
+
     /// <summary>Reads a variable, returning SQL null for missing names.</summary>
     /// <param name="name">Variable name.</param>
     /// <returns>The stored typed value.</returns>
+    /// <exception cref="FormatException">The name is not a string.</exception>
     internal object? Variable(object? name)
     {
         if (name is null)
@@ -36,10 +37,26 @@ internal sealed partial class SqlSession
             throw new FormatException("GETVARIABLE requires a string name.");
         }
 
-        lock (_variableGate)
+        lock (_sessionGate)
         {
-            return _variables.GetValueOrDefault(key);
+            return _variables?.GetValueOrDefault(key);
         }
+    }
+
+    /// <summary>Evaluates one scalar in this connection without projecting a result row.</summary>
+    /// <param name="expression">Scalar expression.</param>
+    /// <returns>Typed result.</returns>
+    private object? Evaluate(string expression)
+    {
+        var text = expression.AsSpan().Trim();
+        if (SqlConstants.IsLiteral(text))
+        {
+            return SqlConstants.ConvertLiteral(text);
+        }
+
+        Dictionary<string, Func<object?, object?>> bindings = new(StringComparer.OrdinalIgnoreCase) { [SqlConnectionRandom.Key] = owner.Read };
+        SqlClock.MapWrite(expression, null, bindings);
+        return new SqlExpression<object?>(expression, bindings, true).Bind()(null);
     }
 
     /// <summary>Applies a variable assignment or reset.</summary>
@@ -56,19 +73,19 @@ internal sealed partial class SqlSession
         var name = match.Groups["name"].Value;
         if (!match.Groups["set"].Success)
         {
-            lock (_variableGate)
+            lock (_sessionGate)
             {
-                _variables.Remove(name);
+                _ = _variables?.Remove(name);
             }
 
             return true;
         }
 
         var expression = match.Groups["value"].Value.TrimEnd().TrimEnd(';');
-        var value = new SqlExpression<object?>(expression, [], true).Bind()(null);
-        lock (_variableGate)
+        var value = Evaluate(expression);
+        lock (_sessionGate)
         {
-            _variables[name] = value;
+            (_variables ??= CreateRegistry<object?>())[name] = value;
         }
 
         return true;

@@ -33,7 +33,7 @@ internal sealed class SqlSequenceBindings
     /// <returns>Bindings when this query uses counter functions.</returns>
     internal static SqlSequenceBindings? Bind(string sql, ImmutableDictionary<string, SqlSequence> sequences, DatabaseTransaction? writer, SqlConnectionRandom? random = null)
     {
-        if (!sql.Contains("getvariable", StringComparison.OrdinalIgnoreCase) && !sql.Contains("random", StringComparison.OrdinalIgnoreCase) && !sql.Contains("setseed", StringComparison.OrdinalIgnoreCase))
+        if (!UsesConnection(sql))
         {
             random = null;
         }
@@ -88,6 +88,12 @@ internal sealed class SqlSequenceBindings
         return false;
     }
 
+    /// <summary>Checks for functions that require connection state.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <returns>Whether to attach the connection.</returns>
+    internal static bool UsesConnection(string sql) =>
+        sql.Contains("getvariable", StringComparison.OrdinalIgnoreCase) || sql.Contains("random", StringComparison.OrdinalIgnoreCase) || sql.Contains("setseed", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Registers accessors after wildcard expansion.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="columns">Scalar expression bindings.</param>
@@ -139,4 +145,3 @@ internal sealed class SqlSequenceBindings
             : () => writer.CurrentValue(name);
     }
 }
-

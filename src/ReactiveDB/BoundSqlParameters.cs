@@ -102,6 +102,25 @@ public sealed class BoundSqlParameters
         return values[index - 1];
     }
 
+    /// <summary>Executes a prepared mutation against the current staged tables.</summary>
+    /// <param name="transaction">Active writer.</param>
+    /// <param name="output">Optional RETURNING destination.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Affected row count.</returns>
+    internal async ValueTask<long> ExecutePreparedAsync(DatabaseTransaction transaction, List<Row>? output, CancellationToken token)
+    {
+        var previous = Current.Value;
+        Current.Value = _values;
+        try
+        {
+            return await transaction.ExecuteCoreAsync(_sql, output, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            Current.Value = previous;
+        }
+    }
+
     /// <summary>Keeps typed bindings scoped through lazy asynchronous enumeration.</summary>
     /// <param name="query">Catalog query delegate.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>

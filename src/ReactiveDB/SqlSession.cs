@@ -7,8 +7,9 @@ using System.Text.RegularExpressions;
 namespace ReactiveDB;
 
 /// <summary>Name resolution settings owned by one database handle.</summary>
+/// <param name="owner">Connection that owns the expression bindings.</param>
 /// <remarks>Settings apply immediately to later statements on the handle and are not undone by rollback.</remarks>
-internal sealed partial class SqlSession
+internal sealed partial class SqlSession(SqlConnectionRandom owner)
 {
     /// <summary>Path used when no setting has been applied.</summary>
     private static readonly string[] DefaultPath = [SqlInformation.Schema];
@@ -40,6 +41,11 @@ internal sealed partial class SqlSession
     internal bool TryApply(string sql, SqlDefinitions definitions)
     {
         var text = sql.AsSpan().TrimStart();
+        if (text.StartsWith("PREPARE", StringComparison.OrdinalIgnoreCase) || text.StartsWith("DEALLOCATE", StringComparison.OrdinalIgnoreCase))
+        {
+            return ApplyPrepared(sql);
+        }
+
         if (!text.StartsWith("USE", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("SET", StringComparison.OrdinalIgnoreCase)
             && !text.StartsWith("RESET", StringComparison.OrdinalIgnoreCase))
         {
@@ -47,6 +53,18 @@ internal sealed partial class SqlSession
         }
 
         return TryApplyVariable(sql) || Apply(sql, definitions);
+    }
+
+    /// <summary>Creates a case-insensitive registry for a session namespace.</summary>
+    /// <typeparam name="T">Stored entry.</typeparam>
+    /// <returns>Empty session registry.</returns>
+    private static Dictionary<string, T> CreateRegistry<T>()
+    {
+#if NET11_0_OR_GREATER
+        return [with(StringComparer.OrdinalIgnoreCase)];
+#else
+        return new(StringComparer.OrdinalIgnoreCase);
+#endif
     }
 
     /// <summary>Resolves one optionally catalog-qualified schema.</summary>
@@ -135,4 +153,3 @@ internal sealed partial class SqlSession
         return true;
     }
 }
-

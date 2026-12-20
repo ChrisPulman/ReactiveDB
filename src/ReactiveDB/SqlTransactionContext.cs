@@ -25,10 +25,15 @@ internal sealed class SqlTransactionContext
     /// <summary>Gets the original statement text, when this is a statement context.</summary>
     internal string? Query { get; private init; }
 
+    /// <summary>Gets the handle supplying session functions to mutation expressions.</summary>
+    internal SqlConnectionRandom? Connection { get; private init; }
+
     /// <summary>Creates a statement while preserving the enclosing transaction.</summary>
     /// <param name="sql">Original command text.</param>
+    /// <param name="connection">Handle for mutation expressions.</param>
     /// <returns>Independent statement values.</returns>
-    internal SqlTransactionContext Statement(string sql) => new() { Started = Started, Identity = Identity, Query = sql };
+    internal SqlTransactionContext Statement(string sql, SqlConnectionRandom? connection = null) =>
+        new() { Started = Started, Identity = Identity, Query = sql, Connection = connection };
 
     /// <summary>Captures the same instant for both a clock read and a timestamp write.</summary>
     /// <returns>UTC clock at microsecond precision.</returns>
