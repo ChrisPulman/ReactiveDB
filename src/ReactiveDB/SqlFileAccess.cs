@@ -75,6 +75,106 @@ internal sealed class SqlFileAccess
         return full;
     }
 
+    /// <summary>Expands local input literals and leaf globs in literal order.</summary>
+    /// <param name="literals">Input literals, including optional leaf wildcards.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Validated full paths, retaining duplicates.</returns>
+    internal string[] ResolveInputs(string[] literals, CancellationToken token)
+    {
+        var inputs = new List<string>();
+        token.ThrowIfCancellationRequested();
+        foreach (var literal in literals)
+        {
+            token.ThrowIfCancellationRequested();
+            if (IsRemote(literal) || literal.AsSpan().IndexOfAny("[{") >= 0 || literal.AsSpan().IndexOfAny("*?") < 0)
+            {
+                inputs.Add(Resolve(literal));
+                continue;
+            }
+
+            var leaf = Path.GetFileName(literal);
+            var directoryLiteral = Path.GetDirectoryName(literal);
+            if (directoryLiteral is not null && directoryLiteral.AsSpan().IndexOfAny("*?") >= 0)
+            {
+                throw new NotSupportedException("InterchangeUnsupported: wildcards are supported only in the file name.");
+            }
+
+            // Resolve a harmless child first so the directory and its ancestors are
+            // checked for links before enumeration can touch their contents.
+            var probe = Resolve(Path.Combine(directoryLiteral ?? string.Empty, ".transfer-path-check"));
+            var directory = Path.GetDirectoryName(probe)!;
+            var matches = new List<string>();
+            foreach (var candidate in Directory.EnumerateFiles(directory))
+            {
+                token.ThrowIfCancellationRequested();
+                if (MatchesLeaf(leaf, Path.GetFileName(candidate), token))
+                {
+                    matches.Add(Resolve(candidate));
+                }
+            }
+
+            token.ThrowIfCancellationRequested();
+            if (matches.Count == 0)
+            {
+                throw new FileNotFoundException("The input glob did not match any files.", literal);
+            }
+
+            matches.Sort(StringComparer.Ordinal);
+            inputs.AddRange(matches);
+        }
+
+        // Revalidate after enumeration and sorting before handing paths to readers.
+        foreach (var input in inputs)
+        {
+            token.ThrowIfCancellationRequested();
+            _ = Resolve(input);
+        }
+
+        return [.. inputs];
+    }
+
+    /// <summary>Matches a leaf name using ordinal star and question-mark wildcards.</summary>
+    /// <param name="pattern">Leaf pattern.</param>
+    /// <param name="name">File name.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Whether the name matches.</returns>
+    private static bool MatchesLeaf(string pattern, string name, CancellationToken token)
+    {
+        var patternIndex = 0;
+        var nameIndex = 0;
+        var star = -1;
+        var retry = 0;
+        while (nameIndex < name.Length)
+        {
+            token.ThrowIfCancellationRequested();
+            if (patternIndex < pattern.Length && (pattern[patternIndex] == '?' || pattern[patternIndex] == name[nameIndex]))
+            {
+                patternIndex++;
+                nameIndex++;
+            }
+            else if (patternIndex < pattern.Length && pattern[patternIndex] == '*')
+            {
+                star = patternIndex++;
+                retry = nameIndex;
+            }
+            else if (star >= 0)
+            {
+                patternIndex = star + 1;
+                nameIndex = ++retry;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        while (patternIndex < pattern.Length && pattern[patternIndex] == '*')
+        {
+            patternIndex++;
+        }
+
+        return patternIndex == pattern.Length;
+    }
     /// <summary>Recognizes URLs, URI schemes and network shares.</summary>
     /// <param name="path">Path text.</param>
     /// <returns>Whether the path names a non-local resource.</returns>
