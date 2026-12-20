@@ -38,8 +38,10 @@ typed parameters, temporary definitions and lexical scoping across nested querie
   the managed Parquet APIs. [Arrow IPC](ArrowManagedBatch.md) uses managed
   stream and file APIs. [Leased exports](arrow-managed-export.md) bound each
   standalone IPC stream by encoded bytes and row count, waiting for the final
-  consumer to release it before renting another. Application-provided streams also support bounded
-  UTF-8 text and binary reads.
+  consumer to release it before renting another. [Atomic Arrow imports](arrow-atomic-import.md)
+  enforce limits on input bytes, record rows and decoded cells before publishing
+  one table version. These limits do not cap memory allocated by a projector.
+  Application-provided streams also support bounded UTF-8 text and binary reads.
 - [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
   live commands, transaction scopes and typed imports. Validate provider

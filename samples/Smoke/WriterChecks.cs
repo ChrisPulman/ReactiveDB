@@ -74,7 +74,41 @@ internal static class WriterChecks
         var fromFile = await ArrowIpc.ReadFileAsync(file, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
         return fromStream is [{ } first, { } second] && first[Value] is long.MinValue && second[Value] is null
             && fromFile is [{ } fileFirst, { } fileSecond] && fileFirst[Value] is long.MinValue && fileSecond[Value] is null
-            && await CheckRetainedExportAsync(stream).ConfigureAwait(false);
+            && await CheckRetainedExportAsync(stream).ConfigureAwait(false)
+            && await CheckBoundedImportAsync(stream, file).ConfigureAwait(false);
+    }
+
+    /// <summary>Verifies that a late framing limit prevents publication and both exact budgets commit once.</summary>
+    /// <param name="stream">Two-row IPC stream.</param>
+    /// <param name="file">Two-row IPC file.</param>
+    /// <returns>Whether both imports preserved the integer and the null.</returns>
+    private static async Task<bool> CheckBoundedImportAsync(MemoryStream stream, MemoryStream file)
+    {
+        const int rows = 2;
+        var token = CancellationToken.None;
+        var target = new Table<int, (int Index, long? Number)>(static item => item.Index);
+        stream.Position = 0;
+        try
+        {
+            _ = await target.InsertArrowStreamAsync(stream, new(stream.Length - 1, rows, rows), Project, token).ConfigureAwait(false);
+            return false;
+        }
+        catch (InvalidDataException) when (target.Version == 0 && target.Current.Rows.IsEmpty)
+        {
+            // The end marker exceeded the limit after both rows were decoded.
+        }
+
+        stream.Position = 0;
+        file.Position = 0;
+        var other = new Table<int, (int Index, long? Number)>(static item => item.Index);
+        var streamVersion = await target.InsertArrowStreamAsync(stream, new(stream.Length, rows, rows), Project, token).ConfigureAwait(false);
+        var fileVersion = await other.InsertArrowFileAsync(file, new(file.Length, rows, rows), Project, token).ConfigureAwait(false);
+        return streamVersion == 1 && fileVersion == 1 && Matches(target.Current) && Matches(other.Current);
+
+        static (int Index, long? Number) Project(ArrowManagedBatch batch, int row) => (row, (long?)batch.GetValue(row, 0));
+
+        static bool Matches(Table<int, (int Index, long? Number)>.Snapshot snapshot) =>
+            snapshot.Rows.Count == rows && snapshot.Rows[0].Number == long.MinValue && snapshot.Rows[1].Number is null;
     }
 
     /// <summary>Reads a retained stream after early enumeration exit and disposal of the original handle.</summary>

@@ -33,7 +33,7 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentException">The stream is unreadable or not seekable.</exception>
     /// <exception cref="FormatException">The magic, footer, blocks or messages are invalid.</exception>
     /// <exception cref="NotSupportedException">The file uses a valid Arrow feature outside the supported subset.</exception>
-    /// <remarks>The supported types and limits match <see cref="ReadStreamAsync"/>. Dictionary deltas are applied in footer order.</remarks>
+    /// <remarks>The supported types and limits match <see cref="ReadStreamAsync(Stream, CancellationToken)"/>. Dictionary deltas are applied in footer order.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadFileAsync(Stream source, CancellationToken cancellationToken) =>
         ReadRowsAsync(ReadFileBatchesAsync(source, cancellationToken), cancellationToken);
@@ -45,7 +45,18 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentNullException">The source is null.</exception>
     /// <exception cref="ArgumentException">The source is unreadable or not seekable.</exception>
     /// <exception cref="FormatException">The file is malformed.</exception>
-    public static IAsyncEnumerable<ArrowManagedBatch> ReadFileBatchesAsync(Stream source, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<ArrowManagedBatch> ReadFileBatchesAsync(Stream source, CancellationToken cancellationToken) =>
+        ReadFileBatchesCore(source, null, cancellationToken);
+
+    /// <summary>Validates the input before starting a bounded or default reader.</summary>
+    /// <param name="source">Caller-owned IPC input.</param>
+    /// <param name="limits">Optional per-enumeration limits.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Decoded batches.</returns>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentException">The source lacks a required stream capability.</exception>
+    private static IAsyncEnumerable<ArrowManagedBatch> ReadFileBatchesCore(Stream source, ArrowReadLimits? limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead || !source.CanSeek)
@@ -53,50 +64,54 @@ public static partial class ArrowIpc
             throw new ArgumentException("A readable seekable stream is required.", nameof(source));
         }
 
-        return DecodeFileBatchesAsync(source, cancellationToken);
+        return DecodeFileBatchesAsync(source, limits, cancellationToken);
     }
 
     /// <summary>Validates the file framing and footer, then decodes each record batch block.</summary>
     /// <param name="source">The seekable stream.</param>
+    /// <param name="limits">Optional per-enumeration limits.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Decoded record batches.</returns>
     /// <exception cref="FormatException">The file is malformed.</exception>
     private static async IAsyncEnumerable<ArrowManagedBatch> DecodeFileBatchesAsync(
         Stream source,
+        ArrowReadLimits? limits,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var (footer, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
+        var budget = new ReadBudget(limits);
+        var (footer, footerStart) = await ReadFooterAsync(source, budget, cancellationToken).ConfigureAwait(false);
         var fields = ReadSchema(footer.ReadTable(FooterSchemaField) ?? throw new FormatException("The Arrow IPC file footer has no schema."));
         var (dictionaryBlocks, dictionaryCount) = footer.ReadVector(FooterDictionariesField, BlockSize);
         var (blocks, count) = footer.ReadVector(FooterBatchesField, BlockSize);
         Dictionary<long, List<object?>>? dictionaries = null;
-        var prefix = new byte[PrefixSize];
         for (var block = -dictionaryCount; block < count; block++)
         {
             var position = block < 0 ? dictionaryBlocks + ((dictionaryCount + block) * BlockSize) : blocks + (block * BlockSize);
             var expected = block < 0 ? DictionaryHeader : RecordBatchHeader;
-            var batch = await ReadBlockAsync(source, footer, position, footerStart, expected, prefix, cancellationToken).ConfigureAwait(false);
+            var batch = await ReadBlockAsync(source, footer, position, footerStart, expected, budget, cancellationToken).ConfigureAwait(false);
             if (block < 0)
             {
-                ReadDictionary(batch.Header, batch.Body, fields, dictionaries ??= [], dictionaryCount + block);
+                ReadDictionary(batch.Header, batch.Body, fields, dictionaries ??= [], dictionaryCount + block, budget);
                 continue;
             }
 
-            var (length, columns) = ReadBatch(batch.Header, batch.Body, fields, dictionaries, block);
+            var (length, columns) = ReadBatch(batch.Header, batch.Body, fields, dictionaries, block, budget);
             yield return new ArrowManagedBatch(fields, columns, 0, length);
         }
     }
 
     /// <summary>Validates both magic markers and reads the footer table.</summary>
     /// <param name="source">The seekable stream.</param>
+    /// <param name="budget">File size limit.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The footer table and the position where it starts.</returns>
     /// <exception cref="FormatException">The framing or footer length is invalid.</exception>
     /// <exception cref="NotSupportedException">The footer metadata version is unsupported.</exception>
-    private static async ValueTask<(ArrowFlatTable Footer, long Start)> ReadFooterAsync(Stream source, CancellationToken cancellationToken)
+    private static async ValueTask<(ArrowFlatTable Footer, long Start)> ReadFooterAsync(Stream source, ReadBudget budget, CancellationToken cancellationToken)
     {
         var trailerSize = PrefixSize + MagicSize;
         var length = source.Length;
+        budget.CheckFile(length);
         var head = new byte[MagicSize];
         var trailer = new byte[trailerSize];
         if (length < FileMagicBytes.Length + trailerSize)
@@ -135,7 +150,7 @@ public static partial class ArrowIpc
     /// <param name="position">Block entry.</param>
     /// <param name="footerStart">End of data.</param>
     /// <param name="expected">Required message type.</param>
-    /// <param name="prefix">Reusable prefix buffer.</param>
+    /// <param name="budget">Remaining input allowance.</param>
     /// <param name="cancellationToken">Read cancellation.</param>
     /// <returns>Header and buffers.</returns>
     /// <exception cref="FormatException">Invalid block location or message.</exception>
@@ -145,7 +160,7 @@ public static partial class ArrowIpc
         int position,
         long footerStart,
         byte expected,
-        byte[] prefix,
+        ReadBudget budget,
         CancellationToken cancellationToken)
     {
         var offset = footer.ReadInlineInt64(position);
@@ -154,9 +169,12 @@ public static partial class ArrowIpc
             throw new FormatException("Arrow IPC file block lies outside the record batch region.");
         }
 
+        var metadata = unchecked((int)footer.ReadInlineInt64(position + sizeof(long)));
+        var body = footer.ReadInlineInt64(position + (PairWords * sizeof(long)));
+        budget.BeginBlock(metadata, body, footerStart - offset);
         source.Position = offset;
-        var message = await ReadMessageAsync(source, prefix, true, cancellationToken).ConfigureAwait(false);
-        if (message is not { } batch || source.Position > footerStart)
+        var message = await ReadMessageAsync(source, true, budget, cancellationToken).ConfigureAwait(false);
+        if (message is not { } batch)
         {
             throw new FormatException("Arrow IPC file block does not contain a record batch.");
         }

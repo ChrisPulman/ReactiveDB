@@ -354,7 +354,9 @@ ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNI
 
 Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multi-level correlation, full type and function libraries, Parquet and extensions.
 
-## Arrow IPC export
+## Arrow IPC import and export
+
+To import telemetry into a typed table, call `table.InsertArrowStreamAsync(source, limits, projector, token)` for an IPC stream or `table.InsertArrowFileAsync` for a seekable IPC file. Set `ArrowReadLimits(maxBytes, maxRows, maxCells)` for the whole import. The cell count includes nulls and dictionary entries. Your projector maps a batch and a zero-based row index to a table row. All rows commit together, so malformed input, exceeded limits or cancellation before commit leave the table unchanged. See [atomic Arrow import](docs/arrow-atomic-import.md) for an example.
 
 To send telemetry in standalone Arrow IPC streams of up to 1,024 rows and 1 MiB each, iterate over `ArrowIpc.ExportBatchesAsync(batch, 1024, 1_048_576, System.Buffers.MemoryPool<byte>.Shared, token)` with `await foreach`. Inside the loop, use `using (lease) { await SendAsync(lease.Memory, token); }` so the buffer stays valid until your send completes. The next batch waits for you to dispose the lease and any copies created with `Retain()`. See [managed Arrow export](docs/arrow-managed-export.md) for examples and limits.
 
