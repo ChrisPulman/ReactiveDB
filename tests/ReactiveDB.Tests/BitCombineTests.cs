@@ -12,7 +12,7 @@ public sealed class BitCombineTests
     [Test]
     public async Task Combine_MatchesCharacterReference()
     {
-        const int maximumLength = 145;
+        const int maximumLength = 545;
         const int sampleCount = 4;
         foreach (var operation in new[] { "&", "|", "XOR" })
         {
