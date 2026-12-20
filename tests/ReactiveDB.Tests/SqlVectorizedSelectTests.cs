@@ -33,6 +33,10 @@ public sealed class SqlVectorizedSelectTests
         string[] queries =
         [
             "SELECT * FROM t",
+            "SELECT a FROM t WHERE a IS NULL",
+            "SELECT a, b FROM t WHERE a > 0 AND b IS NOT NULL",
+            "SELECT d FROM t WHERE d IS NULL OR (k IS NOT NULL AND a IS NULL)",
+            "SELECT g FROM t WHERE a > 999999 AND g IS NULL",
             "SELECT a FROM t WHERE d > 0.5",
             "SELECT b AS big, a, s, d FROM t",
             "SELECT a, b FROM t WHERE a BETWEEN -10 AND 20 AND (b > 0 OR b < -100)",
@@ -144,7 +148,7 @@ public sealed class SqlVectorizedSelectTests
         [
             "SELECT a + 1 AS n FROM t",
             "SELECT a FROM t WHERE s = 'x'",
-            "SELECT a FROM t WHERE a IS NULL",
+            "SELECT a FROM t WHERE s IS NULL",
             "SELECT a FROM t ORDER BY a",
             "SELECT DISTINCT a FROM t",
             "SELECT a FROM t LIMIT 20%",

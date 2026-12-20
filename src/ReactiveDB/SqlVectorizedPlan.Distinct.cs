@@ -1,0 +1,124 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.InteropServices;
+
+namespace ReactiveDB;
+
+/// <summary>Integral distinct-count lowering and accumulation.</summary>
+internal sealed partial class SqlVectorizedPlan
+{
+    /// <summary>Internal operation identifying integral distinct counts.</summary>
+    private const string DistinctOperation = "COUNT DISTINCT";
+
+    /// <summary>Column slots requiring distinct sets.</summary>
+    private HashSet<int>? _distinct;
+
+    /// <summary>Adds the non-null lanes to the global distinct set.</summary>
+    /// <param name="values">Selected values.</param>
+    /// <param name="global">Values across all batches.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    private static void AddGlobal(in VectorBatch<long> values, HashSet<long> global, CancellationToken token)
+    {
+        for (var index = 0; index < values.Count; index++)
+        {
+            VectorOperators.CheckChunk(index, token);
+            if (values.TryRead(index, out var item))
+            {
+                _ = global.Add(item);
+            }
+        }
+    }
+
+    /// <summary>Binds an integral COUNT DISTINCT argument.</summary>
+    /// <param name="operation">Aggregate name.</param>
+    /// <param name="reader">Input column reader.</param>
+    /// <returns>Whether a plain integral column can be counted.</returns>
+    private bool DistinctItem(string operation, object reader)
+    {
+        if (operation != CountOperation)
+        {
+            return false;
+        }
+
+        var slot = Slot(reader, true);
+        if (slot < 0)
+        {
+            return false;
+        }
+
+        _ = (_distinct ??= []).Add(slot);
+        _items.Add((DistinctOperation, slot));
+        return true;
+    }
+
+    /// <summary>Accumulates non-null selected integral values in execution-local sets.</summary>
+    /// <param name="scan">Current input columns.</param>
+    /// <param name="run">Execution state.</param>
+    /// <param name="selection">Selected row indices.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    private void AccumulateDistinct(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
+    {
+        foreach (var slot in _distinct!)
+        {
+            var sets = run.Distinct ??= new DistinctValues?[_columns.Count];
+            var column = sets[slot] ??= new();
+            var values = new VectorBatch<long>(scan.Integers(slot), selection);
+            if (_key < 0)
+            {
+                AddGlobal(values, column.Ungrouped, token);
+                continue;
+            }
+
+            var keys = new VectorBatch<long>(scan.Integers(_key), selection);
+            for (var row = 0; row < values.Count; row++)
+            {
+                VectorOperators.CheckChunk(row, token);
+                if (!values.TryRead(row, out var value))
+                {
+                    continue;
+                }
+
+                var seen = keys.TryRead(row, out var number) ? column.Group(number) : column.Ungrouped;
+                _ = seen.Add(value);
+            }
+        }
+    }
+
+    /// <summary>Unique inputs for one column, with null keys stored separately from zero.</summary>
+    private sealed class DistinctValues
+    {
+        /// <summary>Per-key sets for non-null integral keys.</summary>
+        private readonly Dictionary<long, HashSet<long>> _groups = [];
+
+        /// <summary>Gets the global or null-key set.</summary>
+        internal HashSet<long> Ungrouped { get; } = [];
+
+        /// <summary>Gets or initializes the input set for a key.</summary>
+        /// <param name="key">Non-null key.</param>
+        /// <returns>Set for this group.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal HashSet<long> Group(long key) => CollectionsMarshal.GetValueRefOrAddDefault(_groups, key, out _) ??= [];
+
+        /// <summary>Finishes a group without creating a set for all-null arguments.</summary>
+        /// <param name="key">Grouping key.</param>
+        /// <returns>Non-null distinct count.</returns>
+        internal long Count(long? key)
+        {
+            if (!key.HasValue)
+            {
+                return Ungrouped.Count;
+            }
+
+            return _groups.TryGetValue(key.Value, out var seen) ? seen.Count : 0L;
+        }
+    }
+
+    /// <summary>Distinct values retained across batches in one execution.</summary>
+    private sealed partial class Run
+    {
+        /// <summary>Gets or sets distinct integral values indexed by column and nullable grouping key.</summary>
+        internal DistinctValues?[]? Distinct { get; set; }
+    }
+}

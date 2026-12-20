@@ -34,6 +34,14 @@ internal sealed class SqlVectorizedPredicate
     /// <summary>DOUBLE comparison, when this leaf reads a DOUBLE slot.</summary>
     private readonly SqlDoublePredicateFilter? _double;
 
+    /// <summary>Required validity for IS NULL or IS NOT NULL.</summary>
+    private readonly bool? _valid;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for a validity test.</summary>
+    /// <param name="slot">Column slot.</param>
+    /// <param name="valid">Whether a value must be present.</param>
+    private SqlVectorizedPredicate(int slot, bool valid) => (_slot, _valid) = (slot, valid);
+
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class as a comparison.</summary>
     /// <param name="slot">Integer slot.</param>
     /// <param name="comparison">Comparison.</param>
@@ -79,6 +87,11 @@ internal sealed class SqlVectorizedPredicate
     {
         if (_left is null)
         {
+            if (_valid.HasValue)
+            {
+                return scan.FilterValidity(_slot, _valid.Value, input, destination, token);
+            }
+
             return _double is not null
                 ? _double.Filter(new(scan.Doubles(_slot), input), _comparison, mode, destination, token)
                 : VectorOperators.Filter<long, Int64VectorKernel>(new(scan.Integers(_slot), input), _comparison, _constant, mode, destination, token);
@@ -380,6 +393,14 @@ internal sealed class SqlVectorizedPredicate
         {
             var first = Literal();
             var swapped = Number(first) is not null;
+            if (!swapped && Take("IS"))
+            {
+                var column = resolve(first);
+                var valid = Take("NOT");
+                _failed |= !Take("NULL") || column < 0;
+                return new(column, valid);
+            }
+
             if (!swapped && Take("BETWEEN"))
             {
                 var column = resolve(first);

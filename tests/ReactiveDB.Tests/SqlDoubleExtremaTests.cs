@@ -7,7 +7,7 @@ namespace ReactiveDB.Tests;
 /// <summary>SQL DOUBLE extrema preserve the row engine's equality domain and representations.</summary>
 public sealed class SqlDoubleExtremaTests
 {
-    /// <summary>Global extrema lower for empty, null, filtered and multi-batch inputs.</summary>
+    /// <summary>Global and grouped extrema lower for empty, null, filtered and multi-batch inputs.</summary>
     /// <param name="rows">Input size.</param>
     /// <returns>Completion.</returns>
     [Test]
@@ -21,7 +21,7 @@ public sealed class SqlDoubleExtremaTests
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT SUM(d) AS s, AVG(d) AS a, MIN(d) AS lo, MAX(d) AS hi FROM t", SqlVectorizedFixture.Aggregate);
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT MIN(d) AS lo, MAX(d) AS hi FROM t WHERE k = 2", SqlVectorizedFixture.FilteredAggregate);
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT MIN(d) AS lo, MAX(d) AS hi FROM t WHERE k > 100", SqlVectorizedFixture.FilteredAggregate);
-        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT k, MIN(d) AS lo FROM t GROUP BY k", SqlVectorizedFixture.None);
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT k, MIN(d) AS lo FROM t GROUP BY k", SqlVectorizedFixture.Grouped);
     }
 
     /// <summary>Nonfinite values do not invoke decimal summation, and nulls are skipped.</summary>

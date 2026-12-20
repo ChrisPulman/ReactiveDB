@@ -43,23 +43,9 @@ internal record struct SqlDoubleExtrema
         }
     }
 
-    /// <summary>Detects values in SQL's decimal comparison domain.</summary>
-    /// <param name="value">Input.</param>
-    /// <returns>Whether decimal normalization is valid.</returns>
-    private static bool InRange(double value) => value > (double)decimal.MinValue && value < (double)decimal.MaxValue;
-
-    /// <summary>Compares normalized finite keys or extended floating values.</summary>
-    /// <param name="value">New input.</param>
-    /// <param name="key">Normalized decimal key of the new input.</param>
-    /// <param name="extreme">Current extreme.</param>
-    /// <param name="extremeKey">Cached decimal key of the selected extreme.</param>
-    /// <returns>SQL order.</returns>
-    private static int Compare(double value, decimal key, double extreme, decimal extremeKey) =>
-        InRange(value) && InRange(extreme) ? key.CompareTo(extremeKey) : DoubleVectorKernel.Order(value, extreme);
-
     /// <summary>Accumulates an input without boxing or narrowing its returned representation.</summary>
     /// <param name="value">Non-null input.</param>
-    private void Add(double value)
+    internal void Add(double value)
     {
         var key = InRange(value) ? (decimal)value : 0M;
         if (Count == 0 || Compare(value, key, _minimum, _minimumKey) < 0)
@@ -74,4 +60,18 @@ internal record struct SqlDoubleExtrema
 
         Count++;
     }
+
+    /// <summary>Detects values in SQL's decimal comparison domain.</summary>
+    /// <param name="value">Input.</param>
+    /// <returns>Whether decimal normalization is valid.</returns>
+    private static bool InRange(double value) => value > (double)decimal.MinValue && value < (double)decimal.MaxValue;
+
+    /// <summary>Compares normalized finite keys or extended floating values.</summary>
+    /// <param name="value">New input.</param>
+    /// <param name="key">Normalized decimal key of the new input.</param>
+    /// <param name="extreme">Current extreme.</param>
+    /// <param name="extremeKey">Cached decimal key of the selected extreme.</param>
+    /// <returns>SQL order.</returns>
+    private static int Compare(double value, decimal key, double extreme, decimal extremeKey) =>
+        InRange(value) && InRange(extreme) ? key.CompareTo(extremeKey) : DoubleVectorKernel.Order(value, extreme);
 }

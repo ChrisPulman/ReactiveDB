@@ -18,6 +18,8 @@ public sealed class SqlVectorizedPredicateTests
     /// <param name="buffers">Expected scratch selections.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments("a IS NOT NULL", 0)]
+    [Arguments("b is null", 0)]
     [Arguments("a > 1", 0)]
     [Arguments("1 < a", 0)]
     [Arguments(" a>=-5 ", 0)]
@@ -41,6 +43,8 @@ public sealed class SqlVectorizedPredicateTests
     [Test]
     [Arguments("")]
     [Arguments("a")]
+    [Arguments("a IS NOT")]
+    [Arguments("z IS NULL")]
     [Arguments("a >")]
     [Arguments("a > b")]
     [Arguments("1 > 2")]

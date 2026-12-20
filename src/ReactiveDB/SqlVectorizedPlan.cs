@@ -8,7 +8,7 @@ namespace ReactiveDB;
 /// <remarks>
 /// Results equal the row engine's: integer sums are exact and finish as <see cref="decimal"/>; DOUBLE sums
 /// accumulate in <see cref="decimal"/> in input order, as the row engine does. DOUBLE predicates and extrema preserve decimal ties.
-/// Grouped DOUBLE values stay on the row engine.
+/// Grouped DOUBLE values share the same comparison and sum rules.
 /// </remarks>
 internal sealed partial class SqlVectorizedPlan
 {
@@ -85,32 +85,22 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="operation">Normalized aggregate name.</param>
     /// <param name="reader">Bound argument reader.</param>
     /// <param name="rows">Whether the argument is the COUNT(*) wildcard.</param>
+    /// <param name="distinct">Whether to count unique inputs.</param>
     /// <returns>Whether the aggregate is supported.</returns>
-    internal bool Item(string operation, object reader, bool rows)
+    internal bool Item(string operation, object reader, bool rows, bool distinct)
     {
+        if (distinct)
+        {
+            return DistinctItem(operation, reader);
+        }
+
         if (rows)
         {
             _items.Add((operation, -1));
             return true;
         }
 
-        var real = operation is CountOperation or SumOperation or AverageOperation;
-        if (!real && operation is not ("MIN" or "MAX"))
-        {
-            return false;
-        }
-
-        var slot = Slot(reader, _key >= 0);
-        if (slot < 0)
-        {
-            return false;
-        }
-
-        _items.Add((operation, slot));
-        _reduced[slot] = true;
-        _sums[slot] |= operation is SumOperation or AverageOperation;
-        _extrema[slot] |= operation is "MIN" or "MAX";
-        return true;
+        return ReduceColumn(operation, reader);
     }
 
     /// <summary>Lowers a WHERE clause.</summary>
@@ -131,7 +121,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         token.ThrowIfCancellationRequested();
         using var scan = new SqlVectorizedScan([.. _columns]);
-        var run = new Run(_columns.Count, _buffers, _key >= 0);
+        var run = new Run(_columns.Count, _buffers, _key >= 0, _filter is not null);
         await using var cursor = source.GetAsyncEnumerator(token);
         bool more;
         do
@@ -195,6 +185,32 @@ internal sealed partial class SqlVectorizedPlan
         return column.Stores("DOUBLE") && !integer ? SqlVectorizedKind.Double : null;
     }
 
+    /// <summary>Registers the reductions required for one input slot.</summary>
+    /// <param name="operation">Requested reduction.</param>
+    /// <param name="reader">Bound column.</param>
+    /// <returns>Whether the reduction is supported for the input column.</returns>
+    private bool ReduceColumn(string operation, object reader)
+    {
+        var sum = operation is SumOperation or AverageOperation;
+        var extrema = operation is "MIN" or "MAX";
+        if (!sum && !extrema && operation != CountOperation)
+        {
+            return false;
+        }
+
+        var slot = Slot(reader, false);
+        if (slot < 0)
+        {
+            return false;
+        }
+
+        _items.Add((operation, slot));
+        _reduced[slot] = true;
+        _sums[slot] |= sum;
+        _extrema[slot] |= extrema;
+        return true;
+    }
+
     /// <summary>Finds or adds the slot of a table column.</summary>
     /// <param name="reader">Bound column reader.</param>
     /// <param name="integer">Whether only INTEGER and BIGINT are accepted.</param>
@@ -241,6 +257,11 @@ internal sealed partial class SqlVectorizedPlan
         if (_filter is not null)
         {
             selection = run.Selection.AsMemory(0, _filter.Evaluate(scan, null, run.Selection, run.Scratch, _mode, token));
+        }
+
+        if (_distinct is not null)
+        {
+            AccumulateDistinct(scan, run, selection, token);
         }
 
         if (_key >= 0)
@@ -303,7 +324,14 @@ internal sealed partial class SqlVectorizedPlan
         {
             if (_reduced[slot])
             {
-                run.Groups[slot].Add(keys, new(scan.Integers(slot), selection), _mode, token);
+                if (_columns[slot].Kind == SqlVectorizedKind.Double)
+                {
+                    GroupDoubles(keys, new(scan.Doubles(slot), selection), run, slot, token);
+                }
+                else
+                {
+                    run.Groups[slot].Add(keys, new(scan.Integers(slot), selection), _mode, token);
+                }
             }
         }
     }
@@ -318,14 +346,14 @@ internal sealed partial class SqlVectorizedPlan
         var states = new (long? Key, Int64Reduction Reduction)[_columns.Count][];
         for (var slot = 0; slot < states.Length; slot++)
         {
-            states[slot] = _reduced[slot] ? run.Groups[slot].ToArray() : [];
+            states[slot] = _reduced[slot] && _columns[slot].Kind != SqlVectorizedKind.Double ? run.Groups[slot].ToArray() : [];
         }
 
         var results = new List<object?[]>(groups.Length);
         for (var group = 0; group < groups.Length; group++)
         {
             token.ThrowIfCancellationRequested();
-            results.Add(Finish(run, groups[group].Reduction.Count, Box(groups[group].Key, _columns[_key].Kind), states, group));
+            results.Add(Finish(run, groups[group].Reduction.Count, groups[group].Key, states, group));
         }
 
         return results;
@@ -334,19 +362,30 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Builds the key and aggregate slots of one group.</summary>
     /// <param name="run">Execution state.</param>
     /// <param name="rows">Rows in the group.</param>
-    /// <param name="key">Boxed key; ignored for a global aggregate.</param>
+    /// <param name="key">Integral key, ignored for a global aggregate.</param>
     /// <param name="states">Grouped integer states by slot.</param>
     /// <param name="group">Group index.</param>
     /// <returns>Slots in the row engine's order: key, then aggregates.</returns>
-    private object?[] Finish(Run run, long rows, object? key, (long? Key, Int64Reduction Reduction)[][] states, int group)
+    private object?[] Finish(Run run, long rows, long? key, (long? Key, Int64Reduction Reduction)[][] states, int group)
     {
         var start = _key < 0 ? 0 : 1;
         var values = new object?[start + _items.Count];
-        values[0] = key;
+        if (_key >= 0)
+        {
+            values[0] = Box(key, _columns[_key].Kind);
+        }
+
         for (var index = 0; index < _items.Count; index++)
         {
             var (operation, slot) = _items[index];
-            values[start + index] = slot < 0 ? rows : Result(run, operation, slot, _key < 0 ? run.Integers[slot].Result : states[slot][group].Reduction);
+            values[start + index] = slot switch
+            {
+                < 0 => rows,
+                _ when operation == DistinctOperation => run.Distinct![slot]!.Count(key),
+                _ when _key < 0 => Result(run, operation, slot, run.Integers[slot].Result),
+                _ when _columns[slot].Kind == SqlVectorizedKind.Double => run.DoubleGroups![slot]!.Result(key, operation),
+                _ => Result(run, operation, slot, states[slot][group].Reduction),
+            };
         }
 
         return values;
@@ -393,19 +432,22 @@ internal sealed partial class SqlVectorizedPlan
     }
 
     /// <summary>Per-execution buffers and aggregate states.</summary>
-    private sealed class Run
+    private sealed partial class Run
     {
         /// <summary>Initializes a new instance of the <see cref="Run"/> class.</summary>
         /// <param name="slots">Column slots.</param>
         /// <param name="buffers">Filter scratch selections.</param>
         /// <param name="grouped">Whether to keep grouped states.</param>
-        internal Run(int slots, int buffers, bool grouped)
+        /// <param name="filtered">Whether the scan needs a selection buffer.</param>
+        internal Run(int slots, int buffers, bool grouped, bool filtered)
         {
-            Integers = new Int64Aggregate[slots];
-            Reals = new DoubleAggregate[slots];
-            Extrema = new SqlDoubleExtrema[slots];
-            Sums = new decimal[slots];
-            Counts = new long[slots];
+            Selection = filtered ? new int[SqlVectorizedScan.Capacity] : [];
+            var global = grouped ? 0 : slots;
+            Integers = new Int64Aggregate[global];
+            Reals = new DoubleAggregate[global];
+            Extrema = new SqlDoubleExtrema[global];
+            Sums = new decimal[global];
+            Counts = new long[global];
             Scratch = new int[buffers][];
             for (var index = 0; index < buffers; index++)
             {
@@ -420,7 +462,7 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         /// <summary>Gets the filter output.</summary>
-        internal int[] Selection { get; } = new int[SqlVectorizedScan.Capacity];
+        internal int[] Selection { get; }
 
         /// <summary>Gets the filter scratch selections.</summary>
         internal int[][] Scratch { get; }

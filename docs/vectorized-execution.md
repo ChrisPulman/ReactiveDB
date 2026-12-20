@@ -114,9 +114,9 @@ What this shows:
 `SqlExtensions` binds a SELECT over a SQL table (`SqlTable` passes its `SqlLayout`). [Direct column projections](SqlVectorizedScans.md) can filter and page batches while preserving source order. When the query groups or aggregates, `SqlAggregate.Vectorize` builds a `SqlVectorizedPlan` if every part is supported:
 
 - The source is a direct table scan, including multi-candidate index scans and sampling. Exact probes with at most one candidate avoid batch setup. Joins, derived tables, views, CTEs and other sources keep the row engine.
-- `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an INTEGER or BIGINT column and an integer literal in either order, `column BETWEEN literal AND literal`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) also accept numeric literals with fractional parts or exponents.
+- `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an INTEGER or BIGINT column and an integer literal in either order, `column BETWEEN literal AND literal`, `IS NULL`, `IS NOT NULL`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) also accept numeric literals with fractional parts or exponents.
 - There is no `GROUP BY`, or it names exactly one INTEGER or BIGINT column. Grouping sets keep the row engine.
-- Every aggregate is `COUNT(*)` or a plain `COUNT`, `SUM`, `AVG`, `MIN` or `MAX` of an INTEGER or BIGINT column, without `DISTINCT` or `FILTER`. A global aggregate may also use `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` of a DOUBLE column.
+- Global and grouped plans accept `COUNT(*)` and plain `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` over INTEGER, BIGINT and DOUBLE. [Integral distinct counts](vectorized-count-distinct.md) can share the scan with these reductions. Aggregate-level `FILTER` keeps the row engine.
 
 `HAVING`, expressions over aggregates, `ORDER BY`, `LIMIT`, `OFFSET` and `DISTINCT` on the output need no lowering: the plan returns the same key and aggregate slots as the row engine, and the existing output code projects them.
 
@@ -124,7 +124,7 @@ Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the ro
 
 ### DOUBLE semantics
 
-Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, using the target runtime’s conversion. For example, the next representable double above 1 converts to 1 on .NET 10 and remains greater than 1 on .NET 11. Equivalence is checked against the scalar engine on each target. [DOUBLE filters](DoublePredicates.md) recheck values near the comparison boundary with SQL numeric comparison. [DOUBLE extrema](sql-double-extrema.md) retain the first input when normalized keys tie, including signed zeros. Grouped DOUBLE aggregates still use the row engine.
+Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, using the target runtime’s conversion. For example, the next representable double above 1 converts to 1 on .NET 10 and remains greater than 1 on .NET 11. Equivalence is checked against the scalar engine on each target. [DOUBLE filters](DoublePredicates.md) recheck values near the comparison boundary with SQL numeric comparison. [DOUBLE extrema](sql-double-extrema.md) retain the first input when normalized keys tie, including signed zeros. Grouped DOUBLE aggregates maintain a count, sum and extrema per input slot and nullable integral key. Count-only queries skip decimal conversion, including for non-finite inputs.
 
 ### Cancellation and bounded work
 
@@ -135,6 +135,8 @@ The lowered plan consumes the same table enumerator, so the R10 scan yields (one
 `EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, projection`, `scan, filter, projection`, `scan, aggregate`, `scan, filter, aggregate`, `scan, grouped aggregate`, `scan, filter, grouped aggregate`) or `none`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
 
 ### Evidence
+
+`SqlVectorizedGroupedDoubleTests` and `SqlVectorizedDistinctTests` compare grouped and global results across execution modes. `SqlVectorizedSelectTests` exercises validity filters on full and previously filtered batches. `SqlVectorizedNullableAggregateBenchmarks` compares these aggregate paths with row execution on 65,536 readings.
 
 - **Equivalence:** `SqlVectorizedEquivalenceTests` runs every lowered shape on the row engine, the scalar reference kernels and the vector kernels (selected per flow with the internal `SqlVectorization` switch). It compares every value and its CLR type, for 0, 1, 2047, 2048 and 5000 rows. The data has nulls, negative values, BIGINT extremes, fractional doubles, null keys, an all-null column and empty filter results. It also checks 64-bit sums beyond the `long` range, DOUBLE NaN and overflow errors, and that unsupported shapes report `none` and keep their results.
 - **Cancellation:** `SqlVectorizedExecutionTests` cancels the statement token at record 3000, inside the second batch, for global, filtered and grouped plans. The row engine and both kernel modes stop at that record. A pre-canceled token reads no record. `SqlVectorizedPredicateTests` covers predicate parsing and the nesting bound.
@@ -151,13 +153,25 @@ One `ShortRun`-style pass of `SqlVectorizedBenchmarks` (same machine and caveats
 
 Both paths allocate a fixed amount per statement. The lowered plan allocates more because of its fixed column and selection buffers. Most of the remaining time is reading records from the table snapshot.
 
+### Nullable aggregate measurements
+
+A Windows x64 .NET 10 in-process run of `SqlVectorizedNullableAggregateBenchmarks` used 65,536 rows, 16 groups, 3 warmups and 12 measurement iterations. The table reports median time and managed allocation per statement. Global distinct timing varied substantially on the row engine, so these numbers are specific to this workload.
+
+| Query | Row median | Batch median | Row allocation | Batch allocation |
+| --- | ---: | ---: | ---: | ---: |
+| Integral distinct count | 14.43 ms | 8.68 ms | 21.14 KiB | 28.00 KiB |
+| Grouped DOUBLE count, sum, average and extrema | 34.67 ms | 15.21 ms | 57.17 KiB | 66.74 KiB |
+| Grouped integral distinct count | 16.25 ms | 11.72 ms | 146.99 KiB | 158.03 KiB |
+
+The batch path trades additional per-statement memory for lower measured time. Unfiltered queries skip the selection buffer. Grouped queries omit global reduction storage. Distinct sets grow with value cardinality, and grouped state grows with the number of groups.
+
 ## Not lowered
 
 These are outside the lowered shapes. They run on the row engine, which remains the reference path:
 
 1. Computed projections, joins, SQL sort and top-N, distinct, windows, set operations and recursion.
-2. Grouped DOUBLE aggregates, predicates on text, decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
-3. Multi-column and expression grouping keys, grouping sets, and aggregates with `DISTINCT`, `FILTER` or ordering.
+2. Predicates on text, decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
+3. Multi-column and expression grouping keys, grouping sets, and aggregates with `FILTER`, ordering or `DISTINCT` outside integral `COUNT`.
 4. CSV, JSON, Parquet, view, CTE and derived-table sources.
 
 ### Measurement limits
