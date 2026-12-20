@@ -26,6 +26,9 @@ public sealed class ParquetField
     /// <summary>Gets the field name.</summary>
     public string Name { get; }
 
+    /// <summary>Gets the optional stable schema field identifier.</summary>
+    public int? FieldId { get; private init; }
+
     /// <summary>Gets a value indicating whether the field is REQUIRED rather than OPTIONAL.</summary>
     public bool IsRequired { get; private init; }
 
@@ -130,8 +133,13 @@ public sealed class ParquetField
     /// <summary>Returns a REQUIRED copy of this field. Writing a null value to it throws <see cref="ArgumentException"/>.</summary>
     /// <returns>The required field.</returns>
     public ParquetField AsRequired() =>
-        new(Name, Kind, Children) { ClrType = ClrType, Precision = Precision, Scale = Scale, Unit = Unit, IsAdjustedToUtc = IsAdjustedToUtc, IsRequired = true };
+        new(Name, Kind, Children) { ClrType = ClrType, Precision = Precision, Scale = Scale, Unit = Unit, IsAdjustedToUtc = IsAdjustedToUtc, IsRequired = true, FieldId = FieldId };
 
+    /// <summary>Returns a copy carrying a stable Parquet schema field identifier.</summary>
+    /// <param name="fieldId">Signed 32-bit identifier encoded in the schema.</param>
+    /// <returns>A copy preserving the field shape and requiredness.</returns>
+    public ParquetField WithFieldId(int fieldId) =>
+        new(Name, Kind, Children) { ClrType = ClrType, Precision = Precision, Scale = Scale, Unit = Unit, IsAdjustedToUtc = IsAdjustedToUtc, IsRequired = IsRequired, FieldId = fieldId };
     /// <summary>Validates a nonempty uniquely named field list.</summary>
     /// <param name="fields">Fields to copy.</param>
     /// <returns>A detached array.</returns>

@@ -252,6 +252,10 @@ public static partial class Parquet
         if (node.Children.Length == 0)
         {
             WriteLeafElement(field, element, node.Levels.Required);
+            if (field.FieldId is { } leafId)
+            {
+                element.Int(9, leafId);
+            }
             elements.Add(element.Finish());
             return;
         }
@@ -267,6 +271,11 @@ public static partial class Parquet
             element.Int(WriteValue6, list ? WriteValue3 : 1);
             var logical = new WriteCompact();
             logical.Struct(list ? WriteValue3 : WriteValue2, [0]);
+            if (field.FieldId is { } collectionId)
+            {
+                element.Int(9, collectionId);
+            }
+
             element.Struct(Logical10, logical.Finish());
             elements.Add(element.Finish());
             var repeated = new WriteCompact();
@@ -277,6 +286,11 @@ public static partial class Parquet
         }
         else
         {
+            if (field.FieldId is { } groupId)
+            {
+                element.Int(9, groupId);
+            }
+
             elements.Add(element.Finish());
         }
 
