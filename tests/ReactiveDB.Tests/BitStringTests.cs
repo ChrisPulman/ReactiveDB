@@ -16,7 +16,7 @@ public sealed class BitStringTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task Values() => GroupingAssertions.CheckAsync(
         "SELECT bitstring('1010',7), bit_position('010','1110101'), get_bit('0110010',2), set_bit('0110010',2,0)",
-        [["0001010", FirstPosition, 1, "0100010"]]);
+        [[BitString.Parse("0001010"), FirstPosition, 1, BitString.Parse("0100010")]]);
 
     /// <summary>Checks boundary positions and null propagation.</summary>
     /// <returns>Test completion.</returns>
@@ -25,7 +25,7 @@ public sealed class BitStringTests
     public Task Boundaries() => GroupingAssertions.CheckAsync(
         "SELECT bitstring('10',2), bit_position('11','0010'), bit_position('','10'), get_bit('10',0), set_bit('10',1,1), bitstring(NULL,3), get_bit('1',NULL)"
         + ", set_bit('1',0,NULL)",
-        [["10", 0, 1, 1, "11", null, null, null]]);
+        [[BitString.Parse("10"), 0, 1, 1, BitString.Parse("11"), null, null, null]]);
 
     /// <summary>Rejects invalid arguments.</summary>
     /// <returns>Test completion.</returns>

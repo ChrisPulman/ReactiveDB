@@ -8,6 +8,8 @@ using ReactiveUI.Primitives.Async;
 
 await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
+
 var table = new Table<int, int>(static value => value);
 
 var input = new Table<int, int>(static value => value);
@@ -124,6 +126,8 @@ const string aggregateQuery = "SELECT SUM(id) AS total FROM numbers WHERE id BET
 var group = await filtered.QuerySql(aggregateQuery, columns).SingleAsync().ConfigureAwait(false);
 
 await Smoke.SeriesChecks.VerifyAsync(database.Current).ConfigureAwait(false);
+
+await Smoke.BitStringChecks.VerifyAsync().ConfigureAwait(false);
 
 var lag = await current.Lag(static _ => 0, static x => x).CountAsync().ConfigureAwait(false);
 

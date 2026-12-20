@@ -90,8 +90,8 @@ internal sealed class SqlBitStringAggregate
     }
 
     /// <summary>Materializes the occupied positions.</summary>
-    /// <returns>Bit characters.</returns>
-    internal string Result()
+    /// <returns>Packed occupied bits.</returns>
+    internal BitString Result()
     {
         var low = _lower ?? Int128.MaxValue;
         var high = _upper ?? Int128.MinValue;
@@ -102,14 +102,17 @@ internal sealed class SqlBitStringAggregate
         }
 
         Validate(low, high);
-        var result = new char[(int)(high - low + 1)];
-        Array.Fill(result, '0');
+        const int bitsPerByte = 8;
+        const int highBit = 0x80;
+        var length = (int)(high - low + 1);
+        var result = new byte[((length - 1) / bitsPerByte) + 1];
         foreach (var value in _positions)
         {
-            result[(int)(value - low)] = '1';
+            var index = (int)(value - low);
+            result[index / bitsPerByte] |= (byte)(highBit >> (index % bitsPerByte));
         }
 
-        return new(result);
+        return new(result, length);
     }
 
     /// <summary>Rejects reversed and unrepresentable ranges.</summary>

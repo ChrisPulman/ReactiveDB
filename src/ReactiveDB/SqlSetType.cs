@@ -192,6 +192,11 @@ internal static class SqlSetType
     /// <returns>Shared scalar name or null for unsupported types.</returns>
     private static string? Scalar(in SqlTypeInfo a, in SqlTypeInfo b)
     {
+        if (a.Name == "BIT" || b.Name == "BIT")
+        {
+            return a.Name == b.Name ? "BIT" : null;
+        }
+
         var left = Priority(a);
         var right = Priority(b);
         if (left < 0 || right < 0)

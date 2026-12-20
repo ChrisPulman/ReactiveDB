@@ -15,7 +15,7 @@ public sealed class ListBitStringTests
         const string sql = "SELECT list_aggregate([1,NULL,3,3], 'bitstring_agg'), "
             + "list_aggregate([1,3], 'bitstring_agg', 0, 4), list_bitstring_agg([1,3]), "
             + "list_bitstring_agg([1,3],0,4), list_bitstring_agg(NULL), list_bitstring_agg([]), list_bitstring_agg([NULL])";
-        await GroupingAssertions.CheckAsync(sql, [["101", "01010", "101", "01010", null, null, null]]);
+        await GroupingAssertions.CheckAsync(sql, [[BitString.Parse("101"), BitString.Parse("01010"), BitString.Parse("101"), BitString.Parse("01010"), null, null, null]]);
     }
 
     /// <summary>Rejects incomplete bounds and out of range positions.</summary>

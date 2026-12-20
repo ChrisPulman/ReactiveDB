@@ -85,6 +85,17 @@ internal static class SqlSortKey
     /// <param name="descending">Reverse scalar order.</param>
     private static void AppendValue(List<byte> output, object value, bool descending)
     {
+        if (value is BitString bits)
+        {
+            // A shorter prefix sorts first unless both values occupy the same packed bytes.
+            // In that case the number of valid bits in the last byte breaks the tie.
+            const int bitsPerByte = 8;
+            AppendPayload(output, bits.Bytes, descending);
+            var tail = (byte)(((bits.Length - 1) % bitsPerByte) + 1);
+            output.Add(descending ? (byte)~tail : tail);
+            return;
+        }
+
         var payload = Payload(value);
         if (value is string or Blob)
         {
@@ -102,7 +113,7 @@ internal static class SqlSortKey
     /// <param name="output">Destination.</param>
     /// <param name="payload">Ascending bytes.</param>
     /// <param name="descending">Whether to reverse byte order.</param>
-    private static void AppendPayload(List<byte> output, byte[] payload, bool descending)
+    private static void AppendPayload(List<byte> output, ReadOnlySpan<byte> payload, bool descending)
     {
         foreach (var item in payload)
         {
