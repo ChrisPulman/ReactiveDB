@@ -29,7 +29,7 @@ Export a consistent standalone database with the source database's backup/export
 
 The reader supports 512 through 65536-byte pages, reserved page tails, rowid table interior/leaf pages, overflow chains, all ordinary record serial types, UTF-8, UTF-16LE, and UTF-16BE. Invalid text bytes are rejected. Bounds and page references are checked before accessing fields. Cycles and duplicate page ownership within a traversal are rejected. Traversals are limited to one million visited pages, 64 tree levels, 32767 values per record, and 64 MiB per record. Memory includes the visited-page set, pending tree frontier, one active page, and one decoded record; whole tables are not buffered.
 
-WITHOUT ROWID tables, index traversal, virtual table storage, WAL replay, journal recovery, encryption, live database reads, schema interpretation, and SQL ingestion/migration are outside this API. Unsupported storage layouts fail explicitly. Bounds checking does not constitute a complete SQLite integrity check. Do not concurrently dispose a reader while enumerating its data.
+Use [`ReadWithoutRowIdAsync`](SQLiteWithoutRowId.md) for primary-key storage. The reader visits records in interior pages and leaves. Arbitrary secondary index scans, virtual table storage, WAL replay, journal recovery, encryption, live database reads, schema interpretation, and SQL ingestion/migration are outside this API. Unsupported storage layouts fail explicitly. Bounds checking does not constitute a complete SQLite integrity check. Do not concurrently dispose a reader while enumerating its data.
 
 ## Verification and microbenchmarks
 

@@ -10,6 +10,11 @@ await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
 
+if (!await Smoke.SqliteIndexChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+
 var table = new Table<int, int>(static value => value);
 
 var input = new Table<int, int>(static value => value);

@@ -28,10 +28,7 @@ typed parameters, temporary definitions and lexical scoping across nested querie
 ### Interoperability boundary
 
 - [SQLite snapshots](SqliteSnapshots.md) support offline, read-only schema and
-  rowid table access. [Typed migration](SqliteMigration.md) imports one table
-  at a time into an explicitly defined destination. Live SQLite access, WAL
-  replay, writing back, automatic schema translation, virtual tables and
-  `WITHOUT ROWID` tables remain outside this path.
+  table access for rowid and [`WITHOUT ROWID` tables](SQLiteWithoutRowId.md). [Typed migration](SqliteMigration.md) imports one table at a time into an explicitly defined destination. WAL replay, writing back, automatic schema translation and virtual tables remain outside the snapshot reader. Live access uses the separate SQLite adapter.
 - [SQL file transfers](sql-copy.md) cover CSV, JSON, JSON Lines and Parquet
   under a host-configured local root. `COPY FROM` accepts ordered file lists
   and leaf globs in one atomic insert. SQL `COPY` has a narrower type range than

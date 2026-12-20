@@ -5,6 +5,7 @@
     <PublishAot>true</PublishAot>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../tests/ReactiveDB.Tests/SqliteIndexFixtures.cs" Link="SqliteIndexFixtures.cs" />
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
   </ItemGroup>
 </Project>

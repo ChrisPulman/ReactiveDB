@@ -3440,6 +3440,18 @@ A local snapshot cannot promise a distributed snapshot. A connector must state w
 
 **Proposed** uses a columnar interprocess protocol for external workers. Worker crash aborts the statement, releases buffers and reports a language execution error. Retrying effectful functions requires application consent. Stored SQL references function signatures and deployment identities, never executable language source requiring runtime compilation inside the engine.
 
+#### 19.5.1 Managed SQLite snapshot migration
+
+**Target** extends the managed SQLite format 3 snapshot reader to `WITHOUT ROWID` tables. `SqliteSnapshot.ReadWithoutRowIdAsync` returns `IAsyncEnumerable<IReadOnlyList<object?>>`, with each record's values in SQLite's physical primary-key-first order. This order need not match the declared column order; the caller must interpret the approved source schema and map each position explicitly. Values retain the reader's physical storage-class representations: `null`, `long`, `double`, `string` and `byte[]`. No synthetic rowid is supplied.
+
+Traverse the index B-tree in key order, emitting records from both interior and leaf cells exactly once, and reconstruct payloads spanning overflow pages. Apply the existing snapshot reader's bounds: at most one million visited pages, 64 tree levels, 32767 values and 64 MiB per record. Reject invalid page references, truncated or malformed cells and records, overflow cycles, and duplicate page ownership rather than returning partial data as a successful enumeration. These checks are not a complete integrity check.
+
+The input remains a caller-provided immutable standalone snapshot. The reader does not coordinate live writers, replay WAL, recover journals, interpret schema SQL or access virtual-table storage. Unsupported layouts fail explicitly. The caller is responsible for obtaining a consistent snapshot and for mapping schema semantics, including defaults and conversions.
+
+`SqliteMigration.ImportWithoutRowIdAsync` mirrors `ImportAsync` for both `Database` and `DatabaseFile`, except that its converter receives the physical value list. It uses the same options, validation, batching, cancellation, results, ownership and publication semantics. Atomic failure publishes nothing; non-atomic failure can leave earlier batches committed. The caller defines the destination schema and constructs independent immutable typed rows and keys; schema objects and constraints are not automatically translated.
+
+Acceptance requires a multi-level `WITHOUT ROWID` fixture containing records in interior and leaf pages, composite primary keys, nulls and overflow payloads. Enumeration must return every expected record once in physical key order and preserve its physical value order. Migration must verify explicit mapping, column and row count validation, atomic rollback and non-atomic partial publication. Corrupt page, cell and overflow references, cycles, truncation and limit violations must fail, and cancellation must honor the same publication boundaries as `ImportAsync`.
+
 ### 19.6 Spatial and geospatial capability
 
 **Target** includes geometry construction, parsing, serialization, measurements, predicates, coordinate transformation and spatial joins. Implement managed algorithms and versioned coordinate-reference data. Required representations include WKT, WKB and GeoJSON with explicit handling of empty geometries, collections, dimensionality and coordinate reference metadata.

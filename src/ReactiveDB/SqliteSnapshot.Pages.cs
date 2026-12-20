@@ -89,7 +89,7 @@ public sealed partial class SqliteSnapshot
         var kind = page[start];
         if (kind is IndexInterior or IndexLeaf)
         {
-            throw new NotSupportedException("Index b-trees, including WITHOUT ROWID tables, are unsupported.");
+            throw new NotSupportedException("Use ReadWithoutRowIdAsync for tables stored as index b-trees.");
         }
 
         if (kind is not TableInterior and not TableLeaf)
@@ -161,32 +161,33 @@ public sealed partial class SqliteSnapshot
                     throw new InvalidDataException("SQLite record exceeds the allocation limit.");
                 }
 
-                var payload = await ReadPayloadAsync(page, offset, (int)length, visited, cancellationToken).ConfigureAwait(false);
-                yield return new SqliteRow(rowid, DecodeRecord(payload));
+                var payload = await ReadPayloadAsync(page, offset, (int)length, visited, false, cancellationToken).ConfigureAwait(false);
+                yield return new SqliteRow(rowid, DecodeRecord(payload.Span));
             }
         }
     }
 
-    /// <summary>Copies local payload bytes and follows the exact overflow chain.</summary>
+    /// <summary>Copies table or index payload bytes and follows the exact overflow chain.</summary>
     /// <param name="page">Page input.</param>
     /// <param name="offset">Offset input.</param>
     /// <param name="length">Length input.</param>
     /// <param name="visited">Visited input.</param>
+    /// <param name="index">Whether the cell belongs to an index b-tree.</param>
     /// <param name="cancellationToken">CancellationToken input.</param>
     /// <returns>Complete record payload.</returns>
     /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
-    private async ValueTask<byte[]> ReadPayloadAsync(byte[] page, int offset, int length, HashSet<uint> visited, CancellationToken cancellationToken)
+    private async ValueTask<ReadOnlyMemory<byte>> ReadPayloadAsync(byte[] page, int offset, int length, HashSet<uint> visited, bool index, CancellationToken cancellationToken)
     {
-        var local = LocalPayloadLength(length);
+        var local = LocalPayloadLength(length, index);
         Require(offset, local, _usable);
-        var payload = new byte[length];
-        page.AsSpan(offset, local).CopyTo(payload);
         if (local == length)
         {
-            return payload;
+            return page.AsMemory(offset, length);
         }
 
         Require(offset + local, sizeof(uint), _usable);
+        var payload = new byte[length];
+        page.AsSpan(offset, local).CopyTo(payload);
         var overflow = BinaryPrimitives.ReadUInt32BigEndian(page.AsSpan(offset + local));
         var written = local;
         while (written < length)
@@ -207,19 +208,21 @@ public sealed partial class SqliteSnapshot
         return payload;
     }
 
-    /// <summary>Computes the format-defined table-leaf local payload length.</summary>
+    /// <summary>Computes the format-defined table or index local payload length.</summary>
     /// <param name="length">Length input.</param>
+    /// <param name="index">Whether the cell belongs to an index b-tree.</param>
     /// <returns>Local payload byte count.</returns>
-    private int LocalPayloadLength(int length)
+    private int LocalPayloadLength(int length, bool index)
     {
-        if (length <= _usable - MaximumPayloadAdjustment)
+        var maximum = index ? ((_usable - InteriorHeaderBytes) * MaximumFraction / PayloadFractionDenominator) - MinimumPayloadAdjustment : _usable - MaximumPayloadAdjustment;
+        if (length <= maximum)
         {
             return length;
         }
 
         var minimum = ((_usable - InteriorHeaderBytes) * MinimumFraction / PayloadFractionDenominator) - MinimumPayloadAdjustment;
         var local = minimum + ((length - minimum) % (_usable - sizeof(uint)));
-        return local > _usable - MaximumPayloadAdjustment ? minimum : local;
+        return local > maximum ? minimum : local;
     }
 
     /// <summary>Checks one cell offset against the content region.</summary>

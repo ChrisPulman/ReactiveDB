@@ -9,7 +9,7 @@ using System.Text;
 namespace ReactiveDB;
 
 /// <summary>Reads immutable, standalone SQLite format 3 snapshots without native code.</summary>
-/// <remarks>Does not recover journals, apply WAL, interpret SQL definitions, or read WITHOUT ROWID tables.
+/// <remarks>Does not recover journals, apply WAL or interpret SQL definitions.
 /// The caller must supply a consistent snapshot and keep a supplied stream immutable until disposal.</remarks>
 [DebuggerDisplay("Pages = {PageCount}, PageSize = {PageSize}")]
 public sealed partial class SqliteSnapshot : IAsyncDisposable
@@ -135,6 +135,18 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
         return ReadTableCoreAsync(tableName, cancellationToken);
     }
 
+    /// <summary>Streams WITHOUT ROWID records in primary-key order with primary-key fields first.</summary>
+    /// <param name="tableName">Table name, matched without case sensitivity.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Physical key-first records.</returns>
+    /// <exception cref="ArgumentException">The name is empty or does not identify a table.</exception>
+    /// <exception cref="NotSupportedException">The table does not have index-tree storage.</exception>
+    public IAsyncEnumerable<IReadOnlyList<object?>> ReadWithoutRowIdAsync(string tableName, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
+        return ReadIndexTreeAsync(tableName, cancellationToken);
+    }
+
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
@@ -175,13 +187,37 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
     /// <exception cref="NotSupportedException">The storage layout is unsupported.</exception>
     private async IAsyncEnumerable<SqliteRow> ReadTableCoreAsync(string tableName, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        SqliteSchemaEntry? table = null;
-        await foreach (var entry in ReadSchemaAsync(cancellationToken).ConfigureAwait(false))
+        var root = await ResolveTableRootAsync(tableName, cancellationToken).ConfigureAwait(false);
+        await foreach (var row in ReadTreeAsync(root, cancellationToken).ConfigureAwait(false))
         {
-            if (entry.Type == "table" && string.Equals(entry.Name, tableName, StringComparison.OrdinalIgnoreCase))
+            yield return row;
+        }
+    }
+
+    /// <summary>Resolves shared table storage metadata.</summary>
+    /// <param name="tableName">Requested table name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The physical root page.</returns>
+    /// <exception cref="ArgumentException">The table was not found.</exception>
+    /// <exception cref="NotSupportedException">The table has no physical storage.</exception>
+    private async ValueTask<uint> ResolveTableRootAsync(string tableName, CancellationToken cancellationToken)
+    {
+        SqliteSchemaEntry? table = null;
+        var cursor = ReadSchemaAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
+        try
+        {
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
-                table = entry;
+                var entry = cursor.Current;
+                if (entry.Type == "table" && string.Equals(entry.Name, tableName, StringComparison.OrdinalIgnoreCase))
+                {
+                    table = entry;
+                }
             }
+        }
+        finally
+        {
+            await cursor.DisposeAsync().ConfigureAwait(false);
         }
 
         if (table is null)
@@ -191,13 +227,10 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
 
         if (table.RootPage == 0)
         {
-            throw new NotSupportedException("Virtual tables do not have readable rowid storage.");
+            throw new NotSupportedException("Virtual tables do not have readable physical storage.");
         }
 
-        await foreach (var row in ReadTreeAsync(table.RootPage, cancellationToken).ConfigureAwait(false))
-        {
-            yield return row;
-        }
+        return table.RootPage;
     }
 
     /// <summary>Validates one catalog record.</summary>
