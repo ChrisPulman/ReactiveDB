@@ -18,26 +18,31 @@ public static partial class Parquet
     /// <exception cref="ArgumentException">A stream or alias is invalid.</exception>
     /// <exception cref="KeyNotFoundException">A requested identifier is absent.</exception>
     /// <exception cref="FormatException">A requested identifier identifies multiple fields.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadByFieldIdAsync(
         Stream source,
         IReadOnlyDictionary<string, int> projection,
+        CancellationToken cancellationToken) =>
+        ReadByFieldIdCore(source, projection, null, cancellationToken);
+
+    /// <summary>Reads selected fields by schema identifier, independently of their stored names.</summary>
+    /// <param name="source">Readable seekable caller-owned stream.</param>
+    /// <param name="projection">Output aliases and required schema identifiers.</param>
+    /// <param name="limits">Per-enumeration read limits.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Rows keyed by the supplied aliases.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">A stream or alias is invalid.</exception>
+    /// <exception cref="KeyNotFoundException">A requested identifier is absent.</exception>
+    /// <exception cref="FormatException">A requested identifier identifies multiple fields.</exception>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadByFieldIdAsync(
+        Stream source,
+        IReadOnlyDictionary<string, int> projection,
+        ParquetReadLimits limits,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(projection);
-        if (!source.CanRead || !source.CanSeek)
-        {
-            throw new ArgumentException("The stream must be readable and seekable.", nameof(source));
-        }
-
-        var requested = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var entry in projection)
-        {
-            ArgumentException.ThrowIfNullOrEmpty(entry.Key);
-            requested.Add(entry.Key, entry.Value);
-        }
-
-        return ReadRowsAsync(source, cancellationToken, identifiers: requested);
+        ArgumentNullException.ThrowIfNull(limits);
+        return ReadByFieldIdCore(source, projection, limits, cancellationToken);
     }
 
     /// <summary>Maps selected physical fields to requested output aliases.</summary>
@@ -111,23 +116,54 @@ public static partial class Parquet
         return new(rows, leaves);
     }
 
+    /// <summary>Reads selected fields by schema identifier, independently of their stored names.</summary>
+    /// <param name="source">Readable seekable caller-owned stream.</param>
+    /// <param name="projection">Output aliases and required schema identifiers.</param>
+    /// <param name="limits">Per-enumeration read limits.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Rows keyed by the supplied aliases.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">A stream or alias is invalid.</exception>
+    /// <exception cref="KeyNotFoundException">A requested identifier is absent.</exception>
+    /// <exception cref="FormatException">A requested identifier identifies multiple fields.</exception>
+    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadByFieldIdCore(
+        Stream source,
+        IReadOnlyDictionary<string, int> projection,
+        ParquetReadLimits? limits,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(projection);
+        if (!source.CanRead || !source.CanSeek)
+        {
+            throw new ArgumentException("The stream must be readable and seekable.", nameof(source));
+        }
+
+        var requested = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in projection)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(entry.Key);
+            requested.Add(entry.Key, entry.Value);
+        }
+
+        return ReadRowsAsync(source, cancellationToken, identifiers: requested, limits: limits);
+    }
+
     /// <summary>Prepares identifier selection using the already validated file layout.</summary>
     /// <param name="prepared">Decoded file metadata and layout.</param>
     /// <param name="identifiers">Optional requested identities.</param>
     /// <param name="projection">Existing nested projection.</param>
-    /// <param name="flatProjection">Existing flat projection.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>Physical projections and optional alias bindings.</returns>
     private static (NestedProjection? Nested, int[]? Flat, Dictionary<string, IReadOnlyList<string>>? Bindings) PrepareIdentifierProjection(
         in PreparedRead prepared,
         Dictionary<string, int>? identifiers,
         NestedProjection? projection,
-        int[]? flatProjection,
         CancellationToken token)
     {
         if (identifiers is null)
         {
-            return (projection, flatProjection, null);
+            return (projection, null, null);
         }
 
         var (raw, schema, plan) = prepared.Layout;
@@ -288,8 +324,10 @@ public static partial class Parquet
     /// <summary>Validated file layout and metadata shared across the projection and row reader.</summary>
     /// <param name="Footer">Footer and data boundary.</param>
     /// <param name="Layout">Validated row plan.</param>
+    /// <param name="Budget">Shared limits for the current enumeration.</param>
     [System.Diagnostics.DebuggerDisplay("Fields = {Layout.Schema.Count}")]
     private readonly record struct PreparedRead(
         (Dictionary<int, object> Metadata, long Start) Footer,
-        (List<object> Schema, List<ParquetSchemaRow> Rows, ParquetNestedPlan? Plan) Layout);
+        (List<object> Schema, List<ParquetSchemaRow> Rows, ParquetNestedPlan? Plan) Layout,
+        ParquetReadBudget Budget);
 }

@@ -44,7 +44,14 @@ public sealed class ArrowAllocationLimitTests
         await using var input = new HeaderStream(header);
         var limits = new ArrowReadLimits(header.Length + DeclaredBytes - 1, 1, 1);
         await using var iterator = ArrowIpc.ReadBatchesAsync(input, limits, CancellationToken.None).GetAsyncEnumerator();
-        await Assert.That(async () => await iterator.MoveNextAsync()).Throws<InvalidDataException>();
+
+        // The in-memory input completes synchronously, so the whole decode stays on this thread.
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var pending = iterator.MoveNextAsync();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        await Assert.That(pending.IsCompleted).IsTrue();
+        await Assert.That(async () => await pending).Throws<InvalidDataException>();
+        await Assert.That(allocated).IsLessThan((long)DeclaredBytes);
         await Assert.That(input.Position).IsEqualTo((long)header.Length);
     }
 

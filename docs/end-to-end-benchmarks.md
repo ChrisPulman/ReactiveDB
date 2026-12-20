@@ -43,6 +43,28 @@ Each class loads the dataset during `[GlobalSetup]`, which is excluded from meas
 - **Memory allowance:** unconstrained. No workload exceeds resident memory.
 - **Write journal:** write cycles add journal segments for the whole run. The temporary directory is deleted at cleanup.
 
+### Repeated point queries
+
+The fixture keeps the same 64 SQL string instances between iterations. For a direct
+integral primary-key lookup, ReactiveDB can reuse the parsed table name, predicate
+and projection while the resolved text stays alive. Every execution checks the
+key type and binds column selectors against the caller's snapshot. The weak cache
+contains no database, row, cancellation token or transaction. Constructing a new
+string with identical characters can require a fresh parse.
+
+The Windows x64 .NET 10 short gate compared revision `0025fb90` with the
+point-query change in isolation. Four alternating rounds at 16,384 orders gave
+the following medians per operation, including all queries in the operation.
+
+| Workload | Before | After | Before B/op | After B/op |
+| --- | ---: | ---: | ---: | ---: |
+| 64 sequential lookups | 243.18 µs | 70.84 µs | 130,384 | 53,584 |
+| Four readers × 64 lookups | 412.96 µs | 130.28 µs | 691,354 | 215,928 |
+
+These observations cover retained query text on one development machine under
+concurrent build load. Measure freshly generated SQL separately when sizing a
+deployment. The CI gate compares each platform with its own baseline.
+
 ## Measurements
 
 `EndToEndConfig` enables `MemoryDiagnoser`. It adds Min, P50, P95, Max and Op/s columns and exports full JSON, CSV and GitHub Markdown. The percentile columns summarize per-iteration operation means. They are not per-request latency percentiles. Throughput is operations per second for the composite operation described above. Allocation is bytes per operation, together with Gen0 and Gen1 collection counts.

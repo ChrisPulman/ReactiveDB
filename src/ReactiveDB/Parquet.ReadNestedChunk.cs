@@ -19,15 +19,39 @@ public static partial class Parquet
     /// <exception cref="ArgumentException">The stream cannot be used.</exception>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     /// <exception cref="FormatException">Metadata is invalid.</exception>
-    internal static async Task<(byte[] Data, string Type, int Width, int Codec, int ValueCount, Dictionary<int, object> Field, long Physical)> ReadNestedChunkAsync(
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task<(byte[] Data, string Type, int Width, int Codec, int ValueCount, Dictionary<int, object> Field, long Physical)> ReadNestedChunkAsync(
         Stream source,
         object fieldValue,
         object chunkValue,
         ParquetNestedLeaf leaf,
         long rows,
         long footerStart,
+        CancellationToken cancellationToken) =>
+        ReadNestedChunkCoreAsync(source, fieldValue, chunkValue, leaf, (rows, footerStart), new(null), cancellationToken);
+
+    /// <summary>Reads raw bytes and conversion metadata without decoding pages.</summary>
+    /// <param name="source">Caller-owned readable seekable stream.</param>
+    /// <param name="fieldValue">Physical schema element.</param>
+    /// <param name="chunkValue">Column chunk metadata.</param>
+    /// <param name="leaf">Planned physical path.</param>
+    /// <param name="bounds">Logical row count and exclusive end of data.</param>
+    /// <param name="budget">Cumulative decode allowance.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Raw bytes, physical type, width, codec, value count and conversion schema.</returns>
+    /// <exception cref="ArgumentException">The stream cannot be used.</exception>
+    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+    /// <exception cref="FormatException">Metadata is invalid.</exception>
+    private static async Task<(byte[] Data, string Type, int Width, int Codec, int ValueCount, Dictionary<int, object> Field, long Physical)> ReadNestedChunkCoreAsync(
+        Stream source,
+        object fieldValue,
+        object chunkValue,
+        ParquetNestedLeaf leaf,
+        (long Rows, long FooterStart) bounds,
+        ParquetReadBudget budget,
         CancellationToken cancellationToken)
     {
+        var (rows, footerStart) = bounds;
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(leaf);
         cancellationToken.ThrowIfCancellationRequested();
@@ -60,6 +84,7 @@ public static partial class Parquet
 
         ReadUuidOrConvert(field, physical, width, []);
         var (start, size) = ReadChunkBounds(detail, footerStart);
+        budget.ConsumeValues(count);
         var data = new byte[(int)size];
         source.Position = start;
         await source.ReadExactlyAsync(data, cancellationToken).ConfigureAwait(false);

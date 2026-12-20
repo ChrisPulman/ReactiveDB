@@ -20,5 +20,14 @@ public static class ParquetQueryExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryParquetAsync(string sql, CancellationToken cancellationToken) =>
             Parquet.QueryParquetAsync(source, sql, cancellationToken);
+
+        /// <summary>Executes SQL over the stream using the supplied read limits.</summary>
+        /// <param name="sql">The SELECT query.</param>
+        /// <param name="limits">File size and cumulative decoding limits per enumeration.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The query rows.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryParquetAsync(string sql, ParquetReadLimits limits, CancellationToken cancellationToken) =>
+            Parquet.QueryParquetAsync(source, sql, limits, cancellationToken);
     }
 }

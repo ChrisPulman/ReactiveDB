@@ -53,32 +53,49 @@ internal static partial class ParquetPages
     /// <param name="token">The token value.</param>
     /// <returns>The decoded result.</returns>
     /// <exception cref="FormatException">Invalid page data.</exception>
-    internal static object?[] Decode(byte[] data, string type, int width, bool optional, int codec, int count, CancellationToken token)
-    {
-        try
-        {
-            return DecodeCore(data, type, width, optional, codec, count, token);
-        }
-        catch (InvalidDataException exception)
-        {
-            throw new FormatException("Invalid encoded page.", exception);
-        }
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static object?[] Decode(byte[] data, string type, int width, bool optional, int codec, int count, CancellationToken token) =>
+        DecodeBounded(data, type, width, optional, codec, (count, new ParquetReadBudget(null)), token);
 
-    /// <summary>Decode physical page data.</summary>
+    /// <summary>Decodes flat pages against a shared scan budget.</summary>
     /// <param name="data">The data value.</param>
     /// <param name="type">The type value.</param>
     /// <param name="width">The width value.</param>
     /// <param name="optional">The optional value.</param>
     /// <param name="codec">The codec value.</param>
-    /// <param name="count">The count value.</param>
+    /// <param name="bounds">Expected physical value count and shared scan budget.</param>
     /// <param name="token">The token value.</param>
     /// <returns>The decoded result.</returns>
     /// <exception cref="FormatException">Invalid page data.</exception>
-    private static object?[] DecodeCore(byte[] data, string type, int width, bool optional, int codec, int count, CancellationToken token)
+    /// <exception cref="InvalidDataException">A configured scan limit was exceeded.</exception>
+    internal static object?[] DecodeBounded(byte[] data, string type, int width, bool optional, int codec, (int Count, ParquetReadBudget Budget) bounds, CancellationToken token)
+    {
+        try
+        {
+            return DecodeCore(data, type, width, optional, codec, bounds, token);
+        }
+        catch (InvalidDataException exception) when (!bounds.Budget.Exceeded)
+        {
+            throw new FormatException("Invalid encoded page.", exception);
+        }
+    }
+
+    /// <summary>Decodes flat pages against a shared scan budget.</summary>
+    /// <param name="data">The data value.</param>
+    /// <param name="type">The type value.</param>
+    /// <param name="width">The width value.</param>
+    /// <param name="optional">The optional value.</param>
+    /// <param name="codec">The codec value.</param>
+    /// <param name="bounds">Expected physical value count and shared scan budget.</param>
+    /// <param name="token">The token value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    /// <exception cref="InvalidDataException">A configured scan limit was exceeded.</exception>
+    private static object?[] DecodeCore(byte[] data, string type, int width, bool optional, int codec, (int Count, ParquetReadBudget Budget) bounds, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(type);
+        var (count, budget) = bounds;
         if (count is < 0 or > MaximumValues || !IsSupportedCodec(codec))
         {
             throw new FormatException("Invalid column parameters.");
@@ -87,25 +104,27 @@ internal static partial class ParquetPages
         var result = new List<object?>();
         object[]? dictionary = null;
         var offset = 0;
-        while (offset < data.Length)
+        for (var pageNumber = 0; offset < data.Length; pageNumber++)
         {
             token.ThrowIfCancellationRequested();
+            var pageOffset = offset;
             var header = ParquetCompact.Read(data, ref offset);
             var kind = Number(header, 1);
             var rawSize = Number(header, Tag2);
             var size = Number(header, Tag3);
             ValidateSize(rawSize, size, data.Length - offset);
+            budget.ConsumeBytes(rawSize);
 
             var body = data.AsSpan(offset, size).ToArray();
             offset += size;
             if (header.ContainsKey(Tag4) && unchecked((uint)Number(header, Tag4)) != ParquetGzip.Checksum(body))
             {
-                throw new FormatException("Page checksum mismatch.");
+                throw new FormatException($"Parquet checksum mismatch on page {pageNumber} at byte offset {pageOffset}.");
             }
 
             if (kind == Tag2)
             {
-                dictionary = ReadDictionary(header, body, codec, rawSize, type, width, (dictionary, result.Count));
+                dictionary = ReadDictionary(header, body, codec, rawSize, type, width, (dictionary, result.Count, budget));
                 continue;
             }
 
@@ -169,10 +188,17 @@ internal static partial class ParquetPages
     /// <param name="rawSize">The rawSize value.</param>
     /// <param name="type">The type value.</param>
     /// <param name="width">The width value.</param>
-    /// <param name="state">The state value.</param>
+    /// <param name="state">Existing dictionary, written count and shared scan budget.</param>
     /// <returns>The decoded result.</returns>
     /// <exception cref="FormatException">Invalid page data.</exception>
-    private static object[] ReadDictionary(Dictionary<int, object> header, byte[] body, int codec, int rawSize, string type, int width, (object[]? Dictionary, int Written) state)
+    private static object[] ReadDictionary(
+        Dictionary<int, object> header,
+        byte[] body,
+        int codec,
+        int rawSize,
+        string type,
+        int width,
+        (object[]? Dictionary, int Written, ParquetReadBudget Budget) state)
     {
         if (state.Dictionary is not null || state.Written != 0)
         {
@@ -191,6 +217,7 @@ internal static partial class ParquetPages
             throw new FormatException("Invalid dictionary count.");
         }
 
+        state.Budget.ConsumeValues(count);
         return ParquetPlain.Decode(type, Expand(body, codec, rawSize), count, width);
     }
 
@@ -476,7 +503,7 @@ internal static partial class ParquetPages
     /// <exception cref="FormatException">Invalid size.</exception>
     private static void ValidateSize(int rawSize, int size, int remaining)
     {
-        if (rawSize is < 0 or > MaximumPageBytes || size < 0 || size > remaining)
+        if (rawSize is < 0 or > MaximumPageBytes || size is < 0 or > MaximumPageBytes || size > remaining)
         {
             throw new FormatException("Invalid page size.");
         }
