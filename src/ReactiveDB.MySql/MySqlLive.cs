@@ -18,7 +18,7 @@ public static class MySqlLive
     public static RelationalDatabase Connect(Func<DbConnection> connectionFactory)
     {
         ArgumentNullException.ThrowIfNull(connectionFactory);
-        return new RelationalDatabase(connectionFactory);
+        return new(connectionFactory);
     }
 
     /// <summary>Lists tables in catalog order in the selected or current database.</summary>
@@ -28,12 +28,12 @@ public static class MySqlLive
     /// <returns>Ordered information schema table rows.</returns>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> TablesAsync(
         RelationalDatabase database,
-        string? schema = null,
-        CancellationToken cancellationToken = default)
+        string? schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
-        return database.QueryAsync(
-            command => command.CommandText = "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = COALESCE(@schema, DATABASE()) ORDER BY TABLE_SCHEMA, TABLE_NAME",
+        return database.ReadCatalogAsync(
+            "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = COALESCE(@schema, DATABASE()) ORDER BY TABLE_SCHEMA, TABLE_NAME",
             new Dictionary<string, object?> { ["schema"] = schema },
             cancellationToken);
     }
@@ -47,13 +47,15 @@ public static class MySqlLive
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ColumnsAsync(
         RelationalDatabase database,
         string tableName,
-        string? schema = null,
-        CancellationToken cancellationToken = default)
+        string? schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
-        return database.QueryAsync(
-            command => command.CommandText = "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = COALESCE(@schema, DATABASE()) AND TABLE_NAME = @table ORDER BY ORDINAL_POSITION",
+        return database.ReadCatalogAsync(
+            "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, COLUMN_DEFAULT, IS_NULLABLE, DATA_TYPE, COLUMN_TYPE, "
+            + "CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE "
+            + "FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = COALESCE(@schema, DATABASE()) AND TABLE_NAME = @table ORDER BY ORDINAL_POSITION",
             new Dictionary<string, object?> { ["schema"] = schema, ["table"] = tableName },
             cancellationToken);
     }
@@ -67,17 +69,18 @@ public static class MySqlLive
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadTableAsync(
         RelationalDatabase database,
         string tableName,
-        string? schema = null,
-        CancellationToken cancellationToken = default)
+        string? schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
-        var target = schema is null ? Quote(tableName) : Quote(schema) + "." + Quote(tableName);
-        return database.QueryAsync(command => command.CommandText = "SELECT * FROM " + target, null, cancellationToken);
+        var target = schema is null ? Quote(tableName) : $"{Quote(schema)}.{Quote(tableName)}";
+        return database.ReadCatalogAsync($"SELECT * FROM {target}", null, cancellationToken);
     }
 
     /// <summary>Quotes one identifier without interpreting qualified name syntax.</summary>
     /// <param name="identifier">Identifier to quote.</param>
     /// <returns>An escaped MySQL identifier.</returns>
+    /// <exception cref="ArgumentException">Identifier contains an invalid character.</exception>
     private static string Quote(string identifier)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(identifier);
@@ -86,6 +89,6 @@ public static class MySqlLive
             throw new ArgumentException("Identifiers cannot contain a null character.", nameof(identifier));
         }
 
-        return "`" + identifier.Replace("`", "``", StringComparison.Ordinal) + "`";
+        return $"`{identifier.Replace("`", "``", StringComparison.Ordinal)}`";
     }
 }

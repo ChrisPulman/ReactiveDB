@@ -20,21 +20,19 @@ public static class SqliteLiveMigration
     /// <param name="convert">Explicit mapping from named SQLite values to a typed row.</param>
     /// <param name="options">Batching and validation settings; null selects atomic defaults.</param>
     /// <param name="cancellationToken">Cancellation before publication.</param>
-    /// <param name="schema">Attached SQLite schema name.</param>
     /// <returns>Transferred row and batch counts and acknowledged destination version.</returns>
     public static ValueTask<SqliteMigrationResult> ImportAsync<TKey, TRow>(
         Database destination,
         RelationalDatabase source,
-        string sourceTable,
+        (string Schema, string Table) sourceTable,
         TableDefinition<TKey, TRow> definition,
         Func<IReadOnlyDictionary<string, object?>, TRow> convert,
-        SqliteMigrationOptions? options = null,
-        CancellationToken cancellationToken = default,
-        string schema = "main")
+        SqliteMigrationOptions? options,
+        CancellationToken cancellationToken)
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(destination);
-        return ImportCoreAsync(destination.WriteAsync, source, sourceTable, definition, convert, options, cancellationToken, schema);
+        return ImportCoreAsync(destination.WriteAsync, source, sourceTable, definition, convert, options, cancellationToken);
     }
 
     /// <summary>Imports a live SQLite table through a durable catalog's normal publication barriers.</summary>
@@ -47,21 +45,19 @@ public static class SqliteLiveMigration
     /// <param name="convert">Explicit mapping from named SQLite values to a typed row.</param>
     /// <param name="options">Batching and validation settings; null selects atomic defaults.</param>
     /// <param name="cancellationToken">Cancellation before publication.</param>
-    /// <param name="schema">Attached SQLite schema name.</param>
     /// <returns>Transferred row and batch counts and acknowledged destination version.</returns>
     public static ValueTask<SqliteMigrationResult> ImportAsync<TKey, TRow>(
         DatabaseFile destination,
         RelationalDatabase source,
-        string sourceTable,
+        (string Schema, string Table) sourceTable,
         TableDefinition<TKey, TRow> definition,
         Func<IReadOnlyDictionary<string, object?>, TRow> convert,
-        SqliteMigrationOptions? options = null,
-        CancellationToken cancellationToken = default,
-        string schema = "main")
+        SqliteMigrationOptions? options,
+        CancellationToken cancellationToken)
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(destination);
-        return ImportCoreAsync(destination.WriteAsync, source, sourceTable, definition, convert, options, cancellationToken, schema);
+        return ImportCoreAsync(destination.WriteAsync, source, sourceTable, definition, convert, options, cancellationToken);
     }
 
     /// <summary>Creates one bounded transfer with the selected destination commit implementation.</summary>
@@ -74,30 +70,29 @@ public static class SqliteLiveMigration
     /// <param name="convert">Explicit typed converter.</param>
     /// <param name="options">Optional transfer settings.</param>
     /// <param name="token">Cancellation.</param>
-    /// <param name="schema">SQLite schema.</param>
     /// <returns>Successful transfer result.</returns>
     private static ValueTask<SqliteMigrationResult> ImportCoreAsync<TKey, TRow>(
         Func<Func<DatabaseTransaction, CancellationToken, ValueTask>, CancellationToken, ValueTask<long>> write,
         RelationalDatabase source,
-        string sourceTable,
+        (string Schema, string Table) sourceTable,
         TableDefinition<TKey, TRow> definition,
         Func<IReadOnlyDictionary<string, object?>, TRow> convert,
         SqliteMigrationOptions? options,
-        CancellationToken token,
-        string schema)
+        CancellationToken token)
         where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(source);
-        ArgumentException.ThrowIfNullOrWhiteSpace(sourceTable);
-        ArgumentException.ThrowIfNullOrWhiteSpace(schema);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceTable.Table);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sourceTable.Schema);
         var transfer = new Transfer<TKey, TRow>(
             write,
-            SqliteLive.ReadTableAsync(source, sourceTable, schema, token),
+            SqliteLive.ReadTableAsync(source, sourceTable.Table, sourceTable.Schema, token),
             definition,
             convert,
             options ?? new SqliteMigrationOptions());
         return transfer.RunAsync(token);
     }
+
     /// <summary>Owns one sequential migration's bounded conversion buffer and counters.</summary>
     /// <typeparam name="TKey">Key type.</typeparam>
     /// <typeparam name="TRow">Immutable row type.</typeparam>

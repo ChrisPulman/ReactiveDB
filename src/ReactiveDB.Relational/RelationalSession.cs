@@ -81,6 +81,69 @@ public sealed class RelationalSession
         return StreamAsync(configure, parameters, cancellationToken);
     }
 
+    /// <summary>Adds typed provider parameters to a command.</summary>
+    /// <param name="command">Destination command.</param>
+    /// <param name="parameters">Input values.</param>
+    internal static void AddParameters(DbCommand command, IReadOnlyDictionary<string, object?>? parameters)
+    {
+        if (parameters is not null)
+        {
+            foreach (var pair in parameters)
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(pair.Key);
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = pair.Key;
+                parameter.Value = pair.Value ?? DBNull.Value;
+                _ = command.Parameters.Add(parameter);
+            }
+        }
+    }
+
+    /// <summary>Streams detached rows and validates transaction lifetime.</summary>
+    /// <param name="command">Bound query.</param>
+    /// <param name="session">Optional owning session.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <returns>Detached rows.</returns>
+    /// <exception cref="InvalidOperationException">Column names are ambiguous.</exception>
+    internal static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> RowsAsync(
+        DbCommand command,
+        RelationalSession? session,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        var names = new string[reader.FieldCount];
+        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < names.Length; index++)
+        {
+            names[index] = reader.GetName(index);
+            if (!unique.Add(names[index]))
+            {
+                throw new InvalidOperationException($"Duplicate query output name '{names[index]}'.");
+            }
+        }
+
+        while (true)
+        {
+            session?.EnsureValid(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                yield break;
+            }
+
+            session?.EnsureValid(false);
+            var row = new Dictionary<string, object?>(names.Length, StringComparer.OrdinalIgnoreCase);
+            for (var index = 0; index < names.Length; index++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                row.Add(names[index], await reader.IsDBNullAsync(index, cancellationToken).ConfigureAwait(false) ? null : reader.GetValue(index));
+            }
+
+            session?.EnsureValid(true);
+            yield return row;
+        }
+    }
+
     /// <summary>Stops admission and drains pending provider calls before rollback.</summary>
     /// <returns>Whether the transaction can commit.</returns>
     internal ValueTask<bool> CloseAsync()
@@ -120,36 +183,8 @@ public sealed class RelationalSession
         {
             await using var command = _connection.CreateCommand();
             Bind(command, configure, parameters);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            var names = new string[reader.FieldCount];
-            var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            for (var index = 0; index < names.Length; index++)
+            await foreach (var row in RowsAsync(command, this, cancellationToken).ConfigureAwait(false))
             {
-                names[index] = reader.GetName(index);
-                if (!unique.Add(names[index]))
-                {
-                    throw new InvalidOperationException($"Duplicate query output name '{names[index]}'.");
-                }
-            }
-
-            while (true)
-            {
-                EnsureValid(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                {
-                    yield break;
-                }
-
-                EnsureValid(false);
-                var row = new Dictionary<string, object?>(names.Length, StringComparer.OrdinalIgnoreCase);
-                for (var index = 0; index < names.Length; index++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    row.Add(names[index], await reader.IsDBNullAsync(index, cancellationToken).ConfigureAwait(false) ? null : reader.GetValue(index));
-                }
-
-                EnsureValid(true);
                 yield return row;
             }
         }
@@ -168,17 +203,7 @@ public sealed class RelationalSession
         configure(command);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.CommandText);
         command.Transaction = _transaction;
-        if (parameters is not null)
-        {
-            foreach (var pair in parameters)
-            {
-                ArgumentException.ThrowIfNullOrWhiteSpace(pair.Key);
-                var parameter = command.CreateParameter();
-                parameter.ParameterName = pair.Key;
-                parameter.Value = pair.Value ?? DBNull.Value;
-                _ = command.Parameters.Add(parameter);
-            }
-        }
+        AddParameters(command, parameters);
     }
 
     /// <summary>Claims the sole active operation slot.</summary>

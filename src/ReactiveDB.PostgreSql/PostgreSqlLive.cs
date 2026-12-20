@@ -16,7 +16,7 @@ public static class PostgreSqlLive
     public static RelationalDatabase Connect(Func<DbConnection> connectionFactory)
     {
         ArgumentNullException.ThrowIfNull(connectionFactory);
-        return new RelationalDatabase(connectionFactory);
+        return new(connectionFactory);
     }
 
     /// <summary>Lists visible tables and views in a schema in name order.</summary>
@@ -27,12 +27,14 @@ public static class PostgreSqlLive
     /// <exception cref="ArgumentNullException">The database or schema is null.</exception>
     /// <exception cref="ArgumentException">The schema is empty.</exception>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> TablesAsync(
-        RelationalDatabase database, string schema = "public", CancellationToken cancellationToken = default)
+        RelationalDatabase database,
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrEmpty(schema);
         const string sql = "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_schema = @schema ORDER BY table_name";
-        return database.QueryAsync(command => command.CommandText = sql, new Dictionary<string, object?> { ["@schema"] = schema }, cancellationToken);
+        return database.ReadCatalogAsync(sql, new Dictionary<string, object?> { ["@schema"] = schema }, cancellationToken);
     }
 
     /// <summary>Lists visible columns of a table or view in ordinal order.</summary>
@@ -44,13 +46,17 @@ public static class PostgreSqlLive
     /// <exception cref="ArgumentNullException">The database, table name or schema is null.</exception>
     /// <exception cref="ArgumentException">The table name or schema is empty.</exception>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ColumnsAsync(
-        RelationalDatabase database, string tableName, string schema = "public", CancellationToken cancellationToken = default)
+        RelationalDatabase database,
+        string tableName,
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrEmpty(tableName);
         ArgumentException.ThrowIfNullOrEmpty(schema);
-        const string sql = "SELECT table_schema, table_name, column_name, ordinal_position, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = @schema AND table_name = @table ORDER BY ordinal_position";
-        return database.QueryAsync(command => command.CommandText = sql, new Dictionary<string, object?> { ["@schema"] = schema, ["@table"] = tableName }, cancellationToken);
+        const string sql = "SELECT table_schema, table_name, column_name, ordinal_position, data_type, is_nullable, column_default "
+            + "FROM information_schema.columns WHERE table_schema = @schema AND table_name = @table ORDER BY ordinal_position";
+        return database.ReadCatalogAsync(sql, new Dictionary<string, object?> { ["@schema"] = schema, ["@table"] = tableName }, cancellationToken);
     }
 
     /// <summary>Reads all rows of a schema-qualified table or view.</summary>
@@ -62,16 +68,19 @@ public static class PostgreSqlLive
     /// <exception cref="ArgumentNullException">The database, table name or schema is null.</exception>
     /// <exception cref="ArgumentException">The table name or schema is empty.</exception>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadTableAsync(
-        RelationalDatabase database, string tableName, string schema = "public", CancellationToken cancellationToken = default)
+        RelationalDatabase database,
+        string tableName,
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrEmpty(tableName);
         ArgumentException.ThrowIfNullOrEmpty(schema);
-        return database.QueryAsync(command => command.CommandText = $"SELECT * FROM {QuoteIdentifier(schema)}.{QuoteIdentifier(tableName)}", null, cancellationToken);
+        return database.ReadCatalogAsync($"SELECT * FROM {QuoteIdentifier(schema)}.{QuoteIdentifier(tableName)}", null, cancellationToken);
     }
 
     /// <summary>Quotes one PostgreSQL identifier, preserving its exact spelling.</summary>
     /// <param name="identifier">A single schema, table or view name.</param>
     /// <returns>A delimited identifier.</returns>
-    private static string QuoteIdentifier(string identifier) => '"' + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + '"';
+    private static string QuoteIdentifier(string identifier) => $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 }

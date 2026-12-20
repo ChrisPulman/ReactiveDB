@@ -16,7 +16,7 @@ public static class SqlServerLive
     public static RelationalDatabase Connect(Func<DbConnection> connectionFactory)
     {
         ArgumentNullException.ThrowIfNull(connectionFactory);
-        return new RelationalDatabase(connectionFactory);
+        return new(connectionFactory);
     }
 
     /// <summary>Lists base tables in a schema, ordered by table name.</summary>
@@ -28,13 +28,13 @@ public static class SqlServerLive
     /// <exception cref="ArgumentException">The schema is empty.</exception>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> TablesAsync(
         RelationalDatabase database,
-        string schema = "dbo",
-        CancellationToken cancellationToken = default)
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
-        return database.QueryAsync(
-            command => command.CommandText = """
+        return database.ReadCatalogAsync(
+            """
             SELECT TABLE_CATALOG, TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE
             FROM INFORMATION_SCHEMA.TABLES
             WHERE TABLE_SCHEMA = @schema AND TABLE_TYPE = 'BASE TABLE'
@@ -55,14 +55,14 @@ public static class SqlServerLive
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ColumnsAsync(
         RelationalDatabase database,
         string tableName,
-        string schema = "dbo",
-        CancellationToken cancellationToken = default)
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
-        return database.QueryAsync(
-            command => command.CommandText = """
+        return database.ReadCatalogAsync(
+            """
             SELECT COLUMN_NAME, ORDINAL_POSITION, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT,
                    CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE
             FROM INFORMATION_SCHEMA.COLUMNS
@@ -84,14 +84,14 @@ public static class SqlServerLive
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadTableAsync(
         RelationalDatabase database,
         string tableName,
-        string schema = "dbo",
-        CancellationToken cancellationToken = default)
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
         ArgumentException.ThrowIfNullOrWhiteSpace(schema);
         var quotedSchema = schema.Replace("]", "]]", StringComparison.Ordinal);
         var quotedTable = tableName.Replace("]", "]]", StringComparison.Ordinal);
-        return database.QueryAsync(command => command.CommandText = $"SELECT * FROM [{quotedSchema}].[{quotedTable}]", null, cancellationToken);
+        return database.ReadCatalogAsync($"SELECT * FROM [{quotedSchema}].[{quotedTable}]", null, cancellationToken);
     }
 }

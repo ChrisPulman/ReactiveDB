@@ -25,13 +25,13 @@ public static class SqliteLive
     /// <returns>Rows containing schema, name, type and SQL definition.</returns>
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> TablesAsync(
         RelationalDatabase database,
-        string schema = "main",
-        CancellationToken cancellationToken = default)
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         var identifier = Quote(schema);
-        return database.QueryAsync(
-            command => command.CommandText = $"SELECT @schema AS schema, name, type, sql FROM {identifier}.sqlite_schema WHERE type IN ('table','view') ORDER BY name COLLATE BINARY",
+        return database.ReadCatalogAsync(
+            $"SELECT @schema AS schema, name, type, sql FROM {identifier}.sqlite_schema WHERE type IN ('table','view') ORDER BY name COLLATE BINARY",
             new Dictionary<string, object?> { ["@schema"] = schema },
             cancellationToken);
     }
@@ -45,14 +45,14 @@ public static class SqliteLive
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ColumnsAsync(
         RelationalDatabase database,
         string tableName,
-        string schema = "main",
-        CancellationToken cancellationToken = default)
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
         Validate(tableName);
         Validate(schema);
-        return database.QueryAsync(
-            command => command.CommandText = "SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(@table, @schema) ORDER BY cid",
+        return database.ReadCatalogAsync(
+            "SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(@table, @schema) ORDER BY cid",
             new Dictionary<string, object?> { ["@table"] = tableName, ["@schema"] = schema },
             cancellationToken);
     }
@@ -66,16 +66,17 @@ public static class SqliteLive
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadTableAsync(
         RelationalDatabase database,
         string tableName,
-        string schema = "main",
-        CancellationToken cancellationToken = default)
+        string schema,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(database);
-        return database.QueryAsync(command => command.CommandText = $"SELECT * FROM {Quote(schema)}.{Quote(tableName)}", null, cancellationToken);
+        return database.ReadCatalogAsync($"SELECT * FROM {Quote(schema)}.{Quote(tableName)}", null, cancellationToken);
     }
 
     /// <summary>Quotes one SQLite identifier without interpreting embedded punctuation.</summary>
     /// <param name="identifier">Literal identifier.</param>
     /// <returns>Delimited identifier with escaped double quotes.</returns>
+    /// <exception cref="ArgumentException">Identifier contains an invalid character.</exception>
     private static string Quote(string identifier)
     {
         Validate(identifier);
@@ -84,6 +85,7 @@ public static class SqliteLive
 
     /// <summary>Rejects empty identifiers and embedded string terminators.</summary>
     /// <param name="identifier">Literal identifier.</param>
+    /// <exception cref="ArgumentException">Identifier contains a null character.</exception>
     private static void Validate(string identifier)
     {
         ArgumentException.ThrowIfNullOrEmpty(identifier);

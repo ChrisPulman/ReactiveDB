@@ -97,6 +97,25 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
         }
     }
 
+    /// <summary>Runs a provider catalog query built by a trusted adapter from quoted identifiers and bound values.</summary>
+    /// <param name="sql">Adapter-generated query.</param>
+    /// <param name="parameters">Values to bind.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>Detached catalog or table rows.</returns>
+    internal async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadCatalogAsync(
+        string sql,
+        IReadOnlyDictionary<string, object?>? parameters,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var source = new CatalogSource(CreateConnection);
+        await using var command = source.CreateCommand(sql);
+        RelationalSession.AddParameters(command, parameters);
+        await foreach (var row in RelationalSession.RowsAsync(command, null, cancellationToken).ConfigureAwait(false))
+        {
+            yield return row;
+        }
+    }
+
     /// <summary>Validates the factory contract before opening an owned connection.</summary>
     /// <param name="connection">Owned connection.</param>
     /// <param name="cancellationToken">Opening cancellation.</param>
@@ -145,4 +164,15 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
     /// <exception cref="InvalidOperationException">The factory returned null.</exception>
     private DbConnection CreateConnection() =>
         _connectionFactory() ?? throw new InvalidOperationException("The connection factory returned null.");
+
+    /// <summary>Adapts the connection factory to provider-managed catalog commands.</summary>
+    /// <param name="factory">Connection factory.</param>
+    private sealed class CatalogSource(Func<DbConnection> factory) : DbDataSource
+    {
+        /// <inheritdoc/>
+        public override string ConnectionString => string.Empty;
+
+        /// <inheritdoc/>
+        protected override DbConnection CreateDbConnection() => factory();
+    }
 }

@@ -4,4 +4,10 @@
     <IsTrimmable>true</IsTrimmable>
     <Description>Asynchronous commands, streaming queries and transaction scopes over caller-supplied ADO.NET connection factories.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Sqlite" />
+    <InternalsVisibleTo Include="ReactiveDB.MySql" />
+    <InternalsVisibleTo Include="ReactiveDB.PostgreSql" />
+    <InternalsVisibleTo Include="ReactiveDB.SqlServer" />
+  </ItemGroup>
 </Project>
