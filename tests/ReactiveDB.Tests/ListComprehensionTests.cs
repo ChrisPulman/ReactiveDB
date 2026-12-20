@@ -91,6 +91,9 @@ public sealed class ListComprehensionTests
     {
         await Assert.That(SqlComprehension.Find("for]")).IsEqualTo(-1);
         await Assert.That(SqlComprehension.Find("'for'")).IsEqualTo(-1);
+        await Assert.That(SqlComprehension.Find("\"a FOR b\"]")).IsEqualTo(-1);
+        await Assert.That(SqlComprehension.Find("\"a, b\" FOR x IN [1]]")).IsEqualTo(7);
+        await Assert.That(SqlComprehension.Find("\"a\"\" FOR b\"]")).IsEqualTo(-1);
         await Assert.That(SqlComprehension.Find("concat('for', 'x')]")).IsEqualTo(-1);
     }
 
