@@ -426,7 +426,7 @@ public static class SqlExtensions
         /// <param name="cancellationToken">Cancellation.</param>
         /// <returns>Projected results.</returns>
         private IAsyncEnumerable<Row> Scan(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, CancellationToken cancellationToken) =>
-            _limit == 0 || RequiresMaterialization || _order.Length != 0
+            _limit == 0 || RequiresMaterialization || (_order.Length != 0 && _vectorized is null)
                 ? BufferedRows(cancellationToken)
                 : ScanRows(projector, conversions, cancellationToken);
 
@@ -464,7 +464,7 @@ public static class SqlExtensions
             }
         }
 
-        /// <summary>Streams unordered records through the scalar or batch predicate path.</summary>
+        /// <summary>Streams records through the scalar or batch predicate path.</summary>
         /// <param name="projector">Bound projection and conversions.</param>
         /// <param name="conversions">Optional set operand conversions.</param>
         /// <param name="cancellationToken">Enumeration cancellation.</param>
@@ -473,7 +473,21 @@ public static class SqlExtensions
         {
             if (_vectorized is not null)
             {
-                await foreach (var record in _vectorized.ScanAsync((IAsyncEnumerable<SqlRecord>)_source, _limit, _offset, cancellationToken).ConfigureAwait(false))
+                var source = (IAsyncEnumerable<SqlRecord>)_source;
+                if (_order.Length != 0)
+                {
+                    var page = await _vectorized.OrderedScanAsync(source, _limit, _offset, cancellationToken).ConfigureAwait(false);
+                    foreach (var item in page)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        yield return projector.ProjectScan((T)(object)item, conversions);
+                    }
+
+                    yield break;
+                }
+
+                var records = _vectorized.ScanAsync(source, _limit, _offset, cancellationToken);
+                await foreach (var record in records.ConfigureAwait(false))
                 {
                     yield return projector.ProjectScan((T)(object)record, conversions);
                 }
@@ -664,10 +678,16 @@ public static class SqlExtensions
         /// <param name="layout">Optional directly scanned layout.</param>
         /// <param name="match">Parsed statement.</param>
         /// <returns>The supported vector plan, or null.</returns>
-        private SqlVectorizedPlan? VectorizeSelect(SqlLayout? layout, Match match) =>
-            _pipeline is null && !RequiresMaterialization && _order.Length == 0 && _percent == 0
-                ? SqlVectorizedPlan.Select(layout, _names, _mapping, match.Groups[FilterGroup].Value)
-                : _vectorized;
+        private SqlVectorizedPlan? VectorizeSelect(SqlLayout? layout, Match match)
+        {
+            if (_pipeline is not null || RequiresMaterialization || _percent != 0 || _withTies)
+            {
+                return _vectorized;
+            }
+
+            var plan = SqlVectorizedPlan.Select(layout, _names, _mapping, match.Groups[FilterGroup].Value);
+            return _order.Length == 0 || (plan is not null && (long)_limit + _offset < int.MaxValue && _order.Length == 1 && plan.Order(_order[0], _mapping[_order[0].Name])) ? plan : null;
+        }
 
         /// <summary>Resolves parameter cells before selecting the input access path.</summary>
         /// <param name="source">Input relation.</param>

@@ -14,13 +14,13 @@ await foreach (var row in ArrowIpc.ReadStreamAsync(input, CancellationToken.None
 
 The stream must be readable. The reader does not need to seek. It consumes messages sequentially, changes the stream position and leaves the stream open. Argument validation happens at the call site. Reading starts during enumeration. Cancellation is checked before each message and before each row. Early disposal stops reading without closing the stream.
 
-`ArrowIpc.ReadFileAsync(Stream, CancellationToken)` reads the [IPC file format](https://arrow.apache.org/docs/format/Columnar.html#ipc-file-format) from a readable, seekable stream. It checks the leading and trailing `ARROW1` magic and the footer length, reads the schema from the footer, then reads each record batch block in footer order using the same message validation as the stream reader. Blocks must start after the leading magic and end before the footer. Footer dictionary blocks raise `NotSupportedException`.
+`ArrowIpc.ReadFileAsync(Stream, CancellationToken)` reads the [IPC file format](https://arrow.apache.org/docs/format/Columnar.html#ipc-file-format) from a readable, seekable stream. It checks the leading and trailing `ARROW1` magic and the footer length, reads the schema from the footer, then reads each record batch block in footer order using the same message validation as the stream reader. Blocks must start after the leading magic and end before the footer. The reader loads [dictionary blocks](ArrowDictionaries.md) in footer order before decoding record batches. Use `ReadFileBatchesAsync` for managed batches from a seekable file.
 
 ## Writing
 
 `ArrowIpc.WriteStreamAsync` and `ArrowIpc.WriteFileAsync` take rows, such as query results, and an ordered dictionary mapping column names to `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `Half`, `float`, `double`, `bool` or `string`. They return the number of rows written and leave the stream open.
 
-The stream writer emits a V5 schema message, one record batch per 4096 rows and the end-of-stream marker. The file writer adds the leading magic, a footer with the schema and one block per record batch, the footer length and the trailing magic. Every field is nullable. Missing keys and null values clear validity bits; a column without nulls writes an empty validity buffer. Buffers are 8-byte aligned. There are no dictionaries and no body compression. Values must match the declared type exactly. Invalid arguments, schemas and values raise `ArgumentException`. Cancellation is checked before every write and every row and leaves partial output in the stream.
+The stream writer emits a V5 schema message, one record batch per 4096 rows and the end-of-stream marker. The file writer adds the leading magic, a footer with the schema and one block per record batch, the footer length and the trailing magic. Every field from a row dictionary schema is nullable. [Direct batch export](ArrowManagedBatch.md#export-a-window) preserves nullability of plain fields. Missing keys and null values clear validity bits; a column without nulls writes an empty validity buffer. Buffers are 8-byte aligned. There are no dictionaries and no body compression. Values must match the declared type exactly. Invalid arguments, schemas and values raise `ArgumentException`. Cancellation is checked before every write and every row and leaves partial output in the stream.
 
 Tests round trip every type, extreme values, nulls, empty strings, empty results and multiple batches through both readers. The independent primitive stream is rewritten and compared value for value, and the independent `primitives.arrow` file fixture is read. Apache Arrow C# 23 also reads both formats.
 
@@ -30,7 +30,7 @@ Tests round trip every type, extreme values, nulls, empty strings, empty results
 | --- | --- |
 | Framing | Encapsulated messages with the `0xFFFFFFFF` continuation marker, 8-byte padded metadata and an optional `0xFFFFFFFF 0x00000000` end-of-stream marker. A clean end at a message boundary is also accepted. |
 | Metadata versions | V4 and V5. |
-| Messages | One `Schema` followed by any number of `RecordBatch` messages, including empty batches. |
+| Messages | One `Schema` followed by `DictionaryBatch` and `RecordBatch` messages. Empty batches are valid. |
 | Fields | Top-level nullable and non-nullable fields. |
 | `Int` | Signed and unsigned 8, 16, 32 and 64-bit values map to `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long` and `ulong`. |
 | `FloatingPoint` | HALF, SINGLE and DOUBLE map to `System.Half`, `float` and `double`, matching Parquet FLOAT16, FLOAT and DOUBLE. Each value is read from its little-endian IEEE 754 bits, so signed zeros, subnormals, finite extremes, infinities and NaN payloads are preserved. An absent precision is the FlatBuffers default, HALF. |
@@ -47,6 +47,7 @@ All metadata comes from FlatBuffers, and every offset, vtable, vector, string an
 | --- | --- |
 | Metadata per message | 16 MiB, a multiple of 8 bytes |
 | Body per message | 256 MiB |
+| Values per dictionary, including deltas | 16,777,216 |
 | Rows per record batch | 16,777,216 |
 | Top-level fields | 65,536 |
 
@@ -58,7 +59,7 @@ Malformed framing, metadata and buffers raise `FormatException`, including strea
 
 These Chapter 18 requirements remain outside this reader and raise `NotSupportedException` where they are detected:
 
-- Dictionary-encoded fields and `DictionaryBatch` messages, including replacement and delta semantics.
+- Writers emit plain fields. They do not yet build dictionaries.
 - Body compression (LZ4 frame and ZSTD).
 - Every other type, including decimal, temporal, binary, large and view layouts, nested, union, map and run-end encoded types.
 - Big-endian streams and metadata versions before V4 or after V5.

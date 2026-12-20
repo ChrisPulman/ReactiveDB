@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
+using System.Text;
 
 namespace ReactiveDB;
 
@@ -53,42 +54,45 @@ public static partial class ArrowIpc
         return values;
     }
 
-    /// <summary>Dispatches variable-width encoding without adding nested flow to fixed-width encoding.</summary>
-    /// <param name="values">Validated values.</param>
+    /// <summary>Reserves the final aligned payload once and writes directly into the record body.</summary>
+    /// <param name="values">Validated strings, byte arrays or nulls.</param>
     /// <param name="body">Message body.</param>
     /// <param name="buffers">Buffer offset and length words.</param>
-    /// <param name="kind">Binary or UTF-8 type union identifier.</param>
-    private static void WriteVariable(object?[] values, MemoryStream body, List<long> buffers, byte kind)
-    {
-        if (kind == BinaryType)
-        {
-            WriteBinary(values, body, buffers);
-        }
-        else
-        {
-            WriteStrings(values, body, buffers);
-        }
-    }
-
-    /// <summary>Encodes binary offsets and uninterpreted value bytes.</summary>
-    /// <param name="values">Validated byte arrays or nulls.</param>
-    /// <param name="body">Message body.</param>
-    /// <param name="buffers">Buffer offset and length words.</param>
-    private static void WriteBinary(object?[] values, MemoryStream body, List<long> buffers)
+    private static void WriteVariable(ReadOnlySpan<object?> values, MemoryStream body, List<long> buffers)
     {
         var offsets = new byte[(values.Length + 1) * OffsetWidth];
-        using var data = new MemoryStream();
+        var size = 0;
         for (var row = 0; row < values.Length; row++)
         {
-            if (values[row] is byte[] value)
+            var width = values[row] switch
             {
-                data.Write(value);
-            }
-
-            BinaryPrimitives.WriteInt32LittleEndian(offsets.AsSpan((row + 1) * OffsetWidth), checked((int)data.Length));
+                byte[] binary => binary.Length,
+                string text => Encoding.UTF8.GetByteCount(text),
+                _ => 0,
+            };
+            size = checked(size + width);
+            BinaryPrimitives.WriteInt32LittleEndian(offsets.AsSpan((row + 1) * OffsetWidth), size);
         }
 
         WriteBuffer(body, buffers, offsets);
-        WriteBuffer(body, buffers, data.ToArray());
+        var start = checked((int)body.Length);
+        buffers.Add(start);
+        buffers.Add(size);
+        body.SetLength((body.Length + size + Alignment - 1) & -Alignment);
+        body.Position = body.Length;
+        var destination = body.GetBuffer().AsSpan(start, size);
+        foreach (var value in values)
+        {
+            if (value is byte[] binary)
+            {
+                binary.CopyTo(destination);
+                destination = destination[binary.Length..];
+            }
+            else if (value is string text)
+            {
+                var written = Encoding.UTF8.GetBytes(text, destination);
+                destination = destination[written..];
+            }
+        }
     }
 }

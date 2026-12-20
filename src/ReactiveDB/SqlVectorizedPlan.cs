@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+
 namespace ReactiveDB;
 
 /// <summary>A table scan, optional filter and direct projection or (grouped) aggregate lowered onto the vector batch kernels.</summary>
@@ -65,12 +67,15 @@ internal sealed partial class SqlVectorizedPlan
         get
         {
             var operation = _key < 0 ? "aggregate" : "grouped aggregate";
-            return (_filter is null ? "scan, " : "scan, filter, ") + (_projection ? "projection" : operation);
+            return (_filter is null ? "scan, " : "scan, filter, ") + (_projection ? ProjectionOperators : operation);
         }
     }
 
     /// <summary>Gets the number of batches processed.</summary>
     internal long Batches => Interlocked.Read(ref _batches);
+
+    /// <summary>Gets the ordered or direct projection label for EXPLAIN.</summary>
+    private string ProjectionOperators => _orderSlot >= 0 ? "top n, projection" : "projection";
 
     /// <summary>Groups by an INTEGER or BIGINT column.</summary>
     /// <param name="reader">Bound key reader.</param>
@@ -109,7 +114,12 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Whether the predicate is supported.</returns>
     internal bool Filter(string text, Func<string, object?> lookup)
     {
-        _filter = SqlVectorizedPredicate.Parse(text, name => lookup(name) is { } reader ? Slot(reader, false) : -1, out _buffers, slot => _columns[slot].Kind == SqlVectorizedKind.Double);
+        _filter = SqlVectorizedPredicate.Parse(
+            text,
+            name => lookup(name) is { } reader ? Slot(reader, false, true) : -1,
+            out _buffers,
+            slot => _columns[slot].Kind == SqlVectorizedKind.Double,
+            slot => _columns[slot].Kind == SqlVectorizedKind.Text);
         return _filter is not null;
     }
 
@@ -121,7 +131,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         token.ThrowIfCancellationRequested();
         using var scan = new SqlVectorizedScan([.. _columns]);
-        var run = new Run(_columns.Count, _buffers, _key >= 0, _filter is not null);
+        using var run = new Run(_columns.Count, _buffers, _key >= 0, _filter is not null);
         await using var cursor = source.GetAsyncEnumerator(token);
         bool more;
         do
@@ -214,8 +224,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Finds or adds the slot of a table column.</summary>
     /// <param name="reader">Bound column reader.</param>
     /// <param name="integer">Whether only INTEGER and BIGINT are accepted.</param>
+    /// <param name="text">Whether text slots may be bound for a filter.</param>
     /// <returns>Slot, or -1 for other readers and types.</returns>
-    private int Slot(object reader, bool integer)
+    private int Slot(object reader, bool integer, bool text = false)
     {
         var offset = 0;
         while (offset < _layout.Columns.Length && !ReferenceEquals(_layout.Selectors.GetAt(offset).Value, reader))
@@ -228,7 +239,7 @@ internal sealed partial class SqlVectorizedPlan
             return -1;
         }
 
-        if (Kind(_layout.Columns[offset], integer) is not { } stored)
+        if ((text && (_layout.Columns[offset].Stores("VARCHAR") || _layout.Columns[offset].Stores("TEXT")) ? SqlVectorizedKind.Text : Kind(_layout.Columns[offset], integer)) is not { } stored)
         {
             return -1;
         }
@@ -432,7 +443,7 @@ internal sealed partial class SqlVectorizedPlan
     }
 
     /// <summary>Per-execution buffers and aggregate states.</summary>
-    private sealed partial class Run
+    private sealed partial class Run : IDisposable
     {
         /// <summary>Initializes a new instance of the <see cref="Run"/> class.</summary>
         /// <param name="slots">Column slots.</param>
@@ -441,7 +452,7 @@ internal sealed partial class SqlVectorizedPlan
         /// <param name="filtered">Whether the scan needs a selection buffer.</param>
         internal Run(int slots, int buffers, bool grouped, bool filtered)
         {
-            Selection = filtered ? new int[SqlVectorizedScan.Capacity] : [];
+            Selection = filtered ? ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity) : [];
             var global = grouped ? 0 : slots;
             Integers = new Int64Aggregate[global];
             Reals = new DoubleAggregate[global];
@@ -451,7 +462,7 @@ internal sealed partial class SqlVectorizedPlan
             Scratch = new int[buffers][];
             for (var index = 0; index < buffers; index++)
             {
-                Scratch[index] = new int[SqlVectorizedScan.Capacity];
+                Scratch[index] = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
             }
 
             Groups = new Int64GroupedAggregate[grouped ? slots + 1 : 0];
@@ -487,5 +498,19 @@ internal sealed partial class SqlVectorizedPlan
 
         /// <summary>Gets or sets the rows of a global aggregate.</summary>
         internal long Rows { get; set; }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            if (Selection.Length != 0)
+            {
+                ArrayPool<int>.Shared.Return(Selection, clearArray: true);
+            }
+
+            foreach (var buffer in Scratch)
+            {
+                ArrayPool<int>.Shared.Return(buffer, clearArray: true);
+            }
+        }
     }
 }

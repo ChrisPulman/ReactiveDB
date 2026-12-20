@@ -27,6 +27,15 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     /// <summary>Validity and data buffers of a fixed-width field.</summary>
     private const int FixedBuffers = 2;
 
+    /// <summary>Gets the dictionary identifier.</summary>
+    internal long? DictionaryId { get; init; }
+
+    /// <summary>Gets the dictionary index type.</summary>
+    internal int IndexWidth { get; init; }
+
+    /// <summary>Gets whether dictionary indices are signed.</summary>
+    internal bool IndexSigned { get; init; }
+
     /// <summary>Gets the number of body buffers the field consumes.</summary>
-    internal int BufferCount => ByteWidth is Utf8Width or BinaryWidth ? VariableBuffers : FixedBuffers;
+    internal int BufferCount => !DictionaryId.HasValue && ByteWidth is Utf8Width or BinaryWidth ? VariableBuffers : FixedBuffers;
 }

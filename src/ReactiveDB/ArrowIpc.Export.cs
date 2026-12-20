@@ -1,0 +1,126 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+
+namespace ReactiveDB;
+
+/// <summary>Column-oriented export of decoded record batch windows.</summary>
+public static partial class ArrowIpc
+{
+    /// <summary>Writes the visible rows of a managed batch as an IPC stream using its logical column types.</summary>
+    /// <param name="batch">Decoded batch or slice.</param>
+    /// <param name="destination">Writable output, which remains open.</param>
+    /// <param name="cancellationToken">Write cancellation.</param>
+    /// <returns>The number of rows written.</returns>
+    /// <exception cref="ArgumentNullException">The batch or output is null.</exception>
+    /// <exception cref="ArgumentException">The output is not writable.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask<long> WriteStreamAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
+        ExportAsync(batch, destination, false, cancellationToken);
+
+    /// <summary>Writes the visible rows of a managed batch as an IPC file using its logical column types.</summary>
+    /// <param name="batch">Decoded batch or slice.</param>
+    /// <param name="destination">Writable output, which remains open.</param>
+    /// <param name="cancellationToken">Write cancellation.</param>
+    /// <returns>The number of rows written.</returns>
+    /// <exception cref="ArgumentNullException">The batch or output is null.</exception>
+    /// <exception cref="ArgumentException">The output is not writable.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask<long> WriteFileAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
+        ExportAsync(batch, destination, true, cancellationToken);
+
+    /// <summary>Resolves the original logical schema before writing.</summary>
+    /// <param name="batch">Source window.</param>
+    /// <param name="destination">Output stream.</param>
+    /// <param name="file">Whether to include file framing.</param>
+    /// <param name="cancellationToken">Write cancellation.</param>
+    /// <returns>Written row count.</returns>
+    /// <exception cref="ArgumentNullException">Null input or output.</exception>
+    /// <exception cref="ArgumentException">Read-only output.</exception>
+    private static ValueTask<long> ExportAsync(ArrowManagedBatch batch, Stream destination, bool file, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite)
+        {
+            throw new ArgumentException("Stream must be writable.", nameof(destination));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var columns = new KeyValuePair<string, Type>[batch.ColumnCount];
+        for (var index = 0; index < columns.Length; index++)
+        {
+            var field = batch.Fields[index];
+            columns[index] = new(field.Name, ExportTypes.Mapping[(field.ByteWidth, field.Signed, field.Floating)]);
+        }
+
+        return new WriteOutput(columns, destination, cancellationToken).Export(batch, file);
+    }
+
+    /// <summary>Builds the inverse of the writer type table only for managed exports.</summary>
+    private static class ExportTypes
+    {
+        /// <summary>CLR types by width, signedness and floating-point representation.</summary>
+        internal static readonly Dictionary<(int Width, bool Signed, bool Floating), Type> Mapping = CreateMapping();
+
+        /// <summary>Builds the lookup once for all supported logical types.</summary>
+        /// <returns>Column type lookup.</returns>
+        private static Dictionary<(int Width, bool Signed, bool Floating), Type> CreateMapping()
+        {
+            var result = new Dictionary<(int Width, bool Signed, bool Floating), Type>(WriteTypes.Count);
+            foreach (var (type, descriptor) in WriteTypes)
+            {
+                result.Add((descriptor.Width, descriptor.Signed, descriptor.Kind == FloatingPointType), type);
+            }
+
+            return result;
+        }
+    }
+
+    /// <summary>Writes directly from managed column windows.</summary>
+    private sealed partial class WriteOutput
+    {
+        /// <summary>Encodes the selected rows in bounded chunks, including an empty batch for an empty window.</summary>
+        /// <param name="source">Managed window.</param>
+        /// <param name="file">Include IPC file framing.</param>
+        /// <returns>Written row count.</returns>
+        internal async ValueTask<long> Export(ArrowManagedBatch source, bool file)
+        {
+            if (file)
+            {
+                await Emit(FileMagicBytes);
+            }
+
+            var schema = WriteSchema(columns, source.Fields);
+            await Emit(WriteMessage(SchemaHeader, schema, 0));
+            var start = 0;
+            do
+            {
+                var count = Math.Min(WriteBatchRows, source.Length - start);
+                await using var body = new MemoryStream();
+                var nodes = new long[columns.Length * PairWords];
+                var buffers = new List<long>();
+                for (var index = 0; index < columns.Length; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    nodes[index * PairWords] = count;
+                    nodes[(index * PairWords) + 1] = WriteColumn(source.Window(index, start, count), columns[index].Value, body, buffers);
+                }
+
+                await WriteRecord(count, body, nodes, buffers);
+                start += count;
+            }
+            while (start < source.Length);
+
+            await Emit(EndMarker);
+            if (file)
+            {
+                await Footer(schema);
+            }
+
+            return start;
+        }
+    }
+}

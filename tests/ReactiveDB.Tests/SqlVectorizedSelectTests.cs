@@ -33,6 +33,8 @@ public sealed class SqlVectorizedSelectTests
         string[] queries =
         [
             "SELECT * FROM t",
+            "SELECT a FROM t WHERE s = 'x'",
+            "SELECT a FROM t WHERE s IS NULL",
             "SELECT a FROM t WHERE a IS NULL",
             "SELECT a, b FROM t WHERE a > 0 AND b IS NOT NULL",
             "SELECT d FROM t WHERE d IS NULL OR (k IS NOT NULL AND a IS NULL)",
@@ -102,6 +104,8 @@ public sealed class SqlVectorizedSelectTests
     {
         var db = await SqlVectorizedFixture.CreateAsync(RecordCount);
         var direct = await db.Current.QuerySql("SELECT a FROM t", CancellationToken.None).FirstAsync();
+        var ordered = await db.Current.QuerySql("SELECT a FROM t WHERE a > 0 OR a IS NULL ORDER BY a LIMIT 10", CancellationToken.None).FirstAsync();
+        await Assert.That(ordered.ContainsKey("a")).IsTrue();
         var computed = await db.Current.QuerySql("SELECT a + 1 AS n FROM t", CancellationToken.None).FirstAsync();
         await Assert.That(direct.ContainsKey("a")).IsTrue();
         await Assert.That(computed.ContainsKey("n")).IsTrue();
@@ -109,15 +113,17 @@ public sealed class SqlVectorizedSelectTests
 
     /// <summary>Bounded scans must await the source's asynchronous cleanup before completing.</summary>
     /// <param name="direct">Supply the layout for a vectorized scan.</param>
+    /// <param name="ordered">Request an ordered page.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task WaitsForSourceDisposal(bool direct)
+    [Arguments(true, false)]
+    [Arguments(false, false)]
+    [Arguments(true, true)]
+    public async Task WaitsForSourceDisposal(bool direct, bool ordered)
     {
         var layout = new SqlLayout(Schema);
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var query = SqlGrammar.Parse(FirstQuery);
+        var query = SqlGrammar.Parse(ordered ? "SELECT a FROM t ORDER BY a LIMIT 1" : FirstQuery);
         var result = SqlExtensions.Bind(GatedSource(), query, layout.Selectors, CancellationToken.None, scan: (direct ? layout : null, false));
         var completion = result.Rows.ToArrayAsync().AsTask();
         await Assert.That(completion.IsCompleted).IsFalse();
@@ -147,8 +153,7 @@ public sealed class SqlVectorizedSelectTests
         string[] queries =
         [
             "SELECT a + 1 AS n FROM t",
-            "SELECT a FROM t WHERE s = 'x'",
-            "SELECT a FROM t WHERE s IS NULL",
+            "SELECT a FROM t WHERE s > 'w'",
             "SELECT a FROM t ORDER BY a",
             "SELECT DISTINCT a FROM t",
             "SELECT a FROM t LIMIT 20%",
@@ -222,14 +227,17 @@ public sealed class SqlVectorizedSelectTests
     }
 
     /// <summary>Input cancellation interrupts a fill before its first result can be published.</summary>
+    /// <param name="sql">Direct scan or bounded ordered page.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task CancellationDuringFill()
+    [Arguments("SELECT a FROM t")]
+    [Arguments("SELECT a FROM t ORDER BY a DESC LIMIT 10")]
+    public async Task CancellationDuringFill(string sql)
     {
         var layout = new SqlLayout(Schema);
         var pulled = new int[1];
         using var cancellation = new CancellationTokenSource();
-        var result = SqlExtensions.Bind(Pull(layout, pulled, cancellation), SqlGrammar.Parse("SELECT a FROM t"), layout.Selectors, cancellation.Token, scan: (layout, false));
+        var result = SqlExtensions.Bind(Pull(layout, pulled, cancellation), SqlGrammar.Parse(sql), layout.Selectors, cancellation.Token, scan: (layout, false));
         await Assert.That(async () => await result.Rows.ToArrayAsync()).Throws<OperationCanceledException>();
         await Assert.That(pulled[0]).IsEqualTo(CancelAt);
     }
