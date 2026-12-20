@@ -16,7 +16,7 @@ Issue counts measure tracking status, not the percentage of product functionalit
 | R14 | [PR #613](https://github.com/ChrisPulman/ReactiveDB/pull/613) added prepared statements, session variables, extended string literals and lateral calendar series. New cases cover [table discovery](pragma-table-discovery.md), explicit aggregate `ALL` and [row-dependent window offsets](WindowExpressions.md). | Complete [SQL conformance](SqlConformance.md) cases for catalog commands, aggregate and window syntax, and recursive query semantics, including errors and resource limits. |
 | R15 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added time-zone-aware bucketing and list comprehensions. [PR #616](https://github.com/ChrisPulman/ReactiveDB/pull/616) covers unsigned 128-bit and arbitrary-precision integer handling. [Collation tests](native-text-collations.md) cover lateral joins and correlated equality lookups. | Finish the [type and function inventory](TypeFunctionConformanceInventory.md), including collation propagation across joins, nested result inference, and persistence checks. |
 | R18 | [PR #612](https://github.com/ChrisPulman/ReactiveDB/pull/612) added null filters, grouped DOUBLE reductions and integral distinct counts. [PR #617](https://github.com/ChrisPulman/ReactiveDB/pull/617) added [ordinal text filters and bounded integer ordering](SqlVectorizedScans.md). | Verify the remaining [operator matrix](vectorized-execution.md), including computed projections, joins, general sorting, windows and recursion. Measure allocations, cancellation and spill behavior against the row engine. |
-| R19 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalar and struct paths. [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) added optional adapters. [COPY FROM](sql-copy.md) accepts ordered local file lists and leaf globs in one insert. | Complete repeated-element projection and remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
+| R19 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalar and struct paths. | Complete repeated-element projection and remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
 | R25 | [PR #607](https://github.com/ChrisPulman/ReactiveDB/pull/607) provides telemetry batching and committed snapshot caching. | Before starting release acceptance, verify R01–R24 in full. Include concurrent ingestion and recovery, SQLite access and migration, cache consistency, and secure multi-client links in the deployment review. |
 
 ### Interoperability boundary
@@ -27,11 +27,12 @@ Issue counts measure tracking status, not the percentage of product functionalit
   replay, writing back, automatic schema translation, virtual tables and
   `WITHOUT ROWID` tables remain outside this path.
 - [SQL file transfers](sql-copy.md) cover CSV, JSON, JSON Lines and Parquet
-  under a host-configured local root. SQL `COPY` has a narrower type range than
+  under a host-configured local root. `COPY FROM` accepts ordered file lists
+  and leaf globs in one atomic insert. SQL `COPY` has a narrower type range than
   the managed Parquet APIs. [Arrow IPC](ArrowManagedBatch.md) uses managed
   stream and file APIs. Application-provided streams also support bounded
   UTF-8 text and binary reads.
-- [Optional live adapters](LiveDatabases.md) use application-supplied ADO.NET
+- [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
   live commands, transaction scopes and typed imports. Validate provider
   versions, server behavior, Native AOT deployment, transport and client
