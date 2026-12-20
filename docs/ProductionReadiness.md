@@ -68,6 +68,8 @@ verification passed the warnings-as-errors solution build, the packaged
 Native AOT consumer runs, and 5,960 TUnit tests with exact 100% library line
 and branch coverage on both .NET 10 and .NET 11.
 
+The R14 [conformance inventory](SqlConformance.md) now records prepared common table expressions, decimal and composite declarations, quoted projection aliases and scalar subquery assignments. R14 and R15 remain open for the outstanding grammar, type and function cases.
+
 ## Complete engine scope blockers
 
 | ID | Open task | Required completion evidence |

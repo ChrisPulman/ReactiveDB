@@ -163,6 +163,11 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        if (SqlSession.IsQueryVariable(sql))
+        {
+            return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+        }
+
         if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
         {
             return 0;

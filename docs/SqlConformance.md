@@ -69,9 +69,16 @@ Focused scenarios complement the table: `SqlBatchTests` checks transaction frami
 
 [Prepared statements](sql-prepared-statements.md) and [session variables](sql-session-variables.md) have stateful tests in `SqlPreparedStatementTests` and `SqlSessionVariableTests`. They cover parameter binding, handle isolation, staged queries, deallocation and file reopen.
 
+## Session and projection coverage
+
+- `SqlPreparedCteTests` and `SqlPreparedCteValidationTests` cover parameters in common table expressions and the outer query, snapshot binding and rejection of mutations inside read templates.
+- `SqlPreparedDecimalParameterTests` and `SqlPreparedCompositeTests` exercise declared decimal, list and struct conversions, including null and invalid values.
+- `SqlVariableSubqueryTests` checks one-column scalar assignments against snapshots, staged changes and file-backed handles.
+- `SqlQuotedProjectionAliasTests` checks quoted result names, escaped quotes and malformed aliases. This coverage applies to projection labels. General quoted DDL identifiers need separate evidence.
+
 ## Open conformance areas
 
-- **§05, §03:** Prepared queries with WITH clauses, composite parameter types, subqueries in variable assignments, adjacent-literal rules beyond [explicit dollar-string concatenation](SqlExtendedLiterals.md), quoted output aliases (`SELECT 2 AS "v"`), original-source diagnostics and resource limits; SQL session transaction state and continuation after a recoverable failed statement. The batch API is intentionally atomic and cannot continue a failed script.
+- **§05, §03:** Adjacent-literal rules beyond [explicit dollar-string concatenation](SqlExtendedLiterals.md), original-source diagnostics and resource limits; SQL session transaction state and continuation after a recoverable failed statement. The batch API is intentionally atomic and cannot continue a failed script.
 - **§06–07:** Schemas, `USE`, `SET search_path`, temporary tables and views, and scalar and table macros are covered by SQL-30 to SQL-37 and [Schemas](Schemas.md), which lists their limits. `ATTACH`/`DETACH` of other `.dbrx` files (§06.3) remains open. Remaining stateful DDL and DML forms (including schema-dependent alterations, conflict clauses, and merge actions) also need individual inventory entries with result, schema, effect and error witnesses.
 - **§08–09:** SQL-38 to SQL-44 cover representative projection, sampling, positional and ASOF joins, pivot, unpivot and quantified subquery behavior; further variants need paired witnesses. [Calendar series](SqlExtendedLiterals.md#calendar-series-per-input-row) support lateral expressions with explicit temporal syntax. Inferring a temporal series from three untyped outer column references and generalizing lateral binding to other table functions remain open.
 - **§15, §20, §23:** Remaining aggregate/window syntax variants, administration statements and compatibility utilities need entries; the SQL-side resource lifecycle and access rules are not proven by this corpus.

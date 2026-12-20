@@ -76,6 +76,11 @@ public sealed partial class DatabaseTransaction
         Started = transaction.Statement(sql, SqlSequenceBindings.UsesConnection(sql) ? Basis.RandomState : null);
         try
         {
+            if (await Basis.Session.TryApplyQueryVariableAsync(sql, this, cancellationToken).ConfigureAwait(false))
+            {
+                return 0;
+            }
+
             var before = Sequences;
             return before.IsEmpty
                 ? await ExecuteStatementAsync(sql, output, cancellationToken).ConfigureAwait(false)

@@ -7,6 +7,11 @@ namespace ReactiveDB;
 /// <summary>Decodes SQL identifier delimiters without exposing internal binding names.</summary>
 internal static class SqlIdentifier
 {
+    /// <summary>Quotes a decoded identifier for generated SQL without changing its spelling.</summary>
+    /// <param name="name">Decoded identifier.</param>
+    /// <returns>Double-quoted SQL identifier.</returns>
+    internal static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
     /// <summary>Unescapes a double-quoted identifier or preserves an ordinary token.</summary>
     /// <param name="name">Identifier spelling.</param>
     /// <returns>The identifier without delimiters.</returns>

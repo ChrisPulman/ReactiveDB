@@ -17,7 +17,7 @@ internal sealed partial class SqlSession
 
     /// <summary>Registration and removal syntax.</summary>
     private static readonly Regex Registration = new(
-        @"\A\s*(?:PREPARE\s+" + NamePattern + @"\s*(?:\((?<types>[^()]*)\)\s*)?AS\s+(?<body>.+?)|DEALLOCATE\s+(?:PREPARE\s+)?" + NamePattern + @")\s*;?\s*\z",
+        @"\A\s*(?:PREPARE\s+" + NamePattern + @"\s*(?<declaration>.+?)|DEALLOCATE\s+(?:PREPARE\s+)?" + NamePattern + @")\s*;?\s*\z",
         Options,
         TimeSpan.FromSeconds(1));
 
@@ -44,6 +44,7 @@ internal sealed partial class SqlSession
     /// <param name="token">Cancellation before binding.</param>
     /// <returns>Bound statement independent of subsequent deallocation.</returns>
     /// <exception cref="InvalidOperationException">The name is not registered.</exception>
+    /// <exception cref="ArgumentException">The positional argument count does not match the template.</exception>
     internal BoundSqlParameters Execute(string sql, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -62,14 +63,18 @@ internal sealed partial class SqlSession
             return BindNamed(prepared.Template, args);
         }
 
+        if (args.Length != prepared.Template.ParameterCount)
+        {
+            throw new ArgumentException("Binding style or value count does not match the template.", nameof(sql));
+        }
+
         var values = new object?[args.Length];
         for (var index = 0; index < args.Length; index++)
         {
-            var value = Evaluate(args[index]);
-            values[index] = value is not null && index < prepared.Types.Length ? prepared.Types[index](value) : value;
+            values[index] = Evaluate(args[index]);
         }
 
-        return prepared.Template.Bind(values);
+        return prepared.Template.BindPrepared(values, prepared.Types);
     }
 
     /// <summary>Binds named arguments by exact spelling.</summary>
@@ -106,8 +111,8 @@ internal sealed partial class SqlSession
         }
 
         var name = match.Groups["name"].Value;
-        var body = match.Groups["body"];
-        if (!body.Success)
+        var declaration = match.Groups["declaration"];
+        if (!declaration.Success)
         {
             lock (_sessionGate)
             {
@@ -115,12 +120,12 @@ internal sealed partial class SqlSession
             }
         }
 
-        var template = SqlParameters.Prepare(body.Value);
-        var types = match.Groups["types"];
-        Func<object, object?>[] conversions = [];
-        if (types.Success)
+        var (body, types) = SqlPreparedDeclaration.Read(declaration.Value);
+        var template = SqlParameters.Prepare(body);
+        SqlPreparedType[] conversions = [];
+        if (types is not null)
         {
-            conversions = Array.ConvertAll(SqlGrammar.Split(types.Value), static type => SqlCast.Resolve(type.Trim()));
+            conversions = Array.ConvertAll(SqlGrammar.Split(types), SqlPreparedType.Bind);
             if (template.Named || conversions.Length != template.ParameterCount)
             {
                 throw new FormatException("Declared types must match the positional parameters.");
@@ -137,5 +142,5 @@ internal sealed partial class SqlSession
     /// <summary>Validated template with optional positional conversions.</summary>
     /// <param name="Template">Reusable parameter lexer output.</param>
     /// <param name="Types">Positional type conversions.</param>
-    private sealed record Prepared(SqlParameterTemplate Template, Func<object, object?>[] Types);
+    private sealed record Prepared(SqlParameterTemplate Template, SqlPreparedType[] Types);
 }
