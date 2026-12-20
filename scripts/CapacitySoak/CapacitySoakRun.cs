@@ -138,6 +138,10 @@ internal static class CapacitySoakRun
         for (var epoch = 1; epoch <= MinimumEpochs || (sustained && Stopwatch.GetElapsedTime(started) < LongDuration); epoch++)
         {
             revision = await RunEpochAsync(file, writers, pins, fastWatch, split, revision, token);
+
+            // Point reads can bypass general planning. Exercise the ordered scan before
+            // establishing the baseline and on each measured cycle to detect retention.
+            await VerifyAllAsync(file.Current, rows, revision, token);
             var cancelled = await ChurnAsync(file, token);
             var sample = await CheckpointAndSampleAsync(file, process, path, token);
             await ReportAsync(string.Create(CultureInfo.InvariantCulture, $"epoch-{epoch}"), started, revision, writers.Conflicts, sample);
