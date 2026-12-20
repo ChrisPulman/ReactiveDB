@@ -117,4 +117,18 @@ public sealed class SqlExtendedLiteralTests
         await Assert.That(row["label"]).IsEqualTo("; ? $1");
         await Assert.That(row["id"]).IsEqualTo(1);
     }
+
+    /// <summary>Keeps literals intact across registration, assignment and execution.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SessionBoundaries()
+    {
+        var database = new Database();
+        _ = await database.ExecuteSqlAsync("SET VARIABLE label = $msg$it's; -- ?$msg$ /* tail */", CancellationToken.None);
+        _ = await database.ExecuteSqlAsync("PREPARE echo AS SELECT $$?; $2$$ AS raw, $1 AS value, getvariable('label') AS label", CancellationToken.None);
+        var row = await database.Current.QuerySql(@"EXECUTE echo(E'you\'re; /* ok */')", CancellationToken.None).SingleAsync();
+        await Assert.That(row["raw"]).IsEqualTo("?; $2");
+        await Assert.That(row["value"]).IsEqualTo("you're; /* ok */");
+        await Assert.That(row["label"]).IsEqualTo("it's; -- ?");
+    }
 }

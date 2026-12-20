@@ -64,7 +64,7 @@ internal sealed partial class SqlSession
     /// <returns>Whether the statement was recognized.</returns>
     private bool TryApplyVariable(string sql)
     {
-        var match = VariableStatement.Match(sql);
+        var match = VariableStatement.Match(SqlComments.Normalize(sql));
         if (!match.Success)
         {
             return false;
