@@ -119,6 +119,11 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken)
     {
         sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary));
+        if (SqlPointProjection.Bind(this, sql, cancellationToken) is { } point)
+        {
+            return point;
+        }
+
         var capture = Extensions?.CaptureStatement();
         return SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
