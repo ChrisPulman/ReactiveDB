@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <Description>Live SQLite catalog access, parameterized queries and typed migration into ReactiveDB using a caller-supplied SQLite provider.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ReactiveDB.Relational/ReactiveDB.Relational.csproj" />
+    <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
+  </ItemGroup>
+</Project>

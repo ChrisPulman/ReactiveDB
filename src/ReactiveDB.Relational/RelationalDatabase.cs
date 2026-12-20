@@ -1,0 +1,178 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Data;
+using System.Data.Common;
+using System.Runtime.CompilerServices;
+
+namespace ReactiveDB;
+
+/// <summary>Executes relational operations using a fresh owned connection for each operation.</summary>
+/// <param name="connectionFactory">Creates a fresh unopened connection whose ownership transfers to this database.</param>
+[System.Diagnostics.DebuggerDisplay("RelationalDatabase")]
+public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
+{
+    /// <summary>Creates operation-scoped owned connections.</summary>
+    private readonly Func<DbConnection> _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
+
+    /// <summary>Executes a parameterized command on a fresh connection.</summary>
+    /// <param name="configure">Sets the provider command text and options. Bind values separately.</param>
+    /// <param name="parameters">Optional parameter names and typed values.</param>
+    /// <param name="cancellationToken">Cancels connection opening or command execution.</param>
+    /// <returns>The affected row count.</returns>
+    public async Task<int> ExecuteAsync(Action<DbCommand> configure, IReadOnlyDictionary<string, object?>? parameters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var connection = CreateConnection();
+        await OpenConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
+        var session = new RelationalSession(connection, null);
+        try
+        {
+            return await session.ExecuteAsync(configure, parameters, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = await session.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Streams a parameterized query while retaining its owned connection until enumeration ends.</summary>
+    /// <param name="configure">Sets the provider command text and options. Bind values separately.</param>
+    /// <param name="parameters">Optional parameter names and typed values.</param>
+    /// <param name="cancellationToken">Cancels connection opening, execution, or enumeration.</param>
+    /// <returns>Rows containing column names and typed values.</returns>
+    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryAsync(
+        Action<DbCommand> configure,
+        IReadOnlyDictionary<string, object?>? parameters,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        return StreamAsync(configure, parameters, cancellationToken);
+    }
+
+    /// <summary>Runs a callback in one transaction and commits only after successful completion.</summary>
+    /// <param name="action">Callback using a session valid only for this transaction scope.</param>
+    /// <param name="cancellationToken">Cancels opening, transaction execution, or commit.</param>
+    /// <returns>The transaction completion task.</returns>
+    /// <exception cref="AggregateException">Rollback failed after an operation failed.</exception>
+    /// <exception cref="InvalidOperationException">The callback left an operation active.</exception>
+    public async Task TransactionAsync(Func<RelationalSession, CancellationToken, Task> action, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var connection = CreateConnection();
+        await OpenConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var session = new RelationalSession(connection, transaction);
+        try
+        {
+            await action(session, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!await session.CloseAsync().ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("Finish all commands and dispose active readers before returning from a transaction.");
+            }
+
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                _ = await session.CloseAsync().ConfigureAwait(false);
+                await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception rollbackFailure)
+            {
+                throw new AggregateException("The transaction failed and rollback also failed.", failure, rollbackFailure);
+            }
+
+            throw;
+        }
+        finally
+        {
+            _ = await session.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Runs a provider catalog query built by a trusted adapter from quoted identifiers and bound values.</summary>
+    /// <param name="sql">Adapter-generated query.</param>
+    /// <param name="parameters">Values to bind.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>Detached catalog or table rows.</returns>
+    internal async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadCatalogAsync(
+        string sql,
+        IReadOnlyDictionary<string, object?>? parameters,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var source = new CatalogSource(CreateConnection);
+        await using var command = source.CreateCommand(sql);
+        RelationalSession.AddParameters(command, parameters);
+        await foreach (var row in RelationalSession.RowsAsync(command, null, cancellationToken).ConfigureAwait(false))
+        {
+            yield return row;
+        }
+    }
+
+    /// <summary>Validates the factory contract before opening an owned connection.</summary>
+    /// <param name="connection">Owned connection.</param>
+    /// <param name="cancellationToken">Opening cancellation.</param>
+    /// <returns>The opening task.</returns>
+    /// <exception cref="InvalidOperationException">The connection is already open.</exception>
+    private static Task OpenConnectionAsync(DbConnection connection, CancellationToken cancellationToken)
+    {
+        if (connection.State != ConnectionState.Closed)
+        {
+            throw new InvalidOperationException("The connection factory must return a fresh unopened connection.");
+        }
+
+        return connection.OpenAsync(cancellationToken);
+    }
+
+    /// <summary>Enumerates results within the connection lifetime.</summary>
+    /// <param name="configure">Configures the command.</param>
+    /// <param name="parameters">Optional bound values.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <returns>Detached rows.</returns>
+    /// <exception cref="InvalidOperationException">The session expired or column names are ambiguous.</exception>
+    private async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> StreamAsync(
+        Action<DbCommand> configure,
+        IReadOnlyDictionary<string, object?>? parameters,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var connection = CreateConnection();
+        await OpenConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
+        var session = new RelationalSession(connection, null);
+        try
+        {
+            await foreach (var row in session.QueryAsync(configure, parameters, cancellationToken).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+        }
+        finally
+        {
+            _ = await session.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Acquires an owned connection from the configured factory.</summary>
+    /// <returns>A closed connection whose caller must asynchronously dispose it.</returns>
+    /// <exception cref="InvalidOperationException">The factory returned null.</exception>
+    private DbConnection CreateConnection() =>
+        _connectionFactory() ?? throw new InvalidOperationException("The connection factory returned null.");
+
+    /// <summary>Adapts the connection factory to provider-managed catalog commands.</summary>
+    /// <param name="factory">Connection factory.</param>
+    private sealed class CatalogSource(Func<DbConnection> factory) : DbDataSource
+    {
+        /// <inheritdoc/>
+        public override string ConnectionString => string.Empty;
+
+        /// <inheritdoc/>
+        protected override DbConnection CreateDbConnection() => factory();
+    }
+}
