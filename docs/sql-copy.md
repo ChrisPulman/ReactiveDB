@@ -35,6 +35,7 @@ COPY returns the number of rows transferred. The format comes from `FORMAT csv|j
 | --- | --- | --- |
 | `FORMAT` | all | from the extension |
 | `HEADER` | CSV | `true` |
+| `NULL` | CSV | Unquoted empty field |
 | `DELIMITER` (`DELIM`, `SEP`), `QUOTE` | CSV | `,` and `"` |
 | `ARRAY` | JSON, `TO` only | `false` (JSON Lines) |
 | `COMPRESSION` | Parquet, `TO` only | `uncompressed`; also `snappy`, `gzip`, `brotli`, `lz4`, `zstd` |
@@ -44,15 +45,16 @@ COPY returns the number of rows transferred. The format comes from `FORMAT csv|j
 
 - `COPY TO` reads one consistent snapshot. Through `Database.ExecuteSqlAsync` it commits no new version.
 - Output is staged beside the destination and published by rename only after it is complete. An existing destination fails with `IOException` unless `OVERWRITE true` is set.
-- CSV writes each value as its `CAST(... AS VARCHAR)` text. SQL null is an empty unquoted field and an empty string is `""`.
-- JSON writes booleans, strings, integers, decimals and finite floating-point values natively. Other values, including NaN, infinity, dates, timestamps, UUIDs and BLOBs, are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
+- CSV writes each value as its `CAST(... AS VARCHAR)` text. By default, an unquoted empty field is SQL null and `""` is empty text. Use the same marker on export and import, for example `COPY items TO 'items.csv' (NULL 'NA')` and `COPY items FROM 'items.csv' (NULL 'NA')`. A quoted `"NA"` stays literal text. Markers cannot contain delimiters, quotes or line breaks.
+- JSON writes booleans, strings, integers, .NET decimals and finite floating-point values natively. Wide `ExactDecimal` values are written as strings to preserve all digits. Other values, including NaN, infinity, dates, timestamps, UUIDs and BLOBs, are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
 - Parquet writes BOOLEAN, integer, REAL, DOUBLE, VARCHAR, BLOB, UUID and DATE columns. Other types raise `NotSupportedException` before output starts.
 - List, struct and map values raise `NotSupportedException` in every format.
 
 ### Loading
 
 - `COPY FROM` loads an existing SQL table through the `INSERT` path, so conversions, defaults, `NOT NULL`, `CHECK`, keys, unique indexes and foreign keys apply.
-- With a column list, CSV fields map to those columns in order and other columns get their defaults. Without one, fields map to every column in declaration order.
+- With a column list, CSV fields map to those columns in order and other columns get their defaults. Without a column list, fields map to every column in declaration order.
+- CSV conversion failures report the record number and target column without printing the field value. A header counts as record one.
 - JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON values are passed as JSON text.
 - JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB.
 - The whole file is read and converted before any row is inserted. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.

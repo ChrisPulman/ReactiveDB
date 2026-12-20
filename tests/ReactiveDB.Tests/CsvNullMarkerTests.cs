@@ -38,6 +38,24 @@ public sealed class CsvNullMarkerTests
     public async Task InvalidMarkersAreRejected(string marker) =>
         await Assert.That(() => new CsvOptions(',', '"', marker)).Throws<ArgumentException>();
 
+    /// <summary>Preserves null, marker text and empty text through a typed SQL file transfer.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CopyRoundTrip()
+    {
+        const long count = 3;
+        using var root = new TransferRoot();
+        _ = await root.ExecuteAsync("CREATE TABLE src (id INTEGER, v VARCHAR)");
+        _ = await root.ExecuteAsync("INSERT INTO src VALUES (1, NULL), (2, 'NA'), (3, '')");
+        await Assert.That(await root.ExecuteAsync("COPY src TO 'markers.csv' (HEADER true, NULL 'NA')")).IsEqualTo(count);
+        _ = await root.ExecuteAsync("CREATE TABLE dst (id INTEGER, v VARCHAR)");
+        await Assert.That(await root.ExecuteAsync("COPY dst FROM 'markers.csv' (HEADER true, NULL 'NA')")).IsEqualTo(count);
+        var rows = await root.Database.Current.QuerySql("SELECT v FROM dst ORDER BY id", CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows[0]["v"]).IsNull();
+        await Assert.That(rows[1]["v"]).IsEqualTo("NA");
+        await Assert.That(rows[2]["v"]).IsEqualTo(string.Empty);
+    }
+
     /// <summary>Both COPY directions accept explicit null options and non-CSV formats reject them.</summary>
     /// <returns>Test completion.</returns>
     [Test]
