@@ -85,15 +85,24 @@ internal sealed partial class SqlVectorizedPlan
         }
         finally
         {
-            scan.Dispose();
-            ArrayPool<SqlRecord>.Shared.Return(records, clearArray: true);
-            ArrayPool<int>.Shared.Return(selection, clearArray: true);
-            foreach (var buffer in scratch)
-            {
-                ArrayPool<int>.Shared.Return(buffer, clearArray: true);
-            }
-
+            ReturnScanBuffers(scan, records, selection, scratch);
             await cursor.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Releases the scan and clears all borrowed page and predicate storage.</summary>
+    /// <param name="scan">Typed column buffers.</param>
+    /// <param name="records">Source rows.</param>
+    /// <param name="selection">Matching row indices.</param>
+    /// <param name="scratch">Predicate workspace.</param>
+    private static void ReturnScanBuffers(SqlVectorizedScan scan, SqlRecord[] records, int[] selection, int[][] scratch)
+    {
+        scan.Dispose();
+        ArrayPool<SqlRecord>.Shared.Return(records, clearArray: true);
+        ArrayPool<int>.Shared.Return(selection, clearArray: true);
+        foreach (var buffer in scratch)
+        {
+            ArrayPool<int>.Shared.Return(buffer, clearArray: true);
         }
     }
 
