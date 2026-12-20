@@ -57,3 +57,14 @@ For example, two batches of 1,000 rows with four columns and a dictionary of 100
 A limit violation raises `InvalidDataException`. Size limits control encoded input and decoded counts. Allow additional memory for decoded values, dictionary storage, staged rows and indexes. Choose a lower row limit when the projector constructs large objects.
 
 For inspection without a transaction, pass the same limits between the source and cancellation token to `ArrowIpc.ReadBatchesAsync`, `ReadFileBatchesAsync`, `ReadStreamAsync` or `ReadFileAsync`. Each enumeration starts fresh accounting. An enumerator can yield earlier batches before a later failure. Use the transactional import when the entire input must succeed together.
+
+## Import allocations
+
+`ArrowImportBenchmarks` reads the same bounded IPC stream into a fresh in-memory table on each invocation. Each input row contains a 32-bit sequence and a 64-bit reading. Setup checks the rows and committed version for both paths.
+
+| Rows | Row dictionaries and `InsertFromAsync` | Direct batch projection |
+| ---: | ---: | ---: |
+| 128 | 51.86 KiB | 22.41 KiB |
+| 4,096 | 1,586.54 KiB | 657.95 KiB |
+
+These managed allocations per operation come from an in-process BenchmarkDotNet run on Windows x64 with .NET 10, two warmups and eight measured iterations. The measurement includes decoding and insertion. Durable storage, file I/O and custom projector allocations can change the result.
