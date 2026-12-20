@@ -173,10 +173,11 @@ public static partial class Parquet
             }
 
             var (names, columns) = await ReadFlatColumnsAsync(source, schema, chunks, rows, footerStart, flatProjection, cancellationToken).ConfigureAwait(false);
+            (names, columns) = BindFlatColumns(names, columns, bindings);
             for (var row = 0; row < rows; row++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return ProjectIdentifierRow(ReadRow(names, columns, row), bindings);
+                yield return ReadRow(names, columns, row);
             }
         }
 
@@ -317,13 +318,59 @@ public static partial class Parquet
         var result = new Dictionary<string, object?>(names.Length, StringComparer.Ordinal);
         for (var column = 0; column < columns.Length; column++)
         {
-            if (!result.TryAdd(names[column], columns[column][row]))
-            {
-                throw new FormatException("Duplicate column names.");
-            }
+            AddFlatColumn(result, names[column], columns[column][row]);
         }
 
         return result;
+    }
+
+    /// <summary>Resolves aliases once per group and shares decoded columns across repeated projections.</summary>
+    /// <param name="names">Names of selected physical columns.</param>
+    /// <param name="columns">Decoded column arrays.</param>
+    /// <param name="bindings">Output names and physical paths.</param>
+    /// <returns>Columns in the requested output order.</returns>
+    private static (string[] Names, object?[][] Columns) BindFlatColumns(
+        string[] names,
+        object?[][] columns,
+        Dictionary<string, IReadOnlyList<string>>? bindings)
+    {
+        if (bindings is null)
+        {
+            return (names, columns);
+        }
+
+        var physical = new Dictionary<string, object?[]>(names.Length, StringComparer.Ordinal);
+        for (var index = 0; index < names.Length; index++)
+        {
+            AddFlatColumn(physical, names[index], columns[index]);
+        }
+
+        var aliases = new string[bindings.Count];
+        var selected = new object?[bindings.Count][];
+        var ordinal = 0;
+        foreach (var binding in bindings)
+        {
+            aliases[ordinal] = binding.Key;
+            selected[ordinal] = physical[binding.Value[0]];
+            ordinal++;
+        }
+
+        return (aliases, selected);
+    }
+
+    /// <summary>Rejects ambiguous column names before exposing a row.</summary>
+    /// <typeparam name="T">Column or scalar value.</typeparam>
+    /// <param name="target">Destination map.</param>
+    /// <param name="name">Column name.</param>
+    /// <param name="value">Decoded value.</param>
+    /// <exception cref="FormatException">A column name was repeated.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static void AddFlatColumn<T>(Dictionary<string, T> target, string name, T value)
+    {
+        if (!target.TryAdd(name, value))
+        {
+            throw new FormatException("Duplicate column names.");
+        }
     }
 
     /// <summary>Validates file markers and decodes the compact metadata footer.</summary>
