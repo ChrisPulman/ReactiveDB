@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
@@ -34,7 +35,7 @@ internal static class SqlTransferFiles
         typeof(float), typeof(double), typeof(string), typeof(byte[]), typeof(Guid), typeof(DateOnly),
     ];
 
-    /// <summary>Reads a whole source file into rows keyed by the target columns.</summary>
+    /// <summary>Streams a source file into rows keyed by the target columns.</summary>
     /// <param name="path">Validated local source.</param>
     /// <param name="targets">Target columns in source order.</param>
     /// <param name="options">Format options.</param>
@@ -42,34 +43,22 @@ internal static class SqlTransferFiles
     /// <returns>Raw values for INSERT conversion.</returns>
     /// <exception cref="FileNotFoundException">The source does not exist.</exception>
     /// <exception cref="FormatException">A CSV record has the wrong width.</exception>
-    internal static async ValueTask<List<Row>> ReadAsync(string path, string[] targets, SqlTransferOptions options, CancellationToken token)
+    internal static async IAsyncEnumerable<Row> ReadAsync(string path, string[] targets, SqlTransferOptions options, [EnumeratorCancellation] CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous);
-        var rows = new List<Row>();
-        switch (options.Format)
+        var source = options.Format switch
         {
-            case SqlTransferFormat.Csv:
-            {
-                await ReadCsvAsync(stream, targets, options, rows, token).ConfigureAwait(false);
-                break;
-            }
-
-            case SqlTransferFormat.Json:
-            {
-                await ReadRecordsAsync(new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token), JsonRecord.Parse, targets, rows, token).ConfigureAwait(false);
-                break;
-            }
-
-            default:
-            {
-                await ReadRecordsAsync(Parquet.ReadAsync(stream, token), static record => record, targets, rows, token).ConfigureAwait(false);
-                break;
-            }
+            SqlTransferFormat.Csv => ReadCsvAsync(stream, targets, options, token),
+            SqlTransferFormat.Json => ReadRecordsAsync(new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token), JsonRecord.Parse, targets, token),
+            _ => ReadRecordsAsync(Parquet.ReadAsync(stream, token), static record => record, targets, token),
+        };
+        await foreach (var row in source.WithCancellation(token).ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            yield return row;
         }
-
-        return rows;
     }
-
     /// <summary>Writes a query result to a staged file and publishes it only after success.</summary>
     /// <param name="source">Bound query.</param>
     /// <param name="destination">Validated local destination.</param>
@@ -131,7 +120,7 @@ internal static class SqlTransferFiles
     /// <param name="token">Read cancellation.</param>
     /// <returns>Completion.</returns>
     /// <exception cref="FormatException">A record has the wrong width.</exception>
-    private static async ValueTask ReadCsvAsync(Stream stream, string[] targets, SqlTransferOptions options, List<Row> rows, CancellationToken token)
+    private static async IAsyncEnumerable<Row> ReadCsvAsync(Stream stream, string[] targets, SqlTransferOptions options, [EnumeratorCancellation] CancellationToken token)
     {
         using var reader = new StreamReader(stream, Utf8, true, BufferSize, leaveOpen: true);
         var number = 0L;
@@ -156,7 +145,8 @@ internal static class SqlTransferFiles
                 row[targets[index]] = record[index];
             }
 
-            rows.Add(row);
+            token.ThrowIfCancellationRequested();
+            yield return row;
         }
     }
 
@@ -168,7 +158,7 @@ internal static class SqlTransferFiles
     /// <param name="rows">Destination rows.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>Completion.</returns>
-    private static async ValueTask ReadRecordsAsync<T>(
+    private static async IAsyncEnumerable<Row> ReadRecordsAsync<T>(
         IAsyncEnumerable<T> source,
         Func<T, IReadOnlyDictionary<string, object?>> decode,
         string[] targets,
@@ -178,7 +168,8 @@ internal static class SqlTransferFiles
         await using var cursor = source.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
-            rows.Add(Project(decode(cursor.Current), targets));
+            token.ThrowIfCancellationRequested();
+            yield return Project(decode(cursor.Current), targets);
         }
     }
 
