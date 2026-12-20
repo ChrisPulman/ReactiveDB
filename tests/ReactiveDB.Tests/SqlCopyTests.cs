@@ -265,6 +265,30 @@ public sealed class SqlCopyTests
         await Assert.That(async () => await root.ExecuteAsync("COPY t FROM 'a b:c.csv'")).Throws<IOException>();
     }
 
+    /// <summary>Wildcard and list inputs respect the granted root before inserting rows.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task ConfinesWildcardAndListInputs()
+    {
+        using var root = new TransferRoot();
+        _ = await root.ExecuteAsync(Single);
+        await File.WriteAllTextAsync(root.Combine(Input), "id\n1\n");
+        var version = root.Database.Current.Version;
+        foreach (var path in new[] { "../*.csv", "../?.csv", $"../{Path.GetFileName(root.Path)}2/*.csv" })
+        {
+            await Assert.That(async () => await root.ExecuteAsync($"COPY t FROM '{path}'")).Throws<UnauthorizedAccessException>();
+            await Assert.That(async () => await root.ExecuteAsync($"COPY t FROM ['in.csv', '{path}']")).Throws<UnauthorizedAccessException>();
+        }
+
+        foreach (var path in new[] { "https://host/secret*.csv", "s3://bucket/secret?.csv", "//server/secret*.csv" })
+        {
+            await Assert.That(async () => await root.ExecuteAsync($"COPY t FROM '{path}'")).Throws<NotSupportedException>();
+            await Assert.That(async () => await root.ExecuteAsync($"COPY t FROM ['in.csv', '{path}']")).Throws<NotSupportedException>();
+        }
+
+        await Assert.That(root.Database.Current.Version).IsEqualTo(version);
+        await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT * FROM t")).IsEmpty();
+    }
     /// <summary>The grant must name an existing directory that is not a file-system root, and null revokes it.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
