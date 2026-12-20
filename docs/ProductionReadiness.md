@@ -4,6 +4,10 @@ ReactiveDB remains under development. Production readiness requires evidence for
 
 The blocker tables list open work only. Each task gets its own worktree, agent and reviewable PR. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
 
+## Release acceptance evidence
+
+Keep R25 open until every earlier requirement has evidence for the intended deployment scope. The [R01–R08 audit](readiness-audit/R01-R08.md), [R09–R16 audit](readiness-audit/R09-R16.md) and [R17–R24 audit](readiness-audit/R17-R24.md) distinguish historical results from checks that must run again on the integrated candidate. The [IoT deployment requirements](readiness-audit/IoT.md) cover the additional interoperability, concurrency and transport scenarios.
+
 ## Issue and milestone tracking
 
 The [milestone dashboard](https://github.com/ChrisPulman/ReactiveDB/milestones) counts one issue per readiness requirement, including the eight requirements verified before tracking began. Each requirement counts equally, regardless of implementation effort. Track smaller steps in the issue checklist and link the supporting test or review evidence there.
