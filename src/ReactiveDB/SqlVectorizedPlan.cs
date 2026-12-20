@@ -86,8 +86,13 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="reader">Bound argument reader.</param>
     /// <param name="rows">Whether the argument is the COUNT(*) wildcard.</param>
     /// <returns>Whether the aggregate is supported.</returns>
-    internal bool Item(string operation, object reader, bool rows)
+    internal bool Item(string operation, object reader, bool rows, bool distinct = false)
     {
+        if (distinct)
+        {
+            return DistinctItem(operation, reader, rows);
+        }
+
         if (rows)
         {
             _items.Add((operation, -1));
@@ -243,6 +248,7 @@ internal sealed partial class SqlVectorizedPlan
             selection = run.Selection.AsMemory(0, _filter.Evaluate(scan, null, run.Selection, run.Scratch, _mode, token));
         }
 
+        AccumulateDistinct(scan, run, selection, token);
         if (_key >= 0)
         {
             AccumulateGroups(scan, run, selection, token);
@@ -346,7 +352,7 @@ internal sealed partial class SqlVectorizedPlan
         for (var index = 0; index < _items.Count; index++)
         {
             var (operation, slot) = _items[index];
-            values[start + index] = slot < 0 ? rows : Result(run, operation, slot, _key < 0 ? run.Integers[slot].Result : states[slot][group].Reduction);
+            values[start + index] = operation == DistinctOperation ? DistinctResult(run, slot, key) : slot < 0 ? rows : Result(run, operation, slot, _key < 0 ? run.Integers[slot].Result : states[slot][group].Reduction);
         }
 
         return values;
@@ -393,7 +399,7 @@ internal sealed partial class SqlVectorizedPlan
     }
 
     /// <summary>Per-execution buffers and aggregate states.</summary>
-    private sealed class Run
+    private sealed partial class Run
     {
         /// <summary>Initializes a new instance of the <see cref="Run"/> class.</summary>
         /// <param name="slots">Column slots.</param>

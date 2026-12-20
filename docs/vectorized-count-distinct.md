@@ -1,0 +1,1 @@
+COUNT(DISTINCT column) supports vector batches for INTEGER and BIGINT, supported filters, and nullable integral grouping keys. Nulls are ignored and duplicate values count once across batches. Empty inputs return long zero. Cancellation is checked during scans and insertion chunks. Other DISTINCT arguments retain row execution.

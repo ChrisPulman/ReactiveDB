@@ -47,7 +47,7 @@ internal sealed partial class SqlAggregate<T>
 
         foreach (var item in _items)
         {
-            if (item.Distinct || item.Filter is not null || !plan.Item(item.Operation, item.Read, ReferenceEquals(item.Read, Binder.AllRows)))
+            if (item.Filter is not null || !plan.Item(item.Operation, item.Read, ReferenceEquals(item.Read, Binder.AllRows), item.Distinct))
             {
                 return false;
             }
