@@ -60,6 +60,74 @@ public static class SqliteMigration
         return ImportCoreAsync(destination.WriteAsync, source, sourceTable, definition, convert, options, cancellationToken);
     }
 
+    /// <summary>Migrates a source table into an in-memory catalog.</summary>
+    /// <typeparam name="TKey">Destination key type.</typeparam>
+    /// <typeparam name="TRow">Immutable destination row type.</typeparam>
+    /// <param name="destination">Destination catalog.</param>
+    /// <param name="source">Caller-owned standalone snapshot.</param>
+    /// <param name="sourceTable">Source table name.</param>
+    /// <param name="definition">Destination typed schema.</param>
+    /// <param name="convert">Maps physical key-first records to immutable typed rows; throws on unsupported values.</param>
+    /// <param name="options">Transfer and validation settings.</param>
+    /// <param name="cancellationToken">Cancellation before publication.</param>
+    /// <returns>Counts and the acknowledged destination version.</returns>
+    public static ValueTask<SqliteMigrationResult> ImportWithoutRowIdAsync<TKey, TRow>(
+        Database destination,
+        SqliteSnapshot source,
+        string sourceTable,
+        TableDefinition<TKey, TRow> definition,
+        Func<IReadOnlyList<object?>, TRow> convert,
+        SqliteMigrationOptions options,
+        CancellationToken cancellationToken)
+        where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(source);
+        var transfer = new SqliteMigrationTransfer<IReadOnlyList<object?>, TKey, TRow>(
+            destination.WriteAsync,
+            source.ReadWithoutRowIdAsync,
+            static row => row.Count,
+            sourceTable,
+            definition,
+            convert,
+            options);
+        return transfer.RunAsync(cancellationToken);
+    }
+
+    /// <summary>Migrates a source table into a durable catalog using its normal journal and publication barriers.</summary>
+    /// <typeparam name="TKey">Destination key type.</typeparam>
+    /// <typeparam name="TRow">Immutable destination row type.</typeparam>
+    /// <param name="destination">Destination file with the typed schema registered.</param>
+    /// <param name="source">Caller-owned standalone snapshot.</param>
+    /// <param name="sourceTable">Source table name.</param>
+    /// <param name="definition">Destination typed schema.</param>
+    /// <param name="convert">Maps physical key-first records to immutable typed rows; throws on unsupported values.</param>
+    /// <param name="options">Transfer and validation settings.</param>
+    /// <param name="cancellationToken">Cancellation before publication.</param>
+    /// <returns>Counts and the acknowledged destination version.</returns>
+    public static ValueTask<SqliteMigrationResult> ImportWithoutRowIdAsync<TKey, TRow>(
+        DatabaseFile destination,
+        SqliteSnapshot source,
+        string sourceTable,
+        TableDefinition<TKey, TRow> definition,
+        Func<IReadOnlyList<object?>, TRow> convert,
+        SqliteMigrationOptions options,
+        CancellationToken cancellationToken)
+        where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(source);
+        var transfer = new SqliteMigrationTransfer<IReadOnlyList<object?>, TKey, TRow>(
+            destination.WriteAsync,
+            source.ReadWithoutRowIdAsync,
+            static row => row.Count,
+            sourceTable,
+            definition,
+            convert,
+            options);
+        return transfer.RunAsync(cancellationToken);
+    }
+
     /// <summary>Runs the same typed transfer with either destination's commit implementation.</summary>
     /// <typeparam name="TKey">Key type.</typeparam>
     /// <typeparam name="TRow">Row type.</typeparam>
@@ -81,7 +149,15 @@ public static class SqliteMigration
         CancellationToken token)
         where TKey : notnull
     {
-        var transfer = new SqliteMigrationTransfer<TKey, TRow>(write, source, sourceTable, definition, convert, options);
+        ArgumentNullException.ThrowIfNull(source);
+        var transfer = new SqliteMigrationTransfer<SqliteRow, TKey, TRow>(
+            write,
+            source.ReadTableAsync,
+            static row => row.Values.Count,
+            sourceTable,
+            definition,
+            convert,
+            options);
         return transfer.RunAsync(token);
     }
 }

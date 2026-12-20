@@ -29,21 +29,33 @@ A direct `VARCHAR` or `TEXT` column can be compared with a quoted string using
 ```sql
 SELECT name, amount FROM items
 WHERE name <> 'retired' AND amount > 0
-ORDER BY amount DESC NULLS LAST LIMIT 25 OFFSET 10;
+ORDER BY amount DESC NULLS LAST, name ASC NULLS FIRST LIMIT 25 OFFSET 10;
 ```
 
-For a bounded page ordered by a single stored INTEGER, BIGINT, DOUBLE, VARCHAR or TEXT column, the
-engine scans all matching batches and retains the best LIMIT + OFFSET rows.
-Equal keys keep input order. Text keys are compared directly on retained rows so the heap holds no additional string copies. DOUBLE keys use the same decimal comparison domain as the row engine and order NaN above positive infinity. The example retains at most 35 candidates and
-skips the first ten when returning the page. Both ascending and descending
-sorts respect explicit null placement. Large offsets increase memory use.
+Ordering can use one or more direct stored INTEGER, BIGINT, DOUBLE, VARCHAR or
+TEXT columns, including mixed types. Each term has its own direction and null
+placement. Rows equal on all ORDER BY terms are SQL peers and retain their input
+order. Text keys are compared directly on retained rows. DOUBLE keys use the same
+decimal comparison domain as the row engine and order NaN above positive infinity.
 
-Computed projections, unsupported predicates, other orderings, DISTINCT, windows, and
-percentage pagination retain their existing execution paths. Joins and general
+For a bounded page without WITH TIES and with LIMIT + OFFSET less than
+`int.MaxValue`, the engine scans all matching batches and uses a bounded heap to
+retain the best LIMIT + OFFSET rows. The example retains at most 35 candidates and
+skips the first ten when returning the page. Large offsets increase memory use.
+EXPLAIN reports `top n` for this path.
+
+Unbounded ordering, WITH TIES, and pages where LIMIT + OFFSET is at least
+`int.MaxValue` use an in-memory `sort` instead. An ordered percentage between 0% and 100% exclusive
+also sorts in memory, then applies the percentage pagination wrapper. `LIMIT 0%` returns immediately and `LIMIT 100%` uses the unbounded path. WITH TIES
+includes all SQL peers at the page boundary. EXPLAIN reports `sort` for the
+in-memory ordering path.
+
+Computed projections, unsupported predicates or ordering terms, DISTINCT, and windows
+retain their existing execution paths. Joins and general
 mapped asynchronous streams keep scalar execution. Aggregate lowering remains
 independent. EXPLAIN reports `scan, projection` or `scan, filter, projection`
-for direct scans. When bounded ordering is lowered, the plan reports
-`scan, top n, projection` or `scan, filter, top n, projection`. EXPLAIN
+for direct scans. When ordering is lowered, the plan reports, for example,
+`scan, top n, projection` or `scan, filter, sort, projection`. EXPLAIN
 ANALYZE also reports the number of nonempty batches.
 
 A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Grouped aggregates can use any number of direct INTEGER, BIGINT, VARCHAR and TEXT columns as keys, including nullable text and mixed integer/text keys. Null key components group together. Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. The distinct sets retain one entry per different non-null value in each group.
@@ -58,3 +70,20 @@ Here `category` is an INTEGER column, `name` is TEXT, and `amount` is INTEGER, B
 
 `SqlVectorizedScanBenchmarks` compares ordinary row execution with lowered scans,
 filtered projections and bounded pages using identical input and SQL.
+
+## Multi-key ordering measurements
+
+`SqlVectorizedSortBenchmarks` checks every ordered output value against the row
+engine before measuring. The query orders 8,192 rows by a nullable INTEGER,
+a nullable DOUBLE in descending order and a unique INTEGER. The bounded
+query skips 64 rows and returns 128.
+
+| Query | Row engine | Scalar batches | Automatic batches |
+| --- | ---: | ---: | ---: |
+| Full sort | 1,765.52 KB | 1,458.53 KB | 1,458.53 KB |
+| Bounded page | 88.20 KB | 79.48 KB | 79.48 KB |
+
+These are managed allocations per operation on Windows x64 with .NET 10
+and BenchmarkDotNet in-process, two warmups and eight 100 ms iterations.
+The bounded query averaged 2.75 ms, 1.60 ms and 1.71 ms respectively.
+Full-sort timing was too variable to establish a speed advantage.

@@ -75,7 +75,12 @@ internal sealed partial class SqlVectorizedPlan
     internal long Batches => Interlocked.Read(ref _batches);
 
     /// <summary>Gets the ordered or direct projection label for EXPLAIN.</summary>
-    private string ProjectionOperators => _orderSlot >= 0 ? "top n, projection" : "projection";
+    private string ProjectionOperators => (_fullSort, _orderSlot) switch
+    {
+        (true, _) => "sort, projection",
+        (_, >= 0) => "top n, projection",
+        _ => "projection",
+    };
 
     /// <summary>Adds a direct integer or ordinal text grouping column.</summary>
     /// <param name="reader">Bound key reader.</param>
@@ -253,18 +258,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Slot, or -1 for other readers and types.</returns>
     private int Slot(object reader, bool integer, bool text = false)
     {
-        var offset = 0;
-        while (offset < _layout.Columns.Length && !ReferenceEquals(_layout.Selectors.GetAt(offset).Value, reader))
-        {
-            offset++;
-        }
-
-        if (offset == _layout.Columns.Length)
-        {
-            return -1;
-        }
-
-        if ((text && (_layout.Columns[offset].Stores("VARCHAR") || _layout.Columns[offset].Stores("TEXT")) ? SqlVectorizedKind.Text : Kind(_layout.Columns[offset], integer)) is not { } stored)
+        if (Storage(reader, integer, text, out var offset) is not { } stored)
         {
             return -1;
         }
@@ -280,6 +274,28 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         return slot;
+    }
+
+    /// <summary>Resolves a direct column without allocating another scan slot.</summary>
+    /// <param name="reader">Bound selector.</param>
+    /// <param name="integer">Require integral storage.</param>
+    /// <param name="text">Allow text storage.</param>
+    /// <param name="offset">Source ordinal.</param>
+    /// <returns>The supported storage kind, if available.</returns>
+    private SqlVectorizedKind? Storage(object reader, bool integer, bool text, out int offset)
+    {
+        for (offset = 0; offset < _layout.Columns.Length; offset++)
+        {
+            if (!ReferenceEquals(_layout.Selectors.GetAt(offset).Value, reader))
+            {
+                continue;
+            }
+
+            var column = _layout.Columns[offset];
+            return text && (column.Stores("VARCHAR") || column.Stores("TEXT")) ? SqlVectorizedKind.Text : Kind(column, integer);
+        }
+
+        return null;
     }
 
     /// <summary>Filters one batch and adds it to the aggregates.</summary>

@@ -4,9 +4,7 @@
 `SqliteSnapshot` to a `Database` or `DatabaseFile`. It uses typed bulk inserts,
 without reflection, native SQLite dependencies, SQL literals, or dynamic code.
 
-Supply an immutable standalone SQLite snapshot, not a live database with pending
-journal/WAL changes. Snapshot reader restrictions also apply to migration:
-WITHOUT ROWID and virtual tables are unsupported. SQLite DDL, triggers, views,
+Use [`ImportWithoutRowIdAsync`](SQLiteWithoutRowId.md) for primary-key storage. Both paths need an immutable standalone export. Virtual tables and pending journal or WAL changes are unsupported. SQLite DDL, triggers, views,
 indexes, defaults, constraints and sequences are not translated automatically.
 Define and validate the destination schema explicitly.
 

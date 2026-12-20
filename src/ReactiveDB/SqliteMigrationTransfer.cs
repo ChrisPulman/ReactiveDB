@@ -5,17 +5,21 @@
 namespace ReactiveDB;
 
 /// <summary>Owns one sequential migration's bounded conversion buffer and counters.</summary>
+/// <typeparam name="TSource">Physical record type.</typeparam>
 /// <typeparam name="TKey">Key type.</typeparam>
 /// <typeparam name="TRow">Immutable row type.</typeparam>
 [System.Diagnostics.DebuggerDisplay("Rows = {_rows}, Batches = {_batches}")]
-internal sealed class SqliteMigrationTransfer<TKey, TRow>
+internal sealed class SqliteMigrationTransfer<TSource, TKey, TRow>
     where TKey : notnull
 {
     /// <summary>Runs a destination transaction through its normal publication path.</summary>
     private readonly Func<Func<DatabaseTransaction, CancellationToken, ValueTask>, CancellationToken, ValueTask<long>> _write;
 
     /// <summary>Caller-owned standalone snapshot.</summary>
-    private readonly SqliteSnapshot _source;
+    private readonly Func<string, CancellationToken, IAsyncEnumerable<TSource>> _read;
+
+    /// <summary>Counts physical record columns.</summary>
+    private readonly Func<TSource, int> _columnCount;
 
     /// <summary>Physical source table name.</summary>
     private readonly string _sourceTable;
@@ -24,7 +28,7 @@ internal sealed class SqliteMigrationTransfer<TKey, TRow>
     private readonly TableDefinition<TKey, TRow> _definition;
 
     /// <summary>Explicit immutable row converter.</summary>
-    private readonly Func<SqliteRow, TRow> _convert;
+    private readonly Func<TSource, TRow> _convert;
 
     /// <summary>Validated transfer settings.</summary>
     private readonly SqliteMigrationOptions _options;
@@ -44,22 +48,25 @@ internal sealed class SqliteMigrationTransfer<TKey, TRow>
     /// <summary>Whether the first nonatomic batch still needs to create its table.</summary>
     private bool _first = true;
 
-    /// <summary>Initializes a new instance of the <see cref="SqliteMigrationTransfer{TKey, TRow}"/> class.</summary>
+    /// <summary>Initializes a new instance of the <see cref="SqliteMigrationTransfer{TSource, TKey, TRow}"/> class.</summary>
     /// <param name="write">Commit implementation.</param>
-    /// <param name="source">Source snapshot.</param>
+    /// <param name="read">Physical record reader.</param>
+    /// <param name="columnCount">Physical column counter.</param>
     /// <param name="sourceTable">Table name.</param>
     /// <param name="definition">Target schema.</param>
     /// <param name="convert">Explicit converter.</param>
     /// <param name="options">Validation and batching settings.</param>
     internal SqliteMigrationTransfer(
         Func<Func<DatabaseTransaction, CancellationToken, ValueTask>, CancellationToken, ValueTask<long>> write,
-        SqliteSnapshot source,
+        Func<string, CancellationToken, IAsyncEnumerable<TSource>> read,
+        Func<TSource, int> columnCount,
         string sourceTable,
         TableDefinition<TKey, TRow> definition,
-        Func<SqliteRow, TRow> convert,
+        Func<TSource, TRow> convert,
         SqliteMigrationOptions options)
     {
-        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(read);
+        ArgumentNullException.ThrowIfNull(columnCount);
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceTable);
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(convert);
@@ -76,7 +83,8 @@ internal sealed class SqliteMigrationTransfer<TKey, TRow>
         }
 
         _write = write;
-        _source = source;
+        _read = read;
+        _columnCount = columnCount;
         _sourceTable = sourceTable;
         _definition = definition;
         _convert = convert;
@@ -150,16 +158,16 @@ internal sealed class SqliteMigrationTransfer<TKey, TRow>
     /// <exception cref="InvalidDataException">The final source count differs from the expected count.</exception>
     private async ValueTask ConsumeAsync(Func<CancellationToken, ValueTask> flush, CancellationToken token)
     {
-        var cursor = _source.ReadTableAsync(_sourceTable, token).GetAsyncEnumerator(token);
+        var cursor = _read(_sourceTable, token).GetAsyncEnumerator(token);
         try
         {
             while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
                 var row = cursor.Current;
                 token.ThrowIfCancellationRequested();
-                if (_options.ExpectedColumns is { } width && row.Values.Count != width)
+                if (_options.ExpectedColumns is { } width && _columnCount(row) != width)
                 {
-                    throw new FormatException($"Expected {width} physical columns; found {row.Values.Count}.");
+                    throw new FormatException($"Expected {width} physical columns; found {_columnCount(row)}.");
                 }
 
                 if (_buffer.Count == _options.BatchRows)

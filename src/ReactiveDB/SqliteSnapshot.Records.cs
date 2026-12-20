@@ -32,7 +32,7 @@ public sealed partial class SqliteSnapshot
     /// <param name="offset">Offset input.</param>
     /// <param name="limit">Limit input.</param>
     /// <returns>Unsigned varint value.</returns>
-    private static ulong ReadVarint(byte[] bytes, ref int offset, int limit)
+    private static ulong ReadVarint(ReadOnlySpan<byte> bytes, ref int offset, int limit)
     {
         ulong value = 0;
         for (var i = 0; i < ShortVarintBytes; i++)
@@ -106,7 +106,7 @@ public sealed partial class SqliteSnapshot
     /// <param name="payload">Payload input.</param>
     /// <returns>Physical record values.</returns>
     /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
-    private ReadOnlyCollection<object?> DecodeRecord(byte[] payload)
+    private ReadOnlyCollection<object?> DecodeRecord(ReadOnlySpan<byte> payload)
     {
         var offset = 0;
         var headerLength = ReadVarint(payload, ref offset, payload.Length);
@@ -132,7 +132,7 @@ public sealed partial class SqliteSnapshot
                 throw new InvalidDataException("Truncated SQLite record value.");
             }
 
-            values.Add(DecodeValue(serial, payload.AsSpan(body, (int)size)));
+            values.Add(DecodeValue(serial, payload.Slice(body, (int)size)));
             body += (int)size;
         }
 

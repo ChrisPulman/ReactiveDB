@@ -4,7 +4,7 @@ This page records which execution operators in the query scope have a batch or v
 
 ## Status in one paragraph
 
-The SQL engine executes queries one row at a time over `IAsyncEnumerable<T>` pipelines (`SqlExtensions`, `SqlAggregate`, `SqlJoinChain`, `SqlOrder`, `SqlWindow`, `SqlSet` and related files). That row engine is the scalar reference for every SQL operator. A batch layer has flat, constant, dictionary and arithmetic-sequence column encodings, validity bitsets and selection vectors that may repeat indices. It has scalar and vectorized kernels for comparison filters and for SUM/COUNT/MIN/MAX/AVG over nullable 64-bit integers and doubles, including grouped integer aggregation. SQL lowering also supports text and mixed direct-column grouping keys. The SQL binder lowers table scan → optional filter → direct projection or (grouped) aggregate pipelines onto these kernels when their results are provably identical to the row engine's, and falls back to the row engine for everything else (see [SQL lowering](#sql-lowering)). EXPLAIN reports which operators ran vectorized. Lowered queries are tested for result equivalence on the row engine, the scalar reference kernels and the vector kernels, for cancellation mid-batch and for allocation that does not grow with row count. Joins, general sorts, distinct, windows and set operations keep the row engine (see [Not lowered](#not-lowered)).
+The SQL engine executes queries one row at a time over `IAsyncEnumerable<T>` pipelines (`SqlExtensions`, `SqlAggregate`, `SqlJoinChain`, `SqlOrder`, `SqlWindow`, `SqlSet` and related files). That row engine is the scalar reference for every SQL operator. A batch layer has flat, constant, dictionary and arithmetic-sequence column encodings, validity bitsets and selection vectors that may repeat indices. It has scalar and vectorized kernels for comparison filters and for SUM/COUNT/MIN/MAX/AVG over nullable 64-bit integers and doubles, including grouped integer aggregation. SQL lowering also supports text and mixed direct-column grouping and ordering keys. The SQL binder lowers supported table scans, filters, projections, ordering and aggregates, and falls back to the row engine for other shapes (see [SQL lowering](#sql-lowering)). EXPLAIN reports which operators ran vectorized. Joins, unsupported sorts, distinct, windows and set operations keep the row engine (see [Not lowered](#not-lowered)).
 
 ## Batch representation
 
@@ -45,7 +45,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Text COUNT, MIN, MAX and integral or text COUNT(DISTINCT) | Per-slot reductions and typed sets | Row engine | Global and direct INTEGER, BIGINT, VARCHAR or TEXT grouping keys | `SqlVectorizedTextReductionTests`, `SqlVectorizedTextDistinctTests` | `SqlVectorizedExecutionTests` | `SqlVectorizedTelemetryBenchmarks` |
 | Aggregate: all other functions, other `DISTINCT`, `FILTER`, ordered aggregates, grouping sets, unsupported grouping keys | None | Row engine (`SqlAggregate`, `SqlSum`, `SqlGrouping`) | n/a | Row engine suites | Row engine suites | n/a |
 | Join (hash, nested loop, lateral, ASOF, positional, outer) | None | Row engine (`JoinExtensions`, `SqlJoinChain`, `SqlAsOfJoin`) | n/a | `JoinTests`, `JoinOuterTests`, `SqlJoinChainTests` | `JoinCancellationTests` | `JoinBenchmarks` |
-| Bounded numeric and text ordering | Stable heap fed by typed scan batches | Row engine | Yes, direct INTEGER, BIGINT, DOUBLE, VARCHAR or TEXT key | `SqlVectorizedTopTests`, `SqlDoubleTopNTests`, `SqlVectorizedTextReductionTests` | `SqlVectorizedSelectTests` | `SqlVectorizedTopOrderBenchmarks`, `SqlVectorizedTelemetryBenchmarks` |
+| Direct-column ordering | Stable bounded heap or in-memory sort fed by typed scan batches | Row engine | Yes, mixed direct INTEGER, BIGINT, DOUBLE, VARCHAR or TEXT keys | `SqlVectorizedTopTests`, `SqlDoubleTopNTests`, `SqlVectorizedTextReductionTests` | `SqlVectorizedSelectTests` | `SqlVectorizedTopOrderBenchmarks`, `SqlVectorizedTelemetryBenchmarks` |
 | Other sort and top-N | None | Row engine (`SqlOrder`, `SqlTopK`, `SqlGroupTopN`, bounded heap in `SqlExtensions`) | n/a | `SortKeyTests`, `GroupedTopNTests` | `GroupedTopNTests` | `OrderBenchmarks`, `GroupedTopNBenchmarks` |
 | Limit / offset / fetch | Bounded direct scan pages | Row engine (`OffsetExtensions`, `SqlOffsetParts`) | n/a | `OffsetTests`, `LimitAllTests`, `PercentLimitTests` | `PercentLimitTests` | `PercentLimitBenchmarks`, `FetchTiesBenchmarks` |
 | Distinct | None | Row engine (`SqlDistinct`) | n/a | `DistinctResultTests`, `DistinctOnTests` | Row engine suites | `DistinctOnBenchmarks` |
@@ -74,7 +74,7 @@ Every operator checks the token before each batch, and inside a batch before eve
 - A canceled consumer token linked through `GetAsyncEnumerator` throws.
 - Early disposal releases the source without draining it.
 
-Cancellation during sort and spill merge (the rest of OPTIMIZER-13) belongs to the row engine, which has no batch sort.
+Cancellation during spill merge (the rest of OPTIMIZER-13) belongs to the row engine.
 
 ## Allocation
 
@@ -126,6 +126,12 @@ What this shows:
 
 Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the row engine would, 2048 records at a time, into flat column batches with validity bitsets (`SqlVectorizedScan`). The filter produces an ascending selection. `AND` filters the left selection again, and `OR` merges two selections. Aggregates operate over that selection using the supported reductions and grouped state. Results keep the row engine's types: `COUNT` is `long`, `SUM` and `AVG` are `decimal` (the exact 128-bit integer sum is converted at the end), and `MIN`, `MAX` and keys keep the column type (`int` for INTEGER). Null key components group together, and groups come out in first-appearance order, as on the row engine.
 
+### Direct-column ordering
+
+Supported direct projections can order by multiple direct INTEGER, BIGINT, DOUBLE, VARCHAR or TEXT columns, including mixed types. Each term retains its direction and null placement. Rows equal on every SQL ordering key are peers. Their input order is preserved, including when selecting a bounded page. Unsupported ordering terms fall back to the row engine.
+
+A bounded, non-percent `LIMIT` or `FETCH` without `WITH TIES` uses a heap when `limit + offset` is less than `int.MaxValue`. EXPLAIN reports `top n`. Unbounded ordering, `WITH TIES`, and bounds where `limit + offset` is at least `int.MaxValue` use an in-memory sort, reported as `sort`. Ordered percentages strictly between 0% and 100% sort in memory before applying the percentage. A 0% limit exits without scanning and 100% uses the unbounded path. The full sort retains rows in memory and can therefore grow with the input.
+
 ### DOUBLE semantics
 
 Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, using the target runtime’s conversion. For example, the next representable double above 1 converts to 1 on .NET 10 and remains greater than 1 on .NET 11. Equivalence is checked against the scalar engine on each target. [DOUBLE filters](DoublePredicates.md) recheck values near the comparison boundary with SQL numeric comparison. [DOUBLE extrema](sql-double-extrema.md) retain the first input when normalized keys tie, including signed zeros. Grouped DOUBLE aggregates maintain a count, sum and extrema per input slot and group. Count-only queries skip decimal conversion, including for non-finite inputs.
@@ -136,7 +142,7 @@ The lowered plan consumes the same table enumerator, so the R10 scan yields (one
 
 ### Observability
 
-`EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, projection`, `scan, filter, projection`, `scan, top n, projection`, `scan, filter, top n, projection`, `scan, aggregate`, `scan, filter, aggregate`, `scan, grouped aggregate`, `scan, filter, grouped aggregate`) or `none`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
+`EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, projection`, `scan, filter, projection`, `scan, top n, projection`, `scan, filter, top n, projection`, `scan, sort, projection`, `scan, filter, sort, projection`, `scan, aggregate`, `scan, filter, aggregate`, `scan, grouped aggregate`, `scan, filter, grouped aggregate`) or `none`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
 
 ### Evidence
 
@@ -194,7 +200,7 @@ memory. These measurements describe a shared development host.
 
 These are outside the lowered shapes. They run on the row engine, which remains the reference path:
 
-1. Computed projections, joins, general SQL sort and top-N, distinct, windows, set operations and recursion.
+1. Computed projections, joins, unsupported SQL sort and top-N terms, distinct, windows, set operations and recursion.
 2. Text predicates beyond binary comparisons, ranges and null checks, predicates on decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
 3. Expression or DOUBLE grouping keys, grouping sets, and aggregates with `FILTER`, ordering or `DISTINCT` outside integral and text `COUNT`.
 4. CSV, JSON, Parquet, view, CTE and derived-table sources.
