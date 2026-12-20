@@ -57,11 +57,12 @@ public static partial class Parquet
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.RowGroupSize);
         WriteValidate(rows, destination, options.Compression);
         var fields = ParquetField.Distinct(schema);
         cancellationToken.ThrowIfCancellationRequested();
         var metadata = WriteMetadata(options.KeyValueMetadata);
-        return WritePlannedAsync(rows, fields, destination, (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata), cancellationToken);
+        return WritePlannedAsync(rows, fields, destination, (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata), cancellationToken, options.RowGroupSize);
     }
 
     /// <summary>Validates and snapshots file entries into compact structures.</summary>

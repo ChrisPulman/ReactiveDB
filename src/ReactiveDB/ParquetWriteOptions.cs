@@ -8,6 +8,9 @@ namespace ReactiveDB;
 [System.Diagnostics.DebuggerDisplay("Compression = {Compression}")]
 public sealed class ParquetWriteOptions
 {
+    /// <summary>Gets the maximum number of rows buffered per row group. Must be positive; defaults to 1024.</summary>
+    public int RowGroupSize { get; init; } = 1024;
+
     /// <summary>Gets the page codec, defaulting to uncompressed.</summary>
     public ParquetCompression Compression { get; init; }
 
