@@ -51,6 +51,11 @@ internal static class SqlMath
     /// <returns>Numeric result.</returns>
     private static object? Numeric(object left, object right, string operation)
     {
+        if (left is BigInteger or UInt128 || right is BigInteger or UInt128)
+        {
+            return SqlBigNumber.Binary(left, right, operation);
+        }
+
         if (operation is not ("//" or "%"))
         {
             return Promoted(left, right, operation);

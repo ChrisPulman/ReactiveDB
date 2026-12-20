@@ -72,6 +72,8 @@ internal static class SqlCast
         Register(Integer<int>, SqlTypeInfo.Integer("INTEGER", sizeof(int)), "INT", "INT4", "INT32", "SIGNED");
         Register(Integer<long>, SqlTypeInfo.Integer("BIGINT", sizeof(long)), "INT8", "INT64", "LONG");
         Register(Integer<Int128>, SqlTypeInfo.Integer("HUGEINT", wideBytes), "INT128");
+        Register(Integer<UInt128>, SqlTypeInfo.Integer("UHUGEINT", wideBytes), "UINT128");
+        Register(SqlBigNumber.Cast, new("BIGNUM", Radix: binary, Scale: 0));
         Register(Integer<byte>, SqlTypeInfo.Integer("UTINYINT", sizeof(byte)), "UINT8");
         Register(Integer<ushort>, SqlTypeInfo.Integer("USMALLINT", sizeof(short)), "UINT16");
         Register(Integer<uint>, SqlTypeInfo.Integer("UINTEGER", sizeof(int)), "UINT32");
@@ -171,6 +173,8 @@ internal static class SqlCast
         {
             TNumber => value,
             Int128 wide => Narrow<TNumber>(wide),
+            UInt128 wide => NarrowUnsigned<TNumber>(wide),
+            BigInteger arbitrary => NarrowBig<TNumber>(arbitrary),
             ExactDecimal exact => NarrowExact<TNumber>(exact),
             _ => RoundInteger<TNumber>(value),
         };
@@ -209,9 +213,17 @@ internal static class SqlCast
     /// <returns>Converted value or null on overflow.</returns>
     private static object? Narrow<TNumber>(Int128 value)
         where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber> =>
-        value < Int128.CreateChecked(TNumber.MinValue) || value > Int128.CreateChecked(TNumber.MaxValue)
+        value < Int128.CreateChecked(TNumber.MinValue) || value > Int128.CreateSaturating(TNumber.MaxValue)
             ? null
             : TNumber.CreateChecked(value);
+
+    /// <summary>Converts an unsigned wide integer with checked destination bounds.</summary>
+    /// <typeparam name="TNumber">Integral destination.</typeparam>
+    /// <param name="value">Unsigned input.</param>
+    /// <returns>Converted integer or null on overflow.</returns>
+    private static object? NarrowUnsigned<TNumber>(UInt128 value)
+        where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber> =>
+        value > UInt128.CreateChecked(TNumber.MaxValue) ? null : TNumber.CreateChecked(value);
 
     /// <summary>Rounds a scaled coefficient and checks the destination integer range.</summary>
     /// <typeparam name="TNumber">Integral destination type.</typeparam>
@@ -221,10 +233,18 @@ internal static class SqlCast
         where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber>
     {
         var integer = SqlExactDecimal.Rescale(value.Coefficient, value.Scale, 0);
-        return integer >= BigInteger.CreateChecked(TNumber.MinValue) && integer <= BigInteger.CreateChecked(TNumber.MaxValue)
+        return NarrowBig<TNumber>(integer);
+    }
+
+    /// <summary>Checks exact bounds before converting an arbitrary precision integer.</summary>
+    /// <typeparam name="TNumber">Integral target.</typeparam>
+    /// <param name="integer">Value after rounding.</param>
+    /// <returns>The converted value or null on overflow.</returns>
+    private static object? NarrowBig<TNumber>(BigInteger integer)
+        where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber> =>
+        integer >= BigInteger.CreateChecked(TNumber.MinValue) && integer <= BigInteger.CreateChecked(TNumber.MaxValue)
             ? (object)TNumber.CreateChecked(integer)
             : null;
-    }
 
     /// <summary>Rounds floating-point inputs without losing significant integer bits to decimal conversion.</summary>
     /// <typeparam name="TNumber">Integral target.</typeparam>
@@ -233,14 +253,15 @@ internal static class SqlCast
     private static object? RoundFloating<TNumber>(double value)
         where TNumber : struct, IBinaryInteger<TNumber>, IMinMaxValue<TNumber>
     {
-        const int magnitudeBits = 127;
-        var limit = Math.ScaleB(1, magnitudeBits);
-        if (value >= limit || value < -limit)
+        const int signedBits = 127;
+        var limit = Math.ScaleB(1, signedBits);
+        var rounded = Math.Round(value);
+        if (typeof(TNumber) == typeof(UInt128))
         {
-            return null;
+            return rounded >= 0 && rounded < limit + limit ? UInt128.CreateChecked(rounded) : null;
         }
 
-        return double.IsNaN(value) ? null : Narrow<TNumber>(Int128.CreateChecked(Math.Round(value)));
+        return rounded >= -limit && rounded < limit ? Narrow<TNumber>(Int128.CreateChecked(rounded)) : null;
     }
 
     /// <summary>Parses a floating point value with an optional exponent.</summary>
@@ -253,6 +274,16 @@ internal static class SqlCast
         if (value is string text)
         {
             return TNumber.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+        }
+
+        if (value is BigInteger arbitrary)
+        {
+            return TNumber.CreateTruncating(arbitrary);
+        }
+
+        if (value is UInt128 unsigned)
+        {
+            return TNumber.CreateTruncating(unsigned);
         }
 
         if (value is Int128 wide)
@@ -269,6 +300,8 @@ internal static class SqlCast
     private static object? Truth(object value) => value switch
     {
         Int128 wide => SqlComparison.Box(wide != 0),
+        UInt128 wide => SqlComparison.Box(wide != 0),
+        BigInteger arbitrary => SqlComparison.Box(!arbitrary.IsZero),
         ExactDecimal exact => SqlComparison.Box(exact.Coefficient != 0),
         string text => ParseTruth(text),
         _ => Convertible(value) ? SqlComparison.Box(Convert.ToBoolean(value, CultureInfo.InvariantCulture)) : null,
