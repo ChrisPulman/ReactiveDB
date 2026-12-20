@@ -16,10 +16,17 @@ public static partial class Parquet
     /// <param name="source">Caller-owned source.</param>
     /// <param name="sql">Bound SQL.</param>
     /// <param name="file">Whether to read file metadata.</param>
+    /// <param name="limits">Optional read limits.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Selected rows.</returns>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryMetadataAsync(Stream source, string sql, bool file, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryMetadataAsync(
+        Stream source,
+        string sql,
+        bool file,
+        ParquetReadLimits? limits,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        new ParquetReadBudget(limits).CheckFile(source.Length);
         var rows = file
             ? QueryFileMetadata(await ReadFileMetadataAsync(source, cancellationToken).ConfigureAwait(false), sql, cancellationToken)
             : QueryColumnMetadata(await ReadColumnMetadataAsync(source, cancellationToken).ConfigureAwait(false), sql, cancellationToken);

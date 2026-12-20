@@ -17,36 +17,29 @@ public static partial class Parquet
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
-    /// <summary>Chooses an exclusion predicate without changing residual SQL evaluation.</summary>
-    /// <param name="source">Input stream.</param>
-    /// <param name="rows">Unoptimized rows.</param>
-    /// <param name="metadata">Footer.</param>
+    /// <summary>Plans a conservative exclusion predicate from the bound query and footer.</summary>
+    /// <param name="metadata">Footer metadata.</param>
     /// <param name="schema">Flat schema.</param>
     /// <param name="sql">Bound query.</param>
-    /// <param name="cancellationToken">Cancellation signal.</param>
-    /// <returns>Rows requiring residual evaluation.</returns>
-    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadPrunedRows(
-        Stream source,
-        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
-        Dictionary<int, object> metadata,
-        List<object> schema,
-        string sql,
-        CancellationToken cancellationToken)
+    /// <returns>A predicate rejecting disjoint groups, or null for a full scan.</returns>
+    private static Func<Dictionary<int, object>, bool>? PlanGroupExclusion(Dictionary<int, object> metadata, List<object> schema, string sql)
     {
         var match = PruningQuery.Match(sql);
         if (!match.Success || !long.TryParse(match.Groups[ReadValue3].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
         {
-            return rows;
+            return null;
         }
 
         var column = PruningColumn(schema, match.Groups[1].Value);
         if (column < 0 || !PruningOrder(metadata, column, schema.Count - 1))
         {
-            return rows;
+            return null;
         }
 
         var physical = ReadNumber(ReadStruct(schema[column + 1]), 1);
-        return ReadRowsAsync(source, cancellationToken, group => PruningExcludes(group, column, physical, match.Groups[1].Value, value, match.Groups[ReadValue2].Value));
+        var name = match.Groups[1].Value;
+        var comparison = match.Groups[ReadValue2].Value;
+        return group => PruningExcludes(group, column, physical, name, value, comparison);
     }
 
     /// <summary>Finds one unambiguous signed primitive column.</summary>

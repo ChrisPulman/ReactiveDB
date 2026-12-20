@@ -53,7 +53,9 @@ internal static class ParquetCollectionIdChecks
             new Dictionary<string, object?> { [ItemsName] = null, [AttrsName] = null },
         ];
         await using var output = new MemoryStream();
-        _ = await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, output, CancellationToken.None).ConfigureAwait(false);
+        var options = new ParquetWriteOptions { RowGroupSize = 1, WritePageChecksums = true };
+        _ = await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, output, options, CancellationToken.None).ConfigureAwait(false);
+        await VerifyImportAsync(output, elementId).ConfigureAwait(false);
         output.Position = 0;
         var projection = new Dictionary<string, int> { [WholeListName] = listId, [ElementsName] = elementId, [WholeMapName] = mapId, [KeysName] = keyId, [ValuesName] = valueId };
         var actual = await Parquet.ReadByFieldIdAsync(output, projection, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
@@ -71,6 +73,60 @@ internal static class ParquetCollectionIdChecks
             throw new InvalidOperationException("Invalid Parquet map projection.");
         }
     }
+
+    /// <summary>Checks that a later group cannot partially publish a bounded import.</summary>
+    /// <param name="source">Uncompressed collection fixture with one row per group.</param>
+    /// <param name="elementId">Identifier of the list element.</param>
+    /// <returns>Import verification completion.</returns>
+    /// <exception cref="InvalidOperationException">A limit was ignored or a row was published incorrectly.</exception>
+    private static async Task VerifyImportAsync(Stream source, int elementId)
+    {
+        const int rowCount = 3;
+        const int physicalValues = 4;
+        const int firstLength = 2;
+        var table = new Table<int, int>(static length => length);
+        var projection = new Dictionary<string, int> { [ElementsName] = elementId };
+        var shortLimit = new ParquetReadLimits(source.Length, 1, physicalValues, source.Length);
+        source.Position = 0;
+        var projected = new List<int>();
+        try
+        {
+            _ = await table.InsertParquetByFieldIdAsync(
+                source,
+                projection,
+                shortLimit,
+                row =>
+                {
+                    var length = ListLength(row);
+                    projected.Add(length);
+                    return length;
+                },
+                CancellationToken.None).ConfigureAwait(false);
+            throw new InvalidOperationException("Parquet import ignored the row limit.");
+        }
+        catch (InvalidDataException exception)
+        {
+            if (projected is not [firstLength] || table.Version != 0 || !table.Current.Rows.IsEmpty)
+            {
+                throw new InvalidOperationException("Parquet import failed to discard its first group.", exception);
+            }
+        }
+
+        source.Position = 0;
+        var limits = new ParquetReadLimits(source.Length, rowCount, physicalValues, source.Length);
+        var version = await table.InsertParquetByFieldIdAsync(source, projection, limits, ListLength, CancellationToken.None).ConfigureAwait(false);
+        var rows = table.Current.Rows;
+        if (version != 1 || rows.Count != rowCount || !rows.ContainsKey(firstLength) || !rows.ContainsKey(0) || !rows.ContainsKey(-1))
+        {
+            throw new InvalidOperationException("Parquet import did not publish all three list shapes together.");
+        }
+    }
+
+    /// <summary>Distinguishes missing lists from empty lists and counts null elements.</summary>
+    /// <param name="row">Projected list elements.</param>
+    /// <returns>The list length or minus one for a missing list.</returns>
+    private static int ListLength(IReadOnlyDictionary<string, object?> row) =>
+        row[ElementsName] is ImmutableArray<object?> elements ? elements.Length : -1;
 
     /// <summary>Checks non-empty collections.</summary>
     /// <param name="row">Projected row.</param>

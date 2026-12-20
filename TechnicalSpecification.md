@@ -3162,6 +3162,29 @@ Compression support covers uncompressed, Snappy, Gzip, Brotli, Zstandard and LZ4
 
 Decode allocations are bounded by a query memory budget as well as per-object limits. Configurable limits cover nesting depth, metadata bytes, page bytes, chunk bytes, dictionary entries and decompression ratio. Exceeding a resource limit produces a resource-limit error, preserving the distinction from corrupt format data. Cancellation must be observed during large decode loops and codec processing, with temporary owners returned exactly once.
 
+**Bounded managed reads**
+
+Construct `ParquetReadLimits(long maxFileBytes, long maxRows, long maxValues, long maxDecodedBytes)` with four positive 64-bit counts. A nonpositive argument throws `ArgumentOutOfRangeException`. Each enumeration of a readable, seekable caller-owned stream gets fresh counters. The limits object is immutable and reusable. The reader leaves the stream open.
+
+Pass the limits immediately before the cancellation token to `Parquet.ReadAsync(source, limits, cancellationToken)`, `Parquet.ReadByFieldIdAsync(source, projection, limits, cancellationToken)`, `Parquet.QueryParquetAsync(source, sql, limits, cancellationToken)` or `source.QueryParquetAsync(sql, limits, cancellationToken)`. A null limits argument fails synchronously with `ArgumentNullException`.
+
+| Limit | Accounting rule |
+| --- | --- |
+| `MaxFileBytes` | Check the complete stream length before reading the footer, even for a narrow projection or metadata query. |
+| `MaxRows` | Charge all logical rows in each group retained after pruning. Residual filters cannot refund rows. |
+| `MaxValues` | Charge the declared physical value count of each selected leaf chunk, including null and repeated level entries. Charge dictionary entries separately. Unread siblings consume no value budget. |
+| `MaxDecodedBytes` | Charge each selected page's declared uncompressed payload before expansion. Include level sections and dictionary pages. Exclude page headers. |
+
+An exact fit succeeds. Exceeding a limit throws `InvalidDataException`. A checksum mismatch throws `FormatException` identifying the zero-based page ordinal and byte offset within the chunk. Dictionary pages participate in the numbering. Earlier completed groups may already have yielded rows to a streaming caller.
+
+The counters bound input and decode work. Memory for metadata structures, materialized objects, staging and projector allocations can exceed the decoded payload size. The broader query memory budget and independently configurable per-object controls remain targets.
+
+**Atomic typed table imports**
+
+Use `table.InsertParquetAsync(source, limits, projector, cancellationToken)` for complete records or `table.InsertParquetByFieldIdAsync(source, projection, limits, projector, cancellationToken)` for selected fields. The latter maps output aliases to field IDs and supplies those aliases as dictionary keys. Both accept a `Func<IReadOnlyDictionary<string, object?>, TRow>` projector and return a `ValueTask<long>` carrying the committed version.
+
+Project rows in input order, stage the typed results and dispose the reader before submitting one `Table.InsertAsync` call. A late decode error, exhausted limit, projector exception, duplicate key or cancellation before publication must leave the import unpublished. For durable tables, verify the original rows and version after reopening the database. Projector side effects outside the database cannot be rolled back.
+
 ### 18.4 Scans, projection and pushdown
 
 **Target** provides the SQL table function `read_parquet` for paths, lists of paths and authorized glob expansion. Binding inspects schema before execution. A scan exposes optional filename and physical file-row-number virtual columns with collision-safe names. File order is deterministic when requested. Without ordering, relational result order remains unspecified.

@@ -78,15 +78,22 @@ public static partial class Parquet
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     /// <exception cref="ArgumentNullException">The source is null.</exception>
     /// <exception cref="ArgumentException">The stream is unreadable or not seekable.</exception>
-    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(source);
-        if (!source.CanRead || !source.CanSeek)
-        {
-            throw new ArgumentException("A readable seekable stream is required.", nameof(source));
-        }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, CancellationToken cancellationToken) =>
+        ReadCore(source, null, cancellationToken);
 
-        return ReadRowsAsync(source, cancellationToken);
+    /// <summary>Reads rows under a fresh set of limits on every enumeration.</summary>
+    /// <param name="source">Caller-owned, readable, seekable input.</param>
+    /// <param name="limits">File and selected row group decode limits.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Decoded rows in file order.</returns>
+    /// <exception cref="ArgumentNullException">The input or limits are null.</exception>
+    /// <exception cref="ArgumentException">The input is unreadable or not seekable.</exception>
+    /// <exception cref="InvalidDataException">Enumeration exceeded a configured limit.</exception>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, ParquetReadLimits limits, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        return ReadCore(source, limits, cancellationToken);
     }
 
     /// <summary>Validates a column chunk before allocating its buffer.</summary>
@@ -115,14 +122,44 @@ public static partial class Parquet
         return (start, size);
     }
 
+    /// <summary>Validates the input before enumeration.</summary>
+    /// <param name="source">Parquet stream.</param>
+    /// <param name="limits">Optional decode limits.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>File rows.</returns>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentException">The stream must be readable and seekable.</exception>
+    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadCore(Stream source, ParquetReadLimits? limits, CancellationToken cancellationToken)
+    {
+        ValidateReadSource(source);
+        return ReadRowsAsync(source, cancellationToken, limits: limits);
+    }
+
+    /// <summary>Requires a seekable input for footer discovery and column reads.</summary>
+    /// <param name="source">Parquet input.</param>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentException">The stream cannot be read or positioned.</exception>
+    private static void ValidateReadSource(Stream source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (!source.CanRead || !source.CanSeek)
+        {
+            throw new ArgumentException("A readable seekable stream is required.", nameof(source));
+        }
+    }
+
     /// <summary>Reads the footer once and prepares the physical layout for repeated groups.</summary>
     /// <param name="source">Input file.</param>
+    /// <param name="limits">Optional decode limits.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>Prepared metadata and row plan.</returns>
-    private static async ValueTask<PreparedRead> PrepareReadAsync(Stream source, CancellationToken token)
+    private static async ValueTask<PreparedRead> PrepareReadAsync(Stream source, ParquetReadLimits? limits, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        var budget = new ParquetReadBudget(limits);
+        budget.CheckFile(source.Length);
         var footer = await ReadFooterAsync(source, token).ConfigureAwait(false);
-        return new(footer, ReadRowPlan(footer.Metadata, token));
+        return new(footer, ReadRowPlan(footer.Metadata, token), budget);
     }
 
     /// <summary>Enumerates validated row groups in file order.</summary>
@@ -130,8 +167,9 @@ public static partial class Parquet
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
     /// <param name="exclude">Optional conservative group exclusion predicate.</param>
     /// <param name="projection">Optional nested field projection.</param>
-    /// <param name="flatProjection">Optional selected physical flat ordinals.</param>
+    /// <param name="prepared">Optional scan prepared by SQL binding.</param>
     /// <param name="identifiers">Optional identifier projection aliases.</param>
+    /// <param name="limits">Per-enumeration read limits.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
@@ -139,14 +177,16 @@ public static partial class Parquet
         [EnumeratorCancellation] CancellationToken cancellationToken,
         Func<Dictionary<int, object>, bool>? exclude = null,
         NestedProjection? projection = null,
-        int[]? flatProjection = null,
-        Dictionary<string, int>? identifiers = null)
+        PreparedRead? prepared = null,
+        Dictionary<string, int>? identifiers = null,
+        ParquetReadLimits? limits = null)
     {
-        var context = await PrepareReadAsync(source, cancellationToken).ConfigureAwait(false);
+        var context = prepared ?? await PrepareReadAsync(source, limits, cancellationToken).ConfigureAwait(false);
+        var budget = context.Budget;
         var (metadata, footerStart) = context.Footer;
         var (schema, schemaRows, plan) = context.Layout;
 
-        (projection, flatProjection, var bindings) = PrepareIdentifierProjection(context, identifiers, projection, flatProjection, cancellationToken);
+        (projection, var flatProjection, var bindings) = PrepareIdentifierProjection(context, identifiers, projection, cancellationToken);
 
         long total = 0;
         foreach (var groupValue in ReadList(metadata, ReadValue4))
@@ -161,9 +201,10 @@ public static partial class Parquet
                 continue;
             }
 
+            budget.ConsumeRows(rows);
             if (plan is not null && projection is not { Leaves.Count: 0 })
             {
-                foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart, projection), cancellationToken).ConfigureAwait(false))
+                foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart, projection, budget), cancellationToken).ConfigureAwait(false))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     yield return ProjectIdentifierRow(nestedRow, bindings, cancellationToken);
@@ -172,7 +213,7 @@ public static partial class Parquet
                 continue;
             }
 
-            var (names, columns) = await ReadFlatColumnsAsync(source, schema, chunks, rows, footerStart, flatProjection, cancellationToken).ConfigureAwait(false);
+            var (names, columns) = await ReadFlatColumnsAsync(source, schema, chunks, rows, (footerStart, budget), flatProjection, cancellationToken).ConfigureAwait(false);
             (names, columns) = BindFlatColumns(names, columns, bindings);
             for (var row = 0; row < rows; row++)
             {
@@ -192,7 +233,7 @@ public static partial class Parquet
     /// <param name="schema">Raw schema.</param>
     /// <param name="chunks">Physical column metadata.</param>
     /// <param name="rows">Logical row count.</param>
-    /// <param name="footerStart">End of data.</param>
+    /// <param name="bounds">End of data and remaining budget.</param>
     /// <param name="flatProjection">Requested ordinals or null for every column.</param>
     /// <param name="cancellationToken">Read cancellation.</param>
     /// <returns>Decoded names and values.</returns>
@@ -201,7 +242,7 @@ public static partial class Parquet
         List<object> schema,
         List<object> chunks,
         long rows,
-        long footerStart,
+        (long FooterStart, ParquetReadBudget Budget) bounds,
         int[]? flatProjection,
         CancellationToken cancellationToken)
     {
@@ -211,7 +252,7 @@ public static partial class Parquet
         for (var column = 0; column < columnCount; column++)
         {
             var ordinal = flatProjection?[column] ?? column;
-            (names[column], columns[column]) = await ReadColumnAsync(source, schema[ordinal + 1], chunks[ordinal], rows, footerStart, cancellationToken).ConfigureAwait(false);
+            (names[column], columns[column]) = await ReadColumnAsync(source, schema[ordinal + 1], chunks[ordinal], rows, bounds.FooterStart, bounds.Budget, cancellationToken).ConfigureAwait(false);
         }
 
         return (names, columns);
@@ -290,7 +331,7 @@ public static partial class Parquet
         List<ParquetSchemaRow> schemaRows,
         ParquetNestedPlan plan,
         List<object> chunks,
-        (long Rows, long FooterStart, NestedProjection? Projection) bounds,
+        (long Rows, long FooterStart, NestedProjection? Projection, ParquetReadBudget Budget) bounds,
         CancellationToken cancellationToken)
     {
         var leaves = bounds.Projection?.Leaves ?? plan.Leaves;
@@ -298,8 +339,22 @@ public static partial class Parquet
         for (var index = 0; index < leaves.Count; index++)
         {
             var leaf = leaves[index];
-            var chunk = await ReadNestedChunkAsync(source, schema[leaf.SchemaIndex], chunks[leaf.Ordinal], leaf, bounds.Rows, bounds.FooterStart, cancellationToken).ConfigureAwait(false);
-            var page = ParquetPages.DecodeNested(chunk.Data, chunk.Type, chunk.Width, chunk.Codec, chunk.ValueCount, (leaf.MaxRepetitionLevel, leaf.MaxDefinitionLevel), cancellationToken);
+            var chunk = await ReadNestedChunkCoreAsync(
+                source,
+                schema[leaf.SchemaIndex],
+                chunks[leaf.Ordinal],
+                leaf,
+                (bounds.Rows, bounds.FooterStart),
+                bounds.Budget,
+                cancellationToken).ConfigureAwait(false);
+            var page = ParquetPages.DecodeNestedBounded(
+                chunk.Data,
+                chunk.Type,
+                chunk.Width,
+                chunk.Codec,
+                (chunk.ValueCount, bounds.Budget),
+                (leaf.MaxRepetitionLevel, leaf.MaxDefinitionLevel),
+                cancellationToken);
             ReadUuidOrConvert(chunk.Field, chunk.Physical, chunk.Width, page.Values);
             decoded[index] = new(page.Repetition, page.Definition, page.Values);
         }
@@ -427,10 +482,18 @@ public static partial class Parquet
     /// <param name="chunkValue">The column chunk metadata.</param>
     /// <param name="rows">The rows input.</param>
     /// <param name="footerStart">The end of the data region.</param>
+    /// <param name="budget">Remaining decode allowance.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
-    private static async Task<(string Name, object?[] Values)> ReadColumnAsync(Stream source, object fieldValue, object chunkValue, long rows, long footerStart, CancellationToken cancellationToken)
+    private static async Task<(string Name, object?[] Values)> ReadColumnAsync(
+        Stream source,
+        object fieldValue,
+        object chunkValue,
+        long rows,
+        long footerStart,
+        ParquetReadBudget budget,
+        CancellationToken cancellationToken)
     {
         var field = ReadStruct(fieldValue);
         var physical = ReadNumber(field, 1);
@@ -451,13 +514,14 @@ public static partial class Parquet
 
         var (start, size) = ReadChunkBounds(detail, footerStart);
 
+        budget.ConsumeValues(rows);
         var data = new byte[(int)size];
         source.Position = start;
         await source.ReadExactlyAsync(data, cancellationToken).ConfigureAwait(false);
         var type = ReadPhysicalType(physical);
 
         var width = field.ContainsKey(ReadValue2) ? checked((int)ReadNumber(field, ReadValue2)) : 0;
-        var values = ParquetPages.Decode(data, type, width, repetition == 1, checked((int)ReadNumber(detail, ReadValue4)), (int)rows, cancellationToken);
+        var values = ParquetPages.DecodeBounded(data, type, width, repetition == 1, checked((int)ReadNumber(detail, ReadValue4)), ((int)rows, budget), cancellationToken);
         ReadUuidOrConvert(field, physical, width, values);
         return (name, values);
     }

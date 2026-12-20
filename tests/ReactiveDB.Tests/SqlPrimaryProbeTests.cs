@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Exercises point projections, their fallback boundary and snapshot isolation.</summary>
 public sealed class SqlPrimaryProbeTests
 {
+    /// <summary>Projected measurement column.</summary>
+    private const string ReadingColumn = "reading";
+
     /// <summary>Simple point reads keep the original snapshot and honor cancellation when re-enumerated.</summary>
     /// <param name="type">Primary key type.</param>
     /// <returns>Completion.</returns>
@@ -25,7 +28,7 @@ public sealed class SqlPrimaryProbeTests
         using var enumeration = new CancellationTokenSource();
         var row = await original.SingleAsync(enumeration.Token);
         await Assert.That(row["READING"]).IsEqualTo("first");
-        await Assert.That((await db.Current.QuerySql(sql, default).SingleAsync())["reading"]).IsEqualTo("second");
+        await Assert.That((await db.Current.QuerySql(sql, default).SingleAsync())[ReadingColumn]).IsEqualTo("second");
         var aliased = db.Current.QuerySql("SELECT reading AS v FROM t WHERE id = -1", query.Token);
         await Assert.That((await aliased.SingleAsync(enumeration.Token))["v"]).IsEqualTo("second");
         await enumeration.CancelAsync();
@@ -57,6 +60,25 @@ public sealed class SqlPrimaryProbeTests
         {
             await Assert.That(SqlPointProjection.Bind(db.Current, sql, default) is null).IsTrue();
         }
+    }
+
+    /// <summary>Rebinds shared SQL text to each catalog's key and column positions.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task RebindsSharedText()
+    {
+        const string sql = "SELECT reading FROM t WHERE id = 7";
+        var first = new Database();
+        var second = new Database();
+        _ = await first.ExecuteSqlAsync("CREATE TABLE t (id BIGINT PRIMARY KEY, reading VARCHAR)", default);
+        _ = await first.ExecuteSqlAsync("INSERT INTO t VALUES (7, 'alpha')", default);
+        _ = await second.ExecuteSqlAsync("CREATE TABLE t (reading VARCHAR, id INTEGER PRIMARY KEY)", default);
+        _ = await second.ExecuteSqlAsync("INSERT INTO t VALUES ('beta', 7)", default);
+        await Assert.That((await first.Current.QuerySql(sql, default).SingleAsync())[ReadingColumn]).IsEqualTo("alpha");
+        await Assert.That((await second.Current.QuerySql(sql, default).SingleAsync())[ReadingColumn]).IsEqualTo("beta");
+        var unkeyed = new Database();
+        _ = await unkeyed.ExecuteSqlAsync("CREATE TABLE t (reading VARCHAR, id INTEGER)", default);
+        await Assert.That(SqlPointProjection.Bind(unkeyed.Current, sql, default) is null).IsTrue();
     }
 
     /// <summary>Unresolved names and repeated projection labels keep ordinary binding errors.</summary>

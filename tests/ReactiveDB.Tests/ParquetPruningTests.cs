@@ -326,6 +326,11 @@ public sealed class ParquetPruningTests
         }
     }
 
+    /// <summary>Provides the exact-bound fixture for SQL budget checks.</summary>
+    /// <returns>Two one-row groups with one required integer each.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Stream CreateExactFixture() => Fixture();
+
     /// <summary>Gets first column chunk.</summary>
     /// <param name="metadata">Footer.</param>
     /// <returns>Chunk.</returns>

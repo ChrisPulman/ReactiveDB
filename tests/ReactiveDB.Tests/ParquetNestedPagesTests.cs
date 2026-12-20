@@ -162,6 +162,7 @@ public sealed class ParquetNestedPagesTests
         byte[] header = [0x15, 0, 0x15, 0, 0x15, 0x82, 0x80, 0x80, 0x40, 0];
         var data = new byte[header.Length + oversized];
         header.CopyTo(data, 0);
+        await Assert.That(() => ParquetPages.Decode(data, IntegerType, 0, false, 0, 0, default)).Throws<FormatException>();
         await Assert.That(() => ParquetPages.DecodeNested(data, IntegerType, 0, 0, 0, (0, 0), default)).Throws<FormatException>();
     }
 }
