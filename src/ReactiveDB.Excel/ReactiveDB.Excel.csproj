@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <Description>Managed XLSX workbook reader with asynchronous row enumeration.</Description>
+  </PropertyGroup>
+</Project>

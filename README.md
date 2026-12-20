@@ -345,6 +345,10 @@ ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNI
 
 Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multi-level correlation, full type and function libraries, Parquet and extensions.
 
+## Live databases
+
+The [optional live adapters](docs/LiveDatabases.md) support parameterized commands, streaming queries and transactions over application-supplied SQLite, PostgreSQL, MySQL and SQL Server providers. Use the SQLite adapter to import live rows into typed tables. These development projects are separate from the core package.
+
 ## SQLite snapshot migration
 
 Use `SqliteMigration.ImportAsync` to transfer a standalone SQLite snapshot into typed memory or durable tables. Explicit converters preserve keys and nulls; atomic publication is the default. See [typed SQLite migration](docs/SqliteMigration.md) for schema checks, bounded batches, partial failure handling and a telemetry example.

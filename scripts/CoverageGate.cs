@@ -19,6 +19,16 @@ internal static class CoverageGate
     {
         var document = new XmlDocument { XmlResolver = null };
         document.Load(path);
+        return Verify(document, projectName);
+    }
+
+    /// <summary>Checks one library in an already loaded report.</summary>
+    /// <param name="document">Coverage document.</param>
+    /// <param name="projectName">Required library name.</param>
+    /// <returns>Exact coverage counts.</returns>
+    /// <exception cref="InvalidDataException">Instrumentation is incomplete.</exception>
+    internal static string Verify(XmlDocument document, string projectName)
+    {
         var projects = new List<XmlElement>();
         foreach (XmlElement project in document.SelectNodes("/coverage/packages/package")!)
         {
