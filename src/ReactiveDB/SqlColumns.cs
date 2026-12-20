@@ -11,12 +11,6 @@ namespace ReactiveDB;
 /// <param name="Schema">Visible and qualified input fields.</param>
 internal readonly record struct SqlColumns(SqlStar Schema)
 {
-    /// <summary>Finds calls outside quoted SQL strings.</summary>
-    private static readonly Regex Calls = new(
-        @"'(?:[^']|'')*'|(?:\bUNPACK|\bCOLUMNS)\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
-
     /// <summary>Matches modified stars at the start of a projection.</summary>
     private static readonly Regex Wildcard = new(
         @"\A(?:\w+\.)?\*",
@@ -224,28 +218,25 @@ internal readonly record struct SqlColumns(SqlStar Schema)
     {
         var offset = 0;
         StringBuilder? builder = null;
-        foreach (var token in Calls.EnumerateMatches(text))
+        var cursor = 0;
+        while (SqlColumnCalls.TryNext(text, ref cursor, out var index))
         {
-            if (token.Index < offset || text[token.Index] == '\'')
-            {
-                continue;
-            }
-
-            var full = char.ToUpperInvariant(text[token.Index]) == 'U';
-            var start = full ? token.Index : Shorthand(text, token.Index);
+            var full = char.ToUpperInvariant(text[index]) == 'U';
+            var start = full ? index : Shorthand(text, index);
             if (start < 0)
             {
                 continue;
             }
 
-            var open = token.Index + token.Length;
+            var open = cursor;
             var close = SqlNesting.Close(text, open);
-            var operand = full ? text[open..close].Trim() : text[token.Index..(close + 1)];
+            var operand = full ? text[open..close].Trim() : text[index..(close + 1)];
             var fields = Expand(operand) ?? throw new FormatException("UNPACK requires COLUMNS.");
             builder ??= new();
             _ = builder.Append(text, offset, start - offset);
             _ = builder.AppendJoin(',', fields.ConvertAll(static field => field.Value));
             offset = close + 1;
+            cursor = offset;
         }
 
         return builder is null ? text : builder.Append(text.AsSpan(offset)).ToString();
@@ -260,14 +251,10 @@ internal readonly record struct SqlColumns(SqlStar Schema)
         string? selector = null;
         List<SqlField>? fields = null;
         var offset = 0;
-        foreach (var token in Calls.EnumerateMatches(text))
+        var cursor = 0;
+        while (SqlColumnCalls.TryNext(text, ref cursor, out var index))
         {
-            if (token.Index < offset || text[token.Index] == '\'')
-            {
-                continue;
-            }
-
-            var open = token.Index + token.Length;
+            var open = cursor;
             var close = SqlNesting.Close(text, open);
             var current = text[open..close].Trim();
             if (selector is not null && current != selector)
@@ -277,8 +264,9 @@ internal readonly record struct SqlColumns(SqlStar Schema)
 
             selector = current;
             fields ??= Schema.Select(current);
-            Substitute(fields, text[offset..token.Index], offset == 0);
+            Substitute(fields, text[offset..index], offset == 0);
             offset = close + 1;
+            cursor = offset;
         }
 
         if (fields is not null && offset < text.Length)

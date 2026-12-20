@@ -1,0 +1,156 @@
+# Typed SQLite snapshot migration
+
+`SqliteMigration.ImportAsync` copies one rowid table from a caller-owned
+`SqliteSnapshot` to a `Database` or `DatabaseFile`. It uses typed bulk inserts,
+without reflection, native SQLite dependencies, SQL literals, or dynamic code.
+
+Supply an immutable standalone SQLite snapshot, not a live database with pending
+journal/WAL changes. Snapshot reader restrictions also apply to migration:
+WITHOUT ROWID and virtual tables are unsupported. SQLite DDL, triggers, views,
+indexes, defaults, constraints and sequences are not translated automatically.
+Define and validate the destination schema explicitly.
+
+## Telemetry example
+
+This source schema is owned by the application:
+
+```sql
+CREATE TABLE telemetry (
+    id INTEGER PRIMARY KEY,
+    device TEXT NOT NULL,
+    value REAL,
+    recorded_ticks INTEGER NOT NULL
+);
+```
+
+Use explicit column positions and conversions. The INTEGER PRIMARY KEY storage
+slot is null in SQLite: its signed 64-bit value comes from `row.RowId`. Preserve
+ordinary nulls rather than replacing them with zero or an empty string.
+
+```csharp
+using ReactiveDB;
+
+var token = CancellationToken.None;
+const long wantedReadingId = 1;
+const long expectedSourceRows = 1000; // Replace with the independently recorded source count.
+const string supportedSourceDefinition = """
+    CREATE TABLE telemetry (
+        id INTEGER PRIMARY KEY,
+        device TEXT NOT NULL,
+        value REAL,
+        recorded_ticks INTEGER NOT NULL
+    )
+    """;
+
+var readings = new TableDefinition<long, Reading>("telemetry", static row => row.Id)
+    .WithKeyColumn("id", static row => row.Id)
+    .WithColumn("device", static row => row.Device)
+    .WithColumn("value", static row => row.Value)
+    .WithColumn("recorded_ticks", static row => row.RecordedTicks);
+
+await using var source = await SqliteSnapshot.OpenAsync("telemetry.snapshot.sqlite", token);
+var catalog = await source.ReadSchemaAsync(token).ToArrayAsync(token);
+var entry = catalog.Single(item => item.Name == "telemetry" && item.Type == "table");
+if (!string.Equals(entry.Sql, supportedSourceDefinition, StringComparison.Ordinal))
+{
+    throw new NotSupportedException("Source schema is not supported by this migration.");
+}
+
+var destination = new Database();
+var result = await SqliteMigration.ImportAsync(
+    destination, source, "telemetry", readings,
+    static row => new Reading(
+        row.RowId,
+        (string)(row.Values[1] ?? throw new FormatException("Device is required.")),
+        row.Values[2] switch
+        {
+            null => null,
+            double value => value,
+            long value => value,
+            _ => throw new FormatException("Value must be numeric."),
+        },
+        (long)(row.Values[3] ?? throw new FormatException("Timestamp is required."))),
+    new SqliteMigrationOptions
+    {
+        BatchRows = 4096,
+        ExpectedColumns = 4,
+        ExpectedRows = expectedSourceRows, // An independently known snapshot count.
+    }, token);
+
+// Typed tables maintain their primary-key index during bulk loading.
+var snapshot = destination.Current.Open(readings).Current;
+if (snapshot.Rows.TryGetValue(wantedReadingId, out var reading))
+{
+    Console.WriteLine(reading.Device);
+}
+
+public sealed record Reading(long Id, string Device, double? Value, long RecordedTicks);
+```
+
+`supportedSourceDefinition` is the exact CREATE TABLE text from the application's
+approved schema manifest. This strict comparison deliberately rejects unknown
+definitions, including different column orders. The application owns semantic conversion
+(e.g. timestamp units, Boolean conventions, decimal encoding, composite keys).
+`ExpectedColumns` checks every physical record, including old records with fewer
+fields after SQLite ALTER TABLE. Such records must be mapped deliberately.
+Conversion/type failures, duplicate keys and expected-count mismatches throw;
+atomic mode publishes neither the table nor any rows. Typed tables support the
+primary-key index shown above. Secondary `CREATE INDEX` currently requires a
+SQL-created table and is not supported on this typed destination.
+
+For durable import, register `readings` in `DatabaseSchema` with source-generated
+`JsonTypeInfo<Reading[]>`, open `DatabaseFile`, and pass it as `destination` to the
+same method. Normal journal recovery and stable-storage barriers apply. Register
+all tables required by the destination file before opening it.
+
+## Publication and recovery
+
+`Atomic = true` is the default: all batches stage inside one transaction, the
+expected row count is reconciled after enumeration, and exactly one catalog
+version is published. The transfer buffer holds at most `BatchRows` converted
+rows; the destination transaction still retains the entire staged table and its
+normal immutable index. This is bounded buffering, not constant total memory.
+There is no automatic conflict retry: a stale in-memory base aborts the import.
+
+`Atomic = false` commits each batch separately. A successful result reports the
+number of committed rows, nonempty insert batches and final catalog version.
+Failure throws and produces no success result. Earlier batches remain committed;
+the current pending batch is withheld on count mismatch. Inspect the destination
+snapshot to reconcile partial data. Restart into a new table or explicitly
+remove partial rows before retrying. Blind append retries can collide with keys.
+Cancellation follows the same publication boundaries. Durable publication errors
+retain the existing `DatabaseFile` acknowledgement/recovery semantics.
+
+`Append = true` opens an existing typed table and rejects duplicate keys rather
+than overwriting them. Otherwise the table must not exist and is created even for
+an empty successful source. Source streams and snapshots remain caller-owned.
+
+## Benchmark
+
+`SqliteMigrationBenchmarks` compares a transaction per row with atomic bulk and
+batch-commit migration over the same real 71-row SQLite reference snapshot,
+including schema reads and typed key mapping in each case:
+
+```powershell
+dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter '*SqliteMigrationBenchmarks*' --job short
+```
+
+Report latency and allocated bytes together. The small fixture exposes transaction
+and allocation overhead; it does not establish throughput for large telemetry
+files or durable storage. No benchmark number should be treated as a release
+performance gate without representative data and hardware.
+
+Observed ShortRun results on 2026-12-19, Windows 11 x64, Intel i7-12650H,
+.NET 10.0.14, SDK 11.0.100, `DOTNET_PROCESSOR_COUNT=3`:
+
+| Method | Mean | 99.9% interval half-width | Allocated per import |
+| --- | ---: | ---: | ---: |
+| One transaction per row | 89.51 us | 223.09 us | 164.73 KB |
+| Atomic typed bulk | 36.49 us | 41.91 us | 51.68 KB |
+| Committed typed batches | 43.46 us | 119.55 us | 55.84 KB |
+
+These are three measured iterations on a shared validation workstation. The
+broad timing intervals overlap; they do not establish a statistically reliable
+speedup. The observed atomic path allocated about 69% fewer managed bytes.
+Repeat with representative telemetry volumes and longer isolated runs before
+setting latency or throughput budgets.

@@ -48,6 +48,21 @@ internal readonly record struct SqlRowProjector<T>
         _ordinals = ordinals;
     }
 
+    /// <summary>Projects a streaming result without a separate buffer for simple narrow rows.</summary>
+    /// <param name="row">Source row.</param>
+    /// <param name="conversions">Optional set operand conversions.</param>
+    /// <returns>An independently owned projection retaining SQL column order.</returns>
+    internal IReadOnlyDictionary<string, object?> ProjectScan(T row, Func<object, object?>?[]? conversions)
+    {
+        const int pair = 2;
+        if (_fields.Length is 1 or pair && conversions is null && _choices is null)
+        {
+            return new SqlNarrowRow(_ordinals, _fields[0](row), _fields.Length == pair ? _fields[1](row) : null);
+        }
+
+        return Project(row, conversions);
+    }
+
     /// <summary>Evaluates each expression once in output order.</summary>
     /// <param name="row">Source row.</param>
     /// <returns>Projected fields.</returns>
