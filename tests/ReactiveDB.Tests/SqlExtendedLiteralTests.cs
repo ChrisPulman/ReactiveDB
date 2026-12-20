@@ -19,7 +19,7 @@ public sealed class SqlExtendedLiteralTests
     [Arguments("$a$inside $$ and $b$ delimiters$a$", "inside $$ and $b$ delimiters")]
     public async Task DollarValue(string literal, string expected)
     {
-        var rows = await new Database().Current.QuerySql("SELECT " + literal + " AS v", CancellationToken.None).ToArrayAsync();
+        var rows = await new Database().Current.QuerySql($"SELECT {literal} AS v", CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(1);
         await Assert.That(rows[0]["v"]).IsEqualTo(expected);
     }
@@ -32,11 +32,15 @@ public sealed class SqlExtendedLiteralTests
     [Arguments(@"E'line\nnext\tend\r'", "line\nnext\tend\r")]
     [Arguments(@"e'back\\slash'", @"back\slash")]
     [Arguments(@"E'it\'s'", "it's")]
-    [Arguments(@"E'it''s'", "it's")]
+    [Arguments("E'it''s'", "it's")]
+    [Arguments(@"E'\a\c\g\p\s\w\z\8\A\V'", "acgpswz8AV")]
     [Arguments(@"E'\b\f'", "\b\f")]
+    [Arguments(@"E'\x41\101\u00E9\U0001F642'", "AAé🙂")]
+    [Arguments(@"E'\1q\12z\047'", "\u0001q\nz'")]
+    [Arguments(@"E'\x27; /* test */ \u0027'", "'; /* test */ '")]
     public async Task EscapeValue(string literal, string expected)
     {
-        var rows = await new Database().Current.QuerySql("SELECT " + literal + " AS v", CancellationToken.None).ToArrayAsync();
+        var rows = await new Database().Current.QuerySql($"SELECT {literal} AS v", CancellationToken.None).ToArrayAsync();
         await Assert.That(rows[0]["v"]).IsEqualTo(expected);
     }
 
@@ -46,11 +50,12 @@ public sealed class SqlExtendedLiteralTests
     public async Task BatchBoundaries()
     {
         var database = new Database();
-        await database.ExecuteBatchAsync(
+        const int count = 2;
+        _ = await database.ExecuteBatchAsync(
             "CREATE TABLE literals (v TEXT); INSERT INTO literals VALUES ($q$a;'b -- x\n/* y */$q$); INSERT INTO literals VALUES ($$second;value$$);",
             CancellationToken.None);
         var rows = await database.Current.QuerySql("SELECT v FROM literals", CancellationToken.None).ToArrayAsync();
-        await Assert.That(rows.Length).IsEqualTo(2);
+        await Assert.That(rows.Length).IsEqualTo(count);
         await Assert.That(rows[0]["v"]).IsEqualTo("a;'b -- x\n/* y */");
         await Assert.That(rows[1]["v"]).IsEqualTo("second;value");
     }
@@ -68,16 +73,48 @@ public sealed class SqlExtendedLiteralTests
         await Assert.That(canonical.Contains("AS c", StringComparison.Ordinal)).IsTrue();
     }
 
-    /// <summary>Rejects missing or case mismatched dollar delimiters.</summary>
+    /// <summary>Rejects mismatched delimiters, implicit dollar concatenation and invalid escapes.</summary>
     /// <param name="literal">Malformed SQL literal.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("$$unclosed")]
+    [Arguments("$$a$$$$b$$")]
     [Arguments("$tag$unclosed")]
     [Arguments("$Tag$value$tag$")]
     [Arguments("$a$value$b$")]
-    public async Task MalformedDollar(string literal)
+    [Arguments("$$one$$\n$$two$$")]
+    [Arguments("$$one$$ /* gap */ 'two'")]
+    [Arguments("'one' /* gap */ $$two$$")]
+    [Arguments("E'abc")]
+    [Arguments(@"E'abc\")]
+    [Arguments(@"E'\777'")]
+    [Arguments(@"E'\7")]
+    [Arguments(@"E'\1/")]
+    [Arguments(@"E'\12")]
+    [Arguments(@"E'\1''")]
+    [Arguments(@"E'\xZ1'")]
+    [Arguments(@"E'\uD800'")]
+    [Arguments(@"E'\U00110000'")]
+    [Arguments(@"E'\u0")]
+    public async Task MalformedLiteral(string literal) =>
+        await Assert.That(() => SqlComments.Normalize($"SELECT {literal}")).Throws<FormatException>();
+
+    /// <summary>Comments and identifiers must remain inert, including nested comments.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ProtectedSyntax()
     {
-        await Assert.That(() => SqlComments.Normalize("SELECT " + literal)).Throws<FormatException>();
+        const string sql = "/* outer /* $bad */ $q$ */ SELECT 'E''text $', \"a$tag$\", $ok$'quote'$ok$ -- E'bad";
+        var canonical = SqlComments.Normalize(sql);
+        await Assert.That(canonical.Trim()).IsEqualTo("SELECT 'E''text $', \"a$tag$\", '''quote'''");
+        await Assert.That(SqlComments.Normalize(canonical)).IsEqualTo(canonical);
+        await Assert.That(SqlComments.Normalize("$$body$$")).IsEqualTo("'body'");
+        const string unchanged = "SELECT rate$tag$,$1,_E'ignored',x$1";
+        await Assert.That(SqlComments.Normalize(unchanged)).IsSameReferenceAs(unchanged);
+        await Assert.That(static () => SqlParameters.Prepare("SELECT $$one; two$$; SELECT 3")).Throws<FormatException>();
+        var template = SqlParameters.Prepare("SELECT $$; ? $1$$ AS label, ? AS id");
+        var row = await template.Bind(1).Query(new Database().Current, CancellationToken.None).SingleAsync();
+        await Assert.That(row["label"]).IsEqualTo("; ? $1");
+        await Assert.That(row["id"]).IsEqualTo(1);
     }
 }

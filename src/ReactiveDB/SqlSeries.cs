@@ -28,16 +28,11 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
         }
     }
 
-    /// <summary>Checks whether an integral progression needs scalar expression binding.</summary>
+    /// <summary>Checks whether a progression needs scalar expression binding.</summary>
     /// <param name="arguments">Source argument list.</param>
     /// <returns>Whether a bound expression is needed.</returns>
     internal static bool UsesScalarArguments(string arguments)
     {
-        if (SqlTemporalSeries.Applies(arguments))
-        {
-            return false;
-        }
-
         foreach (var part in arguments.AsSpan().Split(','))
         {
             if (!TryBound(arguments.AsSpan(part).Trim(), out _))

@@ -5,7 +5,7 @@
 namespace ReactiveDB;
 
 /// <summary>Replaces SQL comments with whitespace.</summary>
-internal static class SqlComments
+internal static partial class SqlComments
 {
     /// <summary>Preserves literals while removing nested comments.</summary>
     /// <param name="sql">SQL text.</param>
@@ -13,6 +13,7 @@ internal static class SqlComments
     internal static string Normalize(string sql)
     {
         ArgumentNullException.ThrowIfNull(sql);
+        sql = Expand(sql);
         return !HasPotentialComment(sql) ? sql : string.Create(sql.Length, sql, static (result, text) =>
         {
             text.AsSpan().CopyTo(result);
@@ -24,11 +25,15 @@ internal static class SqlComments
                 }
                 else if (text.AsSpan(i).StartsWith("--", StringComparison.Ordinal))
                 {
-                    i = Line(result, i);
+                    var end = Line(text, i);
+                    result[i..(end + 1)].Fill(' ');
+                    i = end;
                 }
                 else if (text.AsSpan(i).StartsWith("/*", StringComparison.Ordinal))
                 {
-                    i = Block(result, text, i);
+                    var end = Block(text, i);
+                    Clear(result[i..(end + 1)]);
+                    i = end;
                 }
             }
         });
@@ -82,29 +87,32 @@ internal static class SqlComments
         return text.Length;
     }
 
-    /// <summary>Erases a line comment.</summary>
-    /// <param name="result">Destination characters.</param>
-    /// <param name="start">Opening delimiter position.</param>
-    /// <returns>Last consumed position.</returns>
-    private static int Line(Span<char> result, int start)
+    /// <summary>Clears a block while preserving line numbers.</summary>
+    /// <param name="text">Comment characters.</param>
+    private static void Clear(Span<char> text)
     {
-        var i = start;
-        while (i < result.Length && result[i] is not '\r' and not '\n')
+        foreach (ref var value in text)
         {
-            result[i] = ' ';
-            i++;
+            value = value is '\r' or '\n' ? value : ' ';
         }
-
-        return i - 1;
     }
 
-    /// <summary>Erases a nested block comment.</summary>
-    /// <param name="result">Destination characters.</param>
+    /// <summary>Finds the last character of a line comment.</summary>
+    /// <param name="text">Original SQL.</param>
+    /// <param name="start">Opening delimiter position.</param>
+    /// <returns>Last consumed position.</returns>
+    private static int Line(string text, int start)
+    {
+        var newline = text.AsSpan(start).IndexOfAny('\r', '\n');
+        return (newline < 0 ? text.Length : start + newline) - 1;
+    }
+
+    /// <summary>Finds the end of a nested block comment.</summary>
     /// <param name="text">Original SQL text.</param>
     /// <param name="start">Opening delimiter position.</param>
     /// <returns>Last consumed position.</returns>
     /// <exception cref="FormatException">Block is unclosed.</exception>
-    private static int Block(Span<char> result, string text, int start)
+    private static int Block(string text, int start)
     {
         var depth = 0;
         for (var i = start; i < text.Length; i++)
@@ -112,7 +120,6 @@ internal static class SqlComments
             var tail = text.AsSpan(i);
             var opening = tail.StartsWith("/*", StringComparison.Ordinal);
             var closing = tail.StartsWith("*/", StringComparison.Ordinal);
-            result[i] = text[i] is '\r' or '\n' ? text[i] : ' ';
             if (!opening && !closing)
             {
                 continue;
@@ -120,7 +127,6 @@ internal static class SqlComments
 
             depth += opening ? 1 : -1;
             i++;
-            result[i] = ' ';
             if (depth == 0)
             {
                 return i;
