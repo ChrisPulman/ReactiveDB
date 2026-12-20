@@ -52,14 +52,12 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
     internal static SqlMacro Create(Match match)
     {
         var name = match.Groups["name"].Value;
-        var signatures = SqlMacroSyntax.Split(match.Groups["body"].Value).Select(text => SqlMacroDeclaration.Parse(name, text)).ToArray();
-        if (signatures.Length == 0)
-        {
-            throw new FormatException($"Macro '{name}' requires a signature.");
-        }
-
+        var declarations = SqlMacroSyntax.Split(match.Groups["body"].Value, declarations: true);
+        var signatures = new SqlMacroSignature[declarations.Length];
         for (var i = 0; i < signatures.Length; i++)
         {
+            signatures[i] = SqlMacroDeclaration.Parse(name, declarations[i]);
+            declarations[i] = SqlMacroDeclaration.Format(signatures[i]);
             if (signatures[i].Table != signatures[0].Table)
             {
                 throw new FormatException($"Macro '{name}' cannot mix scalar and table signatures.");
@@ -74,6 +72,6 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
             }
         }
 
-        return new SqlMacro(name, signatures, $"CREATE MACRO {name}{string.Join(", ", signatures.Select(SqlMacroDeclaration.Format))}");
+        return new SqlMacro(name, signatures, $"CREATE MACRO {name}{string.Join(", ", declarations)}");
     }
 }

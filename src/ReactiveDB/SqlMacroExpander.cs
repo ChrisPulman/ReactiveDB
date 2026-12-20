@@ -102,7 +102,9 @@ internal static class SqlMacroExpander
             throw new FormatException($"Macro call '{macro.Name}' is not closed.");
         }
 
-        var text = Substitute(macro, Arguments(sql, tokens, index + 1, close));
+        var arguments = SqlMacroSyntax.Split(sql[(tokens[index + 1].Start + 1)..tokens[close].Start]);
+        var signature = SqlMacroArguments.Bind(macro, arguments, out var ordered);
+        var text = Substitute(signature, ordered);
         if (macro.Table)
         {
             text = Relation(sql, tokens, index, close, macro, text);
@@ -137,14 +139,8 @@ internal static class SqlMacroExpander
     /// <param name="macro">Macro definition.</param>
     /// <param name="arguments">Call arguments.</param>
     /// <returns>Parenthesized expansion.</returns>
-    /// <exception cref="FormatException">The argument count differs from the parameter count.</exception>
-    private static string Substitute(SqlMacro macro, List<string> arguments)
+    private static string Substitute(SqlMacroSignature macro, string[] arguments)
     {
-        if (arguments.Count != macro.Parameters.Length)
-        {
-            throw new FormatException($"Macro '{macro.Name}' expects {macro.Parameters.Length} argument(s) but received {arguments.Count}.");
-        }
-
         var body = macro.Body;
         var tokens = SqlTokens.Tokenize(body);
         var edits = new List<SqlEdit>();
@@ -166,7 +162,7 @@ internal static class SqlMacroExpander
     /// <param name="tokens">Body tokens.</param>
     /// <param name="index">Token index.</param>
     /// <returns>Parameter position, or minus one.</returns>
-    private static int Parameter(SqlMacro macro, string body, List<SqlToken> tokens, int index)
+    private static int Parameter(SqlMacroSignature macro, string body, List<SqlToken> tokens, int index)
     {
         var token = tokens[index];
         if (token.Kind is not (SqlTokenKind.Word or SqlTokenKind.Quoted) || (index > 0 && tokens[index - 1].Kind == SqlTokenKind.Dot))
@@ -176,38 +172,6 @@ internal static class SqlMacroExpander
 
         var name = SqlIdentifier.Decode(SqlTokens.Text(body, token));
         return Array.FindIndex(macro.Parameters, parameter => parameter.Equals(name, StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>Splits call arguments at top-level commas.</summary>
-    /// <param name="sql">Statement text.</param>
-    /// <param name="tokens">Statement tokens.</param>
-    /// <param name="open">Opening parenthesis.</param>
-    /// <param name="close">Matching closing parenthesis.</param>
-    /// <returns>Trimmed argument texts.</returns>
-    private static List<string> Arguments(string sql, List<SqlToken> tokens, int open, int close)
-    {
-        var arguments = new List<string>();
-        if (close == open + 1)
-        {
-            return arguments;
-        }
-
-        var start = tokens[open].Start + 1;
-        var depth = 0;
-        for (var index = open + 1; index < close; index++)
-        {
-            depth += SqlTokens.Depth(tokens[index].Kind);
-            if (depth != 0 || tokens[index].Kind != SqlTokenKind.Comma)
-            {
-                continue;
-            }
-
-            arguments.Add(sql[start..tokens[index].Start].Trim());
-            start = tokens[index].Start + 1;
-        }
-
-        arguments.Add(sql[start..tokens[close].Start].Trim());
-        return arguments;
     }
 
     /// <summary>Tests whether a word starts an unqualified call.</summary>
