@@ -9,4 +9,9 @@
   <Project Path="tests/ReactiveDB.CheckpointDrill/ReactiveDB.CheckpointDrill.csproj" />
   <Project Path="tests/ReactiveDB.PowerLoss/ReactiveDB.PowerLoss.csproj" />
   <Project Path="tests/ReactiveDB.PowerLoss.Guest/ReactiveDB.PowerLoss.Guest.csproj" />
+  <Project Path="src/ReactiveDB.Excel/ReactiveDB.Excel.csproj" />
+  <Project Path="src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
+  <Project Path="src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
+  <Project Path="src/ReactiveDB.Iceberg/ReactiveDB.Iceberg.csproj" />
+  <Project Path="src/ReactiveDB.DeltaLake/ReactiveDB.DeltaLake.csproj" />
 </Solution>
