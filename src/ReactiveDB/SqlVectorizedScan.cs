@@ -49,7 +49,7 @@ internal sealed class SqlVectorizedScan : IDisposable
             _integers[slot] = real || text ? [] : ArrayPool<long>.Shared.Rent(Capacity);
             _doubles[slot] = real ? ArrayPool<double>.Shared.Rent(Capacity) : [];
             _texts[slot] = text ? ArrayPool<string?>.Shared.Rent(Capacity) : [];
-            _validity[slot] = new ulong[Words];
+            _validity[slot] = ArrayPool<ulong>.Shared.Rent(Words);
         }
     }
 
@@ -66,6 +66,7 @@ internal sealed class SqlVectorizedScan : IDisposable
 
         for (var slot = 0; slot < _columns.Length; slot++)
         {
+            ArrayPool<ulong>.Shared.Return(_validity[slot], clearArray: true);
             if (_columns[slot].Kind == SqlVectorizedKind.Double)
             {
                 ArrayPool<double>.Shared.Return(_doubles[slot], clearArray: true);

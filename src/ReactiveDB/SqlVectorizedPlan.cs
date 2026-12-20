@@ -141,7 +141,7 @@ internal sealed partial class SqlVectorizedPlan
         }
         while (more);
 
-        return _key < 0 ? [Finish(run, run.Rows, null, [], 0)] : FinishGroups(run, token);
+        return _key < 0 ? [Finish(run, run.Rows, null, 0)] : FinishGroups(run, token);
     }
 
     /// <summary>Boxes an integer with the stored CLR type of its column.</summary>
@@ -352,7 +352,7 @@ internal sealed partial class SqlVectorizedPlan
     private void AccumulateGroups(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
     {
         var keys = new VectorBatch<long>(scan.Integers(_key), selection);
-        run.Groups[^1].Add(keys, new(VectorColumns.Constant(0L, false, scan.Count), selection), _mode, token);
+        run.Groups[^1]!.Add(keys, new(VectorColumns.Constant(0L, false, scan.Count), selection), _mode, token);
         for (var slot = 0; slot < _columns.Count; slot++)
         {
             if (_reduced[slot])
@@ -363,7 +363,7 @@ internal sealed partial class SqlVectorizedPlan
                 }
                 else
                 {
-                    run.Groups[slot].Add(keys, new(scan.Integers(slot), selection), _mode, token);
+                    (run.Groups[slot] ??= new()).Add(keys, new(scan.Integers(slot), selection), _mode, token);
                 }
             }
         }
@@ -375,18 +375,13 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Key and aggregate slots per group.</returns>
     private List<object?[]> FinishGroups(Run run, CancellationToken token)
     {
-        var groups = run.Groups[^1].ToArray();
-        var states = new (long? Key, Int64Reduction Reduction)[_columns.Count][];
-        for (var slot = 0; slot < states.Length; slot++)
-        {
-            states[slot] = _reduced[slot] && _columns[slot].Kind != SqlVectorizedKind.Double ? run.Groups[slot].ToArray() : [];
-        }
-
-        var results = new List<object?[]>(groups.Length);
-        for (var group = 0; group < groups.Length; group++)
+        var groups = run.Groups[^1]!;
+        var results = new List<object?[]>(groups.Count);
+        for (var group = 0; group < groups.Count; group++)
         {
             token.ThrowIfCancellationRequested();
-            results.Add(Finish(run, groups[group].Reduction.Count, groups[group].Key, states, group));
+            var (key, reduction) = groups[group];
+            results.Add(Finish(run, reduction.Count, key, group));
         }
 
         return results;
@@ -396,10 +391,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="run">Execution state.</param>
     /// <param name="rows">Rows in the group.</param>
     /// <param name="key">Integral key, ignored for a global aggregate.</param>
-    /// <param name="states">Grouped integer states by slot.</param>
     /// <param name="group">Group index.</param>
     /// <returns>Slots in the row engine's order: key, then aggregates.</returns>
-    private object?[] Finish(Run run, long rows, long? key, (long? Key, Int64Reduction Reduction)[][] states, int group)
+    private object?[] Finish(Run run, long rows, long? key, int group)
     {
         var start = _key < 0 ? 0 : 1;
         var values = new object?[start + _items.Count];
@@ -418,7 +412,7 @@ internal sealed partial class SqlVectorizedPlan
                 _ when _columns[slot].Kind == SqlVectorizedKind.Text => run.TextGroups![slot]!.Result(key, operation),
                 _ when _key < 0 => Result(run, operation, slot, run.Integers[slot].Result),
                 _ when _columns[slot].Kind == SqlVectorizedKind.Double => run.DoubleGroups![slot]!.Result(key, operation),
-                _ => Result(run, operation, slot, states[slot][group].Reduction),
+                _ => Result(run, operation, slot, run.Groups[slot]![group].Reduction),
             };
         }
 
@@ -476,22 +470,21 @@ internal sealed partial class SqlVectorizedPlan
         internal Run(int slots, int buffers, bool grouped, bool filtered)
         {
             Selection = filtered ? ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity) : [];
-            var global = grouped ? 0 : slots;
-            Integers = new Int64Aggregate[global];
-            Reals = new DoubleAggregate[global];
-            Extrema = new SqlDoubleExtrema[global];
-            Sums = new decimal[global];
-            Counts = new long[global];
+            Integers = grouped ? [] : new Int64Aggregate[slots];
+            Reals = grouped ? [] : new DoubleAggregate[slots];
+            Extrema = grouped ? [] : new SqlDoubleExtrema[slots];
+            Sums = grouped ? [] : new decimal[slots];
+            Counts = grouped ? [] : new long[slots];
             Scratch = new int[buffers][];
             for (var index = 0; index < buffers; index++)
             {
                 Scratch[index] = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
             }
 
-            Groups = new Int64GroupedAggregate[grouped ? slots + 1 : 0];
-            for (var index = 0; index < Groups.Length; index++)
+            Groups = grouped ? new Int64GroupedAggregate?[slots + 1] : [];
+            if (grouped)
             {
-                Groups[index] = new();
+                Groups[^1] = new();
             }
         }
 
@@ -517,7 +510,7 @@ internal sealed partial class SqlVectorizedPlan
         internal long[] Counts { get; }
 
         /// <summary>Gets grouped states by slot; the last counts rows.</summary>
-        internal Int64GroupedAggregate[] Groups { get; }
+        internal Int64GroupedAggregate?[] Groups { get; }
 
         /// <summary>Gets or sets the rows of a global aggregate.</summary>
         internal long Rows { get; set; }

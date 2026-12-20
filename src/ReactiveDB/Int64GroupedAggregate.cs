@@ -31,6 +31,10 @@ internal sealed class Int64GroupedAggregate
     /// <summary>Gets the number of groups.</summary>
     internal int Count => _keys.Count;
 
+    /// <summary>Gets the stored key and completed reduction without copying other groups.</summary>
+    /// <param name="slot">Position in first-appearance order.</param>
+    internal (long? Key, Int64Reduction Reduction) this[int slot] => (_keys[slot], _states[slot].Result);
+
     /// <summary>Accumulates one pair of aligned key and value batches.</summary>
     /// <param name="keys">Grouping keys.</param>
     /// <param name="values">Aggregated values with the same logical row count.</param>
@@ -72,7 +76,7 @@ internal sealed class Int64GroupedAggregate
         var results = new (long? Key, Int64Reduction Reduction)[_keys.Count];
         for (var slot = 0; slot < results.Length; slot++)
         {
-            results[slot] = (_keys[slot], _states[slot].Result);
+            results[slot] = this[slot];
         }
 
         return results;
