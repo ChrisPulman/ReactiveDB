@@ -18,6 +18,25 @@ public sealed class ArrowExportVariableTests
     /// <summary>Binary field name.</summary>
     private const string Binary = "binary";
 
+    /// <summary>Completes a linked enumeration with null variable-width cells at the exact byte ceiling.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task ExportsNullPayloads()
+    {
+        using var request = new CancellationTokenSource();
+        using var enumeration = new CancellationTokenSource();
+        var batch = new ArrowManagedBatch(
+            [new(Text, true, ArrowIpcField.Utf8Width, false, false), new(Binary, true, ArrowIpcField.BinaryWidth, false, false)],
+            [[null], [null]],
+            0,
+            1);
+        var expected = await EncodeRowAsync(batch, 0);
+        var exports = ArrowIpc.ExportBatchesAsync(batch, 1, expected.Length, MemoryPool<byte>.Shared, request.Token);
+        await using var iterator = exports.GetAsyncEnumerator(enumeration.Token);
+        await AssertNextAsync(iterator, expected);
+        await Assert.That(await iterator.MoveNextAsync()).IsFalse();
+    }
+
     /// <summary>Splits a window at the exact encoded byte limit while preserving successive row offsets.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]

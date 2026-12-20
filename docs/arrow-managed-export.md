@@ -95,3 +95,14 @@ Disposing a handle twice is safe. Reading `Memory` or calling `Retain()` on a di
 - `maxBytes` includes framing, metadata, padding and encoded values. It bounds the visible message length. The source batch, temporary encoding storage and extra capacity rented by the pool consume additional memory.
 - If a single row or the empty stream cannot fit, enumeration throws `InvalidDataException`. Earlier messages may already have reached the receiver. Account for them before retrying with a larger limit.
 - Cancellation can interrupt enumeration while it waits for a lease. Cancellation and early exit leave already delivered handles valid. Dispose them even if the send fails or the token is cancelled.
+
+## Allocation comparison
+
+`ArrowExportBenchmarks` encodes the same prepared sensor batch through a new memory stream and through a leased output. Each row has an integer sequence and a 32-byte reading, with every third reading null. The lease budget equals the full encoded stream length. Setup checks the byte count for both paths. Timed operations include disposal.
+
+| Rows | Fresh memory stream | Leased output |
+| ---: | ---: | ---: |
+| 128 | 33.82 KiB | 20.74 KiB |
+| 4,096 | 641.35 KiB | 172.35 KiB |
+
+These are managed allocations per operation from a short in-process BenchmarkDotNet run on Windows x64 with .NET 10, two warmups and eight measured iterations. They exclude input decoding. The pool can reuse previously allocated storage, so these figures do not measure peak resident memory or the encoded byte budget.
