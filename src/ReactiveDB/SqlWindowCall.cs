@@ -60,12 +60,13 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
         var read = new SqlExpression<T>(args[0], columns) { Outer = outer }.Bind();
         if (kind is "LAG" or "LEAD" && args.Length <= maxArguments)
         {
-            var offset = args.Length == 1 ? 1 : SqlGrammar.WindowNumber(args[1], 0);
-            var distance = kind == "LAG" ? -offset : offset;
+            var offset = args.Length == 1 ? null : new SqlExpression<T>(args[1], columns) { Outer = outer }.Bind();
+            var direction = kind == "LAG" ? -1 : 1;
             var fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns) { Outer = outer }.Bind() : null;
             return new(name, f =>
             {
-                var target = (long)f.Position + distance;
+                var distance = offset is null ? 1 : SqlWindowOffset.Read(offset(f.At(f.Position)));
+                var target = (long)f.Position + ((long)direction * distance);
                 return target >= f.Start && target < f.End ? read(f.At((int)target)) : fallback?.Invoke(f.At(f.Position));
             });
         }

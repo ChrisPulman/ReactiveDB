@@ -23,7 +23,10 @@ internal sealed class SqlWindowSkip<T>
     private readonly Func<T, object?>? _fallback;
 
     /// <summary>Signed lag or lead distance.</summary>
-    private readonly int? _distance;
+    private readonly Func<T, object?>? _offset;
+
+    /// <summary>Direction of the row-dependent offset.</summary>
+    private readonly int _direction;
 
     /// <summary>One-based frame ordinal, or zero for the last non-null value.</summary>
     private readonly int _ordinal;
@@ -45,8 +48,8 @@ internal sealed class SqlWindowSkip<T>
         _read = new SqlExpression<T>(_argument, columns) { Outer = outer }.Bind();
         if (kind is "LAG" or "LEAD" && args.Length <= maxArguments)
         {
-            var offset = args.Length == 1 ? 1 : SqlGrammar.WindowNumber(args[1], 0);
-            _distance = kind == "LAG" ? -offset : offset;
+            _offset = args.Length == 1 ? new SqlLiteralReader<T>(1).Read : new SqlExpression<T>(args[1], columns) { Outer = outer }.Bind();
+            _direction = kind == "LAG" ? -1 : 1;
             _fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns) { Outer = outer }.Bind() : null;
             return;
         }
@@ -68,15 +71,14 @@ internal sealed class SqlWindowSkip<T>
     /// <returns>Evaluator with constant time lookups.</returns>
     internal SqlWindowCall<T> Prepare(Dictionary<string, SqlNonNulls<T>> cache, List<T> rows, int[] indices, CancellationToken token)
     {
-        if (_distance == 0)
-        {
-            return new(_name, frame => _read(frame.At(frame.Position)));
-        }
-
         ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(cache, _argument, out _);
         var values = entry ??= new(rows, indices, _read, token);
-        return _distance is int distance
-            ? new(_name, frame => values.Offset(frame, distance, _fallback))
+        return _offset is not null
+            ? new(_name, frame =>
+            {
+                var distance = SqlWindowOffset.Read(_offset(frame.At(frame.Position)));
+                return distance == 0 ? _read(frame.At(frame.Position)) : values.Offset(frame, _direction * distance, _fallback);
+            })
             : new(_name, frame => values.Value(frame, _ordinal));
     }
 }

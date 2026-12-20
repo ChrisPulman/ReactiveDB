@@ -17,7 +17,7 @@ internal sealed class SqlCollatedReader<T>(Func<T, object?> source, SqlCollation
     /// <param name="read">Bound reader.</param>
     /// <returns>Explicit collation, if any.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlCollation? Policy(Func<T, object?>? read) => (read?.Target as SqlCollatedReader<T>)?.Collation;
+    internal static SqlCollation? Policy(Func<T, object?>? read) => read?.Target is SqlCorrelationReader<T> correlated ? correlated.Policy : (read?.Target as SqlCollatedReader<T>)?.Collation;
 
     /// <summary>Copies an optional policy to another reader without changing its returned text.</summary>
     /// <param name="read">Bound reader.</param>
@@ -34,12 +34,13 @@ internal sealed class SqlCollatedReader<T>(Func<T, object?> source, SqlCollation
     {
         var first = left.Target as SqlCollatedReader<T>;
         var second = right.Target as SqlCollatedReader<T>;
-        if (first is null && second is null)
+        var dynamicPolicy = left.Target is SqlCorrelationReader<T> || right.Target is SqlCorrelationReader<T>;
+        if (first is null && second is null && !dynamicPolicy)
         {
             return fallback;
         }
 
-        var policy = SqlCollation.Resolve(first?.Collation, second?.Collation);
+        var policy = dynamicPolicy ? null : SqlCollation.Resolve(first?.Collation, second?.Collation);
         return (x, y) =>
         {
             if (x is null || y is null)
@@ -47,7 +48,20 @@ internal sealed class SqlCollatedReader<T>(Func<T, object?> source, SqlCollation
                 return fallback(x, y);
             }
 
-            return x is string a && y is string b ? policy.Compare(a, b) : throw new FormatException("COLLATE requires text operands.");
+            var current = policy;
+            if (dynamicPolicy)
+            {
+                var leftPolicy = Policy(left);
+                var rightPolicy = Policy(right);
+                if (leftPolicy is null && rightPolicy is null)
+                {
+                    return fallback(x, y);
+                }
+
+                current = SqlCollation.Resolve(leftPolicy, rightPolicy);
+            }
+
+            return x is string a && y is string b ? current!.Compare(a, b) : throw new FormatException("COLLATE requires text operands.");
         };
     }
 

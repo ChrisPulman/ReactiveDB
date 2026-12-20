@@ -71,17 +71,23 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         var input = CatalogQuery.Execute(definition, catalog with { Depth = catalog.Depth + 1 }, cancellationToken, context);
         if (input.Rows is SqlDeferred pending)
         {
-            input = new(names, ReadDynamic(pending, cancellationToken));
+            return pending.Then(resolved =>
+            {
+                if (!resolved.Names.AsSpan().SequenceEqual(categories ?? names))
+                {
+                    throw new FormatException("The dynamic view changed columns. Replace the view to bind its new columns.");
+                }
+
+                var renamed = resolved with
+                {
+                    Names = names,
+                    Rows = names.AsSpan().SequenceEqual(resolved.Names) ? resolved.Rows : SqlSet.Remap(resolved.Rows, names, resolved.Names, cancellationToken)
+                };
+                return BindInput(renamed, statement, catalog, cancellationToken);
+            });
         }
 
-        if (input.Names.Length != names.Length)
-        {
-            throw new FormatException("The view projection changed width. Replace the view to bind its new columns.");
-        }
-
-        return All.IsMatch(statement.Value) && names.AsSpan().SequenceEqual(input.Names)
-            ? input
-            : SqlExtensions.Bind(input.Rows, statement, Bindings(input), cancellationToken, queries: SqlSubqueries.Create(null, null, null, catalog.Bindings));
+        return BindInput(input, statement, catalog, cancellationToken);
     }
 
     /// <summary>Resolves the projection before a definition becomes visible.</summary>
@@ -175,25 +181,23 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         writer.WriteEndArray();
     }
 
-    /// <summary>Rebinds a dynamic projection to the view's declared column positions.</summary>
-    /// <param name="pending">Data-dependent query.</param>
-    /// <param name="token">Cancellation.</param>
-    /// <returns>Rows under the view names.</returns>
-    /// <exception cref="FormatException">The discovered fields have changed.</exception>
-    private async IAsyncEnumerable<Row> ReadDynamic(SqlDeferred pending, [EnumeratorCancellation] CancellationToken token)
+    /// <summary>Binds consumers after the view's complete output metadata is available.</summary>
+    /// <param name="input">Resolved view definition.</param>
+    /// <param name="statement">Consumer projection.</param>
+    /// <param name="catalog">Current catalog scope.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <returns>Projected view rows.</returns>
+    /// <exception cref="FormatException">The projection changed width.</exception>
+    private SqlResult BindInput(SqlResult input, Match statement, in SqlCatalog catalog, CancellationToken cancellationToken)
     {
-        var input = await pending.ResolveAsync(token).ConfigureAwait(false);
-        if (!input.Names.AsSpan().SequenceEqual(categories ?? names))
+        if (input.Names.Length != names.Length)
         {
-            throw new FormatException("The dynamic view changed columns. Replace the view to bind its new columns.");
+            throw new FormatException("The view projection changed width. Replace the view to bind its new columns.");
         }
 
-        var rows = names.AsSpan().SequenceEqual(input.Names) ? input.Rows : SqlSet.Remap(input.Rows, names, input.Names, token);
-        await using var cursor = rows.GetAsyncEnumerator(token);
-        while (await cursor.MoveNextAsync().ConfigureAwait(false))
-        {
-            yield return cursor.Current;
-        }
+        return All.IsMatch(statement.Value) && names.AsSpan().SequenceEqual(input.Names)
+            ? input
+            : SqlExtensions.Bind(input.Rows, statement, Bindings(input), cancellationToken, queries: SqlSubqueries.Create(null, null, null, catalog.Bindings));
     }
 
     /// <summary>Checks whether delegating a projection preserves the public schema.</summary>

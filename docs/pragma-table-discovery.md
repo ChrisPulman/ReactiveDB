@@ -1,0 +1,1 @@
+PRAGMA show_tables and PRAGMA show_tables_expanded accept optional empty parentheses and return the same metadata as SHOW TABLES and SHOW ALL TABLES respectively. Discovery reads the pinned catalog, including staged transaction changes. Arguments, assignment forms and trailing statements are rejected. Implements table discovery from specification 20.4.2.

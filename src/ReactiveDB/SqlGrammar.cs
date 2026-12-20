@@ -101,7 +101,7 @@ internal static class SqlGrammar
 
     /// <summary>Recognizes single-argument reductions in group expressions.</summary>
     internal static readonly Regex AggregateCall = new(
-        @"\A(?<function>" + AggregateNames + @")\s*\(\s*(?<distinct>DISTINCT\s+)?(?<argument>\S[\s\S]*?)\s*\)\z",
+        @"\A(?<function>" + AggregateNames + @")\s*\(\s*(?:(?<distinct>DISTINCT\s+)|(?<all>ALL\s+))?(?<argument>\S[\s\S]*?)\s*\)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
