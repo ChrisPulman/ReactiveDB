@@ -256,7 +256,38 @@ internal static class PortableChecks
         const int secondId = 2;
         return rows.Length == secondId && CheckFirstArrowRow(rows[0])
             && rows[1]["id"] is secondId && rows[1][Label] is null && rows[1][Flag] is false
-            && rows[1][Ratio] is double.PositiveInfinity && rows[1]["scale"] is null;
+            && rows[1][Ratio] is double.PositiveInfinity && rows[1]["scale"] is null
+            && await CheckArrowWindowAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Exports a nonzero dictionary slice through both IPC formats.</summary>
+    /// <returns>Whether the decoded values survived the round trip.</returns>
+    /// <remarks>Input is the independent dictionary.arrows fixture from docs/arrow-ipc/Generate.cs.</remarks>
+    private static async Task<bool> CheckArrowWindowAsync()
+    {
+        const int length = 2;
+        const string encoded =
+            "/////4gAAAAQAAAAAAAKAAwABgAFAAgACgAAAAABBAAEAAAAzP///wQAAAABAAAAFAAAAAAADgAUAAgABgAHAAwAEAAOAAAAAAAB"
+            + "BTgAAAAwAAAADAAAAAgACAAAAAQACAAAAAwAAAAIAAwACAAHAAgAAAAAAAABIAAAAAQABAAEAAAAAwAAAHRhZwAAAAAA/////6gA"
+            + "AAAUAAAAAAAAAAwAFAAGAAUACAAMAAwAAAAAAgQAFAAAAIAAAAAAAAAACAAKAAAABAAIAAAAEAAAAAAACgAYAAwABAAIAAoAAABM"
+            + "AAAAEAAAAAIAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAAAAAAAA"
+            + "AQAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            + "AAAAAAAAAAAAeHkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP//"
+            + "//+IAAAAFAAAAAAAAAAMABYABgAFAAgADAAMAAAAAAMEABgAAABAAAAAAAAAAAAACgAYAAwABAAIAAoAAAA8AAAAEAAAAAMAAAAA"
+            + "AAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAABAAAAAwAAAAAAAAAAAAAAAAAAAAAAAAABAAAA"
+            + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAA==";
+        var token = CancellationToken.None;
+        await using var input = new MemoryStream(Convert.FromBase64String(encoded), false);
+        var batch = await ArrowIpc.ReadBatchesAsync(input, token).SingleAsync(token).ConfigureAwait(false);
+        await using var file = new MemoryStream();
+        _ = await ArrowIpc.WriteFileAsync(batch.Slice(1, length), file, token).ConfigureAwait(false);
+        file.Position = 0;
+        var window = await ArrowIpc.ReadFileBatchesAsync(file, token).SingleAsync(token).ConfigureAwait(false);
+        await using var output = new MemoryStream();
+        _ = await ArrowIpc.WriteStreamAsync(window, output, token).ConfigureAwait(false);
+        output.Position = 0;
+        var result = await ArrowIpc.ReadBatchesAsync(output, token).SingleAsync(token).ConfigureAwait(false);
+        return result.Length == length && result.GetValue(0, 0) is "y" && result.GetValue(1, 0) is "x";
     }
 
     /// <summary>Checks text, Boolean, negative zero and NaN in the first Arrow row.</summary>

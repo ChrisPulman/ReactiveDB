@@ -124,7 +124,8 @@ public sealed class ArrowIpcValidationTests
         await AssertFailsAsync<FormatException>(batch, "must begin");
         const byte dictionary = 2;
         const byte tensor = 4;
-        await AssertFailsAsync<NotSupportedException>([.. schema, .. Frame(Message(dictionary, Schema(), 0), [])], "dictionary batches");
+        await AssertFailsAsync<FormatException>([.. schema, .. Frame(Message(dictionary, Schema(), 0), [])], "absent from the schema");
+        await AssertFailsAsync<FormatException>(Frame(Message(dictionary, Schema(), 0), []), "must begin");
         await AssertFailsAsync<FormatException>([.. schema, .. Frame(Message(tensor, Schema(), 0), [])], "header type 4");
         await AssertFailsAsync<FormatException>(Frame(Message(0, Schema(), 0), []), "header type 0");
         var headerless = Build(new() { [0] = VersionV5, [1] = SchemaType });

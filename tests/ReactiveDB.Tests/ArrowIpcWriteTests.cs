@@ -193,7 +193,7 @@ public sealed class ArrowIpcWriteTests
         await RejectFileAsync<NotSupportedException>(WithFooter(valid, new() { [0] = OldVersion, [1] = ArrowFlatTableSchema() }));
         var dictionaries = Footer(ArrowFlatTableSchema(), new(0, []));
         dictionaries[2] = new ArrowFlatStructs(1, [HeadSize, 0, 0]);
-        await RejectFileAsync<NotSupportedException>(WithFooter(valid, dictionaries));
+        await RejectFileAsync<FormatException>(WithFooter(valid, dictionaries));
         var footerStart = valid.Length - TrailerSize - BinaryPrimitives.ReadInt32LittleEndian(valid.AsSpan(valid.Length - TrailerSize));
         await RejectFileAsync<FormatException>(WithFooter(valid, Footer(ArrowFlatTableSchema(), new(1, [footerStart - HeadSize, 0, 0]))));
         var batch = HeadSize + HeadSize + BinaryPrimitives.ReadInt32LittleEndian(valid.AsSpan(HeadSize + sizeof(int)));

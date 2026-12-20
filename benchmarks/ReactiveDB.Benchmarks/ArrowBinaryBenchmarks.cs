@@ -23,6 +23,9 @@ public class ArrowBinaryBenchmarks
     /// <summary>Input rows reused by the writer measurement.</summary>
     private IReadOnlyDictionary<string, object?>[] _rows = [];
 
+    /// <summary>First full batch for equivalent export comparisons.</summary>
+    private ArrowManagedBatch _batch = null!;
+
     /// <summary>Encoded IPC stream reused by the reader measurement.</summary>
     private byte[] _encoded = [];
 
@@ -50,6 +53,8 @@ public class ArrowBinaryBenchmarks
         await using var stream = new MemoryStream();
         _ = await ArrowIpc.WriteStreamAsync(_rows.ToAsyncEnumerable(), new Dictionary<string, Type> { [Column] = typeof(byte[]) }, stream, CancellationToken.None);
         _encoded = stream.ToArray();
+        stream.Position = 0;
+        _batch = await ArrowIpc.ReadBatchesAsync(stream, CancellationToken.None).FirstAsync();
     }
 
     /// <summary>Measures owned byte-array decoding and row materialization.</summary>
@@ -74,6 +79,26 @@ public class ArrowBinaryBenchmarks
         }
 
         return count;
+    }
+
+    /// <summary>Writes the first full batch from a column view.</summary>
+    /// <returns>Encoded bytes.</returns>
+    [Benchmark]
+    public async Task<long> ExportBatch()
+    {
+        await using var stream = new MemoryStream();
+        _ = await ArrowIpc.WriteStreamAsync(_batch, stream, CancellationToken.None);
+        return stream.Length;
+    }
+
+    /// <summary>Writes the same row count from prepared row dictionaries.</summary>
+    /// <returns>Encoded bytes.</returns>
+    [Benchmark]
+    public async Task<long> ExportRows()
+    {
+        await using var stream = new MemoryStream();
+        _ = await ArrowIpc.WriteStreamAsync(_rows.ToAsyncEnumerable().Take(_batch.Length), new Dictionary<string, Type> { [Column] = typeof(byte[]) }, stream, CancellationToken.None);
+        return stream.Length;
     }
 
     /// <summary>Measures binary buffer encoding, framing and batching.</summary>

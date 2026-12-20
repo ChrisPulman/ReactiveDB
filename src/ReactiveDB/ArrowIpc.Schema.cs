@@ -121,11 +121,6 @@ public static partial class ArrowIpc
     private static ArrowIpcField ReadField(ArrowFlatTable field)
     {
         var name = field.ReadString(FieldNameField) ?? string.Empty;
-        if (field.ReadTable(FieldDictionaryField) is not null)
-        {
-            throw new NotSupportedException($"Dictionary-encoded Arrow field '{name}' is not supported.");
-        }
-
         var typeType = field.ReadByte(FieldTypeTypeField);
         var (width, signed, floating) = typeType switch
         {
@@ -143,7 +138,14 @@ public static partial class ArrowIpc
             throw new FormatException($"Primitive Arrow field '{name}' has child fields.");
         }
 
-        return new(name, field.ReadBool(FieldNullableField), width, signed, floating);
+        var result = new ArrowIpcField(name, field.ReadBool(FieldNullableField), width, signed, floating);
+        if (field.ReadTable(FieldDictionaryField) is { } dictionary)
+        {
+            var index = dictionary.ReadTable(1) is { } type ? ReadInteger(type, name) : (Width: sizeof(int), Signed: true, Floating: false);
+            result = result with { DictionaryId = dictionary.ReadInt64(0), IndexWidth = index.Width, IndexSigned = index.Signed };
+        }
+
+        return result;
     }
 
     /// <summary>Reads a supported integer type.</summary>

@@ -50,10 +50,12 @@ public static partial class ArrowIpc
     /// <param name="batch">The record batch table.</param>
     /// <param name="body">The message body.</param>
     /// <param name="fields">The schema fields.</param>
+    /// <param name="dictionaries">Dictionary values available at this batch.</param>
+    /// <param name="ordinal">Zero-based record batch number.</param>
     /// <returns>The row count and decoded columns.</returns>
     /// <exception cref="FormatException">The batch is malformed or inconsistent with its schema.</exception>
     /// <exception cref="NotSupportedException">The batch body is compressed.</exception>
-    private static (int Length, object?[][] Columns) ReadBatch(ArrowFlatTable batch, byte[] body, ArrowIpcField[] fields)
+    private static (int Length, object?[][] Columns) ReadBatch(ArrowFlatTable batch, byte[] body, ArrowIpcField[] fields, Dictionary<long, List<object?>>? dictionaries, long ordinal)
     {
         var (rows, nodes, buffers) = ReadBatchLayout(batch, fields);
         var columns = new object?[fields.Length][];
@@ -72,6 +74,7 @@ public static partial class ArrowIpc
             var data = Slice(batch, buffers, buffer + 1, body);
             columns[column] = field.ByteWidth switch
             {
+                _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),
                 ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
                 ArrowIpcField.Utf8Width => ReadStrings(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
                 ArrowIpcField.BinaryWidth => ReadBinary(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
@@ -198,7 +201,7 @@ public static partial class ArrowIpc
     /// <param name="field">The integer field.</param>
     /// <returns>Boxed values with nulls.</returns>
     /// <exception cref="FormatException">The value buffer is too short.</exception>
-    private static object?[] ReadIntegers(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, ArrowIpcField field)
+    private static object?[] ReadIntegers(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, in ArrowIpcField field)
     {
         var width = field.ByteWidth;
         if (data.Length < (long)rows * width)
@@ -240,7 +243,7 @@ public static partial class ArrowIpc
     /// <param name="field">The floating-point field.</param>
     /// <returns>Boxed <see cref="Half"/>, <see cref="float"/> or <see cref="double"/> values with nulls.</returns>
     /// <exception cref="FormatException">The value buffer is too short.</exception>
-    private static object?[] ReadFloats(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, ArrowIpcField field)
+    private static object?[] ReadFloats(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, in ArrowIpcField field)
     {
         var width = field.ByteWidth;
         if (data.Length < (long)rows * width)
