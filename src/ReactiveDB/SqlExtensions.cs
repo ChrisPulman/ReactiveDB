@@ -680,13 +680,19 @@ public static class SqlExtensions
         /// <returns>The supported vector plan, or null.</returns>
         private SqlVectorizedPlan? VectorizeSelect(SqlLayout? layout, Match match)
         {
-            if (_pipeline is not null || RequiresMaterialization || _percent != 0 || _withTies)
+            if (_pipeline is not null || RequiresMaterialization || (_percent != 0 && _order.Length == 0))
             {
                 return _vectorized;
             }
 
             var plan = SqlVectorizedPlan.Select(layout, _names, _mapping, match.Groups[FilterGroup].Value);
-            return _order.Length == 0 || (plan is not null && (long)_limit + _offset < int.MaxValue && _order.Length == 1 && plan.Order(_order[0], _mapping[_order[0].Name])) ? plan : null;
+            if (plan is null || _order.Length == 0)
+            {
+                return plan;
+            }
+
+            var fullSort = _withTies || (long)_limit + _offset >= int.MaxValue;
+            return plan.BindOrder(_order, _mapping, fullSort, _withTies) ? plan : null;
         }
 
         /// <summary>Resolves parameter cells before selecting the input access path.</summary>

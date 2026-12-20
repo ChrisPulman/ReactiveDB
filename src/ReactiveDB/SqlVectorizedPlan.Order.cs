@@ -15,6 +15,16 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Requested ordering policy.</summary>
     private SqlOrder _scanOrder;
 
+    /// <summary>Matches SQL decimal-normalized ties and its NaN-above-infinity ordering without boxing.</summary>
+    /// <param name="left">First DOUBLE key.</param>
+    /// <param name="right">Second DOUBLE key.</param>
+    /// <returns>SQL numeric comparison.</returns>
+    internal static int CompareDouble(double left, double right) =>
+        left > (double)decimal.MinValue && left < (double)decimal.MaxValue
+        && right > (double)decimal.MinValue && right < (double)decimal.MaxValue
+            ? ((decimal)left).CompareTo((decimal)right)
+            : DoubleVectorKernel.Order(left, right);
+
     /// <summary>Binds a single stored numeric or text ordering key.</summary>
     /// <param name="order">Requested keys.</param>
     /// <param name="reader">Direct key selector.</param>
@@ -31,7 +41,7 @@ internal sealed partial class SqlVectorizedPlan
         return _orderSlot >= 0;
     }
 
-    /// <summary>Retains a stable bounded prefix from filtered typed batches.</summary>
+    /// <summary>Retains a stable ordered page from filtered typed batches.</summary>
     /// <param name="source">Input records.</param>
     /// <param name="limit">Page size.</param>
     /// <param name="offset">Skipped prefix.</param>
@@ -45,7 +55,8 @@ internal sealed partial class SqlVectorizedPlan
     {
         token.ThrowIfCancellationRequested();
         var capacity = (long)limit + offset;
-        var heap = new PriorityQueue<byte, OrderedEntry>(Comparer<OrderedEntry>.Create((first, second) => Compare(second, first)));
+        List<OrderedEntry>? rows = _fullSort ? [] : null;
+        var heap = _fullSort ? null : new PriorityQueue<byte, OrderedEntry>(Comparer<OrderedEntry>.Create((first, second) => Compare(second, first)));
         var cursor = source.GetAsyncEnumerator(token);
         var scan = new SqlVectorizedScan([.. _columns]);
         var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
@@ -59,16 +70,18 @@ internal sealed partial class SqlVectorizedPlan
             {
                 more = await scan.FillAsync(cursor, token, records).ConfigureAwait(false);
                 _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
-                position = RetainOrderedBatch(scan, records, (selection, scratch), heap, capacity, position, token);
+                position = RetainOrderedBatch(scan, records, (selection, scratch), (heap, rows), capacity, position, token);
             }
-
-            return DrainOrderedPage(heap, offset, token);
         }
         finally
         {
             ReturnScanBuffers(scan, records, selection, scratch);
             await cursor.DisposeAsync().ConfigureAwait(false);
         }
+
+        return rows is null
+            ? DrainOrderedPage(heap!, offset, token)
+            : await SortPageAsync(rows, limit, offset, token).ConfigureAwait(false);
     }
 
     /// <summary>Drains the retained page in final order.</summary>
@@ -91,21 +104,11 @@ internal sealed partial class SqlVectorizedPlan
         return rows;
     }
 
-    /// <summary>Matches SQL decimal-normalized ties and its NaN-above-infinity ordering without boxing.</summary>
-    /// <param name="left">First DOUBLE key.</param>
-    /// <param name="right">Second DOUBLE key.</param>
-    /// <returns>SQL numeric comparison.</returns>
-    private static int CompareDouble(double left, double right) =>
-        left > (double)decimal.MinValue && left < (double)decimal.MaxValue
-        && right > (double)decimal.MinValue && right < (double)decimal.MaxValue
-            ? ((decimal)left).CompareTo((decimal)right)
-            : DoubleVectorKernel.Order(left, right);
-
     /// <summary>Retains the best prefix from one filtered typed batch.</summary>
     /// <param name="scan">Typed input.</param>
     /// <param name="records">Source rows.</param>
     /// <param name="buffers">Predicate selection and scratch buffers.</param>
-    /// <param name="heap">Retained prefix.</param>
+    /// <param name="output">Retained prefix or complete input.</param>
     /// <param name="capacity">Prefix bound.</param>
     /// <param name="position">Stable input position.</param>
     /// <param name="token">Cancellation.</param>
@@ -114,7 +117,7 @@ internal sealed partial class SqlVectorizedPlan
         SqlVectorizedScan scan,
         SqlRecord[] records,
         (int[] Selection, int[][] Scratch) buffers,
-        PriorityQueue<byte, OrderedEntry> heap,
+        (PriorityQueue<byte, OrderedEntry>? Heap, List<OrderedEntry>? Rows) output,
         long capacity,
         long position,
         CancellationToken token)
@@ -128,6 +131,13 @@ internal sealed partial class SqlVectorizedPlan
             var (valid, key) = scan.OrderKey(_orderSlot, physical);
             var item = new OrderedEntry(records[physical], key, valid, position);
             position++;
+            if (output.Rows is { } rows)
+            {
+                rows.Add(item);
+                continue;
+            }
+
+            var heap = output.Heap!;
             if (heap.Count < capacity)
             {
                 heap.Enqueue(0, item);
@@ -151,6 +161,16 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Requested ordering comparison.</returns>
     private int Compare(in OrderedEntry left, in OrderedEntry right)
     {
+        var result = CompareKeys(left, right);
+        return result == 0 ? left.Position.CompareTo(right.Position) : result;
+    }
+
+    /// <summary>Compares all terms without breaking ties by input position.</summary>
+    /// <param name="left">First row.</param>
+    /// <param name="right">Second row.</param>
+    /// <returns>Zero for SQL peers.</returns>
+    private int CompareKeys(in OrderedEntry left, in OrderedEntry right)
+    {
         if (left.Valid != right.Valid)
         {
             return left.Valid == _scanOrder.NullsFirst ? 1 : -1;
@@ -172,7 +192,19 @@ internal sealed partial class SqlVectorizedPlan
             }
         }
 
-        return result == 0 ? left.Position.CompareTo(right.Position) : result;
+        if (result == 0)
+        {
+            foreach (var term in _secondary)
+            {
+                result = term.Compare(left.Row, right.Row);
+                if (result != 0)
+                {
+                    break;
+                }
+            }
+        }
+
+        return result;
     }
 
     /// <summary>One retained row with its typed key and stable position.</summary>

@@ -46,6 +46,11 @@ if (!await Smoke.VectorizedGroupChecks.VerifyAsync(database).ConfigureAwait(fals
     return 1;
 }
 
+if (!await Smoke.VectorizedSortChecks.VerifyAsync(database).ConfigureAwait(false))
+{
+    return 1;
+}
+
 if (!await Smoke.SqlSessionChecks.VerifyAsync(database).ConfigureAwait(false))
 {
     return 1;

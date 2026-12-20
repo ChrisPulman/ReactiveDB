@@ -73,18 +73,19 @@ public sealed class SqlDoubleTopNTests
         await Assert.That(rows.Length).IsEqualTo(0);
     }
 
-    /// <summary>Unsupported ordering shapes retain scalar evaluation and report no vector lowering.</summary>
-    /// <param name="sql">Unsupported query shape.</param>
+    /// <summary>Ordering shapes report supported vector plans and preserve row-engine semantics.</summary>
+    /// <param name="sql">Ordering query shape.</param>
+    /// <param name="operators">Expected physical operators.</param>
     /// <returns>Completion.</returns>
     [Test]
-    [Arguments("SELECT id, d FROM double_order ORDER BY d")]
-    [Arguments("SELECT id, d FROM double_order ORDER BY d, id LIMIT 10")]
-    [Arguments("SELECT id, d + 1 AS key FROM double_order ORDER BY key LIMIT 10")]
-    [Arguments("SELECT id, d FROM double_order ORDER BY d FETCH FIRST 10 ROWS WITH TIES")]
-    public async Task ScalarFallbacks(string sql)
+    [Arguments("SELECT id, d FROM double_order ORDER BY d", "scan, sort, projection")]
+    [Arguments("SELECT id, d FROM double_order ORDER BY d, id LIMIT 10", OrderedPlan)]
+    [Arguments("SELECT id, d + 1 AS key FROM double_order ORDER BY key LIMIT 10", SqlVectorizedFixture.None)]
+    [Arguments("SELECT id, d FROM double_order ORDER BY d FETCH FIRST 10 ROWS WITH TIES", "scan, sort, projection")]
+    public async Task OrderingPlans(string sql, string operators)
     {
         var db = await CreateAsync();
-        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, SqlVectorizedFixture.None);
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, operators);
     }
 
     /// <summary>Creates nullable repeated fractional DOUBLE keys and distinct projected identities.</summary>

@@ -47,6 +47,7 @@ public sealed class SqlVectorizedEquivalenceTests
         ("SELECT k, SUM(d) AS s FROM t GROUP BY k", SqlVectorizedFixture.Grouped),
         ("SELECT DISTINCT COUNT(*) AS c FROM t GROUP BY g", SqlVectorizedFixture.Grouped),
         ("SELECT k, COUNT(*) AS c, SUM(b) AS s FROM t WHERE a BETWEEN -10 AND 10 GROUP BY k", SqlVectorizedFixture.FilteredGrouped),
+        ("SELECT a, b FROM t WHERE a > 3 ORDER BY a, b LIMIT 3", "scan, filter, top n, projection"),
     ];
 
     /// <summary>Queries that keep the row engine.</summary>
@@ -63,7 +64,6 @@ public sealed class SqlVectorizedEquivalenceTests
         "SELECT COUNT(*) AS c FROM t WHERE a + 1 > 2",
         "SELECT SUM(a + 1) AS s FROM t",
         "SELECT MEDIAN(a) AS m FROM t",
-        "SELECT a, b FROM t WHERE a > 3 ORDER BY a, b LIMIT 3",
         "SELECT SUM(x) AS s FROM (VALUES (1), (2)) v(x)",
     ];
 
