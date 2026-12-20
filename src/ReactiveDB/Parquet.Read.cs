@@ -115,21 +115,38 @@ public static partial class Parquet
         return (start, size);
     }
 
+    /// <summary>Reads the footer once and prepares the physical layout for repeated groups.</summary>
+    /// <param name="source">Input file.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>Prepared metadata and row plan.</returns>
+    private static async ValueTask<PreparedRead> PrepareReadAsync(Stream source, CancellationToken token)
+    {
+        var footer = await ReadFooterAsync(source, token).ConfigureAwait(false);
+        return new(footer, ReadRowPlan(footer.Metadata, token));
+    }
+
     /// <summary>Enumerates validated row groups in file order.</summary>
     /// <param name="source">The readable, seekable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
     /// <param name="exclude">Optional conservative group exclusion predicate.</param>
     /// <param name="projection">Optional nested field projection.</param>
+    /// <param name="flatProjection">Optional selected physical flat ordinals.</param>
+    /// <param name="identifiers">Optional identifier projection aliases.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         Stream source,
         [EnumeratorCancellation] CancellationToken cancellationToken,
         Func<Dictionary<int, object>, bool>? exclude = null,
-        NestedProjection? projection = null)
+        NestedProjection? projection = null,
+        int[]? flatProjection = null,
+        Dictionary<string, int>? identifiers = null)
     {
-        var (metadata, footerStart) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
-        var (schema, schemaRows, plan) = ReadRowPlan(metadata, cancellationToken);
+        var context = await PrepareReadAsync(source, cancellationToken).ConfigureAwait(false);
+        var (metadata, footerStart) = context.Footer;
+        var (schema, schemaRows, plan) = context.Layout;
+
+        (projection, flatProjection, var bindings) = PrepareIdentifierProjection(context, identifiers, projection, flatProjection, cancellationToken);
 
         long total = 0;
         foreach (var groupValue in ReadList(metadata, ReadValue4))
@@ -144,28 +161,22 @@ public static partial class Parquet
                 continue;
             }
 
-            if (plan is not null)
+            if (plan is not null && projection is not { Leaves.Count: 0 })
             {
                 foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart, projection), cancellationToken).ConfigureAwait(false))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    yield return nestedRow;
+                    yield return ProjectIdentifierRow(nestedRow, bindings);
                 }
 
                 continue;
             }
 
-            var columns = new object?[chunks.Count][];
-            var names = new string[chunks.Count];
-            for (var column = 0; column < chunks.Count; column++)
-            {
-                (names[column], columns[column]) = await ReadColumnAsync(source, schema[column + 1], chunks[column], rows, footerStart, cancellationToken).ConfigureAwait(false);
-            }
-
+            var (names, columns) = await ReadFlatColumnsAsync(source, schema, chunks, rows, footerStart, flatProjection, cancellationToken).ConfigureAwait(false);
             for (var row = 0; row < rows; row++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return ReadRow(names, columns, row);
+                yield return ProjectIdentifierRow(ReadRow(names, columns, row), bindings);
             }
         }
 
@@ -173,6 +184,36 @@ public static partial class Parquet
         {
             throw new FormatException("File row count mismatch.");
         }
+    }
+
+    /// <summary>Decodes requested flat chunks in projection order.</summary>
+    /// <param name="source">Input stream.</param>
+    /// <param name="schema">Raw schema.</param>
+    /// <param name="chunks">Physical column metadata.</param>
+    /// <param name="rows">Logical row count.</param>
+    /// <param name="footerStart">End of data.</param>
+    /// <param name="flatProjection">Requested ordinals or null for every column.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Decoded names and values.</returns>
+    private static async ValueTask<(string[] Names, object?[][] Columns)> ReadFlatColumnsAsync(
+        Stream source,
+        List<object> schema,
+        List<object> chunks,
+        long rows,
+        long footerStart,
+        int[]? flatProjection,
+        CancellationToken cancellationToken)
+    {
+        var columnCount = flatProjection?.Length ?? chunks.Count;
+        var columns = new object?[columnCount][];
+        var names = new string[columnCount];
+        for (var column = 0; column < columnCount; column++)
+        {
+            var ordinal = flatProjection?[column] ?? column;
+            (names[column], columns[column]) = await ReadColumnAsync(source, schema[ordinal + 1], chunks[ordinal], rows, footerStart, cancellationToken).ConfigureAwait(false);
+        }
+
+        return (names, columns);
     }
 
     /// <summary>Checks physical column and logical row counts.</summary>
