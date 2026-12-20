@@ -383,7 +383,7 @@ internal sealed partial class SqlVectorizedPlan
                 < 0 => rows,
                 _ when operation == DistinctOperation => run.Distinct![slot]!.Count(key),
                 _ when _key < 0 => Result(run, operation, slot, run.Integers[slot].Result),
-                _ when _columns[slot].Kind == SqlVectorizedKind.Double => run.DoubleGroups![(slot, key)].Result(operation),
+                _ when _columns[slot].Kind == SqlVectorizedKind.Double => run.DoubleGroups![slot]!.Result(key, operation),
                 _ => Result(run, operation, slot, states[slot][group].Reduction),
             };
         }

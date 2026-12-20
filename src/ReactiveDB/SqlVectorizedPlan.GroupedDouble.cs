@@ -17,14 +17,14 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="token">Cancellation between chunks.</param>
     private void GroupDoubles(in VectorBatch<long> keys, in VectorBatch<double> values, Run run, int slot, CancellationToken token)
     {
-        var groups = run.DoubleGroups ??= [];
+        var columns = run.DoubleGroups ??= new DoubleColumn?[_columns.Count];
+        var groups = columns[slot] ??= new();
         var sum = _sums[slot];
         var extrema = _extrema[slot];
         for (var row = 0; row < values.Count; row++)
         {
             VectorOperators.CheckChunk(row, token);
-            long? key = keys.TryRead(row, out var number) ? number : null;
-            ref var group = ref CollectionsMarshal.GetValueRefOrAddDefault(groups, (slot, key), out _);
+            ref var group = ref groups.Get(keys, row);
             if (values.TryRead(row, out var value))
             {
                 group.Add(value, sum, extrema);
@@ -76,10 +76,34 @@ internal sealed partial class SqlVectorizedPlan
         };
     }
 
+    /// <summary>One reduction column indexed by unboxed integral keys.</summary>
+    private sealed class DoubleColumn
+    {
+        /// <summary>States for non-null keys.</summary>
+        private readonly Dictionary<long, DoubleGroup> _groups = [];
+
+        /// <summary>Separate null group, independent of every integral key.</summary>
+        private DoubleGroup _missing;
+
+        /// <summary>Gets the state for one selected row.</summary>
+        /// <param name="keys">Grouping column.</param>
+        /// <param name="row">Logical row.</param>
+        /// <returns>A reference valid until the next dictionary change.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal ref DoubleGroup Get(in VectorBatch<long> keys, int row) =>
+            ref (keys.TryRead(row, out var key) ? ref CollectionsMarshal.GetValueRefOrAddDefault(_groups, key, out _) : ref _missing);
+
+        /// <summary>Reads a completed reduction for an observed key.</summary>
+        /// <param name="key">Group key.</param>
+        /// <param name="operation">Requested reduction.</param>
+        /// <returns>Result for this group.</returns>
+        internal object? Result(long? key, string operation) => key.HasValue ? _groups[key.Value].Result(operation) : _missing.Result(operation);
+    }
+
     /// <summary>Floating-point states retained across batches.</summary>
     private sealed partial class Run
     {
         /// <summary>Gets or sets grouped DOUBLE states only when needed.</summary>
-        internal Dictionary<(int Slot, long? Key), DoubleGroup>? DoubleGroups { get; set; }
+        internal DoubleColumn?[]? DoubleGroups { get; set; }
     }
 }
