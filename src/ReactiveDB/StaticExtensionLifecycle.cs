@@ -140,7 +140,9 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
 
             if (!known.Contains(name))
             {
-                throw new ArgumentException("Unknown static extension.", nameof(name));
+                throw new ArgumentException(
+                    $"ExtensionNotBundled: the build does not contain a registered extension named '{name}'; publish an application image that includes its static descriptor.",
+                    nameof(name));
             }
 
             if (!install && !load)

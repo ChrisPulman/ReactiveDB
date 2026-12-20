@@ -91,7 +91,8 @@ public static partial class CsvQueryExtensions
                 name = string.Concat(stem, suffix);
             }
 
-            schema.Add(name, value => ConvertInferred(value, type));
+            var columnName = name;
+            schema.Add(name, value => ConvertInferred(value, type, columnName));
         }
 
         return schema;
@@ -215,9 +216,10 @@ public static partial class CsvQueryExtensions
     /// <summary>Rejects data outside the sampled schema.</summary>
     /// <param name="value">Field.</param>
     /// <param name="type">Sampled type.</param>
+    /// <param name="name">Column name reported without the rejected value.</param>
     /// <returns>Converted scalar.</returns>
     /// <exception cref="FormatException">The field does not fit the inferred schema.</exception>
-    private static object ConvertInferred(string value, Type type)
+    private static object ConvertInferred(string value, Type type, string name)
     {
         if (type == typeof(string))
         {
@@ -226,10 +228,17 @@ public static partial class CsvQueryExtensions
 
         if (type == typeof(double))
         {
-            return double.Parse(value, CultureInfo.InvariantCulture);
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : throw Mismatch(type, name);
         }
 
         var result = InferValue(value);
-        return result.GetType() == type ? result : throw new FormatException("CSV value does not match the inferred schema.");
+        return result.GetType() == type ? result : throw Mismatch(type, name);
     }
+
+    /// <summary>Creates the schema mismatch diagnostic for a value seen after sampling.</summary>
+    /// <param name="type">Sampled type.</param>
+    /// <param name="name">Column name.</param>
+    /// <returns>The diagnostic.</returns>
+    private static FormatException Mismatch(Type type, string name) =>
+        new($"CSV value in column '{name}' does not match the inferred {type.Name} schema.");
 }

@@ -15,6 +15,9 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     /// <summary>Bounded input read buffer size.</summary>
     private const int BufferSize = 4096;
 
+    /// <summary>UTF-8 byte order mark length.</summary>
+    private const int ByteOrderMarkLength = 3;
+
     /// <summary>Array initial value state.</summary>
     private const int BeforeValue = 1;
 
@@ -53,13 +56,15 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>Validated JSON text values.</returns>
     /// <exception cref="JsonException">Invalid array framing.</exception>
+    /// <remarks>One leading UTF-8 byte order mark is skipped. Any later byte order mark or invalid UTF-8 fails validation.</remarks>
     internal async IAsyncEnumerable<string> Read(Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var input = new byte[BufferSize];
-        int count;
-        while ((count = await stream.ReadAsync(input, cancellationToken).ConfigureAwait(false)) != 0)
+        var count = await stream.ReadAtLeastAsync(input, ByteOrderMarkLength, false, cancellationToken).ConfigureAwait(false);
+        var start = SkipByteOrderMark(input, count);
+        while (count != 0)
         {
-            for (var index = 0; index < count; index++)
+            for (var index = start; index < count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var value = Accept(input[index]);
@@ -68,6 +73,9 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
                     yield return value;
                 }
             }
+
+            start = 0;
+            count = await stream.ReadAsync(input, cancellationToken).ConfigureAwait(false);
         }
 
         var final = Parse();
@@ -81,6 +89,13 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
             throw new JsonException("Unterminated JSON array.");
         }
     }
+
+    /// <summary>Gets the offset after one leading UTF-8 byte order mark, which the encoding permits before the first value.</summary>
+    /// <param name="input">The first buffered bytes.</param>
+    /// <param name="count">The number of buffered bytes.</param>
+    /// <returns>The first byte to scan.</returns>
+    private static int SkipByteOrderMark(byte[] input, int count) =>
+        input.AsSpan(0, count).StartsWith("\uFEFF"u8) ? ByteOrderMarkLength : 0;
 
     /// <summary>Consumes one byte and recognizes record boundaries.</summary>
     /// <param name="value">Next byte.</param>

@@ -52,7 +52,7 @@ internal sealed class DatabaseExtensions
         {
             if (!ReferenceEquals(state, _state))
             {
-                _capture = new(state.Loaded.GetValueOrDefault("spatial"), () => Dispatcher.CaptureCatalog(state));
+                _capture = new(SqlStatementBindings.Combine(state.Loaded.Values), () => Dispatcher.CaptureCatalog(state));
                 _state = state;
             }
 

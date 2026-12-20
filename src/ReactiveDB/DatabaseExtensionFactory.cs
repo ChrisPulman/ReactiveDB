@@ -66,4 +66,20 @@ internal static class DatabaseExtensionFactory
         Contract,
         static (entry, _) => ValueTask.FromResult(entry.Factory(entry)),
         static _ => ValueTask.CompletedTask));
+
+    /// <summary>Combines application bundles with the reserved built-in catalog.</summary>
+    /// <param name="extensions">Application-selected bundles.</param>
+    /// <returns>An independent lifecycle and immutable dispatch catalog.</returns>
+    internal static DatabaseExtensions Create(IEnumerable<ApplicationScalarExtension> extensions)
+    {
+        ArgumentNullException.ThrowIfNull(extensions);
+        var descriptors = Registry.CreatePlan(Contract).ToBuilder();
+        foreach (var extension in extensions)
+        {
+            ArgumentNullException.ThrowIfNull(extension);
+            descriptors.Add(extension.Descriptor);
+        }
+
+        return new(new(new(descriptors), Contract, static (entry, _) => ValueTask.FromResult(entry.Factory(entry)), static _ => ValueTask.CompletedTask));
+    }
 }
