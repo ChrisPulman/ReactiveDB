@@ -52,12 +52,22 @@ public static partial class ArrowIpc
     /// <param name="fields">The schema fields.</param>
     /// <param name="dictionaries">Dictionary values available at this batch.</param>
     /// <param name="ordinal">Zero-based record batch number.</param>
+    /// <param name="budget">Remaining record and cell allowance.</param>
+    /// <param name="dictionary">Whether this batch contains dictionary values.</param>
     /// <returns>The row count and decoded columns.</returns>
     /// <exception cref="FormatException">The batch is malformed or inconsistent with its schema.</exception>
     /// <exception cref="NotSupportedException">The batch body is compressed.</exception>
-    private static (int Length, object?[][] Columns) ReadBatch(ArrowFlatTable batch, byte[] body, ArrowIpcField[] fields, Dictionary<long, List<object?>>? dictionaries, long ordinal)
+    private static (int Length, object?[][] Columns) ReadBatch(
+        ArrowFlatTable batch,
+        byte[] body,
+        ArrowIpcField[] fields,
+        Dictionary<long, List<object?>>? dictionaries,
+        long ordinal,
+        ReadBudget budget,
+        bool dictionary = false)
     {
         var (rows, nodes, buffers) = ReadBatchLayout(batch, fields);
+        budget.ConsumeRecords(rows, fields.Length, dictionary);
         var columns = new object?[fields.Length][];
         var buffer = 0;
         for (var column = 0; column < fields.Length; column++)

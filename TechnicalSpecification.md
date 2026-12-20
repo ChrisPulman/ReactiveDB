@@ -3200,6 +3200,43 @@ Validity bitmap bits distinguish nulls from default payload values. Boolean payl
 
 Managed batch import supports borrowed and owned memory through explicit lifetime contracts. Borrowed arrays remain valid until query completion or transfer into owned buffers. Exported batches retain their owners until consumer disposal. Zero-copy requires compatible alignment, endianness, layout, immutability and lifetime. Any required conversion is surfaced in diagnostics. Cancellation and consumer early disposal release every buffer once. Batch size follows both row and byte limits, and backpressure prevents producers from allocating an unbounded queue.
 
+**Bounded reads and atomic table import (PARQUET-14)**
+
+The bounded overloads of `ArrowIpc.ReadBatchesAsync`, `ReadFileBatchesAsync`, `ReadStreamAsync` and `ReadFileAsync` accept `(Stream source, ArrowReadLimits limits, CancellationToken cancellationToken)`. The first pair yields managed batches and the second pair yields rows. A stream must be readable. A file must also support seeking. The caller retains ownership of the source on success, failure, cancellation and early disposal.
+
+Construct immutable limits with `new ArrowReadLimits(long maxBytes, long maxRows, long maxCells)`. Each argument must be positive or construction throws `ArgumentOutOfRangeException`. Every enumeration starts with fresh counters. An exact fit succeeds. The reader checks declared metadata and body sizes before allocating their buffers. Exceeding a limit throws `InvalidDataException` before any row of the offending batch is yielded.
+
+| Limit | Cumulative accounting |
+| --- | --- |
+| `MaxBytes` | Streams count consumed IPC bytes including framing, schema, padding, bodies and any end marker. Clean EOF between complete messages after the schema is valid. Files count the entire `source.Length`, including the footer. |
+| `MaxRows` | Sum record batch row counts. Dictionary entries are excluded. |
+| `MaxCells` | Sum each record batch's row count multiplied by its column count, including null cells. Add all dictionary entries on initial definition, replacement and delta updates. Replacing a dictionary never refunds earlier entries. |
+
+For example, two three-column batches of four rows each and a five-entry dictionary followed by a two-entry delta consume eight rows and 31 cells. These limits bound encoded input and logical work. Heap usage also depends on decoded values, projected rows and transaction staging.
+
+`Table<TKey, TRow>` exposes `InsertArrowStreamAsync(source, limits, projector, cancellationToken)` and `InsertArrowFileAsync(source, limits, projector, cancellationToken)` through `ArrowIngestionExtensions`. Both return `ValueTask<long>` containing the committed table version. The readers and import methods reject null required arguments synchronously with `ArgumentNullException`, including a null table or projector for imports.
+
+The importer invokes `Func<ArrowManagedBatch, int, TRow> projector` in input order with a zero-based row index that restarts in each batch. It checks cancellation before projection and stages the projected rows in batch order for a single `Table.InsertAsync` call. A late framing error, exceeded limit, projection exception, duplicate key or cancellation before publication leaves the table without any rows from that import. Direct readers can already have yielded earlier batches. The transaction covers table publication only, so projectors should avoid external side effects.
+
+**Implemented managed export (PARQUET-12)**
+
+```csharp
+public static IAsyncEnumerable<ArrowExportBatch> ExportBatchesAsync(
+    ArrowManagedBatch batch,
+    int maxRows,
+    int maxBytes,
+    System.Buffers.MemoryPool<byte> pool,
+    CancellationToken cancellationToken);
+```
+
+`ArrowIpc.ExportBatchesAsync` encodes the visible rows of a managed batch or slice in source order. Each disposable `ArrowExportBatch` exposes an `int RowCount` and a `ReadOnlyMemory<byte> Memory` containing a complete, independently readable IPC stream with its own schema and end marker. An empty input yields one stream with zero rows. Each stream carries at most `min(maxRows, 4096)` rows. The `maxBytes` limit applies to the entire encoded stream, including framing and padding. Input storage, temporary encoding space and unused capacity in a rented buffer are outside that limit.
+
+The call rejects a null batch or pool with `ArgumentNullException` and a nonpositive limit with `ArgumentOutOfRangeException` before enumeration. If the next individual row and its framing or the empty stream cannot fit within `maxBytes`, enumeration throws `InvalidDataException`. Earlier streams remain complete.
+
+The consumer owns each yielded handle. Calling `Retain()` returns a new `ArrowExportBatch` sharing the same bytes. Dispose each handle when its consumer finishes reading. Disposal is idempotent. Accessing `Memory` or calling `Retain()` on a disposed handle throws `ObjectDisposedException`. A copied memory view does not extend the lease. Only the final release returns the buffer to the caller-supplied pool, exactly once.
+
+The enumerator performs no prefetch. Before producing another stream, `MoveNextAsync` waits for all handles on the previous stream to be disposed. Release those handles before awaiting the next stream on the same consumer path. Cancellation can interrupt this wait. Cancellation and early enumerator disposal leave all previously yielded handles under consumer ownership. This API encodes a snapshot. Borrowed input ownership and zero-copy exchange remain separate target requirements.
+
 ### 18.8 C interfaces and reactive integration
 
 **Target** keeps Arrow C Data and C Stream interoperation optional and separate from mandatory pure managed execution. Pointer addresses cannot be serialized into SQL strings or accepted from untrusted files. Native callbacks require an explicit trusted in-process bridge and supported Native AOT callback declarations. The bridge documents ABI, platform and calling convention restrictions.

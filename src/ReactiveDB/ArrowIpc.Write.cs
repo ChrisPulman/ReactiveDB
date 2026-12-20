@@ -250,6 +250,23 @@ public static partial class ArrowIpc
         return frame;
     }
 
+    /// <summary>Builds record metadata with fixed-size node and buffer descriptors.</summary>
+    /// <param name="count">Record count.</param>
+    /// <param name="nodes">Length and null count pairs.</param>
+    /// <param name="buffers">Offset and size pairs.</param>
+    /// <param name="length">Aligned body size.</param>
+    /// <returns>Framed record header.</returns>
+    private static byte[] RecordFrame(int count, long[] nodes, long[] buffers, long length)
+    {
+        var batch = new SortedDictionary<int, object>
+        {
+            [BatchLengthField] = (long)count,
+            [BatchNodesField] = new ArrowFlatStructs(nodes.Length / PairWords, nodes),
+            [BatchBuffersField] = new ArrowFlatStructs(buffers.Length / PairWords, buffers),
+        };
+        return WriteMessage(RecordBatchHeader, batch, length);
+    }
+
     /// <summary>Owns the output position, buffered rows and file blocks of one write.</summary>
     /// <param name="columns">Validated columns.</param>
     /// <param name="destination">Writable stream.</param>
@@ -354,13 +371,7 @@ public static partial class ArrowIpc
         /// <returns>Write completion.</returns>
         private async ValueTask WriteRecord(int count, MemoryStream body, long[] nodes, List<long> buffers)
         {
-            var batch = new SortedDictionary<int, object>
-            {
-                [BatchLengthField] = (long)count,
-                [BatchNodesField] = new ArrowFlatStructs(columns.Length, nodes),
-                [BatchBuffersField] = new ArrowFlatStructs(buffers.Count / PairWords, [.. buffers]),
-            };
-            var frame = WriteMessage(RecordBatchHeader, batch, body.Length);
+            var frame = RecordFrame(count, nodes, [.. buffers], body.Length);
             _blocks.AddRange([_position, frame.Length, body.Length]);
             await Emit(frame);
             await Emit(body.GetBuffer().AsMemory(0, (int)body.Length));

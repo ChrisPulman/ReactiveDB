@@ -49,6 +49,14 @@ public static partial class ArrowIpc
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        return new WriteOutput(ExportColumns(batch), destination, cancellationToken).Export(batch, file);
+    }
+
+    /// <summary>Resolves decoded logical types for both export paths.</summary>
+    /// <param name="batch">Decoded source.</param>
+    /// <returns>Ordered column names and types.</returns>
+    private static KeyValuePair<string, Type>[] ExportColumns(ArrowManagedBatch batch)
+    {
         var columns = new KeyValuePair<string, Type>[batch.ColumnCount];
         for (var index = 0; index < columns.Length; index++)
         {
@@ -56,7 +64,7 @@ public static partial class ArrowIpc
             columns[index] = new(field.Name, ExportTypes.Mapping[(field.ByteWidth, field.Signed, field.Floating)]);
         }
 
-        return new WriteOutput(columns, destination, cancellationToken).Export(batch, file);
+        return columns;
     }
 
     /// <summary>Builds the inverse of the writer type table only for managed exports.</summary>

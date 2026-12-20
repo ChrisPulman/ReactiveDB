@@ -29,6 +29,10 @@ Console.WriteLine(written);
 
 This example skips the first row of the first batch and assumes the stream contains at least one batch. Column names, order and logical types are retained. Dictionary indices are expanded to plain values and their output columns allow nulls because dictionary values may be null. Other columns retain schema nullability. Custom metadata and original dictionary encoding are not exported.
 
+## Retaining an encoded batch
+
+Use [leased IPC export](arrow-managed-export.md) to send independent streams under a byte and row limit. Each stream includes its schema. Dispose every handle, including retained copies, before awaiting the next stream. A lease remains valid after the enumerator is disposed.
+
 ## Export measurements
 
 A short .NET 10 Windows x64 BenchmarkDotNet run compared `ArrowBinaryBenchmarks.ExportBatch` with `ExportRows`. Both wrote 4,096 prepared rows to a fresh memory stream. Every third row was null. Input preparation and decoding were outside the timed operation.

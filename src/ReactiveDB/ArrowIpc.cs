@@ -79,7 +79,18 @@ public static partial class ArrowIpc
     /// <returns>Independent batches in stream order. Slices share each batch's column storage.</returns>
     /// <exception cref="ArgumentNullException">The source is null.</exception>
     /// <exception cref="ArgumentException">The source is unreadable.</exception>
-    public static IAsyncEnumerable<ArrowManagedBatch> ReadBatchesAsync(Stream source, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<ArrowManagedBatch> ReadBatchesAsync(Stream source, CancellationToken cancellationToken) =>
+        ReadBatchesCore(source, null, cancellationToken);
+
+    /// <summary>Validates the input before starting a bounded or default reader.</summary>
+    /// <param name="source">Caller-owned IPC input.</param>
+    /// <param name="limits">Optional per-enumeration limits.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Decoded batches.</returns>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentException">The source lacks a required stream capability.</exception>
+    private static IAsyncEnumerable<ArrowManagedBatch> ReadBatchesCore(Stream source, ArrowReadLimits? limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead)
@@ -87,7 +98,7 @@ public static partial class ArrowIpc
             throw new ArgumentException("A readable stream is required.", nameof(source));
         }
 
-        return DecodeBatchesAsync(source, cancellationToken);
+        return DecodeBatchesAsync(source, limits, cancellationToken);
     }
 
     /// <summary>Materializes rows for callers using the row API.</summary>
@@ -110,18 +121,20 @@ public static partial class ArrowIpc
 
     /// <summary>Enumerates validated record batches in stream order.</summary>
     /// <param name="source">The readable stream, which remains open.</param>
+    /// <param name="limits">Optional per-enumeration limits.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
     /// <returns>Validated record batches.</returns>
     /// <exception cref="FormatException">The stream contains no schema.</exception>
     private static async IAsyncEnumerable<ArrowManagedBatch> DecodeBatchesAsync(
         Stream source,
+        ArrowReadLimits? limits,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var budget = new ReadBudget(limits);
         ArrowIpcField[]? fields = null;
         Dictionary<long, List<object?>>? dictionaries = null;
         var ordinal = 0L;
-        var prefix = new byte[PrefixSize];
-        while (await ReadMessageAsync(source, prefix, fields is not null, cancellationToken).ConfigureAwait(false) is { } message)
+        while (await ReadMessageAsync(source, fields is not null, budget, cancellationToken).ConfigureAwait(false) is { } message)
         {
             if (fields is null)
             {
@@ -131,11 +144,11 @@ public static partial class ArrowIpc
 
             if (message.HeaderType == DictionaryHeader)
             {
-                ReadDictionary(message.Header, message.Body, fields, dictionaries ??= [], null);
+                ReadDictionary(message.Header, message.Body, fields, dictionaries ??= [], null, budget);
                 continue;
             }
 
-            var (length, columns) = ReadBatch(message.Header, message.Body, fields, dictionaries, ordinal);
+            var (length, columns) = ReadBatch(message.Header, message.Body, fields, dictionaries, ordinal, budget);
             ordinal++;
             yield return new ArrowManagedBatch(fields, columns, 0, length);
         }
@@ -148,15 +161,20 @@ public static partial class ArrowIpc
 
     /// <summary>Reads one encapsulated message, returning null at end of stream.</summary>
     /// <param name="source">The readable stream.</param>
-    /// <param name="prefix">Reusable prefix buffer.</param>
     /// <param name="hasSchema">Whether the schema has been read.</param>
+    /// <param name="budget">Remaining input budget.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The message header table and body, or null after the end-of-stream marker or a clean end.</returns>
     /// <exception cref="FormatException">The framing is invalid or truncated.</exception>
     /// <exception cref="NotSupportedException">The framing or message is outside the supported subset.</exception>
-    private static async ValueTask<(ArrowFlatTable Header, byte[] Body, byte HeaderType)?> ReadMessageAsync(Stream source, byte[] prefix, bool hasSchema, CancellationToken cancellationToken)
+    private static async ValueTask<(ArrowFlatTable Header, byte[] Body, byte HeaderType)?> ReadMessageAsync(
+        Stream source,
+        bool hasSchema,
+        ReadBudget budget,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var prefix = budget.Prefix;
         var read = await source.ReadAtLeastAsync(prefix, PrefixSize, false, cancellationToken).ConfigureAwait(false);
         if (read == 0)
         {
@@ -179,6 +197,7 @@ public static partial class ArrowIpc
             throw new FormatException("Expected an Arrow IPC continuation marker; pre-0.15 streams without markers are not supported.");
         }
 
+        budget.ConsumeBytes(Alignment);
         await ReadExactAsync(source, prefix, cancellationToken).ConfigureAwait(false);
         var size = BinaryPrimitives.ReadInt32LittleEndian(prefix);
         if (size == 0)
@@ -191,9 +210,11 @@ public static partial class ArrowIpc
             throw new FormatException("Invalid Arrow IPC metadata length.");
         }
 
+        budget.CheckMetadata(size);
         var metadata = new byte[size];
         await ReadExactAsync(source, metadata, cancellationToken).ConfigureAwait(false);
         var (header, bodyLength, headerType) = ReadMessage(metadata, hasSchema);
+        budget.CheckBody(bodyLength);
         var body = new byte[bodyLength];
         await ReadExactAsync(source, body, cancellationToken).ConfigureAwait(false);
         return (header, body, headerType);

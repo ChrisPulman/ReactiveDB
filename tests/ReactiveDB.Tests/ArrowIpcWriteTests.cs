@@ -170,6 +170,29 @@ public sealed class ArrowIpcWriteTests
         await Assert.That(async () => await ArrowIpc.WriteFileAsync(none, schema, output, canceled.Token)).Throws<OperationCanceledException>();
     }
 
+    /// <summary>Rejects invalid lengths before consuming an unrelated block or the footer.</summary>
+    /// <returns>Validation completion.</returns>
+    [Test]
+    public async Task RejectsInconsistentBlocks()
+    {
+        var schema = new Dictionary<string, Type> { ["v"] = typeof(int) };
+        await using var output = new MemoryStream();
+        _ = await WriteAsync([new Dictionary<string, object?> { ["v"] = 1 }], schema, output, true);
+        var file = output.ToArray();
+        var offset = HeadSize + HeadSize + BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(HeadSize + sizeof(int)));
+        var metadata = HeadSize + BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(offset + sizeof(int)));
+        var end = file.Length - TrailerSize - BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(file.Length - TrailerSize));
+        var body = end - HeadSize - offset - metadata;
+        await RejectFileAsync<FormatException>(WithFooter(file, Footer(ArrowFlatTableSchema(), new(1, [offset, metadata, -1]))));
+        await RejectFileAsync<FormatException>(WithFooter(file, Footer(ArrowFlatTableSchema(), new(1, [offset, metadata, long.MaxValue]))));
+        await RejectFileAsync<FormatException>(WithFooter(file, Footer(ArrowFlatTableSchema(), new(1, [offset, metadata - 1, body]))));
+        await RejectFileAsync<FormatException>(WithFooter(file, Footer(ArrowFlatTableSchema(), new(1, [offset, metadata, body - 1]))));
+        await RejectFileAsync<FormatException>(WithFooter(file, Footer(ArrowFlatTableSchema(), new(1, [end - HeadSize, HeadSize, 0]))));
+        var dictionaries = Footer(ArrowFlatTableSchema(), new(0, []));
+        dictionaries[2] = new ArrowFlatStructs(1, [offset, metadata, body]);
+        await RejectFileAsync<FormatException>(WithFooter(file, dictionaries));
+    }
+
     /// <summary>Rejects malformed file framing, footers and blocks.</summary>
     /// <returns>Test completion.</returns>
     [Test]

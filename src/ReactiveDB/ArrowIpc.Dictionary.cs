@@ -18,8 +18,9 @@ public static partial class ArrowIpc
     /// <param name="fields">Logical schema.</param>
     /// <param name="dictionaries">Values in this reader.</param>
     /// <param name="fileBlock">Zero-based dictionary block number for files, null for streams.</param>
+    /// <param name="budget">Remaining dictionary allowance.</param>
     /// <exception cref="FormatException">Invalid dictionary lifecycle.</exception>
-    private static void ReadDictionary(ArrowFlatTable header, byte[] body, ArrowIpcField[] fields, Dictionary<long, List<object?>> dictionaries, int? fileBlock)
+    private static void ReadDictionary(ArrowFlatTable header, byte[] body, ArrowIpcField[] fields, Dictionary<long, List<object?>> dictionaries, int? fileBlock, ReadBudget budget)
     {
         var id = header.ReadInt64(0);
         var field = DictionaryField(fields, id);
@@ -38,7 +39,7 @@ public static partial class ArrowIpc
 
         var values = delta ? previous! : [];
         CheckDictionaryLength(values.Count, batch.ReadInt64(BatchLengthField));
-        var (_, columns) = ReadBatch(batch, body, [field], null, 0);
+        var (_, columns) = ReadBatch(batch, body, [field], null, 0, budget, dictionary: true);
         values.AddRange(columns[0]);
         dictionaries[id] = values;
     }
