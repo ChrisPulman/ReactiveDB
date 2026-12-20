@@ -2,9 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.CompilerServices;
-using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
-
 namespace ReactiveDB;
 
 /// <summary>Runs SQL COPY, EXPORT DATABASE and IMPORT DATABASE against the staged catalog.</summary>
@@ -20,7 +17,7 @@ public sealed partial class DatabaseTransaction
     /// <param name="sql">Normalized statement.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Rows transferred.</returns>
-    /// <exception cref="NotSupportedException">The host has not granted a file root, or the path is remote or a glob.</exception>
+    /// <exception cref="NotSupportedException">The host has not granted a file root, or the path is remote or uses an unsupported wildcard.</exception>
     private ValueTask<long> TransferAsync(string sql, CancellationToken token)
     {
         if (Files is not { } files)
@@ -66,20 +63,8 @@ public sealed partial class DatabaseTransaction
         var table = Resolve(name) as SqlTable ?? throw new FormatException("COPY FROM requires an SQL table.");
         var targets = columns ?? Array.ConvertAll(table.Layout.Columns, static column => column.Name);
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
-        var input = new SqlWriteInput(new(targets, ReadInputsAsync(token)), options, paths.Length > 1);
+        var input = new SqlWriteInput(new(targets, SqlTransferFiles.ReadAsync(Files!, paths, targets, options, token)), options, paths.Length > 1);
         return await Writable(name).ExecuteAsync(command, new(this, null, input), null, token).ConfigureAwait(false);
-
-        async IAsyncEnumerable<Row> ReadInputsAsync([EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            foreach (var path in paths)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                await foreach (var row in SqlTransferFiles.ReadAsync(path, targets, options, cancellationToken).ConfigureAwait(false))
-                {
-                    yield return row;
-                }
-            }
-        }
     }
 
     /// <summary>Writes a schema script, one data file per table and a completion manifest, then publishes the directory.</summary>

@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Verifies that multiple COPY sources form one atomic insertion.</summary>
 public sealed class SqlCopyListAtomicityTests
 {
+    /// <summary>Missing fixture.</summary>
+    private const string Missing = "missing";
+
     /// <summary>A multi-file import command.</summary>
     private const string Load = "COPY t FROM ['first.csv', 'second.csv'] (HEADER true)";
 
@@ -15,7 +18,7 @@ public sealed class SqlCopyListAtomicityTests
     /// <returns>Verification completion.</returns>
     [Test]
     [Arguments("duplicate")]
-    [Arguments("missing")]
+    [Arguments(Missing)]
     [Arguments("conversion")]
     public async Task FailedListPreservesPriorTransactionWrites(string failure)
     {
@@ -23,7 +26,7 @@ public sealed class SqlCopyListAtomicityTests
         _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER PRIMARY KEY, memo VARCHAR)");
         _ = await root.ExecuteAsync("INSERT INTO t VALUES (1, 'committed')");
         await File.WriteAllTextAsync(root.Combine("first.csv"), "id,memo\n10,first\n11,next\n");
-        if (failure != "missing")
+        if (failure != Missing)
         {
             var content = failure == "duplicate" ? "id,memo\n12,second\n10,duplicate\n" : "id,memo\n12,second\nprivate-source-value,rejected\n";
             await File.WriteAllTextAsync(root.Combine("second.csv"), content);
@@ -33,7 +36,7 @@ public sealed class SqlCopyListAtomicityTests
             async (transaction, token) =>
             {
                 _ = await transaction.ExecuteSqlAsync("INSERT INTO t VALUES (2, 'staged')", token);
-                if (failure == "missing")
+                if (failure == Missing)
                 {
                     await Assert.That(async () => await transaction.ExecuteSqlAsync(Load, token)).Throws<FileNotFoundException>();
                 }
@@ -46,13 +49,14 @@ public sealed class SqlCopyListAtomicityTests
                 }
                 else
                 {
-                    await Assert.That(async () => await transaction.ExecuteSqlAsync(Load, token)).Throws<Exception>();
+                    await Assert.That(async () => await transaction.ExecuteSqlAsync(Load, token)).Throws<InvalidOperationException>();
                 }
 
-                var staged = await transaction.QuerySql("SELECT id FROM t ORDER BY id", token).ToArrayAsync();
-                await Assert.That(staged.Length).IsEqualTo(2);
+                const int stagedId = 2;
+                var staged = await transaction.QuerySql("SELECT id FROM t ORDER BY id", token).ToArrayAsync(token);
+                await Assert.That(staged.Length).IsEqualTo(stagedId);
                 await Assert.That(staged[0]["id"]).IsEqualTo(1);
-                await Assert.That(staged[1]["id"]).IsEqualTo(2);
+                await Assert.That(staged[1]["id"]).IsEqualTo(stagedId);
                 _ = await transaction.ExecuteSqlAsync("INSERT INTO t VALUES (3, 'after failure')", token);
             },
             CancellationToken.None);

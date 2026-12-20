@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Verifies format selection for SQL COPY source lists.</summary>
 public sealed class SqlCopyListFormatTests
 {
+    /// <summary>Create Table fixture.</summary>
+    private const string CreateTable = "CREATE TABLE t (id INTEGER)";
+
     /// <summary>Different inferred formats and unknown extensions fail without inserting rows.</summary>
     /// <param name="paths">Source list.</param>
     /// <returns>Verification completion.</returns>
@@ -19,7 +22,7 @@ public sealed class SqlCopyListFormatTests
     public async Task RejectsMixedOrUnknownInferredFormats(string paths)
     {
         using var root = new TransferRoot();
-        _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER)");
+        _ = await root.ExecuteAsync(CreateTable);
         _ = await root.ExecuteAsync("INSERT INTO t VALUES (9)");
         _ = await root.ExecuteAsync("COPY (SELECT 1 AS id) TO 'a.csv'");
         _ = await root.ExecuteAsync("COPY (SELECT 2 AS id) TO 'b.json'");
@@ -38,13 +41,14 @@ public sealed class SqlCopyListFormatTests
     [Test]
     public async Task ExplicitFormatOverridesAllExtensions()
     {
+        const long expectedRows = 3;
         using var root = new TransferRoot();
         await File.WriteAllTextAsync(root.Combine("a.json"), "id\n1\n");
         await File.WriteAllTextAsync(root.Combine("b.parquet"), "id\n2\n");
         await File.WriteAllTextAsync(root.Combine("c.data"), "id\n3\n");
-        _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER)");
+        _ = await root.ExecuteAsync(CreateTable);
 
-        await Assert.That(await root.ExecuteAsync("COPY t FROM ['a.json', 'b.parquet', 'c.data'] (FORMAT csv)")).IsEqualTo(3L);
+        await Assert.That(await root.ExecuteAsync("COPY t FROM ['a.json', 'b.parquet', 'c.data'] (FORMAT csv)")).IsEqualTo(expectedRows);
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT id FROM t ORDER BY id"))
             .IsEquivalentTo(["id=Int32:1;", "id=Int32:2;", "id=Int32:3;"]);
     }
@@ -54,13 +58,14 @@ public sealed class SqlCopyListFormatTests
     [Test]
     public async Task InfersEquivalentJsonExtensions()
     {
+        const long expectedRows = 3;
         using var root = new TransferRoot();
         await File.WriteAllTextAsync(root.Combine("a.JSON"), "{\"id\":1}\n");
         await File.WriteAllTextAsync(root.Combine("b.jsonl"), "{\"id\":2}\n");
         await File.WriteAllTextAsync(root.Combine("c.ndjson"), "{\"id\":3}\n");
-        _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER)");
+        _ = await root.ExecuteAsync(CreateTable);
 
-        await Assert.That(await root.ExecuteAsync("COPY t FROM ['a.JSON', 'b.jsonl', 'c.ndjson']")).IsEqualTo(3L);
+        await Assert.That(await root.ExecuteAsync("COPY t FROM ['a.JSON', 'b.jsonl', 'c.ndjson']")).IsEqualTo(expectedRows);
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT id FROM t ORDER BY id"))
             .IsEquivalentTo(["id=Int32:1;", "id=Int32:2;", "id=Int32:3;"]);
     }
@@ -79,7 +84,7 @@ public sealed class SqlCopyListFormatTests
         using var root = new TransferRoot();
         await File.WriteAllTextAsync(root.Combine("a.csv"), "id\n1\n");
         await File.WriteAllTextAsync(root.Combine("b.csv"), "id\n2\n");
-        _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER)");
+        _ = await root.ExecuteAsync(CreateTable);
         var version = root.Database.Current.Version;
 
         await Assert.That(async () => await root.ExecuteAsync($"COPY t FROM ['a.csv', 'b.csv'] ({options})")).Throws<FormatException>();

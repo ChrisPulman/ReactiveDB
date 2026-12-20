@@ -103,21 +103,6 @@ internal sealed class SqlTransferOptions
         return Create(values, format);
     }
 
-    /// <summary>Validates remaining options for the selected format.</summary>
-    /// <param name="values">Options after removing FORMAT.</param>
-    /// <param name="format">Selected data format.</param>
-    /// <returns>Validated options.</returns>
-    private static SqlTransferOptions Create(Dictionary<string, string> values, SqlTransferFormat format) =>
-        new()
-        {
-            Format = format,
-            Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
-            Csv = new(Character(values, "DELIMITER", format, ','), Character(values, "QUOTE", format, '"'), NullMarker(values, format)),
-            Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
-            Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
-            Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
-        };
-
     /// <summary>Gets the conventional file extension for a format.</summary>
     /// <param name="format">Data format.</param>
     /// <returns>Extension including the dot.</returns>
@@ -139,6 +124,21 @@ internal sealed class SqlTransferOptions
         "PARQUET" => SqlTransferFormat.Parquet,
         _ => throw new FormatException("Unsupported FORMAT. Supported formats: csv, json, parquet."),
     };
+
+    /// <summary>Validates remaining options for the selected format.</summary>
+    /// <param name="values">Options after removing FORMAT.</param>
+    /// <param name="format">Selected data format.</param>
+    /// <returns>Validated options.</returns>
+    private static SqlTransferOptions Create(Dictionary<string, string> values, SqlTransferFormat format) =>
+        new()
+        {
+            Format = format,
+            Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
+            Csv = new(Character(values, "DELIMITER", format, ','), Character(values, "QUOTE", format, '"'), NullMarker(values, format)),
+            Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
+            Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
+            Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
+        };
 
     /// <summary>Reads option names and values, rejecting unknown and repeated names.</summary>
     /// <param name="text">Option list.</param>

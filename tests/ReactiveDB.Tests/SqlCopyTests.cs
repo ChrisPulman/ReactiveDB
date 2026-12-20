@@ -88,11 +88,12 @@ public sealed class SqlCopyTests
     [Test]
     public async Task ExportsSpecificationExamples()
     {
+        const long expectedRows = 1;
         using var root = new TransferRoot();
         _ = await root.ExecuteAsync("COPY (SELECT 1 AS id, NULL AS v) TO 'one.csv' (HEADER)");
         await Assert.That(await File.ReadAllTextAsync(root.Combine("one.csv"))).IsEqualTo("id,v\n1,\n");
         _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER, v VARCHAR)");
-        await Assert.That(await root.ExecuteAsync("COPY t FROM 'one.csv' (FORMAT csv, HEADER true)")).IsEqualTo(1L);
+        await Assert.That(await root.ExecuteAsync("COPY t FROM 'one.csv' (FORMAT csv, HEADER true)")).IsEqualTo(expectedRows);
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT * FROM t")).IsEquivalentTo(["id=Int32:1;v=null;"]);
         await Assert.That(await root.ExecuteAsync("COPY (SELECT * FROM t WHERE id < 0) TO 'empty.json' (ARRAY true)")).IsEqualTo(0L);
         await Assert.That(await File.ReadAllTextAsync(root.Combine("empty.json"))).IsEqualTo("[]");
@@ -106,6 +107,7 @@ public sealed class SqlCopyTests
     [Test]
     public async Task AppliesColumnListsAndOverwrite()
     {
+        const long expectedRows = 1;
         using var root = new TransferRoot();
         _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER PRIMARY KEY, v VARCHAR DEFAULT 'fallback', w INTEGER)");
         _ = await root.ExecuteAsync("INSERT INTO t VALUES (1, 'a', 10), (2, 'b', 20)");
@@ -116,7 +118,7 @@ public sealed class SqlCopyTests
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT * FROM u ORDER BY id"))
             .IsEquivalentTo(["id=Int32:1;v=String:fallback;w=Int32:10;", "id=Int32:2;v=String:fallback;w=Int32:20;"]);
         await Assert.That(async () => await root.ExecuteAsync("COPY t TO 'it''s.csv'")).Throws<IOException>();
-        await Assert.That(await root.ExecuteAsync("COPY (SELECT id FROM t WHERE id = 1) TO 'it''s.csv' (OVERWRITE true)")).IsEqualTo(1L);
+        await Assert.That(await root.ExecuteAsync("COPY (SELECT id FROM t WHERE id = 1) TO 'it''s.csv' (OVERWRITE true)")).IsEqualTo(expectedRows);
         await Assert.That(await File.ReadAllTextAsync(root.Combine("it's.csv"))).IsEqualTo("id\n1\n");
         await Assert.That(await root.ExecuteAsync("COPY (SELECT 1 AS x) TO 'x.csv' (OVERWRITE false)")).IsEqualTo(1L);
     }
@@ -141,6 +143,7 @@ public sealed class SqlCopyTests
     [Test]
     public async Task ReadsJsonAndParquetFields()
     {
+        const long expectedRows = 0;
         using var root = new TransferRoot();
         await File.WriteAllTextAsync(root.Combine("in.ndjson"), "{\"id\":1,\"doc\":{\"a\":[1,2]}}\n{\"ID\":2}\n");
         _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER, doc VARCHAR)");
@@ -151,7 +154,7 @@ public sealed class SqlCopyTests
         _ = await root.ExecuteAsync("CREATE TABLE p (id INTEGER, doc VARCHAR)");
         await Assert.That(await root.ExecuteAsync("COPY p FROM 'ids.parquet'")).IsEqualTo(Two);
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT count(*) AS n FROM p WHERE doc IS NULL")).IsEquivalentTo(["n=Int64:2;"]);
-        await Assert.That(await root.ExecuteAsync("COPY (SELECT * FROM p WHERE id < 0) TO 'empty.parquet'")).IsEqualTo(0L);
+        await Assert.That(await root.ExecuteAsync("COPY (SELECT * FROM p WHERE id < 0) TO 'empty.parquet'")).IsEqualTo(expectedRows);
         await Assert.That(await root.ExecuteAsync("COPY (PIVOT (VALUES ('a'),('b')) t(k) ON k) TO 'pivot.csv'")).IsEqualTo(1L);
         await Assert.That(await File.ReadAllTextAsync(root.Combine("pivot.csv"))).IsEqualTo("a,b\n1,1\n");
     }
@@ -171,8 +174,9 @@ public sealed class SqlCopyTests
     [Arguments("ZStandard")]
     public async Task WritesEveryParquetCodec(string codec)
     {
+        const long expectedRows = 1;
         using var root = new TransferRoot();
-        await Assert.That(await root.ExecuteAsync($"COPY (SELECT 1 AS id, 'x' AS v) TO 'c.parquet' (COMPRESSION '{codec}')")).IsEqualTo(1L);
+        await Assert.That(await root.ExecuteAsync($"COPY (SELECT 1 AS id, 'x' AS v) TO 'c.parquet' (COMPRESSION '{codec}')")).IsEqualTo(expectedRows);
         _ = await root.ExecuteAsync("CREATE TABLE c (id INTEGER, v VARCHAR)");
         await Assert.That(await root.ExecuteAsync("COPY c FROM 'c.parquet'")).IsEqualTo(1L);
     }
@@ -213,6 +217,7 @@ public sealed class SqlCopyTests
     [Arguments("s3://bucket/secret.csv")]
     [Arguments(@"\\server\secret.csv")]
     [Arguments("//server/secret.csv")]
+    [Arguments("sub*/secret.csv")]
     [Arguments("secret*.csv")]
     [Arguments("secret?.csv")]
     [Arguments("[s]ecret.csv")]
@@ -239,6 +244,7 @@ public sealed class SqlCopyTests
     [Test]
     public async Task ConfinesPathsToTheRoot()
     {
+        const long expectedRows = 0;
         using var root = new TransferRoot();
         _ = await root.ExecuteAsync(Single);
         var sibling = $"../{Path.GetFileName(root.Path)}2/x.csv";
@@ -252,6 +258,7 @@ public sealed class SqlCopyTests
         {
             _ = Directory.CreateSymbolicLink(root.Combine("link"), target.FullName);
             await Assert.That(async () => await root.ExecuteAsync("COPY t TO 'link/x.csv'")).Throws<UnauthorizedAccessException>();
+            await Assert.That(async () => await root.ExecuteAsync("COPY t FROM 'link/*.csv'")).Throws<UnauthorizedAccessException>();
             await Assert.That(Directory.GetFiles(target.FullName)).IsEmpty();
         }
         finally
@@ -260,7 +267,7 @@ public sealed class SqlCopyTests
         }
 
         _ = Directory.CreateDirectory(root.Combine("sub"));
-        await Assert.That(await root.ExecuteAsync("COPY t TO 'sub/x.csv'")).IsEqualTo(0L);
+        await Assert.That(await root.ExecuteAsync("COPY t TO 'sub/x.csv'")).IsEqualTo(expectedRows);
         await Assert.That(async () => await root.ExecuteAsync("COPY t FROM '1x:y.csv'")).Throws<IOException>();
         await Assert.That(async () => await root.ExecuteAsync("COPY t FROM 'a b:c.csv'")).Throws<IOException>();
     }
@@ -289,6 +296,7 @@ public sealed class SqlCopyTests
         await Assert.That(root.Database.Current.Version).IsEqualTo(version);
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT * FROM t")).IsEmpty();
     }
+
     /// <summary>The grant must name an existing directory that is not a file-system root, and null revokes it.</summary>
     /// <returns>Verification completion.</returns>
     [Test]

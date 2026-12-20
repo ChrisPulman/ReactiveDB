@@ -34,7 +34,7 @@ COPY items FROM ['a.csv', 'sub/part-?.csv'];
 
 COPY returns the number of rows transferred. The format comes from `FORMAT csv|json|parquet` or, if absent, from the extension (`.csv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`). Options are checked before any data is read or written.
 
-Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entries are expanded in order, including repeated paths. Each glob matches nonrecursively, with ordinal case-sensitive matching and ordinal sorting; a glob with no matches raises `FileNotFoundException`. Invalid syntax raises `FormatException`. Without `FORMAT`, the first expanded path determines the format and mixed inferred formats raise `FormatException`. An explicit `FORMAT` applies to every file. `COPY TO`, database transfer paths and SQL table readers do not accept lists or globs.
+Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entries are expanded in order, including repeated paths. Each glob matches nonrecursively, with ordinal case-sensitive matching and ordinal sorting. A glob with no matches in an existing directory raises `FileNotFoundException`. Invalid syntax raises `FormatException`. Without `FORMAT`, the first expanded path determines the format and mixed inferred formats raise `FormatException`. An explicit `FORMAT` applies to every file. `COPY TO`, database transfer paths and SQL table readers do not accept lists or globs.
 
 | Option | Applies to | Default |
 | --- | --- | --- |
@@ -59,10 +59,10 @@ Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entrie
 
 - `COPY FROM` loads an existing SQL table through the `INSERT` path, so conversions, defaults, `NOT NULL`, `CHECK`, keys, unique indexes and foreign keys apply.
 - With a column list, CSV fields map to those columns in order and other columns get their defaults. Without a column list, fields map to every column in declaration order.
-- CSV conversion failures report the data row number and target column without printing the field value. Headers do not count as data rows.
+- CSV conversion failures identify the record and target column without printing the field value. A single input counts its header as record one.
 - JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON values are passed as JSON text.
 - JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB.
-- CSV, JSON and Parquet rows are streamed across input files without concatenating them into a list. The CSV header option applies separately to each file. Conversion diagnostics use a global, 1-based data row number across the inputs.
+- CSV, JSON and Parquet rows are streamed across input files without concatenating them into a list. The CSV header option applies separately to each file. When more than one file is read, CSV conversion diagnostics count data rows across all files from one, excluding headers. Width errors count records within the current file. The insert writer buffers converted rows until all inputs succeed.
 - All input files form one atomic `INSERT` statement. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
 
 ## EXPORT DATABASE and IMPORT DATABASE

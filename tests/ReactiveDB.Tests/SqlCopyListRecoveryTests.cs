@@ -12,6 +12,7 @@ public sealed class SqlCopyListRecoveryTests
     [Test]
     public async Task RecoversImportedRowsAfterSourcesAreDeleted()
     {
+        const long expectedRows = 3;
         using var root = new TransferRoot();
         var path = root.Combine("copy.dbrx");
         var token = CancellationToken.None;
@@ -23,7 +24,7 @@ public sealed class SqlCopyListRecoveryTests
         {
             database.FileTransferRoot = root.Path;
             _ = await database.ExecuteSqlAsync("CREATE TABLE t (id INTEGER PRIMARY KEY)", token);
-            await Assert.That(await database.ExecuteSqlAsync("COPY t FROM ['first.csv', 'second.csv'] (HEADER true)", token)).IsEqualTo(3L);
+            await Assert.That(await database.ExecuteSqlAsync("COPY t FROM ['first.csv', 'second.csv'] (HEADER true)", token)).IsEqualTo(expectedRows);
             var version = database.Current.Version;
             await Assert.That(async () => await database.ExecuteSqlAsync("COPY t FROM ['staged.csv', 'invalid.csv'] (HEADER true)", token)).Throws<FormatException>();
             await Assert.That(database.Current.Version).IsEqualTo(version);

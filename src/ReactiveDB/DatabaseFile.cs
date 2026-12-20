@@ -117,7 +117,8 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
     /// <remarks>
     /// Null, the default, disables SQL file access. Paths resolve relative to this directory and must stay inside it.
-    /// Remote paths, URLs, globs and links are rejected. Grant it only when the SQL text is trusted to use that directory.
+    /// COPY FROM accepts ordered input lists and file-name wildcards (* and ?) in one directory per pattern.
+    /// Remote paths, URLs and links are rejected. Grant access only to trusted SQL and directories.
     /// </remarks>
     public string? FileTransferRoot
     {

@@ -12,6 +12,7 @@ public sealed class SqlCopyListJsonTests
     [Test]
     public async Task ReadsArraysAndLinesAcrossFiles()
     {
+        const long expectedRows = 6;
         using var root = new TransferRoot();
         await File.WriteAllTextAsync(root.Combine("array.json"), "[{\"id\":1,\"doc\":{\"a\":[1,2]}},{\"ID\":2}]");
         await File.WriteAllTextAsync(root.Combine("empty.json"), "[]");
@@ -19,9 +20,10 @@ public sealed class SqlCopyListJsonTests
         await File.WriteAllTextAsync(root.Combine("lines.json"), "{\"id\":3,\"doc\":\"third\"}\n{\"id\":4}\n");
         _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER, doc VARCHAR)");
 
-        await Assert.That(await root.ExecuteAsync("COPY t FROM ['array.json', 'empty.json', 'blank.json', 'lines.json', 'array.json']")).IsEqualTo(6L);
+        await Assert.That(await root.ExecuteAsync("COPY t FROM ['array.json', 'empty.json', 'blank.json', 'lines.json', 'array.json']")).IsEqualTo(expectedRows);
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT * FROM t ORDER BY id"))
-            .IsEquivalentTo(["id=Int32:1;doc=String:{\"a\":[1,2]};", "id=Int32:1;doc=String:{\"a\":[1,2]};", "id=Int32:2;doc=null;", "id=Int32:2;doc=null;", "id=Int32:3;doc=String:third;", "id=Int32:4;doc=null;"]);
+            .IsEquivalentTo(["id=Int32:1;doc=String:{\"a\":[1,2]};", "id=Int32:1;doc=String:{\"a\":[1,2]};", "id=Int32:2;doc=null;", "id=Int32:2;doc=null;",
+                "id=Int32:3;doc=String:third;", "id=Int32:4;doc=null;"]);
     }
 
     /// <summary>A malformed later record rolls back rows from every preceding file.</summary>
@@ -36,7 +38,7 @@ public sealed class SqlCopyListJsonTests
         _ = await root.ExecuteAsync("INSERT INTO t VALUES (1)");
         var version = root.Database.Current.Version;
 
-        await Assert.That(async () => await root.ExecuteAsync("COPY t FROM ['first.json', 'later.json']")).Throws<Exception>();
+        await Assert.That(async () => await root.ExecuteAsync("COPY t FROM ['first.json', 'later.json']")).Throws<System.Text.Json.JsonException>();
         await Assert.That(root.Database.Current.Version).IsEqualTo(version);
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT id FROM t")).IsEquivalentTo(["id=Int32:1;"]);
     }

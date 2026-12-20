@@ -49,6 +49,9 @@ internal static class TransferChecks
     /// <returns>Whether all files were imported with their headers skipped.</returns>
     private static async Task<bool> VerifyMultipleFilesAsync(string root)
     {
+        const int second = 2;
+        const int third = 3;
+        const string label = "label";
         var parts = Directory.CreateDirectory(Path.Combine(root, "parts")).FullName;
         await File.WriteAllTextAsync(Path.Combine(parts, "a.csv"), "id,label\n1,first\n", CancellationToken.None).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(parts, "b.csv"), "id,label\n2,second\n", CancellationToken.None).ConfigureAwait(false);
@@ -57,16 +60,16 @@ internal static class TransferChecks
         var target = new Database { FileTransferRoot = root };
         _ = await target.ExecuteSqlAsync("CREATE TABLE batches (id INTEGER PRIMARY KEY, label VARCHAR)", CancellationToken.None).ConfigureAwait(false);
         const string copy = "COPY batches FROM ['parts/*.csv', 'extra.csv'] (HEADER true)";
-        if (await target.ExecuteSqlAsync(copy, CancellationToken.None).ConfigureAwait(false) != 3)
+        if (await target.ExecuteSqlAsync(copy, CancellationToken.None).ConfigureAwait(false) != third)
         {
             return false;
         }
 
         var rows = await target.Current.QuerySql("SELECT id, label FROM batches ORDER BY id", CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
-        return rows.Length == 3
-            && rows[0]["id"] is 1 && rows[0]["label"] is "first"
-            && rows[1]["id"] is 2 && rows[1]["label"] is "second"
-            && rows[2]["id"] is 3 && rows[2]["label"] is "third";
+        return rows.Length == third
+            && rows[0]["id"] is 1 && rows[0][label] is "first"
+            && rows[1]["id"] is second && rows[1][label] is "second"
+            && rows[2]["id"] is third && rows[2][label] is "third";
     }
 
     /// <summary>Compares the items table in two databases.</summary>

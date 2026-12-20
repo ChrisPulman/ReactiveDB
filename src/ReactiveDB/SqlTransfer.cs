@@ -15,14 +15,20 @@ internal static class SqlTransfer
     /// <summary>Ordered path list, captured without capture history.</summary>
     private const string PathList = @"\[(?<paths>\s*'(?:[^']|'')*'(?:\s*,\s*'(?:[^']|'')*')*\s*)\]";
 
+    /// <summary>Optional parenthesized option list.</summary>
+    private const string Options = @"(?:\s*\((?<options>(?:[^()']|'(?:[^']|'')*')*)\))?";
+
+    /// <summary>Direction capture.</summary>
+    private const string DirectionGroup = "direction";
+
+    /// <summary>Path list capture.</summary>
+    private const string PathsGroup = "paths";
+
     /// <summary>Individual literals in a validated list.</summary>
     private static readonly Regex ListLiteral = new(
         "'(?<path>(?:[^']|'')*)'",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
-
-    /// <summary>Optional parenthesized option list.</summary>
-    private const string Options = @"(?:\s*\((?<options>(?:[^()']|'(?:[^']|'')*')*)\))?";
 
     /// <summary>Statement prefixes handled by this grammar.</summary>
     private static readonly Regex Keyword = new(
@@ -50,7 +56,7 @@ internal static class SqlTransfer
     internal static bool IsReadOnly(string sql)
     {
         var match = Statement.Match(SqlComments.Normalize(sql));
-        return match.Success && (match.Groups["export"].Success || match.Groups["direction"].ValueSpan.Equals("TO", StringComparison.OrdinalIgnoreCase));
+        return match.Success && (match.Groups["export"].Success || match.Groups[DirectionGroup].ValueSpan.Equals("TO", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Parses a complete transfer statement.</summary>
@@ -67,12 +73,12 @@ internal static class SqlTransfer
         }
 
         var groups = match.Groups;
-        if (groups["paths"].Success && !groups["direction"].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
+        if (groups[PathsGroup].Success && !groups[DirectionGroup].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
         {
             throw new FormatException("Path lists are supported only by COPY FROM.");
         }
 
-        return groups["query"].Success && groups["direction"].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase)
+        return groups["query"].Success && groups[DirectionGroup].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase)
             ? throw new FormatException("COPY FROM requires a target table, not a query.")
             : groups;
     }
@@ -88,12 +94,12 @@ internal static class SqlTransfer
     /// <returns>The single path or all listed paths, preserving duplicates.</returns>
     internal static string[] PathsOf(GroupCollection groups)
     {
-        if (!groups["paths"].Success)
+        if (!groups[PathsGroup].Success)
         {
             return [PathOf(groups)];
         }
 
-        var matches = ListLiteral.Matches(groups["paths"].Value);
+        var matches = ListLiteral.Matches(groups[PathsGroup].Value);
         var paths = new string[matches.Count];
         for (var i = 0; i < matches.Count; i++)
         {
