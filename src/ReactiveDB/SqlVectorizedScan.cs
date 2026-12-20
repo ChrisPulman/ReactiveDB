@@ -106,6 +106,30 @@ internal sealed class SqlVectorizedScan : IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal VectorColumn<long> Integers(int slot) => VectorColumns.Flat<long>(_integers[slot].AsMemory(0, Count), _validity[slot]);
 
+    /// <summary>Selects matching validity bits without loading column values.</summary>
+    /// <param name="slot">Column slot.</param>
+    /// <param name="valid">Whether a set bit matches.</param>
+    /// <param name="input">Optional ordered candidate rows.</param>
+    /// <param name="destination">Selected row indices.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    /// <returns>Number of matching rows.</returns>
+    internal int FilterValidity(int slot, bool valid, ReadOnlyMemory<int>? input, Span<int> destination, CancellationToken token)
+    {
+        var mask = _validity[slot];
+        var candidates = input.GetValueOrDefault().Span;
+        var length = input.HasValue ? candidates.Length : Count;
+        var count = 0;
+        for (var index = 0; index < length; index++)
+        {
+            VectorOperators.CheckChunk(index, token);
+            var row = input.HasValue ? candidates[index] : index;
+            destination[count] = row;
+            count += ((mask[row / VectorColumns.BitsPerWord] & (1UL << (row % VectorColumns.BitsPerWord))) != 0) == valid ? 1 : 0;
+        }
+
+        return count;
+    }
+
     /// <summary>Gets a double slot of the current batch.</summary>
     /// <param name="slot">Double slot.</param>
     /// <returns>Borrowed flat column.</returns>

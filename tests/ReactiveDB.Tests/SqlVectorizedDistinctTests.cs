@@ -55,7 +55,8 @@ public sealed class SqlVectorizedDistinctTests
     [Test]
     public async Task UnsupportedDistinctArgumentsFallBack()
     {
-        var db = await SqlVectorizedFixture.CreateAsync(300);
+        const int sampleRows = 300;
+        var db = await SqlVectorizedFixture.CreateAsync(sampleRows);
         string[] queries =
         [
             "SELECT COUNT(DISTINCT a + 1) AS c FROM t",

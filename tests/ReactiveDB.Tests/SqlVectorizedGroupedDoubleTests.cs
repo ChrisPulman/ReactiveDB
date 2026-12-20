@@ -53,8 +53,7 @@ public sealed class SqlVectorizedGroupedDoubleTests
             "SELECT k, COUNT(*) AS rows, COUNT(d) AS c, SUM(d) AS s, AVG(d) AS v, MIN(d) AS lo, MAX(d) AS hi FROM t GROUP BY k",
             SqlVectorizedFixture.Grouped);
         await Assert.That(result.StartsWith('!')).IsFalse();
-        _ = await SqlVectorizedFixture.AssertEquivalentAsync(
-            db, "SELECT k, MIN(d) AS lo, MAX(d) AS hi FROM t GROUP BY k", SqlVectorizedFixture.Grouped);
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT k, MIN(d) AS lo, MAX(d) AS hi FROM t GROUP BY k", SqlVectorizedFixture.Grouped);
     }
 
     /// <summary>Checks that non-finite sums throw while count-only grouped reductions remain valid.</summary>
@@ -65,11 +64,9 @@ public sealed class SqlVectorizedGroupedDoubleTests
         var db = new Database();
         _ = await db.ExecuteSqlAsync("CREATE TABLE t (k INTEGER, d DOUBLE)", CancellationToken.None);
         _ = await db.ExecuteSqlAsync("INSERT INTO t VALUES (0, 1), (NULL, CAST('NaN' AS DOUBLE)), (0, 1e300)", CancellationToken.None);
-        var result = await SqlVectorizedFixture.AssertEquivalentAsync(
-            db, "SELECT k, SUM(d) AS s FROM t GROUP BY k", SqlVectorizedFixture.Grouped);
+        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT k, SUM(d) AS s FROM t GROUP BY k", SqlVectorizedFixture.Grouped);
         await Assert.That(result).IsEqualTo("!OverflowException");
-        var counts = await SqlVectorizedFixture.AssertEquivalentAsync(
-            db, "SELECT k, COUNT(d) AS c FROM t GROUP BY k", SqlVectorizedFixture.Grouped);
+        var counts = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT k, COUNT(d) AS c FROM t GROUP BY k", SqlVectorizedFixture.Grouped);
         await Assert.That(counts.StartsWith('!')).IsFalse();
     }
 }

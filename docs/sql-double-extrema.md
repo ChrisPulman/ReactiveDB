@@ -1,9 +1,8 @@
 # SQL DOUBLE MIN/MAX batch lowering
 
-Global MIN and MAX over stored DOUBLE columns now use the batch aggregate path,
+Global and grouped MIN and MAX over stored DOUBLE columns now use the batch aggregate path,
 including COUNT, SUM and AVG alongside extrema and supported integer filters.
-EXPLAIN reports `scan, aggregate` (or `scan, filter, aggregate`). Grouped DOUBLE
-aggregates retain the row engine.
+EXPLAIN reports `scan, aggregate` (or `scan, filter, aggregate`). With one INTEGER or BIGINT key it reports `grouped aggregate` in place of `aggregate`. Null keys form a separate group.
 
 The dedicated extrema accumulator normalizes finite values in the decimal range
 once per input and retains the original first value when keys compare equal.

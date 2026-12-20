@@ -19,6 +19,7 @@ public class SqlVectorizedNullableAggregateBenchmarks
 
     /// <summary>Grouped distinct count of nullable integral values.</summary>
     private const string GroupedDistinct = "SELECT k, COUNT(DISTINCT a) AS c FROM t GROUP BY k";
+
     /// <summary>Database holding the table.</summary>
     private Database _database = null!;
 
@@ -64,4 +65,3 @@ public class SqlVectorizedNullableAggregateBenchmarks
         return rows.Length;
     }
 }
-

@@ -8,7 +8,7 @@ namespace ReactiveDB.Tests;
 public sealed class SqlVectorizedExecutionTests
 {
     /// <summary>Table declaration.</summary>
-    private const string Declaration = "a INTEGER, b BIGINT, k INTEGER";
+    private const string Declaration = "a INTEGER, b BIGINT, k INTEGER, d DOUBLE";
 
     /// <summary>Record that cancels the statement, inside the second batch.</summary>
     private const int CancelAt = 3000;
@@ -45,6 +45,13 @@ public sealed class SqlVectorizedExecutionTests
         "SELECT k, SUM(a) AS s FROM t WHERE k <> 3 GROUP BY k",
     ];
 
+    /// <summary>Distinct values and groups have bounded cardinality in this input.</summary>
+    private static readonly string[] BatchQueries =
+    [
+        .. Queries,
+        "SELECT k, COUNT(DISTINCT a) AS c, SUM(d) AS s, MAX(d) AS hi FROM t WHERE d IS NOT NULL GROUP BY k",
+    ];
+
     /// <summary>A token canceled mid-batch stops the lowered scan at that record, as on the row engine.</summary>
     /// <param name="lowered">Whether to lower the query.</param>
     /// <param name="vector">Whether lowered queries use the vector kernels.</param>
@@ -57,7 +64,7 @@ public sealed class SqlVectorizedExecutionTests
     {
         var layout = new SqlLayout(Declaration);
         var records = Records(layout, Offered);
-        foreach (var sql in Queries)
+        foreach (var sql in BatchQueries)
         {
             using var source = new CancellationTokenSource();
             var pulled = new int[1];
@@ -75,7 +82,7 @@ public sealed class SqlVectorizedExecutionTests
         var layout = new SqlLayout(Declaration);
         using var source = new CancellationTokenSource();
         await source.CancelAsync();
-        foreach (var sql in Queries)
+        foreach (var sql in BatchQueries)
         {
             var pulled = new int[1];
             var rows = Bind(layout, Pull(Records(layout, Offered), pulled, source), sql, true, true, source.Token);
@@ -97,7 +104,7 @@ public sealed class SqlVectorizedExecutionTests
         var layout = new SqlLayout(Declaration);
         var small = Records(layout, Small);
         var large = Records(layout, Large);
-        foreach (var sql in Queries)
+        foreach (var sql in lowered ? BatchQueries : Queries)
         {
             var smallBytes = await MinimumAsync(layout, small, sql, lowered, vector);
             var largeBytes = await MinimumAsync(layout, large, sql, lowered, vector);
@@ -183,7 +190,7 @@ public sealed class SqlVectorizedExecutionTests
         for (var index = 0; index < count; index++)
         {
             object? a = index % Keys == 0 ? null : index % Values;
-            records[index] = layout.Build([a, index * Scale, index % Keys], index);
+            records[index] = layout.Build([a, index * Scale, index % Keys, (double)index], index);
         }
 
         return records;

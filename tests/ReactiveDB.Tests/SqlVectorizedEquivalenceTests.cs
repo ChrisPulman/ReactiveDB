@@ -37,6 +37,7 @@ public sealed class SqlVectorizedEquivalenceTests
         ("SELECT k, SUM(a) AS s FROM t GROUP BY k HAVING SUM(a) > 100 ORDER BY s DESC LIMIT 3", SqlVectorizedFixture.Grouped),
         ("SELECT a, COUNT(*) AS c FROM t GROUP BY a ORDER BY a", SqlVectorizedFixture.Grouped),
         ("SELECT k, MIN(n) AS lo, COUNT(n) AS c FROM t GROUP BY k", SqlVectorizedFixture.Grouped),
+        ("SELECT k, SUM(d) AS s FROM t GROUP BY k", SqlVectorizedFixture.Grouped),
         ("SELECT DISTINCT COUNT(*) AS c FROM t GROUP BY g", SqlVectorizedFixture.Grouped),
         ("SELECT k, COUNT(*) AS c, SUM(b) AS s FROM t WHERE a BETWEEN -10 AND 10 GROUP BY k", SqlVectorizedFixture.FilteredGrouped),
     ];
@@ -46,7 +47,6 @@ public sealed class SqlVectorizedEquivalenceTests
     [
         "SELECT SUM(DISTINCT a) AS s FROM t",
         "SELECT COUNT(a) FILTER (WHERE a > 1) AS c FROM t",
-        "SELECT k, SUM(d) AS s FROM t GROUP BY k",
         "SELECT k, g, COUNT(*) AS c FROM t GROUP BY k, g",
         "SELECT k, COUNT(*) AS c FROM t GROUP BY ROLLUP (k)",
         "SELECT d, COUNT(*) AS c FROM t GROUP BY d ORDER BY d LIMIT 5",
