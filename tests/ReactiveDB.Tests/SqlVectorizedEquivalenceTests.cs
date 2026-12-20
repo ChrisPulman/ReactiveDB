@@ -39,6 +39,7 @@ public sealed class SqlVectorizedEquivalenceTests
         ("SELECT SUM(d) AS s, COUNT(d) AS c FROM t WHERE k <= 4", SqlVectorizedFixture.FilteredAggregate),
         ("SELECT k, COUNT(*) AS c, COUNT(a) AS ca, SUM(a) AS s, AVG(a) AS v, MIN(b) AS lo, MAX(b) AS hi FROM t GROUP BY k", SqlVectorizedFixture.Grouped),
         ("SELECT g, SUM(b) AS s FROM t GROUP BY g", SqlVectorizedFixture.Grouped),
+        ("SELECT k, g, COUNT(*) AS c FROM t GROUP BY k, g", SqlVectorizedFixture.Grouped),
         ("SELECT k FROM t GROUP BY k", SqlVectorizedFixture.Grouped),
         ("SELECT k, SUM(a) AS s FROM t GROUP BY k HAVING SUM(a) > 100 ORDER BY s DESC LIMIT 3", SqlVectorizedFixture.Grouped),
         ("SELECT a, COUNT(*) AS c FROM t GROUP BY a ORDER BY a", SqlVectorizedFixture.Grouped),
@@ -53,7 +54,9 @@ public sealed class SqlVectorizedEquivalenceTests
     [
         "SELECT SUM(DISTINCT a) AS s FROM t",
         "SELECT COUNT(a) FILTER (WHERE a > 1) AS c FROM t",
-        "SELECT k, g, COUNT(*) AS c FROM t GROUP BY k, g",
+        "SELECT k, d, COUNT(*) AS c FROM t GROUP BY k, d",
+        "SELECT k, s COLLATE NOCASE AS label, COUNT(*) AS c FROM t GROUP BY k, label",
+        "SELECT k, a + 1 AS x, COUNT(*) AS c FROM t GROUP BY k, a + 1",
         "SELECT k, COUNT(*) AS c FROM t GROUP BY ROLLUP (k)",
         "SELECT d, COUNT(*) AS c FROM t GROUP BY d ORDER BY d LIMIT 5",
         "SELECT COUNT(*) AS c FROM t WHERE a > 1.5",

@@ -20,7 +20,7 @@ internal sealed partial class SqlVectorizedPlan
     private void ReduceText(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
     {
         run.TextGroups ??= new TextColumn?[_columns.Count];
-        var keys = _key < 0 ? default : new VectorBatch<long>(scan.Integers(_key), selection);
+        var keys = _key < 0 ? default : new VectorBatch<long>(GroupKeys(scan, run), selection);
         foreach (var slot in _textSlots!)
         {
             var column = run.TextGroups[slot] ??= new();

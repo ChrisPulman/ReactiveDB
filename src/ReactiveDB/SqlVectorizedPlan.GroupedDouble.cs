@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
@@ -19,6 +20,11 @@ internal sealed partial class SqlVectorizedPlan
     {
         var columns = run.DoubleGroups ??= new DoubleColumn?[_columns.Count];
         var groups = columns[slot] ??= new();
+        if (run.Tuples is { } tuples)
+        {
+            groups.Reserve(tuples.Keys.Count);
+        }
+
         var sum = _sums[slot];
         var extrema = _extrema[slot];
         for (var row = 0; row < values.Count; row++)
@@ -82,22 +88,68 @@ internal sealed partial class SqlVectorizedPlan
         /// <summary>States for non-null keys.</summary>
         private readonly Dictionary<long, DoubleGroup> _groups = [];
 
+        /// <summary>Dense state for encoded tuples, empty for native integer grouping.</summary>
+        private DoubleGroup[] _dense = [];
+
         /// <summary>Separate null group, independent of every integral key.</summary>
         private DoubleGroup _missing;
+
+        /// <summary>Ensures all observed tuple identifiers have initialized state.</summary>
+        /// <param name="count">Distinct tuple count so far.</param>
+        internal void Reserve(int count)
+        {
+            if (count <= _dense.Length)
+            {
+                return;
+            }
+
+            var states = ArrayPool<DoubleGroup>.Shared.Rent(count);
+            _dense.CopyTo(states, 0);
+            states.AsSpan(_dense.Length).Clear();
+            Release();
+            _dense = states;
+        }
+
+        /// <summary>Returns rented numeric state after cancellation, failure or completion.</summary>
+        internal void Release()
+        {
+            if (_dense.Length == 0)
+            {
+                return;
+            }
+
+            ArrayPool<DoubleGroup>.Shared.Return(_dense, clearArray: true);
+            _dense = [];
+        }
 
         /// <summary>Gets the state for one selected row.</summary>
         /// <param name="keys">Grouping column.</param>
         /// <param name="row">Logical row.</param>
         /// <returns>A reference valid until the next dictionary change.</returns>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        internal ref DoubleGroup Get(in VectorBatch<long> keys, int row) =>
-            ref (keys.TryRead(row, out var key) ? ref CollectionsMarshal.GetValueRefOrAddDefault(_groups, key, out _) : ref _missing);
+        internal ref DoubleGroup Get(in VectorBatch<long> keys, int row)
+        {
+            if (!keys.TryRead(row, out var key))
+            {
+                return ref _missing;
+            }
+
+            return ref (_dense.Length != 0 ? ref _dense[key] : ref CollectionsMarshal.GetValueRefOrAddDefault(_groups, key, out _));
+        }
 
         /// <summary>Reads a completed reduction for an observed key.</summary>
         /// <param name="key">Group key.</param>
         /// <param name="operation">Requested reduction.</param>
         /// <returns>Result for this group.</returns>
-        internal object? Result(long? key, string operation) => key.HasValue ? _groups[key.Value].Result(operation) : _missing.Result(operation);
+        internal object? Result(long? key, string operation)
+        {
+            if (_dense.Length != 0)
+            {
+                return _dense[key.GetValueOrDefault()].Result(operation);
+            }
+
+            return key.HasValue ? _groups[key.Value].Result(operation) : _missing.Result(operation);
+        }
     }
 
     /// <summary>Floating-point states retained across batches.</summary>

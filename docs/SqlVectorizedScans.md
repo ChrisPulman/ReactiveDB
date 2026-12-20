@@ -46,7 +46,15 @@ for direct scans. When bounded ordering is lowered, the plan reports
 `scan, top n, projection` or `scan, filter, top n, projection`. EXPLAIN
 ANALYZE also reports the number of nonempty batches.
 
-A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan, including when grouped by a nullable integer key. Nulls are skipped. An all-null group returns zero counts and null extrema. The distinct sets retain one entry per different non-null value in each group.
+A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Grouped aggregates can use any number of direct INTEGER, BIGINT, VARCHAR and TEXT columns as keys, including nullable text and mixed integer/text keys. Null key components group together. Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. The distinct sets retain one entry per different non-null value in each group.
+
+```sql
+SELECT category, name, COUNT(*), COUNT(DISTINCT name), SUM(amount)
+FROM items
+GROUP BY category, name;
+```
+
+Here `category` is an INTEGER column, `name` is TEXT, and `amount` is INTEGER, BIGINT or DOUBLE. A single text key is supported as well. Expression keys, DOUBLE keys and grouping sets use the row engine. Unsupported aggregate arguments, aggregate `FILTER` and unsupported distinct aggregates also fall back. `EXPLAIN` shows whether the grouped aggregate was lowered.
 
 `SqlVectorizedScanBenchmarks` compares ordinary row execution with lowered scans,
 filtered projections and bounded pages using identical input and SQL.

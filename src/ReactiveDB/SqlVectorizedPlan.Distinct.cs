@@ -77,7 +77,7 @@ internal sealed partial class SqlVectorizedPlan
                 continue;
             }
 
-            var keys = new VectorBatch<long>(scan.Integers(_key), selection);
+            var keys = new VectorBatch<long>(GroupKeys(scan, run), selection);
             for (var row = 0; row < values.Count; row++)
             {
                 VectorOperators.CheckChunk(row, token);
