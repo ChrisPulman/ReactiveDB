@@ -71,10 +71,12 @@ public static partial class Parquet
     /// <summary>Adds compatible logical and converted annotations.</summary>
     /// <param name="element">Schema element.</param>
     /// <param name="type">CLR type.</param>
-    private static void WriteLogicalAnnotation(WriteCompact element, Type type)
+    /// <param name="fieldId">Optional stable field identifier.</param>
+    private static void WriteLogicalAnnotation(WriteCompact element, Type type, int? fieldId)
     {
         if (type != typeof(Guid) && type != typeof(DateOnly) && !WriteLogicalAnnotations.ContainsKey(type))
         {
+            WriteFieldId(element, fieldId);
             return;
         }
 
@@ -95,6 +97,7 @@ public static partial class Parquet
             logical.Struct(Logical10, annotation.Parameters);
         }
 
+        WriteFieldId(element, fieldId);
         element.Struct(Logical10, logical.Finish());
     }
 }

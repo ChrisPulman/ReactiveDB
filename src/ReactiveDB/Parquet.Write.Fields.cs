@@ -57,7 +57,7 @@ public static partial class Parquet
     {
         WriteValidate(rows, destination, compression);
         var fields = ParquetField.Distinct(schema);
-        return await WritePlannedAsync(rows, fields, destination, (compression, writePageChecksums, dictionaryEncoding, null), cancellationToken).ConfigureAwait(false);
+        return await WritePlannedAsync(rows, fields, destination, (compression, writePageChecksums, dictionaryEncoding, null), WriteValue1024, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Plans levels and physical leaves for one field.</summary>
@@ -242,6 +242,17 @@ public static partial class Parquet
     /// <returns>The exception.</returns>
     private static ArgumentException WriteMismatch() => new("Value does not match schema.", "row");
 
+    /// <summary>Writes the optional identifier after converted type attributes and before the logical annotation.</summary>
+    /// <param name="element">Schema element in compact field order.</param>
+    /// <param name="id">Identifier supplied by the caller.</param>
+    private static void WriteFieldId(WriteCompact element, int? id)
+    {
+        if (id.HasValue)
+        {
+            element.Int(WriteValue9, id.Value);
+        }
+    }
+
     /// <summary>Emits the schema elements of one planned field in preorder.</summary>
     /// <param name="node">Planned field.</param>
     /// <param name="elements">Schema elements.</param>
@@ -267,6 +278,7 @@ public static partial class Parquet
             element.Int(WriteValue6, list ? WriteValue3 : 1);
             var logical = new WriteCompact();
             logical.Struct(list ? WriteValue3 : WriteValue2, [0]);
+            WriteFieldId(element, field.FieldId);
             element.Struct(Logical10, logical.Finish());
             elements.Add(element.Finish());
             var repeated = new WriteCompact();
@@ -277,6 +289,7 @@ public static partial class Parquet
         }
         else
         {
+            WriteFieldId(element, field.FieldId);
             elements.Add(element.Finish());
         }
 

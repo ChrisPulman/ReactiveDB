@@ -66,10 +66,20 @@ public static partial class ArrowIpc
     /// <remarks>
     /// Supported fields are top-level nullable or non-nullable signed and unsigned integers of 8, 16, 32 and 64 bits,
     /// HALF, SINGLE and DOUBLE floating-point values as <see cref="Half"/>, <see cref="float"/> and <see cref="double"/>,
-    /// Booleans and UTF-8 strings with 32-bit offsets. Dictionary encoding, body compression, nested types, big-endian
+    /// Booleans, binary values and UTF-8 strings with 32-bit offsets. Dictionary encoding, body compression, nested types, big-endian
     /// data and the Arrow IPC file format raise <see cref="NotSupportedException"/>.
     /// </remarks>
-    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadStreamAsync(Stream source, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadStreamAsync(Stream source, CancellationToken cancellationToken) =>
+        ReadRowsAsync(ReadBatchesAsync(source, cancellationToken), cancellationToken);
+
+    /// <summary>Reads typed, managed record batches from a caller-owned Arrow IPC stream.</summary>
+    /// <param name="source">Readable stream, which remains open.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Independent batches in stream order. Slices share each batch's column storage.</returns>
+    /// <exception cref="ArgumentNullException">The source is null.</exception>
+    /// <exception cref="ArgumentException">The source is unreadable.</exception>
+    public static IAsyncEnumerable<ArrowManagedBatch> ReadBatchesAsync(Stream source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead)
@@ -77,15 +87,33 @@ public static partial class ArrowIpc
             throw new ArgumentException("A readable stream is required.", nameof(source));
         }
 
-        return ReadRowsAsync(source, cancellationToken);
+        return DecodeBatchesAsync(source, cancellationToken);
+    }
+
+    /// <summary>Materializes rows for callers using the row API.</summary>
+    /// <param name="batches">Full batches from the stream decoder.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Rows keyed by field name.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
+        IAsyncEnumerable<ArrowManagedBatch> batches,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var batch in batches.WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            for (var row = 0; row < batch.Length; row++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return ReadRow(batch.Fields, batch.Columns, row);
+            }
+        }
     }
 
     /// <summary>Enumerates validated record batches in stream order.</summary>
     /// <param name="source">The readable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
-    /// <returns>Rows keyed by field name.</returns>
+    /// <returns>Validated record batches.</returns>
     /// <exception cref="FormatException">The stream contains no schema.</exception>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
+    private static async IAsyncEnumerable<ArrowManagedBatch> DecodeBatchesAsync(
         Stream source,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -100,11 +128,7 @@ public static partial class ArrowIpc
             }
 
             var (length, columns) = ReadBatch(message.Header, message.Body, fields);
-            for (var row = 0; row < length; row++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return ReadRow(fields, columns, row);
-            }
+            yield return new ArrowManagedBatch(fields, columns, 0, length);
         }
 
         if (fields is null)

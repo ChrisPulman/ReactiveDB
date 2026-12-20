@@ -21,7 +21,7 @@ Each row names a case in `TypeFunctionConformanceTests`. The case ID is part of 
 | R15-LIST | 14.3, 23.2 | List and array aliases, and child-type retention when popping the only element or a typed null. |
 | R15-TEMPORAL-FORMAT | 10.5, 13.7, TIME-14/16 | `strftime` and `strptime` across BC years, years past 9999, infinities and nanoseconds; nanosecond layouts declare `TIMESTAMP_NS` and survive recovery. |
 | R15-TEMPORAL-DIFF | 13.5, TIME-14 | `date_diff`, `date_sub` and `age` on extended dates and timestamps, including the nanosecond unit; infinite operands give NULL differences and an `age` error. |
-| R15-TEMPORAL-BUCKET | 13.6 | `time_bucket` on BC and post-9999 values, infinities and nanosecond timestamps, with month and fixed-width buckets. |
+| R15-TEMPORAL-BUCKET | 13.6 | `time_bucket` on BC and post-9999 values, infinities and nanosecond timestamps, with month and fixed-width buckets. [Named zones](TimeBucketZones.md) use an IANA local calendar grid. |
 | R15-TEMPORAL-SERIES | 13.9, TIME-12/13 | Timestamp `generate_series` and `range` across the 9999/10000 boundary, BC dates and nanosecond steps, as tables and lists. |
 | R15-ZONE | 10.5, 13.8, TIME-11 | Named zones and links from the embedded IANA `2025b` database: full history, northern and southern daylight rules, half-hour changes, a skipped date, folds, gaps, extended years and recovered results. |
 | R15-UTILITY | 11.7, 23.4 | `icu_sort_key`, `stats`, `sleep_ms` and `get_block_size` contracts. |

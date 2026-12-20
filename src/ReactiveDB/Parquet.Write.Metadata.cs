@@ -21,7 +21,7 @@ public static partial class Parquet
     /// <returns>The number of rows written.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentException">Schema, stream, metadata key or row is invalid.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The codec is unknown.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The codec is unknown or the group size exceeds the supported range.</exception>
     public static ValueTask<long> WriteAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyDictionary<string, Type> schema,
@@ -48,7 +48,7 @@ public static partial class Parquet
     /// <returns>The number of rows written.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentException">Schema, stream, metadata key or row is invalid.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The codec is unknown.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The codec is unknown or the group size exceeds the supported range.</exception>
     public static ValueTask<long> WriteFieldsAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyList<ParquetField> schema,
@@ -57,11 +57,13 @@ public static partial class Parquet
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.RowGroupSize);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.RowGroupSize, ReadMaximumGroupRows);
         WriteValidate(rows, destination, options.Compression);
         var fields = ParquetField.Distinct(schema);
         cancellationToken.ThrowIfCancellationRequested();
         var metadata = WriteMetadata(options.KeyValueMetadata);
-        return WritePlannedAsync(rows, fields, destination, (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata), cancellationToken);
+        return WritePlannedAsync(rows, fields, destination, (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata), options.RowGroupSize, cancellationToken);
     }
 
     /// <summary>Validates and snapshots file entries into compact structures.</summary>

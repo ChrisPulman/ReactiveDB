@@ -61,6 +61,21 @@ public class ArrowBinaryBenchmarks
         return await ArrowIpc.ReadStreamAsync(stream, CancellationToken.None).CountAsync();
     }
 
+    /// <summary>Measures the same decoding without materializing row dictionaries.</summary>
+    /// <returns>The decoded row count.</returns>
+    [Benchmark]
+    public async Task<int> ReadBatches()
+    {
+        await using var stream = new MemoryStream(_encoded, false);
+        var count = 0;
+        await foreach (var batch in ArrowIpc.ReadBatchesAsync(stream, CancellationToken.None))
+        {
+            count += batch.Length;
+        }
+
+        return count;
+    }
+
     /// <summary>Measures binary buffer encoding, framing and batching.</summary>
     /// <returns>The encoded byte count.</returns>
     [Benchmark]

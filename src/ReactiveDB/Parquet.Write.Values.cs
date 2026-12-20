@@ -82,7 +82,7 @@ public static partial class Parquet
                     element.Int(WriteValue6, 0);
                 }
 
-                WriteLogicalAnnotation(element, field.ClrType!);
+                WriteLogicalAnnotation(element, field.ClrType!, field.FieldId);
                 return;
             }
 
@@ -111,11 +111,18 @@ public static partial class Parquet
 
             default:
             {
+                // Legacy readers require converted annotations even for local TIME values.
+                if (field.Unit != ParquetTimeUnit.Nanoseconds)
+                {
+                    element.Int(WriteValue6, WriteValue7 + (int)field.Unit);
+                }
+
                 logical.Struct(WriteValue7, WriteTemporal(false, field.Unit));
                 break;
             }
         }
 
+        WriteFieldId(element, field.FieldId);
         element.Struct(Logical10, logical.Finish());
     }
 
