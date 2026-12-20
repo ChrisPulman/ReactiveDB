@@ -15,12 +15,12 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="filter">WHERE clause, or empty.</param>
     /// <param name="columns">Bindings used for the row engine's filter.</param>
     /// <returns>The lowered plan, or null to keep the row engine.</returns>
-    /// <remarks>Eligible: at most one INTEGER or BIGINT grouping column, no grouping sets, and only COUNT(*) or plain
+    /// <remarks>Eligible: direct INTEGER, BIGINT and ordinal text grouping columns, no grouping sets, and only COUNT(*) or plain
     /// COUNT/SUM/AVG/MIN/MAX or integral and text COUNT DISTINCT without aggregate FILTER. HAVING, output expressions and ordering still run on
     /// the completed groups exactly as on the row engine.</remarks>
     internal SqlVectorizedPlan? Vectorize(SqlLayout? layout, string filter, Dictionary<string, Func<T, object?>> columns)
     {
-        if (layout is null || !SqlVectorization.Enabled || _sets is not null || _keys.Count > 1)
+        if (layout is null || !SqlVectorization.Enabled || _sets is not null)
         {
             return null;
         }
@@ -40,9 +40,12 @@ internal sealed partial class SqlAggregate<T>
     /// <returns>Whether the key and every reduction are supported.</returns>
     private bool LowerItems(SqlVectorizedPlan plan)
     {
-        if (_keys.Count == 1 && !plan.Group(_keys[0]))
+        foreach (var key in _keys)
         {
-            return false;
+            if (!plan.Group(key))
+            {
+                return false;
+            }
         }
 
         foreach (var item in _items)

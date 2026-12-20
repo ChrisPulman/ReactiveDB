@@ -77,13 +77,31 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Gets the ordered or direct projection label for EXPLAIN.</summary>
     private string ProjectionOperators => _orderSlot >= 0 ? "top n, projection" : "projection";
 
-    /// <summary>Groups by an INTEGER or BIGINT column.</summary>
+    /// <summary>Adds a direct integer or ordinal text grouping column.</summary>
     /// <param name="reader">Bound key reader.</param>
     /// <returns>Whether the key is a supported column.</returns>
     internal bool Group(object reader)
     {
-        _key = Slot(reader, true);
-        return _key >= 0;
+        var slot = Slot(reader, true, true);
+        if (slot < 0)
+        {
+            return false;
+        }
+
+        if (_key >= 0)
+        {
+            (_tupleSlots ??= [_key]).Add(slot);
+        }
+        else
+        {
+            _key = slot;
+            if (_columns[slot].Kind == SqlVectorizedKind.Text)
+            {
+                _tupleSlots = [slot];
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Adds COUNT(*) or an aggregate over a column.</summary>
@@ -277,6 +295,11 @@ internal sealed partial class SqlVectorizedPlan
             selection = run.Selection.AsMemory(0, _filter.Evaluate(scan, null, run.Selection, run.Scratch, _mode, token));
         }
 
+        if (_tupleSlots is not null)
+        {
+            EncodeGroups(scan, run, selection, token);
+        }
+
         if (_textSlots is not null)
         {
             ReduceText(scan, run, selection, token);
@@ -351,8 +374,12 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="token">Cancels between chunks.</param>
     private void AccumulateGroups(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
     {
-        var keys = new VectorBatch<long>(scan.Integers(_key), selection);
-        run.Groups[^1]!.Add(keys, new(VectorColumns.Constant(0L, false, scan.Count), selection), _mode, token);
+        var keys = new VectorBatch<long>(GroupKeys(scan, run), selection);
+        if (run.Tuples is null)
+        {
+            run.Groups[^1]!.Add(keys, new(VectorColumns.Constant(0L, false, scan.Count), selection), _mode, token);
+        }
+
         for (var slot = 0; slot < _columns.Count; slot++)
         {
             if (_reduced[slot])
@@ -375,6 +402,18 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Key and aggregate slots per group.</returns>
     private List<object?[]> FinishGroups(Run run, CancellationToken token)
     {
+        if (run.Tuples is { } tuples)
+        {
+            var rows = new List<object?[]>(tuples.Keys.Count);
+            for (var index = 0; index < tuples.Keys.Count; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                rows.Add(Finish(run, tuples.Keys[index].Rows, index, index));
+            }
+
+            return rows;
+        }
+
         var groups = run.Groups[^1]!;
         var results = new List<object?[]>(groups.Count);
         for (var group = 0; group < groups.Count; group++)
@@ -395,9 +434,13 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Slots in the row engine's order: key, then aggregates.</returns>
     private object?[] Finish(Run run, long rows, long? key, int group)
     {
-        var start = _key < 0 ? 0 : 1;
+        var start = _tupleSlots?.Count ?? (_key < 0 ? 0 : 1);
         var values = new object?[start + _items.Count];
-        if (_key >= 0)
+        if (_tupleSlots is not null)
+        {
+            CopyGroupKey(run, group, values);
+        }
+        else if (_key >= 0)
         {
             values[0] = Box(key, _columns[_key].Kind);
         }
@@ -518,6 +561,19 @@ internal sealed partial class SqlVectorizedPlan
         /// <inheritdoc/>
         public void Dispose()
         {
+            if (Tuples is { } tuples)
+            {
+                ArrayPool<long>.Shared.Return(tuples.Ids, clearArray: true);
+            }
+
+            if (DoubleGroups is not null)
+            {
+                foreach (var column in DoubleGroups)
+                {
+                    column?.Release();
+                }
+            }
+
             if (Selection.Length != 0)
             {
                 ArrayPool<int>.Shared.Return(Selection, clearArray: true);

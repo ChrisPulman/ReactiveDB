@@ -1,0 +1,111 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers;
+using System.Runtime.InteropServices;
+
+namespace ReactiveDB;
+
+/// <summary>Encodes selected grouping tuples once for all reductions in a batch.</summary>
+internal sealed partial class SqlVectorizedPlan
+{
+    /// <summary>Ordered group slots for text and multi-column keys.</summary>
+    private List<int>? _tupleSlots;
+
+    /// <summary>Gets physical group identifiers or the original single integer key.</summary>
+    /// <param name="scan">Current batch.</param>
+    /// <param name="run">Per-execution state.</param>
+    /// <returns>Keys indexed by physical row before selection.</returns>
+    private VectorColumn<long> GroupKeys(SqlVectorizedScan scan, Run run) =>
+        run.Tuples is { } tuples ? VectorColumns.Flat<long>(tuples.Ids.AsMemory(0, scan.Count), null) : scan.Integers(_key);
+
+    /// <summary>Interns only qualifying tuples, preserving their first appearance across batches.</summary>
+    /// <param name="scan">Current batch.</param>
+    /// <param name="run">Grouping state for this execution.</param>
+    /// <param name="selection">Selected physical rows or the entire batch.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    private void EncodeGroups(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
+    {
+        var slots = _tupleSlots!;
+        var tuples = run.Tuples ??= new(slots.Count);
+        var lookup = tuples.Index.GetAlternateLookup<ReadOnlySpan<SqlGroupCell>>();
+        var selected = selection.GetValueOrDefault().Span;
+        var count = selection?.Length ?? scan.Count;
+        for (var index = 0; index < count; index++)
+        {
+            VectorOperators.CheckChunk(index, token);
+            var row = selection.HasValue ? selected[index] : index;
+            for (var position = 0; position < slots.Count; position++)
+            {
+                var slot = slots[position];
+                if (_columns[slot].Kind == SqlVectorizedKind.Text)
+                {
+                    tuples.Buffer[position] = new(null, scan.Texts(slot)[row]);
+                }
+                else
+                {
+                    var (valid, value) = scan.OrderKey(slot, row);
+                    tuples.Buffer[position] = new(valid ? value : null, null);
+                }
+            }
+
+            if (!lookup.TryGetValue(tuples.Buffer, out var id))
+            {
+                id = tuples.Keys.Count;
+                var key = tuples.Buffer.AsSpan().ToArray();
+                tuples.Index.Add(key, id);
+                tuples.Keys.Add((key, 0));
+            }
+
+            CollectionsMarshal.AsSpan(tuples.Keys)[id].Rows++;
+            tuples.Ids[row] = id;
+        }
+    }
+
+    /// <summary>Restores typed key columns ahead of the aggregate slots.</summary>
+    /// <param name="run">Completed execution.</param>
+    /// <param name="group">First appearance ordinal.</param>
+    /// <param name="values">Output slots.</param>
+    private void CopyGroupKey(Run run, int group, object?[] values)
+    {
+        var key = run.Tuples!.Keys[group].Key;
+        for (var index = 0; index < key.Length; index++)
+        {
+            var kind = _columns[_tupleSlots![index]].Kind;
+            values[index] = kind == SqlVectorizedKind.Text ? key[index].Text : Box(key[index].Number, kind);
+        }
+    }
+
+    /// <summary>Per-execution group dictionary and reusable lane storage.</summary>
+    /// <param name="width">Number of grouping expressions.</param>
+    private sealed class TupleState(int width)
+    {
+        /// <summary>Shared stateless comparer for all tuple dictionaries.</summary>
+        private static readonly SqlGroupCell.Comparer Equality = new();
+
+        /// <summary>Gets the reusable candidate tuple.</summary>
+        internal SqlGroupCell[] Buffer { get; } = new SqlGroupCell[width];
+
+        /// <summary>Gets the retained group keys in first-appearance order.</summary>
+        internal List<(SqlGroupCell[] Key, long Rows)> Keys { get; } = [];
+
+        /// <summary>Gets group identifiers by key.</summary>
+        internal Dictionary<SqlGroupCell[], int> Index { get; } =
+#if NET11_0_OR_GREATER
+            [with(Equality)];
+#else
+            new(Equality);
+#endif
+
+        /// <summary>Gets group identifiers by physical row for the current batch.</summary>
+        internal long[] Ids { get; } = ArrayPool<long>.Shared.Rent(SqlVectorizedScan.Capacity);
+    }
+
+    /// <summary>Tuple state is isolated between executions.</summary>
+    private sealed partial class Run
+    {
+        /// <summary>Gets or sets the optional tuple dictionary.</summary>
+        internal TupleState? Tuples { get; set; }
+    }
+}

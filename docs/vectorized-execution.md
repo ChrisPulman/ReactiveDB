@@ -1,10 +1,10 @@
 # Vectorized execution (R18)
 
-This page records which execution operators in the query scope have a batch or vectorized path, the scalar reference each path is checked against, and the evidence for result equivalence, cancellation and allocation behavior. It records the evidence that closed production-readiness blocker R18 ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)) and the vector batch requirements of TechnicalSpecification.md chapter 16.6, OPTIMIZER-07 and OPTIMIZER-13.
+This page records which execution operators in the query scope have a batch or vectorized path, the scalar reference each path is checked against, and the evidence for result equivalence, cancellation and allocation behavior. It tracks outstanding production-readiness work for R18 ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)) and the vector batch requirements of TechnicalSpecification.md chapter 16.6, OPTIMIZER-07, OPTIMIZER-13, OPTIMIZER-15 and OPTIMIZER-16.
 
 ## Status in one paragraph
 
-The SQL engine executes queries one row at a time over `IAsyncEnumerable<T>` pipelines (`SqlExtensions`, `SqlAggregate`, `SqlJoinChain`, `SqlOrder`, `SqlWindow`, `SqlSet` and related files). That row engine is the scalar reference for every SQL operator. A batch layer has flat, constant, dictionary and arithmetic-sequence column encodings, validity bitsets and selection vectors that may repeat indices. It has scalar and vectorized kernels for comparison filters and for SUM/COUNT/MIN/MAX/AVG over nullable 64-bit integers and doubles, including grouped integer aggregation. The SQL binder lowers table scan → optional filter → direct projection or (grouped) aggregate pipelines onto these kernels when their results are provably identical to the row engine's, and falls back to the row engine for everything else (see [SQL lowering](#sql-lowering)). EXPLAIN reports which operators ran vectorized. Lowered queries are tested for result equivalence on the row engine, the scalar reference kernels and the vector kernels, for cancellation mid-batch and for allocation that does not grow with row count. Joins, general sorts, distinct, windows and set operations keep the row engine (see [Not lowered](#not-lowered)).
+The SQL engine executes queries one row at a time over `IAsyncEnumerable<T>` pipelines (`SqlExtensions`, `SqlAggregate`, `SqlJoinChain`, `SqlOrder`, `SqlWindow`, `SqlSet` and related files). That row engine is the scalar reference for every SQL operator. A batch layer has flat, constant, dictionary and arithmetic-sequence column encodings, validity bitsets and selection vectors that may repeat indices. It has scalar and vectorized kernels for comparison filters and for SUM/COUNT/MIN/MAX/AVG over nullable 64-bit integers and doubles, including grouped integer aggregation. SQL lowering also supports text and mixed direct-column grouping keys. The SQL binder lowers table scan → optional filter → direct projection or (grouped) aggregate pipelines onto these kernels when their results are provably identical to the row engine's, and falls back to the row engine for everything else (see [SQL lowering](#sql-lowering)). EXPLAIN reports which operators ran vectorized. Lowered queries are tested for result equivalence on the row engine, the scalar reference kernels and the vector kernels, for cancellation mid-batch and for allocation that does not grow with row count. Joins, general sorts, distinct, windows and set operations keep the row engine (see [Not lowered](#not-lowered)).
 
 ## Batch representation
 
@@ -42,8 +42,8 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX/AVG` over nullable `long` | SIMD with exact 128-bit sums (signed high and unsigned low lane halves). Constant and unselected sequence columns use closed forms | `VectorExecution.Scalar` | Yes, INTEGER and BIGINT columns, and `COUNT(*)` | `VectorAggregateTests` (also against an independent `Int128` reference), `VectorRepresentationTests` (OPTIMIZER-07) | `VectorCancellationTests` | `VectorAllocationTests`, `VectorAggregateBenchmarks` |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX/AVG` over nullable `double` | SIMD `COUNT/MIN/MAX` with NaN-last ordering. `SUM` keeps logical order, because floating-point addition is not associative | `VectorExecution.Scalar` | `COUNT` uses the kernel. `SUM`/`AVG` lower to an ordered decimal sum over the batch. `MIN`/`MAX` stay on the row engine | `VectorAggregateTests` (bit-exact sums, signed zeros and first-NaN payloads) | `VectorCancellationTests` | `VectorAllocationTests`, `VectorAggregateBenchmarks` |
 | Aggregate: grouped `SUM/COUNT/MIN/MAX/AVG`, `long` key and value | `Int64GroupedAggregate`. Constant key batches reduce with the SIMD kernels. Dictionary keys with up to 4096 entries resolve once per entry. Other keys use per-row hashing without boxing | `VectorExecution.Scalar` | Yes, one INTEGER or BIGINT key, INTEGER or BIGINT values and `COUNT(*)` | `VectorGroupedAggregateTests` (also against an independent first-appearance reference) | `VectorCancellationTests` | `VectorAllocationTests` (zero bytes once groups exist), `VectorGroupedAggregateBenchmarks` |
-| Text COUNT, MIN, MAX and integral or text COUNT(DISTINCT) | Per-slot reductions and typed sets | Row engine | Global and single integral key | `SqlVectorizedTextReductionTests`, `SqlVectorizedTextDistinctTests` | `SqlVectorizedExecutionTests` | `SqlVectorizedTelemetryBenchmarks` |
-| Aggregate: all other functions, other `DISTINCT`, `FILTER`, ordered aggregates, grouping sets, multi-column keys | None | Row engine (`SqlAggregate`, `SqlSum`, `SqlGrouping`) | n/a | Row engine suites | Row engine suites | n/a |
+| Text COUNT, MIN, MAX and integral or text COUNT(DISTINCT) | Per-slot reductions and typed sets | Row engine | Global and direct INTEGER, BIGINT, VARCHAR or TEXT grouping keys | `SqlVectorizedTextReductionTests`, `SqlVectorizedTextDistinctTests` | `SqlVectorizedExecutionTests` | `SqlVectorizedTelemetryBenchmarks` |
+| Aggregate: all other functions, other `DISTINCT`, `FILTER`, ordered aggregates, grouping sets, unsupported grouping keys | None | Row engine (`SqlAggregate`, `SqlSum`, `SqlGrouping`) | n/a | Row engine suites | Row engine suites | n/a |
 | Join (hash, nested loop, lateral, ASOF, positional, outer) | None | Row engine (`JoinExtensions`, `SqlJoinChain`, `SqlAsOfJoin`) | n/a | `JoinTests`, `JoinOuterTests`, `SqlJoinChainTests` | `JoinCancellationTests` | `JoinBenchmarks` |
 | Bounded numeric and text ordering | Stable heap fed by typed scan batches | Row engine | Yes, direct INTEGER, BIGINT, DOUBLE, VARCHAR or TEXT key | `SqlVectorizedTopTests`, `SqlDoubleTopNTests`, `SqlVectorizedTextReductionTests` | `SqlVectorizedSelectTests` | `SqlVectorizedTopOrderBenchmarks`, `SqlVectorizedTelemetryBenchmarks` |
 | Other sort and top-N | None | Row engine (`SqlOrder`, `SqlTopK`, `SqlGroupTopN`, bounded heap in `SqlExtensions`) | n/a | `SortKeyTests`, `GroupedTopNTests` | `GroupedTopNTests` | `OrderBenchmarks`, `GroupedTopNBenchmarks` |
@@ -119,20 +119,20 @@ What this shows:
 
 - The source is a direct table scan, including multi-candidate index scans and sampling. Exact probes with at most one candidate avoid batch setup. Joins, derived tables, views, CTEs and other sources keep the row engine.
 - `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an INTEGER or BIGINT column and an integer literal in either order, `column BETWEEN literal AND literal`, `IS NULL`, `IS NOT NULL`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) also accept numeric literals with fractional parts or exponents. [Direct text filters](SqlVectorizedScans.md) support equality, ordered comparisons and inclusive ranges against quoted strings.
-- There is no `GROUP BY`, or it names exactly one INTEGER or BIGINT column. Grouping sets keep the row engine.
+- There is no `GROUP BY`, or every grouping key is a direct INTEGER, BIGINT, VARCHAR or TEXT column. Any number of these columns may be combined, including nullable text keys. Expression keys, DOUBLE keys and grouping sets keep the row engine.
 - Global and grouped plans accept `COUNT(*)` and plain `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` over INTEGER, BIGINT and DOUBLE. Plain text columns support `COUNT`, `MIN` and `MAX`. [Integral and text distinct counts](vectorized-count-distinct.md) can share the scan with these reductions. Aggregate-level `FILTER` keeps the row engine.
 
 `HAVING`, expressions over aggregates, `ORDER BY`, `LIMIT`, `OFFSET` and `DISTINCT` on the output need no lowering: the plan returns the same key and aggregate slots as the row engine, and the existing output code projects them.
 
-Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the row engine would, 2048 records at a time, into flat column batches with validity bitsets (`SqlVectorizedScan`). The filter produces an ascending selection. `AND` filters the left selection again, and `OR` merges two selections. Aggregates run on `VectorOperators.Reduce` and `Int64GroupedAggregate` over that selection. Results keep the row engine's types: `COUNT` is `long`, `SUM` and `AVG` are `decimal` (the exact 128-bit integer sum is converted at the end), and `MIN`, `MAX` and keys keep the column type (`int` for INTEGER). Groups come out in first-appearance order, as on the row engine.
+Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the row engine would, 2048 records at a time, into flat column batches with validity bitsets (`SqlVectorizedScan`). The filter produces an ascending selection. `AND` filters the left selection again, and `OR` merges two selections. Aggregates operate over that selection using the supported reductions and grouped state. Results keep the row engine's types: `COUNT` is `long`, `SUM` and `AVG` are `decimal` (the exact 128-bit integer sum is converted at the end), and `MIN`, `MAX` and keys keep the column type (`int` for INTEGER). Null key components group together, and groups come out in first-appearance order, as on the row engine.
 
 ### DOUBLE semantics
 
-Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, using the target runtime’s conversion. For example, the next representable double above 1 converts to 1 on .NET 10 and remains greater than 1 on .NET 11. Equivalence is checked against the scalar engine on each target. [DOUBLE filters](DoublePredicates.md) recheck values near the comparison boundary with SQL numeric comparison. [DOUBLE extrema](sql-double-extrema.md) retain the first input when normalized keys tie, including signed zeros. Grouped DOUBLE aggregates maintain a count, sum and extrema per input slot and nullable integral key. Count-only queries skip decimal conversion, including for non-finite inputs.
+Results visible to users do not change. The row engine sums `DOUBLE` by converting each value to `decimal` (`Convert.ToDecimal`) and adding in input order. Lowered `SUM` and `AVG` over DOUBLE do the same over each batch, so the sum, its scale, and the `OverflowException` raised by NaN, infinities or values outside the decimal range are identical. The row engine also compares doubles through `decimal`, using the target runtime’s conversion. For example, the next representable double above 1 converts to 1 on .NET 10 and remains greater than 1 on .NET 11. Equivalence is checked against the scalar engine on each target. [DOUBLE filters](DoublePredicates.md) recheck values near the comparison boundary with SQL numeric comparison. [DOUBLE extrema](sql-double-extrema.md) retain the first input when normalized keys tie, including signed zeros. Grouped DOUBLE aggregates maintain a count, sum and extrema per input slot and group. Count-only queries skip decimal conversion, including for non-finite inputs.
 
 ### Cancellation and bounded work
 
-The lowered plan consumes the same table enumerator, so the R10 scan yields (one thread-pool yield per 1024 records) and index candidate limits are unchanged. It checks the statement token after every record it reads, before each 256-row kernel chunk, and between completed groups. A token canceled while a batch is being filled stops the scan at that record, exactly as on the row engine. Per-execution memory is fixed: one 2048-row buffer per referenced column, one selection and up to two scratch selections per `AND`/`OR`. Grouped plans add one group table per aggregated column.
+The lowered plan consumes the same table enumerator, so the R10 scan yields (one thread-pool yield per 1024 records) and index candidate limits are unchanged. It checks the statement token after every record it reads, before each 256-row kernel chunk, and between completed groups. A token canceled while a batch is being filled stops the scan at that record, exactly as on the row engine. Scan buffers are bounded: one 2048-row buffer per referenced column, one selection and up to two scratch selections per `AND`/`OR`. Grouped state grows with the number of groups, and distinct state grows with value cardinality.
 
 ### Observability
 
@@ -169,13 +169,34 @@ A Windows x64 .NET 10 in-process run of `SqlVectorizedNullableAggregateBenchmark
 
 The batch path trades additional per-statement memory for lower measured time. Unfiltered queries skip the selection buffer. Grouped queries omit global reduction storage. Distinct sets grow with value cardinality, and grouped state grows with the number of groups.
 
+### Grouping by site and device
+
+`SqlGroupKeyBenchmarks` loads 16,384 telemetry records. Each invocation groups
+by a text site and integer device, computes AVG and COUNT, and orders the result.
+Setup compares every output value with the row engine. The following local
+Windows x64 .NET 10 BenchmarkDotNet run used two warmups and eight 100 ms
+iterations in process. Timings include result materialization.
+
+| Groups | Row mean | Vectorized mean | Row allocated | Vectorized allocated |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 24.45 ms | 8.75 ms | 57.83 KB | 66.85 KB |
+| 4,096 | 12.19 ms | 9.91 ms | 3,240.29 KB | 3,105.16 KB |
+
+The small result still pays for per-execution grouping buffers. The first
+implementation used a separate dictionary to count rows and another for DOUBLE
+states. It allocated 90.22 KB and 5,541.70 KB respectively on the same two
+datasets. Counting in the tuple table and indexing rented DOUBLE storage by
+group ID reduced this cost. Group keys and distinct values remain in memory
+until execution finishes. Workloads with more distinct groups require more
+memory. These measurements describe a shared development host.
+
 ## Not lowered
 
 These are outside the lowered shapes. They run on the row engine, which remains the reference path:
 
 1. Computed projections, joins, general SQL sort and top-N, distinct, windows, set operations and recursion.
 2. Text predicates beyond binary comparisons, ranges and null checks, predicates on decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
-3. Multi-column and expression grouping keys, grouping sets, and aggregates with `FILTER`, ordering or `DISTINCT` outside integral and text `COUNT`.
+3. Expression or DOUBLE grouping keys, grouping sets, and aggregates with `FILTER`, ordering or `DISTINCT` outside integral and text `COUNT`.
 4. CSV, JSON, Parquet, view, CTE and derived-table sources.
 
 ### Measurement limits

@@ -40,7 +40,7 @@ internal sealed partial class SqlVectorizedPlan
         var values = scan.Texts(slot);
         var candidates = selection.GetValueOrDefault().Span;
         var count = selection?.Length ?? scan.Count;
-        var keys = _key < 0 ? default : new VectorBatch<long>(scan.Integers(_key), null);
+        var keys = _key < 0 ? default : new VectorBatch<long>(GroupKeys(scan, run), null);
         for (var index = 0; index < count; index++)
         {
             VectorOperators.CheckChunk(index, token);
