@@ -164,7 +164,8 @@ public sealed class ExcelWorkbookTests
         await Assert.That(row[0]).IsEqualTo("text");
         await Assert.That(row[1]).IsEqualTo("#N/A");
         await Assert.That(row[dateCell]).IsEqualTo("2024-01-01");
-        await Assert.That((bool)row[^2]!).IsFalse();
+        const int booleanFromEnd = 2;
+        await Assert.That((bool)row[^booleanFromEnd]!).IsFalse();
         await Assert.That(row[^1]).IsNull();
     }
 

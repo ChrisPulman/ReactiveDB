@@ -6,6 +6,7 @@
   <PropertyGroup Condition="'$(IsPackable)' != 'false'">
     <PackageIcon>ReactiveDB.png</PackageIcon>
     <ReactiveDBReadme Condition="'$(MSBuildProjectName)' == 'ReactiveDB'">NuGet</ReactiveDBReadme>
+    <ReactiveDBReadme Condition="'$(MSBuildProjectName)' == 'ReactiveDB.Excel' Or '$(MSBuildProjectName)' == 'ReactiveDB.Orc' Or '$(MSBuildProjectName)' == 'ReactiveDB.Avro' Or '$(MSBuildProjectName)' == 'ReactiveDB.Iceberg' Or '$(MSBuildProjectName)' == 'ReactiveDB.DeltaLake'">OptionalFileReaders</ReactiveDBReadme>
     <ReactiveDBReadme Condition="'$(ReactiveDBReadme)' == ''">LiveDatabases</ReactiveDBReadme>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/ChrisPulman/ReactiveDB</PackageProjectUrl>

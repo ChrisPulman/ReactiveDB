@@ -289,10 +289,8 @@ public sealed class RelationalDatabaseTests
     /// <summary>Rejects a missing connection factory immediately.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task NullConnectionFactoryIsRejected()
-    {
+    public async Task NullConnectionFactoryIsRejected() =>
         await Assert.That(static () => new RelationalDatabase(null!)).Throws<ArgumentNullException>();
-    }
 
     /// <summary>Rejects output columns differing only by case and disposes the owned reader and connection.</summary>
     /// <returns>Test completion.</returns>

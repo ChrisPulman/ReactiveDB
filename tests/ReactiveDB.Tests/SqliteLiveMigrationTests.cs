@@ -228,6 +228,7 @@ public sealed class SqliteLiveMigrationTests
         await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(1L)).IsTrue();
         await Assert.That(destination.Current.Open(Keys).Current.Rows.ContainsKey(appendedKeyOffset + SourceRows)).IsTrue();
     }
+
     /// <summary>Creates typed SQLite-shaped rows with a nullable text column and binary payload.</summary>
     /// <returns>Recording provider connection.</returns>
     private static RecordingConnection Source()

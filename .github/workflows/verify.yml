@@ -150,6 +150,9 @@ jobs:
         run: dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f ${{ matrix.framework }} -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml
       - name: Check coverage verifier rejection cases
         run: dotnet run --file scripts/TestCoverageGate.cs
+      - name: Check optional library dependencies and package metadata
+        if: matrix.os == 'ubuntu-latest' && matrix.framework == 'net10.0'
+        run: dotnet run --file scripts/VerifyOptionalPackages.cs
       - name: Verify exact library coverage
         run: dotnet run --file scripts/VerifyCoverage.cs -- tests/ReactiveDB.Tests/bin/Release/${{ matrix.framework }}/TestResults/coverage.xml
       - name: Verify SQL type and function inventory
