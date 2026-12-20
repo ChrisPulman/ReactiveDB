@@ -34,6 +34,16 @@ if (!await Smoke.PortableChecks.VerifyTextAsync(database.Current).ConfigureAwait
     return 1;
 }
 
+const string wideSql = "SELECT '340282366920938463463374607431768211455'::UINT128 AS u, '340282366920938463463374607431768211455'::BIGNUM + 1 AS b";
+
+var wideRow = await database.Current.QuerySql(wideSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+
+if (wideRow["u"] is not UInt128 unsignedValue || unsignedValue != UInt128.MaxValue
+    || wideRow["b"] is not System.Numerics.BigInteger bigValue || bigValue != (System.Numerics.BigInteger)UInt128.MaxValue + System.Numerics.BigInteger.One)
+{
+    return 1;
+}
+
 var numbers = new TableDefinition<int, int>("numbers", static id => id)
     .WithKeyColumn("id", static id => id)
     .WithRowFactory(static values => (int)values["id"]!);

@@ -16,24 +16,17 @@ internal static class SqlNumericKeys
     /// <returns>Relative order.</returns>
     internal static int Compare(object left, object right)
     {
-        if (left is ExactDecimal exactLeft)
+        if (left is UInt128 first && right is UInt128 second)
         {
-            return CompareExact(exactLeft, right);
+            return first.CompareTo(second);
         }
 
-        if (right is ExactDecimal exactRight)
+        if (left is BigInteger or UInt128)
         {
-            return -CompareExact(exactRight, left);
+            return CompareInteger(SqlBigNumber.Integer(left), right);
         }
 
-        if (left is not (float or double) && right is not (float or double))
-        {
-            return left is Int128 || right is Int128
-                ? SqlWideMath.Compare(left, right)
-                : Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
-        }
-
-        return Floating(left, right);
+        return right is BigInteger or UInt128 ? -CompareInteger(SqlBigNumber.Integer(right), left) : CompareFixed(left, right);
     }
 
     /// <summary>Hashes numeric values through their shared equality domain.</summary>
@@ -41,6 +34,11 @@ internal static class SqlNumericKeys
     /// <returns>Hash.</returns>
     internal static int Hash(object value)
     {
+        if (value is BigInteger or UInt128)
+        {
+            return ExtendedHash(SqlBigNumber.Integer(value));
+        }
+
         if (value is ExactDecimal exact)
         {
             var (coefficient, scale) = NormalizeExact(exact);
@@ -60,29 +58,13 @@ internal static class SqlNumericKeys
     /// <returns>A full-width key independent of the integer storage type.</returns>
     internal static ulong Fingerprint(object value)
     {
-        if (value is ExactDecimal exactValue)
+        if (value is BigInteger or UInt128)
         {
-            return ExactFingerprint(exactValue);
+            var integer = SqlBigNumber.Integer(value);
+            return integer >= Int128.MinValue && integer <= Int128.MaxValue ? Fold((Int128)integer) : unchecked((uint)ExtendedHash(integer));
         }
 
-        if (value is Int128 wide)
-        {
-            return Fold(wide);
-        }
-
-        if (value is float or double)
-        {
-            var real = SqlWideMath.ToDouble(value);
-            if (OutsideDecimal(real) || double.IsNaN(real))
-            {
-                return real >= (double)Int128.MinValue && real < (double)Int128.MaxValue
-                    ? Fold((Int128)real)
-                    : unchecked((uint)real.GetHashCode());
-            }
-        }
-
-        var exact = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-        return decimal.IsInteger(exact) ? Fold((Int128)exact) : BitConverter.DoubleToUInt64Bits((double)exact) ^ unchecked((uint)exact.GetHashCode());
+        return FixedFingerprint(value);
     }
 
     /// <summary>Combines both halves without losing correlated high and low bits.</summary>
@@ -260,4 +242,98 @@ internal static class SqlNumericKeys
     /// <param name="value">Promoted value.</param>
     /// <returns>Whether outside decimal bounds.</returns>
     private static bool OutsideDecimal(double value) => value <= (double)decimal.MinValue || value >= (double)decimal.MaxValue;
+
+    /// <summary>Compares an integer to another numeric domain without rounding either integer.</summary>
+    /// <param name="integer">Unbounded integer key.</param>
+    /// <param name="other">Other numeric operand.</param>
+    /// <returns>Relative order.</returns>
+    private static int CompareInteger(BigInteger integer, object other)
+    {
+        if (other is float or double)
+        {
+            var real = SqlWideMath.ToDouble(other);
+            if (!double.IsFinite(real))
+            {
+                return double.IsNegativeInfinity(real) ? 1 : -1;
+            }
+
+            if (OutsideDecimal(real))
+            {
+                return integer.CompareTo(new BigInteger(real));
+            }
+        }
+
+        var (coefficient, scale) = SqlExactDecimal.Parts(other);
+        return (integer * SqlExactDecimal.Power(scale)).CompareTo(coefficient);
+    }
+
+    /// <summary>Uses the same hash as equal fixed-width and floating-point keys.</summary>
+    /// <param name="integer">Exact integer.</param>
+    /// <returns>Normalized hash.</returns>
+    private static int ExtendedHash(BigInteger integer)
+    {
+        if (integer >= Int128.MinValue && integer <= Int128.MaxValue)
+        {
+            return WideHash((Int128)integer);
+        }
+
+        var real = (double)integer;
+        return double.IsFinite(real) && new BigInteger(real) == integer ? real.GetHashCode() : integer.GetHashCode();
+    }
+
+    /// <summary>Orders fixed-width numbers.</summary>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <returns>Relative order.</returns>
+    private static int CompareFixed(object left, object right)
+    {
+        if (left is ExactDecimal exactLeft)
+        {
+            return CompareExact(exactLeft, right);
+        }
+
+        if (right is ExactDecimal exactRight)
+        {
+            return -CompareExact(exactRight, left);
+        }
+
+        if (left is not (float or double) && right is not (float or double))
+        {
+            return left is Int128 || right is Int128
+                ? SqlWideMath.Compare(left, right)
+                : Convert.ToDecimal(left, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(right, CultureInfo.InvariantCulture));
+        }
+
+        return Floating(left, right);
+    }
+
+    /// <summary>Generates a stable representation of a fixed-width key.</summary>
+    /// <param name="value">Numeric key.</param>
+    /// <returns>Fingerprint.</returns>
+    private static ulong FixedFingerprint(object value)
+    {
+        if (value is ExactDecimal exactValue)
+        {
+            return ExactFingerprint(exactValue);
+        }
+
+        if (value is Int128 wide)
+        {
+            return Fold(wide);
+        }
+
+        if (value is float or double)
+        {
+            var real = SqlWideMath.ToDouble(value);
+            if (OutsideDecimal(real) || double.IsNaN(real))
+            {
+                return real >= (double)Int128.MinValue && real < (double)Int128.MaxValue
+                    ? Fold((Int128)real)
+                    : unchecked((uint)real.GetHashCode());
+            }
+        }
+
+        var exact = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+        return decimal.IsInteger(exact) ? Fold((Int128)exact) : BitConverter.DoubleToUInt64Bits((double)exact) ^ unchecked((uint)exact.GetHashCode());
+    }
 }

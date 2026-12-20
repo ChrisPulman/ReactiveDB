@@ -154,5 +154,5 @@ internal static class SqlComparison
     /// <summary>Identifies wide integral and floating-point values.</summary>
     /// <param name="value">The value.</param>
     /// <returns>The query operation result.</returns>
-    private static bool IsWideNumber(object? value) => value is Int128 or long or ulong or float or double or decimal or ExactDecimal;
+    private static bool IsWideNumber(object? value) => value is UInt128 or System.Numerics.BigInteger or Int128 or long or ulong or float or double or decimal or ExactDecimal;
 }

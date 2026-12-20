@@ -53,9 +53,13 @@ Named zones come from the full IANA time zone database (release `2025b`), compil
 
 `getenv` is shell-only: database sessions always get `UnauthorizedAccessException`. ReactiveDB is an embedded library with no shell, so nothing enables it.
 
+## Extended integers
+
+[Extended integer support](ExtendedIntegers.md) includes SQL casts, exact integer operations, mixed numeric ordering, grouped key equivalence and SQL table checkpoint and journal round trips. See `SqlUnsignedWideTests`, `SqlBigNumberTests`, `SqlExtendedIntegerKeyTests`, `SqlExtendedIntegerBoundaryTests` and `SqlExtendedIntegerStorageTests`. The current digit ceiling is fixed.
+
 ## Remaining release evidence
 
-- The full `UHUGEINT` and `BIGNUM` domains, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, and recursive conversion diagnostics beyond lists and arrays.
+- Configurable `BIGNUM` allocation limits and extended integer coverage across all numeric functions, durable `BIT`, `TUPLE`, `UNION`, `VARIANT` and extension values, and recursive conversion diagnostics beyond lists and arrays.
 - Zone data: zone catalog inspection (for example a `pg_timezone_names`-style listing) and recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
 - Zone-qualified `strptime` outside the CLR range, and `%n` combined with `%z` or `%Z` beyond microsecond precision.
 - Collation propagation through joins over derived relations and through set operations, and dynamic-row views.
