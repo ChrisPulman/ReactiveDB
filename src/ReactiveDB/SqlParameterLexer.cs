@@ -15,6 +15,9 @@ internal sealed class SqlParameterLexer(string sql)
     /// <summary>Width of a comment delimiter.</summary>
     private const int DelimiterWidth = 2;
 
+    /// <summary>Template with canonical string literals.</summary>
+    private readonly string _sql = SqlComments.Expand(sql);
+
     /// <summary>Canonical statement.</summary>
     private readonly StringBuilder _output = new();
 
@@ -40,7 +43,7 @@ internal sealed class SqlParameterLexer(string sql)
     /// <exception cref="FormatException">Invalid template syntax.</exception>
     internal string Read()
     {
-        while (_offset < sql.Length)
+        while (_offset < _sql.Length)
         {
             ReadToken();
         }
@@ -91,7 +94,7 @@ internal sealed class SqlParameterLexer(string sql)
     /// <exception cref="FormatException">Multiple statements are unsupported.</exception>
     private void ReadToken()
     {
-        var c = sql[_offset];
+        var c = _sql[_offset];
         if (c is '\'' or '"')
         {
             ReadQuote(c);
@@ -126,9 +129,9 @@ internal sealed class SqlParameterLexer(string sql)
     {
         _ = _output.Append(quote);
         _offset++;
-        while (_offset < sql.Length)
+        while (_offset < _sql.Length)
         {
-            var c = sql[_offset];
+            var c = _sql[_offset];
             _offset++;
             _ = _output.Append(c);
             if (c != quote)
@@ -136,7 +139,7 @@ internal sealed class SqlParameterLexer(string sql)
                 continue;
             }
 
-            if (_offset < sql.Length && sql[_offset] == quote)
+            if (_offset < _sql.Length && _sql[_offset] == quote)
             {
                 _ = _output.Append(quote);
                 _offset++;
@@ -152,7 +155,7 @@ internal sealed class SqlParameterLexer(string sql)
     /// <summary>Consumes a line comment.</summary>
     private void ReadLineComment()
     {
-        while (_offset < sql.Length && sql[_offset] != '\n')
+        while (_offset < _sql.Length && _sql[_offset] != '\n')
         {
             _offset++;
         }
@@ -166,7 +169,7 @@ internal sealed class SqlParameterLexer(string sql)
     {
         _offset += DelimiterWidth;
         var depth = 1;
-        while (_offset < sql.Length && depth != 0)
+        while (_offset < _sql.Length && depth != 0)
         {
             if (Starts("/*"))
             {
@@ -197,7 +200,7 @@ internal sealed class SqlParameterLexer(string sql)
     /// <exception cref="FormatException">Invalid or mixed parameters.</exception>
     private void ReadParameter(char prefix)
     {
-        if (_offset != 0 && IsName(sql[_offset - 1]))
+        if (_offset != 0 && IsName(_sql[_offset - 1]))
         {
             throw new FormatException("A parameter must be a separate value token.");
         }
@@ -228,7 +231,7 @@ internal sealed class SqlParameterLexer(string sql)
     /// <exception cref="FormatException">An identifier adjoins the parameter.</exception>
     private void ValidateFollowing(char prefix)
     {
-        if (prefix == '?' && _offset < sql.Length && IsName(sql[_offset]))
+        if (prefix == '?' && _offset < _sql.Length && IsName(_sql[_offset]))
         {
             throw new FormatException("A parameter must be a separate value token.");
         }
@@ -240,17 +243,17 @@ internal sealed class SqlParameterLexer(string sql)
     private string ReadName()
     {
         var start = _offset;
-        while (_offset < sql.Length && IsName(sql[_offset]))
+        while (_offset < _sql.Length && IsName(_sql[_offset]))
         {
             _offset++;
         }
 
-        if (_offset == start || (_offset < sql.Length && sql[_offset] == '$'))
+        if (_offset == start || (_offset < _sql.Length && _sql[_offset] == '$'))
         {
             throw new FormatException("Invalid parameter token.");
         }
 
-        return sql[start.._offset];
+        return _sql[start.._offset];
     }
 
     /// <summary>Validates all positional indexes are present.</summary>
@@ -275,5 +278,5 @@ internal sealed class SqlParameterLexer(string sql)
     /// <param name="delimiter">Delimiter text.</param>
     /// <returns>Whether it matches.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool Starts(string delimiter) => sql.AsSpan(_offset).StartsWith(delimiter, StringComparison.Ordinal);
+    private bool Starts(string delimiter) => _sql.AsSpan(_offset).StartsWith(delimiter, StringComparison.Ordinal);
 }

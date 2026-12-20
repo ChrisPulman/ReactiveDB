@@ -9,8 +9,14 @@ namespace ReactiveDB;
 /// <summary>Streams calendar progressions with timestamp output.</summary>
 internal static class SqlTemporalSeries
 {
+    /// <summary>Default type of a date progression.</summary>
+    private const string DefaultType = "TIMESTAMP";
+
     /// <summary>Recognizes temporal arguments without changing integral series binding.</summary>
-    private static readonly Regex Temporal = new(@"\b(?:DATE|TIMESTAMP|INTERVAL)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Temporal = new(
+        @"\b(?:DATE|TIMESTAMP(?:TZ|_S|_MS|_NS)?|INTERVAL)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
 
     /// <summary>Identifies temporal series syntax.</summary>
     /// <param name="arguments">Source arguments.</param>
@@ -18,7 +24,7 @@ internal static class SqlTemporalSeries
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static bool Applies(string arguments) => Temporal.IsMatch(arguments);
 
-    /// <summary>Binds three constant temporal arguments.</summary>
+    /// <summary>Binds constant or lateral temporal arguments.</summary>
     /// <param name="arguments">Source arguments.</param>
     /// <param name="name">Function name.</param>
     /// <param name="alias">Output column alias.</param>
@@ -37,14 +43,17 @@ internal static class SqlTemporalSeries
             throw new FormatException("Temporal series require start, stop and interval step.");
         }
 
-        var values = Array.ConvertAll(parts, static part => new SqlExpression<int>(part, []).Bind()(0));
-        var source = AsyncEnumerable.Empty<object>();
-        var declaration = "TIMESTAMP";
-        if (!values.Contains(null))
+        var declaration = DefaultType;
+        IAsyncEnumerable<object> source;
+        if (queries?.Outer is { } outer)
         {
-            var (start, stop, step, positive) = Validate(values);
-            declaration = Declaration(start);
-            source = Enumerate(start, stop, step, positive, name == "generate_series", token);
+            var readers = Array.ConvertAll(parts, part => new SqlExpression<int>(part, [], predicate: true) { Outer = outer }.Bind());
+            source = new Dependent(readers, name == "generate_series", token);
+        }
+        else
+        {
+            var values = Array.ConvertAll(parts, static part => new SqlExpression<int>(part, []).Bind()(0));
+            source = Open(values, name == "generate_series", token, out declaration);
         }
 
         if (ordinality)
@@ -84,6 +93,25 @@ internal static class SqlTemporalSeries
         return result.AsReadOnly();
     }
 
+    /// <summary>Opens one progression after evaluating its current bounds.</summary>
+    /// <param name="values">Start, stop and interval.</param>
+    /// <param name="inclusive">Include a reachable upper bound.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <param name="declaration">Promoted type when known.</param>
+    /// <returns>A lazy progression or an empty source if any input is null.</returns>
+    private static IAsyncEnumerable<object> Open(object?[] values, bool inclusive, CancellationToken token, out string declaration)
+    {
+        if (values.Contains(null))
+        {
+            declaration = DefaultType;
+            return AsyncEnumerable.Empty<object>();
+        }
+
+        var (start, stop, step, positive) = Validate(values);
+        declaration = Declaration(start);
+        return Enumerate(start, stop, step, positive, inclusive, token);
+    }
+
     /// <summary>Validates finite endpoints on one timeline and a progressing step.</summary>
     /// <param name="values">Start, stop and step.</param>
     /// <returns>Promoted endpoints, step and direction.</returns>
@@ -121,7 +149,7 @@ internal static class SqlTemporalSeries
         SqlExtendedTemporal { Unit: SqlTemporalUnit.Nanosecond } => "TIMESTAMP_NS",
         SqlExtendedTemporal { Unit: SqlTemporalUnit.Millisecond } => "TIMESTAMP_MS",
         SqlExtendedTemporal { Unit: SqlTemporalUnit.Second } => "TIMESTAMP_S",
-        _ => "TIMESTAMP",
+        _ => DefaultType,
     };
 
     /// <summary>Tests whether the current value precedes or reaches the stop.</summary>
@@ -213,5 +241,21 @@ internal static class SqlTemporalSeries
         }
 
         return next;
+    }
+
+    /// <summary>Reads the current outer row each time a lateral scan opens.</summary>
+    /// <param name="readers">Bound expressions.</param>
+    /// <param name="inclusive">Include a reachable stop.</param>
+    /// <param name="token">Query cancellation.</param>
+    private sealed class Dependent(Func<int, object?>[] readers, bool inclusive, CancellationToken token) : IAsyncEnumerable<object>
+    {
+        /// <inheritdoc/>
+        public IAsyncEnumerator<object> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+        {
+            token.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+            var values = Array.ConvertAll(readers, static reader => reader(0));
+            return Open(values, inclusive, token, out _).GetAsyncEnumerator(cancellationToken);
+        }
     }
 }
