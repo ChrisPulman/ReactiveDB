@@ -15,11 +15,14 @@ These development projects target .NET 10 and .NET 11. Reference the project for
 ```csharp
 using ReactiveDB;
 
-static async Task PrintSheetAsync(Stream input, string name, CancellationToken token)
+public static class PrintSheetExample
 {
-    await foreach (var cells in ExcelWorkbook.ReadAsync(input, name, token))
+    public static async Task PrintSheetAsync(Stream input, string name, CancellationToken token)
     {
-        Console.WriteLine(string.Join(" | ", cells));
+        await foreach (var cells in ExcelWorkbook.ReadAsync(input, name, token))
+        {
+            Console.WriteLine(string.Join(" | ", cells));
+        }
     }
 }
 ```
@@ -29,11 +32,14 @@ static async Task PrintSheetAsync(Stream input, string name, CancellationToken t
 ```csharp
 using ReactiveDB;
 
-static async Task PrintReadingsAsync(Stream input, CancellationToken token)
+public static class PrintReadingsExample
 {
-    await foreach (var record in AvroFile.ReadAsync(input, token))
+    public static async Task PrintReadingsAsync(Stream input, CancellationToken token)
     {
-        Console.WriteLine(record["device_id"]);
+        await foreach (var record in AvroFile.ReadAsync(input, token))
+        {
+            Console.WriteLine(record["device_id"]);
+        }
     }
 }
 ```
