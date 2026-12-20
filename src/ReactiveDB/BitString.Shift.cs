@@ -33,32 +33,30 @@ public sealed partial class BitString
         var distance = (int)count;
         var offset = distance / BitsPerByte;
         var shift = distance % BitsPerByte;
-        for (var destination = 0; destination < bytes.Length; destination++)
+        var input = left ? Bytes[offset..] : Bytes[..(ByteCount - offset)];
+        var output = left ? bytes.AsSpan(0, input.Length) : bytes.AsSpan(offset);
+        if (shift == 0)
         {
-            var source = left ? destination + offset : destination - offset;
-            if ((uint)source < (uint)_bytes.Length)
+            input.CopyTo(output);
+        }
+        else if (left)
+        {
+            for (var i = 0; i < input.Length - 1; i++)
             {
-                bytes[destination] = (byte)(left ? _bytes[source] << shift : _bytes[source] >> shift);
+                output[i] = (byte)((input[i] << shift) | (input[i + 1] >> (BitsPerByte - shift)));
             }
 
-            if (shift != 0)
+            output[^1] = (byte)(input[^1] << shift);
+        }
+        else
+        {
+            output[0] = (byte)(input[0] >> shift);
+            for (var i = 1; i < input.Length; i++)
             {
-                var adjacent = left ? source + 1 : source - 1;
-                if ((uint)adjacent < (uint)_bytes.Length)
-                {
-                    bytes[destination] |= (byte)(left
-                        ? _bytes[adjacent] >> (BitsPerByte - shift)
-                        : _bytes[adjacent] << (BitsPerByte - shift));
-                }
+                output[i] = (byte)((input[i] >> shift) | (input[i - 1] << (BitsPerByte - shift)));
             }
         }
 
-        var remainder = Length % BitsPerByte;
-        if (remainder != 0)
-        {
-            bytes[^1] &= (byte)(byte.MaxValue << (BitsPerByte - remainder));
-        }
-
-        return new(bytes, Length);
+        return WithClearedPadding(bytes);
     }
 }

@@ -18,7 +18,8 @@ public sealed class SqlBitWindowTests
             + " WINDOW w AS (PARTITION BY g ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) ORDER BY id";
         var first = BitString.Parse("10101");
         var other = BitString.Parse("00111");
-        await GroupingAssertions.CheckAsync(sql,
+        await GroupingAssertions.CheckAsync(
+            sql,
             [[null, null, null], [first, first, first],
              [BitString.Parse("10000"), BitString.Parse("11101"), BitString.Parse("01101")],
              [null, null, null], [other, other, other]]);
@@ -35,7 +36,8 @@ public sealed class SqlBitWindowTests
             + " WINDOW w AS (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY id";
         var first = BitString.Parse("10101");
         var second = BitString.Parse("11000");
-        await GroupingAssertions.CheckAsync(sql,
+        await GroupingAssertions.CheckAsync(
+            sql,
             [[first, first, first], [first, first, first], [second, second, second],
              [BitString.Parse("00000"), BitString.Parse("11111"), BitString.Parse("11111")]]);
     }
@@ -54,7 +56,8 @@ public sealed class SqlBitWindowTests
             + " FROM (VALUES (1,'a',NULL),(2,'a',6),(3,'a',3),(4,'a',NULL),"
             + " (5,'a',NULL),(6,'b',5)) t(id,g,v)"
             + " WINDOW w AS (PARTITION BY g ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY id";
-        await GroupingAssertions.CheckAsync(sql,
+        await GroupingAssertions.CheckAsync(
+            sql,
             [[null, null, null], [six, six, six], [two, seven, five],
              [three, three, three], [null, null, null], [five, five, five]]);
     }

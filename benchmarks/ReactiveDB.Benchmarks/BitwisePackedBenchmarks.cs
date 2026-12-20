@@ -19,30 +19,19 @@ public class BitwisePackedBenchmarks
     /// <summary>The reusable database.</summary>
     private readonly Database _database = new();
 
-    /// <summary>The packed conjunction query.</summary>
-    private string _andSql = string.Empty;
-
-    /// <summary>The packed exclusive-or query.</summary>
-    private string _xorSql = string.Empty;
-
-    /// <summary>The scalar shift query.</summary>
-    private string _shiftSql = string.Empty;
-
     /// <summary>Gets or sets a representative non-byte-aligned bit length.</summary>
     [Params(65, 4_099, 65_539)]
     public int Length { get; set; }
 
     /// <summary>Creates SQL fixtures outside measured operations.</summary>
+    /// <returns>Completion of table creation and data loading.</returns>
     [GlobalSetup]
-    public void Setup()
+    public async Task SetupAsync()
     {
-        var first = new string('1', Length);
-        var second = new string('0', Length - 1) + "1";
-        var source = $"FROM range({RowCount}) r(i)";
-        var value = $"CAST(CASE WHEN i % 2 = 0 THEN '{first}' ELSE '{second}' END AS BIT)";
-        _andSql = $"SELECT BIT_AND({value}) AS v {source}";
-        _xorSql = $"SELECT BIT_XOR({value}) AS v {source}";
-        _shiftSql = $"SELECT CAST('{first}' AS BIT) << 3 AS v";
+        _ = await _database.ExecuteSqlAsync("CREATE TABLE masks (id BIGINT PRIMARY KEY, mask BIT)", CancellationToken.None).ConfigureAwait(false);
+        _ = await _database.ExecuteSqlAsync(
+            $"INSERT INTO masks SELECT i, CASE WHEN i % 2 = 0 THEN ~BITSTRING('0', {Length}) ELSE BITSTRING('1', {Length}) END FROM range({RowCount}) r(i)",
+            CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>Aggregates packed inputs with conjunction.</summary>
@@ -50,7 +39,7 @@ public class BitwisePackedBenchmarks
     [Benchmark]
     public async Task<BitString> PackedAnd()
     {
-        var row = await _database.Current.QuerySql(_andSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        var row = await _database.Current.QuerySql("SELECT BIT_AND(mask) AS v FROM masks", CancellationToken.None).SingleAsync().ConfigureAwait(false);
         return (BitString)row["v"]!;
     }
 
@@ -59,7 +48,7 @@ public class BitwisePackedBenchmarks
     [Benchmark]
     public async Task<BitString> PackedXor()
     {
-        var row = await _database.Current.QuerySql(_xorSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        var row = await _database.Current.QuerySql("SELECT BIT_XOR(mask) AS v FROM masks", CancellationToken.None).SingleAsync().ConfigureAwait(false);
         return (BitString)row["v"]!;
     }
 
@@ -68,7 +57,7 @@ public class BitwisePackedBenchmarks
     [Benchmark]
     public async Task<BitString> PackedShift()
     {
-        var row = await _database.Current.QuerySql(_shiftSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        var row = await _database.Current.QuerySql("SELECT mask << 3 AS v FROM masks WHERE id = 0", CancellationToken.None).SingleAsync().ConfigureAwait(false);
         return (BitString)row["v"]!;
     }
 
@@ -77,7 +66,7 @@ public class BitwisePackedBenchmarks
     [Benchmark]
     public async Task<object?> IntegerXor()
     {
-        var row = await _database.Current.QuerySql($"SELECT BIT_XOR(i) AS v FROM range({RowCount}) r(i)", CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        var row = await _database.Current.QuerySql("SELECT BIT_XOR(id) AS v FROM masks", CancellationToken.None).SingleAsync().ConfigureAwait(false);
         return row["v"];
     }
 }

@@ -7,6 +7,12 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks packed bit reduction state and its snapshots.</summary>
 public sealed class BitReductionStateTests
 {
+    /// <summary>Nine-bit input.</summary>
+    private const string Pattern = "101010101";
+
+    /// <summary>Exclusive-or aggregate.</summary>
+    private const string XorOperation = "BIT_XOR";
+
     /// <summary>Reduces packed values without changing earlier snapshots or inputs.</summary>
     /// <param name="operation">The aggregate operation.</param>
     /// <param name="expected">The expected reduction.</param>
@@ -14,10 +20,10 @@ public sealed class BitReductionStateTests
     [Test]
     [Arguments("BIT_AND", "100010001")]
     [Arguments("BIT_OR", "111011101")]
-    [Arguments("BIT_XOR", "011001100")]
+    [Arguments(XorOperation, "011001100")]
     public async Task PackedSnapshots(string operation, string expected)
     {
-        var first = BitString.Parse("101010101");
+        var first = BitString.Parse(Pattern);
         var second = BitString.Parse("110011001");
         var aggregate = new SqlBitAggregate(first);
         var before = (BitString)aggregate.Result;
@@ -27,13 +33,14 @@ public sealed class BitReductionStateTests
         var after = (BitString)aggregate.Result;
         aggregate.Add(second, operation);
 
-        await Assert.That(ReferenceEquals(before, anotherBefore)).IsFalse();
-        await Assert.That(before.ToString()).IsEqualTo("101010101");
-        await Assert.That(anotherBefore.ToString()).IsEqualTo("101010101");
+        await Assert.That(ReferenceEquals(before, anotherBefore)).IsTrue();
+        await Assert.That(ReferenceEquals(before, after)).IsFalse();
+        await Assert.That(before.ToString()).IsEqualTo(Pattern);
+        await Assert.That(anotherBefore.ToString()).IsEqualTo(Pattern);
         await Assert.That(after.ToString()).IsEqualTo(expected);
-        await Assert.That(first.ToString()).IsEqualTo("101010101");
+        await Assert.That(first.ToString()).IsEqualTo(Pattern);
         await Assert.That(second.ToString()).IsEqualTo("110011001");
-        var finalExpected = operation == "BIT_XOR" ? "101010101" : expected;
+        var finalExpected = operation == XorOperation ? Pattern : expected;
         await Assert.That(((BitString)aggregate.Result).ToString()).IsEqualTo(finalExpected);
     }
 
@@ -43,19 +50,19 @@ public sealed class BitReductionStateTests
     /// <param name="differentLength">The incompatible bits.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("BIT_AND", "101010101", "10101010")]
-    [Arguments("BIT_OR", "101010101", "10101010")]
-    [Arguments("BIT_XOR", "101010101", "10101010")]
-    [Arguments("BIT_AND", "10101010", "101010101")]
-    [Arguments("BIT_OR", "10101010", "101010101")]
-    [Arguments("BIT_XOR", "10101010", "101010101")]
+    [Arguments("BIT_AND", Pattern, "10101010")]
+    [Arguments("BIT_OR", Pattern, "10101010")]
+    [Arguments(XorOperation, Pattern, "10101010")]
+    [Arguments("BIT_AND", "10101010", Pattern)]
+    [Arguments("BIT_OR", "10101010", Pattern)]
+    [Arguments(XorOperation, "10101010", Pattern)]
     public async Task DifferentLengths(string operation, string first, string differentLength)
     {
         var aggregate = new SqlBitAggregate(BitString.Parse(first));
         await Assert.That(() => aggregate.Add(BitString.Parse(differentLength), operation)).Throws<FormatException>();
         await Assert.That(((BitString)aggregate.Result).ToString()).IsEqualTo(first);
         aggregate.Add(BitString.Parse(first), operation);
-        var expected = operation == "BIT_XOR" ? new string('0', first.Length) : first;
+        var expected = operation == XorOperation ? new string('0', first.Length) : first;
         await Assert.That(((BitString)aggregate.Result).ToString()).IsEqualTo(expected);
     }
 
@@ -65,7 +72,7 @@ public sealed class BitReductionStateTests
     [Test]
     [Arguments("BIT_AND")]
     [Arguments("BIT_OR")]
-    [Arguments("BIT_XOR")]
+    [Arguments(XorOperation)]
     public async Task MixedKinds(string operation)
     {
         const int initial = 1;
@@ -78,8 +85,8 @@ public sealed class BitReductionStateTests
         await Assert.That(numeric.Result).IsEqualTo(initial);
         packed.Add(bits, operation);
         numeric.Add(initial, operation);
-        var expectedBits = operation == "BIT_XOR" ? "000" : "101";
-        var expectedInteger = operation == "BIT_XOR" ? 0 : initial;
+        var expectedBits = operation == XorOperation ? "000" : "101";
+        var expectedInteger = operation == XorOperation ? 0 : initial;
         await Assert.That(((BitString)packed.Result).ToString()).IsEqualTo(expectedBits);
         await Assert.That(numeric.Result).IsEqualTo(expectedInteger);
     }

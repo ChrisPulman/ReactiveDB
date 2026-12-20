@@ -59,19 +59,7 @@ internal static class SqlBits
             throw new FormatException("Bit string operations require matching bit string operands.");
         }
 
-        var a = Integer(left);
-        var b = Integer(right);
-        var width = CommonWidth(left, right);
-        var result = operation switch
-        {
-            "&" => a & b,
-            "|" => a | b,
-            "<<" => ShiftLeft(a, b, width),
-            ">>" => b >= 0 && b < Math.Abs(width) ? a >> (int)b : Int128.Zero,
-            _ => a ^ b,
-        };
-
-        return left.GetType() == right.GetType() ? Box(result, left) : Promoted(result, width);
+        return BinaryInteger(left, right, operation);
     }
 
     /// <summary>Reads supported signed and unsigned integral values.</summary>
@@ -211,4 +199,26 @@ internal static class SqlBits
         <= IntBits => (object)(uint)value,
         _ => (ulong)value,
     };
+
+    /// <summary>Evaluates a bitwise operation on two non-null integral inputs.</summary>
+    /// <param name="left">Left input.</param>
+    /// <param name="right">Right input.</param>
+    /// <param name="operation">Bound operation.</param>
+    /// <returns>Result in the common integer width.</returns>
+    private static object BinaryInteger(object left, object right, string operation)
+    {
+        var a = Integer(left);
+        var b = Integer(right);
+        var width = CommonWidth(left, right);
+        var result = operation switch
+        {
+            "&" => a & b,
+            "|" => a | b,
+            "<<" => ShiftLeft(a, b, width),
+            ">>" => b >= 0 && b < Math.Abs(width) ? a >> (int)b : Int128.Zero,
+            _ => a ^ b,
+        };
+
+        return left.GetType() == right.GetType() ? Box(result, left) : Promoted(result, width);
+    }
 }

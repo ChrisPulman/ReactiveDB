@@ -14,41 +14,13 @@ public sealed class BitCombineTests
     {
         const int maximumLength = 145;
         const int sampleCount = 4;
-        const int seed = 980;
-        var random = new Random(seed);
         foreach (var operation in new[] { "&", "|", "XOR" })
         {
             for (var length = 0; length <= maximumLength; length++)
             {
                 for (var sample = 0; sample < sampleCount; sample++)
                 {
-                    var leftDigits = new char[length];
-                    var rightDigits = new char[length];
-                    var expectedDigits = new char[length];
-                    for (var index = 0; index < length; index++)
-                    {
-                        var leftBit = random.Next(2) != 0;
-                        var rightBit = random.Next(2) != 0;
-                        leftDigits[index] = leftBit ? '1' : '0';
-                        rightDigits[index] = rightBit ? '1' : '0';
-                        var expectedBit = operation switch
-                        {
-                            "&" => leftBit && rightBit,
-                            "|" => leftBit || rightBit,
-                            _ => leftBit != rightBit,
-                        };
-                        expectedDigits[index] = expectedBit ? '1' : '0';
-                    }
-
-                    var leftText = new string(leftDigits);
-                    var rightText = new string(rightDigits);
-                    var left = BitString.Parse(leftText);
-                    var right = BitString.Parse(rightText);
-                    var actual = BitString.Combine(left, right, operation);
-                    await Assert.That(actual).IsEqualTo(BitString.Parse(new string(expectedDigits)));
-                    await Assert.That(actual.Length).IsEqualTo(length);
-                    await Assert.That(left.ToString()).IsEqualTo(leftText);
-                    await Assert.That(right.ToString()).IsEqualTo(rightText);
+                    await CheckAsync(operation, length, sample);
                 }
             }
         }
@@ -61,7 +33,7 @@ public sealed class BitCombineTests
     {
         foreach (var operation in new[] { "&", "|", "XOR" })
         {
-            foreach (var (left, right) in new[] { ("", "1"), ("1", "11"), ("11111111", "111111111") })
+            foreach (var (left, right) in new[] { (string.Empty, "1"), ("1", "11"), ("11111111", "111111111") })
             {
                 var first = BitString.Parse(left);
                 var second = BitString.Parse(right);
@@ -69,5 +41,43 @@ public sealed class BitCombineTests
                 await Assert.That(() => BitString.Combine(second, first, operation)).Throws<FormatException>();
             }
         }
+    }
+
+    /// <summary>Checks one deterministic pair against a digit-by-digit oracle.</summary>
+    /// <param name="operation">Logical operation.</param>
+    /// <param name="length">Number of bits.</param>
+    /// <param name="sample">Pattern offset.</param>
+    /// <returns>Test completion.</returns>
+    private static async Task CheckAsync(string operation, int length, int sample)
+    {
+        const int period = 7;
+        const int threshold = 3;
+        var leftDigits = new char[length];
+        var rightDigits = new char[length];
+        var expectedDigits = new char[length];
+        for (var index = 0; index < length; index++)
+        {
+            var leftBit = ((index + sample) & 1) != 0;
+            var rightBit = (((index * index) + sample) % period) < threshold;
+            leftDigits[index] = leftBit ? '1' : '0';
+            rightDigits[index] = rightBit ? '1' : '0';
+            var expectedBit = operation switch
+            {
+                "&" => leftBit && rightBit,
+                "|" => leftBit || rightBit,
+                _ => leftBit != rightBit,
+            };
+            expectedDigits[index] = expectedBit ? '1' : '0';
+        }
+
+        var leftText = new string(leftDigits);
+        var rightText = new string(rightDigits);
+        var left = BitString.Parse(leftText);
+        var right = BitString.Parse(rightText);
+        var actual = BitString.Combine(left, right, operation);
+        await Assert.That(actual).IsEqualTo(BitString.Parse(new(expectedDigits)));
+        await Assert.That(actual.Length).IsEqualTo(length);
+        await Assert.That(left.ToString()).IsEqualTo(leftText);
+        await Assert.That(right.ToString()).IsEqualTo(rightText);
     }
 }

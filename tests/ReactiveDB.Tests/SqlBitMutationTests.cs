@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Verifies durable SQL mutations using packed bit operators.</summary>
 public sealed class SqlBitMutationTests
 {
+    /// <summary>Updated column.</summary>
+    private const string ValueColumn = "value";
+
     /// <summary>Rolls back a width error and replays a committed bit update.</summary>
     /// <param name="checkpoint">Whether to checkpoint before the updates.</param>
     /// <returns>Test completion.</returns>
@@ -45,9 +48,9 @@ public sealed class SqlBitMutationTests
 
             await using var reopened = await DatabaseFile.OpenAsync(path, new(), token);
             var updated = await reopened.Current.QuerySql("SELECT value FROM bits WHERE id = 1", token).SingleAsync();
-            await Assert.That(updated["value"]).IsEqualTo(BitString.Parse("001110010"));
+            await Assert.That(updated[ValueColumn]).IsEqualTo(BitString.Parse("001110010"));
             var untouched = await reopened.Current.QuerySql("SELECT value FROM bits WHERE id = 2", token).SingleAsync();
-            await Assert.That(untouched["value"]).IsEqualTo(BitString.Parse("111000111"));
+            await Assert.That(untouched[ValueColumn]).IsEqualTo(BitString.Parse("111000111"));
         }
         finally
         {
@@ -61,8 +64,9 @@ public sealed class SqlBitMutationTests
     private static async Task AssertRowsAsync(DatabaseFile database)
     {
         var rows = await database.Current.QuerySql("SELECT value FROM bits ORDER BY id", CancellationToken.None).ToArrayAsync();
-        await Assert.That(rows.Length).IsEqualTo(2);
-        await Assert.That(rows[0]["value"]).IsEqualTo(BitString.Parse("101000001"));
-        await Assert.That(rows[1]["value"]).IsEqualTo(BitString.Parse("111000111"));
+        const int rowCount = 2;
+        await Assert.That(rows.Length).IsEqualTo(rowCount);
+        await Assert.That(rows[0][ValueColumn]).IsEqualTo(BitString.Parse("101000001"));
+        await Assert.That(rows[1][ValueColumn]).IsEqualTo(BitString.Parse("111000111"));
     }
 }

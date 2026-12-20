@@ -57,7 +57,7 @@ public sealed class BitShiftTests
             {
                 foreach (var left in new[] { true, false })
                 {
-                    await Assert.That(value.Shift(count, left)).IsEqualTo(BitString.Parse(new string('0', text.Length)));
+                    await Assert.That(value.Shift(count, left)).IsEqualTo(BitString.Parse(new('0', text.Length)));
                     await Assert.That(value.ToString()).IsEqualTo(text);
                 }
             }

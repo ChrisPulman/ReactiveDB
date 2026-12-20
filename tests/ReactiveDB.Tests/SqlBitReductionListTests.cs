@@ -7,12 +7,18 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks packed bit reductions through each list entry point.</summary>
 public sealed class SqlBitReductionListTests
 {
+    /// <summary>Bitwise operations.</summary>
+    private static readonly string[] Operations = ["bit_and", "bit_or", "bit_xor"];
+
+    /// <summary>Aggregate function aliases.</summary>
+    private static readonly string[] Aliases = ["list_aggregate", "list_aggr", "array_aggregate", "array_aggr"];
+
     /// <summary>Checks direct and named reductions over a partial final byte and null gaps.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task NamesAndNullGaps()
     {
-        foreach (var operation in new[] { "bit_and", "bit_or", "bit_xor" })
+        foreach (var operation in Operations)
         {
             var expected = BitString.Parse(operation switch
             {
@@ -22,7 +28,7 @@ public sealed class SqlBitReductionListTests
             });
             const string values = "[NULL,CAST('101010101' AS BIT),NULL,CAST('110101011' AS BIT),NULL]";
             await GroupingAssertions.CheckAsync($"SELECT list_{operation}({values})", [[expected]]);
-            foreach (var name in new[] { "list_aggregate", "list_aggr", "array_aggregate", "array_aggr" })
+            foreach (var name in Aliases)
             {
                 await GroupingAssertions.CheckAsync($"SELECT {name}({values}, '{operation}')", [[expected]]);
             }
@@ -34,12 +40,12 @@ public sealed class SqlBitReductionListTests
     [Test]
     public async Task EmptyAndSingleton()
     {
-        foreach (var operation in new[] { "bit_and", "bit_or", "bit_xor" })
+        foreach (var operation in Operations)
         {
             await GroupingAssertions.CheckAsync(
                 $"SELECT list_{operation}(NULL), list_{operation}([]), list_{operation}([NULL,NULL]), list_{operation}([NULL,CAST('00101' AS BIT),NULL])",
                 [[null, null, null, BitString.Parse("00101")]]);
-            foreach (var name in new[] { "list_aggregate", "list_aggr", "array_aggregate", "array_aggr" })
+            foreach (var name in Aliases)
             {
                 await GroupingAssertions.CheckAsync($"SELECT {name}(NULL,'{operation}'), {name}([],'{operation}'), {name}([NULL],'{operation}')", [[null, null, null]]);
             }
@@ -52,7 +58,7 @@ public sealed class SqlBitReductionListTests
     public async Task InvalidOperands()
     {
         var snapshot = new Database().Current;
-        foreach (var operation in new[] { "bit_and", "bit_or", "bit_xor" })
+        foreach (var operation in Operations)
         {
             foreach (var values in new[]
             {
@@ -63,7 +69,7 @@ public sealed class SqlBitReductionListTests
             })
             {
                 await Assert.That(async () => await snapshot.QuerySql($"SELECT list_{operation}({values})", CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
-                foreach (var name in new[] { "list_aggregate", "list_aggr", "array_aggregate", "array_aggr" })
+                foreach (var name in Aliases)
                 {
                     await Assert.That(async () => await snapshot.QuerySql($"SELECT {name}({values},'{operation}')", CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
                 }

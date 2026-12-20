@@ -68,10 +68,8 @@ public sealed class SqlPackedLogicTests
     [Arguments("'1' | CAST('1' AS BIT)")]
     [Arguments("XOR(CAST('1' AS BIT), TRUE)")]
     [Arguments("XOR(TRUE, CAST('1' AS BIT))")]
-    public async Task IncompatibleOperandsThrow(string expression)
-    {
-        await Assert.That(async () => await new Database().Current.QuerySql($"SELECT {expression}", CancellationToken.None).SingleAsync()).Throws<FormatException>();
-    }
+    public async Task IncompatibleOperandsThrow(string expression) =>
+        _ = await Assert.That(async () => await new Database().Current.QuerySql($"SELECT {expression}", CancellationToken.None).SingleAsync()).Throws<FormatException>();
 
     /// <summary>Composes nested operations while retaining logical width.</summary>
     /// <returns>The test task.</returns>
@@ -83,4 +81,3 @@ public sealed class SqlPackedLogicTests
         await Assert.That(row["result"]).IsEqualTo(BitString.Parse("100110011"));
     }
 }
-

@@ -17,6 +17,14 @@ public sealed partial class BitString
             bytes[index] = (byte)(_bytes[index] ^ byte.MaxValue);
         }
 
+        return WithClearedPadding(bytes);
+    }
+
+    /// <summary>Clears unused low bits before transferring ownership to an immutable result.</summary>
+    /// <param name="bytes">Newly computed bytes.</param>
+    /// <returns>Result with the original logical width.</returns>
+    private BitString WithClearedPadding(byte[] bytes)
+    {
         var remainder = Length % BitsPerByte;
         if (remainder != 0)
         {

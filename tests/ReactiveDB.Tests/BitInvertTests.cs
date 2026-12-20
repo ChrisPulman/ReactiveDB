@@ -55,11 +55,12 @@ public sealed class BitInvertTests
                 await Assert.That(inverted.Invert().Equals(input)).IsTrue();
 
                 var remainder = length % BitsPerByte;
-                if (remainder != 0)
+                if (remainder == 0)
                 {
-                    var paddingMask = (1 << (BitsPerByte - remainder)) - 1;
-                    await Assert.That(packed[^1] & paddingMask).IsEqualTo(0);
+                    continue;
                 }
+
+                await Assert.That(packed[^1] & ((1 << (BitsPerByte - remainder)) - 1)).IsEqualTo(0);
             }
         }
     }
