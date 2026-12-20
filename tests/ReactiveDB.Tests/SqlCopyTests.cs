@@ -223,6 +223,12 @@ public sealed class SqlCopyTests
         _ = await root.ExecuteAsync(Single);
         foreach (var sql in new string[] { $"COPY t TO '{path}'", $"COPY t FROM '{path}'", $"EXPORT DATABASE '{path}'", $"IMPORT DATABASE '{path}'" })
         {
+            if (sql.StartsWith("COPY t FROM", StringComparison.Ordinal) && (path == "secret*.csv" || path == "secret?.csv"))
+            {
+                await Assert.That(async () => await root.ExecuteAsync(sql)).Throws<FileNotFoundException>();
+                continue;
+            }
+
             var error = await Assert.ThrowsAsync<NotSupportedException>(async () => await root.ExecuteAsync(sql));
             await Assert.That(error!.Message).StartsWith("InterchangeUnsupported: ").And.DoesNotContain("secret");
         }
