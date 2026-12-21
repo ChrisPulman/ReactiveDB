@@ -13,8 +13,11 @@ For schema inspection, `source.DescribeTableAsync(tableName, token)` returns
 `QuerySqliteAsync` expose logical dictionaries on the caller-owned snapshot.
 Named reads restore rowid aliases, reorder WITHOUT ROWID storage into declaration
 order, fill missing trailing fields from supported literal defaults, and expose
-integer storage in REAL-affinity columns as `double`. Generated columns and
-arbitrary default expression evaluation are unsupported.
+integer storage in REAL-affinity columns as `double`. Stored generated columns
+are read from the record; virtual generated columns are evaluated for the
+supported deterministic expression subset. Unsupported expressions are rejected.
+Arbitrary default expression evaluation remains unsupported. See the
+[snapshot guide](SqliteSnapshots.md) for the generated-expression limits.
 
 For example, enumerate `source.QuerySqliteAsync("SELECT * FROM sqlite_scan('input', 'telemetry')", token)`.
 The SQL adapter binds only `'input'` to that snapshot and rejects paths and mixed
@@ -41,12 +44,12 @@ mixed tables. A registered durable `DatabaseFile` can be passed as `destination`
 to either call. Keep the snapshot open and immutable throughout the import.
 
 `ExpectedColumns` validates each logical dictionary's width. For named imports,
-that width includes restored aliases and missing trailing fields filled by the
-named reader. For query imports, it is the projected result width. The converter
-reads the dictionary's source column names or query aliases. `ExpectedRows`
+that width includes generated columns, restored aliases and missing trailing
+fields filled by the named reader. For query imports, it is the projected result
+width. The converter reads the dictionary's source column names or query aliases. `ExpectedRows`
 validates the number of rows produced by the named read or query, including any
-query filtering. Existing raw migration overloads continue to validate physical
-record width.
+query filtering. Raw migration overloads validate physical record width: stored
+generated columns occupy record fields, whereas virtual generated columns do not.
 
 Both overloads use the same batching, append, result and publication rules as
 `ImportAsync`. `Atomic = true` stages every batch and publishes once after all

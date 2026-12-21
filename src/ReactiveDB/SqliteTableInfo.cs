@@ -43,8 +43,25 @@ public sealed class SqliteTableInfo
     internal static SqliteTableInfo Parse(string sql)
     {
         var table = SqliteDdlTable.Parse(sql);
+        ValidateGenerated(table);
         var keyPositions = ParseKeys(table);
         return new(table.Name, CreateColumns(table, keyPositions), table.WithoutRowId, table.Strict);
+    }
+
+    /// <summary>Requires at least one ordinary column in a generated-column table.</summary>
+    /// <param name="table">Parsed definition.</param>
+    /// <exception cref="InvalidDataException">Every column is generated.</exception>
+    private static void ValidateGenerated(SqliteDdlTable table)
+    {
+        foreach (var column in table.Columns)
+        {
+            if (column.GeneratedSql is null)
+            {
+                return;
+            }
+        }
+
+        throw new InvalidDataException("SQLite tables require at least one ordinary column.");
     }
 
     /// <summary>Validates and resolves primary key positions.</summary>
@@ -95,6 +112,14 @@ public sealed class SqliteTableInfo
             }
         }
 
+        foreach (var key in keys)
+        {
+            if (table.Columns[positions[key]].GeneratedSql is not null)
+            {
+                throw new InvalidDataException("Generated SQLite columns cannot be primary keys.");
+            }
+        }
+
         if (table.WithoutRowId && keys.Count == 0)
         {
             throw new InvalidDataException("WITHOUT ROWID requires a primary key.");
@@ -110,24 +135,32 @@ public sealed class SqliteTableInfo
     private static SqliteColumnInfo[] CreateColumns(SqliteDdlTable table, Dictionary<string, int> keyPositions)
     {
         var columns = new SqliteColumnInfo[table.Columns.Length];
-        var nextStorageOrdinal = keyPositions.Count;
+        var nextStorageOrdinal = table.WithoutRowId ? keyPositions.Count : 0;
         for (var i = 0; i < columns.Length; i++)
         {
             var column = table.Columns[i];
             _ = keyPositions.TryGetValue(column.Name, out var keyOrdinal);
             var alias = IsRowIdAlias(table, column, keyPositions.Count, keyOrdinal);
-            var storageOrdinal = i;
-            if (table.WithoutRowId)
+            var storageOrdinal = -1;
+            if (column.GeneratedSql is null || column.IsStored)
             {
-                storageOrdinal = keyOrdinal == 0 ? nextStorageOrdinal : keyOrdinal - 1;
-                if (keyOrdinal == 0)
+                if (table.WithoutRowId && keyOrdinal != 0)
                 {
+                    storageOrdinal = keyOrdinal - 1;
+                }
+                else
+                {
+                    storageOrdinal = nextStorageOrdinal;
                     nextStorageOrdinal++;
                 }
             }
 
             var notNull = IsNotNull(table, column, keyOrdinal, alias);
-            columns[i] = new(column.Name, column.DeclaredType, SqliteAffinityRules.Resolve(column.DeclaredType, table.Strict), i, storageOrdinal, keyOrdinal, alias, notNull, column.DefaultSql);
+            columns[i] = new(column.Name, column.DeclaredType, SqliteAffinityRules.Resolve(column.DeclaredType, table.Strict), i, storageOrdinal, keyOrdinal, alias, notNull, column.DefaultSql)
+            {
+                GeneratedSql = column.GeneratedSql,
+                IsStored = column.IsStored,
+            };
         }
 
         return columns;

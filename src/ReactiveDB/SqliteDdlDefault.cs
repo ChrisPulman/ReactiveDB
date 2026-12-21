@@ -27,7 +27,14 @@ internal static class SqliteDdlDefault
     internal static object? Read(string? sql, SqliteAffinity affinity)
     {
         var value = sql is null ? null : ReadLiteral(sql.Trim());
-        return affinity switch
+        return Apply(value, affinity);
+    }
+
+    /// <summary>Applies storage affinity to an already evaluated SQLite value.</summary>
+    /// <param name="value">Evaluated value.</param>
+    /// <param name="affinity">Column affinity.</param>
+    /// <returns>Converted storage value.</returns>
+    internal static object? Apply(object? value, SqliteAffinity affinity) => affinity switch
         {
             SqliteAffinity.Text => value switch
             {
@@ -38,7 +45,6 @@ internal static class SqliteDdlDefault
             SqliteAffinity.Integer or SqliteAffinity.Numeric or SqliteAffinity.Real => ApplyNumericAffinity(value, affinity),
             _ => value,
         };
-    }
 
     /// <summary>Reads a complete literal token.</summary>
     /// <param name="token">The token.</param>

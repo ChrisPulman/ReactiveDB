@@ -53,8 +53,12 @@ storage ordinals in `SqliteTableInfo.Columns`. `ReadNamedRowsAsync("events", tok
 returns dictionaries in logical column order, mapping `[sensor, tick, value]` into
 `value`, `sensor`, `tick`. Named reads restore rowid aliases where applicable,
 apply supported literal defaults to missing trailing fields, and return integer
-storage in REAL-affinity columns as `double`. Generated columns and arbitrary
-default expression evaluation are unsupported. The raw migration converter below
+storage in REAL-affinity columns as `double`. Stored generated values retain their
+physical slots. Virtual generated values have no physical slot and are evaluated
+for named reads using the supported expression subset. Generated column metadata
+includes `GeneratedSql`, `IsStored` and `IsVirtual`. A virtual column has
+`StorageOrdinal` -1. Arbitrary default expression evaluation is unsupported.
+The raw migration converter below
 continues to receive physical values. See [named snapshot reads](SqliteSnapshots.md).
 
 ## Migrate the example

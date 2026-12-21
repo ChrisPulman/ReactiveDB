@@ -11,7 +11,7 @@ namespace ReactiveDB;
 /// <param name="DeclaredType">Declared SQL type.</param>
 /// <param name="Affinity">Resolved SQLite affinity.</param>
 /// <param name="Ordinal">Zero-based declaration position.</param>
-/// <param name="StorageOrdinal">Zero-based record position.</param>
+/// <param name="StorageOrdinal">Zero-based record position, or minus one for a virtual generated column.</param>
 /// <param name="PrimaryKeyOrdinal">One-based primary key position,
 /// or zero.</param>
 /// <param name="IsRowIdAlias">Whether the column aliases the row identifier.</param>
@@ -28,4 +28,14 @@ public sealed record SqliteColumnInfo(
     int PrimaryKeyOrdinal,
     bool IsRowIdAlias,
     bool IsNotNull,
-    string? DefaultSql);
+    string? DefaultSql)
+{
+    /// <summary>Gets the generated expression SQL, or null for an ordinary column.</summary>
+    public string? GeneratedSql { get; init; }
+
+    /// <summary>Gets whether a generated value is physically stored.</summary>
+    public bool IsStored { get; init; }
+
+    /// <summary>Gets whether the generated value is evaluated without a record slot.</summary>
+    public bool IsVirtual => GeneratedSql is not null && !IsStored;
+}

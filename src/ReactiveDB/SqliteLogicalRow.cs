@@ -27,7 +27,7 @@ internal readonly record struct SqliteLogicalRow(long RowId, IReadOnlyList<objec
     /// <summary>Reads one field with row alias, affinity and trailing default semantics.</summary>
     /// <param name="column">Declared column.</param>
     /// <returns>The logical value.</returns>
-    /// <exception cref="InvalidDataException">A primary key field is missing.</exception>
+    /// <exception cref="InvalidDataException">A primary key or stored generated field is missing.</exception>
     internal object? Read(SqliteColumnInfo column)
     {
         if (column.IsRowIdAlias)
@@ -37,9 +37,9 @@ internal readonly record struct SqliteLogicalRow(long RowId, IReadOnlyList<objec
 
         if (column.StorageOrdinal >= Values.Count)
         {
-            return column.PrimaryKeyOrdinal == 0
+            return column.PrimaryKeyOrdinal == 0 && !column.IsStored
                 ? SqliteDdlDefault.Read(column.DefaultSql, column.Affinity)
-                : throw new InvalidDataException("Missing SQLite primary key field.");
+                : throw new InvalidDataException("Missing required SQLite record field.");
         }
 
         var value = Values[column.StorageOrdinal];
