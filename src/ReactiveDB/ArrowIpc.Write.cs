@@ -129,8 +129,19 @@ public static partial class ArrowIpc
         for (var index = 0; index < schemaFields.Length; index++)
         {
             var (kind, width, signed) = WriteTypes[columns[index].Value];
+            var field = fields is null ? default : fields[index];
+            if (field.FixedBinaryWidth.HasValue)
+            {
+                kind = FixedSizeBinaryType;
+            }
+            else if (field.LargeOffsets)
+            {
+                kind = kind == BinaryType ? LargeBinaryType : LargeUtf8Type;
+            }
+
             var type = kind switch
             {
+                FixedSizeBinaryType => new SortedDictionary<int, object> { [0] = field.FixedBinaryWidth!.Value },
                 IntType => new SortedDictionary<int, object> { [IntBitWidthField] = width * BitsPerByte, [IntSignedField] = signed },
                 FloatingPointType => new SortedDictionary<int, object> { [FloatingPointPrecisionField] = (short)(BitOperations.Log2((uint)width) - 1) },
                 _ => TemporalMetadata(kind),
@@ -171,53 +182,76 @@ public static partial class ArrowIpc
         return kind is TimestampType or DurationType ? new() { [0] = MicrosecondUnit } : [];
     }
 
+    /// <summary>Emits the column validity bitmap when nulls are present.</summary>
+    /// <param name="values">Column values.</param>
+    /// <param name="body">Message body.</param>
+    /// <param name="buffers">Buffer descriptors.</param>
+    /// <param name="bitmapLength">Number of bytes in a full bitmap.</param>
+    /// <returns>The number of null cells.</returns>
+    private static long WriteValidity(ReadOnlySpan<object?> values, MemoryStream body, List<long> buffers, out int bitmapLength)
+    {
+        bitmapLength = BitmapBytes(values.Length);
+        var nulls = 0L;
+        foreach (var value in values)
+        {
+            if (value is null)
+            {
+                nulls++;
+            }
+        }
+
+        var validity = ReserveBuffer(body, buffers, nulls == 0 ? 0 : bitmapLength);
+        if (nulls != 0)
+        {
+            for (var row = 0; row < values.Length; row++)
+            {
+                if (values[row] is not null)
+                {
+                    validity[row / BitsPerByte] |= (byte)(1 << (row % BitsPerByte));
+                }
+            }
+        }
+
+        return nulls;
+    }
+
     /// <summary>Encodes one column into body buffers and returns its null count.</summary>
     /// <param name="values">Column values.</param>
     /// <param name="type">Exact column type.</param>
     /// <param name="body">Message body.</param>
     /// <param name="buffers">Buffer offset and length words.</param>
+    /// <param name="field">Original field metadata for managed batch exports.</param>
     /// <returns>The null count.</returns>
-    private static long WriteColumn(ReadOnlySpan<object?> values, Type type, MemoryStream body, List<long> buffers)
+    private static long WriteColumn(ReadOnlySpan<object?> values, Type type, MemoryStream body, List<long> buffers, in ArrowIpcField field = default)
     {
         var (kind, width, _) = WriteTypes[type];
-        var validity = new byte[(values.Length + BitsPerByte - 1) / BitsPerByte];
-        var nulls = 0L;
-        for (var row = 0; row < values.Length; row++)
-        {
-            if (values[row] is null)
-            {
-                nulls++;
-            }
-            else
-            {
-                validity[row / BitsPerByte] |= (byte)(1 << (row % BitsPerByte));
-            }
-        }
-
-        WriteBuffer(body, buffers, nulls == 0 ? [] : validity);
+        var nulls = WriteValidity(values, body, buffers, out var bitmapLength);
         if (kind == BoolType)
         {
-            var bits = new byte[validity.Length];
+            var bits = ReserveBuffer(body, buffers, bitmapLength);
             for (var row = 0; row < values.Length; row++)
             {
                 bits[row / BitsPerByte] |= values[row] is true ? (byte)(1 << (row % BitsPerByte)) : (byte)0;
             }
 
-            WriteBuffer(body, buffers, bits);
+            return nulls;
+        }
+
+        if (field.FixedBinaryWidth is int binaryWidth)
+        {
+            WriteFixedBinary(values, body, buffers, binaryWidth);
         }
         else if (width < 0)
         {
-            WriteVariable(values, body, buffers);
+            WriteVariable(values, body, buffers, field.LargeOffsets);
         }
         else
         {
-            var data = new byte[values.Length * width];
+            var data = ReserveBuffer(body, buffers, checked(values.Length * width));
             for (var row = 0; row < values.Length; row++)
             {
-                WriteScalar(data.AsSpan(row * width, width), values[row]);
+                WriteScalar(data.Slice(row * width, width), values[row]);
             }
-
-            WriteBuffer(body, buffers, data);
         }
 
         return nulls;
@@ -256,16 +290,16 @@ public static partial class ArrowIpc
     /// <summary>Appends an eight-byte aligned buffer and records its offset and length.</summary>
     /// <param name="body">Message body.</param>
     /// <param name="buffers">Buffer offset and length words.</param>
-    /// <param name="bytes">Buffer bytes.</param>
-    private static void WriteBuffer(MemoryStream body, List<long> buffers, ReadOnlySpan<byte> bytes)
+    /// <param name="size">Unpadded byte count.</param>
+    /// <returns>Zero-initialized storage valid until the next buffer reservation.</returns>
+    private static Span<byte> ReserveBuffer(MemoryStream body, List<long> buffers, int size)
     {
-        buffers.Add(body.Length);
-        buffers.Add(bytes.Length);
-        body.Write(bytes);
-        while (body.Length % Alignment != 0)
-        {
-            body.WriteByte(0);
-        }
+        var start = checked((int)body.Length);
+        buffers.Add(start);
+        buffers.Add(size);
+        body.SetLength((body.Length + size + Alignment - 1) & -Alignment);
+        body.Position = body.Length;
+        return body.GetBuffer().AsSpan(start, size);
     }
 
     /// <summary>Frames message metadata.</summary>

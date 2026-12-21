@@ -146,7 +146,8 @@ internal static class PortableChecks
         }
 
         return await CheckParquetAsync(reopened.Current).ConfigureAwait(false) && await CheckParquetTypesAsync().ConfigureAwait(false)
-            && await CheckArrowAsync().ConfigureAwait(false) && await WriterChecks.VerifyAsync().ConfigureAwait(false);
+            && await CheckArrowAsync().ConfigureAwait(false)
+            && await WriterChecks.VerifyAsync().ConfigureAwait(false);
     }
 
     /// <summary>Checks dictionary output, materialized input and schema path projection.</summary>
@@ -279,7 +280,8 @@ internal static class PortableChecks
         return rows.Length == secondId && CheckFirstArrowRow(rows[0])
             && rows[1]["id"] is secondId && rows[1][Label] is null && rows[1][Flag] is false
             && rows[1][Ratio] is double.PositiveInfinity && rows[1]["scale"] is null
-            && await CheckArrowWindowAsync().ConfigureAwait(false);
+            && await CheckArrowWindowAsync().ConfigureAwait(false)
+            && await ArrowWideChecks.VerifyAsync().ConfigureAwait(false);
     }
 
     /// <summary>Exports a nonzero dictionary slice through both IPC formats.</summary>

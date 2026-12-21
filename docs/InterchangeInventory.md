@@ -2,6 +2,13 @@
 
 R19 inventory for chapters 17 and 19 of [TechnicalSpecification](../TechnicalSpecification.md). Chapter 18 is in [ColumnarFormatInventory](ColumnarFormatInventory.md).
 
+Arrow IPC stream and file reads include `LargeBinary`, `LargeUtf8` and
+`FixedSizeBinary`. Managed batch re-export, including leased streams, preserves
+these layouts. Ordinary schema-based writes retain their existing mappings.
+`ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests` provide
+evidence for these paths. R19 remains open for the remaining interchange and
+extension cases.
+
 Status meanings:
 
 - **Implemented**: named TUnit tests assert the acceptance behavior.

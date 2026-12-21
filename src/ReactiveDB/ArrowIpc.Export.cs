@@ -128,7 +128,7 @@ public static partial class ArrowIpc
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     nodes[index * PairWords] = count;
-                    nodes[(index * PairWords) + 1] = WriteColumn(source.Window(index, start, count), columns[index].Value, body, buffers);
+                    nodes[(index * PairWords) + 1] = WriteColumn(source.Window(index, start, count), columns[index].Value, body, buffers, source.Fields[index]);
                 }
 
                 await WriteRecord(count, body, nodes, buffers);

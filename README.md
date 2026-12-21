@@ -388,6 +388,8 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 
 Arrow IPC streams and files support temporal values as well as primitive columns. Dates map to `DateOnly`, times to `TimeOnly`, unzoned timestamps to `DateTime` with `Kind` set to `Unspecified`, zoned timestamps to UTC `DateTimeOffset`, and durations to `TimeSpan`. Reading requires values to fit the corresponding .NET type and to be exact at tick precision.
 
+IPC stream and file readers also accept `LargeBinary`, `LargeUtf8` and `FixedSizeBinary`. Re-exporting a managed batch or slice preserves these layouts, including when using leased exports. Ordinary schema-based writes retain their existing mappings.
+
 When writing row dictionaries, declare these .NET types in the column schema. Dates are written as date32, times as nanoseconds, and timestamps and durations as microseconds. `DateTime` values must have `Kind` set to `Unspecified`; timestamp and duration values must be exact to a microsecond. See [Arrow temporal types](docs/ArrowTemporal.md) for units, time zones and validation details.
 
 To import telemetry into a typed table, call `table.InsertArrowStreamAsync(source, limits, projector, token)` for an IPC stream or `table.InsertArrowFileAsync` for a seekable IPC file. Set `ArrowReadLimits(maxBytes, maxRows, maxCells)` for the whole import. The cell count includes nulls and dictionary entries. Your projector maps a batch and a zero-based row index to a table row. All rows commit together, so malformed input, exceeded limits or cancellation before commit leave the table unchanged. See [atomic Arrow import](docs/arrow-atomic-import.md) for an example.

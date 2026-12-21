@@ -4,6 +4,8 @@
 
 `batch.Slice(start, length)` creates a window without copying column storage. Slices can be sliced again; row indices remain relative to the current window. Empty windows at the end are valid. Negative indices and ranges beyond the current window throw. Null validity and UTF-8/binary boundaries are preserved during decoding before windows are created. Binary values returned to callers are copied so callers cannot mutate retained storage.
 
+IPC `LargeBinary` and `FixedSizeBinary` values are exposed as `byte[]`. `LargeUtf8` values are exposed as `string`. Null values remain null. A non-null value in a zero-width `FixedSizeBinary` field is an empty byte array. Although the large variable-width layouts use 64-bit offsets in IPC, decoded batches and values are still subject to the existing managed allocation and indexing limits.
+
 ## Choosing a read API
 
 Use the batch API when a consumer can process whole columns or skip rows. Use the row API for name-keyed dictionaries. Keeping a small slice alive retains its entire decoded batch.
@@ -28,6 +30,8 @@ Console.WriteLine(written);
 ```
 
 This example skips the first row of the first batch and assumes the stream contains at least one batch. Column names, order and logical types are retained. Dictionary indices are expanded to plain values and their output columns allow nulls because dictionary values may be null. Other columns retain schema nullability. Custom metadata and original dictionary encoding are not exported.
+
+Managed batch and slice exports retain the `LargeBinary`, `LargeUtf8` and `FixedSizeBinary` physical layouts, including the fixed byte width and zero width. Row writes using a schema of .NET `Type` values map `byte[]` to ordinary `Binary` and `string` to ordinary `Utf8`.
 
 ## Retaining an encoded batch
 

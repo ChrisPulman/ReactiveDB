@@ -79,6 +79,15 @@ public static partial class ArrowIpc
     /// <summary>Arrow Duration union tag.</summary>
     private const byte DurationType = 18;
 
+    /// <summary>Fixed-size binary union tag.</summary>
+    private const byte FixedSizeBinaryType = 15;
+
+    /// <summary>Large binary union tag.</summary>
+    private const byte LargeBinaryType = 19;
+
+    /// <summary>Large UTF-8 union tag.</summary>
+    private const byte LargeUtf8Type = 20;
+
     /// <summary>Nanoseconds are the finest Arrow time unit.</summary>
     private const short NanosecondUnit = 3;
 
@@ -166,21 +175,28 @@ public static partial class ArrowIpc
     /// <exception cref="NotSupportedException">Unsupported union tag.</exception>
     private static ArrowIpcField ReadPrimitive(ArrowFlatTable field, string name, byte typeType)
     {
-        var temporal = typeType is DateType or TimeType or TimestampType or DurationType;
+        var temporal = IsTemporalType(typeType);
         var metadata = temporal ? ReadTemporalType(field, typeType, name) : default;
         var (width, signed, floating) = typeType switch
         {
             _ when temporal => (metadata.Width, true, false),
             IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
             FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
-            Utf8Type => (ArrowIpcField.Utf8Width, false, false),
-            BinaryType => (ArrowIpcField.BinaryWidth, false, false),
+            Utf8Type or LargeUtf8Type => (ArrowIpcField.Utf8Width, false, false),
+            BinaryType or LargeBinaryType or FixedSizeBinaryType => (ArrowIpcField.BinaryWidth, false, false),
             BoolType => (ArrowIpcField.BooleanWidth, false, false),
             _ => throw new NotSupportedException(
                 $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),
         };
 
-        return new(name, field.ReadBool(FieldNullableField), width, signed, floating) { TemporalKind = temporal ? typeType : (byte)0, Unit = metadata.Unit, TimeZone = metadata.Zone };
+        return new(name, field.ReadBool(FieldNullableField), width, signed, floating)
+        {
+            TemporalKind = temporal ? typeType : (byte)0,
+            Unit = metadata.Unit,
+            TimeZone = metadata.Zone,
+            LargeOffsets = typeType is LargeBinaryType or LargeUtf8Type,
+            FixedBinaryWidth = typeType == FixedSizeBinaryType ? ReadFixedBinaryWidth(field.ReadTable(FieldTypeField), name) : null,
+        };
     }
 
     /// <summary>Resolves temporal widths and defaults from the IPC type table.</summary>
@@ -216,6 +232,21 @@ public static partial class ArrowIpc
         var narrow = kind == DateType ? unit == 0 : kind == TimeType && unit <= 1;
         return narrow ? sizeof(int) : sizeof(long);
     }
+
+    /// <summary>Identifies temporal descriptors.</summary>
+    /// <param name="kind">Arrow union tag.</param>
+    /// <returns>Whether the tag carries temporal metadata.</returns>
+    private static bool IsTemporalType(byte kind) => kind is DateType or TimeType or TimestampType or DurationType;
+
+    /// <summary>Reads a nonnegative fixed binary width.</summary>
+    /// <param name="type">The type table.</param>
+    /// <param name="name">The field name.</param>
+    /// <returns>The byte width.</returns>
+    /// <exception cref="FormatException">The table is absent or width is negative.</exception>
+    private static int ReadFixedBinaryWidth(ArrowFlatTable? type, string name) =>
+        type is { } table && table.ReadInt32(0) is var width && width >= 0
+            ? width
+            : throw new FormatException($"Invalid Arrow fixed binary width for field {name}.");
 
     /// <summary>Reads a supported integer type.</summary>
     /// <param name="type">The Int table.</param>

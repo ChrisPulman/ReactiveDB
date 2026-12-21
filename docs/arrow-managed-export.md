@@ -2,6 +2,8 @@
 
 Use `ArrowIpc.ExportBatchesAsync` when a consumer needs a complete Arrow IPC stream per message. Pass a [managed batch or slice](ArrowManagedBatch.md) and choose limits for rows and encoded bytes. Each `ArrowExportBatch` exposes the number of rows in `RowCount` and the standalone stream in `Memory`. The stream includes its own schema and end marker. For a single continuous stream, use `ArrowIpc.WriteStreamAsync` instead of concatenating messages.
 
+Leased exports retain the source managed batch's `LargeBinary`, `LargeUtf8` and `FixedSizeBinary` IPC layouts, including a fixed width of zero. These fields are read as `byte[]`, `string` and `byte[]`, respectively. Null remains distinct from an empty value. Large layouts use 64-bit IPC offsets but remain subject to existing managed allocation and indexing limits. Writes based on a schema of .NET `Type` values use ordinary `Binary` for `byte[]` and `Utf8` for `string`.
+
 ## Send one message at a time
 
 This example sends each message through a callback that finishes reading the bytes before it returns. The caller owns the input stream.

@@ -87,8 +87,9 @@ public static partial class ArrowIpc
                 _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),
                 _ when field.TemporalKind != 0 => ReadTemporal(validity, data, rows, field),
                 ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
-                ArrowIpcField.Utf8Width => ReadStrings(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
-                ArrowIpcField.BinaryWidth => ReadBinary(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
+                _ when field.FixedBinaryWidth is { } width => ReadFixedBinary(validity, data, rows, width, field.Name),
+                ArrowIpcField.Utf8Width => ReadVariable(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name, field.LargeOffsets, true),
+                ArrowIpcField.BinaryWidth => ReadVariable(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name, field.LargeOffsets, false),
                 _ when field.Floating => ReadFloats(validity, data, rows, field),
                 _ => ReadIntegers(validity, data, rows, field),
             };
@@ -284,15 +285,17 @@ public static partial class ArrowIpc
         return values;
     }
 
-    /// <summary>Decodes UTF-8 strings with 32-bit offsets.</summary>
+    /// <summary>Decodes variable binary or UTF-8 values with signed 32-bit or 64-bit offsets.</summary>
     /// <param name="validity">The validated bitmap.</param>
     /// <param name="offsets">The offsets buffer.</param>
     /// <param name="data">The value bytes.</param>
     /// <param name="rows">The array length.</param>
     /// <param name="name">The field name for diagnostics.</param>
-    /// <returns>Strings with nulls.</returns>
+    /// <param name="largeOffsets">Whether offsets occupy 64 bits.</param>
+    /// <param name="text">Whether values contain UTF-8 text.</param>
+    /// <returns>Strings or byte arrays with nulls.</returns>
     /// <exception cref="FormatException">Offsets are invalid or a value is not UTF-8.</exception>
-    private static object?[] ReadStrings(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> offsets, ReadOnlyMemory<byte> data, int rows, string name)
+    private static object?[] ReadVariable(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> offsets, ReadOnlyMemory<byte> data, int rows, string name, bool largeOffsets, bool text)
     {
         var values = new object?[rows];
         if (rows == 0)
@@ -300,7 +303,8 @@ public static partial class ArrowIpc
             return values;
         }
 
-        if (offsets.Length < ((long)rows + 1) * OffsetWidth)
+        var offsetWidth = largeOffsets ? sizeof(long) : OffsetWidth;
+        if (offsets.Length < ((long)rows + 1) * offsetWidth)
         {
             throw new FormatException($"Arrow offsets buffer for field '{name}' is too short.");
         }
@@ -308,31 +312,50 @@ public static partial class ArrowIpc
         var valid = validity.Span;
         var positions = offsets.Span;
         var bytes = data.Span;
-        var start = BinaryPrimitives.ReadInt32LittleEndian(positions);
+        var start = ReadOffset(positions, largeOffsets);
         for (var row = 0; row < rows; row++)
         {
-            var end = BinaryPrimitives.ReadInt32LittleEndian(positions[((row + 1) * OffsetWidth)..]);
+            var position = positions[((row + 1) * offsetWidth)..];
+            var end = ReadOffset(position, largeOffsets);
             if (start < 0 || end < start || end > bytes.Length)
             {
-                throw new FormatException($"Invalid Arrow string offsets for field '{name}'.");
+                throw new FormatException($"Invalid Arrow {(text ? "string" : "binary")} offsets for field '{name}'.");
             }
 
             if (!IsNull(valid, row))
             {
-                try
-                {
-                    values[row] = StrictText.GetString(bytes[start..end]);
-                }
-                catch (DecoderFallbackException exception)
-                {
-                    throw new FormatException($"Arrow field '{name}' contains invalid UTF-8.", exception);
-                }
+                values[row] = DecodeVariable(bytes[(int)start..(int)end], text, name);
             }
 
             start = end;
         }
 
         return values;
+    }
+
+    /// <summary>Reads a signed offset before range checking.</summary>
+    /// <param name="position">Offset bytes.</param>
+    /// <param name="large">Whether offsets are 64-bit.</param>
+    /// <returns>The offset without narrowing.</returns>
+    private static long ReadOffset(ReadOnlySpan<byte> position, bool large) =>
+        large ? BinaryPrimitives.ReadInt64LittleEndian(position) : BinaryPrimitives.ReadInt32LittleEndian(position);
+
+    /// <summary>Decodes one non-null variable cell.</summary>
+    /// <param name="bytes">Cell payload.</param>
+    /// <param name="text">Whether the cell is UTF-8.</param>
+    /// <param name="name">Field name.</param>
+    /// <returns>An owned cell.</returns>
+    /// <exception cref="FormatException">The payload is invalid UTF-8.</exception>
+    private static object DecodeVariable(ReadOnlySpan<byte> bytes, bool text, string name)
+    {
+        try
+        {
+            return text ? StrictText.GetString(bytes) : bytes.ToArray();
+        }
+        catch (DecoderFallbackException exception)
+        {
+            throw new FormatException($"Arrow field '{name}' contains invalid UTF-8.", exception);
+        }
     }
 
     /// <summary>Calculates the bytes needed for one bit per row.</summary>

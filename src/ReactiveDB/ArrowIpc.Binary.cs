@@ -10,45 +10,30 @@ namespace ReactiveDB;
 /// <summary>Arrow IPC variable-size binary decoding and encoding.</summary>
 public static partial class ArrowIpc
 {
-    /// <summary>Decodes binary values with signed 32-bit offsets into owned byte arrays.</summary>
-    /// <param name="validity">The validated bitmap.</param>
-    /// <param name="offsets">The offsets buffer.</param>
-    /// <param name="data">The value bytes.</param>
+    /// <summary>Decodes fixed-size binary slots into owned arrays, including zero-width slots.</summary>
+    /// <param name="validity">The validated validity bitmap.</param>
+    /// <param name="data">The contiguous slot bytes.</param>
     /// <param name="rows">The array length.</param>
+    /// <param name="width">The nonnegative slot width.</param>
     /// <param name="name">The field name for diagnostics.</param>
-    /// <returns>Byte arrays with nulls.</returns>
-    /// <exception cref="FormatException">Offsets are truncated, negative, decreasing or outside the data buffer.</exception>
-    private static object?[] ReadBinary(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> offsets, ReadOnlyMemory<byte> data, int rows, string name)
+    /// <returns>Owned byte arrays and nulls.</returns>
+    /// <exception cref="FormatException">The value buffer is truncated.</exception>
+    private static object?[] ReadFixedBinary(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, int width, string name)
     {
+        if ((long)rows * width > data.Length)
+        {
+            throw new FormatException($"Arrow binary buffer for field '{name}' is too short.");
+        }
+
         var values = new object?[rows];
-        if (rows == 0)
-        {
-            return values;
-        }
-
-        if (offsets.Length < ((long)rows + 1) * OffsetWidth)
-        {
-            throw new FormatException($"Arrow offsets buffer for field '{name}' is too short.");
-        }
-
         var valid = validity.Span;
-        var positions = offsets.Span;
         var bytes = data.Span;
-        var start = BinaryPrimitives.ReadInt32LittleEndian(positions);
         for (var row = 0; row < rows; row++)
         {
-            var end = BinaryPrimitives.ReadInt32LittleEndian(positions[((row + 1) * OffsetWidth)..]);
-            if (start < 0 || end < start || end > bytes.Length)
-            {
-                throw new FormatException($"Invalid Arrow binary offsets for field '{name}'.");
-            }
-
             if (!IsNull(valid, row))
             {
-                values[row] = bytes[start..end].ToArray();
+                values[row] = bytes.Slice(row * width, width).ToArray();
             }
-
-            start = end;
         }
 
         return values;
@@ -58,9 +43,11 @@ public static partial class ArrowIpc
     /// <param name="values">Validated strings, byte arrays or nulls.</param>
     /// <param name="body">Message body.</param>
     /// <param name="buffers">Buffer offset and length words.</param>
-    private static void WriteVariable(ReadOnlySpan<object?> values, MemoryStream body, List<long> buffers)
+    /// <param name="largeOffsets">Whether to encode offsets as signed 64-bit values.</param>
+    private static void WriteVariable(ReadOnlySpan<object?> values, MemoryStream body, List<long> buffers, bool largeOffsets)
     {
-        var offsets = new byte[(values.Length + 1) * OffsetWidth];
+        var offsetWidth = largeOffsets ? sizeof(long) : OffsetWidth;
+        var offsets = ReserveBuffer(body, buffers, checked((values.Length + 1) * offsetWidth));
         var size = 0;
         for (var row = 0; row < values.Length; row++)
         {
@@ -71,16 +58,18 @@ public static partial class ArrowIpc
                 _ => 0,
             };
             size = checked(size + width);
-            BinaryPrimitives.WriteInt32LittleEndian(offsets.AsSpan((row + 1) * OffsetWidth), size);
+            var offset = offsets[((row + 1) * offsetWidth)..];
+            if (largeOffsets)
+            {
+                BinaryPrimitives.WriteInt64LittleEndian(offset, size);
+            }
+            else
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(offset, size);
+            }
         }
 
-        WriteBuffer(body, buffers, offsets);
-        var start = checked((int)body.Length);
-        buffers.Add(start);
-        buffers.Add(size);
-        body.SetLength((body.Length + size + Alignment - 1) & -Alignment);
-        body.Position = body.Length;
-        var destination = body.GetBuffer().AsSpan(start, size);
+        var destination = ReserveBuffer(body, buffers, size);
         foreach (var value in values)
         {
             if (value is byte[] binary)

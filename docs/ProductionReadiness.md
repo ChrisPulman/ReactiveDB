@@ -74,6 +74,11 @@ R18 now reuses validated integer primary-key bindings for repeated SQL text on t
   consumer to release it before renting another. [Atomic Arrow imports](arrow-atomic-import.md)
   enforce limits on input bytes, record rows and decoded cells before publishing
   one table version. These limits do not cap memory allocated by a projector.
+  IPC stream and file reads include `LargeBinary`, `LargeUtf8` and
+  `FixedSizeBinary`. Managed batch re-export, including leased streams, preserves
+  those layouts. Ordinary schema-based writes retain their existing mappings.
+  `ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests`
+  cover the read and re-export paths. R19 remains open.
   Application-provided streams also support bounded UTF-8 text and binary reads.
 - [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
