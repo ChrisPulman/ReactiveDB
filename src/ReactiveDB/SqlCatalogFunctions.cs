@@ -51,9 +51,10 @@ internal static class SqlCatalogFunctions
     /// <param name="path">Bound schema names.</param>
     /// <param name="catalog">Catalog name.</param>
     /// <param name="schema">Schema name.</param>
+    /// <param name="activeCatalog">Captured active catalog name.</param>
     /// <returns>Membership, or null when either name is null.</returns>
     /// <exception cref="ArgumentException">A non-null name is not a string.</exception>
-    internal static object? InSearchPath(IReadOnlyList<string> path, object? catalog, object? schema)
+    internal static object? InSearchPath(IReadOnlyList<string> path, object? catalog, object? schema, string activeCatalog = SqlInformation.Catalog)
     {
         if (catalog is null || schema is null)
         {
@@ -65,7 +66,7 @@ internal static class SqlCatalogFunctions
             throw new ArgumentException("IN_SEARCH_PATH requires string arguments.");
         }
 
-        if (catalogName.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase))
+        if (catalogName.Equals(activeCatalog, StringComparison.OrdinalIgnoreCase))
         {
             for (var index = 0; index < path.Count; index++)
             {

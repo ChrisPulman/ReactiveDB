@@ -701,7 +701,8 @@ internal sealed partial class SqlExpression<T>(
         var separator = name.IndexOf(SqlSchemaNames.Separator, StringComparison.Ordinal);
         if (separator >= 0 && SqlCatalogFunctions.UsesPath(upper[..separator]))
         {
-            return CatalogCall(upper[..separator], Array.AsReadOnly(name[(separator + 1)..].Split(SqlSchemaNames.Separator)));
+            var context = name[(separator + 1)..].Split(SqlSchemaNames.Separator);
+            return CatalogCall(upper[..separator], Array.AsReadOnly(context[1..]), context[0]);
         }
 
         return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper, SqlCatalogFunctions.SearchPath) : ContextCall(name, upper);
@@ -715,8 +716,9 @@ internal sealed partial class SqlExpression<T>(
     /// <summary>Binds a catalog context function.</summary>
     /// <param name="name">Function name.</param>
     /// <param name="path">Immutable path at binding time.</param>
+    /// <param name="activeCatalog">Catalog captured during name binding.</param>
     /// <returns>Reader.</returns>
-    private Func<T, object?> CatalogCall(string name, IReadOnlyList<string> path)
+    private Func<T, object?> CatalogCall(string name, IReadOnlyList<string> path, string activeCatalog = SqlInformation.Catalog)
     {
         Advance();
         if (name == "IN_SEARCH_PATH")
@@ -725,7 +727,7 @@ internal sealed partial class SqlExpression<T>(
             Require(",");
             var schema = Value();
             Require(")");
-            return row => SqlCatalogFunctions.InSearchPath(path, catalog(row), schema(row));
+            return row => SqlCatalogFunctions.InSearchPath(path, catalog(row), schema(row), activeCatalog);
         }
 
         if (name == "CURRENT_SCHEMAS")

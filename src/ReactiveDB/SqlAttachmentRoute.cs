@@ -7,7 +7,8 @@ namespace ReactiveDB;
 /// <summary>Maps qualified relations to statement-local sources captured during binding.</summary>
 /// <param name="bindings">Immutable set of attached handles.</param>
 /// <param name="primary">Primary snapshot.</param>
-internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedDatabase> bindings, DatabaseSnapshot primary)
+/// <param name="selection">Optional active catalog and schema.</param>
+internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedDatabase> bindings, DatabaseSnapshot primary, SqlCatalogSelection? selection = null)
 {
     /// <summary>Committed snapshot per referenced handle.</summary>
 #if NET11_0_OR_GREATER
@@ -22,18 +23,33 @@ internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedD
     /// <summary>Next candidate relation number.</summary>
     private int _next;
 
+    /// <summary>Gets the selected catalog alias, when explicitly set.</summary>
+    internal string? Catalog => selection?.Catalog;
+
+    /// <summary>Gets the selected search path, when explicitly set.</summary>
+    internal string[]? Path => selection?.Path;
+
+    /// <summary>Gets the captured snapshot used for unqualified statement binding.</summary>
+    internal DatabaseSnapshot Active => selection is null || selection.Catalog.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase)
+        ? primary
+        : Capture(selection.Database);
+
     /// <summary>Captures an explicitly attached source or defers to the primary binder.</summary>
     /// <param name="parts">Decoded name.</param>
     /// <param name="sql">Expanded query.</param>
     /// <returns>Statement-local relation identifier.</returns>
     internal string? Resolve(List<string> parts, string sql)
     {
-        if (parts is not ([_, _] or [_, _, _]) || !bindings.TryGetValue(parts[0], out var database))
+        if (parts is not ([_, _] or [_, _, _]))
         {
             return null;
         }
 
-        var snapshot = Capture(database);
+        var snapshot = ExplicitSnapshot(parts[0]);
+        if (snapshot is null)
+        {
+            return null;
+        }
 
         var name = parts is [_, var schema, var table] ? SqlSchemaNames.Key(schema, table) : parts[1];
         var source = snapshot.ResolveSource(name);
@@ -43,7 +59,7 @@ internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedD
             key = $"__rx_catalog_{_next}";
             _next++;
         }
-        while (primary.Tables.ContainsKey(key) || sql.Contains(key, StringComparison.OrdinalIgnoreCase));
+        while (primary.Tables.ContainsKey(key) || Active.Tables.ContainsKey(key) || sql.Contains(key, StringComparison.OrdinalIgnoreCase));
 
         _sources.Add(key, source is SqlView ? new SqlAttachedSource(snapshot, source) : source);
         return key;
@@ -54,4 +70,17 @@ internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedD
     /// <returns>Composite resolver.</returns>
     internal Func<string, ISqlSource> Wrap(Func<string, ISqlSource> fallback) =>
         name => _sources.TryGetValue(name, out var source) ? source : fallback(name);
+
+    /// <summary>Resolves an explicit catalog while retaining access to the original primary snapshot.</summary>
+    /// <param name="catalog">Catalog alias.</param>
+    /// <returns>Captured snapshot, or null when the prefix is a local schema.</returns>
+    internal DatabaseSnapshot? ExplicitSnapshot(string catalog)
+    {
+        if (catalog.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase))
+        {
+            return primary;
+        }
+
+        return bindings.TryGetValue(catalog, out var database) ? Capture(database) : null;
+    }
 }

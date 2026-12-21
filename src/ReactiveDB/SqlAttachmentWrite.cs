@@ -25,23 +25,42 @@ internal static class SqlAttachmentWrite
     /// <param name="sql">Original statement.</param>
     /// <param name="primary">Default target.</param>
     /// <param name="bindings">Attached catalogs.</param>
+    /// <param name="selection">Optional active catalog and schema.</param>
     /// <returns>Target executor and its local SQL.</returns>
     /// <exception cref="InvalidOperationException">A write crosses catalogs or targets a read-only database.</exception>
     internal static (ISqlReturningExecutor Executor, string Statement) Bind(
         string sql,
         SqlAttachedDatabase primary,
-        Dictionary<string, SqlAttachedDatabase> bindings)
-    {
-        if (bindings.Count == 0 || !sql.Contains('.'))
-        {
-            return (primary.Executor, sql);
-        }
+        Dictionary<string, SqlAttachedDatabase> bindings,
+        SqlCatalogSelection? selection = null) =>
+        selection is null && (bindings.Count == 0 || !sql.Contains('.'))
+            ? (primary.Executor, sql)
+            : Route(SqlComments.Normalize(sql), primary, bindings, selection);
 
-        sql = SqlComments.Normalize(sql);
+    /// <summary>Resolves the target and every referenced catalog before execution.</summary>
+    /// <param name="sql">Normalized SQL.</param>
+    /// <param name="primary">Primary catalog.</param>
+    /// <param name="bindings">Attached handles.</param>
+    /// <param name="selection">Selected namespace.</param>
+    /// <returns>Executor and statement.</returns>
+    /// <exception cref="InvalidOperationException">The target is read-only or references another catalog.</exception>
+    /// <exception cref="FormatException">The statement is empty.</exception>
+    private static (ISqlReturningExecutor Executor, string Statement) Route(
+        string sql,
+        SqlAttachedDatabase primary,
+        Dictionary<string, SqlAttachedDatabase> bindings,
+        SqlCatalogSelection? selection)
+    {
         var tokens = SqlTokens.Tokenize(sql);
         var edits = new List<SqlEdit>();
-        var target = primary;
+        var target = selection?.Database ?? primary;
         var first = Target(sql, tokens);
+        if (tokens.Count == 1)
+        {
+            throw new FormatException("Expected a SQL command.");
+        }
+
+        var schemaDefinition = SqlTokens.Upper(sql, tokens[1]) == "SCHEMA";
         for (var index = 1; index < tokens.Count - 1; index++)
         {
             if (!IsRelation(sql, tokens, index, first))
@@ -49,26 +68,92 @@ internal static class SqlAttachmentWrite
                 continue;
             }
 
-            var catalog = primary;
-            if (tokens[index + 1].Kind == SqlTokenKind.Dot && bindings.TryGetValue(SqlIdentifier.Decode(SqlTokens.Text(sql, tokens[index])), out var attached))
-            {
-                catalog = attached;
-                var start = tokens[index].Start;
-                edits.Add(new(start, tokens[index + 1].Start + tokens[index + 1].Length - start, string.Empty));
-            }
-
+            var routed = Relation(sql, tokens, index, primary, bindings, selection, schemaDefinition);
             if (index == first)
             {
-                target = catalog;
+                target = routed.Database;
             }
 
-            if (target != catalog || target.ReadOnly)
+            if (target != routed.Database)
             {
                 throw new InvalidOperationException("A mutation requires a single writable catalog.");
             }
+
+            if (routed.Edit is { } edit)
+            {
+                edits.Add(edit);
+            }
+        }
+
+        if (target.ReadOnly)
+        {
+            throw new InvalidOperationException("A mutation requires a single writable catalog.");
         }
 
         return (target.Executor, SqlTokens.Apply(sql, edits));
+    }
+
+    /// <summary>Resolves a relation catalog and emits its destination-local qualification.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="tokens">Token stream.</param>
+    /// <param name="index">First name token.</param>
+    /// <param name="primary">Primary catalog.</param>
+    /// <param name="bindings">Attached catalogs.</param>
+    /// <param name="selection">Active namespace.</param>
+    /// <param name="schemaDefinition">Whether schema names are being declared.</param>
+    /// <returns>Resolved database and optional SQL edit.</returns>
+    private static (SqlAttachedDatabase Database, SqlEdit? Edit) Relation(
+        string sql,
+        List<SqlToken> tokens,
+        int index,
+        SqlAttachedDatabase primary,
+        Dictionary<string, SqlAttachedDatabase> bindings,
+        SqlCatalogSelection? selection,
+        bool schemaDefinition)
+    {
+        var database = selection?.Database ?? primary;
+        var qualified = tokens[index + 1].Kind == SqlTokenKind.Dot;
+        var name = SqlIdentifier.Decode(SqlTokens.Text(sql, tokens[index]));
+        if (qualified && Catalog(name, primary, bindings) is { } attached)
+        {
+            return (attached, Prefix(tokens, index, schemaDefinition));
+        }
+
+        if (!qualified && selection is not null && !schemaDefinition)
+        {
+            var replacement = $"{SqlIdentifier.Quote(selection.Schema)}.{SqlIdentifier.Quote(name)}";
+            return (database, new SqlEdit(tokens[index].Start, tokens[index].Length, replacement));
+        }
+
+        return (database, null);
+    }
+
+    /// <summary>Resolves a catalog prefix or leaves an ordinary schema intact.</summary>
+    /// <param name="name">First identifier.</param>
+    /// <param name="primary">Primary catalog.</param>
+    /// <param name="bindings">Attached handles.</param>
+    /// <returns>Catalog handle or null.</returns>
+    private static SqlAttachedDatabase? Catalog(string name, SqlAttachedDatabase primary, Dictionary<string, SqlAttachedDatabase> bindings) =>
+        name.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase) ? primary : bindings.GetValueOrDefault(name);
+
+    /// <summary>Removes a catalog qualifier and preserves explicit schema references.</summary>
+    /// <param name="tokens">Parsed tokens.</param>
+    /// <param name="index">Catalog index.</param>
+    /// <param name="schemaDefinition">Whether the object is a schema.</param>
+    /// <returns>Catalog edit.</returns>
+    /// <exception cref="FormatException">A qualifier lacks its object name.</exception>
+    private static SqlEdit Prefix(List<SqlToken> tokens, int index, bool schemaDefinition)
+    {
+        const int secondDot = 3;
+        var start = tokens[index].Start;
+        var end = tokens[index + 1].Start + tokens[index + 1].Length;
+        if (index + secondDot >= tokens.Count)
+        {
+            throw new FormatException("Expected a name after the catalog qualifier.");
+        }
+
+        var qualified = tokens[index + secondDot].Kind == SqlTokenKind.Dot;
+        return new(start, end - start, schemaDefinition || qualified ? string.Empty : $"{SqlInformation.Schema}.");
     }
 
     /// <summary>Recognizes a target or dependency identifier.</summary>

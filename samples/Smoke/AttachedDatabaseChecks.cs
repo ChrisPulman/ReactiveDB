@@ -28,10 +28,11 @@ internal static class AttachedDatabaseChecks
             "SELECT s.id AS reading FROM readings r JOIN scratch.samples s ON r.id = s.id",
             token).SingleAsync(token).ConfigureAwait(false);
         var discovery = await VerifyDiscoveryAsync(connection, token).ConfigureAwait(false);
+        var switched = await AttachedUseChecks.VerifyAsync(connection, token).ConfigureAwait(false);
         var detached = await connection.ExecuteSqlAsync("DETACH scratch", token).ConfigureAwait(false);
         var databases = await connection.QuerySql("SHOW DATABASES", token).ToArrayAsync(token).ConfigureAwait(false);
         const int expected = 7;
-        return attached == 0 && detached == 0 && row["reading"] is expected && discovery
+        return attached == 0 && detached == 0 && row["reading"] is expected && discovery && switched
             && connection.AttachedDatabases.Count == 0 && !Array.Exists(databases, static item => item[DatabaseName] is "scratch");
     }
 

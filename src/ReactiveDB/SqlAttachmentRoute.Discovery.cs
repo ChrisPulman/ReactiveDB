@@ -84,26 +84,44 @@ internal sealed partial class SqlAttachmentRoute
     {
         if (match.Groups["schemas"].Success)
         {
-            var alias = SqlIdentifier.Decode(match.Groups["database"].Value);
-            return bindings.TryGetValue(alias, out var database)
-                ? SqlDescribe.ListSchemas(string.Empty, Capture(database).ResolveSource, token)
-                : null;
+            return SchemaListing(SqlIdentifier.Decode(match.Groups["database"].Value), token);
         }
 
-        if (!match.Groups["list"].Success)
-        {
-            return null;
-        }
+        return match.Groups["list"].Success ? TableListing(match, token) : null;
+    }
 
+    /// <summary>Lists schemas in the explicit catalog or the selected catalog.</summary>
+    /// <param name="alias">Explicit catalog name, or empty for the active catalog.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Schema metadata or null for ordinary unknown-catalog handling.</returns>
+    private SqlResult? SchemaListing(string alias, CancellationToken token)
+    {
+        var snapshot = alias.Length == 0 ? Active : ExplicitSnapshot(alias);
+        return snapshot is null ? null : SqlDescribe.ListSchemas(string.Empty, snapshot.ResolveSource, token);
+    }
+
+    /// <summary>Resolves explicit catalog listings and active-schema defaults independently.</summary>
+    /// <param name="match">Parsed SHOW TABLES command.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Table metadata or null for ordinary local scope handling.</returns>
+    private SqlResult? TableListing(System.Text.RegularExpressions.Match match, CancellationToken token)
+    {
         var catalog = SqlIdentifier.Decode(match.Groups["catalog"].Value);
         var scope = match.Groups["scope"].Value;
-        if (!bindings.TryGetValue(catalog.Length == 0 ? SqlIdentifier.Decode(scope) : catalog, out var attached))
+        if (catalog.Length != 0)
         {
-            return null;
+            var snapshot = ExplicitSnapshot(catalog);
+            return snapshot is null ? null : SqlDescribe.ListTables(scope, string.Empty, snapshot.ResolveSource, token);
         }
 
-        var snapshot = Capture(attached);
-        return SqlDescribe.ListTables(catalog.Length == 0 ? string.Empty : scope, string.Empty, snapshot.ResolveSource, token);
+        if (scope.Length == 0)
+        {
+            var schema = selection?.Schema ?? SqlInformation.Schema;
+            return SqlDescribe.ListTables(SqlIdentifier.Quote(schema), string.Empty, Active.ResolveSource, token);
+        }
+
+        var explicitCatalog = ExplicitSnapshot(SqlIdentifier.Decode(scope));
+        return explicitCatalog is null ? null : SqlDescribe.ListTables(string.Empty, string.Empty, explicitCatalog.ResolveSource, token);
     }
 
     /// <summary>Reuses one committed snapshot per attached handle for the statement.</summary>
