@@ -81,21 +81,23 @@ internal sealed class SqlWindow<T>
     /// <param name="arguments">Arguments.</param>
     /// <param name="filter">Aggregate filter.</param>
     /// <param name="columns">Column accessors.</param>
+    /// <returns>The declaration carried by the bound operand, when known.</returns>
     /// <exception cref="FormatException">Filter on a scalar function.</exception>
-    internal void Bind(string name, string function, string arguments, string? filter, Dictionary<string, Func<T, object?>> columns)
+    internal string? Bind(string name, string function, string arguments, string? filter, Dictionary<string, Func<T, object?>> columns)
     {
         if (SqlGrammar.Reductions.Contains(function))
         {
-            _aggregates.Add(new(name, function, arguments, filter, columns, _outer));
+            var aggregate = new SqlAggregate<T>.Window(name, function, arguments, filter, columns, _outer);
+            _aggregates.Add(aggregate);
+            return aggregate.Declaration;
         }
-        else if (filter is not null)
+
+        if (filter is not null)
         {
             throw new FormatException("FILTER requires a window aggregate.");
         }
-        else
-        {
-            BindScalar(name, function, arguments, columns);
-        }
+
+        return BindScalar(name, function, arguments, columns);
     }
 
     /// <summary>Sorts cached keys and writes results at the original row positions.</summary>
@@ -194,13 +196,14 @@ internal sealed class SqlWindow<T>
     /// <param name="function">Function identifier.</param>
     /// <param name="arguments">Function arguments.</param>
     /// <param name="columns">Column bindings.</param>
+    /// <returns>The bound result declaration, when known.</returns>
     /// <exception cref="FormatException">Null modifier on a ranking function.</exception>
-    private void BindScalar(string name, string function, string arguments, Dictionary<string, Func<T, object?>> columns)
+    private string? BindScalar(string name, string function, string arguments, Dictionary<string, Func<T, object?>> columns)
     {
         if (function.Equals("FILL", StringComparison.OrdinalIgnoreCase))
         {
-            _factories.Add(SqlFill<T>.Bind(name, arguments, _order, columns, _outer));
-            return;
+            _factories.Add(SqlFill<T>.Bind(name, arguments, _order, columns, _outer, out var declaration));
+            return declaration;
         }
 
         var kind = function.ToUpperInvariant();
@@ -217,17 +220,20 @@ internal sealed class SqlWindow<T>
 
         if (kind is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" && SqlGrammar.SplitOrdering(ref arguments) is { } ordering)
         {
-            _factories.Add(SqlOrderedWindow<T>.Bind(name, kind, arguments, ordering, ignore, columns, _outer));
-            return;
+            _factories.Add(SqlOrderedWindow<T>.Bind(name, kind, arguments, (ordering, ignore), columns, _outer, out var declaration));
+            return declaration;
         }
 
         if (ignore)
         {
-            (_skip ??= []).Add(new(name, kind, arguments, columns, _outer));
-            return;
+            var skip = new SqlWindowSkip<T>(name, kind, arguments, columns, _outer);
+            (_skip ??= []).Add(skip);
+            return skip.Declaration;
         }
 
-        _calls.Add(SqlWindowCall<T>.Bind(name, function, arguments, columns, _outer));
+        var call = SqlWindowCall<T>.Bind(name, function, arguments, columns, _outer);
+        _calls.Add(call);
+        return call.Declaration;
 
         static bool SupportsTreatment(string functionName) => functionName is "LAG" or "LEAD" or "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE";
     }

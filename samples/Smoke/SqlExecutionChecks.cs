@@ -18,6 +18,7 @@ internal static class SqlExecutionChecks
         && await WindowOrdinalChecks.VerifyAsync(database).ConfigureAwait(false)
         && await VectorizedGroupChecks.VerifyAsync(database).ConfigureAwait(false)
         && await VectorizedComputedChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await ReductionSchemaChecks.VerifyAsync().ConfigureAwait(false)
         && await VectorizedSortChecks.VerifyAsync(database).ConfigureAwait(false);
 
     /// <summary>Checks subqueries, recursion and joins after the numbers table is populated.</summary>

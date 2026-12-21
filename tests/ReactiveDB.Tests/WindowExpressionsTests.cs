@@ -43,7 +43,7 @@ public sealed class WindowExpressionsTests
         const string sql = "SELECT coalesce(sum(i) FILTER (WHERE i > 0) OVER (ORDER BY i), 0) AS total, "
             + "'rank() OVER (ORDER BY i)' AS label FROM range(2) t(i) ORDER BY i";
         const string label = "rank() OVER (ORDER BY i)";
-        await GroupingAssertions.CheckAsync(sql, [[0, label], [1M, label]]);
+        await GroupingAssertions.CheckAsync(sql, [[Int128.Zero, label], [1M, label]]);
     }
 
     /// <summary>Rejects unsupported grouping, malformed input and missing windows.</summary>

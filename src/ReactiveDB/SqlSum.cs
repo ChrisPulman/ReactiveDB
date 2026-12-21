@@ -10,6 +10,9 @@ namespace ReactiveDB;
 /// <summary>Accumulates fixed-width and arbitrary-precision numeric inputs.</summary>
 internal record struct SqlSum
 {
+    /// <summary>Exact SQL decimal contributions.</summary>
+    private SqlExactSum _exact;
+
     /// <summary>Ordinary numeric total.</summary>
     private decimal _ordinary;
 
@@ -19,14 +22,14 @@ internal record struct SqlSum
     /// <summary>Whether a wide value has contributed.</summary>
     private long _wideCount;
 
-    /// <summary>Contributions from unsigned 128-bit and arbitrary precision values.</summary>
-    private BigInteger _extended;
-
     /// <summary>Extended operands currently in the window.</summary>
     private long _extendedCount;
 
     /// <summary>Gets the completed sum.</summary>
-    internal readonly object Value => _extendedCount == 0 ? FixedValue : ExtendedValue();
+    internal readonly object Value => _exact.Count > 0 ? _exact.Value(_ordinary, (BigInteger)_wide) : NonDecimalValue;
+
+    /// <summary>Gets the total without exact decimal contributions.</summary>
+    private readonly object NonDecimalValue => _extendedCount == 0 ? FixedValue : ExtendedValue();
 
     /// <summary>Gets the ordinary total when no unbounded values have contributed.</summary>
     private readonly object FixedValue
@@ -49,9 +52,14 @@ internal record struct SqlSum
     /// <returns>Average.</returns>
     internal readonly object Average(long count)
     {
+        if (_exact.Count > 0)
+        {
+            return _exact.Average(_ordinary, (BigInteger)_wide, count);
+        }
+
         if (_extendedCount > 0)
         {
-            return ((double)(_extended + _wide) + (double)_ordinary) / count;
+            return ((double)(_exact.Integral + _wide) + (double)_ordinary) / count;
         }
 
         return _wideCount > 0 ? (object)(((double)_wide + (double)_ordinary) / count) : _ordinary / count;
@@ -62,11 +70,16 @@ internal record struct SqlSum
     /// <param name="remove">Subtract input.</param>
     internal void Add(object value, bool remove)
     {
+        if (value is ExactDecimal exact)
+        {
+            _exact.Add(exact, remove);
+            return;
+        }
+
         if (value is UInt128 or BigInteger)
         {
             _extendedCount += remove ? -1 : 1;
-            var numberToAdd = SqlBigNumber.Integer(value);
-            _extended = remove ? _extended - numberToAdd : _extended + numberToAdd;
+            _exact.AddInteger(SqlBigNumber.Integer(value), remove);
             return;
         }
 
@@ -77,26 +90,77 @@ internal record struct SqlSum
             return;
         }
 
-        var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-        _ordinary = remove ? checked(_ordinary - number) : checked(_ordinary + number);
+        AddConvertible(value, remove);
     }
 
     /// <summary>Merges disjoint aggregate segments.</summary>
     /// <param name="other">Following segment.</param>
     internal void Merge(SqlSum other)
     {
-        _ordinary = checked(_ordinary + other._ordinary);
+        if (other._exact.Count != 0 || other._extendedCount != 0)
+        {
+            _exact.Merge(other._exact);
+        }
+
+        AddOrdinary(other._ordinary);
         _wide = checked(_wide + other._wide);
         _wideCount += other._wideCount;
         _extendedCount += other._extendedCount;
-        _extended += other._extended;
+    }
+
+    /// <summary>Applies the rounding policy of the source number.</summary>
+    /// <param name="value">Convertible number.</param>
+    /// <param name="remove">Subtract the contribution.</param>
+    private void AddConvertible(object value, bool remove)
+    {
+        var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+        var contribution = remove ? -number : number;
+        if (value is double or float)
+        {
+            // Match the ordered decimal rounding of vector floating-point reductions.
+            _ordinary += contribution;
+            return;
+        }
+
+        AddOrdinary(contribution);
+    }
+
+    /// <summary>Preserves the subtotal when CLR decimal overflows or silently drops fractional digits.</summary>
+    /// <param name="number">Signed contribution.</param>
+    private void AddOrdinary(decimal number)
+    {
+        try
+        {
+            var sum = _ordinary + number;
+            if (sum.Scale >= Math.Max(_ordinary.Scale, number.Scale))
+            {
+                _ordinary = sum;
+                return;
+            }
+        }
+        catch (OverflowException)
+        {
+            Promote(number);
+            return;
+        }
+
+        Promote(number);
+    }
+
+    /// <summary>Spills the previous subtotal into the wider accumulator without rounding.</summary>
+    /// <param name="number">First contribution of the new subtotal.</param>
+    private void Promote(decimal number)
+    {
+        var (coefficient, scale) = SqlExactDecimal.Parts(_ordinary);
+        _exact.Add(new((Int128)coefficient, scale), false);
+        _ordinary = number;
     }
 
     /// <summary>Combines the integral and fractional contributions without narrowing the integral total.</summary>
     /// <returns>Exact sum.</returns>
     private readonly object ExtendedValue()
     {
-        var integer = _extended + _wide;
+        var integer = _exact.Integral + _wide;
         return decimal.IsInteger(_ordinary) ? SqlBigNumber.Checked(integer + new BigInteger(_ordinary)) : SqlDecimalMath.Binary(integer, _ordinary, "+")!;
     }
 }

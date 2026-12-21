@@ -415,7 +415,11 @@ internal sealed partial class SqlExpression<T>(
                 SqlGrammar.Exponentiation => SqlLogarithms.Bind("POWER", [left, right])!,
                 _ => new SqlBinaryReader<T>(left, right, operation).Read,
             };
-            if (precedence >= SqlGrammar.Bitwise)
+            if (operation == "||")
+            {
+                result = SqlMath.Concatenation(left, right, result);
+            }
+            else if (precedence >= SqlGrammar.Bitwise)
             {
                 result = SqlGetTypeMetadata.Binary(left, right, operation, result, _typeDepth > 0);
             }

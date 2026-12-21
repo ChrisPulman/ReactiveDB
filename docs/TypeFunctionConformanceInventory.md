@@ -76,6 +76,20 @@ The storage codec records the type of each scalar and preserves floating-point
 bits and decimal scale. The SQL and storage tests cover missing children,
 embedded nulls, rejected payloads and recovery after updates and deletion.
 
+## Empty reduction schemas
+
+For typed inputs, empty CTAS preserves the declared result of SUM: integer
+inputs through signed HUGEINT and unsigned UBIGINT produce HUGEINT;
+UHUGEINT and BIGNUM produce BIGNUM; DECIMAL(p,s) produces DECIMAL(38,s);
+and floating-point inputs produce DOUBLE. AVG produces DOUBLE for supported
+numeric inputs. Direct window reductions retain these declarations as well.
+[Reduction schemas](ReductionSchemas.md) describes the supported cases and
+limits. `NumericReductionTypeTests`, `WindowReductionTypeTests` and
+`ReductionRecoveryTests` provide the corresponding CTAS and recovery evidence;
+`WindowNavigationTypeTests` and `WindowRankingTypeTests` cover navigation and
+ranking declarations. Expressions without a bound declaration, incompatible
+navigation defaults and JSON group aggregates can still use value inference.
+
 ## Remaining release evidence
 
 - Configurable `BIGNUM` allocation limits and extended integer coverage across all numeric functions, durable extension values, and recursive conversion diagnostics beyond lists and arrays.

@@ -97,6 +97,17 @@ public sealed class GetTypeTests
         }
     }
 
+    /// <summary>Checks concatenation declarations and results for scalar operands.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task Concatenation()
+    {
+        var text = SqlLogicalType.Parse("VARCHAR");
+        await GroupingAssertions.CheckAsync(
+            "SELECT get_type('a' || 'b'), 'a' || 'b', get_type(1 || 2), 1 || 2",
+            [[text, "ab", text, "12"]]);
+    }
+
     /// <summary>Rejects invalid arity and absent metadata without reading user expressions.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -104,8 +115,8 @@ public sealed class GetTypeTests
     {
         foreach (var sql in new[]
         {
-            "SELECT get_type()", "SELECT get_type(1,2)", "SELECT get_type(upper('x'))", "SELECT get_type('a' || 'b')",
-            "SELECT get_type([1] + 1)", "SELECT get_type('a' + 'b')", "SELECT get_type(1 || 2)", "SELECT get_type(-'text')",
+            "SELECT get_type()", "SELECT get_type(1,2)", "SELECT get_type(upper('x'))",
+            "SELECT get_type([1] + 1)", "SELECT get_type('a' + 'b')", "SELECT get_type(-'text')",
         })
         {
             await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync()).Throws<FormatException>();

@@ -71,6 +71,11 @@ internal sealed class SqlWindowSkip<T>
         };
     }
 
+    /// <summary>Gets the exact result declaration when all possible values agree.</summary>
+    internal string? Declaration => _fallback is null || string.Equals(SqlCastReader<T>.TypeOf(_read.Target), SqlCastReader<T>.TypeOf(_fallback.Target), StringComparison.OrdinalIgnoreCase)
+        ? SqlCastReader<T>.TypeOf(_read.Target)
+        : null;
+
     /// <summary>Builds an evaluator using enumeration-local buffers.</summary>
     /// <param name="cache">Non-null values indexed by argument.</param>
     /// <param name="rows">Source rows.</param>

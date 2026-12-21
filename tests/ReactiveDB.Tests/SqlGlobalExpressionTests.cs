@@ -62,7 +62,7 @@ public sealed class SqlGlobalExpressionTests
         var rows = await ReadRowsAsync(sql);
         await Assert.That(rows.Count).IsEqualTo(1);
         await Assert.That(rows[0]["missing"]).IsNull();
-        await Assert.That(rows[0]["fallback"]).IsEqualTo(0);
+        await Assert.That(rows[0]["fallback"]).IsEqualTo(Int128.Zero);
         await Assert.That(rows[0]["count_plus_one"]).IsEqualTo(1L);
     }
 

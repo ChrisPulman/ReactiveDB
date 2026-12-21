@@ -624,12 +624,16 @@ internal sealed partial class SqlAggregate<T>
                 ? "COUNT(*)"
                 : $"{function}({args})";
             _item = new Binder { Outer = outer }.Bind(expression, columns, filter);
+            Declaration = SqlAggregate<T>.Declaration(expression, _item);
             _left.Lower = -1;
             _left.Upper = -1;
         }
 
         /// <summary>Gets the output label.</summary>
         internal readonly string Name { get; }
+
+        /// <summary>Gets the static result declaration derived from the original aggregate call.</summary>
+        internal readonly string? Declaration { get; }
 
         /// <summary>Advances both frame edges and snapshots mutable list results.</summary>
         /// <param name="frame">Current row and frame bounds.</param>
@@ -1208,52 +1212,6 @@ internal sealed partial class SqlAggregate<T>
 
             RequiresScan = true;
             return new SqlExpression<T>(expression, columns) { Outer = Outer }.Bind();
-        }
-    }
-
-    /// <summary>Stores a bound expression.</summary>
-    /// <param name="Operation">Function name.</param>
-    /// <param name="Read">Value accessor.</param>
-    /// <param name="Distinct">Whether duplicate inputs are ignored.</param>
-    /// <param name="Filter">Optional row predicate applied before evaluating the argument.</param>
-    /// <param name="Separator">String concatenation delimiter.</param>
-    /// <param name="Terms">Ordering for an order-sensitive reduction.</param>
-    /// <param name="Second">Independent expression for paired statistics.</param>
-    /// <param name="Quantile">Bound fractions and sampling policy for quantile reductions.</param>
-    /// <param name="ArgLimit">Maximum associated values, or zero for scalar result.</param>
-    private readonly record struct Projection(
-        string Operation,
-        Func<T, object?> Read,
-        bool Distinct,
-        Func<T, bool?>? Filter,
-        string? Separator = null,
-        SqlOrderedValues<T>.Term[]? Terms = null,
-        Func<T, object?>? Second = null,
-        SqlQuantile? Quantile = null,
-        int ArgLimit = 0)
-    {
-        /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
-        internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
-
-        /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
-        internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
-
-        /// <summary>Derives result types fixed by the operation or preserved from the argument so empty and all-null groups keep their declared type.</summary>
-        /// <returns>Result declaration, or null when the argument type or operation result type is unknown.</returns>
-        internal string? Declaration()
-        {
-            if (Operation == TextOperation)
-            {
-                return "VARCHAR";
-            }
-
-            if (Operation == "SEM")
-            {
-                return "DOUBLE";
-            }
-
-            var input = ValueOperations.Contains(Operation) || Operation == ListOperation ? SqlCastReader<T>.TypeOf(Read.Target) : null;
-            return input is null || Operation != ListOperation ? input : $"{input}[]";
         }
     }
 
