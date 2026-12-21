@@ -77,18 +77,24 @@ public static partial class ArrowIpc
         private bool _nullable;
 
         /// <summary>Accounts for one more cell.</summary>
-        /// <param name="width">Logical width marker.</param>
+        /// <param name="field">Field layout, including offset and fixed binary widths.</param>
         /// <param name="rows">Current number of rows.</param>
         /// <param name="value">Last value.</param>
         /// <returns>Aligned byte count for this column.</returns>
-        internal long Append(int width, int rows, object? value)
+        internal long Append(in ArrowIpcField field, int rows, object? value)
         {
             _nullable |= value is null;
             var bitmap = AlignBytes((rows + BitsPerByte - 1) / BitsPerByte);
             var validity = _nullable ? bitmap : 0;
+            if (field.FixedBinaryWidth is int fixedBinaryWidth)
+            {
+                return validity + AlignBytes((long)rows * fixedBinaryWidth);
+            }
+
+            var width = field.ByteWidth;
             if (width >= 0)
             {
-                return validity + (width == 0 ? bitmap : AlignBytes(rows * width));
+                return validity + (width == 0 ? bitmap : AlignBytes((long)rows * width));
             }
 
             _payload += value switch
@@ -97,7 +103,7 @@ public static partial class ArrowIpc
                 string text => Encoding.UTF8.GetByteCount(text),
                 _ => 0,
             };
-            return validity + AlignBytes((rows + 1) * OffsetWidth) + AlignBytes(_payload);
+            return validity + AlignBytes(((long)rows + 1) * (field.LargeOffsets ? sizeof(long) : OffsetWidth)) + AlignBytes(_payload);
         }
 
         /// <summary>Rounds a buffer to the next IPC boundary.</summary>
@@ -167,7 +173,7 @@ public static partial class ArrowIpc
             {
                 token.ThrowIfCancellationRequested();
                 _nodes[index * PairWords] = count;
-                _nodes[(index * PairWords) + 1] = WriteColumn(_source.Window(index, start, count), _columns[index].Value, body, _buffers);
+                _nodes[(index * PairWords) + 1] = WriteColumn(_source.Window(index, start, count), _columns[index].Value, body, _buffers, _source.Fields[index]);
             }
 
             var frame = RecordFrame(count, _nodes, [.. _buffers], body.Length);
@@ -211,7 +217,7 @@ public static partial class ArrowIpc
                 for (var index = 0; index < _sizes.Length; index++)
                 {
                     var value = rows == 0 ? null : _source.Window(index, start + count, 1)[0];
-                    length += _sizes[index].Append(_source.Fields[index].ByteWidth, rows, value);
+                    length += _sizes[index].Append(_source.Fields[index], rows, value);
                 }
 
                 if (length + _overhead > budget)

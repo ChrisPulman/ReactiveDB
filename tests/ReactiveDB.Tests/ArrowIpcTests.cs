@@ -120,6 +120,18 @@ public sealed class ArrowIpcTests
         await Assert.That(rows[1]["day"]).IsNull();
     }
 
+    /// <summary>Reads the independent LargeUtf8 fixture.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task ReadsIndependentLargeUtf8()
+    {
+        await using var stream = new MemoryStream(await ReadFixtureAsync("large-utf8.arrows"));
+        var rows = await ReadAllAsync(stream, CancellationToken.None);
+        await Assert.That(rows.Count).IsEqualTo(1);
+        await Assert.That(rows[0].Count).IsEqualTo(1);
+        await Assert.That(rows[0]["big"]).IsEqualTo("z");
+    }
+
     /// <summary>Rejects valid Arrow features outside the supported subset with explicit errors.</summary>
     /// <param name="name">Fixture name.</param>
     /// <param name="message">Expected message fragment.</param>
@@ -127,7 +139,6 @@ public sealed class ArrowIpcTests
     [Test]
     [Arguments("primitives.arrow", "file format")]
     [Arguments("zstd.arrows", "Compressed")]
-    [Arguments("large-utf8.arrows", "LargeUtf8")]
     public async Task RejectsUnsupportedFeatures(string name, string message)
     {
         await using var stream = new MemoryStream(await ReadFixtureAsync(name));

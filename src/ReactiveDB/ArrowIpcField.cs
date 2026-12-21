@@ -46,5 +46,11 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     internal bool IndexSigned { get; init; }
 
     /// <summary>Gets the number of body buffers the field consumes.</summary>
-    internal int BufferCount => !DictionaryId.HasValue && ByteWidth is Utf8Width or BinaryWidth ? VariableBuffers : FixedBuffers;
+    internal int BufferCount => !DictionaryId.HasValue && !FixedBinaryWidth.HasValue && ByteWidth is Utf8Width or BinaryWidth ? VariableBuffers : FixedBuffers;
+
+    /// <summary>Gets whether variable-width values use 64-bit offsets.</summary>
+    internal bool LargeOffsets { get; init; }
+
+    /// <summary>Gets the fixed binary byte width, or null for other layouts.</summary>
+    internal int? FixedBinaryWidth { get; init; }
 }
