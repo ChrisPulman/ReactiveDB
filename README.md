@@ -154,6 +154,30 @@ Each subscription to `InsertInto` attempts a fresh atomic batch. A duplicate key
 
 `WatchAsync()` yields the initial snapshot and the latest version after a change. Slow observers can skip intermediate versions. Cancel or dispose the enumerator to stop. Use `ToSignal()` for an observable, or `ForEachSignal` to await callbacks sequentially.
 
+### Attach another database
+
+Use a connection to query a primary database and attached databases together. This complete in-memory example creates a writable attachment and reads its table by alias:
+
+```csharp
+using ReactiveDB;
+
+var token = CancellationToken.None;
+var primary = new Database();
+await using var connection = new DatabaseConnection(primary);
+await connection.ExecuteSqlAsync("ATTACH ':memory:' AS scratch", token);
+await connection.ExecuteSqlAsync("CREATE TABLE scratch.items (id INTEGER PRIMARY KEY, name TEXT)", token);
+await connection.ExecuteSqlAsync("INSERT INTO scratch.items VALUES (1, 'Notebook')", token);
+
+await foreach (var row in connection.QuerySql("SELECT name FROM scratch.items", token))
+{
+    Console.WriteLine(row["name"]);
+}
+
+await connection.DetachAsync("scratch", token);
+```
+
+Unqualified names refer to the primary database; qualify attached tables as `alias.table` or `alias.schema.table`. Attachments are writable by default. Use `READ_ONLY` when attaching a file to reject writes, or `READ_WRITE` to state writable access explicitly. File attachments require an attachment root configured on the connection, and paths must stay within that root. See [attached databases](docs/Attachments.md) for permissions, ownership, SQL syntax and cross-database queries.
+
 ### Catalog and transactions
 
 Define column selectors once when creating a named table. These selectors keep query binding free of reflection. This example uses the `orders` table above.

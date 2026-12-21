@@ -9,13 +9,14 @@ namespace ReactiveDB;
 /// <summary>Expands SQL macros and binds schema-qualified and unqualified relation names to catalog keys.</summary>
 /// <param name="sql">Expanded statement.</param>
 /// <param name="scope">Catalog lookup and search path.</param>
+/// <param name="route">Optional attached relations.</param>
 /// <remarks>
 /// The pass works on tokens, so string constants, quoted identifiers and comments are never edited.
 /// Relation names are bound only where a relation is expected: after FROM or JOIN in a query, INTO, UPDATE, TABLE, VIEW,
 /// TRUNCATE, USING, REFERENCES, IF [NOT] EXISTS, DESCRIBE, an index's ON and ALTER ... RENAME TO. Names not found in the
 /// temporary namespace or on the search path stay as written, so common table expressions and <c>main</c> objects bind as before.
 /// </remarks>
-internal sealed class SqlNameBinder(string sql, SqlNameScope scope)
+internal sealed class SqlNameBinder(string sql, SqlNameScope scope, SqlAttachmentRoute? route)
 {
     /// <summary>Statement head of creation statements.</summary>
     private const string Create = "CREATE";
@@ -72,19 +73,20 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope)
     /// <summary>Rewrites one statement for the given catalog and session.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="scope">Catalog lookup and search path.</param>
+    /// <param name="route">Optional connection-local resolver.</param>
     /// <returns>Statement using catalog keys.</returns>
     /// <exception cref="KeyNotFoundException">An explicitly named catalog or schema does not exist.</exception>
     /// <exception cref="FormatException">Invalid macro call or temporary placement.</exception>
     /// <exception cref="InvalidOperationException">A persistent view depends on a temporary relation.</exception>
-    internal static string Bind(string sql, in SqlNameScope scope)
+    internal static string Bind(string sql, in SqlNameScope scope, SqlAttachmentRoute? route = null)
     {
         if (!scope.Active && !sql.Contains('.') && !sql.Contains("TEMP", StringComparison.OrdinalIgnoreCase))
         {
             return sql;
         }
 
-        sql = SqlMacroExpander.Expand(SqlComments.Normalize(sql), scope.Definitions.Macros, scope.Definitions.TemporaryMacros);
-        return new SqlNameBinder(sql, scope).Run();
+        sql = SqlMacroExpander.Expand(SqlComments.Normalize(sql).TrimEnd(), scope.Definitions.Macros, scope.Definitions.TemporaryMacros);
+        return new SqlNameBinder(sql, scope, route).Run();
     }
 
     /// <summary>Removes the catalog qualifier and decodes stored keys.</summary>
@@ -339,7 +341,15 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope)
     /// <param name="rename">Whether the name is a RENAME TO destination.</param>
     /// <param name="source">Whether the name is a FROM or JOIN source, which a common table expression can shadow.</param>
     /// <returns>Catalog key, or null to keep the name as written.</returns>
-    private string? Resolve(List<string> parts, bool rename, bool source)
+    private string? Resolve(List<string> parts, bool rename, bool source) =>
+        route?.Resolve(parts, sql) ?? ResolveLocal(parts, rename, source);
+
+    /// <summary>Resolves a primary relation.</summary>
+    /// <param name="parts">Decoded name.</param>
+    /// <param name="rename">Rename destination.</param>
+    /// <param name="source">Query source.</param>
+    /// <returns>Local relation key.</returns>
+    private string? ResolveLocal(List<string> parts, bool rename, bool source)
     {
         parts = Normalize(parts);
         if (parts.Count > NextPart || (parts.Count == NextPart && Builtin.Contains(parts[0])))

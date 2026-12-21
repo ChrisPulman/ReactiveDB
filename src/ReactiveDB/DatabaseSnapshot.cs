@@ -111,14 +111,29 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     bool ISqlCatalogKeys.Contains(string key) => Tables.ContainsKey(key);
 
+    /// <summary>Resolves a built-in metadata relation or stored table.</summary>
+    /// <param name="name">SQL source identifier.</param>
+    /// <returns>Snapshot source.</returns>
+    internal ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences, Definitions) : Tables[name];
+
+    /// <summary>Captures a query over connection-local attachments.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="route">Statement catalog bindings.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Captured query rows.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryAttached(string sql, SqlAttachmentRoute route, CancellationToken token) =>
+        SqlQueryScope.Apply(sql, QuerySqlCore(sql, token, route), Extensions, token);
+
     /// <summary>Creates the uninstrumented query.</summary>
     /// <param name="sql">SQL statement.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="route">Optional catalog bindings.</param>
     /// <returns>Query rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken)
+    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken, SqlAttachmentRoute? route = null)
     {
-        sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary));
+        sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary), route);
         if (SqlPointProjection.Bind(this, sql, cancellationToken) is { } point)
         {
             return point;
@@ -129,7 +144,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
             ? SqlSequenceQuery.Result(row).Rows
             : CatalogQuery.Execute(
                 sql,
-                new(CaptureSource(capture), 0, Random: RandomState, Bindings: capture?.Bindings),
+                new(route is null ? CaptureSource(capture) : route.Wrap(CaptureSource(capture)), 0, Random: RandomState, Bindings: capture?.Bindings),
                 cancellationToken,
                 SqlSequenceBindings.Bind(sql, Sequences, null, RandomState)).Rows;
     }
@@ -141,9 +156,4 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
         name => name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase)
             ? capture?.Catalog ?? new SqlExtensionCatalog([])
             : ResolveSource(name);
-
-    /// <summary>Resolves a built-in metadata relation or stored table.</summary>
-    /// <param name="name">SQL source identifier.</param>
-    /// <returns>Snapshot source.</returns>
-    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences, Definitions) : Tables[name];
 }

@@ -81,7 +81,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     internal static Match Parse(string text, bool returning)
     {
         ArgumentNullException.ThrowIfNull(text);
-        text = SqlComments.Normalize(text);
+        text = SqlComments.Normalize(text).TrimEnd();
         var match = (returning ? Projected : Statement).Match(text);
         SqlNesting.ValidateAliases(match);
         return match.Success ? match : throw SqlInterchangeRejection.Statement(text);

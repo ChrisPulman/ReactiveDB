@@ -910,6 +910,8 @@ System catalogs and reserved internal schemas reject user DDL. Catalog lookup fa
 
 ### 06.3 Database attachment and schemas
 
+**Implemented subset.** [DatabaseConnection](docs/Attachments.md) provides connection-local aliases for borrowed handles, in-memory catalogs and host-authorized local files. Queries can join committed snapshots across catalogs. Writes use a single target. Cross-database atomic commits and switching the primary catalog with `USE` remain outside this subset.
+
 **Target** supports the following forms.
 
 ```sql
