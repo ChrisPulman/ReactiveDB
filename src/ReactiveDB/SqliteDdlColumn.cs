@@ -30,10 +30,11 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
 
     /// <summary>Parses one tokenized column definition.</summary>
     /// <param name="keywords">The column keywords.</param>
+    /// <param name="keys">Optional collector for supported import constraints.</param>
     /// <returns>The parsed column.</returns>
     /// <exception cref="ArgumentNullException">The lexical items are null.</exception>
     /// <exception cref="InvalidDataException">The column definition is malformed.</exception>
-    internal static SqliteDdlColumn Parse(string[] keywords)
+    internal static SqliteDdlColumn Parse(string[] keywords, SqliteImportKeys? keys = null)
     {
         ArgumentNullException.ThrowIfNull(keywords);
         if (keywords.Length == 0)
@@ -47,6 +48,11 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
         var column = new SqliteDdlColumn(name, type, false, false, false, null);
         while (index < keywords.Length)
         {
+            if (keys is not null && ReadImportConstraint(column.Name, keywords, ref index, keys))
+            {
+                continue;
+            }
+
             column = ReadConstraint(column, keywords, ref index);
         }
 
@@ -56,6 +62,30 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
         }
 
         return column;
+    }
+
+    /// <summary>Collects supported inline keys only at a parsed column constraint boundary.</summary>
+    /// <param name="name">Decoded owning column name.</param>
+    /// <param name="keywords">Column declaration tokens.</param>
+    /// <param name="index">Constraint introducer, advanced when handled.</param>
+    /// <param name="keys">Import constraint collector.</param>
+    /// <returns>Whether an import key constraint was consumed.</returns>
+    private static bool ReadImportConstraint(string name, string[] keywords, ref int index, SqliteImportKeys keys)
+    {
+        if (Is(keywords[index], "REFERENCES"))
+        {
+            keys.Reference([name], keywords, ref index);
+            return true;
+        }
+
+        if (!Is(keywords[index], "UNIQUE"))
+        {
+            return false;
+        }
+
+        index++;
+        keys.InlineUnique(name, keywords, ref index);
+        return true;
     }
 
     /// <summary>Consumes one column constraint.</summary>

@@ -12,6 +12,7 @@ public sealed partial class DatabaseTransaction
     /// <param name="table">Detached imported table owned by this transaction.</param>
     /// <exception cref="InvalidOperationException">The destination already exists.</exception>
     /// <exception cref="KeyNotFoundException">The owning schema does not exist.</exception>
+    /// <remarks>The importer binds and restores the complete relation graph before staging these tables.</remarks>
     internal void StageSqliteTable(string name, SqlTable table)
     {
         ArgumentNullException.ThrowIfNull(name);
@@ -25,9 +26,7 @@ public sealed partial class DatabaseTransaction
 
         var indexes = ValidateSqliteIndexes(table);
         ValidateDefaults(table);
-        var relations = SqlRelations.Create(this, name, table);
         _writes.Add(name, table);
-        Relations = relations;
         if (indexes is not null)
         {
             foreach (var index in indexes)

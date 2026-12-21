@@ -26,32 +26,61 @@ internal static class SqliteCatalogTransfer
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchRows);
         token.ThrowIfCancellationRequested();
         var entries = await SqliteImportCatalog.SelectAsync(source, tables, token).ConfigureAwait(false);
-        var loaded = new SqlTable[entries.Length];
+        var plans = new Dictionary<string, SqliteImportPlan>(entries.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries)
+        {
+            token.ThrowIfCancellationRequested();
+            plans.Add(entry.Name, new(entry));
+        }
+
         var targets = new Dictionary<string, (SqlTable Table, HashSet<string>? NonBinary)>(entries.Length, StringComparer.OrdinalIgnoreCase);
         long rows = 0;
         long batches = 0;
         for (var i = 0; i < entries.Length; i++)
         {
-            var result = await SqliteTableLoader.LoadAsync(source, entries[i], batchRows, token).ConfigureAwait(false);
-            loaded[i] = result.Table;
-            targets.Add(entries[i].Name, (result.Table, SqliteImportIndexes.NonBinaryColumns(result.Info)));
+            var result = await SqliteTableLoader.LoadAsync(source, entries[i], plans, batchRows, token).ConfigureAwait(false);
+            targets.Add(entries[i].Name, (result.Table, plans[entries[i].Name].NonBinary));
             rows = checked(rows + result.Rows);
             batches = checked(batches + result.Batches);
         }
 
         await SqliteImportIndexes.ApplyAsync(source, targets, token).ConfigureAwait(false);
+        var relations = await RestoreAsync(targets, token).ConfigureAwait(false);
         var version = await write(
             (transaction, cancellation) =>
             {
-                for (var index = 0; index < loaded.Length; index++)
+                foreach (var (name, target) in targets)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    transaction.StageSqliteTable(entries[index].Name, loaded[index]);
+                    transaction.StageSqliteTable(name, target.Table);
                 }
 
+                transaction.Relations = transaction.Relations.AddRange(relations);
                 return ValueTask.CompletedTask;
             },
             token).ConfigureAwait(false);
         return new(rows, batches, version, true);
+    }
+
+    /// <summary>Checks every imported foreign key and rebuilds child counts against the detached catalog.</summary>
+    /// <param name="targets">Loaded tables, including all unique indexes.</param>
+    /// <param name="token">Cancellation between rows and declarations.</param>
+    /// <returns>Validated relations ready for publication.</returns>
+    private static async ValueTask<List<SqlRelation>> RestoreAsync(Dictionary<string, (SqlTable Table, HashSet<string>? NonBinary)> targets, CancellationToken token)
+    {
+        var work = new RelationRecoveryWork(null, token);
+        var relations = new List<SqlRelation>();
+        foreach (var (name, target) in targets)
+        {
+            foreach (var reference in target.Table.Layout.References)
+            {
+                await work.CheckpointAsync().ConfigureAwait(false);
+                var parent = targets[reference.Parent].Table;
+                var relation = SqlRelation.Bind(name, target.Table.Layout, reference, parent.Layout);
+                relations.Add(await relation.RestoreAsync(target.Table, parent, work).ConfigureAwait(false));
+            }
+        }
+
+        return relations;
     }
 }

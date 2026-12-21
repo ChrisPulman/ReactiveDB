@@ -10,6 +10,7 @@
     <Compile Include="../../scripts/ReleasePackages.cs" Link="ReleasePackages.cs" />
     <Compile Include="../../scripts/HostedPlatformRelease.cs" Link="HostedPlatformRelease.cs" />
     <Compile Include="../../scripts/PortablePdbIdentity.cs" Link="PortablePdbIdentity.cs" />
+    <Compile Include="../../samples/Smoke/SqliteRelationalFixture.cs" Link="SqliteRelationalFixture.cs" />
     <Compile Include="../../samples/Smoke/SqliteWalFixture.cs" Link="SqliteWalFixture.cs" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />

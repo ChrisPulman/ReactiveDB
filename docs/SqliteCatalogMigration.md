@@ -34,6 +34,29 @@ A mixture of integer and real values is rejected if any integer cannot be repres
 
 Table and column names must be plain ASCII identifiers beginning with a letter or underscore and continuing with letters, digits or underscores. Primary key columns and their order and non-null declarations are carried into the destination schema. A source primary key containing nulls fails validation because destination keys are required. A rowid alias is copied as a key without automatic numbering for future inserts. Stored and virtual generated columns become ordinary destination columns containing their logical values. Virtual expressions must be supported by the snapshot reader. See [generated columns](SqliteSnapshots.md#generated-columns) for expression limits.
 
+## Unique and foreign keys
+
+The catalog importer retains supported inline and table-level `UNIQUE` constraints on simple columns with `BINARY` equality and the default or `ON CONFLICT ABORT` policy. It also retains supported inline and table-level foreign keys to a primary or unique key in a selected table. The supported foreign keys use immediate enforcement and `NO ACTION` or `RESTRICT` actions. An omitted parent column list refers to the parent's primary key.
+
+For example, select both `devices` and `readings` when importing this source schema.
+
+```sql
+CREATE TABLE devices (
+    id INTEGER PRIMARY KEY,
+    serial TEXT UNIQUE
+);
+CREATE TABLE readings (
+    device_id INTEGER REFERENCES devices(id),
+    tick INTEGER,
+    value REAL,
+    UNIQUE (device_id, tick) ON CONFLICT ABORT
+);
+```
+
+Self-references and cycles among selected tables are supported. The importer validates the loaded detached tables and retained constraints before publishing the catalog, including uniqueness and referenced rows. Invalid retained constraints or violating data fail the import rather than publishing a partial catalog. The tables and their constraints are published together in one transaction.
+
+Unsupported constraint forms are omitted. These include nonbinary UNIQUE semantics or other conflict policies, and foreign keys with cascading or `SET` actions, deferred enforcement or unsupported matching rules. References outside the selected set are not recreated. Inspect the imported schema and add any required behavior explicitly. Source SQL is parsed as data and is never executed as a migration script.
+
 ## Defaults and indexes
 
 Compatible inert literal defaults are preserved when their value, after source affinity, can be represented exactly by the inferred destination type. Supported literals include null, numeric, quoted text and blob values. Integer defaults promoted to DOUBLE must be exactly representable, and real defaults must be finite. Unsupported expressions and incompatible or lossy defaults are omitted. This affects future inserts, so inspect the destination schema and supply any required replacement behavior explicitly.
@@ -42,4 +65,4 @@ After loading rows, the importer rebuilds supported explicit secondary indexes o
 
 The importer parses supported defaults and index definitions and constructs destination metadata. It does not execute arbitrary source schema SQL. Unsupported defaults and indexes are skipped, so their absence is not proof that the source did not declare them. Index build errors or name collisions fail the import before publication. Tables, data and rebuilt indexes publish together in the same atomic transaction.
 
-Triggers, foreign keys and other unsupported source schema behavior are not recreated. Review the imported schema and define any required destination behavior separately. Use the [typed migration APIs](SqliteMigration.md) when application-owned row conversion or an explicitly registered typed destination is required.
+Triggers and other unsupported source schema behavior are not recreated. Review the imported schema and define any required destination behavior separately. Use the [typed migration APIs](SqliteMigration.md) when application-owned row conversion or an explicitly registered typed destination is required.

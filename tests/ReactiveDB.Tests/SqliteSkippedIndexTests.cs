@@ -9,7 +9,7 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks unsupported SQLite indexes do not impose plain destination uniqueness.</summary>
 public sealed class SqliteSkippedIndexTests
 {
-    /// <summary>Imports a table with one unsupported unique index and accepts a duplicate afterward.</summary>
+    /// <summary>Only a supported table declaration enforces uniqueness when index SQL is missing or unsupported.</summary>
     /// <param name="table">Selected source table.</param>
     /// <param name="index">Source index name.</param>
     /// <param name="marker">Expected index SQL fragment, or null for an automatic index.</param>
@@ -20,8 +20,8 @@ public sealed class SqliteSkippedIndexTests
     [Arguments("partials", "idx_partial", "WHERE", "INSERT INTO partials VALUES ('same', 0)", 4)]
     [Arguments("expressions", "idx_expression", "lower(value)", "INSERT INTO expressions VALUES ('one')", 3)]
     [Arguments("collations", "idx_collation", "COLLATE NOCASE", "INSERT INTO collations VALUES ('one')", 3)]
-    [Arguments("automatic", "sqlite_autoindex_automatic_1", null, "INSERT INTO automatic VALUES ('one')", 3)]
-    public async Task UnsupportedIndexesDoNotEnforcePlainUniqueness(string table, string index, string? marker, string insert, int count)
+    [Arguments("automatic", "sqlite_autoindex_automatic_1", null, "INSERT INTO automatic VALUES ('one')", 2)]
+    public async Task OnlyDeclaredUniqueConstraintRejectsDuplicate(string table, string index, string? marker, string insert, int count)
     {
         await using var data = new MemoryStream(Fixture());
         await using var source = await SqliteSnapshot.OpenAsync(data, true, CancellationToken.None);
@@ -49,7 +49,15 @@ public sealed class SqliteSkippedIndexTests
 
         var destination = new Database();
         _ = await SqliteMigration.ImportTablesAsync(destination, source, [table], 1, CancellationToken.None);
-        _ = await destination.ExecuteSqlAsync(insert, CancellationToken.None);
+        if (marker is null)
+        {
+            await Assert.That(async () => await destination.ExecuteSqlAsync(insert, CancellationToken.None)).Throws<InvalidOperationException>();
+        }
+        else
+        {
+            _ = await destination.ExecuteSqlAsync(insert, CancellationToken.None);
+        }
+
         var rows = await destination.Current.QuerySql($"SELECT value FROM {table}", CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(count);
     }

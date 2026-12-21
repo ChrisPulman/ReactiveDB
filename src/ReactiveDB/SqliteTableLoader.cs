@@ -10,19 +10,22 @@ internal static class SqliteTableLoader
     /// <summary>Profiles storage, binds a compatible schema and validates every imported logical row.</summary>
     /// <param name="source">Pinned SQLite snapshot.</param>
     /// <param name="entry">Source table schema entry.</param>
+    /// <param name="plans">Selected source schemas and key constraints.</param>
     /// <param name="batchRows">Positive maximum number of records per insertion.</param>
     /// <param name="token">Cancellation during profiling, reading and insertion.</param>
     /// <returns>The private loaded table and counts of imported rows and nonempty insertion batches.</returns>
-    internal static async ValueTask<(SqlTable Table, long Rows, long Batches, SqliteTableInfo Info)> LoadAsync(
+    internal static async ValueTask<(SqlTable Table, long Rows, long Batches)> LoadAsync(
         SqliteSnapshot source,
         SqliteSchemaEntry entry,
+        Dictionary<string, SqliteImportPlan> plans,
         int batchRows,
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var info = SqliteLogicalRow.Describe(entry);
+        var plan = plans[entry.Name];
+        var info = plan.Info;
         var profiles = await source.ProfileAsync(entry.RootPage, info, token).ConfigureAwait(false);
-        var table = new SqlTable(SqliteImportSchema.Declaration(info.Columns, profiles));
+        var table = new SqlTable(plan.Declaration(profiles, plans));
         const int initialCapacity = 4096;
         var batch = new List<SqlRecord>(Math.Min(initialCapacity, batchRows));
         long rows = 0;
@@ -57,6 +60,12 @@ internal static class SqliteTableLoader
             batches = checked(batches + 1);
         }
 
-        return (table, rows, batches, info);
+        // Bulk insertion bypasses SQL writers. Build declared unique indexes once before resolving foreign keys.
+        if (table.Indexes.Length != 0)
+        {
+            table.RecoverIndexes(null, ((IDictionary<object, SqlRecord>)table.Data.Current.Rows).Keys, token);
+        }
+
+        return (table, rows, batches);
     }
 }

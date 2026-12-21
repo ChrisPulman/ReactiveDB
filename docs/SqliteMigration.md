@@ -26,14 +26,16 @@ var result = await SqliteMigration.ImportTablesAsync(
     destination, source, [], batchRows: 4096, cancellationToken: token);
 ```
 
-The import preserves primary keys, NOT NULL constraints and compatible inert
-literal defaults. Generated columns become ordinary columns containing the
-imported values. Supported explicit simple secondary indexes are rebuilt after
-loading and before atomic publication. Unsupported defaults and indexes are
-omitted, and triggers and foreign keys are not recreated. Source schema SQL is
-parsed rather than executed. Review the resulting schema and application
-semantics before using the migrated catalog. See [catalog migration](SqliteCatalogMigration.md)
-for supported defaults, index restrictions, selection and publication details.
+The import preserves primary keys, NOT NULL constraints, supported UNIQUE and
+foreign key constraints, and compatible inert literal defaults. Generated
+columns become ordinary columns containing the imported values. Supported
+explicit simple secondary indexes are rebuilt after loading. Detached tables
+and retained relationships are validated before atomic publication, including
+self-references and cycles among selected tables. Unsupported constraint,
+default and index forms are omitted, and triggers are not recreated. Source
+schema SQL is parsed rather than executed. Review the resulting schema and
+application semantics before using the migrated catalog. See [catalog migration](SqliteCatalogMigration.md)
+for constraint, default and index restrictions, selection and publication details.
 
 For schema inspection, `source.DescribeTableAsync(tableName, token)` returns
 `SqliteTableInfo` with table flags and column metadata. `ReadNamedRowsAsync` and

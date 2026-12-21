@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../samples/Smoke/SqliteRelationalFixture.cs" Link="SqliteRelationalFixture.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/RecordingCommand.cs" Link="RecordingCommand.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/RecordingConnection.cs" Link="RecordingConnection.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/RecordingParameter.cs" Link="RecordingParameter.cs" />
