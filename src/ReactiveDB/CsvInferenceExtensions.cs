@@ -22,18 +22,33 @@ public static partial class CsvQueryExtensions
         {
             ArgumentNullException.ThrowIfNull(reader);
             ArgumentNullException.ThrowIfNull(sql);
-            return InferCsv(reader, sql, cancellationToken);
+            return InferCsv(reader, sql, null, cancellationToken);
+        }
+
+        /// <summary>Queries CSV and reports skipped records when SQL enables ignore_errors.</summary>
+        /// <param name="sql">Query using read_csv or read_csv_auto over the supplied input.</param>
+        /// <param name="onReject">Synchronous observer of redacted diagnostics, limited by rejects_limit. Exceptions stop enumeration.</param>
+        /// <param name="cancellationToken">Cancellation request.</param>
+        /// <returns>Typed projected records.</returns>
+        public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryCsvWithRejectsAsync(string sql, Action<CsvReject> onReject, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(reader);
+            ArgumentNullException.ThrowIfNull(sql);
+            ArgumentNullException.ThrowIfNull(onReject);
+            return InferCsv(reader, sql, onReject, cancellationToken);
         }
     }
 
     /// <summary>Infers missing settings and converts input records in schema order.</summary>
     /// <param name="reader">Input.</param>
     /// <param name="sql">Query.</param>
+    /// <param name="onReject">Optional diagnostic callback.</param>
     /// <param name="token">Cancellation.</param>
     /// <returns>Query records.</returns>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> InferCsv(
         TextReader reader,
         string sql,
+        Action<CsvReject>? onReject,
         [EnumeratorCancellation] CancellationToken token)
     {
         var masked = Mask(sql);
@@ -49,8 +64,8 @@ public static partial class CsvQueryExtensions
             var complete = prefix.Length == sampleLimit ? CompleteSample(prefix, options) : prefix;
             using var sampleReader = new StringReader(complete);
             var records = await Csv.ReadAsync(sampleReader, options, token).ToArrayAsync(token).ConfigureAwait(false);
-            header ??= HasInferredHeader(records);
-            schema ??= InferSchema(records, header.Value);
+            header ??= HasInferredHeader(records, binding.NullPadding);
+            schema ??= InferSchema(records, header.Value, binding.NullPadding);
         }
 
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(schema.Count, StringComparer.OrdinalIgnoreCase);
@@ -60,42 +75,105 @@ public static partial class CsvQueryExtensions
         }
 
         using var replay = new CsvAutoReplayReader(prefix, reader);
-        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> data = Csv.ReadAsync(replay, options, token).Skip(header.Value ? 1 : 0).Select(row => ConvertRecord(row, schema));
+        var data = ConvertRecords(Csv.ReadAsync(replay, options, token), schema, header.Value, binding, onReject, token);
         await foreach (var row in data.QuerySql(binding.Sql, columns, token).ConfigureAwait(false))
         {
             yield return row;
         }
     }
 
-    /// <summary>Converts one record in schema order without a second CSV parse.</summary>
+    /// <summary>Processes logical records before filtering, ordering or aggregation.</summary>
+    /// <param name="rows">Parsed records.</param>
+    /// <param name="schema">Ordered conversion rules.</param>
+    /// <param name="header">Skip the first logical record.</param>
+    /// <param name="binding">Reader options.</param>
+    /// <param name="onReject">Optional diagnostic callback.</param>
+    /// <param name="token">Cancellation request.</param>
+    /// <returns>Successfully converted records.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ConvertRecords(
+        IAsyncEnumerable<string?[]> rows,
+        Dictionary<string, Func<string, object?>> schema,
+        bool header,
+        CsvReaderBinding binding,
+        Action<CsvReject>? onReject,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        long number = 0;
+        long reports = 0;
+        await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
+        {
+            number++;
+            if (header && number == 1)
+            {
+                continue;
+            }
+
+            if (ConvertRecord(row, schema, binding, number, out var reject) is { } result)
+            {
+                yield return result;
+            }
+            else if (onReject is not null && (binding.RejectsLimit == 0 || reports < binding.RejectsLimit))
+            {
+                reports++;
+                onReject(reject);
+                token.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    /// <summary>Converts one row and identifies its first invalid field.</summary>
     /// <param name="row">Physical cells.</param>
     /// <param name="schema">Ordered conversion rules.</param>
-    /// <returns>Detached row keyed by projected column names.</returns>
-    /// <exception cref="FormatException">Column count differs from the bound schema.</exception>
-    private static Dictionary<string, object?> ConvertRecord(string?[] row, Dictionary<string, Func<string, object?>> schema)
+    /// <param name="binding">Reader options.</param>
+    /// <param name="number">Logical row number.</param>
+    /// <param name="reject">Redacted diagnostic when conversion fails.</param>
+    /// <returns>Converted record or null when skipped.</returns>
+    /// <exception cref="FormatException">A record violates the schema in strict mode.</exception>
+    private static Dictionary<string, object?>? ConvertRecord(string?[] row, Dictionary<string, Func<string, object?>> schema, CsvReaderBinding binding, long number, out CsvReject reject)
     {
-        if (row.Length != schema.Count)
+        if (row.Length > schema.Count || (row.Length < schema.Count && !binding.NullPadding))
         {
-            throw new FormatException("CSV width differs from the bound schema.");
+            if (!binding.IgnoreErrors)
+            {
+                throw new FormatException("CSV width differs from the bound schema.");
+            }
+
+            reject = row.Length > schema.Count
+                ? new CsvReject(number, schema.Count + 1, CsvRejectReason.TooManyFields)
+                : new CsvReject(number, row.Length + 1, CsvRejectReason.TooFewFields);
+            return null;
         }
 
         var result = new Dictionary<string, object?>(schema.Count, StringComparer.OrdinalIgnoreCase);
         var index = 0;
         foreach (var (name, convert) in schema)
         {
-            var value = row[index];
-            result.Add(name, value is null ? null : convert(value));
+            var value = index < row.Length ? row[index] : null;
+            object? cell;
+            try
+            {
+                cell = value is null ? null : convert(value);
+            }
+            catch (FormatException) when (binding.IgnoreErrors)
+            {
+                reject = new(number, index + 1, CsvRejectReason.Conversion);
+                return null;
+            }
+
+            result.Add(name, cell);
             index++;
         }
 
+        reject = default;
         return result;
     }
 
     /// <summary>Creates ordered converters for sampled records.</summary>
     /// <param name="records">Sample rows.</param>
     /// <param name="header">Whether the first row contains names.</param>
+    /// <param name="pad">Include available fields of shorter records.</param>
     /// <returns>Schema.</returns>
-    private static Dictionary<string, Func<string, object?>> InferSchema(string?[][] records, bool header)
+    private static Dictionary<string, Func<string, object?>> InferSchema(string?[][] records, bool header, bool pad)
     {
         var schema = new Dictionary<string, Func<string, object?>>(StringComparer.OrdinalIgnoreCase);
         if (records.Length == 0)
@@ -106,7 +184,7 @@ public static partial class CsvQueryExtensions
         var width = records[0].Length;
         for (var column = 0; column < width; column++)
         {
-            var type = InferColumn(records, column, header ? 1 : 0);
+            var type = InferColumn(records, column, header ? 1 : 0, pad);
             var name = header ? records[0][column] : $"column{column}";
             if (string.IsNullOrWhiteSpace(name) || schema.ContainsKey(name))
             {
@@ -131,15 +209,16 @@ public static partial class CsvQueryExtensions
 
     /// <summary>Detects a header by scalar type disagreement.</summary>
     /// <param name="records">Sample rows.</param>
+    /// <param name="pad">Include available fields of shorter records.</param>
     /// <returns>Header presence.</returns>
-    private static bool HasInferredHeader(string?[][] records)
+    private static bool HasInferredHeader(string?[][] records, bool pad)
     {
-        if (records.Length < 2 || records[1].Length != records[0].Length)
+        if (records.Length < 2 || records[1].Length > records[0].Length || (!pad && records[1].Length < records[0].Length))
         {
             return false;
         }
 
-        for (var column = 0; column < records[0].Length; column++)
+        for (var column = 0; column < records[1].Length; column++)
         {
             if (records[0][column] is { } first && InferValue(first) is string
                 && records[1][column] is { } second && InferValue(second) is not string)
@@ -155,14 +234,15 @@ public static partial class CsvQueryExtensions
     /// <param name="records">Sample rows.</param>
     /// <param name="column">Column ordinal.</param>
     /// <param name="start">First data row.</param>
+    /// <param name="pad">Include available fields of shorter records.</param>
     /// <returns>Type.</returns>
-    private static Type InferColumn(string?[][] records, int column, int start)
+    private static Type InferColumn(string?[][] records, int column, int start, bool pad)
     {
         Type? selected = null;
         for (var index = start; index < records.Length; index++)
         {
             var row = records[index];
-            if (row.Length == records[0].Length && row[column] is { } value)
+            if ((row.Length == records[0].Length || (pad && row.Length < records[0].Length && column < row.Length)) && row[column] is { } value)
             {
                 selected = MergeInferred(selected, InferValue(value).GetType());
             }
