@@ -211,6 +211,12 @@ internal static class SqlTableStorage
     /// <param name="value">Converted cell or element.</param>
     private static void WriteCell(Utf8JsonWriter writer, object? value)
     {
+        if (value is Variant variant)
+        {
+            SqlVariantStorage.Write(writer, variant);
+            return;
+        }
+
         if (value is BitString bits)
         {
             SqlBitStorage.Write(writer, bits);
@@ -337,6 +343,11 @@ internal static class SqlTableStorage
     /// <exception cref="FormatException">A field occurs more than once.</exception>
     private static object ReadObjectCell(JsonElement cell)
     {
+        if (cell.TryGetProperty(SqlVariantStorage.Tag, out _))
+        {
+            return SqlVariantStorage.Read(cell);
+        }
+
         if (cell.TryGetProperty(SqlBitStorage.Tag, out var bitVersion) && bitVersion.ValueKind == JsonValueKind.Number)
         {
             return SqlBitStorage.Read(cell, bitVersion);

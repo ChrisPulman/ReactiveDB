@@ -4,14 +4,21 @@
 
 namespace ReactiveDB;
 
-/// <summary>A nullable integer or ordinal text component of a SQL grouping key.</summary>
-/// <param name="Number">The integer value, if present.</param>
+/// <summary>A nullable numeric or ordinal text component of a SQL grouping key.</summary>
+/// <param name="Number">The integer or IEEE bit pattern, if present.</param>
 /// <param name="Text">The text value, if present.</param>
 internal readonly record struct SqlGroupCell(long? Number, string? Text)
 {
     /// <summary>Compares stored grouping keys and temporary spans using the same value semantics.</summary>
     internal sealed class Comparer : IEqualityComparer<SqlGroupCell[]>, IAlternateEqualityComparer<ReadOnlySpan<SqlGroupCell>, SqlGroupCell[]>
     {
+        /// <summary>Per-position IEEE floating-point comparison flags.</summary>
+        private readonly bool[]? _floating;
+
+        /// <summary>Initializes a new instance of the <see cref="Comparer"/> class.</summary>
+        /// <param name="floating">Positions containing raw double bits; omitted positions retain integer semantics.</param>
+        internal Comparer(bool[]? floating = null) => _floating = floating is null ? null : (bool[])floating.Clone();
+
         /// <summary>Determines whether two stored keys have equal components in order.</summary>
         /// <param name="x">The first key.</param>
         /// <param name="y">The second key.</param>
@@ -31,7 +38,8 @@ internal readonly record struct SqlGroupCell(long? Number, string? Text)
 
             for (var i = 0; i < alternate.Length; i++)
             {
-                if (alternate[i].Number != other[i].Number || !string.Equals(alternate[i].Text, other[i].Text, StringComparison.Ordinal))
+                var equal = IsFloating(i) ? SqlDoubleGroupKey.Equal(alternate[i].Number, other[i].Number) : alternate[i].Number == other[i].Number;
+                if (!equal || !string.Equals(alternate[i].Text, other[i].Text, StringComparison.Ordinal))
                 {
                     return false;
                 }
@@ -51,9 +59,18 @@ internal readonly record struct SqlGroupCell(long? Number, string? Text)
         public int GetHashCode(ReadOnlySpan<SqlGroupCell> alternate)
         {
             var hash = default(HashCode);
-            foreach (var cell in alternate)
+            for (var i = 0; i < alternate.Length; i++)
             {
-                hash.Add(cell.Number);
+                var cell = alternate[i];
+                if (IsFloating(i))
+                {
+                    hash.Add(SqlDoubleGroupKey.Hash(cell.Number));
+                }
+                else
+                {
+                    hash.Add(cell.Number);
+                }
+
                 hash.Add(cell.Text, StringComparer.Ordinal);
             }
 
@@ -65,5 +82,10 @@ internal readonly record struct SqlGroupCell(long? Number, string? Text)
         /// <returns>An independently owned stored key.</returns>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public SqlGroupCell[] Create(ReadOnlySpan<SqlGroupCell> alternate) => alternate.ToArray();
+
+        /// <summary>Determines whether a position stores double bits.</summary>
+        /// <param name="index">Component position.</param>
+        /// <returns>Whether floating-point semantics apply.</returns>
+        private bool IsFloating(int index) => _floating is not null && index < _floating.Length && _floating[index];
     }
 }

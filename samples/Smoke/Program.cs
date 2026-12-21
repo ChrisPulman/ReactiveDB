@@ -6,6 +6,11 @@ using ReactiveDB;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Async;
 
+if (!await Smoke.VariantChecks.VerifyAsync().ConfigureAwait(false))
+{
+    throw new InvalidOperationException("VARIANT projection failed.");
+}
+
 await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);

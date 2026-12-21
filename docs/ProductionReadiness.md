@@ -93,6 +93,15 @@ Applications
 expecting text from bit constructors and aggregates must explicitly cast to
 `VARCHAR` or call `ToString()`. The R13 counts above predate this addition.
 
+[VARIANT columns](Variant.md) now retain mixed scalar types, objects, arrays
+and embedded nulls through journal replay and checkpoints. Tests exercise
+direct extraction, path lists, recursive containment and corrupt payloads.
+Normalization preserves frozen values. Binary comparison keys follow the
+same ordering as nested values. Grouped arrays and objects preserve nulls,
+and window frames can collect arrays. The inventory covers explicit JSON
+conversion, exact temporal payloads and grouped aggregates. R15 remains
+open for broader conversions, extension types and external columnar formats.
+
 At the time of the R13 review, the [packaged example gate](api-compatibility.md#compile-documented-c-examples)
 compiled all 33 C# blocks as 22 programs on each target. Local Windows x64
 verification passed the warnings-as-errors solution build, the packaged
@@ -147,6 +156,12 @@ The binder checks promotion at every operator. Checked integer subexpressions,
 ordered calculated outputs and unsupported operand types use the row engine.
 Each enumeration owns its arithmetic buffers. Computed ordering, joins,
 windows and recursive operators still need separate evidence.
+
+R18 also lowers direct DOUBLE grouping keys and distinct counts, including
+mixed nullable keys and filtered batches. [Grouping tests](../tests/ReactiveDB.Tests/SqlVectorizedDoubleTieTests.cs)
+check the first representative and distinguish decimal group equality from
+the exact distinct count. Cancellation, snapshot reuse and warmed span
+lookups have dedicated tests. These cases do not close the operator matrix.
 
 ### Completed performance evidence
 

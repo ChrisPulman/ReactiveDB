@@ -23,9 +23,12 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Non-null distinct count.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private long DistinctCount(Run run, int slot, long? key) =>
-        _columns[slot].Kind == SqlVectorizedKind.Text
-            ? run.TextDistinct![slot]!.Count(key)
-            : run.Distinct![slot]!.Count(key);
+        _columns[slot].Kind switch
+        {
+            SqlVectorizedKind.Text => run.TextDistinct![slot]!.Count(key),
+            SqlVectorizedKind.Double => run.DoubleDistinct![slot]!.Count(key),
+            _ => run.Distinct![slot]!.Count(key),
+        };
 
     /// <summary>Adds selected non-null text lanes to ordinal execution-local sets.</summary>
     /// <param name="scan">Current input batch.</param>
@@ -37,6 +40,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         var sets = run.TextDistinct ??= new DistinctValues<string>?[_columns.Count];
         var column = sets[slot] ??= new();
+        column.Reserve(run.Tuples);
         var values = scan.Texts(slot);
         var candidates = selection.GetValueOrDefault().Span;
         var count = selection?.Length ?? scan.Count;

@@ -75,7 +75,7 @@ also sorts in memory, then applies the percentage pagination wrapper. `LIMIT 0%`
 includes all SQL peers at the page boundary. EXPLAIN reports `sort` for the
 in-memory ordering path.
 
-Unsupported computed projections, predicates or ordering terms, DISTINCT, and windows
+Unsupported computed projections, predicates or ordering terms, SELECT DISTINCT, and windows
 retain their existing execution paths. Joins and general
 mapped asynchronous streams keep scalar execution. Aggregate lowering remains
 independent. EXPLAIN reports `scan, projection` or `scan, filter, projection`
@@ -83,15 +83,27 @@ for direct scans. When ordering is lowered, the plan reports, for example,
 `scan, top n, projection` or `scan, filter, sort, projection`. EXPLAIN
 ANALYZE also reports the number of nonempty batches.
 
-A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Grouped aggregates can use any number of direct INTEGER, BIGINT, VARCHAR and TEXT columns as keys, including nullable text and mixed integer/text keys. Null key components group together. Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. The distinct sets retain one entry per different non-null value in each group.
+## Grouped aggregation
+
+Grouped aggregates can use direct INTEGER, BIGINT, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Null key components group together. DOUBLE grouping uses the row engine decimal comparison domain, so two distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
+
+For an IoT readings table with INTEGER `device_id`, TEXT `site` and DOUBLE `temperature`, a query can group by all three kinds of key.
 
 ```sql
-SELECT category, name, COUNT(*), COUNT(DISTINCT name), SUM(amount)
-FROM items
-GROUP BY category, name;
+SELECT site, device_id, temperature, COUNT(*)
+FROM sensor_readings
+GROUP BY site, device_id, temperature;
 ```
 
-Here `category` is an INTEGER column, `name` is TEXT, and `amount` is INTEGER, BIGINT or DOUBLE. A single text key is supported as well. Expression keys, DOUBLE keys and grouping sets use the row engine. Unsupported aggregate arguments, aggregate `FILTER` and unsupported distinct aggregates also fall back. `EXPLAIN` shows whether the grouped aggregate was lowered.
+`COUNT(DISTINCT temperature)` uses the row engine distinct-value equality for DOUBLE rather than the decimal comparison used for grouping. Consequently values that tie for grouping may still count separately as distinct inputs. The distinct set retains one entry per different non-null value in each group.
+
+```sql
+SELECT site, COUNT(DISTINCT temperature), AVG(temperature)
+FROM sensor_readings
+GROUP BY site;
+```
+
+Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Expression keys and grouping sets use the row engine. Unsupported aggregate arguments, aggregate `FILTER` and unsupported distinct aggregates also fall back. `EXPLAIN` shows whether the grouped aggregate was lowered.
 
 `SqlVectorizedScanBenchmarks` compares ordinary row execution with lowered scans,
 filtered projections and bounded pages using identical input and SQL.
@@ -112,3 +124,24 @@ These are managed allocations per operation on Windows x64 with .NET 10
 and BenchmarkDotNet in-process, two warmups and eight 100 ms iterations.
 The bounded query averaged 2.75 ms, 1.60 ms and 1.71 ms respectively.
 Full-sort timing was too variable to establish a speed advantage.
+
+## DOUBLE grouping measurements
+
+`SqlVectorizedDoubleGroupBenchmarks` verifies counts for 8,192 readings
+before measuring each execution mode. The fixture has 32 DOUBLE buckets,
+four devices per bucket and 256 distinct readings overall. All three queries
+count distinct DOUBLE values. The grouped queries also count rows.
+
+| Grouping | Row engine | Scalar batches | Automatic batches |
+| --- | ---: | ---: | ---: |
+| DOUBLE bucket | 71.02 KB | 72.72 KB | 72.72 KB |
+| DOUBLE bucket and INTEGER device | 145.75 KB | 147.64 KB | 147.64 KB |
+| Global count | 30.23 KB | 32.42 KB | 32.42 KB |
+
+These are managed allocations per query from a BenchmarkDotNet in-process
+short run on Windows x64 with .NET 10. An earlier batch implementation used
+a dictionary to look up each group's distinct set. It allocated 156.72 KB
+for the mixed-key query in automatic mode. Indexing the sets by consecutive
+group IDs saved 9.08 KB in that case. The row engine still allocated less
+on all three queries. Concurrent build activity affected elapsed times,
+so this run does not establish a throughput target.

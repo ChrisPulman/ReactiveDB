@@ -28,7 +28,7 @@ internal sealed partial class SqlVectorizedPlan
     private void EncodeGroups(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
     {
         var slots = _tupleSlots!;
-        var tuples = run.Tuples ??= new(slots.Count);
+        var tuples = run.Tuples ??= new(slots.Count, GroupComparer(slots));
         var lookup = tuples.Index.GetAlternateLookup<ReadOnlySpan<SqlGroupCell>>();
         var selected = selection.GetValueOrDefault().Span;
         var count = selection?.Length ?? scan.Count;
@@ -77,12 +77,30 @@ internal sealed partial class SqlVectorizedPlan
         }
     }
 
+    /// <summary>Uses the shared comparer unless a key needs floating point normalization.</summary>
+    /// <param name="slots">Ordered grouping slots.</param>
+    /// <returns>Comparer for this layout.</returns>
+    private SqlGroupCell.Comparer GroupComparer(List<int> slots)
+    {
+        bool[]? floating = null;
+        for (var position = 0; position < slots.Count; position++)
+        {
+            if (_columns[slots[position]].Kind == SqlVectorizedKind.Double)
+            {
+                (floating ??= new bool[slots.Count])[position] = true;
+            }
+        }
+
+        return floating is null ? TupleState.Equality : new SqlGroupCell.Comparer(floating);
+    }
+
     /// <summary>Per-execution group dictionary and reusable lane storage.</summary>
     /// <param name="width">Number of grouping expressions.</param>
-    private sealed class TupleState(int width)
+    /// <param name="comparer">Key equality for this layout.</param>
+    private sealed class TupleState(int width, SqlGroupCell.Comparer comparer)
     {
         /// <summary>Shared stateless comparer for all tuple dictionaries.</summary>
-        private static readonly SqlGroupCell.Comparer Equality = new();
+        internal static readonly SqlGroupCell.Comparer Equality = new();
 
         /// <summary>Gets the reusable candidate tuple.</summary>
         internal SqlGroupCell[] Buffer { get; } = new SqlGroupCell[width];
@@ -93,9 +111,9 @@ internal sealed partial class SqlVectorizedPlan
         /// <summary>Gets group identifiers by key.</summary>
         internal Dictionary<SqlGroupCell[], int> Index { get; } =
 #if NET11_0_OR_GREATER
-            [with(Equality)];
+            [with(comparer)];
 #else
-            new(Equality);
+            new(comparer);
 #endif
 
         /// <summary>Gets group identifiers by physical row for the current batch.</summary>
