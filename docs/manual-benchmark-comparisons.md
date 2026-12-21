@@ -35,3 +35,24 @@ artifact directory elsewhere before rerunning locally. Validate its rejection gu
 with `dotnet run --file scripts/BenchmarkComparison.cs -- --self-test`.
 
 For verified end-to-end read, write, join, aggregation and recovery workloads across two dataset sizes, see [End-to-end benchmark workloads](end-to-end-benchmarks.md).
+
+## Scalar token boundaries
+
+Use this local microbenchmark to compare the bounded scalar grammar with the
+scanner shared by expression parsing and alias detection.
+
+```console
+dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter "*SqlScalarTokenBenchmarks*" --job short --inProcess
+```
+
+Each operation walks an expression containing shifts, casts, arithmetic, a
+qualified column, an exponent and a string literal. On a shared Windows x64
+machine the .NET 10 short run measured 784 bytes per walk for the grammar and
+480 bytes for the scanner. The means were 1,488 ns and 926 ns respectively.
+Timing uncertainty overlapped, so use the allocation results for this comparison
+and repeat on dedicated hardware before setting latency targets.
+
+The scanner handles common ASCII tokens directly. Unicode continuations,
+quoted text, qualified names and complex numeric forms use the same bounded
+grammar as before. `SqlScalarTokenTests` compares token boundaries for printable
+ASCII pairs and representative longer inputs.

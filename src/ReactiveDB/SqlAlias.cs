@@ -59,9 +59,7 @@ internal static class SqlAlias
         {
             var rest = expression[offset..].TrimStart();
             var index = expression.Length - rest.Length;
-            var matches = SqlGrammar.ScalarToken.EnumerateMatches(rest);
-            _ = matches.MoveNext();
-            var token = rest[..matches.Current.Length].ToString();
+            var token = SqlScalarToken.Read(rest);
             offset = index + token.Length;
             depth += Depth(token);
             if (depth == 0 && operand && SqlGrammar.Precedence.TryGetValue(token, out var precedence) && precedence <= strength)

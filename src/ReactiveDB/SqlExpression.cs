@@ -161,8 +161,7 @@ internal sealed partial class SqlExpression<T>(
     internal void Advance()
     {
         var rest = text.AsSpan(_offset).TrimStart();
-        var tokens = SqlGrammar.ScalarToken.EnumerateMatches(rest);
-        _current = tokens.MoveNext() ? rest[..tokens.Current.Length].ToString() : string.Empty;
+        _current = SqlScalarToken.Read(rest);
         _offset = text.Length - rest.Length + _current.Length;
     }
 
