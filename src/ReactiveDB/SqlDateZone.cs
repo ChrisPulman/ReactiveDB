@@ -90,98 +90,83 @@ internal static class SqlDateZone
     /// <summary>Validates a bounded zone candidate before choosing an ambiguous suffix boundary.</summary>
     /// <param name="token">Candidate system timezone identifier.</param>
     /// <returns>Whether the name resolves.</returns>
-    internal static bool Known(ReadOnlySpan<char> token) => Zone(token.ToString()) is not null;
+    internal static bool Known(ReadOnlySpan<char> token) => Zone(token) is not null;
 
-    /// <summary>Parses a timezone token and resolves the absolute UTC instant.</summary>
-    /// <param name="text">Source text.</param>
-    /// <param name="format">SQL layout.</param>
-    /// <param name="position">Timezone directive position.</param>
-    /// <param name="selection">Cached complete-layout selector.</param>
-    /// <param name="read">Calendar reader with timezone replaced by a literal.</param>
+    /// <summary>Resolves a parsed wall clock to a UTC instant.</summary>
+    /// <param name="token">Timezone field in the original input.</param>
+    /// <param name="numeric">Whether a numeric offset is required.</param>
+    /// <param name="local">Parsed wall clock.</param>
     /// <returns>UTC instant or null.</returns>
-    internal static object? Parse(string text, string format, int position, SqlDateZoneSelection selection, Func<string, string, object?> read)
+    internal static object? Instant(ReadOnlySpan<char> token, bool numeric, object? local)
     {
-        const int directiveLength = 2;
-        var token = selection.Find(text);
-        if (token is null)
+        var wall = local switch
+        {
+            DateTime calendar => SqlExtendedTemporal.EpochNanoseconds(calendar),
+            NanosecondTimestamp exact => exact.NanosecondsSinceUnixEpoch,
+            Int128 extended => extended,
+            _ => (Int128?)null,
+        };
+        if (wall is null || !Offset(token, numeric, wall.Value, out var offset))
         {
             return null;
         }
 
-        var numeric = format[position + 1] == 'z';
-        var layout = string.Concat(format.AsSpan(0, position), "!", format.AsSpan(position + directiveLength));
-        return Instant(text, layout, token.Value.Start, token.Value.Length, numeric, read);
-    }
-
-    /// <summary>Attempts one token boundary while preserving surrounding literal text.</summary>
-    /// <param name="text">Input timestamp.</param>
-    /// <param name="layout">Layout with a placeholder.</param>
-    /// <param name="position">Token start.</param>
-    /// <param name="length">Token length.</param>
-    /// <param name="numeric">Whether the token is an offset.</param>
-    /// <param name="read">Calendar parser.</param>
-    /// <returns>Validated instant or null.</returns>
-    private static object? Instant(string text, string layout, int position, int length, bool numeric, Func<string, string, object?> read)
-    {
-        var local = read(string.Concat(text.AsSpan(0, position), "!", text.AsSpan(position + length)), layout);
-        var wall = Wall(local);
-        if (wall is null || !Offset(text[position..(position + length)], numeric, wall.Value, out var offset))
+        var adjusted = wall.Value - offset;
+        if (local is NanosecondTimestamp)
         {
-            return null;
-        }
-
-        if (local is NanosecondTimestamp exact)
-        {
-            var adjusted = exact.NanosecondsSinceUnixEpoch - ((Int128)offset.Ticks * SqlExtendedTemporal.NanosPerTick);
             return adjusted <= long.MinValue || adjusted >= long.MaxValue ? null : new NanosecondTimestamp(adjusted, true);
         }
 
-        var ticks = wall.Value.Ticks - offset.Ticks;
-        return ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks
-            ? null
-            : new DateTimeOffset(new DateTime(ticks, DateTimeKind.Utc));
+        return Finish(adjusted, local is DateTime);
     }
 
-    /// <summary>Obtains a calendar for clocks that an offset of less than a day can bring into range.</summary>
-    /// <param name="value">Exact parsed wall clock.</param>
-    /// <returns>Calendar value, or null when no permitted offset can produce a finite nanosecond instant.</returns>
-    private static DateTime? Wall(object? value)
+    /// <summary>Checks the adjusted finite range before constructing an instant.</summary>
+    /// <param name="adjusted">UTC epoch nanoseconds.</param>
+    /// <param name="calendar">Whether the original parser supplied a CLR calendar.</param>
+    /// <returns>UTC instant or null outside the finite timestamp range.</returns>
+    private static object? Finish(Int128 adjusted, bool calendar)
     {
-        if (value is not NanosecondTimestamp nanos)
+        if (calendar)
         {
-            return value as DateTime?;
+            var ticks = SqlExtendedTemporal.FloorDivide(adjusted, SqlExtendedTemporal.NanosPerTick) + DateTime.UnixEpoch.Ticks;
+            if (ticks >= DateTime.MinValue.Ticks && ticks <= DateTime.MaxValue.Ticks)
+            {
+                return new DateTimeOffset((long)ticks, TimeSpan.Zero);
+            }
         }
 
-        var count = nanos.NanosecondsSinceUnixEpoch;
-        if (count <= (Int128)long.MinValue - SqlExtendedTemporal.NanosPerDay || count >= (Int128)long.MaxValue + SqlExtendedTemporal.NanosPerDay)
-        {
-            return null;
-        }
-
-        var ticks = SqlExtendedTemporal.FloorDivide(count, SqlExtendedTemporal.NanosPerTick) + DateTime.UnixEpoch.Ticks;
-        return new DateTime((long)ticks, DateTimeKind.Unspecified);
+        var count = SqlExtendedTemporal.FloorDivide(adjusted, SqlExtendedTemporal.NanosPerMicrosecond);
+        return count <= long.MinValue || count >= long.MaxValue
+            ? null
+            : SqlExtendedTemporal.FromCount((long)count, SqlTemporalUnit.Instant);
     }
 
-    /// <summary>Validates an offset or named timezone for a local calendar value.</summary>
+    /// <summary>Validates an offset or named timezone for a local epoch value.</summary>
     /// <param name="token">Timezone field.</param>
     /// <param name="numeric">Whether an explicit numeric offset is required.</param>
-    /// <param name="local">Wall clock timestamp.</param>
-    /// <param name="offset">Resolved UTC offset.</param>
-    /// <returns>Whether recognized.</returns>
-    private static bool Offset(string token, bool numeric, DateTime local, out TimeSpan offset)
+    /// <param name="local">Wall clock epoch nanoseconds.</param>
+    /// <param name="offset">Resolved UTC offset in nanoseconds.</param>
+    /// <returns>Whether recognized and outside a skipped local interval.</returns>
+    private static bool Offset(ReadOnlySpan<char> token, bool numeric, Int128 local, out long offset)
     {
+        offset = default;
         if (numeric)
         {
-            return NumericOffset(token, out offset);
+            if (!NumericOffset(token, out var parsed))
+            {
+                return false;
+            }
+
+            offset = parsed.Ticks * SqlExtendedTemporal.NanosPerTick;
+            return true;
         }
 
-        offset = default;
         if (Zone(token) is not { } zone)
         {
             return false;
         }
 
-        offset = TimeSpan.FromTicks(zone.LocalOffset(SqlExtendedTemporal.EpochNanoseconds(local), out var gap) / SqlExtendedTemporal.NanosPerTick);
+        offset = zone.LocalOffset(local, out var gap);
         return !gap;
     }
 
@@ -189,21 +174,22 @@ internal static class SqlDateZone
     /// <param name="token">Timezone token.</param>
     /// <returns>Zone, or null when unknown.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static SqlZoneRules? Zone(string token) => SqlZoneRules.Find(Aliases.GetValueOrDefault(token, token));
+    private static SqlZoneRules? Zone(ReadOnlySpan<char> token) =>
+        Aliases.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(token, out var alias) ? SqlZoneRules.Find(alias) : SqlZoneRules.FindToken(token);
 
     /// <summary>Validates a signed numeric UTC offset.</summary>
     /// <param name="token">Offset text.</param>
     /// <param name="offset">Parsed offset.</param>
     /// <returns>Whether recognized.</returns>
-    private static bool NumericOffset(string token, out TimeSpan offset)
+    private static bool NumericOffset(ReadOnlySpan<char> token, out TimeSpan offset)
     {
         const int hoursPerDay = 24;
         const int minutesPerHour = 60;
         const int hourWidth = 2;
         const int shortWidth = 3;
         offset = default;
-        var hours = int.Parse(token.AsSpan(1, hourWidth), CultureInfo.InvariantCulture);
-        var minutes = token.Length == shortWidth ? 0 : int.Parse(token.AsSpan(token.Length - hourWidth), CultureInfo.InvariantCulture);
+        var hours = int.Parse(token.Slice(1, hourWidth), CultureInfo.InvariantCulture);
+        var minutes = token.Length == shortWidth ? 0 : int.Parse(token.Slice(token.Length - hourWidth), CultureInfo.InvariantCulture);
         if (hours >= hoursPerDay || minutes >= minutesPerHour)
         {
             return false;

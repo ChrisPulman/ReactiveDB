@@ -104,6 +104,12 @@ internal sealed class SqlZoneRules
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static SqlZoneRules? Find(string name) => Table.Zones.GetValueOrDefault(name)?.Rules;
 
+    /// <summary>Looks up an input field without allocating a zone name.</summary>
+    /// <param name="name">Timezone identifier.</param>
+    /// <returns>Rules or null for an unknown zone.</returns>
+    internal static SqlZoneRules? FindToken(ReadOnlySpan<char> name) =>
+        Table.Zones.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var entry) ? entry.Rules : null;
+
     /// <summary>Finds the offset in effect at an instant.</summary>
     /// <param name="utc">Epoch nanoseconds.</param>
     /// <returns>Offset east of UTC in nanoseconds.</returns>

@@ -72,6 +72,18 @@ internal static class SqlExtendedDateParse
 
         /// <summary>Bit set of numeric slots already read.</summary>
         Seen = 9,
+
+        /// <summary>ISO week year.</summary>
+        IsoYear = 10,
+
+        /// <summary>Week index.</summary>
+        Week = 11,
+
+        /// <summary>Sunday-based weekday.</summary>
+        Weekday = 12,
+
+        /// <summary>Week numbering directive.</summary>
+        WeekUnit = 13,
     }
 
     /// <summary>Parses text that must match the whole layout.</summary>
@@ -83,8 +95,9 @@ internal static class SqlExtendedDateParse
     internal static object? Parse(string text, string format, bool nanoseconds, bool deferRange = false)
     {
         const int defaultYear = 1900;
-        const int slots = 10;
+        const int slots = 14;
         Span<long> fields = stackalloc long[slots];
+        fields.Clear();
         fields[(int)Slot.Year] = defaultYear;
         fields[(int)Slot.Month] = 1;
         fields[(int)Slot.Day] = 1;
@@ -97,11 +110,17 @@ internal static class SqlExtendedDateParse
 
         try
         {
-            var nanos = ((Int128)Day(fields) * SqlExtendedTemporal.NanosPerDay) + (Hour(fields) * SqlExtendedTemporal.NanosPerHour)
+            var date = Day(fields);
+            if (!MatchesWeekday(date, fields))
+            {
+                return null;
+            }
+
+            var nanos = ((Int128)date * SqlExtendedTemporal.NanosPerDay) + (Hour(fields) * SqlExtendedTemporal.NanosPerHour)
                 + (fields[(int)Slot.Minute] * SqlExtendedTemporal.NanosPerMinute) + (fields[(int)Slot.Second] * SqlExtendedTemporal.NanosPerSecond) + fields[(int)Slot.Fraction];
             if (deferRange)
             {
-                return new NanosecondTimestamp(nanos, false);
+                return nanoseconds ? new NanosecondTimestamp(nanos, false) : (object)nanos;
             }
 
             return nanoseconds
@@ -114,6 +133,17 @@ internal static class SqlExtendedDateParse
         }
     }
 
+    /// <summary>Checks the supplied weekday of an explicit calendar date.</summary>
+    /// <param name="date">Epoch day.</param>
+    /// <param name="fields">Parsed date fields.</param>
+    /// <returns>Whether the weekday matches or is absent.</returns>
+    private static bool MatchesWeekday(long date, ReadOnlySpan<long> fields)
+    {
+        const int daysInWeek = 7;
+        return (fields[(int)Slot.Seen] & (1L << (int)Slot.Weekday)) == 0
+            || fields[(int)Slot.Weekday] == (SqlIsoCalendar.MondayIndex(date) + 1) % daysInWeek;
+    }
+
     /// <summary>Finds the epoch day from a calendar date or a day of the year.</summary>
     /// <param name="fields">Parsed fields.</param>
     /// <returns>Epoch day.</returns>
@@ -122,6 +152,11 @@ internal static class SqlExtendedDateParse
     {
         var year = fields[(int)Slot.Year];
         var dayOfYear = fields[(int)Slot.DayOfYear];
+        if (fields[(int)Slot.WeekUnit] != 0 || (fields[(int)Slot.Seen] & (1L << (int)Slot.IsoYear)) != 0)
+        {
+            return WeekDay(fields);
+        }
+
         if (dayOfYear < 0)
         {
             return SqlGregorian.Days(year, (int)fields[(int)Slot.Month], (int)fields[(int)Slot.Day]);
@@ -129,6 +164,60 @@ internal static class SqlExtendedDateParse
 
         var day = SqlGregorian.Days(year, 1, 1) + dayOfYear - 1;
         return SqlGregorian.Fields(day).Year == year ? day : throw new FormatException("Day of year is outside the year.");
+    }
+
+    /// <summary>Resolves a complete week layout and rejects competing calendar fields.</summary>
+    /// <param name="fields">Parsed fields.</param>
+    /// <returns>Epoch day.</returns>
+    /// <exception cref="FormatException">The layout is incomplete or conflicting.</exception>
+    private static long WeekDay(ReadOnlySpan<long> fields)
+    {
+        var seen = fields[(int)Slot.Seen];
+        var unit = (char)fields[(int)Slot.WeekUnit];
+        var iso = unit is default(char) or 'V';
+        const long calendar = (1L << (int)Slot.Month) | (1L << (int)Slot.Day) | (1L << (int)Slot.DayOfYear);
+        var required = 1L << (int)(iso ? Slot.IsoYear : Slot.Year);
+        var forbidden = calendar | (1L << (int)(iso ? Slot.Year : Slot.IsoYear));
+        if ((seen & required) != required || (seen & forbidden) != 0)
+        {
+            throw new FormatException("Conflicting or incomplete week date layout.");
+        }
+
+        var weekday = unit == 'U' ? 0 : 1;
+        if ((seen & (1L << (int)Slot.Weekday)) != 0)
+        {
+            weekday = (int)fields[(int)Slot.Weekday];
+        }
+
+        var week = unit == default ? 1 : (int)fields[(int)Slot.Week];
+        return SqlExtendedWeeks.Day(fields[(int)Slot.Year], fields[(int)Slot.IsoYear], iso ? 'V' : unit, week, weekday);
+    }
+
+    /// <summary>Reads a week number or weekday and preserves its numbering convention.</summary>
+    /// <param name="text">Input.</param>
+    /// <param name="position">Input position.</param>
+    /// <param name="code">Week directive.</param>
+    /// <param name="plain">Whether padding is optional.</param>
+    /// <param name="fields">Parsed fields.</param>
+    /// <returns>Whether a unique valid field was read.</returns>
+    private static bool Week(string text, ref int position, char code, bool plain, Span<long> fields)
+    {
+        const int daysPerWeek = 7;
+        var weekday = code is 'u' or 'w';
+        if (!Once(text, ref position, new(weekday ? Slot.Weekday : Slot.Week, weekday ? 1 : TwoDigits), plain, fields))
+        {
+            return false;
+        }
+
+        if (!weekday)
+        {
+            fields[(int)Slot.WeekUnit] = code;
+            return true;
+        }
+
+        var value = fields[(int)Slot.Weekday];
+        fields[(int)Slot.Weekday] = value % daysPerWeek;
+        return code == 'u' ? value is >= 1 and <= daysPerWeek : value < daysPerWeek;
     }
 
     /// <summary>Converts a 12-hour clock to 24 hours.</summary>
@@ -194,19 +283,39 @@ internal static class SqlExtendedDateParse
     /// <param name="layout">Padding and adjacency of the field.</param>
     /// <param name="fields">Parsed fields.</param>
     /// <returns>Whether the field matched.</returns>
-    private static bool Field(string text, ref int position, char code, Shape layout, Span<long> fields)
-    {
-        if (Numeric.TryGetValue(code, out var numeric))
-        {
-            return Once(text, ref position, numeric, layout.Plain, fields);
-        }
+    private static bool Field(string text, ref int position, char code, Shape layout, Span<long> fields) =>
+        Numeric.TryGetValue(code, out var numeric)
+            ? Once(text, ref position, numeric, layout.Plain, fields)
+            : Directive(text, ref position, code, layout, fields);
 
-        return code switch
+    /// <summary>Reads a field that requires more than a fixed numeric slot.</summary>
+    /// <param name="text">Input.</param>
+    /// <param name="position">Current offset.</param>
+    /// <param name="code">Calendar directive.</param>
+    /// <param name="layout">Padding and adjacency.</param>
+    /// <param name="fields">Parsed values.</param>
+    /// <returns>Whether the directive matched.</returns>
+    private static bool Directive(string text, ref int position, char code, Shape layout, Span<long> fields) =>
+        code switch
         {
-            'Y' => Year(text, ref position, layout.Compact ? CompactYearDigits : YearDigits, fields),
+            'Y' or 'G' => Year(text, ref position, code, layout, fields),
+            'V' or 'U' or 'W' or 'u' or 'w' => Week(text, ref position, code, layout.Plain, fields),
             'y' => ShortYear(text, ref position, fields),
             'g' or 'f' or 'n' => Fraction(text, ref position, code, fields),
             'p' => Meridiem(text, ref position, fields),
+            _ => Composite(text, ref position, code, fields),
+        };
+
+    /// <summary>Reads a composite calendar or literal field.</summary>
+    /// <param name="text">Input.</param>
+    /// <param name="position">Current offset.</param>
+    /// <param name="code">Calendar directive.</param>
+    /// <param name="fields">Parsed values.</param>
+    /// <returns>Whether the directive matched.</returns>
+    private static bool Composite(string text, ref int position, char code, Span<long> fields) =>
+        code switch
+        {
+            'a' or 'A' => NamedDay(text, ref position, code, fields),
             'b' or 'h' or 'B' => Month(text, ref position, fields),
             'T' or 'X' => Read(text, ref position, "%H:%M:%S", fields),
             'x' => Read(text, ref position, "%Y-%m-%d", fields),
@@ -214,7 +323,6 @@ internal static class SqlExtendedDateParse
             '%' => Literal(text, ref position),
             _ => false,
         };
-    }
 
     /// <summary>Reads a numeric field that may appear only once.</summary>
     /// <param name="text">Input.</param>
@@ -249,15 +357,23 @@ internal static class SqlExtendedDateParse
     /// <summary>Reads a signed astronomical year of at least four digits.</summary>
     /// <param name="text">Input.</param>
     /// <param name="position">Input position.</param>
-    /// <param name="digits">Largest digit count.</param>
+    /// <param name="code">Calendar or ISO year directive.</param>
+    /// <param name="layout">Year width policy.</param>
     /// <param name="fields">Parsed fields.</param>
     /// <returns>Whether a year was present.</returns>
-    private static bool Year(string text, ref int position, int digits, Span<long> fields)
+    private static bool Year(string text, ref int position, char code, Shape layout, Span<long> fields)
     {
+        var slot = code == 'Y' ? Slot.Year : Slot.IsoYear;
+        if ((fields[(int)Slot.Seen] & (1L << (int)slot)) != 0)
+        {
+            return false;
+        }
+
+        fields[(int)Slot.Seen] |= 1L << (int)slot;
         var negative = position < text.Length && text[position] == '-';
         position += negative ? 1 : 0;
-        var read = Number(text, ref position, CompactYearDigits, digits, out var magnitude);
-        fields[(int)Slot.Year] = negative ? -magnitude : magnitude;
+        var read = Number(text, ref position, CompactYearDigits, layout.Compact ? CompactYearDigits : YearDigits, out var magnitude);
+        fields[(int)slot] = negative ? -magnitude : magnitude;
         return read;
     }
 
@@ -268,6 +384,12 @@ internal static class SqlExtendedDateParse
     /// <returns>Whether two digits were present.</returns>
     private static bool ShortYear(string text, ref int position, Span<long> fields)
     {
+        if ((fields[(int)Slot.Seen] & 1L) != 0)
+        {
+            return false;
+        }
+
+        fields[(int)Slot.Seen] |= 1L;
         const int twentiethCentury = 1900;
         const int twentyFirstCentury = 2000;
         var read = Number(text, ref position, TwoDigits, TwoDigits, out var year);
@@ -341,6 +463,37 @@ internal static class SqlExtendedDateParse
         return meridiem != 0;
     }
 
+    /// <summary>Reads a full or abbreviated invariant weekday without allocating arrays.</summary>
+    /// <param name="text">Input.</param>
+    /// <param name="position">Current offset.</param>
+    /// <param name="code">Weekday format code.</param>
+    /// <param name="fields">Parsed fields.</param>
+    /// <returns>Whether a weekday matched once.</returns>
+    private static bool NamedDay(string text, ref int position, char code, Span<long> fields)
+    {
+        const long mask = 1L << (int)Slot.Weekday;
+        if ((fields[(int)Slot.Seen] & mask) != 0)
+        {
+            return false;
+        }
+
+        for (var day = DayOfWeek.Sunday; day <= DayOfWeek.Saturday; day++)
+        {
+            var name = code == 'a' ? Names.GetAbbreviatedDayName(day) : Names.GetDayName(day);
+            if (!text.AsSpan(position).StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            position += name.Length;
+            fields[(int)Slot.Seen] |= mask;
+            fields[(int)Slot.Weekday] = (long)day;
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Reads an invariant English full or abbreviated month name.</summary>
     /// <param name="text">Input.</param>
     /// <param name="position">Input position.</param>
@@ -359,6 +512,7 @@ internal static class SqlExtendedDateParse
             }
 
             position += name.Length;
+            fields[(int)Slot.Seen] |= 1L << (int)Slot.Month;
             fields[(int)Slot.Month] = month + 1;
             return true;
         }
