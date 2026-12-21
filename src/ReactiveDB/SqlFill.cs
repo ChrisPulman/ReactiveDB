@@ -14,9 +14,16 @@ internal static class SqlFill<T>
     /// <param name="order">Window ordering.</param>
     /// <param name="columns">Source accessors.</param>
     /// <param name="outer">Outer scope.</param>
+    /// <param name="declaration">Bound sample declaration preserved by interpolation.</param>
     /// <returns>Bound interpolation.</returns>
     /// <exception cref="FormatException">Invalid arity or ordering.</exception>
-    internal static Func<CancellationToken, SqlWindowCall<T>> Bind(string name, string arguments, SqlOrderedValues<T>.Term[] order, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
+    internal static Func<CancellationToken, SqlWindowCall<T>> Bind(
+        string name,
+        string arguments,
+        SqlOrderedValues<T>.Term[] order,
+        Dictionary<string, Func<T, object?>> columns,
+        SqlCorrelation? outer,
+        out string? declaration)
     {
         var ordering = SqlGrammar.SplitOrdering(ref arguments);
         var terms = ordering is null ? order : SqlOrderedValues<T>.Bind(ordering, columns, string.Empty, false, outer: outer);
@@ -26,6 +33,7 @@ internal static class SqlFill<T>
         }
 
         var value = new SqlExpression<T>(arguments, columns) { Outer = outer }.Bind();
+        declaration = SqlTypeInspection.Declaration(value);
         return token =>
         {
             var index = new SqlFillIndex<T>(value, terms[0].Read!, token);

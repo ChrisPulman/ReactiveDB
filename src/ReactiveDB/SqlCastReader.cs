@@ -12,11 +12,14 @@ namespace ReactiveDB;
 /// <param name="tolerant">Return null on conversion failure.</param>
 internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, object?> convert, string declaration, bool tolerant)
 {
+    /// <summary>SQL text declaration.</summary>
+    private const string TextType = "VARCHAR";
+
     /// <summary>SQL variant declaration.</summary>
     private const string VariantType = "VARIANT";
 
     /// <summary>Skips an intermediate wrapper when a cast consumes a variant child.</summary>
-    private readonly Func<T, object?> _input = input.Target is SqlVariantExtraction<T> extraction && declaration is not (VariantType or "VARCHAR")
+    private readonly Func<T, object?> _input = input.Target is SqlVariantExtraction<T> extraction && declaration is not (VariantType or TextType)
         ? extraction.ReadValue
         : input;
 
@@ -68,6 +71,7 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
         SqlStructReader<T> record => record.Declaration(),
         SqlLiteralReader<T> literal => literal.Declaration(),
         SqlDeclaredReader<T> declared => declared.Declaration,
+        SqlCollatedReader<T> => TextType,
         SqlVariantExtraction<T> => VariantType,
         SqlCastReader<T> reader => reader.Declaration,
         _ => null,
@@ -92,7 +96,7 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
             }
 
             value = variant.Value;
-            if (Declaration == "VARCHAR" && value is IReadOnlyDictionary<string, object?> or IReadOnlyList<object?>)
+            if (Declaration == TextType && value is IReadOnlyDictionary<string, object?> or IReadOnlyList<object?>)
             {
                 return SqlVariantText.Render(value);
             }

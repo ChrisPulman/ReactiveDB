@@ -1,0 +1,50 @@
+# Reduction result schemas
+
+`CREATE TABLE ... AS SELECT` (CTAS) uses a known input declaration to determine the declared type of supported grouped and windowed reductions. The declaration is available even when the query returns no rows or only null results. Use `DESCRIBE` on the created table to inspect its persisted columns. CTAS copies query results, not source constraints.
+
+For `SUM` with a known numeric input, the result declaration is determined as follows.
+
+| Input declaration | CTAS declaration |
+| --- | --- |
+| `BOOLEAN`, signed integers through `HUGEINT`, and unsigned integers through `UBIGINT` | `HUGEINT` |
+| `UHUGEINT` or `BIGNUM` | `BIGNUM` |
+| `DECIMAL(p,s)` | `DECIMAL(38,s)` |
+| `FLOAT` or `DOUBLE` | `DOUBLE` |
+
+`AVG` of a known numeric input declares `DOUBLE`. `COUNT` declares `BIGINT`. Supported variance, standard deviation, covariance, correlation and regression-valued reductions declare `DOUBLE`, while `REGR_COUNT` declares `UINTEGER` for paired regression counts.
+
+```sql
+CREATE TABLE measurements (device INTEGER, amount DECIMAL(9,2), pulses BIGINT);
+CREATE TABLE device_totals AS
+SELECT device, SUM(amount) AS total, SUM(pulses) AS pulse_total,
+       AVG(amount) AS average_amount, COUNT(*) AS samples
+FROM measurements GROUP BY device;
+DESCRIBE device_totals;
+```
+
+In this example `total` is `DECIMAL(38,2)`, `pulse_total` is `HUGEINT`, `average_amount` is `DOUBLE`, and `samples` is `BIGINT`, even if `measurements` is empty.
+
+## Values and windows
+
+When the argument declaration is known, value-preserving aggregates such as `MIN`, `MAX`, `FIRST`, `LAST`, `ANY_VALUE` and `MODE` retain it. `LIST` and `ARRAY_AGG` retain it as the element type of an array declaration. These rules also apply when those aggregates use `OVER`.
+
+Ranking functions `ROW_NUMBER`, `RANK`, `DENSE_RANK` and `NTILE` declare `BIGINT`. `PERCENT_RANK` and `CUME_DIST` declare `DOUBLE`. Navigation functions such as `FIRST_VALUE`, `LAST_VALUE` and `NTH_VALUE` retain a known argument declaration. `LAG` and `LEAD` retain it when there is no default or when the default has the same known declaration. A different or unknown default can leave the output declaration unknown.
+
+```sql
+CREATE TABLE windowed_measurements AS
+SELECT device, amount,
+       SUM(amount) OVER (PARTITION BY device ORDER BY pulses) AS running_total,
+       ROW_NUMBER() OVER (PARTITION BY device ORDER BY pulses) AS sequence_number,
+       LAG(amount) OVER (PARTITION BY device ORDER BY pulses) AS previous_amount,
+       LIST(pulses) OVER (PARTITION BY device ORDER BY pulses) AS pulse_history
+FROM measurements;
+DESCRIBE windowed_measurements;
+```
+
+The declared types of `running_total`, `sequence_number`, `previous_amount` and `pulse_history` are `DECIMAL(38,2)`, `BIGINT`, `DECIMAL(9,2)` and `BIGINT[]` respectively. The window frame and null handling still determine the values in each row.
+
+## Declarations and expression values
+
+The CTAS declaration describes the destination column. It is separate from the CLR carrier used while evaluating a SQL expression. For example, an ordinary numeric `SUM` or `AVG` expression can produce a `decimal` value during evaluation, while its CTAS column is declared as shown above. Creating the table applies its declared type to the stored result. Storing a `DOUBLE` can round large integers or decimal fractions. Use an explicit decimal cast around the aggregate when the destination needs a particular decimal scale.
+
+These rules require a known supported input declaration. An expression whose declaration cannot be resolved continues to use the normal observed-value inference rules. An empty or all-null expression with no known declaration falls back to `INTEGER`; an observed empty list without a known element type falls back to `INTEGER[]`. An explicit cast can supply a declaration when appropriate. See [SQL queries](Queries.md) and [window expressions](WindowExpressions.md) for query and frame behavior.

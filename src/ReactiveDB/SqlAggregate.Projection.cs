@@ -1,0 +1,65 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Retains bound aggregate arguments and static result declarations.</summary>
+internal sealed partial class SqlAggregate<T>
+{
+    /// <summary>Stores a bound expression.</summary>
+    /// <param name="Operation">Function name.</param>
+    /// <param name="Read">Value accessor.</param>
+    /// <param name="Distinct">Whether duplicate inputs are ignored.</param>
+    /// <param name="Filter">Optional row predicate applied before evaluating the argument.</param>
+    /// <param name="Separator">String concatenation delimiter.</param>
+    /// <param name="Terms">Ordering for an order-sensitive reduction.</param>
+    /// <param name="Second">Independent expression for paired statistics.</param>
+    /// <param name="Quantile">Bound fractions and sampling policy for quantile reductions.</param>
+    /// <param name="ArgLimit">Maximum associated values, or zero for scalar result.</param>
+    private readonly record struct Projection(
+        string Operation,
+        Func<T, object?> Read,
+        bool Distinct,
+        Func<T, bool?>? Filter,
+        string? Separator = null,
+        SqlOrderedValues<T>.Term[]? Terms = null,
+        Func<T, object?>? Second = null,
+        SqlQuantile? Quantile = null,
+        int ArgLimit = 0)
+    {
+        /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
+        internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
+
+        /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
+        internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
+
+        /// <summary>Derives result types fixed by the operation or preserved from the argument so empty and all-null groups keep their declared type.</summary>
+        /// <returns>Result declaration, or null when the argument type or operation result type is unknown.</returns>
+        internal string? Declaration()
+        {
+            if (Operation == TextOperation)
+            {
+                return "VARCHAR";
+            }
+
+            if (Operation == "SEM")
+            {
+                return "DOUBLE";
+            }
+
+            var input = SqlCastReader<T>.TypeOf(Read.Target);
+            if (ValueOperations.Contains(Operation))
+            {
+                return input;
+            }
+
+            if (Operation == ListOperation)
+            {
+                return input is null ? null : $"{input}[]";
+            }
+
+            return SqlReductionType.Resolve(Operation, input);
+        }
+    }
+}

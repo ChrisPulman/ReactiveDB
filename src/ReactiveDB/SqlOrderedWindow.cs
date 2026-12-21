@@ -24,24 +24,24 @@ internal sealed class SqlOrderedWindow<T>
     /// <param name="name">Output label.</param>
     /// <param name="kind">Normalized function name.</param>
     /// <param name="arguments">Value and optional ordinal.</param>
-    /// <param name="ordering">Secondary sort terms.</param>
-    /// <param name="ignore">Skip null values.</param>
+    /// <param name="options">Secondary sort terms and whether to skip null values.</param>
     /// <param name="columns">Input bindings.</param>
     /// <param name="outer">Enclosing scope.</param>
+    /// <param name="declaration">Bound value declaration for the selected result.</param>
     /// <returns>Execution factory.</returns>
     /// <exception cref="FormatException">Invalid argument count or missing sort key.</exception>
     internal static Func<CancellationToken, SqlWindowCall<T>> Bind(
         string name,
         string kind,
         string arguments,
-        string ordering,
-        bool ignore,
+        (string Ordering, bool Ignore) options,
         Dictionary<string, Func<T, object?>> columns,
-        SqlCorrelation? outer)
+        SqlCorrelation? outer,
+        out string? declaration)
     {
         const int nthArity = 2;
         var args = SqlGrammar.Split(arguments);
-        if (ordering.Length == 0 || args.Length != (kind == "NTH_VALUE" ? nthArity : 1))
+        if (options.Ordering.Length == 0 || args.Length != (kind == "NTH_VALUE" ? nthArity : 1))
         {
             throw new FormatException("Invalid ordered window arguments.");
         }
@@ -49,7 +49,8 @@ internal sealed class SqlOrderedWindow<T>
         var ordinal = args.Length == nthArity ? SqlWindowOrdinal.Bind(args[1], columns, outer) : null;
         var last = kind == "LAST_VALUE";
         var read = new SqlExpression<T>(args[0], columns) { Outer = outer }.Bind();
-        var terms = SqlOrderedValues<T>.Bind(ordering, columns, string.Empty, false, outer: outer);
+        declaration = SqlTypeInspection.Declaration(read);
+        var terms = SqlOrderedValues<T>.Bind(options.Ordering, columns, string.Empty, false, outer: outer);
         return token =>
         {
             var index = new SqlOrderedWindow<T>();
@@ -57,7 +58,7 @@ internal sealed class SqlOrderedWindow<T>
             {
                 if (frame.Start != index._start)
                 {
-                    index.Build(frame, terms, read, ignore, token);
+                    index.Build(frame, terms, read, options.Ignore, token);
                 }
 
                 return index.Select(frame, ordinal?.Invoke(frame.At(frame.Position)) ?? 1, last);

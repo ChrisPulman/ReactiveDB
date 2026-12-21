@@ -12,6 +12,9 @@ namespace ReactiveDB;
 /// <param name="Evaluate">Bound evaluator.</param>
 internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall<T>.Frame, object?> Evaluate)
 {
+    /// <summary>Gets the exact known result declaration, or null for inferred output.</summary>
+    internal string? Declaration { get; init; }
+
     /// <summary>Resolves arguments and validates function arity.</summary>
     /// <param name="name">Output alias.</param>
     /// <param name="function">Function identifier.</param>
@@ -34,13 +37,13 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
                 "PERCENT_RANK" => static f => f.End - f.Start == 1 ? 0D : (double)(f.First - f.Start) / (f.End - f.Start - 1),
                 "CUME_DIST" => static f => (double)(f.After - f.Start) / (f.End - f.Start),
                 _ => throw new FormatException("Expected a ranking function without arguments."),
-            });
+            }) { Declaration = kind is "PERCENT_RANK" or "CUME_DIST" ? "DOUBLE" : "BIGINT" };
         }
 
         if (kind == "NTILE" && args.Length == 1)
         {
             var buckets = SqlWindowOrdinal.Bind(args[0], columns, outer);
-            return new(name, f => f.Tile(buckets(f.At(f.Position))));
+            return new(name, f => f.Tile(buckets(f.At(f.Position)))) { Declaration = "BIGINT" };
         }
 
         return BindValue(name, kind, args, columns, outer);
@@ -58,6 +61,7 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
     {
         const int maxArguments = 3;
         var read = new SqlExpression<T>(args[0], columns) { Outer = outer }.Bind();
+        var declaration = SqlCastReader<T>.TypeOf(read.Target);
         if (kind is "LAG" or "LEAD" && args.Length <= maxArguments)
         {
             var offset = args.Length == 1 ? null : new SqlExpression<T>(args[1], columns) { Outer = outer }.Bind();
@@ -68,7 +72,7 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
                 var distance = offset is null ? 1 : SqlWindowOffset.Read(offset(f.At(f.Position)));
                 var target = (long)f.Position + ((long)direction * distance);
                 return target >= f.Start && target < f.End ? read(f.At((int)target)) : fallback?.Invoke(f.At(f.Position));
-            });
+            }) { Declaration = CompatibleDeclaration(declaration, fallback) };
         }
 
         if (kind == "NTH_VALUE" && args.Length == 2)
@@ -78,7 +82,7 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
             {
                 var position = ordinal(f.At(f.Position));
                 return position <= f.Length ? read(f.At(f.Gap.Map(f.Lower + (position - 1)))) : null;
-            });
+            }) { Declaration = declaration };
         }
 
         return new(name, (kind, args.Length) switch
@@ -86,8 +90,15 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
             ("FIRST_VALUE", 1) => f => f.Length == 0 ? null : read(f.At(f.Gap.Map(f.Lower))),
             ("LAST_VALUE", 1) => f => f.Length == 0 ? null : read(f.At(f.Gap.Map(f.Lower + f.Length - 1))),
             _ => throw new FormatException("Invalid window function or argument count."),
-        });
+        }) { Declaration = declaration };
     }
+
+    /// <summary>Retains a result declaration only when its optional default agrees.</summary>
+    /// <param name="declaration">Value reader declaration.</param>
+    /// <param name="fallback">Optional default reader.</param>
+    /// <returns>The safe declaration, or null for inference.</returns>
+    private static string? CompatibleDeclaration(string? declaration, Func<T, object?>? fallback) =>
+        fallback is null || string.Equals(declaration, SqlCastReader<T>.TypeOf(fallback.Target), StringComparison.OrdinalIgnoreCase) ? declaration : null;
 
     /// <summary>Position, partition bounds and peer bounds with exclusive ends.</summary>
     /// <param name="Rows">Filtered source.</param>

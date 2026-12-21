@@ -28,6 +28,29 @@ internal static class SqlMath
             _ => Numeric(left, right, operation),
         };
 
+    /// <summary>Retains text concatenation declarations and operand comparison policies.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <param name="reader">Existing concatenation kernel.</param>
+    /// <returns>The kernel with available scalar text metadata.</returns>
+    internal static Func<T, object?> Concatenation<T>(Func<T, object?> left, Func<T, object?> right, Func<T, object?> reader)
+    {
+        var first = SqlTypeInspection.Declaration(left);
+        var second = SqlTypeInspection.Declaration(right);
+        if (!IsScalarTextOperand(first) || !IsScalarTextOperand(second))
+        {
+            return reader;
+        }
+
+        var leftPolicy = SqlCollatedReader<T>.Policy(left);
+        var rightPolicy = SqlCollatedReader<T>.Policy(right);
+        var declared = SqlDeclaredReader<T>.Bind(reader, "VARCHAR");
+        return leftPolicy is null && rightPolicy is null
+            ? declared
+            : SqlCollatedReader<T>.Attach(declared, SqlCollation.Resolve(leftPolicy, rightPolicy));
+    }
+
     /// <summary>Negates an interval or a numeric value, preserving nulls.</summary>
     /// <param name="value">Operand.</param>
     /// <returns>Negated value.</returns>
@@ -43,6 +66,12 @@ internal static class SqlMath
     /// <returns>Text representation.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static string? Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture);
+
+    /// <summary>Recognizes known scalar operands whose concatenation produces text.</summary>
+    /// <param name="declaration">Known operand declaration.</param>
+    /// <returns>Whether the operand excludes list and binary concatenation.</returns>
+    private static bool IsScalarTextOperand(string? declaration) =>
+        declaration is not null && declaration != "BLOB" && !declaration.EndsWith(']') && !declaration.StartsWith("STRUCT", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Applies promoted numeric arithmetic.</summary>
     /// <param name="left">Left operand.</param>
