@@ -86,8 +86,8 @@ internal sealed partial class SqlInformation(
         }
 
         var name = source[(source.IndexOf('.') + 1)..].ToUpperInvariant();
-        return name is "REACTIVEDB_TABLES" or "REACTIVEDB_COLUMNS"
-            ? BindNative(name == "REACTIVEDB_COLUMNS", statement, cancellationToken)
+        return name.StartsWith("REACTIVEDB_", StringComparison.Ordinal)
+            ? BindEngine(name, statement, catalog, cancellationToken)
             : name switch
         {
             "TABLES" => SqlExtensions.Bind(Entries(statement).ToAsyncEnumerable(), statement, Tables, cancellationToken),
@@ -151,6 +151,17 @@ internal sealed partial class SqlInformation(
         }
     }
 
+    /// <summary>Extracts a simple table name equality when sampling cannot change its meaning.</summary>
+    /// <param name="statement">Catalog selection.</param>
+    /// <returns>Requested name or null for a full scan.</returns>
+    private static string? RequestedName(Match statement)
+    {
+        var filter = statement.Groups["filter"];
+        return filter.Success && !SqlSampling.Requested(statement) && TableFilter.Match(filter.Value).Groups["name"] is { Success: true } name
+            ? name.Value
+            : null;
+    }
+
     /// <summary>Describes the kind of a relation.</summary>
     /// <param name="pair">Catalog entry.</param>
     /// <returns>SQL table type.</returns>
@@ -182,12 +193,11 @@ internal sealed partial class SqlInformation(
     /// <returns>Candidate definitions for ordinary SQL filtering.</returns>
     private IEnumerable<Entry> Entries(Match statement)
     {
-        var filter = statement.Groups["filter"];
-        if (filter.Success && !SqlSampling.Requested(statement) && TableFilter.Match(filter.Value).Groups["name"] is { Success: true } name)
+        if (RequestedName(statement) is { } name)
         {
             foreach (var schema in definitions.Schemas.Union([Schema, SqlSchemaNames.Temporary]))
             {
-                if (tables.TryGetKey(SqlSchemaNames.Key(schema, name.Value), out var stored))
+                if (tables.TryGetKey(SqlSchemaNames.Key(schema, name), out var stored))
                 {
                     yield return new(stored, tables[stored]);
                 }

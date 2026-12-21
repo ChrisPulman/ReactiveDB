@@ -3662,6 +3662,8 @@ Unimplemented standard attributes shall be typed NULL when the attribute is genu
 
 #### 20.3.1 Engine catalog surface
 
+**Current implementation** exposes the [native catalog](docs/NativeCatalog.md) as zero-argument SQL sources over the captured catalog. Object identifiers join metadata within that snapshot. Use names for durable references. The function inventory includes SQL macros and a subset of built-in signatures. The settings inventory exposes the active schema and search path. Managed session variables and prepared statements belong to their originating handle.
+
 **Target** engine catalog table functions shall cover databases, schemas, tables, views, columns, constraints, indexes, sequences, types, functions, settings, keywords, dependencies, prepared statements, memory, temporary files, logs, and build information. ReactiveDB-native names shall use `reactivedb_` followed by the category, including `reactivedb_tables()`, `reactivedb_columns()`, `reactivedb_functions()`, and `reactivedb_settings()`.
 
 Tables shall expose database and schema identity, object name and identifier, temporary/internal flags, creation SQL, comments, tags, estimated row count, and index/constraint counts. Columns shall expose parent identifiers, zero-based engine column index, name, logical type and type identifier, nullable flag, default expression, and comment. The zero-based engine index shall coexist with the standard view's one-based ordinal.
