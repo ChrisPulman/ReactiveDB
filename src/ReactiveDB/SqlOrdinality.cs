@@ -44,7 +44,7 @@ internal static class SqlOrdinality
     /// <param name="type">Declared value type.</param>
     /// <param name="token">Cancellation token.</param>
     /// <returns>Projected source.</returns>
-    internal static SqlResult Bind<T>(IAsyncEnumerable<T> source, string name, string alias, Match projection, SqlSubqueries? queries, string type, CancellationToken token)
+    internal static SqlResult Bind<T>(IAsyncEnumerable<T> source, string name, string alias, Match projection, SqlSubqueries? queries, string? type, CancellationToken token)
     {
         var names = alias.Split(',', StringSplitOptions.TrimEntries);
         var valueName = alias.Length == 0 ? name : names[0];

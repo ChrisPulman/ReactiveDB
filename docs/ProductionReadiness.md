@@ -47,6 +47,13 @@ comprehensions. [Schema-qualified macros](SqlMacroArguments.md#schemas-and-searc
 explicit calls, search-path lookup, schema removal and recovery. General
 lexical scoping across nested queries remains open.
 
+[Extended literals and calendar series](SqlExtendedLiterals.md) now include
+newline-separated quoted literals across comments and escape expansion. Adjacent
+quoted literals on the same line and dollar strings adjacent to another literal require an explicit
+concatenation operator. Lateral `generate_series(t.a,t.b,t.s)` and
+`range(t.a,t.b,t.s)` can infer calendar arithmetic from three outer inputs without
+temporal keywords in the call. R14 remains open for the wider SQL inventory.
+
 ### Ordered calculations
 
 R18 can now order typed batches by a supported DOUBLE expression or its output alias and project arithmetic over the retained page. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
