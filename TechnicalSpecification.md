@@ -3478,11 +3478,21 @@ A local snapshot cannot promise a distributed snapshot. A connector must state w
 
 Traverse the index B-tree in key order, emitting records from both interior and leaf cells exactly once, and reconstruct payloads spanning overflow pages. Apply the existing snapshot reader's bounds: at most one million visited pages, 64 tree levels, 32767 values and 64 MiB per record. Reject invalid page references, truncated or malformed cells and records, overflow cycles, and duplicate page ownership rather than returning partial data as a successful enumeration. These checks are not a complete integrity check.
 
-The input remains a caller-provided immutable standalone snapshot. The reader does not coordinate live writers, replay WAL, recover journals, interpret schema SQL or access virtual-table storage. Unsupported layouts fail explicitly. The caller is responsible for obtaining a consistent snapshot and for mapping schema semantics, including defaults and conversions.
+The caller supplies an immutable snapshot and is responsible for obtaining a consistent capture and mapping schema semantics, including defaults and conversions. The reader does not coordinate live writers, recover rollback journals, interpret schema SQL or access virtual-table storage. Unsupported layouts fail explicitly. Standalone snapshot opening retains its existing safeguards against WAL and journal sidecars.
 
 `SqliteMigration.ImportWithoutRowIdAsync` mirrors `ImportAsync` for both `Database` and `DatabaseFile`, except that its converter receives the physical value list. It uses the same options, validation, batching, cancellation, results, ownership and publication semantics. Atomic failure publishes nothing; non-atomic failure can leave earlier batches committed. The caller defines the destination schema and constructs independent immutable typed rows and keys; schema objects and constraints are not automatically translated.
 
 Acceptance requires a multi-level `WITHOUT ROWID` fixture containing records in interior and leaf pages, composite primary keys, nulls and overflow payloads. Enumeration must return every expected record once in physical key order and preserve its physical value order. Migration must verify explicit mapping, column and row count validation, atomic rollback and non-atomic partial publication. Corrupt page, cell and overflow references, cycles, truncation and limit violations must fail, and cancellation must honor the same publication boundaries as `ImportAsync`.
+
+#### 19.5.2 Immutable SQLite WAL snapshots
+
+Use `SqliteSnapshot.OpenWalAsync(Stream database, Stream wal, bool leaveOpen, CancellationToken cancellationToken)` and `SqliteSnapshot.OpenWalAsync(string path, CancellationToken cancellationToken)`. The path overload requires the adjacent `-wal` file and rejects an adjacent `-journal`. Both database header read and write versions must be 2. An empty WAL is accepted. An invalid WAL header is rejected.
+
+The reader applies valid frames through the last valid commit to form one immutable snapshot. A frame with an invalid checksum or salt ends the valid prefix. Partial and uncommitted tails are ignored. Existing rowid and WITHOUT ROWID reads and migration operations use that snapshot with their existing validation, conversion and publication contracts. Stream ownership follows `leaveOpen` for both supplied streams.
+
+The caller must capture a consistent database and WAL pair and keep both immutable for the lifetime of the snapshot. The API provides no live file locking guarantee. A consistent copy or an equivalent externally coordinated capture is required.
+
+Conformance covers an empty WAL, committed page updates, multiple commits, an invalid header, invalid frame checksums and salts, partial frames and uncommitted tails. Tests verify the last valid commit boundary for rowid and WITHOUT ROWID reads and migration, path sidecar requirements, stream ownership and cancellation. Existing standalone safeguards remain covered.
 
 ### 19.6 Spatial and geospatial capability
 

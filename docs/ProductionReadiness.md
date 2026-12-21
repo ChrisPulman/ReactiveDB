@@ -4,7 +4,7 @@ ReactiveDB remains under development. Production readiness requires evidence for
 
 The blocker tables list open work only. Use separate worktrees and agents for independent tasks. Group related changes into larger PRs so they share a CI run. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
 
-## Status on 20 December 2026
+## Status on 21 December 2026
 
 **Five requirements remain open.** R14, R15, R18 and R19 are active engineering
 work. R25 is deferred. The other 20 requirements have closed tracking issues,
@@ -30,7 +30,7 @@ macro resolution remain open.
 ### Interoperability boundary
 
 - [SQLite snapshots](SqliteSnapshots.md) support offline, read-only schema and
-  table access for rowid and [`WITHOUT ROWID` tables](SQLiteWithoutRowId.md). [Typed migration](SqliteMigration.md) imports one table at a time into an explicitly defined destination. WAL replay, writing back, automatic schema translation and virtual tables remain outside the snapshot reader. Live access uses the separate SQLite adapter.
+  table access for rowid and [`WITHOUT ROWID` tables](SQLiteWithoutRowId.md). [Typed migration](SqliteMigration.md) imports one table at a time into an explicitly defined destination. For a consistent offline copy, [WAL snapshots](SqliteSnapshots.md#immutable-wal-snapshots) include committed changes through the last valid transaction. Writing back, automatic schema translation and virtual tables remain outside the snapshot reader. Live access uses the separate SQLite adapter.
 - [SQL file transfers](sql-copy.md) cover CSV, JSON, JSON Lines and Parquet
   under a host-configured local root. `COPY FROM` accepts ordered file lists
   and leaf globs in one atomic insert. SQL `COPY` has a narrower type range than

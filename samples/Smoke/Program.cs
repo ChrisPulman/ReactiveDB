@@ -10,7 +10,8 @@ await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
 
-if (!await Smoke.SqliteIndexChecks.VerifyAsync().ConfigureAwait(false))
+if (!await Smoke.SqliteIndexChecks.VerifyAsync().ConfigureAwait(false)
+    || !await Smoke.SqliteWalChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;
 }

@@ -4,7 +4,7 @@
 `SqliteSnapshot` to a `Database` or `DatabaseFile`. It uses typed bulk inserts,
 without reflection, native SQLite dependencies, SQL literals, or dynamic code.
 
-Use [`ImportWithoutRowIdAsync`](SQLiteWithoutRowId.md) for primary-key storage. Both paths need an immutable standalone export. Virtual tables and pending journal or WAL changes are unsupported. SQLite DDL, triggers, views,
+Use [`ImportWithoutRowIdAsync`](SQLiteWithoutRowId.md) for primary-key storage. Both paths accept an immutable standalone export or an offline database and WAL pair opened with `SqliteSnapshot.OpenWalAsync`. See the [snapshot guide](SqliteSnapshots.md) for the overloads, WAL validation and consistency requirements. A stale or mismatched pair can be undetectable, so prepare both files together without active writers. Virtual tables and rollback journal recovery are unsupported. SQLite DDL, triggers, views,
 indexes, defaults, constraints and sequences are not translated automatically.
 Define and validate the destination schema explicitly.
 

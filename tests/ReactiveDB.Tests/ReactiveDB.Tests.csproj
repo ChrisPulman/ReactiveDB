@@ -9,6 +9,7 @@
     <EmbeddedResource Include="../../docs/SqlConformance.md" LogicalName="SqlConformance.md" />
     <Compile Include="../../scripts/HostedPlatformRelease.cs" Link="HostedPlatformRelease.cs" />
     <Compile Include="../../scripts/PortablePdbIdentity.cs" Link="PortablePdbIdentity.cs" />
+    <Compile Include="../../samples/Smoke/SqliteWalFixture.cs" Link="SqliteWalFixture.cs" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
