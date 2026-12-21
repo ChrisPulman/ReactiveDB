@@ -1,6 +1,6 @@
 # Schemas, search path, temporary objects and macros
 
-ReactiveDB has one catalog, `reactivedb`. Tables and views live in `main` unless they are created in a user schema or as temporary objects.
+The primary catalog is `reactivedb`. A `DatabaseConnection` can also bind [attached databases](Attachments.md) by alias. Tables and views live in `main` unless they are created in a user schema or as temporary objects.
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS reporting;
@@ -55,4 +55,4 @@ A segment uses `ReactiveDB/WAL2` when the catalog has a user schema or macro bef
 
 Released packages `0.0.1-alpha.1` to `0.0.1-alpha.3` accept only `ReactiveDB/1` and `ReactiveDB/Checkpoint2` checkpoints and `ReactiveDB/WAL1` segments. They check the tag before they read any entry of that payload, so they refuse a gated file instead of misreading it. They do not name the version: alpha.1 and alpha.2 report `Unsupported ReactiveDB checkpoint format.` or `Unexpected journal format, version or parent commit.`, and alpha.3 reports `Malformed recovery payload.`. `scripts/ReleasedStorageRollback.cs` checks this against each released package; see [legacy persistence fixtures](legacy-persistence-fixtures.md). A payload from a version newer than the current reader is refused with a message such as `Trying to read a ReactiveDB checkpoint with format version 4, but this version of ReactiveDB can only read checkpoint versions 1 to 3.`
 
-`ATTACH` and `DETACH` of other `.dbrx` files are not supported.
+Run `ATTACH` and `DETACH` through `DatabaseConnection`. An attached alias takes precedence over a same-named primary schema. Use `reactivedb.schema.table` for the primary schema in that case.

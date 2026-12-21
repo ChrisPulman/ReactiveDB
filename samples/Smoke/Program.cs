@@ -40,6 +40,11 @@ if (!await Smoke.SqlCatalogChecks.VerifyAsync().ConfigureAwait(false))
     return 1;
 }
 
+if (!await Smoke.AttachedDatabaseChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+
 var database = new Database();
 
 if (!await Smoke.SqlExecutionChecks.VerifyAsync(database).ConfigureAwait(false))

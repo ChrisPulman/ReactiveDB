@@ -1,0 +1,45 @@
+# Attached databases
+
+A `DatabaseConnection` combines a primary database with additional databases under connection-local aliases. Use it to query tables across databases while keeping unqualified names in the primary database. Attachments are not persisted as part of the primary database and must be attached again on a new connection.
+
+## Attach and detach
+
+Run attachment statements through the connection's SQL command API:
+
+```sql
+ATTACH ':memory:' AS scratch;
+ATTACH 'warehouse.dbrx' AS warehouse (READ_ONLY);
+ATTACH 'staging.dbrx' AS staging (READ_WRITE);
+DETACH scratch;
+```
+
+`READ_WRITE` is the default when the option is omitted. A read-only attachment rejects mutations. `ATTACH` and `DETACH` return an affected-row count of zero. Alias names are case-insensitive, start with a letter or underscore, and otherwise contain only letters, digits and underscores. `main`, `temp`, `reactivedb`, `information_schema` and `pg_catalog` are reserved. A duplicate alias fails, as does detaching an alias that is not attached.
+
+File attachments require a trusted directory configured through the connection’s `attachmentRoot` argument. The checkpoint, lock file and journal must stay within this directory. Keep it under the host’s control because path checks cannot prevent another process from swapping a link after validation. Opening a missing database read-only fails. A database with committed journal segments can reopen before its first checkpoint. SQL read-only mode still takes the exclusive file lease and requires write access to the lock sidecar.
+
+## Query and change attached tables
+
+Qualify an attached table with its alias, or with its alias and schema. Use explicit row aliases for joins across databases:
+
+```sql
+SELECT p.id, w.quantity
+FROM products p
+JOIN warehouse.inventory w ON p.id = w.id;
+
+SELECT id FROM warehouse.reporting.inventory;
+INSERT INTO staging.inventory VALUES (1, 10);
+UPDATE staging.inventory SET quantity = 20 WHERE id = 1;
+DELETE FROM staging.inventory WHERE id = 1;
+CREATE TABLE scratch.items (id INTEGER);
+DROP TABLE scratch.items;
+CREATE SCHEMA staging.reporting;
+DROP SCHEMA staging.reporting;
+```
+
+Unqualified names resolve within the primary database, not by searching attachments. A command can have one write target; cross-catalog dependencies are not supported. Attachment routing covers the table and schema operations shown above, rather than every SQL statement or catalog object. `USE` does not switch the primary database to an attachment.
+
+## Lifetime and ownership
+
+`AttachAsync` can borrow an existing `Database` or `DatabaseFile`. The caller keeps ownership of these handles and the primary database. The connection closes files it opens by path on detach or disposal. `AttachedDatabases` lists the attached aliases, excluding the primary database.
+
+`QuerySql` captures a committed snapshot of each referenced database during binding. Independent databases can commit between captures. An existing query can finish after detachment, while later queries use the new set of aliases. See [SQL conformance](SqlConformance.md) for the scope of the executable inventory.

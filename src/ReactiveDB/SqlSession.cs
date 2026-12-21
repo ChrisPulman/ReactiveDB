@@ -32,6 +32,18 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
     /// <returns>The ordered search path.</returns>
     internal static string[] PathOf(SqlSession? session) => session?.Path ?? DefaultPath;
 
+    /// <summary>Creates a case-insensitive registry for a session namespace.</summary>
+    /// <typeparam name="T">Stored entry.</typeparam>
+    /// <returns>Empty session registry.</returns>
+    internal static Dictionary<string, T> CreateRegistry<T>()
+    {
+#if NET11_0_OR_GREATER
+        return [with(StringComparer.OrdinalIgnoreCase)];
+#else
+        return new(StringComparer.OrdinalIgnoreCase);
+#endif
+    }
+
     /// <summary>Applies a USE, SET or RESET statement.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="definitions">Visible schemas.</param>
@@ -53,18 +65,6 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
         }
 
         return TryApplyVariable(sql) || Apply(sql, definitions);
-    }
-
-    /// <summary>Creates a case-insensitive registry for a session namespace.</summary>
-    /// <typeparam name="T">Stored entry.</typeparam>
-    /// <returns>Empty session registry.</returns>
-    private static Dictionary<string, T> CreateRegistry<T>()
-    {
-#if NET11_0_OR_GREATER
-        return [with(StringComparer.OrdinalIgnoreCase)];
-#else
-        return new(StringComparer.OrdinalIgnoreCase);
-#endif
     }
 
     /// <summary>Resolves one optionally catalog-qualified schema.</summary>
