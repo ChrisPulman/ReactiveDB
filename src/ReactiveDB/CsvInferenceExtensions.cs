@@ -75,48 +75,34 @@ public static partial class CsvQueryExtensions
         }
 
         using var replay = new CsvAutoReplayReader(prefix, reader);
-        var data = ConvertRecords(Csv.ReadAsync(replay, options, token), schema, header.Value, binding, onReject, token);
-        await foreach (var row in data.QuerySql(binding.Sql, columns, token).ConfigureAwait(false))
+        await foreach (var row in ConvertRecords().QuerySql(binding.Sql, columns, token).ConfigureAwait(false))
         {
             yield return row;
         }
-    }
 
-    /// <summary>Processes logical records before filtering, ordering or aggregation.</summary>
-    /// <param name="rows">Parsed records.</param>
-    /// <param name="schema">Ordered conversion rules.</param>
-    /// <param name="header">Skip the first logical record.</param>
-    /// <param name="binding">Reader options.</param>
-    /// <param name="onReject">Optional diagnostic callback.</param>
-    /// <param name="token">Cancellation request.</param>
-    /// <returns>Successfully converted records.</returns>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ConvertRecords(
-        IAsyncEnumerable<string?[]> rows,
-        Dictionary<string, Func<string, object?>> schema,
-        bool header,
-        CsvReaderBinding binding,
-        Action<CsvReject>? onReject,
-        [EnumeratorCancellation] CancellationToken token)
-    {
-        long number = 0;
-        long reports = 0;
-        await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
+        // InferCsv has already linked the method and enumeration tokens for this reader.
+        async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ConvertRecords()
         {
-            number++;
-            if (header && number == 1)
+            long number = 0;
+            long reports = 0;
+            await foreach (var row in Csv.ReadAsync(replay, options, token).ConfigureAwait(false))
             {
-                continue;
-            }
+                number++;
+                if (header.Value && number == 1)
+                {
+                    continue;
+                }
 
-            if (ConvertRecord(row, schema, binding, number, out var reject) is { } result)
-            {
-                yield return result;
-            }
-            else if (onReject is not null && (binding.RejectsLimit == 0 || reports < binding.RejectsLimit))
-            {
-                reports++;
-                onReject(reject);
-                token.ThrowIfCancellationRequested();
+                if (ConvertRecord(row, schema, binding, number, out var reject) is { } result)
+                {
+                    yield return result;
+                }
+                else if (onReject is not null && (binding.RejectsLimit == 0 || reports < binding.RejectsLimit))
+                {
+                    reports++;
+                    onReject(reject);
+                    token.ThrowIfCancellationRequested();
+                }
             }
         }
     }

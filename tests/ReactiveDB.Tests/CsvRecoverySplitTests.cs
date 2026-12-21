@@ -50,6 +50,12 @@ public sealed class CsvRecoverySplitTests
         public override async ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken cancellationToken = default)
         {
             const int fragmentSize = 127;
+            const int sampleSize = 65_536;
+            if (SuccessfulReads * fragmentSize >= sampleSize)
+            {
+                await Task.Yield();
+            }
+
             var count = await base.ReadAsync(buffer[..Math.Min(buffer.Length, fragmentSize)], cancellationToken);
             if (count > 0)
             {
