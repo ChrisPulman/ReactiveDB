@@ -30,7 +30,8 @@ internal static class VectorizedGroupChecks
             && Array.Exists(rows, static row => row["k"] is 1 && row[Label] is "a" && row["n"] is Pair && row["c"] is 1L && row[Total] is PairTotal)
             && Array.Exists(rows, static row => row["k"] is null && row[Label] is "a" && row["n"] is 1L && row["c"] is 1L && row[Total] is MissingKeyTotal)
             && Array.Exists(rows, static row => row["k"] is 1 && row[Label] is null && row["n"] is 1L && row["c"] is 0L && row[Total] is null)
-            && await VerifyDoubleGroupsAsync(database, token).ConfigureAwait(false);
+            && await VerifyDoubleGroupsAsync(database, token).ConfigureAwait(false)
+            && await VectorizedAggregateFilterChecks.VerifyAsync(database, token).ConfigureAwait(false);
     }
 
     /// <summary>Checks nullable double grouping keys and distinct double values in the vectorized plan.</summary>

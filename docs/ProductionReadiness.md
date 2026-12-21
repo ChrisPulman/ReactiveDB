@@ -191,6 +191,15 @@ check the first representative and distinguish decimal group equality from
 the exact distinct count. Cancellation, snapshot reuse and warmed span
 lookups have dedicated tests. These cases do not close the operator matrix.
 
+### Filtered aggregate batches
+
+Eligible global and grouped batch plans support aggregate-local `FILTER` for
+`COUNT(*)`, supported typed reductions and `COUNT(DISTINCT column)`. Group
+membership is determined before each aggregate's filter, so a group remains
+visible even when no rows match that filter. Unsupported aggregate arguments,
+reducers, predicates or collations continue on the row engine. See the
+[vectorized operator inventory](vectorized-execution.md) for the supported shapes.
+
 ### Completed performance evidence
 
 **R20 ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)).** The

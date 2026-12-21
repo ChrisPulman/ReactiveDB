@@ -183,6 +183,68 @@ internal sealed class SqlVectorizedScan : IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal ReadOnlySpan<string?> Texts(int slot) => _texts[slot].AsSpan(0, Count);
 
+    /// <summary>Copies selected source lanes into a separate nullable aggregate slot.</summary>
+    /// <param name="source">Source slot, or minus one for a COUNT(*) constant.</param>
+    /// <param name="destination">Dedicated destination slot with no stored record offset.</param>
+    /// <param name="selected">Selected physical row indices.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    internal void Mask(int source, int destination, ReadOnlySpan<int> selected, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var validity = _validity[destination];
+        Array.Clear(validity);
+        Array.Clear(_texts[destination]);
+        for (var index = 0; index < selected.Length; index++)
+        {
+            VectorOperators.CheckChunk(index, token);
+            var row = selected[index];
+            var word = row / VectorColumns.BitsPerWord;
+            var bit = 1UL << (row % VectorColumns.BitsPerWord);
+            if (source >= 0 && (_validity[source][word] & bit) == 0)
+            {
+                continue;
+            }
+
+            validity[word] |= bit;
+            if (source < 0)
+            {
+                _integers[destination][row] = 1;
+            }
+            else
+            {
+                CopyLane(source, destination, row);
+            }
+        }
+    }
+
+    /// <summary>Copies a valid lane between slots of the same storage kind.</summary>
+    /// <param name="source">Source slot.</param>
+    /// <param name="destination">Destination slot.</param>
+    /// <param name="row">Physical row index.</param>
+    private void CopyLane(int source, int destination, int row)
+    {
+        switch (_columns[source].Kind)
+        {
+            case SqlVectorizedKind.Double:
+            {
+                _doubles[destination][row] = _doubles[source][row];
+                break;
+            }
+
+            case SqlVectorizedKind.Text:
+            {
+                _texts[destination][row] = _texts[source][row];
+                break;
+            }
+
+            default:
+            {
+                _integers[destination][row] = _integers[source][row];
+                break;
+            }
+        }
+    }
+
     /// <summary>Copies stored record lanes.</summary>
     /// <param name="values">Stored record values.</param>
     /// <param name="row">Batch row.</param>
@@ -191,7 +253,7 @@ internal sealed class SqlVectorizedScan : IDisposable
         for (var slot = 0; slot < _columns.Length; slot++)
         {
             var (offset, kind) = _columns[slot];
-            if (values[offset] is not { } value)
+            if (offset < 0 || values[offset] is not { } value)
             {
                 continue;
             }

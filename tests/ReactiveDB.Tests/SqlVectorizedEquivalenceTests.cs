@@ -19,6 +19,12 @@ public sealed class SqlVectorizedEquivalenceTests
     /// <summary>Queries that lower, with their EXPLAIN value.</summary>
     private static readonly (string Sql, string Operators)[] Lowered =
     [
+        ("SELECT COUNT(a) FILTER (WHERE a > 1) AS c FROM t", SqlVectorizedFixture.LocalAggregate),
+        ("SELECT COUNT(*) FILTER (WHERE a > 1) AS c, COUNT(*) AS n FROM t", SqlVectorizedFixture.LocalAggregate),
+        ("SELECT COUNT(*) FILTER (WHERE k IS NULL) AS c, COUNT(a) FILTER (WHERE a <= 1) AS n FROM t", SqlVectorizedFixture.LocalAggregate),
+        ("SELECT COUNT(*) FILTER (WHERE a > 1) AS c FROM t WHERE k > 2", SqlVectorizedFixture.FilteredLocalAggregate),
+        ("SELECT k, COUNT(*) FILTER (WHERE a > 1) AS c, COUNT(a) AS n FROM t GROUP BY k", SqlVectorizedFixture.LocalGrouped),
+        ("SELECT k, COUNT(a) FILTER (WHERE a > 1) AS c FROM t WHERE k > 2 GROUP BY k", SqlVectorizedFixture.FilteredLocalGrouped),
         ("SELECT COUNT(*) AS c FROM t WHERE s < 'z'", SqlVectorizedFixture.FilteredAggregate),
         ("SELECT a FROM t WHERE s > 'w'", "scan, filter, projection"),
         ("SELECT COUNT(s) AS c FROM t", SqlVectorizedFixture.Aggregate),
@@ -61,7 +67,6 @@ public sealed class SqlVectorizedEquivalenceTests
     private static readonly string[] Fallbacks =
     [
         "SELECT SUM(DISTINCT a) AS s FROM t",
-        "SELECT COUNT(a) FILTER (WHERE a > 1) AS c FROM t",
         "SELECT k, s COLLATE NOCASE AS label, COUNT(*) AS c FROM t GROUP BY k, label",
         "SELECT k, a + 1 AS x, COUNT(*) AS c FROM t GROUP BY k, a + 1",
         "SELECT k, COUNT(*) AS c FROM t GROUP BY ROLLUP (k)",
@@ -89,6 +94,24 @@ public sealed class SqlVectorizedEquivalenceTests
             var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, operators);
             await Assert.That((sql, result.StartsWith('!'))).IsEqualTo((sql, false));
         }
+    }
+
+    /// <summary>Local filters retain empty groups and distinguish COUNT(*) from COUNT(column).</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task FilteredCountsKeepTheirOwnSelections()
+    {
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("CREATE TABLE t (k INTEGER, a INTEGER)", CancellationToken.None);
+        _ = await db.ExecuteSqlAsync("INSERT INTO t VALUES (NULL,NULL), (NULL,1), (0,2), (0,2), (1,NULL)", CancellationToken.None);
+        const string globalSql = "SELECT COUNT(*) FILTER (WHERE a > 1) AS c, COUNT(a) FILTER (WHERE k IS NULL) AS n, COUNT(*) AS total FROM t";
+        var global = await SqlVectorizedFixture.AssertEquivalentAsync(db, globalSql, SqlVectorizedFixture.LocalAggregate);
+        await Assert.That(global).IsEqualTo("c=Int64:2;n=Int64:1;total=Int64:5;\n");
+
+        const string groupedSql = "SELECT k, COUNT(*) FILTER (WHERE a > 1) AS c, COUNT(*) AS n FROM t GROUP BY k";
+        var grouped = await SqlVectorizedFixture.AssertEquivalentAsync(db, groupedSql, SqlVectorizedFixture.LocalGrouped);
+        string[] expected = ["k=:;c=Int64:0;n=Int64:2;", "k=Int32:0;c=Int64:2;n=Int64:2;", "k=Int32:1;c=Int64:0;n=Int64:1;"];
+        await Assert.That(grouped.Split('\n', StringSplitOptions.RemoveEmptyEntries)).IsEquivalentTo(expected);
     }
 
     /// <summary>Cyclic inputs exercise duplicate and null doubles in grouped and distinct reductions.</summary>

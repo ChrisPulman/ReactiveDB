@@ -15,8 +15,8 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="filter">WHERE clause, or empty.</param>
     /// <param name="columns">Bindings used for the row engine's filter.</param>
     /// <returns>The lowered plan, or null to keep the row engine.</returns>
-    /// <remarks>Eligible: direct INTEGER, BIGINT and ordinal text grouping columns, no grouping sets, and only COUNT(*) or plain
-    /// COUNT/SUM/AVG/MIN/MAX or integral and text COUNT DISTINCT without aggregate FILTER. HAVING, output expressions and ordering still run on
+    /// <remarks>Eligible: direct INTEGER, BIGINT, DOUBLE and ordinal text grouping columns, no grouping sets, and only COUNT(*) or plain
+    /// COUNT/SUM/AVG/MIN/MAX or integral, DOUBLE and text COUNT DISTINCT with supported aggregate FILTER predicates. HAVING, output expressions and ordering still run on
     /// the completed groups exactly as on the row engine.</remarks>
     internal SqlVectorizedPlan? Vectorize(SqlLayout? layout, string filter, Dictionary<string, Func<T, object?>> columns)
     {
@@ -26,7 +26,8 @@ internal sealed partial class SqlAggregate<T>
         }
 
         var plan = new SqlVectorizedPlan(layout, SqlVectorization.Mode);
-        if (!LowerItems(plan) || (filter.Length != 0 && !plan.Filter(filter, name => columns.TryGetValue(name, out var read) ? read : null)))
+        Func<string, object?> lookup = name => columns.TryGetValue(name, out var read) ? read : null;
+        if (!LowerItems(plan, lookup) || (filter.Length != 0 && !plan.Filter(filter, lookup)))
         {
             return null;
         }
@@ -37,8 +38,9 @@ internal sealed partial class SqlAggregate<T>
 
     /// <summary>Adds the grouping key and every reduction to a lowered plan.</summary>
     /// <param name="plan">Plan being lowered.</param>
+    /// <param name="lookup">Source reader lookup for aggregate predicates.</param>
     /// <returns>Whether the key and every reduction are supported.</returns>
-    private bool LowerItems(SqlVectorizedPlan plan)
+    private bool LowerItems(SqlVectorizedPlan plan, Func<string, object?> lookup)
     {
         foreach (var key in _keys)
         {
@@ -50,7 +52,11 @@ internal sealed partial class SqlAggregate<T>
 
         foreach (var item in _items)
         {
-            if (item.Filter is not null || !plan.Item(item.Operation, item.Read, ReferenceEquals(item.Read, Binder.AllRows), item.Distinct))
+            var rows = ReferenceEquals(item.Read, Binder.AllRows);
+            var lowered = item.FilterSql is { } predicate
+                ? plan.FilteredItem(item.Operation, item.Read, rows, item.Distinct, predicate, lookup)
+                : plan.Item(item.Operation, item.Read, rows, item.Distinct);
+            if (!lowered)
             {
                 return false;
             }
