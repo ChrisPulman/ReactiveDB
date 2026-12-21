@@ -150,6 +150,7 @@ try
         <Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
             <TargetFramework>{framework}</TargetFramework>
+            <DefineConstants>$(DefineConstants);{(allPackages ? "FULL_RELEASE" : "CORE_ONLY")}</DefineConstants>
             <OutputType>Exe</OutputType>
             <PublishAot>true</PublishAot>
             <ImplicitUsings>enable</ImplicitUsings>

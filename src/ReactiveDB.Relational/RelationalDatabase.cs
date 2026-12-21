@@ -53,6 +53,24 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
         return StreamAsync(configure, parameters, cancellationToken);
     }
 
+    /// <summary>Streams projected results while retaining the owned connection until enumeration ends.</summary>
+    /// <typeparam name="T">Projected result type.</typeparam>
+    /// <param name="configure">Configures the provider command.</param>
+    /// <param name="parameters">Optional bound values.</param>
+    /// <param name="project">Projects the current record before the reader advances.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>Projected query results.</returns>
+    public IAsyncEnumerable<T> QueryAsync<T>(
+        Action<DbCommand> configure,
+        IReadOnlyDictionary<string, object?>? parameters,
+        Func<IDataRecord, T> project,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        ArgumentNullException.ThrowIfNull(project);
+        return StreamAsync(configure, parameters, project, cancellationToken);
+    }
+
     /// <summary>Runs a callback in one transaction and commits only after successful completion.</summary>
     /// <param name="action">Callback using a session valid only for this transaction scope.</param>
     /// <param name="cancellationToken">Cancels opening, transaction execution, or commit.</param>
@@ -115,6 +133,28 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
         }
     }
 
+    /// <summary>Streams projected rows from a trusted provider catalog query.</summary>
+    /// <typeparam name="T">Projected result type.</typeparam>
+    /// <param name="sql">Adapter-generated query.</param>
+    /// <param name="parameters">Values to bind.</param>
+    /// <param name="project">Projects the current record before the reader advances.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>Projected catalog results.</returns>
+    internal async IAsyncEnumerable<T> ReadCatalogAsync<T>(
+        string sql,
+        IReadOnlyDictionary<string, object?>? parameters,
+        Func<IDataRecord, T> project,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await using var source = new CatalogSource(CreateConnection);
+        await using var command = source.CreateCommand(sql);
+        RelationalSession.AddParameters(command, parameters);
+        await foreach (var row in RelationalSession.RowsAsync(command, null, project, cancellationToken).ConfigureAwait(false))
+        {
+            yield return row;
+        }
+    }
+
     /// <summary>Validates the factory contract before opening an owned connection.</summary>
     /// <param name="connection">Owned connection.</param>
     /// <param name="cancellationToken">Opening cancellation.</param>
@@ -148,6 +188,36 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
         try
         {
             await foreach (var row in session.QueryAsync(configure, parameters, cancellationToken).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+        }
+        finally
+        {
+            _ = await session.CloseAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Enumerates projected results within the connection lifetime.</summary>
+    /// <typeparam name="T">Projected result type.</typeparam>
+    /// <param name="configure">Configures the command.</param>
+    /// <param name="parameters">Optional bound values.</param>
+    /// <param name="project">Projects the current record.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <returns>Projected results.</returns>
+    private async IAsyncEnumerable<T> StreamAsync<T>(
+        Action<DbCommand> configure,
+        IReadOnlyDictionary<string, object?>? parameters,
+        Func<IDataRecord, T> project,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var connection = CreateConnection();
+        await OpenConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
+        var session = new RelationalSession(connection, null);
+        try
+        {
+            await foreach (var row in session.QueryAsync(configure, parameters, project, cancellationToken).ConfigureAwait(false))
             {
                 yield return row;
             }

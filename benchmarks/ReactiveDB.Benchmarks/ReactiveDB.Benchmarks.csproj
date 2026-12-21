@@ -4,11 +4,17 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../tests/ReactiveDB.Tests/RecordingCommand.cs" Link="RecordingCommand.cs" />
+    <Compile Include="../../tests/ReactiveDB.Tests/RecordingConnection.cs" Link="RecordingConnection.cs" />
+    <Compile Include="../../tests/ReactiveDB.Tests/RecordingParameter.cs" Link="RecordingParameter.cs" />
+    <Compile Include="../../tests/ReactiveDB.Tests/RecordingParameterCollection.cs" Link="RecordingParameterCollection.cs" />
+    <Compile Include="../../tests/ReactiveDB.Tests/RecordingTransaction.cs" Link="RecordingTransaction.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteWalBuilder.cs" Link="SqliteWalBuilder.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteIndexFixtures.cs" Link="SqliteIndexFixtures.cs" />
     <EmbeddedResource Include="../../tests/ReactiveDB.Tests/Fixtures/ArrowIpc/dictionary.arrows" LogicalName="dictionary.arrows" />
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteFixtureData.cs" Link="SqliteFixtureData.cs" />
     <PackageReference Include="BenchmarkDotNet" />
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Relational/ReactiveDB.Relational.csproj" />
   </ItemGroup>
 </Project>

@@ -49,7 +49,10 @@ R18 now reuses validated integer primary-key bindings for repeated SQL text on t
   Application-provided streams also support bounded UTF-8 text and binary reads.
 - [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
-  live commands, transaction scopes and typed imports. Validate provider
+  prepared transaction batches, typed projections with selected columns,
+  and [ordinal imports](SqliteMigration.md) into memory or durable files.
+  Projected query streams and prepared batches also apply to the other
+  relational adapters. Validate provider
   versions, server behavior, Native AOT deployment, transport and client
   isolation before release. SQL attachment and federation remain open.
 

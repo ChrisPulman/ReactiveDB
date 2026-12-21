@@ -471,6 +471,32 @@ public sealed class RelationalDatabaseTests
         await Assert.That(results.Length).IsEqualTo(ConnectionCount);
     }
 
+    /// <summary>Exercises projected reads with independent caller and enumerator cancellation at each reader boundary.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ProjectedCancellationScopes()
+    {
+        using var operation = new CancellationTokenSource();
+        using var enumeration = new CancellationTokenSource();
+        var database = new RelationalDatabase(CreateRows);
+        var rows = await database.QueryAsync(static command => command.CommandText = QuerySql, null, static row => row.FieldCount, operation.Token).ToArrayAsync(enumeration.Token);
+        await Assert.That(rows.Length).IsEqualTo(ConnectionCount);
+        var tables = await SqliteLive.ReadTableAsync(database, QuerySql, "main", static row => row.FieldCount, operation.Token).ToArrayAsync(enumeration.Token);
+        await Assert.That(tables.Length).IsEqualTo(ConnectionCount);
+        await database.TransactionAsync(
+            async (session, token) =>
+            {
+                var entries = await session.QueryAsync(static command => command.CommandText = QuerySql, null, static row => row.FieldCount, token).ToArrayAsync(enumeration.Token);
+                await Assert.That(entries.Length).IsEqualTo(ConnectionCount);
+            },
+            operation.Token);
+        await using var connection = CreateRows();
+        await connection.OpenAsync(operation.Token);
+        await using var command = connection.CreateCommand();
+        var results = await RelationalSession.RowsAsync(command, null, static row => row.FieldCount, operation.Token).ToArrayAsync(enumeration.Token);
+        await Assert.That(results.Length).IsEqualTo(ConnectionCount);
+    }
+
     /// <summary>Creates a two-row reader fixture including a database null.</summary>
     /// <returns>Recording provider connection.</returns>
     private static RecordingConnection CreateRows()

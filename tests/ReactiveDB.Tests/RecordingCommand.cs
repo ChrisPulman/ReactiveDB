@@ -32,6 +32,12 @@ internal sealed class RecordingCommand(RecordingConnection owner) : DbCommand
     /// <summary>Gets the last reader.</summary>
     internal DbDataReader? Reader { get; private set; }
 
+    /// <summary>Gets the number of preparation calls.</summary>
+    internal int PrepareCount { get; private set; }
+
+    /// <summary>Gets parameter values captured in ordinal order for each non-query execution attempt.</summary>
+    internal List<object?[]> ExecutionParameters { get; } = [];
+
     protected override DbConnection? DbConnection { get; set; } = owner;
 
     protected override DbTransaction? DbTransaction { get; set; }
@@ -40,10 +46,21 @@ internal sealed class RecordingCommand(RecordingConnection owner) : DbCommand
 
     public override void Cancel() => owner.Events.Add("Cancel");
 
-    public override void Prepare() => owner.Events.Add("Prepare");
+    public override void Prepare()
+    {
+        PrepareCount++;
+        owner.Events.Add("Prepare");
+    }
 
     public override int ExecuteNonQuery()
     {
+        var values = new object?[_parameters.Count];
+        for (var index = 0; index < values.Length; index++)
+        {
+            values[index] = _parameters[index].Value;
+        }
+
+        ExecutionParameters.Add(values);
         owner.Events.Add("ExecuteNonQuery");
         if (owner.ExecuteFailure is { } failure)
         {

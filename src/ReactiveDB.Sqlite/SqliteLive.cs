@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Data;
 using System.Data.Common;
 
 namespace ReactiveDB;
@@ -71,6 +72,63 @@ public static class SqliteLive
     {
         ArgumentNullException.ThrowIfNull(database);
         return database.ReadCatalogAsync($"SELECT * FROM {Quote(schema)}.{Quote(tableName)}", null, cancellationToken);
+    }
+
+    /// <summary>Streams projected rows from a live table or view.</summary>
+    /// <typeparam name="T">Projected row type.</typeparam>
+    /// <param name="database">Live database.</param>
+    /// <param name="tableName">Literal table or view name, including any embedded dots.</param>
+    /// <param name="schema">Attached SQLite schema name.</param>
+    /// <param name="project">Projects the current provider row before the reader advances.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>Projected rows in provider encounter order.</returns>
+    public static IAsyncEnumerable<T> ReadTableAsync<T>(
+        RelationalDatabase database,
+        string tableName,
+        string schema,
+        Func<IDataRecord, T> project,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        ArgumentNullException.ThrowIfNull(project);
+        return database.ReadCatalogAsync($"SELECT * FROM {Quote(schema)}.{Quote(tableName)}", null, project, cancellationToken);
+    }
+
+    /// <summary>Streams projected rows while selecting only the requested columns.</summary>
+    /// <typeparam name="T">Projected row type.</typeparam>
+    /// <param name="database">Live database.</param>
+    /// <param name="tableName">Literal table or view name, including any embedded dots.</param>
+    /// <param name="schema">Attached SQLite schema name.</param>
+    /// <param name="columns">Nonempty list of literal column names in projection order.</param>
+    /// <param name="project">Projects the current provider row before the reader advances.</param>
+    /// <param name="cancellationToken">Operation cancellation.</param>
+    /// <returns>Projected rows in provider encounter order.</returns>
+    /// <exception cref="ArgumentException">The column list is empty or an identifier is invalid.</exception>
+    public static IAsyncEnumerable<T> ReadTableAsync<T>(
+        RelationalDatabase database,
+        string tableName,
+        string schema,
+        IReadOnlyList<string> columns,
+        Func<IDataRecord, T> project,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        ArgumentNullException.ThrowIfNull(columns);
+        ArgumentNullException.ThrowIfNull(project);
+        if (columns.Count == 0)
+        {
+            throw new ArgumentException("At least one column is required.", nameof(columns));
+        }
+
+        var relation = $"{Quote(schema)}.{Quote(tableName)}";
+        var selection = new string[columns.Count];
+        for (var i = 0; i < columns.Count; i++)
+        {
+            // Qualification makes an unknown quoted column an error instead of a string literal.
+            selection[i] = $"{relation}.{Quote(columns[i])}";
+        }
+
+        return database.ReadCatalogAsync($"SELECT {string.Join(", ", selection)} FROM {relation}", null, project, cancellationToken);
     }
 
     /// <summary>Quotes one SQLite identifier without interpreting embedded punctuation.</summary>
