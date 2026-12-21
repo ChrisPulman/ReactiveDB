@@ -45,6 +45,23 @@ public sealed class ReleasePackagesTests
         }
     }
 
+    /// <summary>Checks tracked projects even when a new library is absent from the solution.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task TrackedProjects()
+    {
+        var paths = new List<string>();
+        foreach (var id in ReleasePackages.Ids)
+        {
+            paths.Add($"src/{id}/{id}.csproj");
+        }
+
+        var tree = $"{string.Join('\0', paths)}\0src/README.md\0src/Example.csproj.bak\0";
+        ReleasePackages.ValidateSourceTree(tree);
+        await Assert.That(() => ReleasePackages.ValidateSourceTree($"{tree}src/New adapter/New.CSPROJ\0")).Throws<InvalidDataException>();
+        await Assert.That(static () => ReleasePackages.ValidateSourceTree(string.Empty)).Throws<InvalidDataException>();
+    }
+
     /// <summary>Checks solution membership independently of project order or path separators.</summary>
     /// <returns>Test completion.</returns>
     [Test]
