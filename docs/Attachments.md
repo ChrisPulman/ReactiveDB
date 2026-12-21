@@ -1,6 +1,6 @@
 # Attached databases
 
-A `DatabaseConnection` combines a primary database with additional databases under connection-local aliases. Use it to query tables across databases while keeping unqualified names in the primary database. Attachments are not persisted as part of the primary database and must be attached again on a new connection.
+A `DatabaseConnection` combines a primary database with additional databases under connection-local aliases. Use it to query tables across databases and select the active catalog and schema for unqualified names. Attachments are not persisted as part of the primary database and must be attached again on a new connection.
 
 ## Attach and detach
 
@@ -36,7 +36,24 @@ CREATE SCHEMA staging.reporting;
 DROP SCHEMA staging.reporting;
 ```
 
-Unqualified names resolve within the primary database, not by searching attachments. A command can have one write target; cross-catalog dependencies are not supported. Attachment routing covers the table and schema operations shown above, rather than every SQL statement or catalog object. `USE` does not switch the primary database to an attachment.
+Initially unqualified names resolve within the primary database. They use the selected catalog and schema after `USE`; attachments are not searched in order. A command can have one write target and cross-catalog write dependencies are not supported. Attachment routing covers the table and schema operations shown above, rather than every SQL statement or catalog object.
+
+## Select the active catalog and schema
+
+Run `USE` through the connection. `USE warehouse` selects the attachment and its `main` schema. `USE warehouse.reporting` selects that schema in the attachment. A schema name alone, such as `USE reporting`, selects a schema within the active catalog, unless the name is an attachment alias. `USE reactivedb` selects the primary catalog and its `main` schema. The schema must exist.
+
+```sql
+USE warehouse;
+SELECT id FROM inventory;
+USE reporting;
+SELECT id FROM inventory;
+USE reactivedb;
+SELECT id FROM products;
+```
+
+The selection belongs to this connection and does not change other connections or the underlying database handle's selection. It lasts until changed or the connection closes. An active attachment cannot be detached. Select another catalog first, then detach it. An explicitly qualified reference can still target another catalog, including `reactivedb.main.products` for the primary database.
+
+Selecting a read-only attachment does not grant write access. Unqualified mutations targeting it are rejected, as are explicitly targeted writes to it. A mutation cannot write across catalogs or depend on relations in another catalog. Selection does not create a distributed transaction.
 
 ## Discover attached catalogs
 
@@ -55,7 +72,13 @@ DESCRIBE warehouse.reporting.inventory;
 
 `SHOW TABLES FROM warehouse` lists the attachment's `main` schema. Add a schema to list that schema instead. `SHOW`, `DESC` and `DESCRIBE` can describe a qualified attached table or view. A view's projected metadata is resolved in its owning database, including its underlying views and tables.
 
-When an attachment alias matches a primary schema name, the alias wins in a scoped reference such as `SHOW TABLES FROM warehouse` or `warehouse.inventory`. Use `reactivedb.warehouse.inventory` for the primary schema's relation, or `SHOW TABLES FROM reactivedb.warehouse` for its listing. Unqualified relations continue to resolve in the primary database.
+When an attachment alias matches a primary schema name, the alias wins in a scoped reference such as `SHOW TABLES FROM warehouse` or `warehouse.inventory`. Use `reactivedb.warehouse.inventory` for the primary schema's relation, or `SHOW TABLES FROM reactivedb.warehouse` for its listing. Unqualified relations resolve in the active catalog and schema.
+
+## Primary-key lookups
+
+A query such as `SELECT reading FROM archive.main.readings WHERE id = 42` can use the same integral primary-key lookup as an unqualified query after `USE archive`. The shortcut accepts a direct list of unquoted columns and a single integral key equality. Other shapes use normal query planning.
+
+ReactiveDB can reuse parsed SQL while the caller retains the query string. It resolves the catalog alias on every execution and binds against the captured table layout. Reattaching another database under the same name therefore changes future reads without changing previously captured results.
 
 ## Lifetime and ownership
 

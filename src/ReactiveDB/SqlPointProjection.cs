@@ -10,7 +10,7 @@ using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 namespace ReactiveDB;
 
 /// <summary>Projects plain columns when one integral primary key fully resolves a snapshot query.</summary>
-internal static class SqlPointProjection
+internal static partial class SqlPointProjection
 {
     /// <summary>Shares parsed syntax and weak schema bindings while the caller holds the resolved SQL string.</summary>
     private static readonly ConditionalWeakTable<string, Statement> Statements = new();

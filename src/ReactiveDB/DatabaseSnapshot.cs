@@ -123,7 +123,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     /// <returns>Captured query rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryAttached(string sql, SqlAttachmentRoute route, CancellationToken token) =>
-        SqlQueryScope.Apply(sql, QuerySqlCore(sql, token, route), Extensions, token);
+        SqlQueryScope.Apply(sql, SqlPointProjection.BindQualified(route, sql, token) ?? QuerySqlCore(sql, token, route), Extensions, token);
 
     /// <summary>Creates the uninstrumented query.</summary>
     /// <param name="sql">SQL statement.</param>
@@ -138,7 +138,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
             return discovery.Rows;
         }
 
-        sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary), route);
+        sql = SqlNameBinder.Bind(sql, new(Definitions, route?.Path ?? SearchPath, this, HasTemporary), route);
         if (SqlPointProjection.Bind(this, sql, cancellationToken) is { } point)
         {
             return point;

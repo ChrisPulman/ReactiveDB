@@ -7,7 +7,7 @@ using System.Threading.Channels;
 namespace ReactiveDB;
 
 /// <summary>Provides connection-local catalog bindings and snapshot joins over independent databases.</summary>
-[System.Diagnostics.DebuggerDisplay("Attachments = {_bindings.Count}")]
+[System.Diagnostics.DebuggerDisplay("Attachments = {_state.Bindings.Count}")]
 public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
 {
     /// <summary>Serializes mutations with publication and release of file handles.</summary>
@@ -20,7 +20,7 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
     private readonly SqlFileAccess? _grant;
 
     /// <summary>Copy-on-write bindings, cleared on disposal.</summary>
-    private volatile Dictionary<string, SqlAttachedDatabase>? _bindings = SqlSession.CreateRegistry<SqlAttachedDatabase>();
+    private volatile CatalogState? _state = new(SqlSession.CreateRegistry<SqlAttachedDatabase>(), null);
 
     /// <summary>Initializes a new instance of the <see cref="DatabaseConnection"/> class.</summary>
     /// <param name="primary">Caller-owned primary database.</param>
@@ -59,10 +59,10 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
     }
 
     /// <summary>Gets a copy of the attached catalog names, excluding the primary database.</summary>
-    public IReadOnlyList<string> AttachedDatabases => [.. Bindings.Keys];
+    public IReadOnlyList<string> AttachedDatabases => [.. State.Bindings.Keys];
 
     /// <summary>Gets the current immutable binding set.</summary>
-    private Dictionary<string, SqlAttachedDatabase> Bindings => _bindings ?? throw new ObjectDisposedException(nameof(DatabaseConnection));
+    private CatalogState State => _state ?? throw new ObjectDisposedException(nameof(DatabaseConnection));
 
     /// <summary>Attaches a borrowed database without transferring ownership.</summary>
     /// <param name="alias">Unique connection-local catalog name.</param>
@@ -104,17 +104,25 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
     /// <param name="alias">Attached catalog name.</param>
     /// <param name="cancellationToken">Cancellation before removal.</param>
     /// <returns>The detach operation.</returns>
+    /// <exception cref="InvalidOperationException">The catalog is selected by USE.</exception>
+    /// <exception cref="KeyNotFoundException">The alias is not attached.</exception>
     public async ValueTask DetachAsync(string alias, CancellationToken cancellationToken)
     {
         SqlAttachmentCommand.ValidateAlias(alias);
         _ = await _gate.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var bindings = Bindings;
+            var state = State;
+            var bindings = state.Bindings;
             var database = bindings[alias];
+            if (database == state.Selection?.Database)
+            {
+                throw new InvalidOperationException("Select another catalog before detaching the current database.");
+            }
+
             var copy = new Dictionary<string, SqlAttachedDatabase>(bindings, bindings.Comparer);
             _ = copy.Remove(alias);
-            _bindings = copy;
+            _state = new(copy, state.Selection);
             await database.CloseAsync().ConfigureAwait(false);
         }
         finally
@@ -130,9 +138,15 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sql);
-        var bindings = Bindings;
+        var state = State;
         var snapshot = _primary.Current;
-        return bindings.Count == 0 ? snapshot.QuerySql(sql, cancellationToken) : snapshot.QueryAttached(sql, new(bindings, snapshot), cancellationToken);
+        if (state.Bindings.Count == 0 && state.Selection is null)
+        {
+            return snapshot.QuerySql(sql, cancellationToken);
+        }
+
+        var route = new SqlAttachmentRoute(state.Bindings, snapshot, state.Selection);
+        return route.Active.QueryAttached(sql, route, cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -157,7 +171,14 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
         _ = await _gate.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, Bindings);
+            var state = State;
+            if (SqlCatalogSelection.Parse(sql, _primary, state.Bindings, state.Selection) is { } selection)
+            {
+                _state = new(state.Bindings, selection);
+                return 0;
+            }
+
+            var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, state.Bindings, state.Selection);
             return await executor.ExecuteSqlAsync(statement, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -173,7 +194,8 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
         _ = await _gate.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, Bindings);
+            var state = State;
+            var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, state.Bindings, state.Selection);
             return await executor.ExecuteReturningAsync(statement, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -188,9 +210,9 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
         _ = await _gate.Reader.ReadAsync().ConfigureAwait(false);
         try
         {
-            if (_bindings is { } bindings)
+            if (_state is { Bindings: var bindings })
             {
-                _bindings = null;
+                _state = null;
                 foreach (var database in bindings.Values)
                 {
                     await database.CloseAsync().ConfigureAwait(false);
@@ -217,7 +239,8 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
         _ = await _gate.Reader.ReadAsync(token).ConfigureAwait(false);
         try
         {
-            var bindings = Bindings;
+            var state = State;
+            var bindings = state.Bindings;
             if (bindings.ContainsKey(alias))
             {
                 throw new InvalidOperationException("The catalog alias is already attached.");
@@ -226,11 +249,16 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
             var database = borrowed ?? (path == ":memory:"
                 ? new SqlAttachedDatabase(new Database(), readOnly)
                 : new SqlAttachedDatabase(await SqlAttachmentFile.OpenAsync(_grant, path!, readOnly, token).ConfigureAwait(false), readOnly, true));
-            _bindings = new(bindings, bindings.Comparer) { [alias] = database };
+            _state = new(new(bindings, bindings.Comparer) { [alias] = database }, state.Selection);
         }
         finally
         {
             _ = _gate.Writer.TryWrite(0);
         }
     }
+
+    /// <summary>Publishes aliases and the active namespace together for lock-free query binding.</summary>
+    /// <param name="Bindings">Immutable after publication.</param>
+    /// <param name="Selection">Connection-local USE target, or null for the primary handle defaults.</param>
+    private sealed record CatalogState(Dictionary<string, SqlAttachedDatabase> Bindings, SqlCatalogSelection? Selection);
 }

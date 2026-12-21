@@ -80,7 +80,8 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
     /// <exception cref="InvalidOperationException">A persistent view depends on a temporary relation.</exception>
     internal static string Bind(string sql, in SqlNameScope scope, SqlAttachmentRoute? route = null)
     {
-        if (!scope.Active && !sql.Contains('.') && !sql.Contains("TEMP", StringComparison.OrdinalIgnoreCase))
+        if (!scope.Active && !sql.Contains('.') && !sql.Contains("TEMP", StringComparison.OrdinalIgnoreCase)
+            && (route?.Catalog is null || !UsesCatalogContext(sql)))
         {
             return sql;
         }
@@ -88,6 +89,12 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
         sql = SqlMacroExpander.Expand(SqlComments.Normalize(sql).TrimEnd(), scope.Definitions.Macros, scope.Definitions.TemporaryMacros, scope.Path);
         return new SqlNameBinder(sql, scope, route).Run();
     }
+
+    /// <summary>Skips tokenization for ordinary point queries in a selected main schema.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <returns>Whether a catalog or path expression may need rebinding.</returns>
+    private static bool UsesCatalogContext(string sql) =>
+        sql.Contains("current_", StringComparison.OrdinalIgnoreCase) || sql.Contains("in_search_path", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Removes the catalog qualifier and decodes stored keys.</summary>
     /// <param name="parts">Name parts.</param>
@@ -308,27 +315,50 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
     /// <returns>Last token consumed.</returns>
     private int CurrentSchema(int index, int end, List<string> parts, bool call)
     {
-        if (!scope.PathChanged || parts is not [var name])
+        if (parts is not [var name] || !IsContextName(index))
         {
             return end;
         }
 
+        var catalog = route?.Catalog ?? SqlInformation.Catalog;
         if (call && SqlCatalogFunctions.UsesPath(name))
         {
             const char separator = SqlSchemaNames.Separator;
-            _edits.Add(Span(index, end, $"{name}{separator}{string.Join(separator, scope.Path)}"));
+            _edits.Add(Span(index, end, $"{name}{separator}{catalog}{separator}{string.Join(separator, scope.Path)}"));
             return end;
         }
 
-        if (!name.Equals("CURRENT_SCHEMA", StringComparison.OrdinalIgnoreCase))
+        return ReplaceContext(index, end, name, call, catalog);
+    }
+
+    /// <summary>Substitutes the selected schema or catalog for context expressions.</summary>
+    /// <param name="index">First token.</param>
+    /// <param name="end">Last name token.</param>
+    /// <param name="name">Bare identifier.</param>
+    /// <param name="call">Whether parentheses follow.</param>
+    /// <param name="catalog">Active catalog.</param>
+    /// <returns>Last consumed token.</returns>
+    private int ReplaceContext(int index, int end, string name, bool call, string catalog)
+    {
+        var schema = name.Equals("CURRENT_SCHEMA", StringComparison.OrdinalIgnoreCase);
+        var database = name.Equals("CURRENT_CATALOG", StringComparison.OrdinalIgnoreCase)
+            || (call && name.Equals("CURRENT_DATABASE", StringComparison.OrdinalIgnoreCase));
+        if (!schema && !database)
         {
             return end;
         }
 
         var last = call && _tokens[end + NextPart].Kind == SqlTokenKind.Close ? end + NextPart : end;
-        _edits.Add(Span(index, last, $"'{scope.Path[0]}'"));
+        _edits.Add(Span(index, last, $"'{(schema ? scope.Path[0] : catalog).Replace("'", "''", StringComparison.Ordinal)}'"));
         return last;
     }
+
+    /// <summary>Checks whether a bare keyword may use the active catalog or path.</summary>
+    /// <param name="index">Token position.</param>
+    /// <returns>Whether the token can be rebound.</returns>
+    private bool IsContextName(int index) =>
+        (scope.PathChanged || route?.Catalog is not null) && _tokens[index].Kind == SqlTokenKind.Word
+        && (index == 0 || SqlTokens.Upper(sql, _tokens[index - 1]) != "AS");
 
     /// <summary>Creates an edit covering a token range.</summary>
     /// <param name="first">First token.</param>
