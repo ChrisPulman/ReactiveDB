@@ -156,6 +156,12 @@ ordered calculated outputs and unsupported operand types use the row engine.
 Each enumeration owns its arithmetic buffers. Computed ordering, joins,
 windows and recursive operators still need separate evidence.
 
+R18 also lowers direct DOUBLE grouping keys and distinct counts, including
+mixed nullable keys and filtered batches. [Grouping tests](../tests/ReactiveDB.Tests/SqlVectorizedDoubleTieTests.cs)
+check the first representative and distinguish decimal group equality from
+the exact distinct count. Cancellation, snapshot reuse and warmed span
+lookups have dedicated tests. These cases do not close the operator matrix.
+
 ### Completed performance evidence
 
 **R20 ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)).** The
