@@ -23,10 +23,51 @@ public sealed partial class DatabaseTransaction
             throw new InvalidOperationException("Table already exists.");
         }
 
+        var indexes = ValidateSqliteIndexes(table);
         ValidateDefaults(table);
         var relations = SqlRelations.Create(this, name, table);
         _writes.Add(name, table);
         Relations = relations;
-        _owners = null;
+        if (indexes is not null)
+        {
+            foreach (var index in indexes)
+            {
+                _owners!.Add(index, name);
+            }
+        }
+    }
+
+    /// <summary>Checks imported standalone index names without mutating ownership or staged state.</summary>
+    /// <param name="table">Detached imported table.</param>
+    /// <returns>New standalone names, or null when the table has none.</returns>
+    /// <exception cref="InvalidOperationException">An index name already belongs to another index.</exception>
+    private HashSet<string>? ValidateSqliteIndexes(SqlTable table)
+    {
+        if (table.Indexes.Length == table.Layout.EmptyIndexes.Length && table.Lookups.Length == 0)
+        {
+            return null;
+        }
+
+        var owners = _owners ??= Owners();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = table.Layout.EmptyIndexes.Length; index < table.Indexes.Length; index++)
+        {
+            var name = table.Indexes[index].Name!;
+            if (owners.ContainsKey(name) || !names.Add(name))
+            {
+                throw new InvalidOperationException($"Index '{name}' already exists.");
+            }
+        }
+
+        foreach (var lookup in table.Lookups)
+        {
+            var name = lookup.Projection.Name!;
+            if (owners.ContainsKey(name) || !names.Add(name))
+            {
+                throw new InvalidOperationException($"Index '{name}' already exists.");
+            }
+        }
+
+        return names;
     }
 }

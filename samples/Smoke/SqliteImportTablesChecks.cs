@@ -26,7 +26,8 @@ internal static class SqliteImportTablesChecks
         return result.Rows == expectedRows && result.Batches == expectedBatches && result.Atomic
             && result.Version == destination.Current.Version
             && await VerifyTypesAsync(destination, token).ConfigureAwait(false)
-            && await VerifyRowsAsync(destination, token).ConfigureAwait(false);
+            && await VerifyRowsAsync(destination, token).ConfigureAwait(false)
+            && await SqliteImportMetadataChecks.VerifyAsync(token).ConfigureAwait(false);
     }
 
     /// <summary>Checks types inferred from the imported SQLite values.</summary>

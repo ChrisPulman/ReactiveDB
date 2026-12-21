@@ -13,7 +13,7 @@ internal static class SqliteTableLoader
     /// <param name="batchRows">Positive maximum number of records per insertion.</param>
     /// <param name="token">Cancellation during profiling, reading and insertion.</param>
     /// <returns>The private loaded table and counts of imported rows and nonempty insertion batches.</returns>
-    internal static async ValueTask<(SqlTable Table, long Rows, long Batches)> LoadAsync(
+    internal static async ValueTask<(SqlTable Table, long Rows, long Batches, SqliteTableInfo Info)> LoadAsync(
         SqliteSnapshot source,
         SqliteSchemaEntry entry,
         int batchRows,
@@ -57,6 +57,6 @@ internal static class SqliteTableLoader
             batches = checked(batches + 1);
         }
 
-        return (table, rows, batches);
+        return (table, rows, batches, info);
     }
 }
