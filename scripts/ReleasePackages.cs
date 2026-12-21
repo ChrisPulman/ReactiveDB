@@ -28,7 +28,7 @@ internal static class ReleasePackages
     /// <param name="id">Release package ID.</param>
     /// <returns>Direct library references.</returns>
     /// <exception cref="InvalidDataException">The ID is unknown.</exception>
-    internal static string[] Dependencies(string id) => id switch
+    internal static string[] Dependencies(string? id) => id switch
     {
         Core or Relational or Avro or "ReactiveDB.Excel" or "ReactiveDB.Orc" => [],
         "ReactiveDB.Sqlite" => [Core, Relational],
@@ -37,6 +37,31 @@ internal static class ReleasePackages
         "ReactiveDB.DeltaLake" => [Core],
         _ => throw new InvalidDataException($"Unclassified release package '{id}'."),
     };
+
+    /// <summary>Checks that the release solution includes every library exactly once.</summary>
+    /// <param name="projects">Solution-relative paths of source projects.</param>
+    /// <exception cref="InvalidDataException">A catalog entry is missing, duplicated or unrecognized.</exception>
+    internal static void ValidateProjects(IEnumerable<string> projects)
+    {
+        var expected = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in Ids)
+        {
+            _ = expected.Add($"src/{id}/{id}.csproj");
+        }
+
+        foreach (var project in projects)
+        {
+            if (!expected.Remove(project.Replace('\\', '/')))
+            {
+                throw new InvalidDataException($"Unexpected or duplicate release project '{project}'.");
+            }
+        }
+
+        if (expected.Count != 0)
+        {
+            throw new InvalidDataException($"Missing release projects: {string.Join(", ", expected)}.");
+        }
+    }
 
     /// <summary>Requires one nonempty package and symbol archive per ID, with no other files.</summary>
     /// <param name="directory">Artifact root.</param>
