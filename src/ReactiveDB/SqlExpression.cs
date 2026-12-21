@@ -414,7 +414,7 @@ internal sealed partial class SqlExpression<T>(
             {
                 SqlGrammar.Bitwise => row => SqlBits.Binary(left(row), right(row), operation),
                 SqlGrammar.Exponentiation => SqlLogarithms.Bind("POWER", [left, right])!,
-                _ => row => SqlMath.Binary(left(row), right(row), operation),
+                _ => new SqlBinaryReader<T>(left, right, operation).Read,
             };
             if (precedence >= SqlGrammar.Bitwise)
             {

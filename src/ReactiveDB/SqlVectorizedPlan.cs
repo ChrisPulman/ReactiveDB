@@ -79,7 +79,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         (true, _) => "sort, projection",
         (_, >= 0) => "top n, projection",
-        _ => "projection",
+        _ => Computed ? "computed projection" : "projection",
     };
 
     /// <summary>Adds a direct integer or ordinal text grouping column.</summary>

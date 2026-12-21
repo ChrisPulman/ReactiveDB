@@ -130,6 +130,15 @@ with R18. Known limits are listed in the optimization guide.
 | --- | --- | --- |
 | R25 | Complete release acceptance ([#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)) | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |
 
+### Computed SQL projections
+
+R18 now evaluates eligible [DOUBLE arithmetic](SqlVectorizedScans.md#computed-numeric-projections)
+in unordered table scans, including nullable inputs, selected rows and paging.
+The binder checks promotion at every operator. Checked integer subexpressions,
+ordered calculated outputs and unsupported operand types use the row engine.
+Each enumeration owns its arithmetic buffers. Computed ordering, joins,
+windows and recursive operators still need separate evidence.
+
 ### Completed performance evidence
 
 **R20 ([#337](https://github.com/ChrisPulman/ReactiveDB/issues/337)).** The
