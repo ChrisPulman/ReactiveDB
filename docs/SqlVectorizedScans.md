@@ -20,6 +20,31 @@ publishing each buffered result. Each enumeration borrows its own numeric, text,
 cancellation, failure and early disposal clear and return them to the pool.
 Published result rows remain independent of subsequent batches.
 
+## Computed numeric projections
+
+Unordered direct-table scans can also batch binary arithmetic projections. Operands
+may be direct INTEGER, BIGINT or DOUBLE columns, numeric literals (int, long,
+double or decimal), or supported nested expressions. Each `+`, `-`, `*` or `/`
+node must produce DOUBLE: addition, subtraction and multiplication need a DOUBLE
+operand, while division produces DOUBLE even with integral operands. For example:
+
+```sql
+SELECT a, (d + b) * 2 AS scaled, a / b AS ratio
+FROM t WHERE k > 10 LIMIT 25 OFFSET 10;
+```
+
+Here `a` and `k` are INTEGER, `b` is BIGINT and `d` is DOUBLE. Direct and
+computed outputs can be mixed, including repeated output expressions. Supported
+filters and paging apply in source order. The binder allows up to 64 input and operator steps across calculated outputs. Larger expressions use the row engine. EXPLAIN reports
+`scan, computed projection`, or `scan, filter, computed projection` with a filter.
+
+An integral addition, subtraction or multiplication node is not eligible even if
+an outer expression would produce DOUBLE; for example, `(a + b) / d` falls
+back. Casts, aggregates, windows and ordered computed projections also retain the
+row engine. The scalar and vector kernels process batches of at most 2048 values.
+`SqlComputedKernelTests` and `SqlComputedArithmeticTests` cover the kernels and
+SQL behavior; `SqlComputedBenchmarks` compares execution paths.
+
 ## Text filters and ordered pages
 
 A direct `VARCHAR` or `TEXT` column can be compared with a quoted string using
@@ -50,7 +75,7 @@ also sorts in memory, then applies the percentage pagination wrapper. `LIMIT 0%`
 includes all SQL peers at the page boundary. EXPLAIN reports `sort` for the
 in-memory ordering path.
 
-Computed projections, unsupported predicates or ordering terms, DISTINCT, and windows
+Unsupported computed projections, predicates or ordering terms, DISTINCT, and windows
 retain their existing execution paths. Joins and general
 mapped asynchronous streams keep scalar execution. Aggregate lowering remains
 independent. EXPLAIN reports `scan, projection` or `scan, filter, projection`

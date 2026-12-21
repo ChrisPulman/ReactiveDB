@@ -26,31 +26,37 @@ internal sealed partial class SqlVectorizedPlan
             return null;
         }
 
-        foreach (var name in names)
+        var plan = new SqlVectorizedPlan(layout, SqlVectorization.Mode) { _projection = true };
+        for (var index = 0; index < names.Length; index++)
         {
-            if (!IsColumn(layout, columns[name]))
+            if (!plan.BindOutput(columns[names[index]], index, names.Length))
             {
                 return null;
             }
         }
 
-        var plan = new SqlVectorizedPlan(layout, SqlVectorization.Mode) { _projection = true };
         return filter.Length == 0 || plan.Filter(filter, name => columns.TryGetValue(name, out var read) ? read : null) ? plan : null;
     }
 
     /// <summary>Streams matching records in source order without reading beyond the requested page.</summary>
+    /// <typeparam name="T">Table row type.</typeparam>
+    /// <param name="projector">Bound output fields.</param>
+    /// <param name="conversions">Optional set operand conversions.</param>
     /// <param name="source">Source records.</param>
     /// <param name="limit">Maximum output rows.</param>
     /// <param name="offset">Matching rows to skip.</param>
     /// <param name="token">Cancellation between input and output records.</param>
     /// <returns>Records retained by the predicate and page.</returns>
-    internal async IAsyncEnumerable<SqlRecord> ScanAsync(
+    internal async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ScanAsync<T>(
+        SqlRowProjector<T> projector,
+        Func<object, object?>?[]? conversions,
         IAsyncEnumerable<SqlRecord> source,
         int limit,
         int offset,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        using var computed = CreateBatch();
         var cursor = source.GetAsyncEnumerator(token);
         var scan = new SqlVectorizedScan([.. _columns]);
         var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
@@ -62,8 +68,7 @@ internal sealed partial class SqlVectorizedPlan
             {
                 var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, (long)limit + offset);
                 var more = await scan.FillAsync(cursor, token, records, capacity).ConfigureAwait(false);
-                _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
-                var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
+                var count = MatchBatch(scan, selection, scratch, computed, token);
                 for (var index = 0; index < count; index++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -73,7 +78,8 @@ internal sealed partial class SqlVectorizedPlan
                         continue;
                     }
 
-                    yield return records[_filter is null ? index : selection[index]];
+                    var physical = _filter is null ? index : selection[index];
+                    yield return projector.ProjectScan((T)(object)records[physical], conversions, computed, physical);
                     limit--;
                 }
 
@@ -121,6 +127,25 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         return false;
+    }
+
+    /// <summary>Filters one scan and evaluates projected values for matching batches.</summary>
+    /// <param name="scan">Scan buffers.</param>
+    /// <param name="selection">Matching positions.</param>
+    /// <param name="scratch">Predicate workspace.</param>
+    /// <param name="computed">Expression workspace.</param>
+    /// <param name="token">Cancellation request.</param>
+    /// <returns>Number of matches.</returns>
+    private int MatchBatch(SqlVectorizedScan scan, int[] selection, int[][] scratch, SqlComputedBatch? computed, CancellationToken token)
+    {
+        _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
+        var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
+        if (count > 0)
+        {
+            computed?.Evaluate(scan, token);
+        }
+
+        return count;
     }
 
     /// <summary>Rents one selection per predicate buffer.</summary>

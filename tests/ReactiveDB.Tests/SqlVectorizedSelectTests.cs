@@ -63,7 +63,8 @@ public sealed class SqlVectorizedSelectTests
         using var query = new CancellationTokenSource();
         using var enumeration = new CancellationTokenSource();
         var plan = new SqlVectorizedPlan(layout, VectorExecution.Vector);
-        var page = plan.ScanAsync(Pull(layout, new int[1]), 1, 0, query.Token);
+        var projector = new SqlRowProjector<SqlRecord>(["a"], new(layout.Selectors, StringComparer.OrdinalIgnoreCase));
+        var page = plan.ScanAsync(projector, null, Pull(layout, new int[1]), 1, 0, query.Token);
         await Assert.That((await page.ToArrayAsync(enumeration.Token)).Length).IsEqualTo(1);
 
         foreach (var sql in new[] { FirstQuery, "SELECT a FROM t ORDER BY a LIMIT 1" })
