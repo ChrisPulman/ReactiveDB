@@ -5,7 +5,7 @@
 namespace ReactiveDB;
 
 /// <summary>Owns one sequential migration's bounded conversion buffer and counters.</summary>
-/// <typeparam name="TSource">Physical record type.</typeparam>
+/// <typeparam name="TSource">Source record type.</typeparam>
 /// <typeparam name="TKey">Key type.</typeparam>
 /// <typeparam name="TRow">Immutable row type.</typeparam>
 [System.Diagnostics.DebuggerDisplay("Rows = {_rows}, Batches = {_batches}")]
@@ -18,10 +18,10 @@ internal sealed class SqliteMigrationTransfer<TSource, TKey, TRow>
     /// <summary>Caller-owned standalone snapshot.</summary>
     private readonly Func<string, CancellationToken, IAsyncEnumerable<TSource>> _read;
 
-    /// <summary>Counts physical record columns.</summary>
+    /// <summary>Counts source record columns.</summary>
     private readonly Func<TSource, int> _columnCount;
 
-    /// <summary>Physical source table name.</summary>
+    /// <summary>Source table name or snapshot query.</summary>
     private readonly string _sourceTable;
 
     /// <summary>Typed destination identity and key selector.</summary>
@@ -50,8 +50,8 @@ internal sealed class SqliteMigrationTransfer<TSource, TKey, TRow>
 
     /// <summary>Initializes a new instance of the <see cref="SqliteMigrationTransfer{TSource, TKey, TRow}"/> class.</summary>
     /// <param name="write">Commit implementation.</param>
-    /// <param name="read">Physical record reader.</param>
-    /// <param name="columnCount">Physical column counter.</param>
+    /// <param name="read">Source record reader.</param>
+    /// <param name="columnCount">Source column counter.</param>
     /// <param name="sourceTable">Table name.</param>
     /// <param name="definition">Target schema.</param>
     /// <param name="convert">Explicit converter.</param>
@@ -154,7 +154,7 @@ internal sealed class SqliteMigrationTransfer<TSource, TKey, TRow>
     /// <param name="flush">Atomic or per-batch insertion.</param>
     /// <param name="token">Cancellation.</param>
     /// <returns>Completion.</returns>
-    /// <exception cref="FormatException">A physical record has an unexpected column count.</exception>
+    /// <exception cref="FormatException">A source record has an unexpected column count.</exception>
     /// <exception cref="InvalidDataException">The final source count differs from the expected count.</exception>
     private async ValueTask ConsumeAsync(Func<CancellationToken, ValueTask> flush, CancellationToken token)
     {
@@ -167,7 +167,7 @@ internal sealed class SqliteMigrationTransfer<TSource, TKey, TRow>
                 token.ThrowIfCancellationRequested();
                 if (_options.ExpectedColumns is { } width && _columnCount(row) != width)
                 {
-                    throw new FormatException($"Expected {width} physical columns; found {_columnCount(row)}.");
+                    throw new FormatException($"Expected {width} source columns, found {_columnCount(row)}.");
                 }
 
                 if (_buffer.Count == _options.BatchRows)

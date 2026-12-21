@@ -30,7 +30,7 @@ macro resolution remain open.
 ### Interoperability boundary
 
 - [SQLite snapshots](SqliteSnapshots.md) support offline, read-only schema and
-  table access for rowid and [`WITHOUT ROWID` tables](SQLiteWithoutRowId.md). [Typed migration](SqliteMigration.md) imports one table at a time into an explicitly defined destination. For a consistent offline copy, [WAL snapshots](SqliteSnapshots.md#immutable-wal-snapshots) include committed changes through the last valid transaction. Writing back, automatic schema translation and virtual tables remain outside the snapshot reader. Live access uses the separate SQLite adapter.
+  table access for rowid and [`WITHOUT ROWID` tables](SQLiteWithoutRowId.md). Named reads restore integer primary key aliases, primary-key storage order and supported missing trailing defaults. Snapshot SQL binds a single table through `sqlite_scan('input', 'table')`. Generated columns remain unsupported. [Typed migration](SqliteMigration.md) imports physical records, named columns or projected query results from one table at a time into an explicitly defined destination. For a consistent offline copy, [WAL snapshots](SqliteSnapshots.md#immutable-wal-snapshots) include committed changes through the last valid transaction. Writing back, automatic schema translation and virtual tables remain outside the snapshot reader. Live access uses the separate SQLite adapter.
 - [SQL file transfers](sql-copy.md) cover CSV, JSON, JSON Lines and Parquet
   under a host-configured local root. `COPY FROM` accepts ordered file lists
   and leaf globs in one atomic insert. SQL `COPY` has a narrower type range than

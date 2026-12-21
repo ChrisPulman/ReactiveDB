@@ -1,7 +1,7 @@
 # Reading and migrating SQLite WITHOUT ROWID snapshots
 
 `SqliteSnapshot.ReadWithoutRowIdAsync` reads physical records from a SQLite
-`WITHOUT ROWID` table in an immutable standalone snapshot. Use
+`WITHOUT ROWID` table in an immutable standalone or WAL snapshot. Use
 `SqliteMigration.ImportWithoutRowIdAsync` to map those records into a typed
 ReactiveDB table. The snapshot stays caller-owned in both cases.
 
@@ -9,9 +9,11 @@ ReactiveDB table. The snapshot stays caller-owned in both cases.
 
 Create a consistent standalone export using SQLite's backup or export tooling
 while SQLite coordinates its writers. Do not copy a live database file while
-writers are active. The reader does not acquire SQLite transaction locks, replay
-WAL, or recover journals. The file overload rejects journal, WAL and shared-memory
-sidecars and WAL-mode headers. Export to a rollback-mode standalone snapshot.
+writers are active. The reader does not acquire SQLite transaction locks or recover
+rollback journals. `OpenAsync` requires a rollback-mode standalone snapshot and its
+file overload rejects journal, WAL and shared-memory sidecars and WAL-mode headers.
+For an offline database and WAL pair, use `OpenWalAsync` and capture both inputs
+together without active writers. It reads valid frames through the last valid commit.
 A supplied stream must be readable, seekable and immutable until the snapshot is
 disposed. See [SQLite standalone snapshots](SqliteSnapshots.md) for ownership,
 format limits and consistency requirements.
@@ -39,13 +41,21 @@ the positions in the list. Do not assume that declaration order or `SELECT *`
 order matches physical order.
 
 Physical values use SQLite storage classes including `null`, `long`, `double`, `string`,
-and `byte[]`. Check each value and preserve meaningful nulls. The reader does not
-interpret declared types or defaults. It does not parse the schema to provide a
-column-name mapping. Validate the actual source schema against an application-owned
+and `byte[]`. Check each value and preserve meaningful nulls. The raw API leaves
+declared types, defaults and column-name mapping to the caller. Validate the actual source schema against an application-owned
 schema manifest before interpreting positions, especially after schema changes.
 The catalog can be inspected with `snapshot.ReadSchemaAsync(token)`. Compare the
 `Sql` of the table entry with the exact approved `CREATE TABLE` text. Reject an
 unknown definition rather than silently mapping its positions.
+
+For logical columns, `DescribeTableAsync("events", token)` exposes declaration and
+storage ordinals in `SqliteTableInfo.Columns`. `ReadNamedRowsAsync("events", token)`
+returns dictionaries in logical column order, mapping `[sensor, tick, value]` into
+`value`, `sensor`, `tick`. Named reads restore rowid aliases where applicable,
+apply supported literal defaults to missing trailing fields, and return integer
+storage in REAL-affinity columns as `double`. Generated columns and arbitrary
+default expression evaluation are unsupported. The raw migration converter below
+continues to receive physical values. See [named snapshot reads](SqliteSnapshots.md).
 
 ## Migrate the example
 

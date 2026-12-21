@@ -20,6 +20,6 @@ public sealed record SqliteMigrationOptions
     /// <summary>Gets the expected source count, when known. A mismatch throws before the final commit.</summary>
     public long? ExpectedRows { get; init; }
 
-    /// <summary>Gets the expected physical record width, when known.</summary>
+    /// <summary>Gets the expected width of each physical, named or projected record, when known.</summary>
     public int? ExpectedColumns { get; init; }
 }
