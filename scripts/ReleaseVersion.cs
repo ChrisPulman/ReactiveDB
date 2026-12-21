@@ -1,9 +1,13 @@
+#!/usr/bin/env dotnet
 // Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+#:include ReleasePackages.cs
+
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using ReactiveDB.Verification;
 
 var sha = Git("rev-parse", "HEAD").Trim();
 
@@ -61,7 +65,7 @@ if (tags.Contains($"v{version}", StringComparer.OrdinalIgnoreCase))
 
 File.AppendAllText(
     Environment.GetEnvironmentVariable("GITHUB_OUTPUT") ?? throw new InvalidOperationException("Missing GITHUB_OUTPUT."),
-    $"version={version}{Environment.NewLine}sha={sha}{Environment.NewLine}");
+    $"version={version}{Environment.NewLine}sha={sha}{Environment.NewLine}packages={string.Join(' ', ReleasePackages.Ids)}{Environment.NewLine}");
 
 File.AppendAllText(
     Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY") ?? throw new InvalidOperationException("Missing GITHUB_STEP_SUMMARY."),

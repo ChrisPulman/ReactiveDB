@@ -1,0 +1,67 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB.Verification;
+
+/// <summary>Trusted package identities in publication order, with prerequisites first.</summary>
+internal static class ReleasePackages
+{
+    /// <summary>Core library identity.</summary>
+    private const string Core = "ReactiveDB";
+
+    /// <summary>Shared relational API identity.</summary>
+    private const string Relational = "ReactiveDB.Relational";
+
+    /// <summary>Avro reader identity.</summary>
+    private const string Avro = "ReactiveDB.Avro";
+
+    /// <summary>Gets the source project and package IDs.</summary>
+    internal static string[] Ids { get; } =
+    [
+        Core, Relational, Avro, "ReactiveDB.Excel", "ReactiveDB.Orc",
+        "ReactiveDB.DeltaLake", "ReactiveDB.Iceberg", "ReactiveDB.MySql",
+        "ReactiveDB.PostgreSql", "ReactiveDB.Sqlite", "ReactiveDB.SqlServer",
+    ];
+
+    /// <summary>Returns the required direct project dependencies for a package.</summary>
+    /// <param name="id">Release package ID.</param>
+    /// <returns>Direct library references.</returns>
+    /// <exception cref="InvalidDataException">The ID is unknown.</exception>
+    internal static string[] Dependencies(string id) => id switch
+    {
+        Core or Relational or Avro or "ReactiveDB.Excel" or "ReactiveDB.Orc" => [],
+        "ReactiveDB.Sqlite" => [Core, Relational],
+        "ReactiveDB.PostgreSql" or "ReactiveDB.MySql" or "ReactiveDB.SqlServer" => [Relational],
+        "ReactiveDB.Iceberg" => [Core, Avro],
+        "ReactiveDB.DeltaLake" => [Core],
+        _ => throw new InvalidDataException($"Unclassified release package '{id}'."),
+    };
+
+    /// <summary>Requires one nonempty package and symbol archive per ID, with no other files.</summary>
+    /// <param name="directory">Artifact root.</param>
+    /// <param name="version">Expected release version.</param>
+    /// <exception cref="InvalidDataException">The artifact set is incomplete or unexpected.</exception>
+    internal static void Validate(string directory, string version)
+    {
+        var missing = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in Ids)
+        {
+            _ = missing.Add($"{id}.{version}.nupkg");
+            _ = missing.Add($"{id}.{version}.snupkg");
+        }
+
+        foreach (var file in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+        {
+            if (file is not FileInfo { Length: > 0 } || !missing.Remove(file.Name))
+            {
+                throw new InvalidDataException($"Unexpected or empty release artifact '{file.Name}'.");
+            }
+        }
+
+        if (missing.Count != 0)
+        {
+            throw new InvalidDataException($"Missing release artifacts: {string.Join(", ", missing)}.");
+        }
+    }
+}

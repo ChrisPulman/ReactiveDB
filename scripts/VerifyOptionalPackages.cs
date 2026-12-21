@@ -3,12 +3,13 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+#:include ReleasePackages.cs
+
 using System.Diagnostics;
 using System.Text.Json;
+using ReactiveDB.Verification;
 
 const string CoreName = "ReactiveDB";
-
-const string RelationalName = "ReactiveDB.Relational";
 
 const string PackageIdName = "PackageId";
 
@@ -20,20 +21,12 @@ while (!File.Exists(Path.Combine(root, "Directory.Build.props")))
     root = Directory.GetParent(root)?.FullName ?? throw new InvalidOperationException("Repository root not found.");
 }
 
-var permitted = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+var permitted = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+
+foreach (var id in ReleasePackages.Ids)
 {
-    [CoreName] = [],
-    [RelationalName] = [],
-    ["ReactiveDB.Sqlite"] = [CoreName, RelationalName],
-    ["ReactiveDB.PostgreSql"] = [RelationalName],
-    ["ReactiveDB.MySql"] = [RelationalName],
-    ["ReactiveDB.SqlServer"] = [RelationalName],
-    ["ReactiveDB.Excel"] = [],
-    ["ReactiveDB.Orc"] = [],
-    ["ReactiveDB.Avro"] = [],
-    ["ReactiveDB.Iceberg"] = [CoreName, "ReactiveDB.Avro"],
-    ["ReactiveDB.DeltaLake"] = [CoreName],
-};
+    permitted.Add(id, ReleasePackages.Dependencies(id));
+}
 
 var failures = new List<string>();
 
@@ -76,6 +69,7 @@ foreach (var path in projects)
             Check(Property(evaluation, flag).Equals("true", StringComparison.OrdinalIgnoreCase), $"{target}: {flag} must be true");
         }
 
+        Check(Property(evaluation, PackageIdName).Equals(name, StringComparison.Ordinal), $"{target}: package ID must match its release project");
         Check(!Property(evaluation, "IsPackable").Equals("false", StringComparison.OrdinalIgnoreCase), $"{target}: package must be packable");
         foreach (var field in new[] { PackageIdName, "Authors", "PackageLicenseExpression", "Description", "PackageProjectUrl", "RepositoryUrl", "RepositoryType", "PackageReadmeFile", "PackageIcon" })
         {
@@ -120,7 +114,7 @@ foreach (var absent in permitted.Keys)
 {
     if (!Array.Exists(projects, path => Path.GetFileNameWithoutExtension(path).Equals(absent, StringComparison.OrdinalIgnoreCase)))
     {
-        await Console.Out.WriteLineAsync($"Optional project not present: {absent}");
+        failures.Add($"Missing release project {absent}.");
     }
 }
 

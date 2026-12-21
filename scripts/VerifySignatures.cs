@@ -7,6 +7,7 @@
 #:include PortablePdbIdentity.cs
 #:include ReleaseProvenance.cs
 #:include ReleaseSignatures.cs
+#:include ReleasePackages.cs
 
 using System.Security.Cryptography;
 using ReactiveDB.Verification;
@@ -20,29 +21,31 @@ if (Convert.FromHexString(pin).Length != SHA256.HashSizeInBytes || Path.GetFileN
     throw new ArgumentException("Expected a SHA-256 certificate fingerprint and a release version.");
 }
 
-var prefix = Path.GetFullPath(Path.Combine("packages", $"ReactiveDB.{version}"));
+ReleasePackages.Validate("packages", version);
 
-var unsignedPrefix = Path.GetFullPath(Path.Combine("unsigned-packages", $"ReactiveDB.{version}"));
+ReleasePackages.Validate("unsigned-packages", version);
 
-// The unsigned artifact comes from the build job, which validated its metadata before signing.
-ReleaseProvenance.Verify(unsignedPrefix, prefix);
+var evidence = new System.Text.StringBuilder()
+    .AppendLine("### Verified release artifact SHA-256")
+    .AppendLine()
+    .AppendLine("| Artifact | SHA-256 |")
+    .AppendLine("| --- | --- |");
 
-await Console.Out.WriteLineAsync("Signed artifacts match the validated unsigned artifacts apart from signatures.");
+foreach (var id in ReleasePackages.Ids)
+{
+    var prefix = Path.GetFullPath(Path.Combine("packages", $"{id}.{version}"));
+    var unsignedPrefix = Path.GetFullPath(Path.Combine("unsigned-packages", $"{id}.{version}"));
+    ReleaseProvenance.Verify(unsignedPrefix, prefix);
+    await ReleaseSignatures.VerifyPackageAsync($"{prefix}.nupkg", pin);
+    await ReleaseSignatures.VerifyBinariesAndSymbolsAsync(prefix, version, pin, id);
+    foreach (var extension in new[] { "nupkg", "snupkg" })
+    {
+        _ = evidence.AppendLine($"| `{Path.GetFileName(prefix)}.{extension}` | `{ReleaseSignatures.HashFile($"{prefix}.{extension}")}` |")
+            .AppendLine($"| Validated unsigned `{Path.GetFileName(unsignedPrefix)}.{extension}` | `{ReleaseSignatures.HashFile($"{unsignedPrefix}.{extension}")}` |");
+    }
+}
 
-await ReleaseSignatures.VerifyPackageAsync($"{prefix}.nupkg", pin);
-
-await ReleaseSignatures.VerifyBinariesAndSymbolsAsync(prefix, version, pin);
-
-var report = $"""
-    ### Verified release artifact SHA-256
-
-    | Artifact | SHA-256 |
-    | --- | --- |
-    | `{Path.GetFileName(prefix)}.nupkg` | `{ReleaseSignatures.HashFile($"{prefix}.nupkg")}` |
-    | `{Path.GetFileName(prefix)}.snupkg` | `{ReleaseSignatures.HashFile($"{prefix}.snupkg")}` |
-    | Validated unsigned `{Path.GetFileName(unsignedPrefix)}.nupkg` | `{ReleaseSignatures.HashFile($"{unsignedPrefix}.nupkg")}` |
-
-    """;
+var report = evidence.ToString();
 
 await Console.Out.WriteLineAsync(report);
 

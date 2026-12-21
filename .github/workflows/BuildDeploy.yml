@@ -41,6 +41,7 @@ jobs:
     outputs:
       version: ${{ steps.next.outputs.version }}
       sha: ${{ steps.next.outputs.sha }}
+      packages: ${{ steps.next.outputs.packages }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -49,7 +50,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: release-tools
       - uses: actions/setup-dotnet@v6.1.0
@@ -85,21 +86,31 @@ jobs:
             11.0.x
       - name: Install SafeSign
         run: dotnet tool install --tool-path ./tools SafeSign --version 1.1.0
-      - name: Sign both assemblies and the NuGet package in one Certum session
+      - name: Sign all library assemblies and NuGet packages in one Certum session
+        shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          PACKAGE_IDS: ${{ needs.version.outputs.packages }}
           CERTUM_USER_ID: ${{ secrets.CERTUM_USER_ID }}
           CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
         # SafeSign signs embedded assemblies before signing the package.
         run: |
           : "${CERTUM_USER_ID:?Missing Certum user ID}" "${CERTUM_OTP_URI:?Missing Certum OTP URI}"
-          ./tools/safesign sign "./packages/ReactiveDB.$VERSION.nupkg" --provider certum --hash SHA256 --timestamp-url http://time.certum.pl
+          set -euo pipefail
+          read -r -a ids <<< "${PACKAGE_IDS:?Missing release catalog}"
+          packages=()
+          for id in "${ids[@]}"; do
+            test -s "packages/$id.$VERSION.nupkg"
+            test -s "packages/$id.$VERSION.snupkg"
+            packages+=("./packages/$id.$VERSION.nupkg")
+          done
+          ./tools/safesign sign "${packages[@]}" --provider certum --hash SHA256 --timestamp-url http://time.certum.pl
       - uses: actions/upload-artifact@v7
         with:
           name: signed-nuget
           path: |
-            packages/ReactiveDB.${{ needs.version.outputs.version }}.nupkg
-            packages/ReactiveDB.${{ needs.version.outputs.version }}.snupkg
+            packages/*.${{ needs.version.outputs.version }}.nupkg
+            packages/*.${{ needs.version.outputs.version }}.snupkg
           if-no-files-found: error
 
   verify-signatures:
@@ -120,10 +131,10 @@ jobs:
           dotnet-version: 11.0.x
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: release-tools
-      - name: Verify package, embedded libraries, symbol layout and unchanged validated contents
+      - name: Verify every package, embedded libraries, symbol layout and unchanged validated contents
         env:
           VERSION: ${{ needs.version.outputs.version }}
         shell: bash
@@ -154,12 +165,12 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
-      - name: Verify installed signed package with Native AOT
+      - name: Verify all installed signed packages with Native AOT
         env:
           VERSION: ${{ needs.version.outputs.version }}
           FRAMEWORK: ${{ matrix.framework }}
         shell: pwsh
-        run: dotnet run --file release-tools/scripts/TestPackageConsumer.cs -- $env:FRAMEWORK "packages/ReactiveDB.$env:VERSION.nupkg" $env:VERSION samples/Smoke
+        run: dotnet run --file release-tools/scripts/TestPackageConsumer.cs -- $env:FRAMEWORK packages $env:VERSION samples/Smoke
 
   publish-nuget:
     if: ${{ !inputs.verifyOnly }}
@@ -181,16 +192,20 @@ jobs:
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841
         with:
           user: ${{ secrets.NUGET_USER }}
-      - name: Publish package and symbols
+      - name: Publish packages and symbols in dependency order
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          PACKAGE_IDS: ${{ needs.version.outputs.packages }}
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           set -euo pipefail
           feed=https://api.nuget.org/v3/index.json
-          dotnet nuget push "packages/ReactiveDB.$VERSION.nupkg" --source "$feed" --api-key "$NUGET_API_KEY" --no-symbols
-          dotnet nuget push "packages/ReactiveDB.$VERSION.snupkg" --source "$feed" --api-key "$NUGET_API_KEY"
+          read -r -a ids <<< "${PACKAGE_IDS:?Missing release catalog}"
+          for id in "${ids[@]}"; do
+            dotnet nuget push "packages/$id.$VERSION.nupkg" --source "$feed" --api-key "$NUGET_API_KEY" --no-symbols
+            dotnet nuget push "packages/$id.$VERSION.snupkg" --source "$feed" --api-key "$NUGET_API_KEY"
+          done
 
   create-release:
     needs: [version, publish-nuget]
@@ -207,11 +222,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          PACKAGE_IDS: ${{ needs.version.outputs.packages }}
           SHA: ${{ needs.version.outputs.sha }}
         run: |
           set -euo pipefail
+          read -r -a ids <<< "${PACKAGE_IDS:?Missing release catalog}"
+          assets=()
+          for id in "${ids[@]}"; do
+            assets+=("packages/$id.$VERSION.nupkg" "packages/$id.$VERSION.snupkg")
+          done
           flags=()
           if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "ReactiveDB $VERSION" --generate-notes "${flags[@]}" \
-            "packages/ReactiveDB.$VERSION.nupkg" "packages/ReactiveDB.$VERSION.snupkg"
+            "${assets[@]}"

@@ -99,11 +99,23 @@ internal static class ReleaseSignatures
     /// <param name="pin">SHA-256 fingerprint of the assembly signing certificate.</param>
     /// <returns>A task that completes after both frameworks' binaries and symbols are verified.</returns>
     /// <exception cref="InvalidDataException">A binary or symbol file is missing or does not match.</exception>
-    internal static async Task VerifyBinariesAndSymbolsAsync(string prefix, string version, string pin)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task VerifyBinariesAndSymbolsAsync(string prefix, string version, string pin) =>
+        VerifyBinariesAndSymbolsAsync(prefix, version, pin, "ReactiveDB");
+
+    /// <summary>Verifies assemblies and portable symbols for the specified package identity.</summary>
+    /// <param name="prefix">Artifact pair path without extensions.</param>
+    /// <param name="version">Expected package version.</param>
+    /// <param name="pin">Expected signing certificate fingerprint.</param>
+    /// <param name="packageId">Expected package and assembly identity.</param>
+    /// <returns>The verification task.</returns>
+    /// <exception cref="InvalidDataException">A library or its matching symbols are invalid.</exception>
+    internal static async Task VerifyBinariesAndSymbolsAsync(string prefix, string version, string pin, string packageId)
     {
         await using var package = await ZipFile.OpenReadAsync($"{prefix}.nupkg");
         await using var symbols = await ZipFile.OpenReadAsync($"{prefix}.snupkg");
-        await VerifyPackageIdentityAsync(package, version);
+        await VerifyPackageIdentityAsync(package, version, packageId);
+        await VerifyPackageIdentityAsync(symbols, version, packageId);
         VerifyBinaryCount(package);
         var signTool = FindSignTool();
         var temp = Directory.CreateTempSubdirectory("ReactiveDB-signatures-");
@@ -111,14 +123,14 @@ internal static class ReleaseSignatures
         {
             foreach (var framework in new[] { "net10.0", "net11.0" })
             {
-                var library = package.GetEntry($"lib/{framework}/ReactiveDB.dll");
-                var symbol = symbols.GetEntry($"lib/{framework}/ReactiveDB.pdb");
+                var library = package.GetEntry($"lib/{framework}/{packageId}.dll");
+                var symbol = symbols.GetEntry($"lib/{framework}/{packageId}.pdb");
                 if (library is not { Length: > 0 } || symbol is not { Length: > 0 })
                 {
                     throw new InvalidDataException($"Missing library or symbols for {framework}.");
                 }
 
-                var path = Path.Combine(temp.FullName, $"ReactiveDB.{framework}.dll");
+                var path = Path.Combine(temp.FullName, $"{packageId}.{framework}.dll");
                 var symbolPath = Path.ChangeExtension(path, ".pdb");
                 await library.ExtractToFileAsync(path);
                 await symbol.ExtractToFileAsync(symbolPath);
@@ -197,16 +209,17 @@ internal static class ReleaseSignatures
     /// <summary>Checks the ReactiveDB package identity and version.</summary>
     /// <param name="package">The library package.</param>
     /// <param name="version">The expected package version.</param>
+    /// <param name="packageId">The expected package identity.</param>
     /// <returns>A task that completes after validation.</returns>
     /// <exception cref="InvalidDataException">The manifest is missing or not as expected.</exception>
-    private static async Task VerifyPackageIdentityAsync(ZipArchive package, string version)
+    private static async Task VerifyPackageIdentityAsync(ZipArchive package, string version, string packageId)
     {
-        var entry = package.GetEntry("ReactiveDB.nuspec") ?? throw new InvalidDataException("Missing package metadata.");
+        var entry = package.GetEntry($"{packageId}.nuspec") ?? throw new InvalidDataException("Missing package metadata.");
         await using var manifest = await entry.OpenAsync();
         var root = await XElement.LoadAsync(manifest, LoadOptions.None, CancellationToken.None);
         var ns = root.Name.Namespace;
         var metadata = root.Element(ns + "metadata");
-        if (root.Name.LocalName != "package" || metadata?.Element(ns + "id")?.Value != "ReactiveDB"
+        if (root.Name.LocalName != "package" || metadata?.Element(ns + "id")?.Value != packageId
             || metadata.Element(ns + "version")?.Value != version)
         {
             throw new InvalidDataException("Unexpected package identity or version.");

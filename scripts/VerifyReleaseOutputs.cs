@@ -3,9 +3,12 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+#:include ReleasePackages.cs
+
 using System.IO.Compression;
 using System.Text.Json;
 using System.Xml.Linq;
+using ReactiveDB.Verification;
 
 const string packageExtension = "nupkg";
 
@@ -15,49 +18,63 @@ const string net11 = "net11.0";
 
 const string versionField = "version";
 
-if (args is not [var directory, var releaseVersion, var sourceSha, var assetsPath] || !IsCommitSha(sourceSha))
+const int fullSet = 3;
+
+const int coreOnly = 4;
+
+if (args.Length is not (fullSet or coreOnly) || !IsCommitSha(args[2]))
 {
-    throw new ArgumentException("Specify the package directory, release version, full source commit SHA and library restore assets.");
+    throw new ArgumentException("Specify the package directory, release version, full source commit SHA and optionally core library restore assets.");
 }
 
-using var assetsStream = File.OpenRead(assetsPath);
+var directory = args[0];
 
-using var assets = JsonDocument.Parse(assetsStream);
+var releaseVersion = args[1];
 
-var frameworks = assets.RootElement.GetProperty("project").GetProperty("frameworks");
+var sourceSha = args[2];
 
-foreach (var extension in new[] { packageExtension, "snupkg" })
+var packageIds = args.Length == fullSet ? ReleasePackages.Ids : new[] { "ReactiveDB" };
+
+if (args.Length == fullSet)
 {
-    var name = $"ReactiveDB.{releaseVersion}.{extension}";
-    if (Path.GetFileName(name) != name)
+    ReleasePackages.Validate(directory, releaseVersion);
+}
+
+foreach (var packageId in packageIds)
+{
+    var assetsPath = args.Length == coreOnly ? args[3] : Path.Combine("src", packageId, "obj", "project.assets.json");
+    using var assetsStream = File.OpenRead(assetsPath);
+    using var assets = JsonDocument.Parse(assetsStream);
+    var frameworks = assets.RootElement.GetProperty("project").GetProperty("frameworks");
+    foreach (var extension in new[] { packageExtension, "snupkg" })
     {
-        throw new ArgumentException("Invalid release version.");
+        var name = $"{packageId}.{releaseVersion}.{extension}";
+        if (Path.GetFileName(name) != name)
+        {
+            throw new ArgumentException("Invalid release version.");
+        }
+
+        using var archive = ZipFile.OpenRead(Path.Combine(directory, name));
+        using var manifest = archive.GetEntry($"{packageId}.nuspec")?.Open()
+            ?? throw new InvalidDataException($"Missing package metadata in {name}.");
+        var package = XElement.Load(manifest);
+        var ns = package.Name.Namespace;
+        var metadata = package.Element(ns + "metadata");
+        if (package.Name.LocalName != "package"
+            || (string?)metadata?.Element(ns + "id") != packageId
+            || (string?)metadata.Element(ns + versionField) != releaseVersion
+            || !string.Equals((string?)metadata.Element(ns + "repository")?.Attribute("commit"), sourceSha, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"The package identity, version or source commit in {name} does not match the release candidate.");
+        }
+
+        if (extension == packageExtension)
+        {
+            VerifyDependencies(metadata, frameworks, packageId, releaseVersion);
+        }
+
+        VerifyAssets(archive, name, $"{packageId}.{(extension == packageExtension ? "dll" : "pdb")}");
     }
-
-    using var archive = ZipFile.OpenRead(Path.Combine(directory, name));
-
-    using var manifest = archive.GetEntry("ReactiveDB.nuspec")?.Open()
-        ?? throw new InvalidDataException($"Missing package metadata in {name}.");
-
-    var package = XElement.Load(manifest);
-
-    var ns = package.Name.Namespace;
-
-    var metadata = package.Element(ns + "metadata");
-    if (package.Name.LocalName != "package"
-        || (string?)metadata?.Element(ns + "id") != "ReactiveDB"
-        || (string?)metadata.Element(ns + versionField) != releaseVersion
-        || !string.Equals((string?)metadata.Element(ns + "repository")?.Attribute("commit"), sourceSha, StringComparison.OrdinalIgnoreCase))
-    {
-        throw new InvalidDataException($"The package identity, version or source commit in {name} does not match the release candidate.");
-    }
-
-    if (extension == packageExtension)
-    {
-        VerifyDependencies(metadata, frameworks);
-    }
-
-    VerifyAssets(archive, name, extension == packageExtension ? "ReactiveDB.dll" : "ReactiveDB.pdb");
 }
 
 static void VerifyAssets(ZipArchive archive, string packageName, string fileName)
@@ -85,7 +102,7 @@ static void VerifyAssets(ZipArchive archive, string packageName, string fileName
     }
 }
 
-static void VerifyDependencies(XElement metadata, JsonElement frameworks)
+static void VerifyDependencies(XElement metadata, JsonElement frameworks, string packageId, string releaseVersion)
 {
     var ns = metadata.Name.Namespace;
     var dependencyGroups = metadata.Element(ns + "dependencies")
@@ -99,7 +116,13 @@ static void VerifyDependencies(XElement metadata, JsonElement frameworks)
             throw new InvalidDataException($"Unexpected or duplicate dependency group '{target}'.");
         }
 
-        VerifyDependencyGroup(group, target, ReadExpectedDependencies(frameworks.GetProperty(target)));
+        var expected = ReadExpectedDependencies(frameworks.GetProperty(target));
+        foreach (var projectReference in ReleasePackages.Dependencies(packageId))
+        {
+            expected.Add(projectReference, NormalizeRange(releaseVersion));
+        }
+
+        VerifyDependencyGroup(group, target, expected);
     }
 
     if (!seen.Contains(net10) || !seen.Contains(net11))
@@ -111,7 +134,12 @@ static void VerifyDependencies(XElement metadata, JsonElement frameworks)
 static Dictionary<string, string> ReadExpectedDependencies(JsonElement framework)
 {
     var expected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    foreach (var reference in framework.GetProperty("dependencies").EnumerateObject())
+    if (!framework.TryGetProperty("dependencies", out var dependencies))
+    {
+        return expected;
+    }
+
+    foreach (var reference in dependencies.EnumerateObject())
     {
         if (reference.Value.TryGetProperty("suppressParent", out var suppressed) && suppressed.ValueEquals("All"))
         {
