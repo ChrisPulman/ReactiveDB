@@ -34,7 +34,7 @@ internal static class SqliteImportSchema
 
             var type = profiles[column.Ordinal].Declaration(column.Affinity);
             var required = column.IsNotNull || column.IsRowIdAlias ? " NOT NULL" : string.Empty;
-            declarations.Add($"{column.Name} {type}{required}");
+            declarations.Add($"{column.Name} {type}{required}{SqliteImportDefault.Clause(column, type)}");
             if (column.PrimaryKeyOrdinal > 0 && !keys.TryAdd(column.PrimaryKeyOrdinal, column.Name))
             {
                 throw new InvalidDataException("Duplicate SQLite primary key position.");

@@ -38,4 +38,7 @@ public sealed record SqliteColumnInfo(
 
     /// <summary>Gets whether the generated value is evaluated without a record slot.</summary>
     public bool IsVirtual => GeneratedSql is not null && !IsStored;
+
+    /// <summary>Gets whether the effective source collation differs from BINARY.</summary>
+    internal bool HasNonBinaryCollation { get; init; }
 }

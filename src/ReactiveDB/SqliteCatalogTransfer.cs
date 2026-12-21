@@ -27,16 +27,19 @@ internal static class SqliteCatalogTransfer
         token.ThrowIfCancellationRequested();
         var entries = await SqliteImportCatalog.SelectAsync(source, tables, token).ConfigureAwait(false);
         var loaded = new SqlTable[entries.Length];
+        var targets = new Dictionary<string, (SqlTable Table, HashSet<string>? NonBinary)>(entries.Length, StringComparer.OrdinalIgnoreCase);
         long rows = 0;
         long batches = 0;
         for (var i = 0; i < entries.Length; i++)
         {
             var result = await SqliteTableLoader.LoadAsync(source, entries[i], batchRows, token).ConfigureAwait(false);
             loaded[i] = result.Table;
+            targets.Add(entries[i].Name, (result.Table, SqliteImportIndexes.NonBinaryColumns(result.Info)));
             rows = checked(rows + result.Rows);
             batches = checked(batches + result.Batches);
         }
 
+        await SqliteImportIndexes.ApplyAsync(source, targets, token).ConfigureAwait(false);
         var version = await write(
             (transaction, cancellation) =>
             {
