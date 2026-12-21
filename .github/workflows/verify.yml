@@ -178,9 +178,25 @@ jobs:
           version="${version,,}"
           work=$(mktemp -d "$RUNNER_TEMP/reactivedb-api.XXXXXXXX")
           trap 'rm -rf -- "$work"' EXIT
-          curl --fail --silent --show-error --retry 3 \
+          status=$(curl --silent --show-error --retry 3 --write-out '%{http_code}' \
             "https://api.nuget.org/v3-flatcontainer/reactivedb/$version/reactivedb.$version.nupkg" \
-            --output "$work/baseline.nupkg"
+            --output "$work/baseline.nupkg")
+          if [[ "$status" == 404 ]]; then
+            echo "NuGet has not indexed $version. Checking the signed asset from $release."
+            asset="ReactiveDB.$version.nupkg"
+            digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release" \
+              --jq ".assets[] | select(.name == \"$asset\") | .digest")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$release/$asset" \
+              --output "$work/baseline.nupkg"
+            echo "${digest#sha256:}  $work/baseline.nupkg" | sha256sum --check -
+            dotnet nuget verify "$work/baseline.nupkg" --all \
+              --certificate-fingerprint B306DD8211C841AE0E98FFF3AFEDDDD4B0930FAF6259CF1BD513F04496694590
+          elif [[ "$status" != 200 ]]; then
+            echo "::error::NuGet returned HTTP $status for $version"
+            exit 1
+          fi
           echo "Comparing with released ReactiveDB $version"
           dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -o "$work/candidate"
           dotnet run --file scripts/CheckApi.cs -- "$work/baseline.nupkg" "$work"/candidate/ReactiveDB.*.nupkg
