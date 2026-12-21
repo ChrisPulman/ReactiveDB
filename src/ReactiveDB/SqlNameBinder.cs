@@ -85,7 +85,7 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope, SqlAttachmen
             return sql;
         }
 
-        sql = SqlMacroExpander.Expand(SqlComments.Normalize(sql).TrimEnd(), scope.Definitions.Macros, scope.Definitions.TemporaryMacros);
+        sql = SqlMacroExpander.Expand(SqlComments.Normalize(sql).TrimEnd(), scope.Definitions.Macros, scope.Definitions.TemporaryMacros, scope.Path);
         return new SqlNameBinder(sql, scope, route).Run();
     }
 

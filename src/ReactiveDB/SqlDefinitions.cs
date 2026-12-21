@@ -93,7 +93,7 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
         return kind switch
         {
             SchemaEntry => this with { Schemas = removed ? Schemas.Remove(name) : Schemas.Add(name) },
-            MacroEntry => this with { Macros = removed ? Macros.Remove(name) : Macros.SetItem(name, SqlMacro.Parse(RecoveryContent.Text(entry[2]))) },
+            MacroEntry => ReadMacro(name, removed ? null : RecoveryContent.Text(entry[2])),
             _ => throw new InvalidDataException("Unknown reserved catalog entry."),
         };
     }
@@ -114,5 +114,41 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
         }
 
         writer.WriteEndArray();
+    }
+
+    /// <summary>Restores a permanent macro only when its key and owning schema agree with the definition.</summary>
+    /// <param name="key">Persisted catalog key.</param>
+    /// <param name="definition">Creation statement, or null for removal.</param>
+    /// <returns>Updated permanent definitions.</returns>
+    /// <exception cref="InvalidDataException">The entry names a temporary, missing, or inconsistent schema or macro.</exception>
+    /// <exception cref="FormatException">The stored text is not a permanent macro definition.</exception>
+    private SqlDefinitions ReadMacro(string key, string? definition)
+    {
+        var (schema, name) = SqlSchemaNames.Split(key);
+        if (SqlSchemaNames.IsTemporary(key))
+        {
+            throw new InvalidDataException("Temporary macros cannot be recovered from persistent storage.");
+        }
+
+        if (definition is null)
+        {
+            return this with { Macros = Macros.Remove(key) };
+        }
+
+        var match = SqlMacro.Match(definition);
+        if (match is null || !match.Groups["body"].Success || match.Groups["temporary"].Success)
+        {
+            throw new FormatException("Expected a macro definition.");
+        }
+
+        var macro = SqlMacro.Create(match);
+        var declaredSchema = match.Groups[nameof(schema)].Success ? match.Groups[nameof(schema)].Value : SqlInformation.Schema;
+        if (!HasSchema(schema) || !name.Equals(macro.Name, StringComparison.OrdinalIgnoreCase)
+            || !key.Equals(SqlSchemaNames.Key(declaredSchema, macro.Name), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException("Stored macro key does not match an existing schema and its definition.");
+        }
+
+        return this with { Macros = Macros.SetItem(key, macro) };
     }
 }

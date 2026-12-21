@@ -17,6 +17,16 @@ internal static class SqlTokens
     internal static List<SqlToken> Tokenize(string sql)
     {
         var tokens = new List<SqlToken>();
+        Tokenize(sql, tokens);
+        return tokens;
+    }
+
+    /// <summary>Reuses a statement-local buffer for another tokenization pass.</summary>
+    /// <param name="sql">Comment-free SQL.</param>
+    /// <param name="tokens">Destination buffer replaced with the tokens and end marker.</param>
+    internal static void Tokenize(string sql, List<SqlToken> tokens)
+    {
+        tokens.Clear();
         var index = 0;
         while (index < sql.Length)
         {
@@ -38,7 +48,6 @@ internal static class SqlTokens
         }
 
         tokens.Add(new(sql.Length, 0, SqlTokenKind.Other));
-        return tokens;
     }
 
     /// <summary>Reads the text of one token.</summary>
@@ -93,6 +102,12 @@ internal static class SqlTokens
         if (edits.Count == 0)
         {
             return sql;
+        }
+
+        if (edits.Count == 1)
+        {
+            var edit = edits[0];
+            return string.Concat(sql.AsSpan(0, edit.Start), edit.Text, sql.AsSpan(edit.Start + edit.Length));
         }
 
         var builder = new StringBuilder(sql.Length);

@@ -26,8 +26,9 @@ The [native catalog](NativeCatalog.md) adds metadata for schemas, constraints, d
 R14 now includes [macro defaults and overloads](SqlMacroArguments.md) and
 [search path membership](SearchPathFunction.md). [Typed and temporary macros](SqlMacroArguments.md) support scalar and table calls,
 snapshot rollback, temporary shadowing and lexical names in lambdas and list
-comprehensions. General lexical scoping across nested queries and schema-qualified
-macro resolution remain open.
+comprehensions. [Schema-qualified macros](SqlMacroArguments.md#schemas-and-search-path) support
+explicit calls, search-path lookup, schema removal and recovery. General
+lexical scoping across nested queries remains open.
 
 ### Point reads
 

@@ -40,6 +40,18 @@ Use `reactivedb_variables()` to list user-defined session variables with their v
 
 The function catalog lists captured scalar and table macros, plus selected built-in scalar, aggregate and table signatures. It is incomplete. The dependency catalog resolves stored view sources and foreign keys. Generated definitions and unavailable descriptive fields can be null.
 
+For macros, `reactivedb_functions()` reports the owning schema in `schema_name`
+and the unqualified name in `function_name`. Definitions with the same name in
+different schemas remain separate, as do overloads. Temporary macros report the
+`temp` schema and have `temporary = true`. Dropping a schema with `CASCADE`
+removes its macro entries from subsequent catalog snapshots.
+
+```sql
+SELECT schema_name, function_name, temporary
+FROM reactivedb_functions()
+WHERE function_name = 'calculate';
+```
+
 ## Current schema and search path
 
 `current_setting` accepts the setting names `schema` and `search_path` to inspect the current handle.

@@ -68,7 +68,7 @@ internal static class SqlNesting
 
     /// <summary>Optional table alias.</summary>
     private static readonly Regex Alias = new(
-        """\A\s+(?:(?<explicit>AS)\s+)?(?<name>\w+)(?:\s*\((?<aliases>\s*(?:\w+|"(?:[^"]|"")+")(?:\s*,\s*(?:\w+|"(?:[^"]|"")+"))*\s*)\))?""",
+        """\A\s+(?:(?<explicit>AS)\s+)?(?:"(?<name>\w+)"|(?<name>\w+))(?:\s*\((?<aliases>\s*(?:\w+|"(?:[^"]|"")+")(?:\s*,\s*(?:\w+|"(?:[^"]|"")+"))*\s*)\))?""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -165,8 +165,17 @@ internal static class SqlNesting
     /// <param name="suffix">Remaining SQL after the closing parenthesis.</param>
     /// <param name="columns">Declared output column names.</param>
     /// <returns>Unconsumed text.</returns>
-    internal static string SkipAlias(string suffix, out string columns)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string SkipAlias(string suffix, out string columns) => SkipAlias(suffix, out columns, out _);
+
+    /// <summary>Extracts the optional derived table alias and column list.</summary>
+    /// <param name="suffix">Input after the source.</param>
+    /// <param name="columns">Column aliases.</param>
+    /// <param name="relation">The leaf alias used to qualify column references.</param>
+    /// <returns>Normalized alias and remaining clauses.</returns>
+    internal static string SkipAlias(string suffix, out string columns, out string relation)
     {
+        relation = string.Empty;
         var alias = Alias.Match(suffix);
         columns = alias.Groups["aliases"].Value;
         if (!alias.Success)
@@ -175,7 +184,40 @@ internal static class SqlNesting
         }
 
         var name = alias.Groups["name"].Value;
-        return !alias.Groups["explicit"].Success && Clauses.Contains(name) ? suffix : $" AS {name}{suffix[alias.Length..]}";
+        if (!alias.Groups["explicit"].Success && Clauses.Contains(name))
+        {
+            return suffix;
+        }
+
+        relation = name;
+        return $" AS {name}{suffix[alias.Length..]}";
+    }
+
+    /// <summary>Maps quoted references to a derived alias without rewriting literals or projection labels.</summary>
+    /// <param name="text">Query with the derived input bound.</param>
+    /// <param name="alias">Accepted word alias, or empty if omitted.</param>
+    /// <returns>Text with matching quoted qualifiers normalized.</returns>
+    internal static string NormalizeQualifier(string text, string alias)
+    {
+        const int delimiters = 2;
+        if (alias.Length == 0 || !text.Contains('"'))
+        {
+            return text;
+        }
+
+        var tokens = SqlTokens.Tokenize(text);
+        var edits = new List<SqlEdit>();
+        for (var i = 0; i < tokens.Count - 1; i++)
+        {
+            var token = tokens[i];
+            if (token.Kind == SqlTokenKind.Quoted && tokens[i + 1].Kind == SqlTokenKind.Dot
+                && text.AsSpan(token.Start + 1, token.Length - delimiters).Equals(alias, StringComparison.OrdinalIgnoreCase))
+            {
+                edits.Add(new(token.Start, token.Length, alias));
+            }
+        }
+
+        return SqlTokens.Apply(text, edits);
     }
 
     /// <summary>Tests whether a comma separates sources at query depth zero.</summary>

@@ -67,6 +67,15 @@ The unit of inventory is a grammar or binding feature, not every function overlo
 
 Focused scenarios complement the table: `SqlBatchTests` checks transaction framing, retained savepoints, nested release, error atomicity and reopened journal effects. `SqlLateralSeriesTests` checks dependent integral bounds and ordinalities, multiplicity, invalid types, forward references and left null extension. `JsonLateralTests.CatalogDocuments` verifies per-row path evaluation, `ON` rejection, empty traversal, virtual fields and wildcard behavior when preceding inputs use the same names.
 
+`SqlMacroSchemaPathTests` covers scalar macro lookup by search-path order,
+qualified calls, creation in the first path schema and reset to `main`. A
+temporary macro takes precedence for an unqualified call; a qualified call
+selects the named schema.
+`SqlMacroSchemaMetadataTests` checks same-name macros and overloads in
+`reactivedb_functions()`, temporary schema attribution and removal after schema
+cascade. These scenarios supplement SQL-35 to SQL-37; they are not additional
+rows in the executable inventory table.
+
 [Prepared statements](sql-prepared-statements.md) and [session variables](sql-session-variables.md) have stateful tests in `SqlPreparedStatementTests` and `SqlSessionVariableTests`. They cover parameter binding, handle isolation, staged queries, deallocation and file reopen.
 
 ## Session and projection coverage
