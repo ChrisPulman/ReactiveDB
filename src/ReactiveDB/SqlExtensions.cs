@@ -481,6 +481,16 @@ public static class SqlExtensions
             if (_vectorized is not null)
             {
                 var page = await _vectorized.OrderedScanAsync((IAsyncEnumerable<SqlRecord>)_source, _limit, _offset, cancellationToken).ConfigureAwait(false);
+                if (_vectorized.Computed)
+                {
+                    foreach (var result in _vectorized.ProjectPage(projector, conversions, page, cancellationToken))
+                    {
+                        yield return result;
+                    }
+
+                    yield break;
+                }
+
                 foreach (var item in page)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -557,11 +567,11 @@ public static class SqlExtensions
         {
             var expressions = queries?.HasSequences == true && order.Length != 0 ? (string[])_names.Clone() : null;
             var aliases = SqlProjection.BindAliases(_names, _mapping, queries?.Outer);
-            var keys = SqlOrder.Bind(order, _names);
+            var keys = SqlOrder.Bind(order, _names, arithmetic: true);
             for (var index = 0; index < keys.Length; index++)
             {
                 var key = keys[index];
-                if (key.Name.Contains('(') && !aliases.ContainsKey(key.Name))
+                if (!aliases.ContainsKey(key.Name) && key.Name.AsSpan().ContainsAny(SqlOrder.ExpressionMarkers))
                 {
                     aliases.Add(key.Name, new SqlExpression<T>(key.Name, aliases).Bind());
                 }
@@ -687,7 +697,7 @@ public static class SqlExtensions
             }
 
             var fullSort = _withTies || (long)_limit + _offset >= int.MaxValue;
-            return !plan.Computed && plan.BindOrder(_order, _mapping, fullSort, _withTies) ? plan : null;
+            return plan.BindOrder(_order, _mapping, fullSort, _withTies, _names) ? plan : null;
         }
 
         /// <summary>Resolves parameter cells before selecting the input access path.</summary>

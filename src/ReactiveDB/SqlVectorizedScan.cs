@@ -90,17 +90,7 @@ internal sealed class SqlVectorizedScan : IDisposable
     /// <returns>Whether the batch is full, so more records may follow.</returns>
     internal async ValueTask<bool> FillAsync(IAsyncEnumerator<SqlRecord> cursor, CancellationToken token, SqlRecord[]? records = null, int maximumRows = Capacity)
     {
-        foreach (var mask in _validity)
-        {
-            Array.Clear(mask);
-        }
-
-        foreach (var texts in _texts)
-        {
-            Array.Clear(texts);
-        }
-
-        Count = 0;
+        Reset();
         while (Count < maximumRows && await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
@@ -114,6 +104,25 @@ internal sealed class SqlVectorizedScan : IDisposable
         }
 
         return Count == maximumRows;
+    }
+
+    /// <summary>Loads the next bounded batch from an ordered record page.</summary>
+    /// <param name="page">Ordered page records.</param>
+    /// <param name="start">First record to load, including the end offset for an empty batch.</param>
+    /// <exception cref="ArgumentNullException">The page is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The offset is outside the page.</exception>
+    internal void LoadPage(SqlRecord[] page, int start)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(start, page.Length);
+        Reset();
+        var length = Math.Min(Capacity, page.Length - start);
+        while (Count < length)
+        {
+            Read(page[start + Count].Values, Count);
+            Count++;
+        }
     }
 
     /// <summary>Gets an integer slot of the current batch.</summary>
@@ -201,5 +210,21 @@ internal sealed class SqlVectorizedScan : IDisposable
                 _integers[slot][row] = kind == SqlVectorizedKind.Int32 ? (int)value : (long)value;
             }
         }
+    }
+
+    /// <summary>Clears validity and retained text before loading another batch.</summary>
+    private void Reset()
+    {
+        foreach (var mask in _validity)
+        {
+            Array.Clear(mask);
+        }
+
+        foreach (var texts in _texts)
+        {
+            Array.Clear(texts);
+        }
+
+        Count = 0;
     }
 }

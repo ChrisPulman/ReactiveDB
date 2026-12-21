@@ -80,7 +80,7 @@ public sealed class SqlDoubleTopNTests
     [Test]
     [Arguments("SELECT id, d FROM double_order ORDER BY d", "scan, sort, projection")]
     [Arguments("SELECT id, d FROM double_order ORDER BY d, id LIMIT 10", OrderedPlan)]
-    [Arguments("SELECT id, d + 1 AS key FROM double_order ORDER BY key LIMIT 10", SqlVectorizedFixture.None)]
+    [Arguments("SELECT id, d + 1 AS key FROM double_order ORDER BY key LIMIT 10", "scan, top n, computed projection")]
     [Arguments("SELECT id, d FROM double_order ORDER BY d FETCH FIRST 10 ROWS WITH TIES", "scan, sort, projection")]
     public async Task OrderingPlans(string sql, string operators)
     {

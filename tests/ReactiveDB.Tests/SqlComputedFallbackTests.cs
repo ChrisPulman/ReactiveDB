@@ -4,27 +4,28 @@
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Checks expressions outside computed scan lowering against row execution.</summary>
+/// <summary>Checks computed query plans against row execution.</summary>
 public sealed class SqlComputedFallbackTests
 {
-    /// <summary>Unsupported expression trees and query shapes preserve row semantics.</summary>
-    /// <param name="sql">Query which must stay on the row engine.</param>
+    /// <summary>Computed expressions preserve row semantics and report their expected plans.</summary>
+    /// <param name="sql">Query to execute.</param>
+    /// <param name="operators">Expected physical operators.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("SELECT CAST(d AS DOUBLE) + 1 AS value FROM t")]
-    [Arguments("SELECT ABS(d) AS value FROM t")]
-    [Arguments("SELECT d % 1 AS value FROM t")]
-    [Arguments("SELECT ABS(d) + 1 AS value FROM t")]
-    [Arguments("SELECT (a + 1) + d AS value FROM t")]
-    [Arguments("SELECT a + 1 AS value FROM t")]
-    [Arguments("SELECT DISTINCT d + 1 AS value FROM t")]
-    [Arguments("SELECT d + 1 AS value FROM t ORDER BY value")]
-    [Arguments("SELECT d + 1 AS value FROM t WHERE a + 1 > 2")]
-    public async Task UnsupportedComputationsUseRowEngine(string sql)
+    [Arguments("SELECT CAST(d AS DOUBLE) + 1 AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT ABS(d) AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT d % 1 AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT ABS(d) + 1 AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT (a + 1) + d AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT a + 1 AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT DISTINCT d + 1 AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT d + 1 AS value FROM t ORDER BY value", "scan, sort, computed projection")]
+    [Arguments("SELECT d + 1 AS value FROM t WHERE a + 1 > 2", SqlVectorizedFixture.None)]
+    public async Task ComputationsMatchRowEngine(string sql, string operators)
     {
         const int sampleRows = 25;
         var db = await SqlVectorizedFixture.CreateAsync(sampleRows);
-        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, SqlVectorizedFixture.None);
+        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, operators);
         await Assert.That(result.StartsWith('!')).IsFalse();
         await Assert.That(result.Length > 0).IsTrue();
     }

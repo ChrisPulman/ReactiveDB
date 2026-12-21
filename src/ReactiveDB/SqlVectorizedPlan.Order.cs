@@ -6,7 +6,7 @@ using System.Buffers;
 
 namespace ReactiveDB;
 
-/// <summary>Orders direct numeric and text columns from typed scan batches.</summary>
+/// <summary>Orders stored and computed keys from typed scan batches.</summary>
 internal sealed partial class SqlVectorizedPlan
 {
     /// <summary>Bound ordering slot.</summary>
@@ -62,6 +62,7 @@ internal sealed partial class SqlVectorizedPlan
         var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
         var selection = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
         var scratch = RentScratch();
+        using var computed = _orderStep >= 0 ? CreateBatch() : null;
         long position = 0;
         try
         {
@@ -70,7 +71,7 @@ internal sealed partial class SqlVectorizedPlan
             {
                 more = await scan.FillAsync(cursor, token, records).ConfigureAwait(false);
                 _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
-                position = RetainOrderedBatch(scan, records, (selection, scratch), (heap, rows), capacity, position, token);
+                position = RetainOrderedBatch(scan, records, (selection, scratch, computed), (heap, rows), capacity, position, token);
             }
         }
         finally
@@ -107,7 +108,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Retains the best prefix from one filtered typed batch.</summary>
     /// <param name="scan">Typed input.</param>
     /// <param name="records">Source rows.</param>
-    /// <param name="buffers">Predicate selection and scratch buffers.</param>
+    /// <param name="buffers">Predicate selection, scratch buffers and optional computed key batch.</param>
     /// <param name="output">Retained prefix or complete input.</param>
     /// <param name="capacity">Prefix bound.</param>
     /// <param name="position">Stable input position.</param>
@@ -116,19 +117,20 @@ internal sealed partial class SqlVectorizedPlan
     private long RetainOrderedBatch(
         SqlVectorizedScan scan,
         SqlRecord[] records,
-        (int[] Selection, int[][] Scratch) buffers,
+        (int[] Selection, int[][] Scratch, SqlComputedBatch? Computed) buffers,
         (PriorityQueue<byte, OrderedEntry>? Heap, List<OrderedEntry>? Rows) output,
         long capacity,
         long position,
         CancellationToken token)
     {
-        var (selection, scratch) = buffers;
+        var (selection, scratch, computed) = buffers;
+        computed?.Evaluate(scan, token);
         var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
             var physical = _filter is null ? index : selection[index];
-            var (valid, key) = scan.OrderKey(_orderSlot, physical);
+            var (valid, key) = computed is null ? scan.OrderKey(_orderSlot, physical) : computed.OrderKey(_orderStep, physical);
             var item = new OrderedEntry(records[physical], key, valid, position);
             position++;
             if (output.Rows is { } rows)
@@ -179,7 +181,7 @@ internal sealed partial class SqlVectorizedPlan
         var result = 0;
         if (left.Valid)
         {
-            var (offset, kind) = _columns[_orderSlot];
+            var (offset, kind) = _orderStep >= 0 ? (0, SqlVectorizedKind.Double) : _columns[_orderSlot];
             result = kind switch
             {
                 SqlVectorizedKind.Text => SqlComparison.CompareText((string)left.Row.Values[offset]!, (string)right.Row.Values[offset]!),

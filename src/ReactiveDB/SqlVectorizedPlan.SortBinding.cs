@@ -7,6 +7,9 @@ namespace ReactiveDB;
 /// <summary>Binds direct stored columns for vectorized ordering.</summary>
 internal sealed partial class SqlVectorizedPlan
 {
+    /// <summary>Computed primary calculation index, or minus one for a stored key.</summary>
+    private int _orderStep = -1;
+
     /// <summary>Ordering keys following the primary scan key.</summary>
     private SqlVectorizedSortKey[] _secondary = [];
 
@@ -22,10 +25,11 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="mapping">Direct column selectors.</param>
     /// <param name="fullSort">Whether to retain all ordered rows.</param>
     /// <param name="withTies">Whether to include boundary ties.</param>
+    /// <param name="names">Visible result labels in output order.</param>
     /// <returns>Whether every ordering key supports typed batches.</returns>
-    internal bool BindOrder<T>(SqlOrder[] terms, Dictionary<string, Func<T, object?>> mapping, bool fullSort, bool withTies)
+    internal bool BindOrder<T>(SqlOrder[] terms, Dictionary<string, Func<T, object?>> mapping, bool fullSort, bool withTies, ReadOnlySpan<string> names = default)
     {
-        if (!mapping.TryGetValue(terms[0].Name, out var primary) || !Order(terms[0], primary))
+        if (!mapping.TryGetValue(terms[0].Name, out var primary) || !BindPrimary(terms[0], primary, names))
         {
             return false;
         }
@@ -43,6 +47,50 @@ internal sealed partial class SqlVectorizedPlan
         _fullSort = fullSort;
         _withTies = withTies;
         return true;
+    }
+
+    /// <summary>Binds a stored key or a supported DOUBLE calculation.</summary>
+    /// <typeparam name="T">Mapped row type.</typeparam>
+    /// <param name="order">Primary ordering policy.</param>
+    /// <param name="reader">Mapped expression reader.</param>
+    /// <param name="names">Visible output labels.</param>
+    /// <returns>Whether the key supports typed batch evaluation.</returns>
+    private bool BindPrimary<T>(SqlOrder order, Func<T, object?> reader, ReadOnlySpan<string> names)
+    {
+        if (Order(order, reader))
+        {
+            _orderStep = -1;
+            return true;
+        }
+
+        if (order.Collation is not null || reader.Target is not SqlBinaryReader<T> expression)
+        {
+            return false;
+        }
+
+        _scanOrder = order;
+        _orderStep = BindOrderStep(order.Name, names, expression);
+        return _orderStep >= 0;
+    }
+
+    /// <summary>Reuses a projected calculation or compiles an unprojected order term.</summary>
+    /// <typeparam name="T">Mapped row type.</typeparam>
+    /// <param name="name">Ordering alias or expression.</param>
+    /// <param name="names">Visible output labels.</param>
+    /// <param name="expression">Resolved arithmetic.</param>
+    /// <returns>Calculation slot or a negative value for unsupported arithmetic.</returns>
+    private int BindOrderStep<T>(string name, ReadOnlySpan<string> names, SqlBinaryReader<T> expression)
+    {
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (names[i].Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return _outputs![i] - 1;
+            }
+        }
+
+        _steps ??= [];
+        return BindCalculation(expression, 0);
     }
 
     /// <summary>Resolves an additional key on demand for primary peers.</summary>

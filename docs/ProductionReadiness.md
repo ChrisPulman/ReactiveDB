@@ -36,6 +36,10 @@ comprehensions. [Schema-qualified macros](SqlMacroArguments.md#schemas-and-searc
 explicit calls, search-path lookup, schema removal and recovery. General
 lexical scoping across nested queries remains open.
 
+### Ordered calculations
+
+R18 can now order typed batches by a supported DOUBLE expression or its output alias and project arithmetic over the retained page. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
+
 ### Point reads
 
 R18 now reuses validated integer primary-key bindings for repeated SQL text on the same table layout. The cache uses weak references to SQL and layout identities. Each query captures its own immutable row index. [Point-cache tests](../tests/ReactiveDB.Tests/SqlPointCacheTests.cs) cover concurrent readers, schema changes and snapshot isolation. Performance evidence is limited to the measured workloads and does not close the vectorized operator matrix.

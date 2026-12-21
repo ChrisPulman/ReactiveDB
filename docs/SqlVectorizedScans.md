@@ -22,7 +22,7 @@ Published result rows remain independent of subsequent batches.
 
 ## Computed numeric projections
 
-Unordered direct-table scans can also batch binary arithmetic projections. Operands
+Direct-table scans can also batch binary arithmetic projections, including ordered scans with supported ordering keys. Operands
 may be direct INTEGER, BIGINT or DOUBLE columns, numeric literals (int, long,
 double or decimal), or supported nested expressions. Each `+`, `-`, `*` or `/`
 node must produce DOUBLE: addition, subtraction and multiplication need a DOUBLE
@@ -35,12 +35,12 @@ FROM t WHERE k > 10 LIMIT 25 OFFSET 10;
 
 Here `a` and `k` are INTEGER, `b` is BIGINT and `d` is DOUBLE. Direct and
 computed outputs can be mixed, including repeated output expressions. Supported
-filters and paging apply in source order. The binder allows up to 64 input and operator steps across calculated outputs. Larger expressions use the row engine. EXPLAIN reports
+filters and unordered paging apply in source order. The binder allows up to 64 input and operator steps across calculated outputs. Larger expressions use the row engine. EXPLAIN reports
 `scan, computed projection`, or `scan, filter, computed projection` with a filter.
 
 An integral addition, subtraction or multiplication node is not eligible even if
 an outer expression would produce DOUBLE; for example, `(a + b) / d` falls
-back. Casts, aggregates, windows and ordered computed projections also retain the
+back. Casts, aggregates, windows and unsupported computed projections also retain the
 row engine. The scalar and vector kernels process batches of at most 2048 values.
 `SqlComputedKernelTests` and `SqlComputedArithmeticTests` cover the kernels and
 SQL behavior; `SqlComputedBenchmarks` compares execution paths.
@@ -63,9 +63,27 @@ placement. Rows equal on all ORDER BY terms are SQL peers and retain their input
 order. Text keys are compared directly on retained rows. DOUBLE keys use the same
 decimal comparison domain as the row engine and order NaN above positive infinity.
 
+Supported computed outputs can be projected after ordering by direct stored keys. For example, with DOUBLE `temperature`, INTEGER `device_id` and TEXT `site`, this query orders by the stored keys and computes the selected output for the retained page.
+
+```sql
+SELECT site, device_id, temperature * 1.8 + 32 AS fahrenheit
+FROM sensor_readings
+ORDER BY site ASC, device_id DESC LIMIT 20;
+```
+
+A supported DOUBLE expression can supply the first ordering key directly or through its SELECT alias. For example, `SELECT device_id FROM sensor_readings ORDER BY temperature * 1.8 + 32 DESC` returns just the device IDs. The calculated key stays internal. Optional secondary keys must be supported direct stored columns. Each key can specify its own direction and null placement.
+
+```sql
+SELECT device_id, site, temperature * 1.8 + 32 AS fahrenheit
+FROM sensor_readings
+ORDER BY fahrenheit DESC NULLS LAST, site ASC, device_id ASC LIMIT 20;
+```
+
+The computed key follows the numeric projection rules above and the same DOUBLE ordering and peer behavior as a direct DOUBLE key. Calculated secondary keys and unsupported ordering expressions fall back to their existing execution paths. Use `EXPLAIN` to check the selected plan. An ordered calculated projection is reported as `sort, computed projection` or `top n, computed projection`, with `filter` when applicable.
+
 For a bounded page without WITH TIES and with LIMIT + OFFSET less than
 `int.MaxValue`, the engine scans all matching batches and uses a bounded heap to
-retain the best LIMIT + OFFSET rows. The example retains at most 35 candidates and
+retain the best LIMIT + OFFSET rows. The earlier `items` example retains at most 35 candidates and
 skips the first ten when returning the page. Large offsets increase memory use.
 EXPLAIN reports `top n` for this path.
 

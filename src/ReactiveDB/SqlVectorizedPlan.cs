@@ -75,11 +75,14 @@ internal sealed partial class SqlVectorizedPlan
     internal long Batches => Interlocked.Read(ref _batches);
 
     /// <summary>Gets the ordered or direct projection label for EXPLAIN.</summary>
-    private string ProjectionOperators => (_fullSort, _orderSlot) switch
+    private string ProjectionOperators => (_fullSort, _orderSlot >= 0 || _orderStep >= 0, Computed) switch
     {
-        (true, _) => "sort, projection",
-        (_, >= 0) => "top n, projection",
-        _ => Computed ? "computed projection" : "projection",
+        (true, _, true) => "sort, computed projection",
+        (true, _, false) => "sort, projection",
+        (_, true, true) => "top n, computed projection",
+        (_, true, false) => "top n, projection",
+        (_, _, true) => "computed projection",
+        _ => "projection",
     };
 
     /// <summary>Adds a direct numeric or ordinal text grouping column.</summary>
