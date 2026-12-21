@@ -7,7 +7,23 @@
 
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using ReactiveDB.Verification;
+
+var solution = XDocument.Load("ReactiveDB.slnx");
+
+var projects = new List<string>();
+
+foreach (var attribute in solution.Descendants("Project").Attributes(nameof(Path)))
+{
+    var path = attribute.Value.Replace('\\', '/');
+    if (path.StartsWith("src/", StringComparison.OrdinalIgnoreCase))
+    {
+        projects.Add(path);
+    }
+}
+
+ReleasePackages.ValidateProjects(projects);
 
 var sha = Git("rev-parse", "HEAD").Trim();
 

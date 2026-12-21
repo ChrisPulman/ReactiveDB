@@ -25,7 +25,46 @@ public sealed class ReleasePackagesTests
             await Assert.That(seen.Add(id)).IsTrue();
         }
 
-        await Assert.That(static () => ReleasePackages.Dependencies("Unexpected")).Throws<InvalidDataException>();
+        await Assert.That(static () => ReleasePackages.Dependencies(null)).Throws<InvalidDataException>();
+        await Assert.That(static () => ReleasePackages.Dependencies(string.Empty)).Throws<InvalidDataException>();
+        await Assert.That(static () => ReleasePackages.Dependencies("ReactiveDB.UnlistedAdapter")).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects lookalike package IDs even when the length and prefix match.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsLookalikes()
+    {
+        foreach (var id in ReleasePackages.Ids)
+        {
+            for (var index = 0; index < id.Length; index++)
+            {
+                var candidate = string.Concat(id.AsSpan(0, index), "_", id.AsSpan(index + 1));
+                await Assert.That(() => ReleasePackages.Dependencies(candidate)).Throws<InvalidDataException>();
+            }
+        }
+    }
+
+    /// <summary>Checks solution membership independently of project order or path separators.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SolutionMembership()
+    {
+        var paths = new List<string>();
+        foreach (var id in ReleasePackages.Ids)
+        {
+            paths.Add($"src\\{id}\\{id}.csproj");
+        }
+
+        paths.Reverse();
+        ReleasePackages.ValidateProjects(paths);
+        paths.Add(paths[0]);
+        await Assert.That(() => ReleasePackages.ValidateProjects(paths)).Throws<InvalidDataException>();
+        paths[^1] = "src/Unknown/Unknown.csproj";
+        await Assert.That(() => ReleasePackages.ValidateProjects(paths)).Throws<InvalidDataException>();
+        paths.RemoveAt(paths.Count - 1);
+        paths.RemoveAt(0);
+        await Assert.That(() => ReleasePackages.ValidateProjects(paths)).Throws<InvalidDataException>();
     }
 
     /// <summary>Rejects missing, empty, unexpected and mixed-version release archives.</summary>
