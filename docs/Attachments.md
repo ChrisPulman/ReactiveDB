@@ -38,6 +38,25 @@ DROP SCHEMA staging.reporting;
 
 Unqualified names resolve within the primary database, not by searching attachments. A command can have one write target; cross-catalog dependencies are not supported. Attachment routing covers the table and schema operations shown above, rather than every SQL statement or catalog object. `USE` does not switch the primary database to an attachment.
 
+## Discover attached catalogs
+
+Use a connection query to inspect the primary and attached catalogs. `SHOW DATABASES` lists `reactivedb` first, followed by attached aliases in ordinal order. `SHOW ALL TABLES` includes tables and views from the primary catalog followed by each attached catalog in that alias order. Its `database` column identifies the owning catalog. Relations within each catalog follow stored catalog-key order. `PRAGMA show_tables_expanded` provides the same expanded listing.
+
+```sql
+SHOW DATABASES;
+SHOW ALL TABLES;
+SHOW SCHEMAS FROM warehouse;
+SHOW TABLES FROM warehouse;
+SHOW TABLES FROM warehouse.reporting;
+SHOW warehouse.reporting.inventory;
+DESC warehouse.reporting.inventory;
+DESCRIBE warehouse.reporting.inventory;
+```
+
+`SHOW TABLES FROM warehouse` lists the attachment's `main` schema. Add a schema to list that schema instead. `SHOW`, `DESC` and `DESCRIBE` can describe a qualified attached table or view. A view's projected metadata is resolved in its owning database, including its underlying views and tables.
+
+When an attachment alias matches a primary schema name, the alias wins in a scoped reference such as `SHOW TABLES FROM warehouse` or `warehouse.inventory`. Use `reactivedb.warehouse.inventory` for the primary schema's relation, or `SHOW TABLES FROM reactivedb.warehouse` for its listing. Unqualified relations continue to resolve in the primary database.
+
 ## Lifetime and ownership
 
 `AttachAsync` can borrow an existing `Database` or `DatabaseFile`. The caller keeps ownership of these handles and the primary database. The connection closes files it opens by path on detach or disposal. `AttachedDatabases` lists the attached aliases, excluding the primary database.

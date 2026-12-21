@@ -67,6 +67,14 @@ The unit of inventory is a grammar or binding feature, not every function overlo
 
 Focused scenarios complement the table: `SqlBatchTests` checks transaction framing, retained savepoints, nested release, error atomicity and reopened journal effects. `SqlLateralSeriesTests` checks dependent integral bounds and ordinalities, multiplicity, invalid types, forward references and left null extension. `JsonLateralTests.CatalogDocuments` verifies per-row path evaluation, `ON` rejection, empty traversal, virtual fields and wildcard behavior when preceding inputs use the same names.
 
+`SqlAttachmentDatabaseListingTests`, `SqlAttachmentAllTablesTests` and
+`SqlAttachmentScopedListingTests` cover attached database and relation discovery,
+including quoted scopes. `SqlAttachmentDescribeViewTests` covers qualified
+view descriptions. `SHOW`, `DESC` and `DESCRIBE` bind qualified relation names
+and retain quoted identifier boundaries. These supplement SQL-25; they are not
+additional executable table entries. See [attached catalog discovery](Attachments.md#discover-attached-catalogs)
+for scope and precedence rules.
+
 `SqlMacroSchemaPathTests` covers scalar macro lookup by search-path order,
 qualified calls, creation in the first path schema and reset to `main`. A
 temporary macro takes precedence for an unqualified call; a qualified call
