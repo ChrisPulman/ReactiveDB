@@ -8,8 +8,8 @@ using System.Text;
 
 namespace ReactiveDB;
 
-/// <summary>Reads immutable, standalone SQLite format 3 snapshots without native code.</summary>
-/// <remarks>Does not recover journals, apply WAL or interpret SQL definitions.
+/// <summary>Reads immutable SQLite format 3 snapshots without native code.</summary>
+/// <remarks>Use OpenWalAsync for a matching immutable database and WAL pair.
 /// The caller must supply a consistent snapshot and keep a supplied stream immutable until disposal.</remarks>
 [DebuggerDisplay("Pages = {PageCount}, PageSize = {PageSize}")]
 public sealed partial class SqliteSnapshot : IAsyncDisposable
@@ -19,6 +19,9 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
 
     /// <summary>Immutable snapshot stream.</summary>
     private readonly Stream _stream;
+
+    /// <summary>Optional log stream and committed page locations.</summary>
+    private readonly (Stream Log, SqliteWalIndex Index)? _overlay;
 
     /// <summary>Whether the caller retains stream ownership.</summary>
     private readonly bool _leaveOpen;
@@ -42,9 +45,11 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
     /// <param name="pageCount">PageCount input.</param>
     /// <param name="reserved">Reserved input.</param>
     /// <param name="encoding">Encoding input.</param>
-    private SqliteSnapshot(Stream stream, bool leaveOpen, int pageSize, uint pageCount, int reserved, Encoding encoding)
+    /// <param name="overlay">Optional immutable log and page offsets.</param>
+    private SqliteSnapshot(Stream stream, bool leaveOpen, int pageSize, uint pageCount, int reserved, Encoding encoding, (Stream Log, SqliteWalIndex Index)? overlay = null)
     {
         _stream = stream;
+        _overlay = overlay;
         _leaveOpen = leaveOpen;
         PageSize = pageSize;
         PageCount = pageCount;
@@ -89,24 +94,8 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
     /// <exception cref="InvalidDataException">The snapshot header is malformed or truncated.</exception>
     public static async ValueTask<SqliteSnapshot> OpenAsync(Stream stream, bool leaveOpen, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(stream);
-        if (!stream.CanRead || !stream.CanSeek)
-        {
-            throw new ArgumentException("A readable, seekable snapshot stream is required.", nameof(stream));
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        var header = new byte[HeaderBytes];
-        stream.Position = 0;
-        try
-        {
-            await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
-        }
-        catch (EndOfStreamException ex)
-        {
-            throw new InvalidDataException("Truncated SQLite header.", ex);
-        }
-
+        RequireSnapshotStream(stream);
+        var header = await ReadHeaderAsync(stream, cancellationToken).ConfigureAwait(false);
         var pageSize = ValidateLayout(header);
         var pages = ValidateLength(header, stream.Length, pageSize);
         var encoding = ReadEncoding(header);
@@ -155,12 +144,21 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
             return;
         }
 
-        if (!_leaveOpen)
+        try
         {
-            await _stream.DisposeAsync().ConfigureAwait(false);
+            if (!_leaveOpen)
+            {
+                await _stream.DisposeAsync().ConfigureAwait(false);
+            }
         }
-
-        _readGate.Dispose();
+        finally
+        {
+            _readGate.Dispose();
+            if (!_leaveOpen && _overlay is { } overlay)
+            {
+                await overlay.Log.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>Closes a read-only file after header validation fails.</summary>
@@ -285,8 +283,18 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
         await _readGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            _stream.Position = ((long)number - 1) * PageSize;
-            await _stream.ReadExactlyAsync(page, cancellationToken).ConfigureAwait(false);
+            var source = _stream;
+            if (_overlay is { } overlay && overlay.Index.TryGetOffset(number, out var offset))
+            {
+                source = overlay.Log;
+                source.Position = offset;
+            }
+            else
+            {
+                source.Position = ((long)number - 1) * PageSize;
+            }
+
+            await source.ReadExactlyAsync(page, cancellationToken).ConfigureAwait(false);
         }
         catch (EndOfStreamException ex)
         {

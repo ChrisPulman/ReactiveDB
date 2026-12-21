@@ -12,10 +12,11 @@ public sealed partial class SqliteSnapshot
 {
     /// <summary>Validates page layout and standalone file versions.</summary>
     /// <param name="header">Header input.</param>
+    /// <param name="version">Required file read and write version.</param>
     /// <returns>Page size.</returns>
     /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
     /// <exception cref="NotSupportedException">The storage layout is unsupported.</exception>
-    private static int ValidateLayout(byte[] header)
+    private static int ValidateLayout(byte[] header, byte version = 1)
     {
         if (!header.AsSpan(0, SignatureBytes).SequenceEqual("SQLite format 3\0"u8))
         {
@@ -26,9 +27,9 @@ public sealed partial class SqliteSnapshot
         size = size == 1 ? MaximumPageSize : size;
         ValidatePageSize(size, header[ReservedOffset]);
         ValidateFractions(header);
-        if (header[WriteVersionOffset] != 1 || header[ReadVersionOffset] != 1)
+        if (header[WriteVersionOffset] != version || header[ReadVersionOffset] != version)
         {
-            throw new NotSupportedException("Only standalone rollback-mode snapshots are supported.");
+            throw new NotSupportedException("The SQLite file mode does not match the requested snapshot mode.");
         }
 
         return size;

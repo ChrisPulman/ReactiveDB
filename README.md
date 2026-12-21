@@ -370,7 +370,7 @@ The [optional live adapters](docs/LiveDatabases.md) support parameterized comman
 
 ## SQLite snapshot migration
 
-Use [`SqliteMigration.ImportAsync`](docs/SqliteMigration.md) for ordinary SQLite tables and [`SqliteMigration.ImportWithoutRowIdAsync`](docs/SQLiteWithoutRowId.md) for tables stored by primary key. Both APIs transfer an immutable snapshot into a typed memory or durable table. Explicit converters preserve keys and nulls. Publication is atomic by default.
+Use [`SqliteMigration.ImportAsync`](docs/SqliteMigration.md) for ordinary SQLite tables and [`SqliteMigration.ImportWithoutRowIdAsync`](docs/SQLiteWithoutRowId.md) for tables stored by primary key. Both APIs transfer an immutable snapshot into a typed memory or durable table. Explicit converters preserve keys and nulls. Publication is atomic by default. If a consistent offline copy includes a write-ahead log, use [`SqliteSnapshot.OpenWalAsync`](docs/SqliteSnapshots.md#immutable-wal-snapshots) to include committed changes before migration.
 
 ## API guide
 

@@ -83,6 +83,12 @@ Counts for chapter 17:
 
 ## Chapter 19
 
+### R19 SQLite WAL snapshots
+
+Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSnapshot.OpenWalAsync` and migration through the existing snapshot APIs. The path overload requires the adjacent `-wal` and rejects an adjacent `-journal`. Both database header versions must be 2. An empty WAL is accepted and an invalid WAL header is rejected. Invalid frame checksums or salts, partial frames and uncommitted tails leave the snapshot at the last valid commit. The caller supplies a consistent immutable pair. Live file locking is outside the API guarantee. Standalone snapshot safeguards remain in force.
+
+`SqliteWalSnapshotTests` reads an offline fixture created by SQLite. `SqliteWalDurableTests` checks atomic and batched imports through journal replay and checkpoint recovery. Header, reader, page, index, path and stream tests cover invalid input, transaction boundaries, ownership and cancellation. The chapter 19 acceptance and section counts below remain unchanged.
+
 ### Acceptance identifiers
 
 | ID | Status | Verified tests | Gap |
