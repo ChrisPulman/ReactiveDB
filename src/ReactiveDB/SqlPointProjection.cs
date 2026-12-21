@@ -12,7 +12,7 @@ namespace ReactiveDB;
 /// <summary>Projects plain columns when one integral primary key fully resolves a snapshot query.</summary>
 internal static class SqlPointProjection
 {
-    /// <summary>Shares only parsed identifiers and literals while the caller holds the resolved SQL string.</summary>
+    /// <summary>Shares parsed syntax and weak schema bindings while the caller holds the resolved SQL string.</summary>
     private static readonly ConditionalWeakTable<string, Statement> Statements = new();
 
     /// <summary>Matches an entire direct projection without modifiers, expressions or additional clauses.</summary>
@@ -45,43 +45,17 @@ internal static class SqlPointProjection
             _ = Statements.TryAdd(sql, statement);
         }
 
-        if (snapshot.Tables.GetValueOrDefault(statement.Table) is not SqlTable table
-            || PrimaryKey(table.Layout, statement) is not { } key)
+        if (snapshot.Tables.GetValueOrDefault(statement.Table) is not SqlTable table)
         {
             return null;
         }
 
-        var names = statement.Names;
-        var mapping = new Dictionary<string, Func<SqlRecord, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
-        foreach (var name in names)
+        if (!statement.Bindings.TryGetValue(table.Layout, out var binding))
         {
-            if (!table.Layout.Selectors.TryGetValue(name, out var selector))
-            {
-                return null;
-            }
-
-            mapping[name] = selector;
+            binding = statement.Bindings.GetValue(table.Layout, statement.CreateBinding);
         }
 
-        return Project(table.Data.Current.Rows, key, new(names, mapping), token);
-    }
-
-    /// <summary>Requires the declared integral key and exact SQL conversion.</summary>
-    /// <param name="layout">Target schema.</param>
-    /// <param name="statement">Complete equality query.</param>
-    /// <returns>Converted key or null to defer to the general planner.</returns>
-    private static object? PrimaryKey(SqlLayout layout, Statement statement)
-    {
-        if (layout.Positions is not [var position])
-        {
-            return null;
-        }
-
-        var column = layout.Columns[position];
-        return statement.Key.Equals(column.Name, StringComparison.OrdinalIgnoreCase)
-            && (column.Stores("BIGINT") || column.Stores("INTEGER"))
-            ? column.Probe(statement.Number)
-            : null;
+        return binding.Key is { } key ? Project(table.Data.Current.Rows, key, binding.Projector, token) : null;
     }
 
     /// <summary>Performs one lookup on the pinned table version at enumeration time.</summary>
@@ -110,5 +84,56 @@ internal static class SqlPointProjection
     /// <param name="Key">Equality column.</param>
     /// <param name="Number">Integral literal.</param>
     /// <param name="Names">Ordered output identifiers.</param>
-    private sealed record Statement(string Table, string Key, long Number, string[] Names);
+    private sealed record Statement(string Table, string Key, long Number, string[] Names)
+    {
+        /// <summary>Gets bindings scoped to weak schema identities, independent of snapshots.</summary>
+        internal ConditionalWeakTable<SqlLayout, Binding> Bindings { get; } = new();
+
+        /// <summary>Binds validated readers and a typed key without retaining table data.</summary>
+        /// <param name="layout">Target schema identity.</param>
+        /// <returns>A reusable binding, including an invalid-key sentinel for ordinary planning.</returns>
+        internal Binding CreateBinding(SqlLayout layout)
+        {
+            if (PrimaryKey(layout) is not { } key)
+            {
+                return new(null, default);
+            }
+
+            var names = Names;
+            var mapping = new Dictionary<string, Func<SqlRecord, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
+            foreach (var name in names)
+            {
+                if (!layout.Selectors.TryGetValue(name, out var selector))
+                {
+                    return new(null, default);
+                }
+
+                mapping[name] = selector;
+            }
+
+            return new(key, new(names, mapping));
+        }
+
+        /// <summary>Requires the declared integral key and exact SQL conversion.</summary>
+        /// <param name="layout">Target schema.</param>
+        /// <returns>Converted key or null to defer to the general planner.</returns>
+        private object? PrimaryKey(SqlLayout layout)
+        {
+            if (layout.Positions is not [var position])
+            {
+                return null;
+            }
+
+            var column = layout.Columns[position];
+            return Key.Equals(column.Name, StringComparison.OrdinalIgnoreCase)
+                && (column.Stores("BIGINT") || column.Stores("INTEGER"))
+                ? column.Probe(Number)
+                : null;
+        }
+    }
+
+    /// <summary>Immutable schema readers and converted key; a null key requests ordinary planning.</summary>
+    /// <param name="Key">Validated typed key, or null for fallback.</param>
+    /// <param name="Projector">Readers shared across queries using the same schema.</param>
+    private sealed record Binding(object? Key, SqlRowProjector<SqlRecord> Projector);
 }

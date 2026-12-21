@@ -37,6 +37,9 @@ internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, s
         + "EXPLAIN ANALYZE SHOW DESCRIBE DESC PIVOT UNPIVOT LATERAL NATURAL SEMI ANTI FETCH FIRST NEXT ONLY NULLS LAST TRUE FALSE BOOLEAN INTEGER "
         + "BIGINT VARCHAR DOUBLE DECIMAL DATE TIMESTAMP INTERVAL").Split(' ').ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Gets the grammar words recognized by lexical tokenization.</summary>
+    internal static IEnumerable<string> RecognizedKeywords => Keywords;
+
     /// <inheritdoc/>
     public async IAsyncEnumerator<(long Start, string Category, string Word)> GetAsyncEnumerator(CancellationToken cancellationToken)
     {
