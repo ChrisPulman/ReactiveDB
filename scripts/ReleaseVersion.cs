@@ -27,6 +27,8 @@ ReleasePackages.ValidateProjects(projects);
 
 var sha = Git("rev-parse", "HEAD").Trim();
 
+ReleasePackages.ValidateSourceTree(Git("ls-tree", "-r", "-z", "--name-only", sha, "--", "src"));
+
 var tags = Git("tag", "--list", "v*").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
 
 var stable = new Regex(@"\Av(\d+\.\d+\.\d+)\z", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));

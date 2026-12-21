@@ -38,6 +38,22 @@ internal static class ReleasePackages
         _ => throw new InvalidDataException($"Unclassified release package '{id}'."),
     };
 
+    /// <summary>Checks the selected Git tree independently of solution membership.</summary>
+    /// <param name="tree">NUL-delimited paths under src from git ls-tree.</param>
+    internal static void ValidateSourceTree(string tree)
+    {
+        var projects = new List<string>();
+        foreach (var path in tree.AsSpan().Split('\0'))
+        {
+            if (tree.AsSpan(path).EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            {
+                projects.Add(tree[path]);
+            }
+        }
+
+        ValidateProjects(projects);
+    }
+
     /// <summary>Checks that the release solution includes every library exactly once.</summary>
     /// <param name="projects">Solution-relative paths of source projects.</param>
     /// <exception cref="InvalidDataException">A catalog entry is missing, duplicated or unrecognized.</exception>
