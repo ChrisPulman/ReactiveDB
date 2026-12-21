@@ -16,15 +16,16 @@ internal sealed record SqliteDdlTable(string Name, SqliteDdlColumn[] Columns, st
 {
     /// <summary>Parses a single supported CREATE TABLE declaration.</summary>
     /// <param name="sql">The declaration text.</param>
+    /// <param name="keys">Optional import constraint collector.</param>
     /// <returns>The parsed table.</returns>
-    internal static SqliteDdlTable Parse(string sql)
+    internal static SqliteDdlTable Parse(string sql, SqliteImportKeys? keys = null)
     {
         var tokens = SqliteDdlTokens.Tokenize(sql);
         var position = 0;
         var name = ReadHeader(tokens, ref position);
         var columns = new List<SqliteDdlColumn>();
         string[]? key = null;
-        ReadDefinitions(tokens, ref position, columns, ref key);
+        ReadDefinitions(tokens, ref position, columns, ref key, keys);
         var options = ReadOptions(tokens, ref position);
         return new(name, [.. columns], key ?? [], options.WithoutRowId, options.Strict);
     }
@@ -92,13 +93,14 @@ internal sealed record SqliteDdlTable(string Name, SqliteDdlColumn[] Columns, st
     /// <param name="position">The current token offset, advanced on consumption.</param>
     /// <param name="columns">The parsed column collection.</param>
     /// <param name="key">The table primary key, updated when declared.</param>
+    /// <param name="keys">Optional import constraint collector.</param>
     /// <exception cref="InvalidDataException">The declaration is malformed.</exception>
-    private static void ReadDefinitions(string[] tokens, ref int position, List<SqliteDdlColumn> columns, ref string[]? key)
+    private static void ReadDefinitions(string[] tokens, ref int position, List<SqliteDdlColumn> columns, ref string[]? key, SqliteImportKeys? keys)
     {
         while (position < tokens.Length)
         {
             var definition = ReadDefinition(tokens, ref position);
-            AddDefinition(definition, columns, ref key);
+            AddDefinition(definition, columns, ref key, keys);
             if (Take(tokens, ref position, ")"))
             {
                 if (columns.Count == 0)
@@ -156,18 +158,20 @@ internal sealed record SqliteDdlTable(string Name, SqliteDdlColumn[] Columns, st
     /// <param name="definition">The tokens of one column or constraint.</param>
     /// <param name="columns">The parsed column collection.</param>
     /// <param name="key">The table primary key, updated when declared.</param>
+    /// <param name="keys">Optional import constraint collector.</param>
     /// <exception cref="InvalidDataException">The declaration is malformed.</exception>
-    private static void AddDefinition(string[] definition, List<SqliteDdlColumn> columns, ref string[]? key)
+    private static void AddDefinition(string[] definition, List<SqliteDdlColumn> columns, ref string[]? key, SqliteImportKeys? keys)
     {
         var constraint = SqliteDdlKey.Constraint(definition);
         if (constraint is null)
         {
-            columns.Add(SqliteDdlColumn.Parse(definition));
+            columns.Add(SqliteDdlColumn.Parse(definition, keys));
             return;
         }
 
         if (constraint.Length == 0)
         {
+            keys?.Table(definition);
             return;
         }
 

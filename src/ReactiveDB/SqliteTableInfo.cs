@@ -39,10 +39,11 @@ public sealed class SqliteTableInfo
 
     /// <summary>Parses a table definition.</summary>
     /// <param name="sql">Table definition SQL.</param>
+    /// <param name="keys">Optional import constraint collector.</param>
     /// <returns>The table metadata.</returns>
-    internal static SqliteTableInfo Parse(string sql)
+    internal static SqliteTableInfo Parse(string sql, SqliteImportKeys? keys = null)
     {
-        var table = SqliteDdlTable.Parse(sql);
+        var table = SqliteDdlTable.Parse(sql, keys);
         ValidateGenerated(table);
         var keyPositions = ParseKeys(table);
         return new(table.Name, CreateColumns(table, keyPositions), table.WithoutRowId, table.Strict);

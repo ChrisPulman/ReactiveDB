@@ -29,7 +29,8 @@ internal static class SqliteImportMetadataChecks
         var index = await database.Current.QuerySql("SELECT is_unique FROM reactivedb_indexes() WHERE index_name = 'unique_code'", token).SingleAsync(token).ConfigureAwait(false);
         const long quantity = 7L;
         return row["status"] is "fresh" && row["quantity"] is quantity && index["is_unique"] is true
-            && await RejectDuplicateAsync(database, token).ConfigureAwait(false);
+            && await RejectDuplicateAsync(database, token).ConfigureAwait(false)
+            && await SqliteImportConstraintsChecks.VerifyAsync(token).ConfigureAwait(false);
     }
 
     /// <summary>Checks that an existing unique value cannot be inserted under another key.</summary>
