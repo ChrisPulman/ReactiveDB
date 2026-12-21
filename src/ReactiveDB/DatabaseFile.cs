@@ -194,38 +194,21 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// is indeterminate: an <see cref="IOException"/> is thrown, the barrier is not retried, and this handle refuses further writes
     /// until the database is reopened and recovered. See docs/durability.md for platform guarantees and limitations.
     /// </remarks>
-    public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
-    {
-        var started = PersistenceMetrics.Start();
-        var outcome = "failure";
-        var reason = "other";
-        try
-        {
-            var version = await WriteStorageAsync(write, cancellationToken).ConfigureAwait(false);
-            outcome = "success";
-            return version;
-        }
-        catch (OperationCanceledException)
-        {
-            outcome = "canceled";
-            reason = outcome;
-            throw;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            reason = "permission_denied";
-            throw;
-        }
-        catch (IOException)
-        {
-            reason = "io";
-            throw;
-        }
-        finally
-        {
-            PersistenceMetrics.Complete(started, "commit", outcome, reason);
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken) =>
+        WriteCoreAsync(write, null, cancellationToken);
+
+    /// <summary>Retries a file-backed transaction only when its snapshot conflicts at publication.</summary>
+    /// <param name="write">Callback that may run again against a newer snapshot.</param>
+    /// <param name="options">Retry policy.</param>
+    /// <param name="cancellationToken">Cancellation for callbacks and retry delays.</param>
+    /// <returns>The durably committed version.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> WriteWithRetryAsync(
+        Func<DatabaseTransaction, DatabaseWriteAttempt, CancellationToken, ValueTask> write,
+        DatabaseWriteRetryOptions options,
+        CancellationToken cancellationToken) =>
+        DatabaseWriteRetry.ExecuteAsync(this, ExecuteAttemptAsync, write, options, cancellationToken);
 
     /// <summary>Consolidates the latest committed version and removes superseded journal segments.</summary>
     /// <param name="cancellationToken">Cancels before replacing the checkpoint.</param>
@@ -440,24 +423,79 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         return schema.Read(document.RootElement, cancellationToken);
     }
 
+    /// <summary>Executes one attempt with the ordinary durability and measurement path.</summary>
+    /// <param name="retry">Attempt coordinator.</param>
+    /// <param name="cancellationToken">Attempt cancellation.</param>
+    /// <returns>The committed version.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ValueTask<long> ExecuteAttemptAsync(DatabaseWriteRetry retry, CancellationToken cancellationToken) =>
+        WriteCoreAsync(retry.WriteAsync, retry, cancellationToken);
+
+    /// <summary>Measures a write attempt and preserves its publication outcome.</summary>
+    /// <param name="write">Transaction callback.</param>
+    /// <param name="retry">Optional conflict coordinator.</param>
+    /// <param name="cancellationToken">Attempt cancellation.</param>
+    /// <returns>The committed version.</returns>
+    private async ValueTask<long> WriteCoreAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, DatabaseWriteRetry? retry, CancellationToken cancellationToken)
+    {
+        var started = PersistenceMetrics.Start();
+        var outcome = "failure";
+        var reason = "other";
+        try
+        {
+            var version = await WriteStorageAsync(write, retry, cancellationToken).ConfigureAwait(false);
+            if (retry?.Conflicted == true)
+            {
+                reason = "conflict";
+                return version;
+            }
+
+            outcome = "success";
+            return version;
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = "canceled";
+            reason = outcome;
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            reason = "permission_denied";
+            throw;
+        }
+        catch (IOException)
+        {
+            reason = "io";
+            throw;
+        }
+        finally
+        {
+            PersistenceMetrics.Complete(started, "commit", outcome, reason);
+        }
+    }
+
     /// <summary>Runs the transaction once and publishes only after its complete commit file is staged.</summary>
     /// <param name="write">All operations in the transaction.</param>
+    /// <param name="retry">Optional conflict coordinator.</param>
     /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
     /// <returns>The committed database version.</returns>
     /// <exception cref="InvalidOperationException">The transaction was based on a stale snapshot.</exception>
-    private async ValueTask<long> WriteStorageAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
+    private async ValueTask<long> WriteStorageAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, DatabaseWriteRetry? retry, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(write);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         cancellationToken.ThrowIfCancellationRequested();
         var before = Current;
         var transaction = new DatabaseTransaction(before, true) { Files = Volatile.Read(ref _files) };
+        retry?.Begin(before.Version);
         await write(transaction, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var after = transaction.Freeze();
         var initial = before.Version == 0;
         var destination = initial ? _path : JournalFiles.Destination(_path, after.Version);
         var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+        var consumed = false;
         try
         {
             await StageAsync(temporary, after, initial ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
@@ -474,10 +512,16 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(before, _current))
                 {
+                    if (retry is not null)
+                    {
+                        return retry.Conflict(_current.Version);
+                    }
+
                     throw new InvalidOperationException("Transaction conflict. The database has advanced since this transaction started.");
                 }
 
                 File.Move(temporary, destination);
+                consumed = true;
                 Confirm(Path.GetDirectoryName(destination)!, $"commit version {after.Version}");
                 Volatile.Write(ref _current, after);
                 before.Changed.SetResult();
@@ -485,7 +529,10 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
         finally
         {
-            File.Delete(temporary);
+            if (!consumed)
+            {
+                File.Delete(temporary);
+            }
         }
 
         return after.Version;

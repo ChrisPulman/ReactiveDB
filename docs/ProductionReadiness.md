@@ -11,6 +11,12 @@ work. R25 is deferred. The other 20 requirements have closed tracking issues,
 but the integrated release candidate still needs a fresh review of R01–R24.
 Issue counts measure tracking status, not the percentage of product functionality delivered.
 
+The transaction review adds [opt-in write retries](WriteRetries.md) for TXN-13.
+Tests exercise concurrent publication, cancellation, retry exhaustion, durable
+reopen and failure after rename. The callback runs again only when its own
+snapshot loses a publication race. This evidence covers the retry policy
+within the wider R01–R24 review.
+
 | Requirement | Evidence available | Work still needed |
 | --- | --- | --- |
 | R14 | [PR #613](https://github.com/ChrisPulman/ReactiveDB/pull/613) added prepared statements, session variables, extended string literals and lateral calendar series. New cases cover [table discovery](pragma-table-discovery.md), explicit aggregate `ALL`, [row-dependent window offsets, ordinals and bucket counts](WindowExpressions.md), and secondary ordering for frame values. [Connection-local attachments](Attachments.md) support local files, borrowed handles, cross-catalog joins and single-catalog mutations. Catalog switching and atomic writes spanning databases remain open. | Complete [SQL conformance](SqlConformance.md) cases for catalog commands, aggregate and window syntax, and recursive query semantics, including errors and resource limits. |

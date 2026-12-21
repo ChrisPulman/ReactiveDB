@@ -117,11 +117,14 @@ public sealed class DurableCommitTests
 
     /// <summary>Reports a failed post-rename barrier as indeterminate, never as success, and refuses further writes until reopen.</summary>
     /// <param name="initial">Whether the failing commit is the initial checkpoint rather than a journal segment.</param>
+    /// <param name="retry">Whether to enable optimistic conflict replay.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task ReportsIndeterminateCommit(bool initial)
+    [Arguments(true, false)]
+    [Arguments(false, false)]
+    [Arguments(true, true)]
+    [Arguments(false, true)]
+    public async Task ReportsIndeterminateCommit(bool initial, bool retry)
     {
         var directory = Directory.CreateTempSubdirectory();
         var calls = new ScriptedBarrierCalls();
@@ -143,7 +146,7 @@ public sealed class DurableCommitTests
                     flushes++;
                     return flushes == failing;
                 };
-                var failure = await Assert.That(async () => await database.ExecuteSqlAsync(initial ? Create : InsertFirst, CancellationToken.None)).Throws<IOException>();
+                var failure = await AssertIndeterminateAsync(database, initial ? Create : InsertFirst, retry);
                 await Assert.That(failure!.Message).Contains("indeterminate");
                 await Assert.That(failure.InnerException).IsTypeOf<IOException>();
                 await Assert.That(database.Current.Version).IsEqualTo(published - 1);
@@ -285,5 +288,32 @@ public sealed class DurableCommitTests
         _ = await database.ExecuteSqlAsync(Create, CancellationToken.None);
         _ = await database.ExecuteSqlAsync(InsertFirst, CancellationToken.None);
         _ = await database.ExecuteSqlAsync(InsertSecond, CancellationToken.None);
+    }
+
+    /// <summary>Checks that a failed durability barrier never replays the callback.</summary>
+    /// <param name="database">Handle with an injected directory flush failure.</param>
+    /// <param name="sql">Statement to publish.</param>
+    /// <param name="retry">Whether to enable optimistic retries.</param>
+    /// <returns>The publication failure.</returns>
+    private static async Task<IOException> AssertIndeterminateAsync(DatabaseFile database, string sql, bool retry)
+    {
+        if (!retry)
+        {
+            return (await Assert.That(async () => await database.ExecuteSqlAsync(sql, CancellationToken.None)).Throws<IOException>())!;
+        }
+
+        const int attempts = 3;
+        var options = new DatabaseWriteRetryOptions(attempts, TimeSpan.Zero, TimeSpan.FromMinutes(1));
+        var calls = 0;
+        var error = await Assert.That(async () => await database.WriteWithRetryAsync(
+            async (transaction, attempt, token) =>
+            {
+                calls++;
+                _ = await transaction.ExecuteSqlAsync(sql, token);
+            },
+            options,
+            CancellationToken.None)).Throws<IOException>();
+        await Assert.That(calls).IsEqualTo(1);
+        return error!;
     }
 }

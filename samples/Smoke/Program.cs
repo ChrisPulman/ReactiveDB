@@ -81,40 +81,7 @@ const string combined = "WITH t AS (SELECT id FROM numbers) SELECT id FROM t SEM
 
 var matchCount = await database.Current.QuerySql(combined, CancellationToken.None).CountAsync().ConfigureAwait(false);
 
-const string nested = "SELECT (SELECT MAX(id) FROM numbers) AS peak WHERE 1 IN (SELECT id FROM numbers) AND 1 >= ALL (SELECT id FROM numbers)";
-
-var nestedRow = await database.Current.QuerySql(nested, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-
-if (nestedRow["peak"] is not 1)
-{
-    return 1;
-}
-
-const string correlated = "SELECT (SELECT MAX(b.id) FROM numbers b WHERE b.id = a.id) AS peak FROM numbers a WHERE EXISTS (SELECT 1 FROM range(1, 2) t(i) WHERE t.i = a.id)";
-
-var correlatedRow = await database.Current.QuerySql(correlated, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-
-if (correlatedRow["peak"] is not 1)
-{
-    return 1;
-}
-
-const string recursion = "WITH RECURSIVE t(n) AS (SELECT 1 UNION SELECT n + 1 FROM t WHERE n < 5) SELECT MAX(n) AS peak FROM t";
-
-var last = await database.Current.QuerySql(recursion, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-
-const int expectedPeak = 5;
-
-if (last["peak"] is not expectedPeak)
-{
-    return 1;
-}
-
-const string joinQuery = "SELECT a.id FROM numbers AS a JOIN range(2) b(id) ON b.id IS NOT DISTINCT FROM a.id JOIN numbers c ON c.id = a.id WHERE c.id > 0";
-
-var matched = await database.Current.QuerySql(joinQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-
-if (matched["id"] is not 1)
+if (!await Smoke.SqlExecutionChecks.VerifyNumberQueriesAsync(database).ConfigureAwait(false))
 {
     return 1;
 }
