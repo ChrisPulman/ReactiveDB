@@ -33,6 +33,11 @@ R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets
 
 The [native catalog](NativeCatalog.md) adds metadata for schemas, constraints, dependencies, indexes, views, sequences, types, functions, keywords, databases, versions and handle-local state. The settings surface reports `schema` and `search_path`. Complete built-in overload discovery, operational settings and storage statistics remain open under R14 and R15.
 
+Connection-scoped [catalog discovery](Attachments.md#discover-attached-catalogs)
+includes attached databases in expanded listings and supports scoped table and
+schema listings and qualified relation descriptions. Catalog switching,
+cross-catalog atomic writes and complete metadata coverage remain open.
+
 R14 now includes [macro defaults and overloads](SqlMacroArguments.md) and
 [search path membership](SearchPathFunction.md). [Typed and temporary macros](SqlMacroArguments.md) support scalar and table calls,
 snapshot rollback, temporary shadowing and lexical names in lambdas and list

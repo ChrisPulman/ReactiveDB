@@ -15,4 +15,9 @@ internal sealed class SqlAttachedSource(DatabaseSnapshot snapshot, ISqlSource so
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public SqlResult Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken) =>
         source.Query(statement, catalog with { Resolve = snapshot.ResolveSource }, cancellationToken);
+
+    /// <summary>Describes the attached view against the snapshot that owns its dependencies.</summary>
+    /// <returns>Ordered field declarations from the owning catalog.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal IEnumerable<object?[]> Definition() => SqlDescribe.Definition((ITableState)source, snapshot.ResolveSource);
 }

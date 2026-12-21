@@ -133,6 +133,11 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken, SqlAttachmentRoute? route = null)
     {
+        if (route?.Discover(sql, cancellationToken) is { } discovery)
+        {
+            return discovery.Rows;
+        }
+
         sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary), route);
         if (SqlPointProjection.Bind(this, sql, cancellationToken) is { } point)
         {

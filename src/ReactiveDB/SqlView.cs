@@ -148,13 +148,8 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     /// <summary>Reports types for direct references to declared SQL columns.</summary>
     /// <param name="resolve">Underlying relation lookup.</param>
     /// <returns>Declared types in view order or null for a computed source.</returns>
-    internal string?[]? DeclaredTypes(Func<string, ISqlSource?> resolve)
-    {
-        var statement = SqlGrammar.Statement.Match(definition);
-        return statement.Success && !statement.Groups["args"].Success && !statement.Groups["right"].Success && resolve(statement.Groups["table"].Value) is SqlTable table
-            ? SqlTableSource.DeclaredTypes(names.Length, new(table.Layout, statement))
-            : null;
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal string?[]? DeclaredTypes(Func<string, ISqlSource?> resolve) => DeclaredTypes(resolve, []);
 
     /// <summary>Writes a self-contained declaration in a checkpoint or journal entry.</summary>
     /// <param name="writer">Catalog writer.</param>
@@ -179,6 +174,42 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         }
 
         writer.WriteEndArray();
+    }
+
+    /// <summary>Walks owning catalog dependencies without binding or enumerating data.</summary>
+    /// <param name="resolve">Owning relation lookup.</param>
+    /// <param name="active">Current expansion path.</param>
+    /// <returns>Declared types, or null for unsupported or recursive definitions.</returns>
+    private string?[]? DeclaredTypes(Func<string, ISqlSource?> resolve, HashSet<SqlView> active)
+    {
+        const int maximumDepth = 64;
+        if (active.Count >= maximumDepth || !active.Add(this))
+        {
+            return null;
+        }
+
+        try
+        {
+            var statement = SqlGrammar.Statement.Match(definition);
+            if (!statement.Success || statement.Groups["args"].Success || statement.Groups["right"].Success)
+            {
+                return null;
+            }
+
+            var source = resolve(statement.Groups["table"].Value);
+            if (source is SqlTable table)
+            {
+                return SqlTableSource.DeclaredTypes(names.Length, new(table.Layout, statement));
+            }
+
+            return source is SqlView view && view.DeclaredTypes(resolve, active) is { } types
+                ? SqlViewTypes.Project(names.Length, statement, ((ITableState)view).ColumnNames, types)
+                : null;
+        }
+        finally
+        {
+            _ = active.Remove(this);
+        }
     }
 
     /// <summary>Binds consumers after the view's complete output metadata is available.</summary>

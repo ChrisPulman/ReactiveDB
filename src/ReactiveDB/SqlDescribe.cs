@@ -10,14 +10,14 @@ namespace ReactiveDB;
 internal static class SqlDescribe
 {
     /// <summary>One ordinary or escaped quoted identifier.</summary>
-    private const string Identifier = """(?:\w+|"(?:[^"]|"")+")""";
+    internal const string Identifier = """(?:\w+|"(?:[^"]|"")+")""";
 
     /// <summary>One catalog object or a query after the description keyword.</summary>
-    private static readonly Regex Command = new(
+    internal static readonly Regex Command = new(
         @"\A\s*(?:SHOW(?<list>(?:\s+TABLES(?:\s+FROM\s+"
         + $@"(?:(?<catalog>{Identifier})\s*\.\s*)?(?<scope>{Identifier}))?)?)"
         + """|SHOW\s+(?:(?<all>ALL\s+TABLES)|(?<databases>DATABASES)|(?<schemas>SCHEMAS)(?:\s+FROM\s+(?<database>\w+|"(?:[^"]|"")+"))?)"""
-        + @"|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>\w+)))\s*;?\s*\z",
+        + @"|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>" + Identifier + @")))\s*;?\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -45,7 +45,7 @@ internal static class SqlDescribe
             return null;
         }
 
-        var match = Command.Match(sql);
+        var match = Command.Match(sql.TrimEnd());
         if (!match.Success)
         {
             throw new FormatException("Expected a table, view or query to describe.");
@@ -59,12 +59,12 @@ internal static class SqlDescribe
         if (match.Groups["all"].Success)
         {
             var catalog = (SqlInformation)resolve("information_schema.tables");
-            return new SqlResult(Relations, Listing(Relations, catalog.AllTables(), token).ToAsyncEnumerable());
+            return new SqlResult(Relations, new SqlCatalogRows(Relations, catalog.AllTables(), token));
         }
 
         if (match.Groups["databases"].Success)
         {
-            return new SqlResult(Databases, Listing(Databases, [[SqlInformation.Catalog]], token).ToAsyncEnumerable());
+            return new SqlResult(Databases, new SqlCatalogRows(Databases, [[SqlInformation.Catalog]], token));
         }
 
         if (match.Groups["schemas"].Success)
@@ -75,13 +75,24 @@ internal static class SqlDescribe
         var query = match.Groups["query"];
         if (!query.Success)
         {
-            return Describe(Definition((ITableState)resolve(match.Groups["name"].Value), resolve));
+            return Describe(Relation(SqlIdentifier.Decode(match.Groups["name"].Value), resolve));
         }
 
         var input = CatalogQuery.Execute(query.Value, new(resolve, 0, Bindings: bindings), token);
         return input.Rows is SqlDeferred pending ? pending.Then(result => Describe(Projection(result))) : Describe(Projection(input));
 
         SqlResult Describe(IEnumerable<object?[]> rows) => Fields.Bind(rows, SqlGrammar.Parse("SELECT * FROM description"), token);
+    }
+
+    /// <summary>Wraps captured database or expanded relation rows in the standard listing layout.</summary>
+    /// <param name="rows">Captured metadata.</param>
+    /// <param name="expanded">Whether to report expanded relation rows.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>The catalog listing.</returns>
+    internal static SqlResult CatalogListing(IEnumerable<object?[]> rows, bool expanded, CancellationToken token)
+    {
+        var fields = expanded ? Relations : Databases;
+        return new(fields, new SqlCatalogRows(fields, rows, token));
     }
 
     /// <summary>Reads primary and single-column unique key declarations.</summary>
@@ -105,27 +116,6 @@ internal static class SqlDescribe
         }
     }
 
-    /// <summary>Streams fixed-layout metadata without binding a synthetic SELECT.</summary>
-    /// <param name="fields">Result columns in ordinal order.</param>
-    /// <param name="rows">Catalog values.</param>
-    /// <param name="token">Query cancellation.</param>
-    /// <returns>Rows sharing the same ordinal map.</returns>
-    private static IEnumerable<SqlOutputRow> Listing(string[] fields, IEnumerable<object?[]> rows, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        var positions = new Dictionary<string, int>(fields.Length, StringComparer.OrdinalIgnoreCase);
-        foreach (var field in fields)
-        {
-            positions.Add(field, positions.Count);
-        }
-
-        foreach (var row in rows)
-        {
-            token.ThrowIfCancellationRequested();
-            yield return new(positions, row);
-        }
-    }
-
     /// <summary>Restricts table listings to a visible database or schema.</summary>
     /// <param name="scope">Optional FROM name.</param>
     /// <param name="database">Optional catalog qualifier.</param>
@@ -133,7 +123,7 @@ internal static class SqlDescribe
     /// <param name="token">Query cancellation.</param>
     /// <returns>Sorted user relations in the requested namespace.</returns>
     /// <exception cref="KeyNotFoundException">Unknown namespace.</exception>
-    private static SqlResult ListTables(string scope, string database, Func<string, ISqlSource> resolve, CancellationToken token)
+    internal static SqlResult ListTables(string scope, string database, Func<string, ISqlSource> resolve, CancellationToken token)
     {
         const string catalog = SqlInformation.Catalog;
         const string schema = SqlInformation.Schema;
@@ -155,7 +145,7 @@ internal static class SqlDescribe
             _ => throw new KeyNotFoundException($"Unknown catalog or schema '{decoded}'."),
         };
         string[] fields = ["name"];
-        return new(fields, Listing(fields, information.TableNames(name), token).ToAsyncEnumerable());
+        return new(fields, new SqlCatalogRows(fields, information.TableNames(name), token));
     }
 
     /// <summary>Lists schemas in the current database or validates an explicit database name.</summary>
@@ -164,7 +154,7 @@ internal static class SqlDescribe
     /// <param name="token">Query cancellation.</param>
     /// <returns>Sorted schema names.</returns>
     /// <exception cref="KeyNotFoundException">Unknown database.</exception>
-    private static SqlResult ListSchemas(string scope, Func<string, ISqlSource> resolve, CancellationToken token)
+    internal static SqlResult ListSchemas(string scope, Func<string, ISqlSource> resolve, CancellationToken token)
     {
         var database = SqlIdentifier.Decode(scope);
         if (database.Length != 0 && !database.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase))
@@ -187,6 +177,19 @@ internal static class SqlDescribe
             yield return [input.Names[index], type, SqlInformation.Yes, null, null, null];
         }
     }
+
+    /// <summary>Resolves a single description operand against its owning catalog.</summary>
+    /// <param name="name">Decoded catalog key.</param>
+    /// <param name="resolve">Captured relation lookup.</param>
+    /// <returns>Metadata rows for the relation.</returns>
+    /// <exception cref="KeyNotFoundException">The name is not a relation.</exception>
+    private static IEnumerable<object?[]> Relation(string name, Func<string, ISqlSource> resolve) =>
+        resolve(name) switch
+        {
+            SqlAttachedSource attached => attached.Definition(),
+            ITableState table => Definition(table, resolve),
+            _ => throw new KeyNotFoundException($"Unknown relation '{name}'."),
+        };
 
     /// <summary>Applies null restrictions to primary and required columns.</summary>
     /// <param name="primary">Primary key membership.</param>

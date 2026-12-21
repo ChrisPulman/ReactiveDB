@@ -7,7 +7,7 @@ namespace ReactiveDB;
 /// <summary>Maps qualified relations to statement-local sources captured during binding.</summary>
 /// <param name="bindings">Immutable set of attached handles.</param>
 /// <param name="primary">Primary snapshot.</param>
-internal sealed class SqlAttachmentRoute(Dictionary<string, SqlAttachedDatabase> bindings, DatabaseSnapshot primary)
+internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedDatabase> bindings, DatabaseSnapshot primary)
 {
     /// <summary>Committed snapshot per referenced handle.</summary>
 #if NET11_0_OR_GREATER
@@ -33,8 +33,7 @@ internal sealed class SqlAttachmentRoute(Dictionary<string, SqlAttachedDatabase>
             return null;
         }
 
-        ref var snapshot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_snapshots, database.Executor, out _);
-        snapshot ??= database.Current;
+        var snapshot = Capture(database);
 
         var name = parts is [_, var schema, var table] ? SqlSchemaNames.Key(schema, table) : parts[1];
         var source = snapshot.ResolveSource(name);

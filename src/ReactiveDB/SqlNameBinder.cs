@@ -16,7 +16,7 @@ namespace ReactiveDB;
 /// TRUNCATE, USING, REFERENCES, IF [NOT] EXISTS, DESCRIBE, an index's ON and ALTER ... RENAME TO. Names not found in the
 /// temporary namespace or on the search path stay as written, so common table expressions and <c>main</c> objects bind as before.
 /// </remarks>
-internal sealed class SqlNameBinder(string sql, SqlNameScope scope, SqlAttachmentRoute? route)
+internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlAttachmentRoute? route)
 {
     /// <summary>Statement head of creation statements.</summary>
     private const string Create = "CREATE";
@@ -120,7 +120,7 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope, SqlAttachmen
     private string Run()
     {
         Classify();
-        if (_kind == "SEQUENCE" || _head == "SHOW")
+        if (_kind == "SEQUENCE" || IsShowList())
         {
             return SqlTokens.Apply(sql, _edits);
         }
@@ -132,7 +132,7 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope, SqlAttachmen
         for (var index = 0; index < _tokens.Count; index++)
         {
             var token = _tokens[index];
-            var keyword = Keyword(token);
+            var keyword = index == 0 && _head == "SHOW" ? "DESCRIBE" : Keyword(token);
             index = Step(index, keyword, levels, previous, before);
             before = previous;
             previous = keyword;
@@ -274,6 +274,7 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope, SqlAttachmen
         }
 
         var key = Resolve(parts, previous == "TO", previous is "FROM" or "JOIN");
+        key = QuoteDescriptionKey(index, end, key);
         var edit = Span(index, end, key ?? string.Empty);
         if (key is not null && !sql.AsSpan(edit.Start, edit.Length).SequenceEqual(key))
         {
@@ -294,7 +295,8 @@ internal sealed class SqlNameBinder(string sql, SqlNameScope scope, SqlAttachmen
         ("INDEX", _) => previous == "ON",
         (_, "FROM" or "JOIN") => source && before != "DISTINCT",
         (_, "TO") => before == "RENAME" && _head == "ALTER",
-        (_, "DESCRIBE" or "DESC" or "ANALYZE") => index == 1,
+        (_, "DESCRIBE" or "DESC") => IsDescriptionRelation(index),
+        (_, "ANALYZE") => index == 1,
         _ => Direct.Contains(previous),
     };
 
