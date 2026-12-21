@@ -40,7 +40,6 @@ internal sealed partial class SqlInformation
     /// <returns>Macro metadata records.</returns>
     private IEnumerable<object?[]> MacroFunctionRows(bool temporary, CancellationToken token)
     {
-        var schema = temporary ? SqlSchemaNames.Temporary : Schema;
         var identity = 0;
         if (temporary)
         {
@@ -56,6 +55,7 @@ internal sealed partial class SqlInformation
         foreach (var name in names)
         {
             var macro = macros[name];
+            var schema = temporary ? SqlSchemaNames.Temporary : SqlSchemaNames.Split(name).Schema;
             foreach (var signature in macro.Signatures)
             {
                 token.ThrowIfCancellationRequested();

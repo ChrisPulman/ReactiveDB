@@ -15,7 +15,7 @@ DROP SCHEMA reporting CASCADE;
 
 Qualified names (`schema.name` or `reactivedb.schema.name`) work in `CREATE`, `DROP`, `ALTER`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `MERGE`, `DESCRIBE`, `FROM`, `JOIN`, `REFERENCES` and `CREATE INDEX ... ON`. `ALTER TABLE s.t RENAME TO u` keeps the table in `s`; `RENAME TO other.u` moves it. An unknown schema raises `KeyNotFoundException`. `information_schema.schemata`, `information_schema.tables`, `information_schema.columns`, `information_schema.views`, `reactivedb_tables()`, `reactivedb_columns()`, `SHOW SCHEMAS` and `SHOW TABLES FROM schema` report the owning schema.
 
-Sequences, indexes and macros are database-wide and are not qualified by a user schema.
+Sequences and indexes are database-wide. [Scalar and table macros](SqlMacroArguments.md#schemas-and-search-path) follow the schema search path. A qualified macro call selects its named schema even when a temporary macro shadows the same name.
 
 ## Search path
 

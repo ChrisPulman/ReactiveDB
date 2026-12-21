@@ -117,30 +117,118 @@ public sealed partial class DatabaseTransaction
     private void ChangeMacro(Match match)
     {
         var groups = match.Groups;
-        var name = groups["name"].Value;
-        var temporary = groups["temporary"].Success;
         if (!groups["body"].Success)
         {
-            DropMacro(name, temporary || _definitions.TemporaryMacros.ContainsKey(name), groups[Optional].Success);
+            DropMacroStatement(groups);
             return;
         }
 
+        var schema = MacroSchema(groups);
+        CreateMacro(match, schema);
+    }
+
+    /// <summary>Resolves and validates the namespace of a macro creation.</summary>
+    /// <param name="groups">Parsed statement.</param>
+    /// <returns>Stored schema spelling.</returns>
+    /// <exception cref="FormatException">TEMP names a permanent schema.</exception>
+    private string MacroSchema(GroupCollection groups)
+    {
+        var qualifier = groups["schema"];
+        var isTemporary = groups["temporary"].Success;
+        if (isTemporary && qualifier.Success && !qualifier.Value.Equals(SqlSchemaNames.Temporary, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new FormatException("TEMP macros must belong to the temp schema.");
+        }
+
+        if (qualifier.Success)
+        {
+            return NameScope().Schema(qualifier.Value);
+        }
+
+        return isTemporary ? SqlSchemaNames.Temporary : NameScope().Schema(Basis.SearchPath[0]);
+    }
+
+    /// <summary>Stores a validated macro in its namespace.</summary>
+    /// <param name="match">Parsed creation.</param>
+    /// <param name="schema">Owning schema.</param>
+    /// <exception cref="FormatException">Creation options conflict.</exception>
+    /// <exception cref="InvalidOperationException">The macro exists.</exception>
+    private void CreateMacro(Match match, string schema)
+    {
+        var groups = match.Groups;
+        var name = groups["name"].Value;
+        var temporary = schema.Equals(SqlSchemaNames.Temporary, StringComparison.OrdinalIgnoreCase);
         var catalog = temporary ? _definitions.TemporaryMacros : _definitions.Macros;
         if (groups["replace"].Success && groups[Preserve].Success)
         {
             throw new FormatException("Cannot combine OR REPLACE with IF NOT EXISTS.");
         }
 
-        var macro = SqlMacro.Create(match);
-        if (catalog.ContainsKey(name) && !groups["replace"].Success)
+        var macro = SqlMacro.Create(match, schema);
+        var key = temporary ? name : SqlSchemaNames.Key(schema, name);
+        if (catalog.ContainsKey(key) && !groups["replace"].Success)
         {
             _ = groups[Preserve].Success ? macro : throw new InvalidOperationException($"Macro '{name}' already exists.");
             return;
         }
 
         _definitions = temporary
-            ? _definitions with { TemporaryMacros = catalog.SetItem(name, macro) }
-            : _definitions with { Macros = catalog.SetItem(name, macro) };
+            ? _definitions with { TemporaryMacros = catalog.SetItem(key, macro) }
+            : _definitions with { Macros = catalog.SetItem(key, macro) };
+    }
+
+    /// <summary>Resolves a macro removal using explicit scope or session precedence.</summary>
+    /// <param name="groups">Parsed removal.</param>
+    private void DropMacroStatement(GroupCollection groups)
+    {
+        var name = groups["name"].Value;
+        var qualifier = groups["schema"];
+        var optional = groups[Optional].Success;
+        if (qualifier.Success || groups["temporary"].Success)
+        {
+            if (optional && qualifier.Success && !MacroSchemaExists(qualifier.Value))
+            {
+                return;
+            }
+
+            var schema = MacroSchema(groups);
+            var isTemporary = schema.Equals(SqlSchemaNames.Temporary, StringComparison.OrdinalIgnoreCase);
+            DropMacro(isTemporary ? name : SqlSchemaNames.Key(schema, name), isTemporary, optional);
+            return;
+        }
+
+        if (_definitions.TemporaryMacros.ContainsKey(name))
+        {
+            DropMacro(name, true, optional);
+            return;
+        }
+
+        DropMacro(FindPermanentMacro(name), false, optional);
+    }
+
+    /// <summary>Checks whether an explicit macro namespace exists.</summary>
+    /// <param name="schema">Namespace spelling.</param>
+    /// <returns>Whether the namespace is available.</returns>
+    private bool MacroSchemaExists(string schema) =>
+        schema.Equals(SqlInformation.Schema, StringComparison.OrdinalIgnoreCase)
+        || schema.Equals(SqlSchemaNames.Temporary, StringComparison.OrdinalIgnoreCase)
+        || _definitions.Schemas.Contains(schema);
+
+    /// <summary>Finds the first permanent macro along the session path.</summary>
+    /// <param name="name">Leaf name.</param>
+    /// <returns>The matching key or a missing default key.</returns>
+    private string FindPermanentMacro(string name)
+    {
+        foreach (var schema in Basis.SearchPath)
+        {
+            var key = SqlSchemaNames.Key(schema, name);
+            if (_definitions.Macros.ContainsKey(key))
+            {
+                return key;
+            }
+        }
+
+        return SqlSchemaNames.Key(Basis.SearchPath[0], name);
     }
 
     /// <summary>Removes a definition from the selected scope.</summary>
@@ -205,7 +293,16 @@ public sealed partial class DatabaseTransaction
         }
 
         var members = SchemaMembers(stored);
-        if (members.Count != 0 && !groups["cascade"].Success)
+        var macros = new List<string>();
+        foreach (var key in _definitions.Macros.Keys)
+        {
+            if (SqlSchemaNames.InSchema(key, stored))
+            {
+                macros.Add(key);
+            }
+        }
+
+        if ((members.Count != 0 || macros.Count != 0) && !groups["cascade"].Success)
         {
             throw new InvalidOperationException($"Schema '{stored}' is not empty. Use CASCADE to drop its objects.");
         }
@@ -216,7 +313,7 @@ public sealed partial class DatabaseTransaction
             Drop(key);
         }
 
-        _definitions = _definitions with { Schemas = _definitions.Schemas.Remove(stored) };
+        _definitions = _definitions with { Schemas = _definitions.Schemas.Remove(stored), Macros = _definitions.Macros.RemoveRange(macros) };
     }
 
     /// <summary>Lists staged and unchanged relations in a schema.</summary>

@@ -12,11 +12,16 @@ namespace ReactiveDB;
 /// <param name="Definition">Normalized creation statement stored in the catalog.</param>
 internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, string Definition)
 {
+    /// <summary>Optional schema and leaf identifiers, with plain or quoted word contents.</summary>
+    private const string Identifier = "(?:(?:\"(?<schema>\\w+)\"|(?<schema>\\w+))\\s*\\.\\s*)?(?:\"(?<name>\\w+)\"|(?<name>\\w+))";
+
     /// <summary>Macro creation and removal.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:CREATE\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?:(?<temporary>TEMP(?:ORARY)?)\s+)?(?:MACRO|FUNCTION)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<name>\w+)"
+        @"\A\s*(?:CREATE\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?:(?<temporary>TEMP(?:ORARY)?)\s+)?"
+        + @"(?:MACRO|FUNCTION)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?" + Identifier
         + @"\s*(?<body>\((?:[^;']|'(?:[^']|'')*')*?)"
-        + @"|DROP\s+(?:(?<temporary>TEMP(?:ORARY)?)\s+)?(?:MACRO|FUNCTION)\s+(?:TABLE\s+)?(?:IF\s+(?<optional>EXISTS)\s+)?(?<name>\w+))\s*;?\s*\z",
+        + @"|DROP\s+(?:(?<temporary>TEMP(?:ORARY)?)\s+)?(?:MACRO|FUNCTION)\s+(?:TABLE\s+)?"
+        + @"(?:IF\s+(?<optional>EXISTS)\s+)?" + Identifier + @")\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -26,6 +31,7 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
     /// <summary>Recognizes a macro statement.</summary>
     /// <param name="sql">Statement text.</param>
     /// <returns>Parsed statement, or null for another statement.</returns>
+    /// <exception cref="FormatException">An identifier contains the reserved catalog separator.</exception>
     internal static Match? Match(string sql)
     {
         var text = sql.AsSpan().TrimStart();
@@ -35,6 +41,11 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
         }
 
         var match = Statement.Match(sql);
+        if (match.Success && (match.Groups["schema"].Value.Contains(SqlSchemaNames.Separator) || match.Groups["name"].Value.Contains(SqlSchemaNames.Separator)))
+        {
+            throw new FormatException("Macro identifiers contain a reserved separator.");
+        }
+
         return match.Success ? match : null;
     }
 
@@ -47,16 +58,20 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
 
     /// <summary>Validates a parsed creation statement.</summary>
     /// <param name="match">Creation statement.</param>
+    /// <param name="schema">Resolved schema, or null to use the parsed qualifier.</param>
     /// <returns>Macro definition.</returns>
     /// <exception cref="FormatException">The signatures are invalid or ambiguous.</exception>
-    internal static SqlMacro Create(Match match)
+    internal static SqlMacro Create(Match match, string? schema = null)
     {
         var name = match.Groups["name"].Value;
+        schema ??= match.Groups[nameof(schema)].Value;
+        var qualified = Qualified(schema, name);
+        var key = SqlSchemaNames.Key(schema.Length == 0 ? SqlInformation.Schema : schema, name);
         var declarations = SqlMacroSyntax.Split(match.Groups["body"].Value, declarations: true);
         var signatures = new SqlMacroSignature[declarations.Length];
         for (var i = 0; i < signatures.Length; i++)
         {
-            signatures[i] = SqlMacroDeclaration.Parse(name, declarations[i]);
+            signatures[i] = SqlMacroDeclaration.Parse(key, declarations[i]);
             declarations[i] = SqlMacroDeclaration.Format(signatures[i]);
             if (signatures[i].Table != signatures[0].Table)
             {
@@ -72,6 +87,23 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
             }
         }
 
-        return new(name, signatures, $"CREATE MACRO {name}{string.Join(", ", declarations)}");
+        return new(name, signatures, $"CREATE MACRO {qualified}{string.Join(", ", declarations)}");
+    }
+
+    /// <summary>Validates names and formats the persistent schema qualifier.</summary>
+    /// <param name="schema">Resolved namespace.</param>
+    /// <param name="name">Leaf identifier.</param>
+    /// <returns>Canonical catalog display name.</returns>
+    /// <exception cref="FormatException">An identifier contains a reserved separator.</exception>
+    private static string Qualified(string schema, string name)
+    {
+        if (schema.Contains(SqlSchemaNames.Separator))
+        {
+            throw new FormatException("Macro identifiers contain a reserved separator.");
+        }
+
+        return schema.Length == 0
+            || schema.Equals(SqlInformation.Schema, StringComparison.OrdinalIgnoreCase)
+            || schema.Equals(SqlSchemaNames.Temporary, StringComparison.OrdinalIgnoreCase) ? name : $"{schema}.{name}";
     }
 }

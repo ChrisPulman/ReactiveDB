@@ -336,7 +336,7 @@ internal sealed class SqlScope(
             name = $"__derived_{index}";
         }
 
-        var remaining = SqlNesting.SkipAlias(text[(close + 1)..], out var columns);
+        var remaining = SqlNesting.SkipAlias(text[(close + 1)..], out var columns, out var alias);
         tables.Add(name, Rename(result, columns));
         if (correlation?.Required == true)
         {
@@ -350,7 +350,7 @@ internal sealed class SqlScope(
             'J' or 'j' => "JOIN",
             _ => "FROM",
         };
-        return $"{text[..start]}{keyword} {name}{remaining}";
+        return SqlNesting.NormalizeQualifier($"{text[..start]}{keyword} {name}{remaining}", alias);
     }
 
     /// <summary>Processes comma-separated WITH definitions in dependency order.</summary>

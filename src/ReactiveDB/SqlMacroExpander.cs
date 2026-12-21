@@ -14,6 +14,12 @@ internal static class SqlMacroExpander
     /// <summary>Maximum total substituted UTF-16 code units per expansion pass.</summary>
     internal const int MaximumCharacters = 1_048_576;
 
+    /// <summary>Offset of the leaf name after a schema and dot.</summary>
+    private const int QualifiedLeaf = 2;
+
+    /// <summary>Offset of the opening parenthesis after a two-part name.</summary>
+    private const int QualifiedOpen = 3;
+
     /// <summary>Maximum number of expansion passes before a macro is treated as recursive.</summary>
     private const int Budget = 32;
 
@@ -29,16 +35,19 @@ internal static class SqlMacroExpander
     /// <param name="sql">Comment-free statement.</param>
     /// <param name="macros">Persistent macros.</param>
     /// <param name="temporary">Database-local overrides.</param>
+    /// <param name="path">Schema search path; null selects main.</param>
     /// <returns>Expanded statement.</returns>
     /// <exception cref="FormatException">Wrong arity, a misplaced table macro, an unclosed call or recursive expansion.</exception>
-    internal static string Expand(string sql, ImmutableDictionary<string, SqlMacro> macros, ImmutableDictionary<string, SqlMacro>? temporary = null)
+    internal static string Expand(string sql, ImmutableDictionary<string, SqlMacro> macros, ImmutableDictionary<string, SqlMacro>? temporary = null, string[]? path = null)
     {
         if (macros.IsEmpty && temporary is not { IsEmpty: false })
         {
             return sql;
         }
 
-        var edits = Expansions(sql, macros, temporary);
+        var edits = new List<SqlEdit>();
+        var tokens = SqlTokens.Tokenize(sql);
+        Expansions(sql, macros, temporary, path, tokens, edits);
         for (var pass = 0; edits.Count != 0; pass++)
         {
             if (pass == Budget)
@@ -47,7 +56,9 @@ internal static class SqlMacroExpander
             }
 
             sql = SqlTokens.Apply(sql, edits);
-            edits = Expansions(sql, macros, temporary);
+            edits.Clear();
+            SqlTokens.Tokenize(sql, tokens);
+            Expansions(sql, macros, temporary, path, tokens, edits);
         }
 
         return sql;
@@ -59,10 +70,26 @@ internal static class SqlMacroExpander
     /// <returns>Whether the body contains a direct call.</returns>
     internal static bool Calls(string body, string name)
     {
+        var (schema, leaf) = SqlSchemaNames.Split(name);
         var tokens = SqlTokens.Tokenize(body);
         for (var index = 0; index < tokens.Count - 1; index++)
         {
-            if (IsCall(tokens, index) && SqlTokens.Text(body, tokens[index]).Equals(name, StringComparison.OrdinalIgnoreCase))
+            if (!IsCall(tokens, index))
+            {
+                continue;
+            }
+
+            if (tokens[index + 1].Kind == SqlTokenKind.Dot)
+            {
+                if (!Identifier(body, tokens[index]).Equals(schema, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                index += QualifiedLeaf;
+            }
+
+            if (Identifier(body, tokens[index]).Equals(leaf, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -75,11 +102,17 @@ internal static class SqlMacroExpander
     /// <param name="sql">Statement text.</param>
     /// <param name="macros">Persistent macros.</param>
     /// <param name="temporary">Database-local overrides.</param>
-    /// <returns>Replacement edits.</returns>
-    private static List<SqlEdit> Expansions(string sql, ImmutableDictionary<string, SqlMacro> macros, ImmutableDictionary<string, SqlMacro>? temporary)
+    /// <param name="path">Schema search path; null selects main.</param>
+    /// <param name="tokens">Current pass tokens.</param>
+    /// <param name="edits">Edits for this pass.</param>
+    private static void Expansions(
+        string sql,
+        ImmutableDictionary<string, SqlMacro> macros,
+        ImmutableDictionary<string, SqlMacro>? temporary,
+        string[]? path,
+        List<SqlToken> tokens,
+        List<SqlEdit> edits)
     {
-        var tokens = SqlTokens.Tokenize(sql);
-        var edits = new List<SqlEdit>();
         var remaining = MaximumCharacters;
         for (var index = 0; index < tokens.Count - 1; index++)
         {
@@ -88,26 +121,76 @@ internal static class SqlMacroExpander
                 continue;
             }
 
-            var name = SqlTokens.Text(sql, tokens[index]);
-            if (temporary?.TryGetValue(name, out var macro) == true || macros.TryGetValue(name, out macro))
+            var start = index;
+            string? schema = null;
+            if (tokens[index + 1].Kind == SqlTokenKind.Dot)
             {
-                index = Expand(sql, tokens, index, macro, edits, ref remaining);
+                schema = Identifier(sql, tokens[index]);
+                index += QualifiedLeaf;
+            }
+
+            var name = Identifier(sql, tokens[index]);
+            var macro = Resolve(macros, temporary, path, schema, name);
+            if (macro is not null)
+            {
+                index = Expand(sql, tokens, index, start, macro, edits, ref remaining);
+            }
+        }
+    }
+
+    /// <summary>Resolves an explicit namespace or searches temporary and session namespaces.</summary>
+    /// <param name="macros">Permanent definitions.</param>
+    /// <param name="temporary">Session definitions.</param>
+    /// <param name="path">Ordered schemas, defaulting to main.</param>
+    /// <param name="schema">Explicit qualifier, if supplied.</param>
+    /// <param name="name">Unqualified identifier.</param>
+    /// <returns>The visible definition or null for a non-macro call.</returns>
+    private static SqlMacro? Resolve(
+        ImmutableDictionary<string, SqlMacro> macros,
+        ImmutableDictionary<string, SqlMacro>? temporary,
+        string[]? path,
+        string? schema,
+        string name)
+    {
+        if (schema is not null)
+        {
+            return schema.Equals(SqlSchemaNames.Temporary, StringComparison.OrdinalIgnoreCase)
+                ? temporary?.GetValueOrDefault(name)
+                : macros.GetValueOrDefault(SqlSchemaNames.Key(schema, name));
+        }
+
+        if (temporary?.TryGetValue(name, out var macro) == true)
+        {
+            return macro;
+        }
+
+        if (path is null)
+        {
+            return macros.GetValueOrDefault(name);
+        }
+
+        foreach (var candidate in path)
+        {
+            if (macros.TryGetValue(SqlSchemaNames.Key(candidate, name), out macro))
+            {
+                return macro;
             }
         }
 
-        return edits;
+        return null;
     }
 
     /// <summary>Expands one call.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="tokens">Statement tokens.</param>
     /// <param name="index">Macro name token.</param>
+    /// <param name="start">First qualified name token.</param>
     /// <param name="macro">Called macro.</param>
     /// <param name="edits">Destination edits.</param>
     /// <param name="remaining">Remaining replacement budget in this pass.</param>
     /// <returns>Index of the closing parenthesis.</returns>
     /// <exception cref="FormatException">An unclosed call, wrong arity or a misplaced table macro.</exception>
-    private static int Expand(string sql, List<SqlToken> tokens, int index, SqlMacro macro, List<SqlEdit> edits, ref int remaining)
+    private static int Expand(string sql, List<SqlToken> tokens, int index, int start, SqlMacro macro, List<SqlEdit> edits, ref int remaining)
     {
         var close = SqlTokens.Matching(tokens, index + 1);
         if (close < 0)
@@ -121,10 +204,10 @@ internal static class SqlMacroExpander
         remaining -= text.Length;
         if (macro.Table)
         {
-            text = Relation(sql, tokens, index, close, macro, text);
+            text = Relation(sql, tokens, start, close, macro, text);
         }
 
-        edits.Add(new(tokens[index].Start, tokens[close].Start + 1 - tokens[index].Start, text));
+        edits.Add(new(tokens[start].Start, tokens[close].Start + 1 - tokens[start].Start, text));
         return close;
     }
 
@@ -146,13 +229,37 @@ internal static class SqlMacroExpander
         }
 
         var next = tokens[close + 1];
-        return next.Kind is SqlTokenKind.Word or SqlTokenKind.Quoted && !Clauses.Contains(SqlTokens.Text(sql, next)) ? text : $"{text} AS {macro.Name}";
+        return IsIdentifier(next) && !Clauses.Contains(SqlTokens.Text(sql, next)) ? text : $"{text} AS {macro.Name}";
     }
 
-    /// <summary>Tests whether a word starts an unqualified call.</summary>
+    /// <summary>Tests whether an identifier starts a one- or two-part call.</summary>
     /// <param name="tokens">Statement tokens.</param>
     /// <param name="index">Word index, before the end marker.</param>
     /// <returns>Whether the word is followed by an opening parenthesis.</returns>
     private static bool IsCall(List<SqlToken> tokens, int index) =>
-        tokens[index].Kind == SqlTokenKind.Word && tokens[index + 1].Kind == SqlTokenKind.Open && (index == 0 || tokens[index - 1].Kind != SqlTokenKind.Dot);
+        IsIdentifier(tokens[index]) && (index == 0 || tokens[index - 1].Kind != SqlTokenKind.Dot)
+        && (tokens[index + 1].Kind == SqlTokenKind.Open
+            || (index + QualifiedOpen < tokens.Count && tokens[index + 1].Kind == SqlTokenKind.Dot
+                && IsIdentifier(tokens[index + QualifiedLeaf]) && tokens[index + QualifiedOpen].Kind == SqlTokenKind.Open));
+
+    /// <summary>Recognizes SQL identifier tokens.</summary>
+    /// <param name="token">Candidate token.</param>
+    /// <returns>Whether the token names an object.</returns>
+    private static bool IsIdentifier(SqlToken token) => token.Kind is SqlTokenKind.Word or SqlTokenKind.Quoted;
+
+    /// <summary>Reads an identifier and removes SQL quoting.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="token">Identifier token.</param>
+    /// <returns>Unescaped identifier.</returns>
+    /// <exception cref="FormatException">The identifier contains the internal catalog separator.</exception>
+    private static string Identifier(string sql, SqlToken token)
+    {
+        var text = SqlTokens.Text(sql, token);
+        if (text.Contains(SqlSchemaNames.Separator))
+        {
+            throw new FormatException("A macro call cannot contain the reserved schema separator.");
+        }
+
+        return token.Kind == SqlTokenKind.Quoted ? text[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal) : text;
+    }
 }
