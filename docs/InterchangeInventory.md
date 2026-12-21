@@ -28,7 +28,9 @@ This optional Parquet API case belongs to R19's columnar integration scope; it d
 
 ## Architectural boundary
 
-Every interchange reader is a managed C# extension over a caller-owned `Stream` or `TextReader`. The SQL source must be the literal `'input'`. SQL table functions never open a path, glob or URL.
+Interchange readers are managed C# APIs over caller-owned input. Stream readers accept `Stream` or `TextReader`, and the SQLite query adapter accepts a caller-owned `SqliteSnapshot`. The SQL source must be the literal `'input'`. SQL table functions never open a path, glob or URL.
+
+`SqliteSnapshot.QuerySqliteAsync("SELECT * FROM sqlite_scan('input', 'readings')", token)` returns `IAsyncEnumerable<IReadOnlyDictionary<string, object?>>`. The adapter rejects paths and mixed tables. `ReadNamedRowsAsync` supplies the same logical row shape directly. `DescribeTableAsync` returns table flags and column metadata, including declaration and storage ordinals, affinity, primary-key position, rowid alias, nullability and default SQL. Named reads restore rowid aliases, reorder WITHOUT ROWID records, fill missing trailing fields from supported literal defaults and expose REAL-affinity integer storage as `double`. Generated columns and arbitrary expression evaluation are unsupported. Raw snapshot and typed migration APIs retain their existing contracts. See [SQLite snapshots](SqliteSnapshots.md).
 
 The only SQL statements that touch files are `COPY`, `EXPORT DATABASE` and `IMPORT DATABASE`, and only after the host sets `FileTransferRoot` on `Database` or `DatabaseFile`. They reach local files under that directory only. See [sql-copy.md](sql-copy.md). Source: `SqlTransfer.cs`, `SqlTransferOptions.cs`, `SqlTransferFiles.cs`, `SqlFileAccess.cs`, `SqlExportPlan.cs`, `DatabaseTransaction.Transfer.cs`.
 
@@ -37,7 +39,7 @@ The only SQL statements that touch files are `COPY`, `EXPORT DATABASE` and `IMPO
 - `ATTACH` and `DETACH` raise `NotSupportedException("InterchangeUnsupported: …")`. `COPY`, `EXPORT DATABASE` and `IMPORT DATABASE` raise it too when no file transfer root is granted.
 - With a root, remote paths and URLs raise `InterchangeUnsupported`, and paths outside the root or through a link raise `UnauthorizedAccessException`. `COPY FROM` accepts lists and leaf-name `*` and `?` globs; other transfer paths do not accept globs. See [sql-copy.md](sql-copy.md) for expansion and confinement rules.
 - The SQL file readers (`read_csv*`, `read_json*`, `read_ndjson*`, `read_text`, `read_blob`, `read_parquet` and the Parquet metadata functions) raise `NotSupportedException` when they reach the database binder.
-- Format, lakehouse and connector sources (`read_avro`, `read_orc`, `read_xlsx`, `iceberg_scan`, `delta_scan`, `postgres_scan`, `mysql_scan`, `sqlite_scan`) raise `ExtensionNotBundled`.
+- Format, lakehouse and connector sources (`read_avro`, `read_orc`, `read_xlsx`, `iceberg_scan`, `delta_scan`, `postgres_scan`, `mysql_scan`, `sqlite_scan`) raise `ExtensionNotBundled` in the general database binder. The caller-owned snapshot query adapter provides its bounded `sqlite_scan('input', table)` surface separately.
 
 None of these messages echo paths or credentials. Proof is in `InterchangeRejectionTests.RejectsTransferStatements`, `RejectsPathTableFunctions` and `RejectsUnbundledSources`.
 

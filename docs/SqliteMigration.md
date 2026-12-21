@@ -8,6 +8,54 @@ Use [`ImportWithoutRowIdAsync`](SQLiteWithoutRowId.md) for primary-key storage. 
 indexes, defaults, constraints and sequences are not translated automatically.
 Define and validate the destination schema explicitly.
 
+For schema inspection, `source.DescribeTableAsync(tableName, token)` returns
+`SqliteTableInfo` with table flags and column metadata. `ReadNamedRowsAsync` and
+`QuerySqliteAsync` expose logical dictionaries on the caller-owned snapshot.
+Named reads restore rowid aliases, reorder WITHOUT ROWID storage into declaration
+order, fill missing trailing fields from supported literal defaults, and expose
+integer storage in REAL-affinity columns as `double`. Generated columns and
+arbitrary default expression evaluation are unsupported.
+
+For example, enumerate `source.QuerySqliteAsync("SELECT * FROM sqlite_scan('input', 'telemetry')", token)`.
+The SQL adapter binds only `'input'` to that snapshot and rejects paths and mixed
+tables. General SQL connectors remain unavailable. These APIs leave the typed
+migration converters and their raw record contracts unchanged. See the
+[snapshot guide](SqliteSnapshots.md) for metadata fields and ownership.
+
+## Named and query migration
+
+`SqliteMigration.ImportNamedAsync` and `SqliteMigration.ImportQueryAsync` have
+overloads for both `Database` and `DatabaseFile`. Their argument order matches
+`ImportWithoutRowIdAsync`, with destination, caller-owned snapshot, source string,
+typed table definition, converter, options and cancellation token. The converter
+receives `IReadOnlyDictionary<string, object?>` and constructs the typed destination
+row. `ImportNamedAsync` takes a table name as its third argument and consumes
+`ReadNamedRowsAsync`. `ImportQueryAsync` takes SQL as its third argument and consumes
+`QuerySqliteAsync`.
+
+For an application-defined `events` table and `ConvertEvent` dictionary converter,
+use `await SqliteMigration.ImportNamedAsync(destination, source, "events", events, ConvertEvent, options, token)`.
+For a query, use `await SqliteMigration.ImportQueryAsync(destination, source, "SELECT * FROM sqlite_scan('input', 'events')", events, ConvertEvent, options, token)`.
+The query binds the supplied snapshot through `'input'` and rejects paths and
+mixed tables. A registered durable `DatabaseFile` can be passed as `destination`
+to either call. Keep the snapshot open and immutable throughout the import.
+
+`ExpectedColumns` validates each logical dictionary's width. For named imports,
+that width includes restored aliases and missing trailing fields filled by the
+named reader. For query imports, it is the projected result width. The converter
+reads the dictionary's source column names or query aliases. `ExpectedRows`
+validates the number of rows produced by the named read or query, including any
+query filtering. Existing raw migration overloads continue to validate physical
+record width.
+
+Both overloads use the same batching, append, result and publication rules as
+`ImportAsync`. `Atomic = true` stages every batch and publishes once after all
+validation succeeds. Conversion failures, width or row-count mismatches and
+cancellation before publication publish nothing. With `Atomic = false`, earlier
+committed batches remain after a later failure or cancellation. Durable imports
+retain `DatabaseFile` acknowledgement and recovery semantics. Destination schema,
+constraints and domain conversion remain application-owned.
+
 ## Telemetry example
 
 This source schema is owned by the application:

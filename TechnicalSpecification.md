@@ -3478,7 +3478,7 @@ A local snapshot cannot promise a distributed snapshot. A connector must state w
 
 Traverse the index B-tree in key order, emitting records from both interior and leaf cells exactly once, and reconstruct payloads spanning overflow pages. Apply the existing snapshot reader's bounds: at most one million visited pages, 64 tree levels, 32767 values and 64 MiB per record. Reject invalid page references, truncated or malformed cells and records, overflow cycles, and duplicate page ownership rather than returning partial data as a successful enumeration. These checks are not a complete integrity check.
 
-The caller supplies an immutable snapshot and is responsible for obtaining a consistent capture and mapping schema semantics, including defaults and conversions. The reader does not coordinate live writers, recover rollback journals, interpret schema SQL or access virtual-table storage. Unsupported layouts fail explicitly. Standalone snapshot opening retains its existing safeguards against WAL and journal sidecars.
+The caller supplies an immutable snapshot and is responsible for obtaining a consistent capture and mapping destination schema semantics. Raw reads preserve physical records and leave defaults and conversions to their consumers. The reader does not coordinate live writers, recover rollback journals or access virtual-table storage. Unsupported layouts fail explicitly. Standalone snapshot opening retains its existing safeguards against WAL and journal sidecars. Immutable WAL pairs use `OpenWalAsync` as described below.
 
 `SqliteMigration.ImportWithoutRowIdAsync` mirrors `ImportAsync` for both `Database` and `DatabaseFile`, except that its converter receives the physical value list. It uses the same options, validation, batching, cancellation, results, ownership and publication semantics. Atomic failure publishes nothing; non-atomic failure can leave earlier batches committed. The caller defines the destination schema and constructs independent immutable typed rows and keys; schema objects and constraints are not automatically translated.
 
@@ -3493,6 +3493,18 @@ The reader applies valid frames through the last valid commit to form one immuta
 The caller must capture a consistent database and WAL pair and keep both immutable for the lifetime of the snapshot. The API provides no live file locking guarantee. A consistent copy or an equivalent externally coordinated capture is required.
 
 Conformance covers an empty WAL, committed page updates, multiple commits, an invalid header, invalid frame checksums and salts, partial frames and uncommitted tails. Tests verify the last valid commit boundary for rowid and WITHOUT ROWID reads and migration, path sidecar requirements, stream ownership and cancellation. Existing standalone safeguards remain covered.
+
+#### 19.5.3 Caller-owned SQLite logical reads
+
+`SqliteSnapshot.DescribeTableAsync(string tableName, CancellationToken cancellationToken)` returns `SqliteTableInfo` with `Name`, `WithoutRowId`, `Strict`, and `Columns`. Each `SqliteColumnInfo` exposes `Name`, `DeclaredType`, `Affinity`, `Ordinal`, `StorageOrdinal`, `PrimaryKeyOrdinal`, `IsRowIdAlias`, `IsNotNull`, and `DefaultSql`. The ordinals describe logical declaration order, physical storage order and primary-key position.
+
+`ReadNamedRowsAsync(string tableName, CancellationToken cancellationToken)` and `QuerySqliteAsync(string sql, CancellationToken cancellationToken)` return `IAsyncEnumerable<IReadOnlyDictionary<string, object?>>`. Named reads restore INTEGER PRIMARY KEY rowid aliases, map primary-key-first WITHOUT ROWID storage into logical declaration order, fill missing trailing fields with supported literal defaults or null when no default exists, and expose integer storage in REAL-affinity columns as `double`. Generated columns and arbitrary expression evaluation are unsupported. Schema interpretation never executes stored SQL. Raw readers continue to expose physical storage order.
+
+`SqliteMigration.ImportNamedAsync` streams logical rows into a typed table. `SqliteMigration.ImportQueryAsync` applies the supplied snapshot query before converting each result. Both accept an explicit converter over `IReadOnlyDictionary<string, object?>` for in-memory and durable destinations. Validate `ExpectedColumns` against each logical or projected record and `ExpectedRows` against the total result count. A width mismatch raises `FormatException`. A row-count mismatch raises `InvalidDataException`. Atomic publication rolls back all staged batches on failure. In non-atomic mode earlier committed batches remain visible.
+
+Use `SELECT * FROM sqlite_scan('input', 'readings')` with the snapshot query API. The literal `'input'` binds the supplied snapshot. Paths, URLs and mixed-table queries fail. The caller owns the snapshot throughout enumeration, including early disposal and cancellation. Both standalone and immutable WAL snapshots support these logical reads. General database SQL connectors remain unavailable.
+
+Conformance covers table and column metadata, rowid aliases, logical ordering for composite WITHOUT ROWID keys, supported literal defaults for historical short records, REAL-affinity values, generated-column rejection, unsupported expression defaults, path rejection, mixed-table rejection, cancellation and caller ownership.
 
 ### 19.6 Spatial and geospatial capability
 

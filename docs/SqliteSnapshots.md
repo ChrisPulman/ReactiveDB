@@ -19,7 +19,34 @@ await foreach (var row in snapshot.ReadTableAsync("sample", cancellationToken))
 
 The stream overload requires a readable, seekable, immutable standalone snapshot. `OpenAsync(stream, leaveOpen, cancellationToken)` transfers ownership only after a successful open. Reads are page-based and asynchronous, and table traversal produces records in signed rowid order. Schema discovery returns object type, name, table, root page, and original SQL.
 
-Values represent physical storage classes: `null`, `long`, `double`, `string`, and `byte[]`. INTEGER PRIMARY KEY aliases occupy a null slot in physical records; a migration layer must substitute `RowId` after interpreting the table definition. The reader does not infer declared types, expand historical ALTER TABLE defaults, or execute schema SQL.
+`ReadTableAsync` and `ReadWithoutRowIdAsync` retain their raw physical storage contracts. Values use `null`, `long`, `double`, `string`, and `byte[]`. An INTEGER PRIMARY KEY alias occupies a null slot in a raw rowid record. Raw consumers restore that value from `RowId` and interpret column positions and historical missing fields themselves.
+
+## Named rows and snapshot queries
+
+`DescribeTableAsync(string tableName, CancellationToken cancellationToken)` describes an ordinary table as `SqliteTableInfo`. Its `Name`, `WithoutRowId`, `Strict`, and `Columns` properties expose the parsed table definition. Each `SqliteColumnInfo` provides `Name`, `DeclaredType`, `Affinity`, `Ordinal`, `StorageOrdinal`, `PrimaryKeyOrdinal`, `IsRowIdAlias`, `IsNotNull`, and `DefaultSql`. `Ordinal` identifies declaration order and `StorageOrdinal` identifies physical record order.
+
+`ReadNamedRowsAsync(string tableName, CancellationToken cancellationToken)` returns `IAsyncEnumerable<IReadOnlyDictionary<string, object?>>`. It restores rowid aliases, maps primary-key-first WITHOUT ROWID records into logical column order, supplies supported literal defaults for missing trailing fields, and exposes integer storage in a REAL-affinity column as `double`. An absent trailing field without a default becomes null. Generated columns and defaults requiring arbitrary expression evaluation are unsupported. Schema parsing does not execute schema SQL.
+
+`QuerySqliteAsync(string sql, CancellationToken cancellationToken)` returns the same dictionary sequence through the snapshot's SQL adapter.
+
+```csharp
+using ReactiveDB;
+
+var cancellationToken = CancellationToken.None;
+await using var snapshot = await SqliteSnapshot.OpenAsync("export.sqlite", cancellationToken);
+var table = await snapshot.DescribeTableAsync("readings", cancellationToken);
+await foreach (var row in snapshot.ReadNamedRowsAsync(table.Name, cancellationToken))
+{
+    Console.WriteLine(row["id"]);
+}
+await foreach (var row in snapshot.QuerySqliteAsync(
+    "SELECT * FROM sqlite_scan('input', 'readings')", cancellationToken))
+{
+    Console.WriteLine(row["id"]);
+}
+```
+
+The source literal must be `'input'` and binds the caller-owned snapshot. Paths, URLs and mixed-table queries are rejected. Keep the snapshot open and immutable until enumeration completes. These APIs work with both standalone and immutable WAL snapshots. General database SQL connectors remain unavailable.
 
 ## Snapshot consistency
 
@@ -64,7 +91,7 @@ Each additional frame requires checksum verification. Repeated updates to one pa
 
 The reader supports 512 through 65536-byte pages, reserved page tails, rowid table interior/leaf pages, overflow chains, all ordinary record serial types, UTF-8, UTF-16LE, and UTF-16BE. Invalid text bytes are rejected. Bounds and page references are checked before accessing fields. Cycles and duplicate page ownership within a traversal are rejected. Traversals are limited to one million visited pages, 64 tree levels, 32767 values per record, and 64 MiB per record. Memory includes the visited-page set, pending tree frontier, one active page, and one decoded record; whole tables are not buffered.
 
-Use [`ReadWithoutRowIdAsync`](SQLiteWithoutRowId.md) for primary-key storage. The reader visits records in interior pages and leaves. Arbitrary secondary index scans, virtual table storage, rollback journal recovery, encryption, live database reads, schema interpretation, and SQL ingestion/migration are outside this API. Unsupported storage layouts fail explicitly. Bounds checking does not constitute a complete SQLite integrity check. Do not concurrently dispose a reader while enumerating its data.
+Use [`ReadWithoutRowIdAsync`](SQLiteWithoutRowId.md) for raw primary-key storage. The reader visits records in interior pages and leaves. Arbitrary secondary index scans, virtual table storage, rollback journal recovery, encryption, and live database reads are unsupported. Named reads interpret supported ordinary table definitions. Typed ingestion uses [SqliteMigration](SqliteMigration.md). Unsupported storage layouts fail explicitly. Bounds checking does not constitute a complete SQLite integrity check. Do not concurrently dispose a reader while enumerating its data.
 
 ## Verification and microbenchmarks
 

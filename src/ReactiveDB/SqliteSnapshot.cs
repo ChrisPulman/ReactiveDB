@@ -185,8 +185,8 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
     /// <exception cref="NotSupportedException">The storage layout is unsupported.</exception>
     private async IAsyncEnumerable<SqliteRow> ReadTableCoreAsync(string tableName, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var root = await ResolveTableRootAsync(tableName, cancellationToken).ConfigureAwait(false);
-        await foreach (var row in ReadTreeAsync(root, cancellationToken).ConfigureAwait(false))
+        var root = await ResolveTableAsync(tableName, cancellationToken).ConfigureAwait(false);
+        await foreach (var row in ReadTreeAsync(root.RootPage, cancellationToken).ConfigureAwait(false))
         {
             yield return row;
         }
@@ -195,10 +195,10 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
     /// <summary>Resolves shared table storage metadata.</summary>
     /// <param name="tableName">Requested table name.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The physical root page.</returns>
+    /// <returns>The physical table entry.</returns>
     /// <exception cref="ArgumentException">The table was not found.</exception>
     /// <exception cref="NotSupportedException">The table has no physical storage.</exception>
-    private async ValueTask<uint> ResolveTableRootAsync(string tableName, CancellationToken cancellationToken)
+    private async ValueTask<SqliteSchemaEntry> ResolveTableAsync(string tableName, CancellationToken cancellationToken)
     {
         SqliteSchemaEntry? table = null;
         var cursor = ReadSchemaAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
@@ -228,7 +228,7 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
             throw new NotSupportedException("Virtual tables do not have readable physical storage.");
         }
 
-        return table.RootPage;
+        return table;
     }
 
     /// <summary>Validates one catalog record.</summary>

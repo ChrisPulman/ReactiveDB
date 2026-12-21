@@ -10,14 +10,13 @@ namespace ReactiveDB;
 /// <summary>Streams physical index records, including separators in interior pages.</summary>
 public sealed partial class SqliteSnapshot
 {
-    /// <summary>Walks each left subtree before its parent record, then visits the rightmost subtree.</summary>
-    /// <param name="tableName">Source table name.</param>
+    /// <summary>Walks index pages in primary key order.</summary>
+    /// <param name="root">Index root page.</param>
     /// <param name="token">Read cancellation.</param>
-    /// <returns>Physical records in primary key order.</returns>
+    /// <returns>Physical index records.</returns>
     /// <exception cref="InvalidDataException">A page reference or tree depth is invalid.</exception>
-    private async IAsyncEnumerable<IReadOnlyList<object?>> ReadIndexTreeAsync(string tableName, [EnumeratorCancellation] CancellationToken token)
+    internal async IAsyncEnumerable<IReadOnlyList<object?>> ReadIndexPagesAsync(uint root, [EnumeratorCancellation] CancellationToken token)
     {
-        var root = await ResolveTableRootAsync(tableName, token).ConfigureAwait(false);
         var occupied = new uint[(_usable + IndexWordBits - 1) / IndexWordBits];
         var parents = new Stack<(byte[] Page, int Count, int Slot, int Depth)>();
         var visited = new HashSet<uint> { 1 };
@@ -73,6 +72,20 @@ public sealed partial class SqliteSnapshot
 
         static uint IndexChild(byte[] bytes, int slot) =>
             BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(IndexOffset(bytes, InteriorHeaderBytes, slot)));
+    }
+
+    /// <summary>Walks each left subtree before its parent record, then visits the rightmost subtree.</summary>
+    /// <param name="tableName">Source table name.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>Physical records in primary key order.</returns>
+    /// <exception cref="InvalidDataException">A page reference or tree depth is invalid.</exception>
+    private async IAsyncEnumerable<IReadOnlyList<object?>> ReadIndexTreeAsync(string tableName, [EnumeratorCancellation] CancellationToken token)
+    {
+        var entry = await ResolveTableAsync(tableName, token).ConfigureAwait(false);
+        await foreach (var row in ReadIndexPagesAsync(entry.RootPage, token).ConfigureAwait(false))
+        {
+            yield return row;
+        }
     }
 
     /// <summary>Decodes a validated index key after any child pointer.</summary>

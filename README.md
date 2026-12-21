@@ -368,9 +368,11 @@ To send telemetry in standalone Arrow IPC streams of up to 1,024 rows and 1 MiB 
 
 The [optional live adapters](docs/LiveDatabases.md) support parameterized commands, streaming queries and transactions over application-supplied SQLite, PostgreSQL, MySQL and SQL Server providers. Use the SQLite adapter to import live rows into typed tables. These development projects are separate from the core package.
 
-## SQLite snapshot migration
+## SQLite snapshot queries and migration
 
-Use [`SqliteMigration.ImportAsync`](docs/SqliteMigration.md) for ordinary SQLite tables and [`SqliteMigration.ImportWithoutRowIdAsync`](docs/SQLiteWithoutRowId.md) for tables stored by primary key. Both APIs transfer an immutable snapshot into a typed memory or durable table. Explicit converters preserve keys and nulls. Publication is atomic by default. If a consistent offline copy includes a write-ahead log, use [`SqliteSnapshot.OpenWalAsync`](docs/SqliteSnapshots.md#immutable-wal-snapshots) to include committed changes before migration.
+Open a consistent offline copy with [`SqliteSnapshot.OpenAsync`](docs/SqliteSnapshots.md). Use `DescribeTableAsync` to inspect columns and `ReadNamedRowsAsync` to stream records in declaration order. For filtering and aggregation, call `QuerySqliteAsync` on the snapshot with SQL such as `SELECT sensor, count(*) AS samples FROM sqlite_scan('input', 'readings') GROUP BY sensor`. The first argument refers to the open snapshot. Each query reads one table.
+
+Use [`SqliteMigration.ImportAsync`](docs/SqliteMigration.md) for ordinary SQLite tables and [`SqliteMigration.ImportWithoutRowIdAsync`](docs/SQLiteWithoutRowId.md) for tables stored by primary key. Use `ImportNamedAsync` to map declared column names or `ImportQueryAsync` to filter and project values before transfer. All four APIs transfer an immutable snapshot into a typed memory or durable table. Explicit converters preserve keys and nulls. Publication is atomic by default. If a consistent offline copy includes a write-ahead log, use [`SqliteSnapshot.OpenWalAsync`](docs/SqliteSnapshots.md#immutable-wal-snapshots) to include committed changes before migration.
 
 ## API guide
 
