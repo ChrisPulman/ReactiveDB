@@ -21,6 +21,42 @@ SELECT VARIANT_TYPE(CAST(struct_pack(name := 'Ada', score := 9) AS VARIANT), 'na
 
 SQL `NULL` remains SQL null when cast to `VARIANT`. A null inside an array or object is a variant null; its category is `VARIANT_NULL`. Missing paths are distinct from existing paths containing variant null: use `VARIANT_EXISTS` to distinguish them.
 
+## JSON conversion
+
+Casting a JSON value to `VARIANT` converts its parsed contents into a variant tree. Casting a `VARCHAR` to `VARIANT` produces a string, even when the text looks like JSON.
+
+```sql
+SELECT VARIANT_TYPE(CAST(CAST('[1, 2]' AS JSON) AS VARIANT)); -- ARRAY
+SELECT VARIANT_TYPE(CAST('[1, 2]' AS VARIANT));               -- VARCHAR
+```
+
+## Normalize and compare
+
+`VARIANT_NORMALIZE(value)` returns an immutable variant tree equal to the input. `VARIANT_COMPARATOR(value)` returns an order-preserving `BLOB` logical key suitable for comparing or ordering variants. Equal floating-point values have the same key whether stored as `FLOAT` or `DOUBLE`. Integer and decimal values belong to a separate exact numeric domain from floating-point values.
+
+```sql
+SELECT VARIANT_NORMALIZE(CAST([1, 2] AS VARIANT));
+SELECT VARIANT_COMPARATOR(CAST(1 AS VARIANT));
+```
+
+## Aggregate variants
+
+`VARIANT_GROUP_ARRAY(value)` collects values into a variant array. It can also be used as a window aggregate with `OVER`. Null values are retained as variant nulls. An empty input produces SQL `NULL`.
+
+```sql
+SELECT VARIANT_GROUP_ARRAY(value ORDER BY id) FROM readings;
+SELECT id, VARIANT_GROUP_ARRAY(value) OVER (ORDER BY id) FROM readings;
+```
+
+`VARIANT_GROUP_OBJECT(key, value)` collects key and value pairs into a variant object. Keys are converted to text and must be unique and non-null. Null values are retained as variant nulls and an empty input produces SQL `NULL`. With `DISTINCT`, identical key and value pairs are removed before the uniqueness check. Repeated keys with different values still cause an error.
+
+```sql
+CREATE TABLE settings (setting_name VARCHAR, value INTEGER);
+INSERT INTO settings VALUES ('retries', 3), ('timeout', NULL);
+SELECT VARIANT_GROUP_OBJECT(setting_name, value) FROM settings;
+SELECT VARIANT_GROUP_OBJECT(DISTINCT setting_name, value) FROM settings;
+```
+
 ## Inspect and extract
 
 | Function | Result |
@@ -67,4 +103,4 @@ object? payload = value.Value;
 string text = value.ToString();
 ```
 
-Supported leaves are null, Boolean, signed and unsigned integers through 128 bits, `BigInteger`, `decimal`, `ExactDecimal`, `float`, `double`, `string`, `Blob`, `BitString`, `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset`, `TimeSpan` and `Guid`. Objects and arrays can contain supported leaves and nested containers. Unsupported values and nesting beyond 32 levels are rejected. Variants in table columns are persisted with their underlying types; use a compatible reader when reopening a database containing them.
+Supported leaves are null, Boolean, signed and unsigned integers through 128 bits, `BigInteger` (up to 100,000 decimal digits), `decimal`, `ExactDecimal`, `float`, `double`, `string`, `Blob`, `BitString`, `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset`, `NanosecondTimestamp`, `TimeSpan` and `Guid`. SQL dates and timestamps retain their extended units, including infinity markers. Objects and arrays can contain supported leaves and nested containers. Unsupported values and nesting beyond 32 levels are rejected. Variants in table columns are persisted with their underlying types; use a compatible reader when reopening a database containing them.

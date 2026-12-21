@@ -12,6 +12,12 @@ internal static class SqlVariantFunctions
     /// <summary>Two operands.</summary>
     private const int Pair = 2;
 
+    /// <summary>Returns the canonical frozen tree.</summary>
+    private const string Normalize = "VARIANT_NORMALIZE";
+
+    /// <summary>Produces an order-preserving binary key.</summary>
+    private const string Comparator = "VARIANT_COMPARATOR";
+
     /// <summary>Detailed type inspection.</summary>
     private const string Detail = "VARIANT_TYPEOF";
 
@@ -55,6 +61,16 @@ internal static class SqlVariantFunctions
         var root = args[0];
         if (args.Count == 1)
         {
+            if (name == Normalize)
+            {
+                return SqlDeclaredReader<T>.Bind(row => root(row) is { } value ? Variant.Create(value) : null, "VARIANT");
+            }
+
+            if (name == Comparator)
+            {
+                return SqlDeclaredReader<T>.Bind(row => root(row) is { } value ? SqlVariantKey.Create(Variant.Create(value).Value) : null, "BLOB");
+            }
+
             return row => root(row) is { } value ? Inspect(name, Variant.Create(value).Value) : null;
         }
 
@@ -73,7 +89,7 @@ internal static class SqlVariantFunctions
     /// <returns>Null for unrelated names.</returns>
     private static bool? Arity(string name, int count)
     {
-        if (name == Detail)
+        if (Unary(name))
         {
             return count == 1;
         }
@@ -85,6 +101,11 @@ internal static class SqlVariantFunctions
 
         return name == Extract || name == Text || name == Exists || name == Contains ? count == Pair : null;
     }
+
+    /// <summary>Checks single argument operations.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Whether exactly one input is required.</returns>
+    private static bool Unary(string name) => name is Detail or Normalize or Comparator;
 
     /// <summary>Evaluates direct extraction, containment and path lists.</summary>
     /// <param name="name">Function.</param>

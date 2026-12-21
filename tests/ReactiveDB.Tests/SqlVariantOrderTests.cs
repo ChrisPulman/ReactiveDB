@@ -95,7 +95,8 @@ public sealed class SqlVariantOrderTests
         await Assert.That(SqlVariantOrder.Compare(null, null)).IsEqualTo(0);
         await Assert.That(SqlVariantOrder.Hash(null)).IsEqualTo(SqlVariantOrder.Hash(null));
         await Assert.That(SqlVariantOrder.Compare(1, 1F)).IsNotEqualTo(0);
-        await Assert.That(SqlVariantOrder.Compare(1F, 1D)).IsNotEqualTo(0);
+        await Assert.That(SqlVariantOrder.Compare(1F, 1D)).IsEqualTo(0);
+        await Assert.That(SqlVariantOrder.Hash(1F)).IsEqualTo(SqlVariantOrder.Hash(1D));
         await Assert.That(SqlVariantOrder.Compare("A", "a")).IsLessThan(0);
         await Assert.That(SqlVariantOrder.Compare(false, true)).IsLessThan(0);
         await Assert.That(SqlVariantOrder.Compare(new Blob([1, lowerByte]), new Blob([1, higherByte]))).IsLessThan(0);

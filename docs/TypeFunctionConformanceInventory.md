@@ -6,7 +6,8 @@ Each row names a case in `TypeFunctionConformanceTests`. The case ID is part of 
 
 | Inventory ID | Specification | Executable scope |
 | --- | --- | --- |
-| R15-VARIANT | 10 | Typed extraction, nested null presence and missing members in mixed payloads. |
+| R15-VARIANT | 10 | Typed extraction, nested null presence and missing members in mixed payloads; normalization and comparator keys, including SQL null propagation. |
+| R15-VARIANT-AGGREGATES | 10, 15.4 | Array and object aggregation, including SQL null results for empty input. |
 | R15-CONVERSION | 10.2, 10.4, TYPES-01/02/10 | Narrowing and midpoint rounding; annotated text has no length restriction. |
 | R15-OVERFLOW | 10.4, TYPES-01/04 | Signed and unsigned integer boundaries; carry out of decimal precision. |
 | R15-NULLS | 10.4, 10.6, TYPES-08/11 | Three-valued and null-safe comparisons; atomic nested `TRY_CAST` failure. |
@@ -77,7 +78,7 @@ embedded nulls, rejected payloads and recovery after updates and deletion.
 
 ## Remaining release evidence
 
-- Configurable `BIGNUM` allocation limits and extended integer coverage across all numeric functions, `VARIANT` normalization, durable extension values, and recursive conversion diagnostics beyond lists and arrays.
+- Configurable `BIGNUM` allocation limits and extended integer coverage across all numeric functions, durable extension values, and recursive conversion diagnostics beyond lists and arrays.
 - Zone data: recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
 - Zone-qualified `strptime` outside the CLR calendar range for layouts without `%n`.
 - Collation propagation through joins over derived relations and through set operations, and dynamic-row views.

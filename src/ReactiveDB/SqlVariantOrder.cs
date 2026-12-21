@@ -12,6 +12,9 @@ internal static class SqlVariantOrder
     /// <summary>Shared exact numeric domain.</summary>
     private const string Number = "NUMBER";
 
+    /// <summary>Shared floating point domain.</summary>
+    private const string Floating = "FLOAT";
+
     /// <summary>Decimal radix.</summary>
     private const int Radix = 10;
 
@@ -30,9 +33,11 @@ internal static class SqlVariantOrder
         var result = string.CompareOrdinal(category, Domain(right));
         return result != 0 ? result : category switch
         {
+            Floating => Widen(left!).CompareTo(Widen(right!)),
             Number => CompareNumbers(left!, right!),
             "OBJECT" => CompareObjects((IReadOnlyDictionary<string, object?>)left!, (IReadOnlyDictionary<string, object?>)right!),
             "ARRAY" => CompareArrays((IReadOnlyList<object?>)left!, (IReadOnlyList<object?>)right!),
+            _ when SqlExtendedTemporal.IsCalendar(left) => SqlExtendedTemporal.Compare(left!, right!),
             _ => CompareLeaves(left!, right!)
         };
     }
@@ -57,6 +62,14 @@ internal static class SqlVariantOrder
             hash.Add(coefficient);
             hash.Add(scale);
         }
+        else if (value is float single)
+        {
+            hash.Add((double)single);
+        }
+        else if (SqlExtendedTemporal.IsCalendar(value))
+        {
+            hash.Add(SqlExtendedTemporal.Hash(value!));
+        }
         else if (value is IReadOnlyDictionary<string, object?> map)
         {
             foreach (var pair in map)
@@ -79,6 +92,24 @@ internal static class SqlVariantOrder
 
         return hash.ToHashCode();
     }
+
+    /// <summary>Gets the comparison domain.</summary>
+    /// <param name="value">Frozen value.</param>
+    /// <returns>The domain name.</returns>
+    internal static string Domain(object? value)
+    {
+        if (value is float or double)
+        {
+            return Floating;
+        }
+
+        return SqlComparison.IsNumber(value!) ? Number : SqlVariantTypes.Category(value);
+    }
+
+    /// <summary>Widens a floating point payload without rounding.</summary>
+    /// <param name="value">Stored floating point value.</param>
+    /// <returns>The corresponding double.</returns>
+    internal static double Widen(object value) => value is float single ? single : (double)value;
 
     /// <summary>Compares scalar payloads.</summary>
     /// <param name="left">First scalar.</param>
@@ -149,15 +180,6 @@ internal static class SqlVariantOrder
         }
 
         return left.Count.CompareTo(right.Count);
-    }
-
-    /// <summary>Gets the comparison domain.</summary>
-    /// <param name="value">Frozen value.</param>
-    /// <returns>The domain name.</returns>
-    private static string Domain(object? value)
-    {
-        var category = SqlVariantTypes.Category(value);
-        return SqlComparison.IsNumber(value!) && value is not (float or double) ? Number : category;
     }
 
     /// <summary>Extracts an exact decimal coefficient and scale.</summary>

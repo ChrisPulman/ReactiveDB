@@ -16,9 +16,14 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
     private const string VariantType = "VARIANT";
 
     /// <summary>Skips an intermediate wrapper when a cast consumes a variant child.</summary>
-    private readonly Func<T, object?> _input = input.Target is SqlVariantExtraction<T> extraction && !declaration.Equals(VariantType, StringComparison.OrdinalIgnoreCase)
+    private readonly Func<T, object?> _input = input.Target is SqlVariantExtraction<T> extraction && declaration is not (VariantType or "VARCHAR")
         ? extraction.ReadValue
         : input;
+
+    /// <summary>JSON carries a logical document type even though its CLR payload is text.</summary>
+    private readonly Func<object, object?> _convert = declaration == VariantType && TypeOf(input.Target) == "JSON"
+        ? static value => SqlVariantJson.Parse((string)value)
+        : convert;
 
     /// <summary>Gets the declared type of the projection.</summary>
     internal string Declaration { get; } = declaration;
@@ -87,12 +92,16 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
             }
 
             value = variant.Value;
+            if (Declaration == "VARCHAR" && value is IReadOnlyDictionary<string, object?> or IReadOnlyList<object?>)
+            {
+                return SqlVariantText.Render(value);
+            }
         }
 
         object? result;
         try
         {
-            result = convert(value);
+            result = _convert(value);
         }
         catch (FormatException) when (tolerant)
         {

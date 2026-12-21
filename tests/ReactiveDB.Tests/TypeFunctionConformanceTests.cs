@@ -15,10 +15,6 @@ public sealed class TypeFunctionConformanceTests
     [Test]
     [Arguments("R15-ARITHMETIC", "SELECT add(2147483648, 2)", 2_147_483_650L)]
     [Arguments("R15-ARITHMETIC", "SELECT subtract(6, 9)", -3)]
-    [Arguments("R15-VARIANT", "SELECT CAST(variant_extract(CAST([1,2] AS VARIANT),-1) AS INTEGER)", 2)]
-    [Arguments("R15-VARIANT", "SELECT typeof(variant_extract(42::VARIANT,'missing'))", "VARIANT")]
-    [Arguments("R15-VARIANT", "SELECT variant_exists(CAST([1,NULL] AS VARIANT),'$[1]')", true)]
-    [Arguments("R15-VARIANT", "SELECT variant_type(CAST([1,NULL] AS VARIANT),'$[2]')", null)]
     [Arguments("R15-ARITHMETIC", "SELECT multiply(6, 9)", 54)]
     [Arguments("R15-ARITHMETIC", "SELECT multiply(NULL, 9)", null)]
     [Arguments("R15-BITWISE", "SELECT CAST(XOR('101'::BIT, '110'::BIT) AS VARCHAR)", "011")]
@@ -69,6 +65,28 @@ public sealed class TypeFunctionConformanceTests
             await Assert.That(value).IsEqualTo(expected).Because(id);
         }
     }
+
+    /// <summary>Checks scalar and aggregate VARIANT inventory cases.</summary>
+    /// <param name="id">Inventory identifier used in the test result.</param>
+    /// <param name="sql">Query returning one value.</param>
+    /// <param name="expected">Expected value and CLR type.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("R15-VARIANT", "SELECT CAST(variant_extract(CAST([1,2] AS VARIANT),-1) AS INTEGER)", 2)]
+    [Arguments("R15-VARIANT", "SELECT typeof(variant_extract(42::VARIANT,'missing'))", "VARIANT")]
+    [Arguments("R15-VARIANT", "SELECT variant_exists(CAST([1,NULL] AS VARIANT),'$[1]')", true)]
+    [Arguments("R15-VARIANT", "SELECT variant_type(CAST([1,NULL] AS VARIANT),'$[2]')", null)]
+    [Arguments("R15-VARIANT", "SELECT CAST(variant_extract(variant_normalize(CAST([1,2] AS VARIANT)),2) AS INTEGER)", 2)]
+    [Arguments("R15-VARIANT", "SELECT variant_normalize(NULL)", null)]
+    [Arguments("R15-VARIANT", "SELECT typeof(variant_comparator(CAST(1 AS VARIANT)))", "BLOB")]
+    [Arguments("R15-VARIANT", "SELECT variant_comparator(CAST(1 AS VARIANT)) = variant_comparator(CAST(1 AS VARIANT))", true)]
+    [Arguments("R15-VARIANT", "SELECT variant_comparator(NULL)", null)]
+    [Arguments("R15-VARIANT-AGGREGATES", "SELECT variant_array_length(v) FROM (SELECT variant_group_array(i) AS v FROM range(3) t(i)) q", 3L)]
+    [Arguments("R15-VARIANT-AGGREGATES", "SELECT CAST(variant_extract(v,'a') AS INTEGER) FROM (SELECT variant_group_object(k,i) AS v FROM (VALUES ('a',1),('b',2)) t(k,i)) q", 1)]
+    [Arguments("R15-VARIANT-AGGREGATES", "SELECT variant_group_array(i) FROM range(0) t(i)", null)]
+    [Arguments("R15-VARIANT-AGGREGATES", "SELECT variant_group_object('key',i) FROM range(0) t(i)", null)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task VariantScalar(string id, string sql, object? expected) => Scalar(id, sql, expected);
 
     /// <summary>Formats, parses, subtracts, buckets and generates dates and timestamps outside the CLR range and below tick precision.</summary>
     /// <param name="id">Inventory identifier used in the test result.</param>

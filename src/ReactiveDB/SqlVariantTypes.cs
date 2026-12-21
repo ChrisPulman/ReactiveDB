@@ -37,6 +37,8 @@ internal static class SqlVariantTypes
         bool => "BOOLEAN",
         Blob => "BLOB",
         BitString => "BIT",
+        SqlExtendedTemporal temporal => SqlVariantTemporal.Category(temporal),
+        NanosecondTimestamp timestamp => timestamp.IsAdjustedToUtc ? "TIMESTAMPTZ_NS" : "TIMESTAMP_NS",
         DateOnly => "DATE",
         TimeOnly => "TIME",
         DateTime => "TIMESTAMP",

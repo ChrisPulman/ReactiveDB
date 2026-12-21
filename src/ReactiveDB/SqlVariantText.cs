@@ -121,6 +121,7 @@ internal static class SqlVariantText
         DateTime timestamp => timestamp.ToString("O", CultureInfo.InvariantCulture),
         DateTimeOffset timestamp => timestamp.ToString("O", CultureInfo.InvariantCulture),
         TimeSpan interval => interval.ToString("c", CultureInfo.InvariantCulture),
+        NanosecondTimestamp => SqlTemporal.Format(value)!,
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture)!,
         _ => value.ToString()!,
     };

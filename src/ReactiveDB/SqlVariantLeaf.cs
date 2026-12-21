@@ -97,7 +97,7 @@ internal static class SqlVariantLeaf
         {
             "BLOB" => new Blob(Convert.FromBase64String(text)),
             "BIT" => BitString.Parse(text),
-            "DATE" => DateOnly.ParseExact(text, "O", culture),
+            "DATE" => text.StartsWith("e:", StringComparison.Ordinal) ? SqlVariantTemporal.Decode(category, text) : DateOnly.ParseExact(text, "O", culture),
             "TIME" => TimeOnly.ParseExact(text, "O", culture),
             _ => DecodeExtended(category, text),
         };
@@ -113,11 +113,11 @@ internal static class SqlVariantLeaf
         var culture = CultureInfo.InvariantCulture;
         return category switch
         {
-            "TIMESTAMP" => DateTime.FromBinary(long.Parse(text, culture)),
-            "TIMESTAMPTZ" => DateTimeOffset.ParseExact(text, "O", culture),
+            "TIMESTAMP" => text.StartsWith("e:", StringComparison.Ordinal) ? SqlVariantTemporal.Decode(category, text) : DateTime.FromBinary(long.Parse(text, culture)),
+            "TIMESTAMPTZ" => text.StartsWith("e:", StringComparison.Ordinal) ? SqlVariantTemporal.Decode(category, text) : DateTimeOffset.ParseExact(text, "O", culture),
             "INTERVAL" => TimeSpan.FromTicks(long.Parse(text, culture)),
             "UUID" => Guid.ParseExact(text, "D"),
-            _ => throw new FormatException("Unknown variant scalar category."),
+            _ => SqlVariantTemporal.Decode(category, text),
         };
     }
 
@@ -127,6 +127,7 @@ internal static class SqlVariantLeaf
     /// <exception cref="FormatException">The scalar is unsupported.</exception>
     private static string EncodeOther(object value) => value switch
     {
+        SqlExtendedTemporal or NanosecondTimestamp => SqlVariantTemporal.Encode(value),
         DateOnly date => date.ToString("O", CultureInfo.InvariantCulture),
         TimeOnly time => time.ToString("O", CultureInfo.InvariantCulture),
         DateTime timestamp => timestamp.ToBinary().ToString(CultureInfo.InvariantCulture),

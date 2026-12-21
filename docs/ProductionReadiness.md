@@ -95,8 +95,11 @@ expecting text from bit constructors and aggregates must explicitly cast to
 [VARIANT columns](Variant.md) now retain mixed scalar types, objects, arrays
 and embedded nulls through journal replay and checkpoints. Tests exercise
 direct extraction, path lists, recursive containment and corrupt payloads.
-R15 remains open for broader conversion rules, normalization, extension
-types and interoperability with external columnar formats.
+Normalization preserves frozen values. Binary comparison keys follow the
+same ordering as nested values. Grouped arrays and objects preserve nulls,
+and window frames can collect arrays. The inventory covers explicit JSON
+conversion, exact temporal payloads and grouped aggregates. R15 remains
+open for broader conversions, extension types and external columnar formats.
 
 At the time of the R13 review, the [packaged example gate](api-compatibility.md#compile-documented-c-examples)
 compiled all 33 C# blocks as 22 programs on each target. Local Windows x64
