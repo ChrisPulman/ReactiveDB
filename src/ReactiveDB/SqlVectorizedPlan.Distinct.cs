@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
 
-/// <summary>Integral and ordinal text distinct-count lowering and accumulation.</summary>
+/// <summary>Numeric and ordinal text distinct-count lowering and accumulation.</summary>
 internal sealed partial class SqlVectorizedPlan
 {
     /// <summary>Internal operation identifying distinct counts.</summary>
@@ -31,10 +31,10 @@ internal sealed partial class SqlVectorizedPlan
         }
     }
 
-    /// <summary>Binds an integral or ordinal text COUNT DISTINCT argument.</summary>
+    /// <summary>Binds a numeric or ordinal text COUNT DISTINCT argument.</summary>
     /// <param name="operation">Aggregate name.</param>
     /// <param name="reader">Input column reader.</param>
-    /// <returns>Whether a plain integral or ordinal text column can be counted.</returns>
+    /// <returns>Whether a plain numeric or ordinal text column can be counted.</returns>
     private bool DistinctItem(string operation, object reader)
     {
         if (operation != CountOperation)
@@ -42,7 +42,7 @@ internal sealed partial class SqlVectorizedPlan
             return false;
         }
 
-        var slot = Slot(reader, true, true);
+        var slot = Slot(reader, false, true);
         if (slot < 0)
         {
             return false;
@@ -68,8 +68,15 @@ internal sealed partial class SqlVectorizedPlan
                 continue;
             }
 
+            if (_columns[slot].Kind == SqlVectorizedKind.Double)
+            {
+                AccumulateDoubleDistinct(scan, run, slot, selection, token);
+                continue;
+            }
+
             var sets = run.Distinct ??= new DistinctValues<long>?[_columns.Count];
             var column = sets[slot] ??= new();
+            column.Reserve(run.Tuples);
             var values = new VectorBatch<long>(scan.Integers(slot), selection);
             if (_key < 0)
             {
@@ -94,21 +101,38 @@ internal sealed partial class SqlVectorizedPlan
 
     /// <summary>Unique inputs for one column, with null keys stored separately from zero.</summary>
     /// <typeparam name="T">Non-null stored value type.</typeparam>
-    /// <remarks>Default equality is exact for integers and ordinal for strings.</remarks>
+    /// <remarks>Default equality matches boxed numeric equality, including NaNs and signed zero, and is ordinal for strings.</remarks>
     private sealed class DistinctValues<T>
         where T : notnull
     {
         /// <summary>Per-key sets for non-null integral keys.</summary>
-        private readonly Dictionary<long, HashSet<T>> _groups = [];
+        private Dictionary<long, HashSet<T>>? _groups;
+
+        /// <summary>Sets indexed directly by consecutive encoded tuple identifiers.</summary>
+        private HashSet<T>?[] _dense = [];
 
         /// <summary>Gets the global or null-key set.</summary>
         internal HashSet<T> Ungrouped { get; } = [];
+
+        /// <summary>Grows the tuple index only when new keys appear in a batch.</summary>
+        /// <param name="tuples">Encoded key state, absent for direct integer keys.</param>
+        internal void Reserve(TupleState? tuples)
+        {
+            const int growthFactor = 2;
+            var count = tuples?.Keys.Count ?? 0;
+            if (count > _dense.Length)
+            {
+                Array.Resize(ref _dense, Math.Max(count, _dense.Length * growthFactor));
+            }
+        }
 
         /// <summary>Gets or initializes the input set for a key.</summary>
         /// <param name="key">Non-null key.</param>
         /// <returns>Set for this group.</returns>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        internal HashSet<T> Group(long key) => CollectionsMarshal.GetValueRefOrAddDefault(_groups, key, out _) ??= [];
+        internal HashSet<T> Group(long key) => _dense.Length != 0
+            ? _dense[(int)key] ??= []
+            : CollectionsMarshal.GetValueRefOrAddDefault(_groups ??= [], key, out _) ??= [];
 
         /// <summary>Finishes a group without creating a set for all-null arguments.</summary>
         /// <param name="key">Grouping key.</param>
@@ -120,7 +144,12 @@ internal sealed partial class SqlVectorizedPlan
                 return Ungrouped.Count;
             }
 
-            return _groups.TryGetValue(key.Value, out var seen) ? seen.Count : 0L;
+            if (_dense.Length != 0)
+            {
+                return _dense[(int)key.Value]?.Count ?? 0;
+            }
+
+            return _groups is not null && _groups.TryGetValue(key.Value, out var seen) ? seen.Count : 0L;
         }
     }
 

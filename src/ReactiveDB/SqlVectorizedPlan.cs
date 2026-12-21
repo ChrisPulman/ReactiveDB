@@ -82,12 +82,12 @@ internal sealed partial class SqlVectorizedPlan
         _ => Computed ? "computed projection" : "projection",
     };
 
-    /// <summary>Adds a direct integer or ordinal text grouping column.</summary>
+    /// <summary>Adds a direct numeric or ordinal text grouping column.</summary>
     /// <param name="reader">Bound key reader.</param>
     /// <returns>Whether the key is a supported column.</returns>
     internal bool Group(object reader)
     {
-        var slot = Slot(reader, true, true);
+        var slot = Slot(reader, false, true);
         if (slot < 0)
         {
             return false;
@@ -100,7 +100,7 @@ internal sealed partial class SqlVectorizedPlan
         else
         {
             _key = slot;
-            if (_columns[slot].Kind == SqlVectorizedKind.Text)
+            if (_columns[slot].Kind is SqlVectorizedKind.Text or SqlVectorizedKind.Double)
             {
                 _tupleSlots = [slot];
             }
@@ -175,6 +175,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         null => null,
         { } number when kind == SqlVectorizedKind.Int32 => (int)number,
+        { } number when kind == SqlVectorizedKind.Double => BitConverter.Int64BitsToDouble(number),
         { } number => number,
     };
 

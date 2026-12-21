@@ -2,6 +2,9 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
+using System.Text;
+
 namespace ReactiveDB.Tests;
 
 /// <summary>Checks that SQL lowered onto the vector kernels returns exactly the row engine's results.</summary>
@@ -45,6 +48,10 @@ public sealed class SqlVectorizedEquivalenceTests
         ("SELECT a, COUNT(*) AS c FROM t GROUP BY a ORDER BY a", SqlVectorizedFixture.Grouped),
         ("SELECT k, MIN(n) AS lo, COUNT(n) AS c FROM t GROUP BY k", SqlVectorizedFixture.Grouped),
         ("SELECT k, SUM(d) AS s FROM t GROUP BY k", SqlVectorizedFixture.Grouped),
+        ("SELECT k, d, COUNT(*) AS c FROM t GROUP BY k, d", SqlVectorizedFixture.Grouped),
+        ("SELECT d, COUNT(*) AS c FROM t GROUP BY d ORDER BY d LIMIT 5", SqlVectorizedFixture.Grouped),
+        ("SELECT COUNT(DISTINCT d) AS c FROM t", SqlVectorizedFixture.Aggregate),
+        ("SELECT k, COUNT(DISTINCT d) AS c FROM t GROUP BY k", SqlVectorizedFixture.Grouped),
         ("SELECT DISTINCT COUNT(*) AS c FROM t GROUP BY g", SqlVectorizedFixture.Grouped),
         ("SELECT k, COUNT(*) AS c, SUM(b) AS s FROM t WHERE a BETWEEN -10 AND 10 GROUP BY k", SqlVectorizedFixture.FilteredGrouped),
         ("SELECT a, b FROM t WHERE a > 3 ORDER BY a, b LIMIT 3", "scan, filter, top n, projection"),
@@ -55,11 +62,9 @@ public sealed class SqlVectorizedEquivalenceTests
     [
         "SELECT SUM(DISTINCT a) AS s FROM t",
         "SELECT COUNT(a) FILTER (WHERE a > 1) AS c FROM t",
-        "SELECT k, d, COUNT(*) AS c FROM t GROUP BY k, d",
         "SELECT k, s COLLATE NOCASE AS label, COUNT(*) AS c FROM t GROUP BY k, label",
         "SELECT k, a + 1 AS x, COUNT(*) AS c FROM t GROUP BY k, a + 1",
         "SELECT k, COUNT(*) AS c FROM t GROUP BY ROLLUP (k)",
-        "SELECT d, COUNT(*) AS c FROM t GROUP BY d ORDER BY d LIMIT 5",
         "SELECT COUNT(*) AS c FROM t WHERE a > 1.5",
         "SELECT COUNT(*) AS c FROM t WHERE a + 1 > 2",
         "SELECT SUM(a + 1) AS s FROM t",
@@ -80,6 +85,53 @@ public sealed class SqlVectorizedEquivalenceTests
     {
         var db = await SqlVectorizedFixture.CreateAsync(rows);
         foreach (var (sql, operators) in Lowered)
+        {
+            var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, operators);
+            await Assert.That((sql, result.StartsWith('!'))).IsEqualTo((sql, false));
+        }
+    }
+
+    /// <summary>Cyclic inputs exercise duplicate and null doubles in grouped and distinct reductions.</summary>
+    /// <param name="seed">Series offset.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(17)]
+    [Arguments(91)]
+    [Arguments(2026)]
+    public async Task CyclicDoubleGroupsAndDistinctCountsMatchRowEngine(int seed)
+    {
+        const int rowCount = 257;
+        const int nullFrequency = 7;
+        const int valueLimit = 12;
+        const int groupCount = 4;
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("CREATE TABLE t (d DOUBLE, k INTEGER)", CancellationToken.None);
+        var insert = new StringBuilder("INSERT INTO t VALUES ");
+        for (var index = 0; index < rowCount; index++)
+        {
+            if (index > 0)
+            {
+                _ = insert.Append(',');
+            }
+
+            var value = (index + seed) % nullFrequency == 0
+                ? "NULL"
+                : string.Create(CultureInfo.InvariantCulture, $"{((index + seed) % (valueLimit + valueLimit)) - valueLimit}.25");
+            _ = insert.Append('(').Append(value).Append(',')
+                .Append((((index / nullFrequency) + seed) % groupCount).ToString(CultureInfo.InvariantCulture)).Append(')');
+        }
+
+        _ = await db.ExecuteSqlAsync(insert.ToString(), CancellationToken.None);
+        (string Sql, string Operators)[] queries =
+        [
+            ("SELECT d, COUNT(*) AS c FROM t GROUP BY d ORDER BY d", SqlVectorizedFixture.Grouped),
+            ("SELECT k, d, COUNT(*) AS c FROM t GROUP BY k, d ORDER BY k, d", SqlVectorizedFixture.Grouped),
+            ("SELECT COUNT(DISTINCT d) AS c, COUNT(d) AS n FROM t", SqlVectorizedFixture.Aggregate),
+            ("SELECT COUNT(DISTINCT d) AS c FROM t WHERE k > 1", SqlVectorizedFixture.FilteredAggregate),
+            ("SELECT k, COUNT(DISTINCT d) AS c FROM t GROUP BY k ORDER BY k", SqlVectorizedFixture.Grouped),
+            ("SELECT k, COUNT(DISTINCT d) AS c FROM t WHERE k > 1 GROUP BY k ORDER BY k", SqlVectorizedFixture.FilteredGrouped),
+        ];
+        foreach (var (sql, operators) in queries)
         {
             var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, operators);
             await Assert.That((sql, result.StartsWith('!'))).IsEqualTo((sql, false));
