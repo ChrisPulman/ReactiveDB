@@ -155,24 +155,7 @@ The optional `ReactiveDB.Sqlite` adapter also imports a live table through a
 caller-supplied provider. `SqliteLiveMigration.ImportProjectedAsync` accepts the
 same destination, source handle, `(schema, table)` tuple, typed definition,
 options and cancellation token as `SqliteLiveMigration.ImportAsync`, but its
-converter is `Func<IDataRecord, TRow>`:
-
-```csharp
-using System.Data;
-using ReactiveDB;
-
-public static ValueTask<SqliteMigrationResult> ImportProjectedAsync<TKey, TRow>(
-    Database destination,
-    RelationalDatabase source,
-    string table,
-    TableDefinition<TKey, TRow> definition,
-    Func<IDataRecord, TRow> convert,
-    CancellationToken token)
-    where TKey : notnull =>
-    SqliteLiveMigration.ImportProjectedAsync(
-        destination, source, ("main", table), definition, convert, options: null,
-        cancellationToken: token);
-```
+converter is `Func<IDataRecord, TRow>`. See the [projected import example](LiveDatabases.md#projected-live-import).
 
 An overload also accepts a `DatabaseFile` with its typed schema registered.
 The converter must return an independent immutable row, handle provider values
@@ -182,17 +165,17 @@ account for source column order and provider behavior. Ordinals can distinguish
 duplicate column names. The named `ImportAsync` converter instead receives an
 `IReadOnlyDictionary<string, object?>`, which allows mapping by column name.
 Choose based on the mapping contract and measure the workload when performance
-matters; neither API guarantees a speedup.
+matters. Results depend on the provider and schema.
 
 The projected overload uses the same batching, expected-count validation,
 append and destination publication settings as live `ImportAsync`. Atomic
 destination publication does not create a distributed transaction with the
-source; with nonatomic batching, earlier committed batches can remain after a
+source. With nonatomic batching, earlier committed batches can remain after a
 failure or cancellation. The source handle remains caller-owned, and source
 enumeration must not depend on the destination writer. See [live databases](LiveDatabases.md)
 for provider and connection ownership requirements.
 
-`ExpectedColumns`, when supplied, validates the record width on every row;
+`ExpectedColumns`, when supplied, validates the record width on every row.
 `ExpectedRows` validates the total number of source rows.
 
 ## Publication and recovery

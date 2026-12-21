@@ -287,6 +287,32 @@ public static class ImportLiveExample
 
 Atomic destination publication is the default. Nonatomic batching can retain previously committed batches after failure or cancellation. Destination atomicity does not establish a distributed transaction with the source. Source enumeration must not depend on the destination writer. The source handle remains caller-owned. See [SQLite migration](SqliteMigration.md) for typed mapping and migration settings.
 
+### Projected live import
+
+Use typed accessors inside the converter to avoid allocating a dictionary per
+row. Map by ordinal only when the source column order is known. The record is
+valid only for the duration of the callback.
+
+```csharp
+using System.Data;
+using ReactiveDB;
+
+public static class ProjectedImportExample
+{
+    public static ValueTask<SqliteMigrationResult> ImportProjectedAsync<TKey, TRow>(
+        Database destination,
+        RelationalDatabase source,
+        string table,
+        TableDefinition<TKey, TRow> definition,
+        Func<IDataRecord, TRow> convert,
+        CancellationToken token)
+        where TKey : notnull =>
+        SqliteLiveMigration.ImportProjectedAsync(
+            destination, source, ("main", table), definition, convert, options: null,
+            cancellationToken: token);
+}
+```
+
 ## Measuring projection allocations
 
 Run `RelationalProjectionBenchmarks` to compare typed results with dictionaries.
