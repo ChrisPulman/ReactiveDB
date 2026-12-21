@@ -104,6 +104,22 @@ public sealed class ArrowIpcTests
         await Assert.That(batch.GetValue(last, 0)).IsEqualTo("x");
     }
 
+    /// <summary>Reads the independent nullable date32 fixture as calendar dates.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task ReadsIndependentDate32()
+    {
+        await using var stream = new MemoryStream(await ReadFixtureAsync("date32.arrows"));
+        var rows = await ReadAllAsync(stream, CancellationToken.None);
+        const int rowCount = 2;
+        const int year = 2024;
+        const int month = 2;
+        const int day = 29;
+        await Assert.That(rows.Count).IsEqualTo(rowCount);
+        await Assert.That(rows[0]["day"]).IsEqualTo(new DateOnly(year, month, day));
+        await Assert.That(rows[1]["day"]).IsNull();
+    }
+
     /// <summary>Rejects valid Arrow features outside the supported subset with explicit errors.</summary>
     /// <param name="name">Fixture name.</param>
     /// <param name="message">Expected message fragment.</param>
@@ -111,7 +127,6 @@ public sealed class ArrowIpcTests
     [Test]
     [Arguments("primitives.arrow", "file format")]
     [Arguments("zstd.arrows", "Compressed")]
-    [Arguments("date32.arrows", "Date")]
     [Arguments("large-utf8.arrows", "LargeUtf8")]
     public async Task RejectsUnsupportedFeatures(string name, string message)
     {

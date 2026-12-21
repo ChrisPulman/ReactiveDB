@@ -103,6 +103,14 @@ The R14 [conformance inventory](SqlConformance.md) now records prepared common t
 | R18 | Complete vectorized execution ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)) | Implement the execution operators needed for the full query scope. Demonstrate result equivalence, cancellation and allocation behavior for scalar and vectorized paths. |
 | R19 | Complete interchange and extension capabilities ([#336](https://github.com/ChrisPulman/ReactiveDB/issues/336)) | Inventory required import, export and extension features, including Parquet. Implement pure C# Native AOT-compatible paths and test schema fidelity, invalid input, round trips and platform support. |
 
+### Arrow temporal interchange
+
+R19 includes [temporal IPC fields](ArrowTemporal.md) in Arrow streams and files.
+The reader checks units, date boundaries and tick precision. The writer rejects
+lossy microsecond conversions. File readers compare the opening schema, when
+present, with the footer before returning rows. The remaining columnar types
+and cross-platform evidence are tracked in [the inventory](ColumnarFormatInventory.md).
+
 ### Completed engine evidence
 
 **R17 ([#334](https://github.com/ChrisPulman/ReactiveDB/issues/334)).**

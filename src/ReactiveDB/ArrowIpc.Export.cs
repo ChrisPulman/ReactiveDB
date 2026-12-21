@@ -61,7 +61,16 @@ public static partial class ArrowIpc
         for (var index = 0; index < columns.Length; index++)
         {
             var field = batch.Fields[index];
-            columns[index] = new(field.Name, ExportTypes.Mapping[(field.ByteWidth, field.Signed, field.Floating)]);
+            var type = field.TemporalKind switch
+            {
+                DateType => typeof(DateOnly),
+                TimeType => typeof(TimeOnly),
+                TimestampType when string.IsNullOrEmpty(field.TimeZone) => typeof(DateTime),
+                TimestampType => typeof(DateTimeOffset),
+                DurationType => typeof(TimeSpan),
+                _ => ExportTypes.Mapping[(field.ByteWidth, field.Signed, field.Floating)],
+            };
+            columns[index] = new(field.Name, type);
         }
 
         return columns;
@@ -80,6 +89,11 @@ public static partial class ArrowIpc
             var result = new Dictionary<(int Width, bool Signed, bool Floating), Type>(WriteTypes.Count);
             foreach (var (type, descriptor) in WriteTypes)
             {
+                if (descriptor.Kind is DateType or TimeType or TimestampType or DurationType)
+                {
+                    continue;
+                }
+
                 result.Add((descriptor.Width, descriptor.Signed, descriptor.Kind == FloatingPointType), type);
             }
 

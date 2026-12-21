@@ -67,6 +67,27 @@ public static partial class ArrowIpc
     /// <summary>Type union value for Bool.</summary>
     private const byte BoolType = 6;
 
+    /// <summary>Arrow Date union tag.</summary>
+    private const byte DateType = 8;
+
+    /// <summary>Arrow Time union tag.</summary>
+    private const byte TimeType = 9;
+
+    /// <summary>Arrow Timestamp union tag.</summary>
+    private const byte TimestampType = 10;
+
+    /// <summary>Arrow Duration union tag.</summary>
+    private const byte DurationType = 18;
+
+    /// <summary>Nanoseconds are the finest Arrow time unit.</summary>
+    private const short NanosecondUnit = 3;
+
+    /// <summary>Microsecond resolution for timestamp and duration output.</summary>
+    private const short MicrosecondUnit = 2;
+
+    /// <summary>Number of nanoseconds in a CLR tick.</summary>
+    private const int NanosPerTick = 100;
+
     /// <summary>Bits per byte.</summary>
     private const int BitsPerByte = 8;
 
@@ -122,8 +143,34 @@ public static partial class ArrowIpc
     {
         var name = field.ReadString(FieldNameField) ?? string.Empty;
         var typeType = field.ReadByte(FieldTypeTypeField);
+        var result = ReadPrimitive(field, name, typeType);
+        if (field.ReadVector(FieldChildrenField, ArrowFlatTable.OffsetSize).Count != 0)
+        {
+            throw new FormatException($"Primitive Arrow field '{name}' has child fields.");
+        }
+
+        if (field.ReadTable(FieldDictionaryField) is { } dictionary)
+        {
+            var index = dictionary.ReadTable(1) is { } type ? ReadInteger(type, name) : (Width: sizeof(int), Signed: true, Floating: false);
+            result = result with { DictionaryId = dictionary.ReadInt64(0), IndexWidth = index.Width, IndexSigned = index.Signed };
+        }
+
+        return result;
+    }
+
+    /// <summary>Reads a primitive value descriptor.</summary>
+    /// <param name="field">Field metadata.</param>
+    /// <param name="name">Field name.</param>
+    /// <param name="typeType">Union tag.</param>
+    /// <returns>The value descriptor.</returns>
+    /// <exception cref="NotSupportedException">Unsupported union tag.</exception>
+    private static ArrowIpcField ReadPrimitive(ArrowFlatTable field, string name, byte typeType)
+    {
+        var temporal = typeType is DateType or TimeType or TimestampType or DurationType;
+        var metadata = temporal ? ReadTemporalType(field, typeType, name) : default;
         var (width, signed, floating) = typeType switch
         {
+            _ when temporal => (metadata.Width, true, false),
             IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
             FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
             Utf8Type => (ArrowIpcField.Utf8Width, false, false),
@@ -133,19 +180,41 @@ public static partial class ArrowIpc
                 $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),
         };
 
-        if (field.ReadVector(FieldChildrenField, ArrowFlatTable.OffsetSize).Count != 0)
+        return new(name, field.ReadBool(FieldNullableField), width, signed, floating) { TemporalKind = temporal ? typeType : (byte)0, Unit = metadata.Unit, TimeZone = metadata.Zone };
+    }
+
+    /// <summary>Resolves temporal widths and defaults from the IPC type table.</summary>
+    /// <param name="field">Field metadata.</param>
+    /// <param name="kind">Temporal union tag.</param>
+    /// <param name="name">Field name for errors.</param>
+    /// <returns>Physical byte width, unit and optional time zone.</returns>
+    /// <exception cref="FormatException">Required metadata is absent or inconsistent.</exception>
+    private static (int Width, short Unit, string? Zone) ReadTemporalType(ArrowFlatTable field, byte kind, string name)
+    {
+        var table = field.ReadTable(FieldTypeField) ?? throw new FormatException($"Missing temporal type for '{name}'.");
+        var unit = table.ReadInt16(0, kind == TimestampType ? (short)0 : (short)1);
+        if (unit < 0 || unit > (kind == DateType ? 1 : NanosecondUnit))
         {
-            throw new FormatException($"Primitive Arrow field '{name}' has child fields.");
+            throw new FormatException($"Invalid temporal unit for '{name}'.");
         }
 
-        var result = new ArrowIpcField(name, field.ReadBool(FieldNullableField), width, signed, floating);
-        if (field.ReadTable(FieldDictionaryField) is { } dictionary)
+        var width = TemporalWidth(kind, unit);
+        if (kind == TimeType && table.ReadInt32(1, sizeof(int) * BitsPerByte) != width * BitsPerByte)
         {
-            var index = dictionary.ReadTable(1) is { } type ? ReadInteger(type, name) : (Width: sizeof(int), Signed: true, Floating: false);
-            result = result with { DictionaryId = dictionary.ReadInt64(0), IndexWidth = index.Width, IndexSigned = index.Signed };
+            throw new FormatException($"Invalid time width for '{name}'.");
         }
 
-        return result;
+        return (width, unit, kind == TimestampType ? table.ReadString(1) : null);
+    }
+
+    /// <summary>Determines the physical width of a validated temporal type.</summary>
+    /// <param name="kind">Temporal tag.</param>
+    /// <param name="unit">Time unit.</param>
+    /// <returns>The byte width.</returns>
+    private static int TemporalWidth(byte kind, short unit)
+    {
+        var narrow = kind == DateType ? unit == 0 : kind == TimeType && unit <= 1;
+        return narrow ? sizeof(int) : sizeof(long);
     }
 
     /// <summary>Reads a supported integer type.</summary>

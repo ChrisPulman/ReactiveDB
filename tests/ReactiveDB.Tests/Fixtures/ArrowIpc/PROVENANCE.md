@@ -10,7 +10,7 @@ These binary fixtures were written by the independent Apache Arrow C# implementa
 | `primitives.arrow` | 3042 | `3c50bc7e6e877015345df940d1b0cfb803255e85561cfafe46f6cf7dd5a3de21` | IPC file format containing the first primitive batch. |
 | `zstd.arrows` | 1832 | `690216f6087fd4682ed88346fd2fbfeb573a4923ae8877214154eaece23d1637` | Stream: the first primitive batch with ZSTD body compression. |
 | `floats.arrows` | 1392 | `5ac5fefa14d9598910f9d5baa0ee0fc5eec7dc37911ba8d2aaca64b9212c8c4e` | Stream: nullable HALF, SINGLE and DOUBLE fields plus a non-nullable DOUBLE field; a 9-row batch with negative and positive zero, maximum, minimum, smallest subnormal, quiet NaN with payload 1, both infinities and a null row, then an empty batch. |
-| `date32.arrows` | 392 | `234d420fcbbd07c1d2f8ff5256078715a89dda2122d21e454cd0d9113b799135` | Stream: one nullable `Date` (DAY) field, used as an unsupported-type fixture. |
+| `date32.arrows` | 392 | `234d420fcbbd07c1d2f8ff5256078715a89dda2122d21e454cd0d9113b799135` | Stream: one nullable `Date` (DAY) field, containing 2024-02-29 and a null. |
 | `dictionary.arrows` | 664 | `bfc4e5f65b73590a40f894d00bebc010c0a339f6e813017a307e342ec28eab4b` | Stream: one dictionary-encoded UTF-8 field. |
 | `large-utf8.arrows` | 400 | `06294fca8e9b5abd09a432246a64d681e497e015fcc7a9a7ab7c1bf63af42b14` | Stream: one `LargeUtf8` field. |
 | `binary.arrows` | 1040 | `d9ddcbd3f4106a27be1722b8eb2f415e1b2749f5d741c470cf47d2436049c454` | Stream: nullable `Binary` field; batches of 3, 0 and 3 rows with arbitrary bytes, an empty array and null. |
