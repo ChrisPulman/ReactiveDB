@@ -425,10 +425,17 @@ public static class SqlExtensions
         /// <param name="conversions">Set conversions applied before publishing each row.</param>
         /// <param name="cancellationToken">Cancellation.</param>
         /// <returns>Projected results.</returns>
-        private IAsyncEnumerable<Row> Scan(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, CancellationToken cancellationToken) =>
-            _limit == 0 || RequiresMaterialization || (_order.Length != 0 && _vectorized is null)
-                ? BufferedRows(cancellationToken)
+        private IAsyncEnumerable<Row> Scan(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, CancellationToken cancellationToken)
+        {
+            if (_limit == 0 || RequiresMaterialization || (_order.Length != 0 && _vectorized is null))
+            {
+                return BufferedRows(cancellationToken);
+            }
+
+            return _vectorized is not null && _order.Length == 0
+                ? _vectorized.ScanAsync(projector, conversions, (IAsyncEnumerable<SqlRecord>)_source, _limit, _offset, cancellationToken)
                 : ScanRows(projector, conversions, cancellationToken);
+        }
 
         /// <summary>Produces empty, materialized or ordered pages without entering the streaming scan.</summary>
         /// <param name="cancellationToken">Enumeration cancellation.</param>
@@ -473,23 +480,11 @@ public static class SqlExtensions
         {
             if (_vectorized is not null)
             {
-                var source = (IAsyncEnumerable<SqlRecord>)_source;
-                if (_order.Length != 0)
+                var page = await _vectorized.OrderedScanAsync((IAsyncEnumerable<SqlRecord>)_source, _limit, _offset, cancellationToken).ConfigureAwait(false);
+                foreach (var item in page)
                 {
-                    var page = await _vectorized.OrderedScanAsync(source, _limit, _offset, cancellationToken).ConfigureAwait(false);
-                    foreach (var item in page)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        yield return projector.ProjectScan((T)(object)item, conversions);
-                    }
-
-                    yield break;
-                }
-
-                var records = _vectorized.ScanAsync(source, _limit, _offset, cancellationToken);
-                await foreach (var record in records.ConfigureAwait(false))
-                {
-                    yield return projector.ProjectScan((T)(object)record, conversions);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    yield return projector.ProjectScan((T)(object)item, conversions);
                 }
 
                 yield break;
@@ -692,7 +687,7 @@ public static class SqlExtensions
             }
 
             var fullSort = _withTies || (long)_limit + _offset >= int.MaxValue;
-            return plan.BindOrder(_order, _mapping, fullSort, _withTies) ? plan : null;
+            return !plan.Computed && plan.BindOrder(_order, _mapping, fullSort, _withTies) ? plan : null;
         }
 
         /// <summary>Resolves parameter cells before selecting the input access path.</summary>
