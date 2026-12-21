@@ -92,7 +92,8 @@ internal sealed class SqlSequenceBindings
     /// <param name="sql">Statement text.</param>
     /// <returns>Whether to attach the connection.</returns>
     internal static bool UsesConnection(string sql) =>
-        sql.Contains("getvariable", StringComparison.OrdinalIgnoreCase) || sql.Contains("random", StringComparison.OrdinalIgnoreCase) || sql.Contains("setseed", StringComparison.OrdinalIgnoreCase);
+        sql.Contains("current_setting", StringComparison.OrdinalIgnoreCase)
+        || sql.Contains("getvariable", StringComparison.OrdinalIgnoreCase) || sql.Contains("random", StringComparison.OrdinalIgnoreCase) || sql.Contains("setseed", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Registers accessors after wildcard expansion.</summary>
     /// <typeparam name="T">Input row type.</typeparam>

@@ -21,11 +21,17 @@ Issue counts measure tracking status, not the percentage of product functionalit
 
 ### SQL binding
 
+The [native catalog](NativeCatalog.md) adds metadata for schemas, constraints, dependencies, indexes, views, sequences, types, functions, keywords, databases, versions and handle-local state. The settings surface reports `schema` and `search_path`. Complete built-in overload discovery, operational settings and storage statistics remain open under R14 and R15.
+
 R14 now includes [macro defaults and overloads](SqlMacroArguments.md) and
 [search path membership](SearchPathFunction.md). [Typed and temporary macros](SqlMacroArguments.md) support scalar and table calls,
 snapshot rollback, temporary shadowing and lexical names in lambdas and list
 comprehensions. General lexical scoping across nested queries and schema-qualified
 macro resolution remain open.
+
+### Point reads
+
+R18 now reuses validated integer primary-key bindings for repeated SQL text on the same table layout. The cache uses weak references to SQL and layout identities. Each query captures its own immutable row index. [Point-cache tests](../tests/ReactiveDB.Tests/SqlPointCacheTests.cs) cover concurrent readers, schema changes and snapshot isolation. Performance evidence is limited to the measured workloads and does not close the vectorized operator matrix.
 
 ### Interoperability boundary
 
@@ -131,6 +137,15 @@ with R18. Known limits are listed in the optimization guide.
 | ID | Open task | Required completion evidence |
 | --- | --- | --- |
 | R25 | Complete release acceptance ([#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)) | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |
+
+### Computed SQL projections
+
+R18 now evaluates eligible [DOUBLE arithmetic](SqlVectorizedScans.md#computed-numeric-projections)
+in unordered table scans, including nullable inputs, selected rows and paging.
+The binder checks promotion at every operator. Checked integer subexpressions,
+ordered calculated outputs and unsupported operand types use the row engine.
+Each enumeration owns its arithmetic buffers. Computed ordering, joins,
+windows and recursive operators still need separate evidence.
 
 ### Completed performance evidence
 

@@ -431,6 +431,17 @@ nullability, exceptions and Native AOT serialization requirements.
 
 Table and database write methods return the committed version. Pass cancellation tokens through queries, watchers and file operations. Use `await using` for an open `DatabaseFile`.
 
+## Discover database objects
+
+Query the [SQL catalog](docs/NativeCatalog.md) to inspect columns, indexes and constraints without reading table data. For example, the following query lists the declared types in the active schema.
+
+```sql
+SELECT table_name, column_name, data_type
+FROM reactivedb_columns()
+WHERE schema_name = current_setting('schema')
+ORDER BY table_name, column_index;
+```
+
 ## More SQL examples
 
 See [tuple and union columns](docs/tuple-union-columns.md) for examples of storing fixed-length records and tagged values, extracting fields and converting nested values.

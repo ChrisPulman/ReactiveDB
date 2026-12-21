@@ -135,12 +135,14 @@ internal sealed partial class SqlSession
         lock (_sessionGate)
         {
             _prepared ??= CreateRegistry<Prepared>();
-            return _prepared.TryAdd(name, new(template, conversions)) ? true : throw new InvalidOperationException("Prepared statement already exists.");
+            return _prepared.TryAdd(name, new(template, conversions, body, types)) ? true : throw new InvalidOperationException("Prepared statement already exists.");
         }
     }
 
     /// <summary>Validated template with optional positional conversions.</summary>
     /// <param name="Template">Reusable parameter lexer output.</param>
     /// <param name="Types">Positional type conversions.</param>
-    private sealed record Prepared(SqlParameterTemplate Template, SqlPreparedType[] Types);
+    /// <param name="Sql">Original statement body.</param>
+    /// <param name="ParameterTypes">Declared parameter types, when supplied.</param>
+    private sealed record Prepared(SqlParameterTemplate Template, SqlPreparedType[] Types, string Sql, string? ParameterTypes);
 }

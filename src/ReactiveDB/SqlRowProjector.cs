@@ -51,9 +51,16 @@ internal readonly record struct SqlRowProjector<T>
     /// <summary>Projects a streaming result without a separate buffer for simple narrow rows.</summary>
     /// <param name="row">Source row.</param>
     /// <param name="conversions">Optional set operand conversions.</param>
+    /// <param name="computed">Optional arithmetic batch.</param>
+    /// <param name="physical">Original batch index.</param>
     /// <returns>An independently owned projection retaining SQL column order.</returns>
-    internal IReadOnlyDictionary<string, object?> ProjectScan(T row, Func<object, object?>?[]? conversions)
+    internal IReadOnlyDictionary<string, object?> ProjectScan(T row, Func<object, object?>?[]? conversions, SqlComputedBatch? computed = null, int physical = 0)
     {
+        if (computed is not null)
+        {
+            return ProjectComputed(row, conversions, computed, physical);
+        }
+
         const int pair = 2;
         if (_fields.Length is 1 or pair && conversions is null && _choices is null)
         {
@@ -98,6 +105,44 @@ internal readonly record struct SqlRowProjector<T>
 
         return new(_ordinals, values);
     }
+
+    /// <summary>Projects materialized computed cells alongside direct source fields.</summary>
+    /// <param name="row">Source row.</param>
+    /// <param name="conversions">Optional set operand conversions.</param>
+    /// <param name="batch">Materialized computed output columns.</param>
+    /// <param name="physical">Physical row position in the batch.</param>
+    /// <returns>An independently owned projection retaining SQL column order.</returns>
+    private IReadOnlyDictionary<string, object?> ProjectComputed(T row, Func<object, object?>?[]? conversions, SqlComputedBatch batch, int physical)
+    {
+        const int pair = 2;
+        if (_fields.Length is 1 or pair && conversions is null)
+        {
+            var first = ReadComputed(row, batch, physical, 0);
+            var second = _fields.Length == pair ? ReadComputed(row, batch, physical, 1) : null;
+            return new SqlNarrowRow(_ordinals, first, second);
+        }
+
+        var values = new object?[_fields.Length];
+        for (var index = 0; index < values.Length; index++)
+        {
+            values[index] = ReadComputed(row, batch, physical, index);
+            if (conversions is not null)
+            {
+                values[index] = SqlSetPlan.ConvertCell(values[index], conversions[index]);
+            }
+        }
+
+        return new SqlOutputRow(_ordinals, values);
+    }
+
+    /// <summary>Chooses the stored or calculated scalar for a field.</summary>
+    /// <param name="row">Stored row.</param>
+    /// <param name="batch">Computed values.</param>
+    /// <param name="physical">Source position.</param>
+    /// <param name="index">Projected field.</param>
+    /// <returns>The projected value.</returns>
+    private object? ReadComputed(T row, SqlComputedBatch batch, int physical, int index) =>
+        batch.IsComputed(index) ? batch.Value(index, physical) : _fields[index](row);
 
     /// <summary>Evaluates each conditional once per input row, sharing only the selected value.</summary>
     /// <param name="row">Input row.</param>
