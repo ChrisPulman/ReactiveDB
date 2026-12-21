@@ -406,6 +406,8 @@ Named reads include stored generated values and evaluate virtual generated colum
 
 Use [`SqliteMigration.ImportAsync`](docs/SqliteMigration.md) for ordinary SQLite tables and [`SqliteMigration.ImportWithoutRowIdAsync`](docs/SQLiteWithoutRowId.md) for tables stored by primary key. Use `ImportNamedAsync` to map declared column names or `ImportQueryAsync` to filter and project values before transfer. All four APIs transfer an immutable snapshot into a typed memory or durable table. Explicit converters preserve keys and nulls. Publication is atomic by default. If a consistent offline copy includes a write-ahead log, use [`SqliteSnapshot.OpenWalAsync`](docs/SqliteSnapshots.md#immutable-wal-snapshots) to include committed changes before migration.
 
+Use [`SqliteMigration.ImportTablesAsync`](docs/SqliteCatalogMigration.md) to profile and atomically import selected snapshot tables into a SQL catalog, or all user tables with an empty list. It retains primary keys and NOT NULL constraints, materializes generated columns as ordinary columns, and does not recreate indexes, defaults, triggers or foreign keys.
+
 ## API guide
 
 See the [public API contracts](docs/api-review.md) for ownership, concurrency,

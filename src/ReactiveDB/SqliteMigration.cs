@@ -8,7 +8,7 @@ namespace ReactiveDB;
 /// <remarks>Converters must return immutable independent rows and preserve the intended key. Use SqliteRow.RowId
 /// for INTEGER PRIMARY KEY aliases. Atomic failures publish nothing. Nonatomic failures retain earlier batches;
 /// the last pending batch is withheld on a row-count mismatch. The snapshot remains caller-owned.</remarks>
-public static class SqliteMigration
+public static partial class SqliteMigration
 {
     /// <summary>Migrates a source table into an in-memory catalog.</summary>
     /// <typeparam name="TKey">Destination key type.</typeparam>

@@ -54,7 +54,8 @@ internal static class SqliteIndexChecks
         }
 
         return rows.Count == expectedCount
-            && IsFirstGeneratedRow(rows[0]) && IsSecondGeneratedRow(rows[1]);
+            && IsFirstGeneratedRow(rows[0]) && IsSecondGeneratedRow(rows[1])
+            && await SqliteImportTablesChecks.VerifyAsync(snapshot, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>Checks the generated values for the first reading.</summary>
