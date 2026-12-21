@@ -10,6 +10,7 @@ public sealed class SqlGroupLookupAllocationTests
     /// <summary>Checks warmed span lookups retain a fixed allocation budget.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [NotInParallel]
     public async Task RepeatedLongTextAndBigIntegerLookupDoesNotAllocatePerProbe()
     {
         const int textLength = 4096;
@@ -22,21 +23,25 @@ public sealed class SqlGroupLookupAllocationTests
         SqlGroupCell[] probe = [new(null, new string(retainedText.AsSpan())), new(long.MaxValue - integerOffset, null)];
         var groups = new Dictionary<SqlGroupCell[], int>(new SqlGroupCell.Comparer()) { [retained] = groupValue };
         var alternate = groups.GetAlternateLookup<ReadOnlySpan<SqlGroupCell>>();
-        var sum = 0;
-        for (var i = 0; i < warmupIterations; i++)
-        {
-            sum += alternate[probe.AsSpan()];
-        }
-
+        var sum = Probe(warmupIterations);
         const int iterations = 20_000;
         var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < iterations; i++)
-        {
-            sum += alternate[probe.AsSpan()];
-        }
-
+        sum += Probe(iterations);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         await Assert.That(sum).IsEqualTo((warmupIterations + iterations) * groupValue);
         await Assert.That(allocated).IsLessThanOrEqualTo(allocationBudget);
+
+        // Warm the exact same loop and lookup call site before sampling the thread counter.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        int Probe(int count)
+        {
+            var total = 0;
+            for (var index = 0; index < count; index++)
+            {
+                total += alternate[probe.AsSpan()];
+            }
+
+            return total;
+        }
     }
 }

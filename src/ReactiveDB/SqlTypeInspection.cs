@@ -42,7 +42,7 @@ internal static class SqlTypeInspection
     {
         if (name is not ("TYPEOF" or "PG_TYPEOF" or "GET_TYPE"))
         {
-            return null;
+            return SqlVariantFunctions.Bind(name, args);
         }
 
         if (args.Count != 1)

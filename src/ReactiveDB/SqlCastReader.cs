@@ -12,6 +12,14 @@ namespace ReactiveDB;
 /// <param name="tolerant">Return null on conversion failure.</param>
 internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, object?> convert, string declaration, bool tolerant)
 {
+    /// <summary>SQL variant declaration.</summary>
+    private const string VariantType = "VARIANT";
+
+    /// <summary>Skips an intermediate wrapper when a cast consumes a variant child.</summary>
+    private readonly Func<T, object?> _input = input.Target is SqlVariantExtraction<T> extraction && !declaration.Equals(VariantType, StringComparison.OrdinalIgnoreCase)
+        ? extraction.ReadValue
+        : input;
+
     /// <summary>Gets the declared type of the projection.</summary>
     internal string Declaration { get; } = declaration;
 
@@ -55,6 +63,7 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
         SqlStructReader<T> record => record.Declaration(),
         SqlLiteralReader<T> literal => literal.Declaration(),
         SqlDeclaredReader<T> declared => declared.Declaration,
+        SqlVariantExtraction<T> => VariantType,
         SqlCastReader<T> reader => reader.Declaration,
         _ => null,
     };
@@ -65,9 +74,19 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
     /// <exception cref="FormatException">A strict conversion failed.</exception>
     internal object? Read(T row)
     {
-        if (input(row) is not { } value)
+        if (_input(row) is not { } value)
         {
             return null;
+        }
+
+        if (value is Variant variant && !Declaration.Equals(VariantType, StringComparison.OrdinalIgnoreCase))
+        {
+            if (variant.Value is null)
+            {
+                return null;
+            }
+
+            value = variant.Value;
         }
 
         object? result;

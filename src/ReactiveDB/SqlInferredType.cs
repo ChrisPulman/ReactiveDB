@@ -36,6 +36,7 @@ internal record struct SqlInferredType
         [typeof(string)] = "VARCHAR",
         [typeof(SqlLogicalType)] = "TYPE",
         [typeof(Guid)] = "UUID",
+        [typeof(Variant)] = "VARIANT",
         [typeof(BitString)] = "BIT",
         [typeof(Blob)] = "BLOB",
         [typeof(byte[])] = "BLOB",
