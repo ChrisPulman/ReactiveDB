@@ -34,15 +34,16 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Binds a numeric or ordinal text COUNT DISTINCT argument.</summary>
     /// <param name="operation">Aggregate name.</param>
     /// <param name="reader">Input column reader.</param>
+    /// <param name="filter">Optional aggregate predicate.</param>
     /// <returns>Whether a plain numeric or ordinal text column can be counted.</returns>
-    private bool DistinctItem(string operation, object reader)
+    private bool DistinctItem(string operation, object reader, LocalFilter? filter)
     {
         if (operation != CountOperation)
         {
             return false;
         }
 
-        var slot = Slot(reader, false, true);
+        var slot = ReductionSlot(reader, true, filter);
         if (slot < 0)
         {
             return false;

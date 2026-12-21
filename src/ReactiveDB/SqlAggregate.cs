@@ -119,7 +119,7 @@ internal sealed partial class SqlAggregate<T>
                 return reductions[(expression, filter)] = SqlGrouping.Identifier(expression, keys, _sets, filter);
             }
 
-            var item = _binder.Bind(expression, columns, filter);
+            var item = _binder.Bind(expression, columns, filter) with { FilterSql = filter };
             var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
             return reductions[(expression, filter)] = SqlDeclaredReader<object?[]>.Bind(SqlVariantAggregate.Wrap(expression, read), Declaration(expression, item));
         }

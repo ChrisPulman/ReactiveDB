@@ -28,6 +28,9 @@ internal sealed partial class SqlAggregate<T>
         SqlQuantile? Quantile = null,
         int ArgLimit = 0)
     {
+        /// <summary>Gets the original aggregate predicate text for optional vector lowering.</summary>
+        internal string? FilterSql { get; init; }
+
         /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
         internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
 

@@ -136,7 +136,23 @@ FROM sensor_readings
 GROUP BY site;
 ```
 
-Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Expression keys and grouping sets use the row engine. Unsupported aggregate arguments, aggregate `FILTER` and unsupported distinct aggregates also fall back. `EXPLAIN` shows whether the grouped aggregate was lowered.
+### Aggregate filters
+
+Supported global and grouped reductions can use `FILTER (WHERE ...)` with a supported vectorized predicate. This includes `COUNT(*)`, `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` and supported `COUNT(DISTINCT ...)` arguments. Filters apply to their own aggregate after the query's `WHERE` selection. Identical aggregate predicates share a selection mask within each batch. Unfiltered aggregates still consume the full `WHERE` selection, and groups remain present even when no row in a group passes a particular aggregate filter.
+
+```sql
+SELECT site,
+       COUNT(*) AS samples,
+       COUNT(DISTINCT temperature) FILTER (WHERE temperature > 0.0) AS warm_values,
+       AVG(temperature) FILTER (WHERE temperature > 0.0) AS warm_average
+FROM sensor_readings
+WHERE device_id > 0
+GROUP BY site;
+```
+
+A false or unknown aggregate filter does not contribute to that aggregate. For an empty filtered group, `COUNT` returns zero and `SUM`, `AVG`, `MIN` and `MAX` return null. `EXPLAIN` reports `scan, filter, aggregate filter, grouped aggregate` for the example when it is lowered. Without a query-level `WHERE`, the label omits `filter`. Unsupported predicates, computed aggregate arguments and unsupported reductions fall back to the row engine for the query.
+
+Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Expression keys and grouping sets use the row engine. Unsupported aggregate arguments, aggregate filter predicates or unsupported distinct aggregates also fall back. `EXPLAIN` shows whether the grouped aggregate was lowered.
 
 `SqlVectorizedScanBenchmarks` compares ordinary row execution with lowered scans,
 filtered projections and bounded pages using identical input and SQL.

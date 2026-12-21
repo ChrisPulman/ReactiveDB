@@ -67,12 +67,16 @@ internal sealed partial class SqlVectorizedPlan
         get
         {
             var operation = _key < 0 ? "aggregate" : "grouped aggregate";
-            return (_filter is null ? "scan, " : "scan, filter, ") + (_projection ? ProjectionOperators : operation);
+            var prefix = _filter is null ? "scan, " : "scan, filter, ";
+            return prefix + LocalOperators + (_projection ? ProjectionOperators : operation);
         }
     }
 
     /// <summary>Gets the number of batches processed.</summary>
     internal long Batches => Interlocked.Read(ref _batches);
+
+    /// <summary>Gets the aggregate-local step, independent of the outer filter.</summary>
+    private string LocalOperators => _localFilters is null ? string.Empty : "aggregate filter, ";
 
     /// <summary>Gets the ordered or direct projection label for EXPLAIN.</summary>
     private string ProjectionOperators => (_fullSort, _orderSlot >= 0 || _orderStep >= 0, Computed) switch
@@ -118,21 +122,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="rows">Whether the argument is the COUNT(*) wildcard.</param>
     /// <param name="distinct">Whether to count unique inputs.</param>
     /// <returns>Whether the aggregate is supported.</returns>
-    internal bool Item(string operation, object reader, bool rows, bool distinct)
-    {
-        if (distinct)
-        {
-            return DistinctItem(operation, reader);
-        }
-
-        if (rows)
-        {
-            _items.Add((operation, -1));
-            return true;
-        }
-
-        return ReduceColumn(operation, reader);
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool Item(string operation, object reader, bool rows, bool distinct) =>
+        Register(operation, reader, rows, distinct, null);
 
     /// <summary>Lowers a WHERE clause.</summary>
     /// <param name="text">Predicate text.</param>
@@ -140,12 +132,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Whether the predicate is supported.</returns>
     internal bool Filter(string text, Func<string, object?> lookup)
     {
-        _filter = SqlVectorizedPredicate.Parse(
-            text,
-            name => lookup(name) is { } reader ? Slot(reader, false, true) : -1,
-            out _buffers,
-            slot => _columns[slot].Kind == SqlVectorizedKind.Double,
-            slot => _columns[slot].Kind == SqlVectorizedKind.Text);
+        _filter = BindPredicate(text, lookup);
         return _filter is not null;
     }
 
@@ -157,7 +144,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         token.ThrowIfCancellationRequested();
         using var scan = new SqlVectorizedScan([.. _columns]);
-        using var run = new Run(_columns.Count, _buffers, _key >= 0, _filter is not null);
+        using var run = new Run(_columns.Count, _buffers + (_localFilters is null ? 0 : 1), _key >= 0, _filter is not null);
         await using var cursor = source.GetAsyncEnumerator(token);
         bool more;
         do
@@ -222,11 +209,51 @@ internal sealed partial class SqlVectorizedPlan
         return column.Stores("DOUBLE") && !integer ? SqlVectorizedKind.Double : null;
     }
 
+    /// <summary>Binds a predicate and reserves its peak scratch requirement.</summary>
+    /// <param name="text">Predicate SQL.</param>
+    /// <param name="lookup">Column resolver.</param>
+    /// <returns>Typed filter when supported.</returns>
+    private SqlVectorizedPredicate? BindPredicate(string text, Func<string, object?> lookup)
+    {
+        var predicate = SqlVectorizedPredicate.Parse(
+            text,
+            name => lookup(name) is { } reader ? Slot(reader, false, true) : -1,
+            out var buffers,
+            slot => _columns[slot].Kind == SqlVectorizedKind.Double,
+            slot => _columns[slot].Kind == SqlVectorizedKind.Text);
+        _buffers = Math.Max(_buffers, buffers);
+        return predicate;
+    }
+
     /// <summary>Registers the reductions required for one input slot.</summary>
     /// <param name="operation">Requested reduction.</param>
     /// <param name="reader">Bound column.</param>
+    /// <param name="rows">Whether to count all selected rows.</param>
+    /// <param name="distinct">Whether to count unique values.</param>
+    /// <param name="filter">Optional aggregate predicate.</param>
     /// <returns>Whether the reduction is supported for the input column.</returns>
-    private bool ReduceColumn(string operation, object reader)
+    private bool Register(string operation, object reader, bool rows, bool distinct, LocalFilter? filter)
+    {
+        if (rows)
+        {
+            _items.Add((operation, filter is null ? -1 : MaskSlot(filter, -1)));
+            if (filter is not null)
+            {
+                _reduced[_items[^1].Slot] = true;
+            }
+
+            return true;
+        }
+
+        return distinct ? DistinctItem(operation, reader, filter) : ReduceColumn(operation, reader, filter);
+    }
+
+    /// <summary>Registers a reduction on a direct column or its masked copy.</summary>
+    /// <param name="operation">Aggregate name.</param>
+    /// <param name="reader">Bound input column.</param>
+    /// <param name="filter">Optional aggregate predicate.</param>
+    /// <returns>Whether the reduction is supported.</returns>
+    private bool ReduceColumn(string operation, object reader, LocalFilter? filter)
     {
         var sum = operation is SumOperation or AverageOperation;
         var extrema = operation is "MIN" or "MAX";
@@ -235,7 +262,7 @@ internal sealed partial class SqlVectorizedPlan
             return false;
         }
 
-        var slot = Slot(reader, false, !sum);
+        var slot = ReductionSlot(reader, !sum, filter);
         if (slot < 0)
         {
             return false;
@@ -268,15 +295,20 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         var slot = _columns.IndexOf((offset, stored));
-        if (slot < 0)
-        {
-            slot = _columns.Count;
-            _columns.Add((offset, stored));
-            _reduced.Add(false);
-            _sums.Add(false);
-            _extrema.Add(false);
-        }
+        return slot < 0 ? AddSlot(offset, stored) : slot;
+    }
 
+    /// <summary>Registers a physical or masked vector.</summary>
+    /// <param name="offset">Record offset or minus one for a synthetic column.</param>
+    /// <param name="kind">Storage kind.</param>
+    /// <returns>Vector index.</returns>
+    private int AddSlot(int offset, SqlVectorizedKind kind)
+    {
+        var slot = _columns.Count;
+        _columns.Add((offset, kind));
+        _reduced.Add(false);
+        _sums.Add(false);
+        _extrema.Add(false);
         return slot;
     }
 
@@ -313,6 +345,11 @@ internal sealed partial class SqlVectorizedPlan
         if (_filter is not null)
         {
             selection = run.Selection.AsMemory(0, _filter.Evaluate(scan, null, run.Selection, run.Scratch, _mode, token));
+        }
+
+        if (_localFilters is not null)
+        {
+            ApplyFilters(scan, run, selection, token);
         }
 
         if (_tupleSlots is not null)

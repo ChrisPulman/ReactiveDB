@@ -22,6 +22,18 @@ internal static class SqlVectorizedFixture
     /// <summary>Plan label of a filtered grouped aggregate.</summary>
     internal const string FilteredGrouped = "scan, filter, grouped aggregate";
 
+    /// <summary>Plan label of a global aggregate with an aggregate-local filter.</summary>
+    internal const string LocalAggregate = "scan, aggregate filter, aggregate";
+
+    /// <summary>Plan label of a grouped aggregate with an aggregate-local filter.</summary>
+    internal const string LocalGrouped = "scan, aggregate filter, grouped aggregate";
+
+    /// <summary>Plan label of a filtered global aggregate with an aggregate-local filter.</summary>
+    internal const string FilteredLocalAggregate = "scan, filter, aggregate filter, aggregate";
+
+    /// <summary>Plan label of a filtered grouped aggregate with an aggregate-local filter.</summary>
+    internal const string FilteredLocalGrouped = "scan, filter, aggregate filter, grouped aggregate";
+
     /// <summary>Plan label of a query that stays on the row engine.</summary>
     internal const string None = "none";
 
