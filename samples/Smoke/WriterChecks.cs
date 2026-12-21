@@ -33,7 +33,59 @@ internal static class WriterChecks
 
     /// <summary>Checks decimal, timestamp and nested Parquet output and Arrow stream and file output.</summary>
     /// <returns>Whether every value read back unchanged.</returns>
-    internal static async Task<bool> VerifyAsync() => await CheckParquetAsync().ConfigureAwait(false) && await CheckArrowAsync().ConfigureAwait(false);
+    internal static async Task<bool> VerifyAsync() => await CheckParquetAsync().ConfigureAwait(false)
+        && await CheckArrowAsync().ConfigureAwait(false)
+        && await CheckArrowTemporalAsync().ConfigureAwait(false);
+
+    /// <summary>Round trips temporal values and nulls through both Arrow IPC containers.</summary>
+    /// <returns>Whether the temporal values retain their types and precision.</returns>
+    private static async Task<bool> CheckArrowTemporalAsync()
+    {
+        const string date = "date";
+        const string time = "time";
+        const string timestamp = "timestamp";
+        const string zoned = "zoned";
+        const string duration = "duration";
+        const int fraction = 1_234_560;
+        var day = DateOnly.FromDateTime(DateTime.UnixEpoch).AddDays(-1);
+        var clock = new TimeOnly(TimeSpan.TicksPerDay - TimeSpan.TicksPerSecond + fraction + 1);
+        var stamp = day.ToDateTime(TimeOnly.MinValue).AddTicks(fraction);
+        var offset = DateTimeOffset.UnixEpoch.ToOffset(TimeSpan.FromHours(1)).AddTicks(fraction);
+        var elapsed = TimeSpan.FromTicks(-fraction);
+        var schema = new Dictionary<string, Type>
+        {
+            [date] = typeof(DateOnly),
+            [time] = typeof(TimeOnly),
+            [timestamp] = typeof(DateTime),
+            [zoned] = typeof(DateTimeOffset),
+            [duration] = typeof(TimeSpan),
+        };
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?> { [date] = day, [time] = clock, [timestamp] = stamp, [zoned] = offset, [duration] = elapsed },
+            new Dictionary<string, object?>(),
+        ];
+        var token = CancellationToken.None;
+        await using var stream = new MemoryStream();
+        await using var file = new MemoryStream();
+        _ = await ArrowIpc.WriteStreamAsync(rows.ToAsyncEnumerable(), schema, stream, token).ConfigureAwait(false);
+        _ = await ArrowIpc.WriteFileAsync(rows.ToAsyncEnumerable(), schema, file, token).ConfigureAwait(false);
+        stream.Position = 0;
+        file.Position = 0;
+        var fromStream = await ArrowIpc.ReadStreamAsync(stream, token).ToArrayAsync().ConfigureAwait(false);
+        var fromFile = await ArrowIpc.ReadFileAsync(file, token).ToArrayAsync().ConfigureAwait(false);
+        return fromStream.Length == rows.Length && fromFile.Length == rows.Length
+            && ValuesMatch(fromStream[0]) && AllNull(fromStream[1])
+            && ValuesMatch(fromFile[0]) && AllNull(fromFile[1]);
+
+        bool ValuesMatch(IReadOnlyDictionary<string, object?> first) =>
+            Equals(first[date], day) && Equals(first[time], clock) && Equals(first[duration], elapsed)
+            && first[timestamp] is DateTime { Kind: DateTimeKind.Unspecified } actualStamp && actualStamp == stamp
+            && first[zoned] is DateTimeOffset actualOffset && actualOffset.Offset == TimeSpan.Zero && actualOffset == offset;
+
+        static bool AllNull(IReadOnlyDictionary<string, object?> second) =>
+            second[date] is null && second[time] is null && second[timestamp] is null && second[zoned] is null && second[duration] is null;
+    }
 
     /// <summary>Round trips a decimal, a UTC timestamp and a list of nullable strings through Parquet.</summary>
     /// <returns>Whether the row read back unchanged.</returns>

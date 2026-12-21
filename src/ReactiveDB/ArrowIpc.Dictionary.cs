@@ -71,7 +71,8 @@ public static partial class ArrowIpc
                 continue;
             }
 
-            if (match is { } other && !(field.ByteWidth, field.Signed, field.Floating).Equals((other.ByteWidth, other.Signed, other.Floating)))
+            if (match is { } other && !(field.ByteWidth, field.Signed, field.Floating, field.TemporalKind, field.Unit, field.TimeZone)
+                .Equals((other.ByteWidth, other.Signed, other.Floating, other.TemporalKind, other.Unit, other.TimeZone)))
             {
                 throw new FormatException("Shared Arrow dictionary fields have incompatible value types.");
             }

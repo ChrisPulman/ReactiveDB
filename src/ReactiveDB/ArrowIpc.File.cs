@@ -83,6 +83,9 @@ public static partial class ArrowIpc
         var fields = ReadSchema(footer.ReadTable(FooterSchemaField) ?? throw new FormatException("The Arrow IPC file footer has no schema."));
         var (dictionaryBlocks, dictionaryCount) = footer.ReadVector(FooterDictionariesField, BlockSize);
         var (blocks, count) = footer.ReadVector(FooterBatchesField, BlockSize);
+        var firstRecord = count > 0 ? footer.ReadInlineInt64(blocks) : footerStart;
+        var firstBlock = dictionaryCount > 0 ? footer.ReadInlineInt64(dictionaryBlocks) : firstRecord;
+        await CheckOpeningSchemaAsync(source, firstBlock, fields, budget, cancellationToken).ConfigureAwait(false);
         Dictionary<long, List<object?>>? dictionaries = null;
         for (var block = -dictionaryCount; block < count; block++)
         {
@@ -185,5 +188,28 @@ public static partial class ArrowIpc
         }
 
         return (batch.Header, batch.Body);
+    }
+
+    /// <summary>Checks the opening schema when a file includes one before the first block.</summary>
+    /// <param name="source">Seekable input.</param>
+    /// <param name="firstBlock">First indexed block or start of the footer.</param>
+    /// <param name="fields">Footer field descriptors.</param>
+    /// <param name="budget">Reader limits.</param>
+    /// <param name="cancellationToken">Cancellation request.</param>
+    /// <returns>Completion of the schema check.</returns>
+    /// <exception cref="FormatException">The opening and footer descriptors disagree.</exception>
+    private static async ValueTask CheckOpeningSchemaAsync(Stream source, long firstBlock, ArrowIpcField[] fields, ReadBudget budget, CancellationToken cancellationToken)
+    {
+        if (firstBlock <= FileMagicBytes.Length)
+        {
+            return;
+        }
+
+        source.Position = FileMagicBytes.Length;
+        var opening = await ReadMessageAsync(source, false, budget, cancellationToken).ConfigureAwait(false);
+        if (opening is null || source.Position > firstBlock || !fields.AsSpan().SequenceEqual(ReadSchema(opening.Value.Header)))
+        {
+            throw new FormatException("The opening Arrow IPC schema does not match the footer.");
+        }
     }
 }

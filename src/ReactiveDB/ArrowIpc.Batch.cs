@@ -85,6 +85,7 @@ public static partial class ArrowIpc
             columns[column] = field.ByteWidth switch
             {
                 _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),
+                _ when field.TemporalKind != 0 => ReadTemporal(validity, data, rows, field),
                 ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
                 ArrowIpcField.Utf8Width => ReadStrings(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),
                 ArrowIpcField.BinaryWidth => ReadBinary(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name),

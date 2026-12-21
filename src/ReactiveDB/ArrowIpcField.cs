@@ -27,6 +27,15 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     /// <summary>Validity and data buffers of a fixed-width field.</summary>
     private const int FixedBuffers = 2;
 
+    /// <summary>Gets the temporal type identifier.</summary>
+    internal byte TemporalKind { get; init; }
+
+    /// <summary>Gets the temporal unit.</summary>
+    internal short Unit { get; init; }
+
+    /// <summary>Gets the timestamp time zone.</summary>
+    internal string? TimeZone { get; init; }
+
     /// <summary>Gets the dictionary identifier.</summary>
     internal long? DictionaryId { get; init; }
 

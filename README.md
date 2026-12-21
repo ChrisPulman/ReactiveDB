@@ -360,6 +360,10 @@ Current limitations include page storage, full SQL grammar, optimizer, vectorize
 
 ## Arrow IPC import and export
 
+Arrow IPC streams and files support temporal values as well as primitive columns. Dates map to `DateOnly`, times to `TimeOnly`, unzoned timestamps to `DateTime` with `Kind` set to `Unspecified`, zoned timestamps to UTC `DateTimeOffset`, and durations to `TimeSpan`. Reading requires values to fit the corresponding .NET type and to be exact at tick precision.
+
+When writing row dictionaries, declare these .NET types in the column schema. Dates are written as date32, times as nanoseconds, and timestamps and durations as microseconds. `DateTime` values must have `Kind` set to `Unspecified`; timestamp and duration values must be exact to a microsecond. See [Arrow temporal types](docs/ArrowTemporal.md) for units, time zones and validation details.
+
 To import telemetry into a typed table, call `table.InsertArrowStreamAsync(source, limits, projector, token)` for an IPC stream or `table.InsertArrowFileAsync` for a seekable IPC file. Set `ArrowReadLimits(maxBytes, maxRows, maxCells)` for the whole import. The cell count includes nulls and dictionary entries. Your projector maps a batch and a zero-based row index to a table row. All rows commit together, so malformed input, exceeded limits or cancellation before commit leave the table unchanged. See [atomic Arrow import](docs/arrow-atomic-import.md) for an example.
 
 To send telemetry in standalone Arrow IPC streams of up to 1,024 rows and 1 MiB each, iterate over `ArrowIpc.ExportBatchesAsync(batch, 1024, 1_048_576, System.Buffers.MemoryPool<byte>.Shared, token)` with `await foreach`. Inside the loop, use `using (lease) { await SendAsync(lease.Memory, token); }` so the buffer stays valid until your send completes. The next batch waits for you to dispose the lease and any copies created with `Retain()`. See [managed Arrow export](docs/arrow-managed-export.md) for examples and limits.
@@ -421,7 +425,7 @@ nullability, exceptions and Native AOT serialization requirements.
 | `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
 | `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |
-| [`ArrowIpc.ReadStreamAsync`, `ReadFileAsync`, `WriteStreamAsync`, `WriteFileAsync`](docs/arrow-ipc-stream.md) | Read and write integer, floating-point, Boolean and UTF-8 columns as Arrow IPC streams or files. |
+| [`ArrowIpc.ReadStreamAsync`, `ReadFileAsync`, `WriteStreamAsync`, `WriteFileAsync`](docs/arrow-ipc-stream.md) | Read and write supported primitive and temporal columns as Arrow IPC streams or files. |
 | [`ArrowIpc.ReadBatchesAsync`, `ExportBatchesAsync`](docs/arrow-managed-export.md) | Read managed batches and export them as separate IPC streams with row and byte limits. |
 | `TableStorage.SaveAsync`, `LoadAsync` | Persist standalone table snapshots. |
 

@@ -42,6 +42,11 @@ public static partial class ArrowIpc
         [typeof(bool)] = (BoolType, ArrowIpcField.BooleanWidth, false),
         [typeof(string)] = (Utf8Type, ArrowIpcField.Utf8Width, false),
         [typeof(byte[])] = (BinaryType, ArrowIpcField.BinaryWidth, false),
+        [typeof(DateOnly)] = (DateType, sizeof(int), true),
+        [typeof(TimeOnly)] = (TimeType, sizeof(long), true),
+        [typeof(DateTime)] = (TimestampType, sizeof(long), true),
+        [typeof(DateTimeOffset)] = (TimestampType, sizeof(long), true),
+        [typeof(TimeSpan)] = (DurationType, sizeof(long), true),
     };
 
     /// <summary>Writes rows as an Arrow IPC stream: a schema message, record batches and the end-of-stream marker.</summary>
@@ -128,8 +133,13 @@ public static partial class ArrowIpc
             {
                 IntType => new SortedDictionary<int, object> { [IntBitWidthField] = width * BitsPerByte, [IntSignedField] = signed },
                 FloatingPointType => new SortedDictionary<int, object> { [FloatingPointPrecisionField] = (short)(BitOperations.Log2((uint)width) - 1) },
-                _ => [],
+                _ => TemporalMetadata(kind),
             };
+            if (columns[index].Value == typeof(DateTimeOffset))
+            {
+                type.Add(1, "UTC");
+            }
+
             schemaFields[index] = new()
             {
                 [FieldNameField] = columns[index].Key,
@@ -141,6 +151,24 @@ public static partial class ArrowIpc
         }
 
         return new() { [SchemaEndiannessField] = (short)0, [SchemaFieldsField] = schemaFields };
+    }
+
+    /// <summary>Builds a time descriptor or an empty descriptor for simple values.</summary>
+    /// <param name="kind">Arrow field tag.</param>
+    /// <returns>Type-specific schema attributes.</returns>
+    private static SortedDictionary<int, object> TemporalMetadata(byte kind)
+    {
+        if (kind == DateType)
+        {
+            return new() { [0] = (short)0 };
+        }
+
+        if (kind == TimeType)
+        {
+            return new() { [0] = NanosecondUnit, [1] = sizeof(long) * BitsPerByte };
+        }
+
+        return kind is TimestampType or DurationType ? new() { [0] = MicrosecondUnit } : [];
     }
 
     /// <summary>Encodes one column into body buffers and returns its null count.</summary>
@@ -213,6 +241,11 @@ public static partial class ArrowIpc
             Half number => BitConverter.HalfToUInt16Bits(number),
             float number => BitConverter.SingleToUInt32Bits(number),
             double number => BitConverter.DoubleToUInt64Bits(number),
+            DateOnly date => unchecked((ulong)(date.DayNumber - DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber)),
+            TimeOnly time => (ulong)(time.Ticks * NanosPerTick),
+            DateTime timestamp => unchecked((ulong)WriteTimestamp(timestamp)),
+            DateTimeOffset timestamp => unchecked((ulong)WriteMicroseconds(timestamp.UtcTicks - DateTime.UnixEpoch.Ticks)),
+            TimeSpan duration => unchecked((ulong)WriteMicroseconds(duration.Ticks)),
             _ => 0UL,
         };
         Span<byte> word = stackalloc byte[sizeof(ulong)];

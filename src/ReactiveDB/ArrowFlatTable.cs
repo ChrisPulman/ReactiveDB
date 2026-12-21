@@ -49,20 +49,22 @@ internal readonly record struct ArrowFlatTable(byte[] Buffer, int Position)
 
     /// <summary>Reads an optional 16-bit signed scalar.</summary>
     /// <param name="field">The zero-based field index.</param>
-    /// <returns>The stored value, or zero when absent.</returns>
-    internal short ReadInt16(int field)
+    /// <param name="fallback">The schema default when omitted.</param>
+    /// <returns>The stored value or the schema default.</returns>
+    internal short ReadInt16(int field, short fallback = 0)
     {
         var position = Field(field, sizeof(short));
-        return position < 0 ? (short)0 : BinaryPrimitives.ReadInt16LittleEndian(Buffer.AsSpan(position));
+        return position < 0 ? fallback : BinaryPrimitives.ReadInt16LittleEndian(Buffer.AsSpan(position));
     }
 
     /// <summary>Reads an optional 32-bit signed scalar.</summary>
     /// <param name="field">The zero-based field index.</param>
-    /// <returns>The stored value, or zero when absent.</returns>
-    internal int ReadInt32(int field)
+    /// <param name="fallback">The schema default when omitted.</param>
+    /// <returns>The stored value or the schema default.</returns>
+    internal int ReadInt32(int field, int fallback = 0)
     {
         var position = Field(field, sizeof(int));
-        return position < 0 ? 0 : BinaryPrimitives.ReadInt32LittleEndian(Buffer.AsSpan(position));
+        return position < 0 ? fallback : BinaryPrimitives.ReadInt32LittleEndian(Buffer.AsSpan(position));
     }
 
     /// <summary>Reads an optional 64-bit signed scalar.</summary>

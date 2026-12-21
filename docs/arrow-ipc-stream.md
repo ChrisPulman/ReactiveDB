@@ -12,6 +12,8 @@ await foreach (var row in ArrowIpc.ReadStreamAsync(input, CancellationToken.None
 }
 ```
 
+[Temporal fields](ArrowTemporal.md) support dates, times, timestamps and durations. Binary fields use byte arrays. When a file includes an opening schema before its first block, the reader compares its fields and units with the footer before returning rows.
+
 The stream must be readable. The reader does not need to seek. It consumes messages sequentially, changes the stream position and leaves the stream open. Argument validation happens at the call site. Reading starts during enumeration. Cancellation is checked before each message and before each row. Early disposal stops reading without closing the stream.
 
 `ArrowIpc.ReadFileAsync(Stream, CancellationToken)` reads the [IPC file format](https://arrow.apache.org/docs/format/Columnar.html#ipc-file-format) from a readable, seekable stream. It checks the leading and trailing `ARROW1` magic and the footer length, reads the schema from the footer, then reads each record batch block in footer order using the same message validation as the stream reader. Blocks must start after the leading magic and end before the footer. The reader loads [dictionary blocks](ArrowDictionaries.md) in footer order before decoding record batches. Use `ReadFileBatchesAsync` for managed batches from a seekable file.
@@ -36,6 +38,8 @@ Tests round trip every type, extreme values, nulls, empty strings, empty results
 | `FloatingPoint` | HALF, SINGLE and DOUBLE map to `System.Half`, `float` and `double`, matching Parquet FLOAT16, FLOAT and DOUBLE. Each value is read from its little-endian IEEE 754 bits, so signed zeros, subnormals, finite extremes, infinities and NaN payloads are preserved. An absent precision is the FlatBuffers default, HALF. |
 | `Bool` | Bit-packed values map to `bool`. Boolean bits are independent of validity bits. |
 | `Utf8` | 32-bit offsets with strict UTF-8 decoding map to `string`. |
+| `Binary` | 32-bit offsets map to `byte[]`. |
+| `Date`, `Time`, `Timestamp`, `Duration` | [Exact temporal conversions](ArrowTemporal.md) preserve whole days, ticks and UTC instants within the CLR range. |
 
 Each row is a dictionary keyed by top-level field name in schema order. A null validity bit produces `null` regardless of the payload bytes. An absent field name becomes the empty string.
 
@@ -61,7 +65,7 @@ These Chapter 18 requirements remain outside this reader and raise `NotSupported
 
 - Writers emit plain fields. They do not yet build dictionaries.
 - Body compression (LZ4 frame and ZSTD).
-- Every other type, including decimal, temporal, binary, large and view layouts, nested, union, map and run-end encoded types.
+- Every other type, including decimal, large and view layouts, nested, union, map and run-end encoded types.
 - Big-endian streams and metadata versions before V4 or after V5.
 - Duplicate top-level field names, which cannot be represented in a row dictionary.
 
