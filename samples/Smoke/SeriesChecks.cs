@@ -45,5 +45,24 @@ internal static class SeriesChecks
         {
             throw new InvalidOperationException("The generated series scalar aggregates returned unexpected results.");
         }
+
+        await VerifyExtendedZoneParsingAsync(snapshot).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks exact extended-year instants and tolerant overflow handling.</summary>
+    /// <param name="snapshot">Catalog used for the query.</param>
+    /// <returns>The verification task.</returns>
+    /// <exception cref="InvalidOperationException">A parsed instant or invalid result is incorrect.</exception>
+    private static async Task VerifyExtendedZoneParsingAsync(DatabaseSnapshot snapshot)
+    {
+        const long expectedMicroseconds = 316_516_204_800_123_456L;
+        const string sql = "SELECT epoch_us(strptime('12000-01-01 02:30:00.123456 +0230', '%Y-%m-%d %H:%M:%S.%f %z')) AS offset_value, "
+            + "epoch_us(strptime('12000-01-01 00:00:00.123456 UTC', '%Y-%m-%d %H:%M:%S.%f %Z')) AS utc_value, "
+            + "try_strptime('999999999-01-01 00:00:00 +00', '%Y-%m-%d %H:%M:%S %z') AS invalid";
+        var row = await snapshot.QuerySql(sql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
+        if (row["offset_value"] is not expectedMicroseconds || row["utc_value"] is not expectedMicroseconds || row["invalid"] is not null)
+        {
+            throw new InvalidOperationException("Extended-year zone parsing returned an unexpected result.");
+        }
     }
 }

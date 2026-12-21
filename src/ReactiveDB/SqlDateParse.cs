@@ -184,23 +184,35 @@ internal sealed class SqlDateParse
     /// <summary>Reads a timestamp using the cached layout.</summary>
     /// <param name="cached">Translated pattern.</param>
     /// <param name="text">Source text.</param>
-    /// <param name="deferRange">Defer the nanosecond range check until timezone adjustment.</param>
     /// <returns>Timestamp or null for invalid data.</returns>
-    private static object? Read(Layout cached, string text, bool deferRange = false)
+    private static object? Read(Layout cached, string text)
     {
-        if (cached.Selection is { } selection)
+        if (cached.Selection is not { } selection)
         {
-            return SqlDateZone.Parse(
-                text,
-                cached.Format,
-                SqlDateZone.Directive(cached.Format),
-                selection,
-                (input, format) => Read(cached with { Format = format, Selection = null }, input, true));
+            return ReadCalendar(cached, text, cached.Format);
         }
 
+        if (selection.Find(text) is not { } zone)
+        {
+            return null;
+        }
+
+        var input = string.Concat(text.AsSpan(0, zone.Start), "!", text.AsSpan(zone.Start + zone.Length));
+        var local = ReadCalendar(cached, input, selection.CalendarLayout);
+        return SqlDateZone.Instant(text.AsSpan(zone.Start, zone.Length), selection.IsNumeric, local);
+    }
+
+    /// <summary>Reads a wall clock before applying any offset and checking its absolute range.</summary>
+    /// <param name="cached">Cached layout.</param>
+    /// <param name="text">Calendar input.</param>
+    /// <param name="format">Layout with a literal in place of any timezone.</param>
+    /// <returns>Parsed local value or null.</returns>
+    private static object? ReadCalendar(Layout cached, string text, string format)
+    {
+        var deferRange = cached.Selection is not null;
         if (cached.Nanos)
         {
-            return SqlExtendedDateParse.Parse(text, cached.Format, true, deferRange);
+            return SqlExtendedDateParse.Parse(text, format, true, deferRange);
         }
 
         var pattern = cached.Pattern;
@@ -211,8 +223,8 @@ internal sealed class SqlDateParse
             pattern += "'|'yyyy";
         }
 
-        var value = cached.Calendar ? SqlCalendarInput.Parse(input, cached.Format, pattern, ParseCulture) : Exact(input, pattern);
-        return value ?? SqlExtendedDateParse.Parse(text, cached.Format, false);
+        var value = cached.Calendar ? SqlCalendarInput.Parse(input, format, pattern, ParseCulture) : Exact(input, pattern);
+        return value ?? SqlExtendedDateParse.Parse(text, format, false, deferRange);
     }
 
     /// <summary>Parses a CLR-range timestamp with the translated invariant pattern.</summary>
@@ -231,6 +243,7 @@ internal sealed class SqlDateParse
     private static object Promote(object value) => value switch
     {
         SqlExtendedTemporal { Unit: SqlTemporalUnit.Nanosecond } nanos => new NanosecondTimestamp(nanos.Nanoseconds, true),
+        SqlExtendedTemporal { Unit: SqlTemporalUnit.Microsecond } micros => SqlExtendedTemporal.FromCount(micros.Count, SqlTemporalUnit.Instant),
         DateTime timestamp => new DateTimeOffset(DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)),
         _ => value,
     };

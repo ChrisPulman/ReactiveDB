@@ -24,8 +24,11 @@ internal sealed class SqlDateZoneSelection(string format, int directive)
     /// <summary>One or two decimal digits.</summary>
     private static readonly Regex Pair = new("[0-9]{1,2}", Options);
 
-    /// <summary>Four-digit year.</summary>
-    private static readonly Regex Year = new("[0-9]{4}", Options);
+    /// <summary>Signed astronomical year matching the extended calendar parser.</summary>
+    private static readonly Regex Year = new("-?[0-9]{4,6}", Options);
+
+    /// <summary>Four-digit year before an adjacent directive.</summary>
+    private static readonly Regex CompactYear = new("-?[0-9]{4}", Options);
 
     /// <summary>Single-digit weekday.</summary>
     private static readonly Regex Day = new("[0-9]", Options);
@@ -55,9 +58,15 @@ internal sealed class SqlDateZoneSelection(string format, int directive)
         ['A'] = new("(?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)", Options),
         ['b'] = Month, ['h'] = Month, ['B'] = new("(?:January|February|March|April|May|June|July|August|September|October|November|December)", Options),
         ['p'] = new("(?:AM|PM)", Options), ['g'] = new("[0-9]{3}", Options), ['f'] = new("[0-9]{6}", Options),
-        ['n'] = new("[0-9]{1,9}", Options), ['x'] = new("[0-9]{4}-[0-9]{2}-[0-9]{2}", Options), ['T'] = Clock, ['X'] = Clock,
-        ['c'] = new("[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", Options), ['%'] = new("%", Options),
+        ['n'] = new("[0-9]{1,9}", Options), ['x'] = new("-?[0-9]{4,6}-[0-9]{2}-[0-9]{2}", Options), ['T'] = Clock, ['X'] = Clock,
+        ['c'] = new("-?[0-9]{4,6}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", Options), ['%'] = new("%", Options),
     }.ToFrozenDictionary();
+
+    /// <summary>Gets the calendar layout with the zone represented by a literal.</summary>
+    internal string CalendarLayout { get; } = string.Concat(format.AsSpan(0, directive), "!", format.AsSpan(directive + DirectiveWidth));
+
+    /// <summary>Gets a value indicating whether the zone is a numeric offset.</summary>
+    internal bool IsNumeric { get; } = format[directive + 1] == 'z';
 
     /// <summary>Finds a timezone range with at most 255 suffix checks and no input copies.</summary>
     /// <param name="text">Input timestamp.</param>
@@ -70,17 +79,17 @@ internal sealed class SqlDateZoneSelection(string format, int directive)
             return null;
         }
 
-        var numeric = format[directive + 1] == 'z';
+        var numeric = IsNumeric;
         var token = At(numeric ? Numeric : Named, text, start);
-        if (!token.Success)
+        if (token == 0)
         {
             return null;
         }
 
         var suffix = directive + DirectiveWidth;
         return suffix == format.Length
-            ? Complete(text, start, token.Length)
-            : FindSuffix(text, start, token.Length, suffix, numeric);
+            ? Complete(text, start, token)
+            : FindSuffix(text, start, token, suffix, numeric);
     }
 
     /// <summary>Checks a terminal token without searching any prefixes.</summary>
@@ -95,11 +104,12 @@ internal sealed class SqlDateZoneSelection(string format, int directive)
     /// <param name="field">Fixed lexical matcher.</param>
     /// <param name="text">Input text.</param>
     /// <param name="position">Expected field position.</param>
-    /// <returns>Match at the cursor or an empty match.</returns>
-    private static Match At(Regex field, string text, int position)
+    /// <returns>Length of the field at the cursor, or zero.</returns>
+    private static int At(Regex field, string text, int position)
     {
-        var match = field.Match(text, position, Math.Min(MaximumTokenLength, text.Length - position));
-        return match.Success && match.Index == position ? match : System.Text.RegularExpressions.Match.Empty;
+        var input = text.AsSpan(position, Math.Min(MaximumTokenLength, text.Length - position));
+        var matches = field.EnumerateMatches(input);
+        return matches.MoveNext() && matches.Current.Index == 0 ? matches.Current.Length : 0;
     }
 
     /// <summary>Checks bounded suffix candidates before allocating normalized calendar text.</summary>
@@ -160,15 +170,24 @@ internal sealed class SqlDateZoneSelection(string format, int directive)
                 index++;
             }
 
-            var match = At(Fields[code], text, position);
-            if (!match.Success)
+            var field = Field(code, index, end);
+            var match = At(field, text, position);
+            if (match == 0)
             {
                 return false;
             }
 
-            position += match.Length;
+            position += match;
         }
 
         return true;
     }
+
+    /// <summary>Disambiguates a compact year followed by another field in this segment.</summary>
+    /// <param name="code">Calendar directive.</param>
+    /// <param name="index">Next format character.</param>
+    /// <param name="end">Segment boundary.</param>
+    /// <returns>Lexical field matcher.</returns>
+    private Regex Field(char code, int index, int end) =>
+        code is 'Y' or 'G' && index < end && format[index] == '%' ? CompactYear : Fields[code];
 }

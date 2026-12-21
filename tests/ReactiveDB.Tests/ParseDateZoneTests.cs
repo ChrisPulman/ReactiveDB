@@ -75,8 +75,6 @@ public sealed class ParseDateZoneTests
     [Arguments("2024-01-02 Abcd", "%Y-%m-%d %z")]
     [Arguments("2024-01-02 Europe/Unknown", "%Y-%m-%d %Z")]
     [Arguments("2024-03-10 02:30 America/New_York", "%Y-%m-%d %H:%M %Z")]
-    [Arguments("0001-01-01 +23", "%Y-%m-%d %z")]
-    [Arguments("9999-12-31 23:59 -23", "%Y-%m-%d %H:%M %z")]
     [Arguments("2024-01-02 +2", "%Y-%m-%d %z")]
     [Arguments("2024-01-02", "%Y-%m-%d %z")]
     [Arguments("2024-01-02 +01000", "%Y-%m-%d %z")]
@@ -96,6 +94,24 @@ public sealed class ParseDateZoneTests
         await Assert.That(row["v"]).IsNull();
         var strict = sql.Replace("try_strptime", "strptime", StringComparison.Ordinal);
         await Assert.That(async () => await new Database().Current.QuerySql(strict, CancellationToken.None).SingleAsync()).Throws<FormatException>();
+    }
+
+    /// <summary>Retains exact UTC instants when zone normalization crosses the CLR calendar bounds.</summary>
+    /// <param name="text">Local timestamp and numeric zone.</param>
+    /// <param name="format">SQL timestamp layout.</param>
+    /// <param name="microseconds">Expected signed epoch microseconds.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("0001-01-01 +23", "%Y-%m-%d %z", -62_135_679_600_000_000L)]
+    [Arguments("9999-12-31 23:59 -23", "%Y-%m-%d %H:%M %z", 253_402_383_540_000_000L)]
+    public async Task ExtendedInstant(string text, string format, long microseconds)
+    {
+        var row = await new Database().Current.QuerySql(
+            $"SELECT strptime('{text}','{format}') AS strict_value, try_strptime('{text}','{format}') AS tolerant_value",
+            CancellationToken.None).SingleAsync();
+        var expected = new SqlExtendedTemporal(microseconds, SqlTemporalUnit.Instant);
+        await Assert.That(row["strict_value"]).IsEqualTo(expected);
+        await Assert.That(row["tolerant_value"]).IsEqualTo(expected);
     }
 
     /// <summary>Invalid timezone layouts raise binding or format errors.</summary>

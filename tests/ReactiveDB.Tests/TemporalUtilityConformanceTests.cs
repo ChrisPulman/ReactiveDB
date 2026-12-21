@@ -38,7 +38,8 @@ public sealed class TemporalUtilityConformanceTests
     [Arguments("try_strptime('12000-01-0', '%Y-%m-%d')", null)]
     [Arguments("try_strptime('12000-01', '%Y-%m-%d')", null)]
     [Arguments("try_strptime('120-01-01', '%Y-%m-%d')", null)]
-    [Arguments("try_strptime('12000-01-01 Sat', '%Y-%m-%d %a')", null)]
+    [Arguments("try_strptime('12000-01-01 Sat', '%Y-%m-%d %a')", "12000-01-01 00:00:00")]
+    [Arguments("try_strptime('12000-01-01 Sun', '%Y-%m-%d %a')", null)]
     [Arguments("try_strptime('12000-01-01 24:00:00', '%c')", null)]
     [Arguments("try_strptime('12000-01-01 00:60:00', '%c')", null)]
     [Arguments("try_strptime('12000-01-01 00:00:60', '%c')", null)]
@@ -48,7 +49,7 @@ public sealed class TemporalUtilityConformanceTests
     [Arguments("strptime('2024 +01.1234567', '%Y %z.%n')::VARCHAR", "2023-12-31 23:00:00.1234567+00:00")]
     [Arguments("try_strptime('12000-01-01 00:00:00 AM', '%Y-%m-%d %I:%M:%S %p')", null)]
     [Arguments("try_strptime('2024-01-01x', '%Y-%m-%dx%Y')", null)]
-    [Arguments("try_strptime('12000-01-01 +01', '%Y-%m-%d %z')", null)]
+    [Arguments("try_strptime('12000-01-01 +01', '%Y-%m-%d %z')::VARCHAR", "11999-12-31 23:00:00+00:00")]
     [Arguments("try_strptime('2024-01-01 x', '%Y-%m-%d %A')", null)]
     [Arguments("try_strptime('2024-01-01 x', '%Y-%m-%d %G')", null)]
     [Arguments("try_strptime('2024-01-01 x', '%Y-%m-%d %V')", null)]
@@ -98,7 +99,7 @@ public sealed class TemporalUtilityConformanceTests
     /// <param name="expected">Expected text, or null for SQL null.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("try_strptime('12000-01-01 UTC', '%Y-%m-%d %Z')", null)]
+    [Arguments("try_strptime('12000-01-01 UTC', '%Y-%m-%d %Z')::VARCHAR", "12000-01-01 00:00:00+00:00")]
     [Arguments("time_bucket(INTERVAL '1 hour', TIMESTAMPTZ '2024-01-01 10:30:00+00')::VARCHAR", "2024-01-01 10:00:00+00:00")]
     [Arguments("time_bucket(INTERVAL '2 months', TIMESTAMP '12000-04-20 00:00:00', TIMESTAMP '11999-01-15 00:00:00')::VARCHAR", "12000-03-01 00:00:00")]
     [Arguments("time_bucket(INTERVAL '1 day', DATE '0001-12-31 BC', INTERVAL '12 hours')::VARCHAR", "0001-12-30 BC")]
