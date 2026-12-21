@@ -36,7 +36,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Binary text equality, ordering and ranges | Batch selection on nullable text lanes | Row engine | Yes, direct column and string literal | `SqlVectorizedTextTests`, `SqlVectorizedOrderedTextTests` | `SqlVectorizedSelectTests` | `SqlVectorizedTextComparisonBenchmarks`, `SqlVectorizedTelemetryBenchmarks` |
 | Filter: other predicates (`NOT`, expressions, linguistic text comparisons, `IN`, `LIKE`, subqueries) | None | Row engine | n/a | Row engine suites | Row engine suites | n/a |
 | Direct column projection | Typed scan with optional predicate and page | Row engine | Yes | `SqlVectorizedSelectTests` | `SqlVectorizedSelectTests` | `SqlVectorizedScanBenchmarks` |
-| Computed numeric projection | Unordered direct-table scan with supported DOUBLE arithmetic, optional predicate and page | Row engine | Yes | `SqlComputedKernelTests`, `SqlComputedArithmeticTests` | Scan cancellation checks | `SqlComputedBenchmarks` |
+| Computed numeric projection | Direct-table scan with supported DOUBLE arithmetic, optional predicate, ordering and page | Row engine | Yes, for supported ordering keys | `SqlComputedKernelTests`, `SqlComputedArithmeticTests` | Scan cancellation checks | `SqlComputedBenchmarks` |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX` over `int` batches | SIMD, `IntegerBatchReductionExtensions`, `NullableIntegerBatchReductionExtensions` (public) | Scalar loops in tests | No | `IntegerBatchReductionTests`, `NullableIntegerBatchTests` | Same | `IntegerBatchReductionBenchmarks`, `NullableIntegerBatchBenchmarks` |
 | Aggregate: closed-form `SUM/COUNT/MIN/MAX/AVG` over a whole or `BETWEEN`-filtered series | Endpoint arithmetic, `SqlSeries.Reduction.cs` | Row aggregation | Yes | `SqlSeriesTests`, `SqlSeriesBetweenTests` | Same | `SeriesReductionBenchmarks` |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX/AVG` over nullable `long` | SIMD with exact 128-bit sums (signed high and unsigned low lane halves). Constant and unselected sequence columns use closed forms | `VectorExecution.Scalar` | Yes, INTEGER and BIGINT columns, and `COUNT(*)` | `VectorAggregateTests` (also against an independent `Int128` reference), `VectorRepresentationTests` (OPTIMIZER-07) | `VectorCancellationTests` | `VectorAllocationTests`, `VectorAggregateBenchmarks` |
@@ -115,7 +115,7 @@ What this shows:
 
 ## SQL lowering
 
-`SqlExtensions` binds a SELECT over a SQL table (`SqlTable` passes its `SqlLayout`). [Direct column and computed numeric projections](SqlVectorizedScans.md) can filter and page batches while preserving source order. When the query groups or aggregates, `SqlAggregate.Vectorize` builds a `SqlVectorizedPlan` if every part is supported:
+`SqlExtensions` binds a SELECT over a SQL table (`SqlTable` passes its `SqlLayout`). [Direct column and computed numeric projections](SqlVectorizedScans.md) can filter and page batches; without ordering they preserve source order. When the query groups or aggregates, `SqlAggregate.Vectorize` builds a `SqlVectorizedPlan` if every part is supported:
 
 - The source is a direct table scan, including multi-candidate index scans and sampling. Exact probes with at most one candidate avoid batch setup. Joins, derived tables, views, CTEs and other sources keep the row engine.
 - `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an INTEGER or BIGINT column and an integer literal in either order, `column BETWEEN literal AND literal`, `IS NULL`, `IS NOT NULL`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) also accept numeric literals with fractional parts or exponents. [Direct text filters](SqlVectorizedScans.md) support equality, ordered comparisons and inclusive ranges against quoted strings.
@@ -126,9 +126,15 @@ What this shows:
 
 Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the row engine would, 2048 records at a time, into flat column batches with validity bitsets (`SqlVectorizedScan`). The filter produces an ascending selection. `AND` filters the left selection again, and `OR` merges two selections. Aggregates operate over that selection using the supported reductions and grouped state. Results keep the row engine's types: `COUNT` is `long`, `SUM` and `AVG` are `decimal` (the exact 128-bit integer sum is converted at the end), and `MIN`, `MAX` and keys keep the column type (`int` for INTEGER). Null key components group together, and groups come out in first-appearance order, as on the row engine.
 
-### Direct-column ordering
+### Ordering projections
 
 Supported direct projections can order by multiple direct INTEGER, BIGINT, DOUBLE, VARCHAR or TEXT columns, including mixed types. Each term retains its direction and null placement. Rows equal on every SQL ordering key are peers. Their input order is preserved, including when selecting a bounded page. Unsupported ordering terms fall back to the row engine.
+
+Supported computed DOUBLE projections can also be ordered. A computed DOUBLE
+expression or projection alias may be the primary ordering key, followed by optional direct
+stored-column keys. Computed secondary keys and unsupported expressions retain
+the row engine. The eligible arithmetic and detailed ordering limits are in
+[vectorized scans](SqlVectorizedScans.md).
 
 A bounded, non-percent `LIMIT` or `FETCH` without `WITH TIES` uses a heap when `limit + offset` is less than `int.MaxValue`. EXPLAIN reports `top n`. Unbounded ordering, `WITH TIES`, and bounds where `limit + offset` is at least `int.MaxValue` use an in-memory sort, reported as `sort`. Ordered percentages strictly between 0% and 100% sort in memory before applying the percentage. A 0% limit exits without scanning and 100% uses the unbounded path. The full sort retains rows in memory and can therefore grow with the input.
 
@@ -142,7 +148,7 @@ The lowered plan consumes the same table enumerator, so the R10 scan yields (one
 
 ### Observability
 
-`EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, projection`, `scan, filter, projection`, `scan, computed projection`, `scan, filter, computed projection`, `scan, top n, projection`, `scan, filter, top n, projection`, `scan, sort, projection`, `scan, filter, sort, projection`, `scan, aggregate`, `scan, filter, aggregate`, `scan, grouped aggregate`, `scan, filter, grouped aggregate`) or `none`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
+`EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, projection`, `scan, filter, computed projection`, `scan, top n, projection`, `scan, filter, sort, computed projection`, `scan, aggregate`, `scan, filter, grouped aggregate`, and related combinations) or `none`. Ordered computed projections report `top n` or `sort` with `computed projection`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
 
 ### Evidence
 

@@ -62,8 +62,17 @@ internal sealed class SqlComputedBatch : IDisposable
     internal object? Value(int output, int physical)
     {
         var step = _outputs[output] - 1;
-        var word = _valid[(step * Words) + (physical / VectorColumns.BitsPerWord)];
-        return (word & (1UL << (physical % VectorColumns.BitsPerWord))) == 0 ? null : _values[(step * Capacity) + physical];
+        return IsValid(step, physical) ? _values[(step * Capacity) + physical] : null;
+    }
+
+    /// <summary>Reads an unboxed computed ordering key from the current batch.</summary>
+    /// <param name="step">Zero-based calculation index.</param>
+    /// <param name="physical">Physical source row position.</param>
+    /// <returns>Validity and raw IEEE double bits, with zero bits for SQL null.</returns>
+    internal (bool Valid, long Bits) OrderKey(int step, int physical)
+    {
+        var valid = IsValid(step, physical);
+        return (valid, valid ? BitConverter.DoubleToInt64Bits(_values[(step * Capacity) + physical]) : 0L);
     }
 
     /// <summary>Evaluates non-throwing arithmetic in physical order and intersects operand validity.</summary>
@@ -123,5 +132,15 @@ internal sealed class SqlComputedBatch : IDisposable
         {
             values[lane] = source[lane];
         }
+    }
+
+    /// <summary>Checks the instruction validity bitmap at a physical row.</summary>
+    /// <param name="step">Zero-based calculation index.</param>
+    /// <param name="physical">Physical source row position.</param>
+    /// <returns>Whether the computed value is non-null.</returns>
+    private bool IsValid(int step, int physical)
+    {
+        var word = _valid[(step * Words) + (physical / VectorColumns.BitsPerWord)];
+        return (word & (1UL << (physical % VectorColumns.BitsPerWord))) != 0;
     }
 }

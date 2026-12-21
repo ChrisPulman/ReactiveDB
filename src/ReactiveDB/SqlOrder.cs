@@ -14,18 +14,22 @@ namespace ReactiveDB;
 /// <param name="Collation">Optional text comparison policy.</param>
 internal readonly record struct SqlOrder(string Name, bool Descending, bool NullsFirst, SqlCollation? Collation = null)
 {
+    /// <summary>Markers that can require a scalar ordering reader.</summary>
+    internal static readonly System.Buffers.SearchValues<char> ExpressionMarkers = System.Buffers.SearchValues.Create("(-+*/%");
+
     /// <summary>Grammar for a single sort specification.</summary>
     private static readonly Regex Term = new(
-        """\A(?<name>"(?:[^"]|"")*"|\w+(?:\.\w+|\s*\(.*\))?)(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))?(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z""",
+        """\A(?<name>"(?:[^"]|"")*"|\w+(?:\.\w+|\s*\(.*\))?|(?<math>.+?[-+*/%].+?))(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))?(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z""",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Resolves projection positions and expands ALL in output order.</summary>
     /// <param name="clause">Ordering clause body.</param>
     /// <param name="projection">Output column names.</param>
+    /// <param name="arithmetic">Whether this scope binds arithmetic readers.</param>
     /// <returns>Ordered keys.</returns>
     /// <exception cref="FormatException">Malformed or out-of-range ordering term.</exception>
-    internal static SqlOrder[] Bind(string clause, string[] projection)
+    internal static SqlOrder[] Bind(string clause, string[] projection, bool arithmetic = false)
     {
         if (clause.Length == 0)
         {
@@ -36,12 +40,7 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
         var keys = new SqlOrder[parts.Length];
         for (var index = 0; index < parts.Length; index++)
         {
-            var term = Term.Match(parts[index]);
-            if (!term.Success)
-            {
-                throw new FormatException("Invalid ORDER BY term.");
-            }
-
+            var term = ParseTerm(parts[index], arithmetic);
             var name = term.Groups["name"].Value;
             var descending = term.Groups["direction"].Value.Equals("DESC", StringComparison.OrdinalIgnoreCase);
             var first = term.Groups["placement"].Value.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
@@ -56,7 +55,7 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
                 return Array.ConvertAll(projection, column => new SqlOrder(column, descending, first));
             }
 
-            keys[index] = new(ResolveName(name, projection), descending, first, collation.Success ? SqlCollation.Parse(collation.Value) : null);
+            keys[index] = new(term.Groups["math"].Success ? name : ResolveName(name, projection), descending, first, collation.Success ? SqlCollation.Parse(collation.Value) : null);
         }
 
         return keys;
@@ -154,6 +153,22 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
     {
         var reverse = first is null || second is null ? NullsFirst : Descending;
         return reverse ? CompareAscending(left: second, right: first) : CompareAscending(left: first, right: second);
+    }
+
+    /// <summary>Validates a term in its binding scope.</summary>
+    /// <param name="text">One ordering term.</param>
+    /// <param name="arithmetic">Whether arithmetic readers are available.</param>
+    /// <returns>Matched ordering syntax.</returns>
+    /// <exception cref="FormatException">Invalid term.</exception>
+    private static Match ParseTerm(string text, bool arithmetic)
+    {
+        var term = Term.Match(text);
+        if (!term.Success || (term.Groups["math"].Success && !arithmetic))
+        {
+            throw new FormatException("Invalid ORDER BY term.");
+        }
+
+        return term;
     }
 
     /// <summary>Resolves an ORDER BY ordinal against the select list.</summary>

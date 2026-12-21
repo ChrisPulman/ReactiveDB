@@ -17,11 +17,11 @@ internal sealed partial class SqlVectorizedPlan
     private int[]? _outputs;
 
     /// <summary>Gets a value indicating whether computed output buffers are needed.</summary>
-    internal bool Computed => _steps is not null;
+    internal bool Computed => _outputs is not null;
 
     /// <summary>Creates independent storage for each enumeration.</summary>
     /// <returns>Temporary storage or null for direct projections.</returns>
-    private SqlComputedBatch? CreateBatch() => _steps is null ? null : new(_steps, _outputs!, _mode);
+    private SqlComputedBatch? CreateBatch() => _steps is null ? null : new(_steps, _outputs ?? [], _mode);
 
     /// <summary>Checks a projection and records its final operation.</summary>
     /// <typeparam name="T">Source row.</typeparam>
