@@ -228,6 +228,8 @@ Console.WriteLine(db.Current.Open(sales).Current.Rows[4].Total); // 16.50
 
 Creating the signal leaves the database unchanged. Each subscription runs the statement again, so subscribing twice adds two to the amount. The earlier `snapshot` still shows the original three orders. For an atomic group of statements, call `tx.ExecuteSqlAsync` inside `db.WriteAsync` and await each call in order.
 
+Use [`WriteWithRetryAsync`](docs/WriteRetries.md) on a database or file handle when a write can safely run again after another client commits first. Set the attempt count, delay and timeout explicitly. Keep external side effects outside the callback. Ordinary `WriteAsync` runs the callback at most once.
+
 To keep the larger amount when an order already exists, use `ON CONFLICT`. The following statement compares the proposed amount with the stored amount. Running it twice returns one affected row the first time and zero the second.
 
 ```csharp continue: typed-sales

@@ -93,23 +93,21 @@ public sealed class Database : ISqlReturningExecutor
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>The committed version.</returns>
     /// <exception cref="InvalidOperationException">A concurrent transaction committed first.</exception>
-    public async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(write);
-        cancellationToken.ThrowIfCancellationRequested();
-        var before = Current;
-        var transaction = new DatabaseTransaction(before, false) { Files = Volatile.Read(ref _files) };
-        await write(transaction, cancellationToken).ConfigureAwait(false);
-        var after = transaction.Freeze();
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(before, Interlocked.CompareExchange(ref _current, after, before)))
-        {
-            throw new InvalidOperationException("Transaction conflict. A newer catalog version has committed.");
-        }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken cancellationToken) =>
+        WriteCoreAsync(write, null, cancellationToken);
 
-        before.Changed.SetResult();
-        return after.Version;
-    }
+    /// <summary>Retries transactions that lose publication to a concurrent writer.</summary>
+    /// <param name="write">Operations to stage for each attempt. The callback can run more than once.</param>
+    /// <param name="options">Retry limits and delay policy.</param>
+    /// <param name="cancellationToken">Cancels attempts and retry delays.</param>
+    /// <returns>The committed version.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> WriteWithRetryAsync(
+        Func<DatabaseTransaction, DatabaseWriteAttempt, CancellationToken, ValueTask> write,
+        DatabaseWriteRetryOptions options,
+        CancellationToken cancellationToken) =>
+        DatabaseWriteRetry.ExecuteAsync(this, ExecuteAttemptAsync, write, options, cancellationToken);
 
     /// <summary>Yields the latest consistent catalog, coalescing updates for slow consumers.</summary>
     /// <param name="cancellationToken">Cancels observation.</param>
@@ -123,5 +121,44 @@ public sealed class Database : ISqlReturningExecutor
             yield return snapshot;
             await snapshot.Changed.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Executes one retry attempt against a fresh catalog snapshot.</summary>
+    /// <param name="retry">Current retry state.</param>
+    /// <param name="cancellationToken">Attempt cancellation.</param>
+    /// <returns>The committed version.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ValueTask<long> ExecuteAttemptAsync(DatabaseWriteRetry retry, CancellationToken cancellationToken) =>
+        WriteCoreAsync(retry.WriteAsync, retry, cancellationToken);
+
+    /// <summary>Stages and atomically publishes one transaction.</summary>
+    /// <param name="write">Operations to stage before publication.</param>
+    /// <param name="retry">Optional conflict reporting state.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>The committed version.</returns>
+    /// <exception cref="InvalidOperationException">A concurrent transaction committed first.</exception>
+    private async ValueTask<long> WriteCoreAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, DatabaseWriteRetry? retry, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        cancellationToken.ThrowIfCancellationRequested();
+        var before = Current;
+        var transaction = new DatabaseTransaction(before, false) { Files = Volatile.Read(ref _files) };
+        retry?.Begin(before.Version);
+        await write(transaction, cancellationToken).ConfigureAwait(false);
+        var after = transaction.Freeze();
+        cancellationToken.ThrowIfCancellationRequested();
+        var observed = Interlocked.CompareExchange(ref _current, after, before);
+        if (!ReferenceEquals(before, observed))
+        {
+            if (retry is not null)
+            {
+                return retry.Conflict(observed.Version);
+            }
+
+            throw new InvalidOperationException("Transaction conflict. A newer catalog version has committed.");
+        }
+
+        before.Changed.SetResult();
+        return after.Version;
     }
 }

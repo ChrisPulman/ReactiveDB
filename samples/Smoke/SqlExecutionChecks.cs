@@ -13,7 +13,8 @@ internal static class SqlExecutionChecks
     /// <param name="database">Database shared by smoke checks.</param>
     /// <returns>Whether each operator produced the expected output.</returns>
     internal static async Task<bool> VerifyAsync(Database database) =>
-        await MacroScopeChecks.VerifyAsync(database).ConfigureAwait(false)
+        await WriteRetryChecks.VerifyAsync().ConfigureAwait(false)
+        && await MacroScopeChecks.VerifyAsync(database).ConfigureAwait(false)
         && await ExtendedMathChecks.VerifyAsync(database).ConfigureAwait(false)
         && await WindowOrdinalChecks.VerifyAsync(database).ConfigureAwait(false)
         && await VectorizedGroupChecks.VerifyAsync(database).ConfigureAwait(false)
