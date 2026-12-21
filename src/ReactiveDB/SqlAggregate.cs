@@ -121,7 +121,7 @@ internal sealed partial class SqlAggregate<T>
 
             var item = _binder.Bind(expression, columns, filter);
             var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
-            return reductions[(expression, filter)] = SqlDeclaredReader<object?[]>.Bind(SqlJsonAggregate.Wrap(expression, read), Declaration(expression, item));
+            return reductions[(expression, filter)] = SqlDeclaredReader<object?[]>.Bind(SqlVariantAggregate.Wrap(expression, read), Declaration(expression, item));
         }
     }
 
@@ -372,6 +372,11 @@ internal sealed partial class SqlAggregate<T>
             return SqlCountIf.Declaration;
         }
 
+        if (SqlVariantAggregate.Supports(expression))
+        {
+            return "VARIANT";
+        }
+
         return SqlJsonAggregate.Supports(expression) ? null : item.Declaration();
     }
 
@@ -614,7 +619,7 @@ internal sealed partial class SqlAggregate<T>
         internal Window(string name, string function, string args, string? filter, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
         {
             Name = name;
-            _json = SqlJsonAggregate.Finalizer(function);
+            _json = SqlVariantAggregate.Supports(function) ? SqlVariantAggregate.Finalizer(function) : SqlJsonAggregate.Finalizer(function);
             var expression = args.Length == 0 && function.Equals(CountOperation, StringComparison.OrdinalIgnoreCase)
                 ? "COUNT(*)"
                 : $"{function}({args})";
@@ -808,10 +813,10 @@ internal sealed partial class SqlAggregate<T>
                 return BindPair(operation, argument, columns, distinct, predicate, order, Outer);
             }
 
-            if (IsJson(operation))
+            if (Collection(operation))
             {
                 RequiresScan = true;
-                return BindJson(operation, argument, columns, distinct, predicate, order, Outer);
+                return BindCollection(operation, argument, columns, distinct, predicate, order);
             }
 
             if (operation == SqlBitStringAggregate.Name)
@@ -862,7 +867,8 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Checks JSON aggregate names.</summary>
         /// <param name="operation">Aggregate name.</param>
         /// <returns>Whether JSON aggregation applies.</returns>
-        private static bool IsJson(string operation) => operation is JsonArrayOperation or "JSON_GROUP_OBJECT" or JsonStructureOperation;
+        private static bool Collection(string operation) =>
+            operation is JsonArrayOperation or "JSON_GROUP_OBJECT" or JsonStructureOperation || SqlVariantAggregate.Supports(operation);
 
         /// <summary>Binds JSON aggregation through the text accumulator.</summary>
         /// <param name="operation">Aggregate name.</param>
@@ -1120,6 +1126,36 @@ internal sealed partial class SqlAggregate<T>
             RequiresScan |= operation == SqlDecimalAverage.Name || SqlPreciseTotal.Supports(operation) || NeedsRows(operation);
 
             return new(operation, Argument(argument, columns), distinct, filter);
+        }
+
+        /// <summary>Binds a typed collection reduction.</summary>
+        /// <param name="operation">Collection name.</param>
+        /// <param name="argument">Input expressions.</param>
+        /// <param name="columns">Available columns.</param>
+        /// <param name="distinct">Whether to deduplicate observations.</param>
+        /// <param name="predicate">Row filter.</param>
+        /// <param name="order">Ordering clause.</param>
+        /// <returns>Bound list projection.</returns>
+        /// <exception cref="FormatException">Invalid arguments.</exception>
+        private Projection BindCollection(string operation, string argument, Dictionary<string, Func<T, object?>> columns, bool distinct, Func<T, bool?>? predicate, string? order)
+        {
+            if (!SqlVariantAggregate.Supports(operation))
+            {
+                return BindJson(operation, argument, columns, distinct, predicate, order, Outer);
+            }
+
+            const int pair = 2;
+            var parts = SqlGrammar.Split(argument);
+            var array = operation == "VARIANT_GROUP_ARRAY";
+            if (parts.Length != (array ? 1 : pair))
+            {
+                throw new FormatException("Invalid VARIANT aggregate arguments or modifiers.");
+            }
+
+            var first = Argument(parts[0], columns);
+            var second = array ? null : Argument(parts[1], columns);
+            var item = new Projection(ListOperation, SqlVariantAggregate.Reader(first, second, distinct), distinct, predicate);
+            return BindOrdering(item, argument, order, columns);
         }
 
         /// <summary>Binds triangle sampling arguments.</summary>
