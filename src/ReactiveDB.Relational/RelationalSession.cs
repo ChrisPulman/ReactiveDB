@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 
@@ -10,7 +11,7 @@ namespace ReactiveDB;
 /// <summary>Executes parameterized commands within one owned connection scope.</summary>
 /// <remarks>Use operations sequentially and consume query enumerators inside the scope that supplied this session.</remarks>
 [System.Diagnostics.DebuggerDisplay("RelationalSession")]
-public sealed class RelationalSession
+public sealed partial class RelationalSession
 {
     /// <summary>Connection owned by the enclosing database operation.</summary>
     private readonly DbConnection _connection;
@@ -29,6 +30,9 @@ public sealed class RelationalSession
 
     /// <summary>Whether the consumer owns the current row between reads.</summary>
     private bool _yielded;
+
+    /// <summary>Prepared command available to close while the batch awaits user input.</summary>
+    private DbCommand? _batch;
 
     /// <summary>Signals cleanup of an outstanding operation during scope exit.</summary>
     private TaskCompletionSource<bool>? _drained;
@@ -84,6 +88,25 @@ public sealed class RelationalSession
         return StreamAsync(configure, parameters, cancellationToken);
     }
 
+    /// <summary>Streams projected values from a parameterized query.</summary>
+    /// <typeparam name="T">Projected result type.</typeparam>
+    /// <param name="configure">Sets the provider command text and options. Bind values separately.</param>
+    /// <param name="parameters">Parameter names and values; null values become database null.</param>
+    /// <param name="project">Copies the current record into a result before the next read.</param>
+    /// <param name="cancellationToken">Cancellation checked for every read.</param>
+    /// <returns>Projected rows within the session lifetime.</returns>
+    /// <exception cref="InvalidOperationException">The session expired or another operation is active.</exception>
+    public IAsyncEnumerable<T> QueryAsync<T>(
+        Action<DbCommand> configure,
+        IReadOnlyDictionary<string, object?>? parameters,
+        Func<IDataRecord, T> project,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        ArgumentNullException.ThrowIfNull(project);
+        return StreamAsync(configure, parameters, project, cancellationToken);
+    }
+
     /// <summary>Adds typed provider parameters to a command.</summary>
     /// <param name="command">Destination command.</param>
     /// <param name="parameters">Input values.</param>
@@ -99,6 +122,39 @@ public sealed class RelationalSession
                 parameter.Value = pair.Value ?? DBNull.Value;
                 _ = command.Parameters.Add(parameter);
             }
+        }
+    }
+
+    /// <summary>Streams projected rows and validates transaction lifetime.</summary>
+    /// <typeparam name="T">Projected result type.</typeparam>
+    /// <param name="command">Bound query.</param>
+    /// <param name="session">Optional owning session.</param>
+    /// <param name="project">Copies the current record before it advances.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <returns>Projected rows.</returns>
+    internal static async IAsyncEnumerable<T> RowsAsync<T>(
+        DbCommand command,
+        RelationalSession? session,
+        Func<IDataRecord, T> project,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (true)
+        {
+            session?.EnsureValid(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                yield break;
+            }
+
+            session?.EnsureValid(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            var row = project(reader);
+            cancellationToken.ThrowIfCancellationRequested();
+            session?.EnsureValid(true);
+            yield return row;
         }
     }
 
@@ -151,10 +207,17 @@ public sealed class RelationalSession
     /// <returns>Whether the transaction can commit.</returns>
     internal ValueTask<bool> CloseAsync()
     {
+        DbCommand? pending;
         ValueTask<bool> result;
         lock (_gate)
         {
             _invalid = true;
+            pending = _yielded ? _batch : null;
+            if (pending is not null)
+            {
+                _batch = null;
+            }
+
             if (!_busy || _yielded)
             {
                 result = new(!_busy);
@@ -166,7 +229,46 @@ public sealed class RelationalSession
             }
         }
 
-        return result;
+        return pending is null ? result : DisposePendingAsync(pending);
+    }
+
+    /// <summary>Releases a suspended batch command before the transaction rolls back.</summary>
+    /// <param name="command">Prepared command claimed under the session lock.</param>
+    /// <returns>False because the callback returned with an unfinished batch.</returns>
+    private static async ValueTask<bool> DisposePendingAsync(DbCommand command)
+    {
+        await command.DisposeAsync().ConfigureAwait(false);
+        return false;
+    }
+
+    /// <summary>Enumerates projected results within the connection lifetime.</summary>
+    /// <typeparam name="T">Projected result type.</typeparam>
+    /// <param name="configure">Configures the command.</param>
+    /// <param name="parameters">Optional bound values.</param>
+    /// <param name="project">Copies each current record.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <returns>Projected rows.</returns>
+    private async IAsyncEnumerable<T> StreamAsync<T>(
+        Action<DbCommand> configure,
+        IReadOnlyDictionary<string, object?>? parameters,
+        Func<IDataRecord, T> project,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Enter();
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            Bind(command, configure, parameters);
+            await foreach (var row in RowsAsync(command, this, project, cancellationToken).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+        }
+        finally
+        {
+            Exit();
+        }
     }
 
     /// <summary>Enumerates results within the connection lifetime.</summary>
@@ -231,6 +333,7 @@ public sealed class RelationalSession
                 throw new InvalidOperationException("Concurrent relational session operations are not supported.");
             }
 
+            _yielded = false;
             _busy = true;
         }
     }

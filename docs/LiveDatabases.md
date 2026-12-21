@@ -75,6 +75,56 @@ public static class PrintQueryExample
 
 Cancellation is passed to connection opening, commands, and row reads. Actual interruption depends on the provider. A cancellation request is not proof that a remote write never happened; reconcile application state before retrying writes.
 
+## Project typed rows
+
+`QueryAsync<T>` calls a caller-supplied projector for each current `IDataRecord`. Read the required values and create an independent result in the callback. Do not retain the record because the reader advances after the callback. Handle database nulls and provider-specific CLR types explicitly. This approach uses ordinary delegates and does not require reflection-based mapping.
+
+```csharp
+using ReactiveDB;
+
+public static class TypedQueryExample
+{
+    public sealed record Reading(long Sequence, double? Temperature);
+
+    public static async Task PrintAsync(RelationalDatabase database, string device, CancellationToken token)
+    {
+        await foreach (var reading in database.QueryAsync(
+            static command => command.CommandText = """
+                SELECT seq, temperature FROM readings
+                WHERE device = @device ORDER BY seq
+                """,
+            new Dictionary<string, object?> { ["@device"] = device },
+            static row => new Reading(row.GetInt64(0), row.IsDBNull(1) ? null : row.GetDouble(1)),
+            token))
+        {
+            Console.WriteLine($"{reading.Sequence} {reading.Temperature}");
+        }
+    }
+}
+```
+
+For a SQLite table or view, the typed `SqliteLive.ReadTableAsync<T>` overload projects each row. Pass a nonempty list of literal column names to select only those columns in the specified order. Schema, table, and column names are quoted separately. The overload without a column list reads all columns. Neither overload guarantees row order.
+
+```csharp
+using ReactiveDB;
+
+public static class TypedTableExample
+{
+    public sealed record Reading(long Sequence, double? Temperature);
+
+    public static async Task PrintAsync(RelationalDatabase database, CancellationToken token)
+    {
+        await foreach (var reading in SqliteLive.ReadTableAsync(
+            database, "readings", "main", new[] { "seq", "temperature" },
+            static row => new Reading(row.GetInt64(0), row.IsDBNull(1) ? null : row.GetDouble(1)),
+            token))
+        {
+            Console.WriteLine($"{reading.Sequence} {reading.Temperature}");
+        }
+    }
+}
+```
+
 ## Write and read a SQLite measurement
 
 Supply a factory for a fresh, closed SQLite connection to a persistent file. For example, an application using Microsoft.Data.Sqlite can pass `() => new SqliteConnection(connectionString)`. The table uses a device and sequence number as its key so replaying a measurement cannot add a second row.
@@ -159,6 +209,57 @@ public static class ExecutePairExample
 
 Complete each operation and dispose each reader before the transaction callback returns. The session rejects overlapping commands and rolls back if the callback leaves an operation active. Separate database operations use separate connections. SQLite attachments, temporary tables, and private in-memory databases are connection-scoped: configure every factory-created connection appropriately, or use a suitable shared database configuration maintained by your application. Do not assume settings from one operation carry into another.
 
+## Prepared transaction writes
+
+`RelationalSession.ExecuteBatchAsync<T>` prepares one command and executes it once for each row from an asynchronous sequence. Configure the SQL and reusable parameters once, then bind every row using the callback. Parameter values are reset to database null before each bind. The return value counts successfully executed commands, not affected rows. Preparation and type support depend on the selected provider.
+
+```csharp
+using System.Data;
+using System.Data.Common;
+using ReactiveDB;
+
+public static class PreparedReadingsExample
+{
+    public sealed record Reading(string Device, long Sequence, double? Temperature);
+
+    public static Task StoreAsync(
+        RelationalDatabase database, IAsyncEnumerable<Reading> readings, CancellationToken token) =>
+        database.TransactionAsync(async (session, cancellationToken) =>
+        {
+            await session.ExecuteBatchAsync(
+                static command =>
+                {
+                    command.CommandText = """
+                        INSERT INTO readings(device, seq, temperature)
+                        VALUES (@device, @seq, @temperature)
+                        """;
+                    AddParameter(command, "@device", DbType.String);
+                    AddParameter(command, "@seq", DbType.Int64);
+                    AddParameter(command, "@temperature", DbType.Double);
+                },
+                readings,
+                static (parameters, reading) =>
+                {
+                    parameters["@device"].Value = reading.Device;
+                    parameters["@seq"].Value = reading.Sequence;
+                    parameters["@temperature"].Value = (object?)reading.Temperature ?? DBNull.Value;
+                },
+                cancellationToken);
+        }, token);
+
+    private static void AddParameter(DbCommand command, string name, DbType type)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.DbType = type;
+        parameter.Value = DBNull.Value;
+        command.Parameters.Add(parameter);
+    }
+}
+```
+
+The example expects a table that permits null temperatures. All input enumeration and command execution complete within the transaction callback. An exception or cancellation causes the transaction to attempt rollback under the rules above.
+
 ## SQLite snapshots and migration
 
 `SqliteLive` queries a live SQLite database through your provider. The standalone SQLite file/snapshot facilities in the core package read supplied SQLite content without turning it into a provider-backed live connection. Choose the live adapter for provider SQL, transactional writes, or querying the active database. Choose snapshot import when processing an explicitly acquired, consistent file snapshot. Neither path automatically subscribes to future source changes.
@@ -185,6 +286,41 @@ public static class ImportLiveExample
 ```
 
 Atomic destination publication is the default. Nonatomic batching can retain previously committed batches after failure or cancellation. Destination atomicity does not establish a distributed transaction with the source. Source enumeration must not depend on the destination writer. The source handle remains caller-owned. See [SQLite migration](SqliteMigration.md) for typed mapping and migration settings.
+
+### Projected live import
+
+Use typed accessors inside the converter to avoid allocating a dictionary per
+row. Map by ordinal only when the source column order is known. The record is
+valid only for the duration of the callback.
+
+```csharp
+using System.Data;
+using ReactiveDB;
+
+public static class ProjectedImportExample
+{
+    public static ValueTask<SqliteMigrationResult> ImportProjectedAsync<TKey, TRow>(
+        Database destination,
+        RelationalDatabase source,
+        string table,
+        TableDefinition<TKey, TRow> definition,
+        Func<IDataRecord, TRow> convert,
+        CancellationToken token)
+        where TKey : notnull =>
+        SqliteLiveMigration.ImportProjectedAsync(
+            destination, source, ("main", table), definition, convert, options: null,
+            cancellationToken: token);
+}
+```
+
+## Measuring projection allocations
+
+Run `RelationalProjectionBenchmarks` to compare typed results with dictionaries.
+On Windows x64 with .NET 10, the short in-process run allocated 125.41 KB for
+1,024 typed rows and 293.63 KB for the same dictionary rows. Both cases
+materialized an array from a three-column in-memory provider reader. The
+fixture checks each result before measuring. This isolates row materialization
+and excludes disk access, network transport and server execution.
 
 ## Provider compatibility
 

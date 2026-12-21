@@ -149,6 +149,35 @@ For durable import, register `readings` in `DatabaseSchema` with source-generate
 same method. Normal journal recovery and stable-storage barriers apply. Register
 all tables required by the destination file before opening it.
 
+## Live migration with a projected converter
+
+The optional `ReactiveDB.Sqlite` adapter also imports a live table through a
+caller-supplied provider. `SqliteLiveMigration.ImportProjectedAsync` accepts the
+same destination, source handle, `(schema, table)` tuple, typed definition,
+options and cancellation token as `SqliteLiveMigration.ImportAsync`, but its
+converter is `Func<IDataRecord, TRow>`. See the [projected import example](LiveDatabases.md#projected-live-import).
+
+An overload also accepts a `DatabaseFile` with its typed schema registered.
+The converter must return an independent immutable row, handle provider values
+and database nulls explicitly, and use the record only during the callback. It
+can use ordinals and provider-supported typed accessors, so the application must
+account for source column order and provider behavior. Ordinals can distinguish
+duplicate column names. The named `ImportAsync` converter instead receives an
+`IReadOnlyDictionary<string, object?>`, which allows mapping by column name.
+Choose based on the mapping contract and measure the workload when performance
+matters. Results depend on the provider and schema.
+
+The projected overload uses the same batching, expected-count validation,
+append and destination publication settings as live `ImportAsync`. Atomic
+destination publication does not create a distributed transaction with the
+source. With nonatomic batching, earlier committed batches can remain after a
+failure or cancellation. The source handle remains caller-owned, and source
+enumeration must not depend on the destination writer. See [live databases](LiveDatabases.md)
+for provider and connection ownership requirements.
+
+`ExpectedColumns`, when supplied, validates the record width on every row.
+`ExpectedRows` validates the total number of source rows.
+
 ## Publication and recovery
 
 `Atomic = true` is the default: all batches stage inside one transaction, the
