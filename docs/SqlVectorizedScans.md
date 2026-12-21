@@ -4,8 +4,8 @@ Direct table SELECTs with column projections use batches of at most 2048 records
 An exact index probe with zero or one candidate stays on the row engine. The binder
 preserves the source layout for result metadata, including empty lookups.
 Projection retains the stored CLR types, nulls, aliases and source order, including
-text and nested values. Integer and [DOUBLE](DoublePredicates.md) WHERE comparisons, `IS NULL`, `IS NOT NULL`, BETWEEN, AND, OR and parentheses
-use the typed comparison kernels. Filter columns need not appear in SELECT.
+text and nested values. Integer, [DOUBLE](DoublePredicates.md) and binary text WHERE comparisons, `IS NULL`, `IS NOT NULL`, `BETWEEN`, `NOT BETWEEN`, literal `IN` and `NOT IN`, nested `NOT`, `AND`, `OR` and parentheses
+use typed batch predicates where supported. Filter columns need not appear in SELECT.
 
 ```sql
 SELECT name, amount AS total FROM items
@@ -19,6 +19,20 @@ Cancellation is checked before input consumption, between records and before
 publishing each buffered result. Each enumeration borrows its own numeric, text, record and selection buffers. Completion,
 cancellation, failure and early disposal clear and return them to the pool.
 Published result rows remain independent of subsequent batches.
+
+## Membership and negation filters
+
+A direct INTEGER or BIGINT column can use a nonempty list of integral literals in `IN` or `NOT IN`. A DOUBLE column accepts supported numeric literals, and a VARCHAR or TEXT column accepts quoted string literals under binary comparison. Lists can include `NULL`. Supported comparisons, null checks and membership predicates can be combined with nested `NOT`, `AND`, `OR` and parentheses. `NOT BETWEEN` selects values outside the inclusive bounds.
+
+```sql
+SELECT device_id, site, temperature FROM sensor_readings
+WHERE device_id IN (1, 2, NULL)
+  AND NOT (temperature BETWEEN 0.0 AND 40.0 OR site NOT IN ('north', 'west'));
+```
+
+SQL three-valued logic applies. A null input yields unknown for membership or a range comparison. An `IN` match is true even when the list also contains `NULL`; an unmatched value is unknown in that case. `NOT IN` with a null list element is false for matching values and unknown for nonmatches, so it selects no rows by itself in a `WHERE` clause. Negating unknown remains unknown. `IS NULL` can select null inputs explicitly.
+
+DOUBLE membership follows SQL numeric equality. Values representable in the decimal comparison domain are normalized using the target runtime, while non-finite and out-of-domain floating values use the applicable floating comparison rules. Text membership is ordinal and case-sensitive. Unsupported input types, literal conversions, expressions, collations or subqueries retain the row engine. Use `EXPLAIN` to check whether a particular predicate was lowered.
 
 ## Computed numeric projections
 
@@ -60,8 +74,9 @@ ORDER BY amount DESC NULLS LAST, name ASC NULLS FIRST LIMIT 25 OFFSET 10;
 Ordering can use one or more direct stored INTEGER, BIGINT, DOUBLE, VARCHAR or
 TEXT columns, including mixed types. Each term has its own direction and null
 placement. Rows equal on all ORDER BY terms are SQL peers and retain their input
-order. Text keys are compared directly on retained rows. DOUBLE keys use the same
-decimal comparison domain as the row engine and order NaN above positive infinity.
+order. Text keys are compared directly on retained rows. DOUBLE keys use the row
+engine comparison rules, including decimal normalization within its supported domain,
+and order NaN above positive infinity.
 
 Supported computed outputs can be projected after ordering by direct stored keys. For example, with DOUBLE `temperature`, INTEGER `device_id` and TEXT `site`, this query orders by the stored keys and computes the selected output for the retained page.
 
@@ -103,7 +118,7 @@ ANALYZE also reports the number of nonempty batches.
 
 ## Grouped aggregation
 
-Grouped aggregates can use direct INTEGER, BIGINT, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Null key components group together. DOUBLE grouping uses the row engine decimal comparison domain, so two distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
+Grouped aggregates can use direct INTEGER, BIGINT, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Null key components group together. DOUBLE grouping uses the row engine comparison rules, including decimal normalization where applicable, so distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
 
 For an IoT readings table with INTEGER `device_id`, TEXT `site` and DOUBLE `temperature`, a query can group by all three kinds of key.
 

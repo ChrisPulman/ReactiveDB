@@ -17,6 +17,7 @@ internal static class SqlExecutionChecks
         && await MacroScopeChecks.VerifyAsync(database).ConfigureAwait(false)
         && await ExtendedMathChecks.VerifyAsync(database).ConfigureAwait(false)
         && await WindowOrdinalChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await VectorizedMembershipChecks.VerifyAsync(database).ConfigureAwait(false)
         && await VectorizedGroupChecks.VerifyAsync(database).ConfigureAwait(false)
         && await VectorizedComputedChecks.VerifyAsync(database).ConfigureAwait(false)
         && await ReductionSchemaChecks.VerifyAsync().ConfigureAwait(false)
