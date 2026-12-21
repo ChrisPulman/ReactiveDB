@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Numerics;
 
 namespace ReactiveDB;
 
@@ -68,7 +69,32 @@ internal static class SqlByteSize
     private static Func<T, object?> Formatter<T>(string name, Func<T, object?> read)
     {
         var (radix, units) = name == "FORMATREADABLEDECIMALSIZE" ? (DecimalUnitSize, DecimalUnits) : (UnitSize, Units);
-        return row => read(row) is { } value ? Format(Convert.ToInt64(value, CultureInfo.InvariantCulture), radix, units) : null;
+        return row => read(row) is { } value ? Format(value, radix, units) : null;
+    }
+
+    /// <summary>Retains the narrow path for ordinary counts and formats extended integers without conversion loss.</summary>
+    /// <param name="value">Byte count.</param>
+    /// <param name="radix">Ratio between adjacent units.</param>
+    /// <param name="units">Unit names.</param>
+    /// <returns>Truncated size with a unit suffix.</returns>
+    private static string Format(object value, int radix, string[] units)
+    {
+        if (value is not (BigInteger or Int128 or UInt128 or ulong))
+        {
+            return Format(Convert.ToInt64(value, CultureInfo.InvariantCulture), radix, units);
+        }
+
+        var integer = SqlBigNumber.Integer(value);
+        if (integer >= long.MinValue && integer <= long.MaxValue)
+        {
+            return Format((long)integer, radix, units);
+        }
+
+        var unit = units.Length - 1;
+        var divisor = BigInteger.Pow(radix, units.Length);
+        var tenths = BigInteger.Abs(integer) * Tenths / divisor;
+        var whole = BigInteger.DivRem(tenths, Tenths, out var fraction);
+        return string.Create(CultureInfo.InvariantCulture, $"{(integer.Sign < 0 ? "-" : string.Empty)}{whole}.{fraction} {units[unit]}");
     }
 
     /// <summary>Formats a signed byte count without overflowing at the minimum value.</summary>

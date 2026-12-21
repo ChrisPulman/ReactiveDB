@@ -171,6 +171,8 @@ internal sealed partial class SqlExpression<T>(
     /// <returns>Absolute value.</returns>
     private static object Absolute(object value) => value switch
     {
+        UInt128 => value,
+        System.Numerics.BigInteger integer => System.Numerics.BigInteger.Abs(integer),
         Int128 number => Int128.Abs(number),
         int number => (object)Math.Abs(number),
         long number => Math.Abs(number),

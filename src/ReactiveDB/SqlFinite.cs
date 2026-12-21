@@ -12,22 +12,27 @@ internal static class SqlFinite
     /// <summary>Checks whether an operand has a finite value.</summary>
     /// <param name="value">Numeric, date or timestamp operand.</param>
     /// <returns>Boxed Boolean.</returns>
-    internal static object Finite(object value) => SqlComparison.Box(double.IsFinite(Number(value, true)))!;
+    internal static object Finite(object value) => SqlComparison.Box(value is UInt128 or BigInteger || double.IsFinite(Number(value, true)))!;
 
     /// <summary>Checks either sign of infinity.</summary>
     /// <param name="value">Numeric, date or timestamp operand.</param>
     /// <returns>Boxed Boolean.</returns>
-    internal static object Infinite(object value) => SqlComparison.Box(double.IsInfinity(Number(value, true)))!;
+    internal static object Infinite(object value) => SqlComparison.Box(value is not (UInt128 or BigInteger) && double.IsInfinity(Number(value, true)))!;
 
     /// <summary>Checks IEEE not-a-number values.</summary>
     /// <param name="value">Numeric operand.</param>
     /// <returns>Boxed Boolean.</returns>
-    internal static object NaN(object value) => SqlComparison.Box(double.IsNaN(Number(value, false)))!;
+    internal static object NaN(object value) => SqlComparison.Box(value is not (UInt128 or BigInteger) && double.IsNaN(Number(value, false)))!;
 
     /// <summary>Reads the sign bit, including for negative zero and signed NaNs.</summary>
     /// <param name="value">Numeric operand.</param>
     /// <returns>Boxed Boolean.</returns>
-    internal static object SignBit(object value) => SqlComparison.Box(double.IsNegative(Number(value, false)))!;
+    internal static object SignBit(object value) => SqlComparison.Box(value switch
+    {
+        UInt128 => false,
+        BigInteger integer => integer.Sign < 0,
+        _ => double.IsNegative(Number(value, false)),
+    })!;
 
     /// <summary>Moves one representable number toward a target of the same or a wider precision.</summary>
     /// <param name="source">Starting value.</param>
@@ -62,18 +67,8 @@ internal static class SqlFinite
             };
         }
 
-        if (value is Int128 wide)
-        {
-            return (double)wide;
-        }
-
-        if (value is ExactDecimal exact)
-        {
-            return exact.ToDouble();
-        }
-
         return SqlComparison.IsNumber(value)
-            ? Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture)
+            ? SqlWideMath.ToDouble(value)
             : throw new FormatException("Expected a compatible numeric or calendar operand.");
     }
 

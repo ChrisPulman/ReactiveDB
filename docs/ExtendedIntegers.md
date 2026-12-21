@@ -27,6 +27,31 @@ Integer division truncates toward zero. The second query returns −3 and −2. 
 
 For integral input, `SUM` of extended integers accumulates an exact signed total. `AVG` returns a double. Equal integer keys across supported numeric representations share comparison and grouping semantics.
 
+## Numeric functions
+
+`ABS`, `CEIL`/`CEILING`, `FLOOR`, `EVEN`, `ROUND` and `TRUNC` operate on `UHUGEINT` and `BIGNUM` exactly and preserve the input's CLR integer type. `SIGN` reports the sign without converting the value to floating point. For extended integers, `ISFINITE` returns true, while `ISINF` and `ISNAN` return false. These functions propagate SQL nulls.
+
+`BIT_COUNT` counts set bits in a `UHUGEINT` and returns a `short`. For `BIGNUM` it counts the bits in the absolute magnitude and returns an `int`, including for negative values.
+
+`GCD` and `LCM` (also available as `GREATEST_COMMON_DIVISOR` and `LEAST_COMMON_MULTIPLE`) use exact integer arithmetic. A pair of `UHUGEINT` operands returns `UInt128`, with checked overflow. Other pairs containing an extended integer return a `BigInteger` subject to the digit ceiling.
+
+`BINOM`, `FACTORIAL` and postfix `!` return `BigInteger` when given extended-integer input. The result must fit the 100,000-digit ceiling. Extended-integer factorial accepts nonnegative inputs through 25,205. Larger inputs exceed the supported factorial limit. These extended overloads do not change the result types and limits of ordinary integer inputs.
+
+## Counter statistics and presentation
+
+For a sequence of large integer counters, the variance and standard deviation aggregates use a wide integer observation as a reference point. This includes signed and unsigned 64-bit readings whose magnitude reaches 2⁵², where `DOUBLE` can no longer represent half-unit steps. They subtract that reference from subsequent integer readings before converting the difference to `DOUBLE`. This preserves small changes around a large baseline. The running mean and second moment use floating-point arithmetic. The result is still subject to floating-point range and rounding limits.
+
+`GREATEST` and `LEAST` compare mixed extended and ordinary integers as exact values. Mixed fixed-point inputs use the decimal precision limit. `EQUI_WIDTH_BINS` interpolates wide integer bounds in the integer domain. `BAR` computes filled eighths exactly for extended integer bounds or values when all three data operands are integers and the requested character width is integral. Byte-size formatters truncate to one fractional digit and retain the largest supported suffix for larger counts.
+
+## Factorial measurements
+
+`SqlExtendedFactorialBenchmarks` checks the balanced multiplication tree against sequential multiplication before timing both implementations. Measurements used BenchmarkDotNet on Windows x64 with .NET 10, two warmup iterations and eight measured iterations of 100 ms each.
+
+| Operand | Sequential time | Balanced time | Sequential allocation | Balanced allocation |
+| ---: | ---: | ---: | ---: | ---: |
+| 128 | 5.06 µs | 3.24 µs | 8.08 KB | 3.31 KB |
+| 2,048 | 900.65 µs | 197.99 µs | 2,320.44 KB | 85.58 KB |
+
 ## Storage and compatibility
 
 SQL tables store these values as invariant decimal text in the existing scalar cell format. The declared type restores the CLR representation during replay and checkpoint recovery. Readers must understand the new type declarations to reopen these tables. Test older application versions before using a new type in a shared database.

@@ -113,15 +113,30 @@ internal static class SqlScalarExtrema
             return (SqlWideMath.ToDouble(left), SqlWideMath.ToDouble(right));
         }
 
-        if (left is decimal || right is decimal)
+        if (IsDecimal(left) || IsDecimal(right))
         {
-            return (SqlWideMath.ToDecimal(left), SqlWideMath.ToDecimal(right));
+            var (a, aScale) = SqlExactDecimal.Parts(left);
+            var (b, bScale) = SqlExactDecimal.Parts(right);
+            var scale = Math.Max(aScale, bScale);
+            return (SqlExactDecimal.CheckedBox(SqlExactDecimal.Rescale(a, aScale, scale), scale),
+                SqlExactDecimal.CheckedBox(SqlExactDecimal.Rescale(b, bScale, scale), scale));
+        }
+
+        if (SqlBigNumber.IsExtended(left) || SqlBigNumber.IsExtended(right))
+        {
+            return (SqlBigNumber.Integer(left), SqlBigNumber.Integer(right));
         }
 
         return Wide(left) || Wide(right)
             ? ((object)SqlWideMath.Integer(left), (object)SqlWideMath.Integer(right))
             : ((object)Convert.ToInt64(left, CultureInfo.InvariantCulture), (object)Convert.ToInt64(right, CultureInfo.InvariantCulture));
     }
+
+    /// <summary>Identifies both fixed-point numeric representations.</summary>
+    /// <param name="value">Operand.</param>
+    /// <returns>Whether decimal promotion is required.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool IsDecimal(object value) => value is decimal or ExactDecimal;
 
     /// <summary>Identifies floating numeric operands.</summary>
     /// <param name="value">Operand.</param>

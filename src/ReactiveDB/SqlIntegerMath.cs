@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Numerics;
 
 namespace ReactiveDB;
 
@@ -54,6 +55,11 @@ internal static class SqlIntegerMath
             return null;
         }
 
+        if (value is BigInteger or UInt128)
+        {
+            return SqlExtendedFactorial.Calculate(SqlBigNumber.Integer(value));
+        }
+
         var number = Integer(value);
         if (number < 0 || number >= Factorials.Length)
         {
@@ -97,8 +103,27 @@ internal static class SqlIntegerMath
             return null;
         }
 
-        var a = Magnitude(Integer(left));
-        var b = Magnitude(Integer(right));
+        if (left is UInt128 first && right is UInt128 second)
+        {
+            return Unsigned(first, second, lcm);
+        }
+
+        if (SqlBigNumber.IsExtended(left) || SqlBigNumber.IsExtended(right))
+        {
+            return SqlExtendedDivisors.Calculate(left, right, lcm);
+        }
+
+        var result = Unsigned(Magnitude(Integer(left)), Magnitude(Integer(right)), lcm);
+        return left is Int128 || right is Int128 ? (object)checked((Int128)result) : checked((long)result);
+    }
+
+    /// <summary>Computes a nonnegative divisor or multiple at native unsigned width.</summary>
+    /// <param name="a">First magnitude.</param>
+    /// <param name="b">Second magnitude.</param>
+    /// <param name="lcm">Whether to return the least common multiple.</param>
+    /// <returns>Exact nonnegative result.</returns>
+    private static UInt128 Unsigned(UInt128 a, UInt128 b, bool lcm)
+    {
         var x = a;
         var y = b;
         while (y != 0)
@@ -109,9 +134,7 @@ internal static class SqlIntegerMath
         }
 
         var multiple = !lcm || x == 0 ? 0 : checked((a / x) * b);
-        var result = lcm ? multiple : x;
-        var boxed = left is Int128 || right is Int128 ? (object)checked((Int128)result) : checked((long)result);
-        return boxed;
+        return lcm ? multiple : x;
     }
 
     /// <summary>Computes magnitude without overflowing signed minimum.</summary>

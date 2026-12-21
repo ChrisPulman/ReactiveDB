@@ -1954,6 +1954,8 @@ Decimal addition and subtraction align scales and reserve carry capacity. Multip
 | `nextafter(FLOAT,FLOAT)` | Adjacent representable FLOAT toward the second argument. |
 | `nextafter(DOUBLE,DOUBLE)` | Adjacent representable DOUBLE toward the second argument. |
 
+**Extended integer behavior.** For UHUGEINT and BIGNUM, `abs`, `ceil`/`ceiling`, `floor`, `trunc`, `round`, `round_even`/`roundbankers` and `even` operate on the exact integer and preserve its type. Rounding at nonnegative positions leaves the value unchanged; negative positions round exact decimal digits with the specified tie rule. `even` moves an odd value away from zero and checks the result against the domain. `sign` returns -1, 0 or 1 without converting through floating point. These integer values are finite: `isfinite` returns true, and `isinf` and `isnan` return false. All remain strict for null inputs.
+
 `nextafter(x,x)` returns the target value, including its zero sign. NaN input produces NaN. Stepping from zero toward a positive value yields the smallest positive subnormal. Decimal rounding derives ties from exact coefficients. Floating rounding operates on the represented binary value and documents the distinction for inputs such as `2.675`.
 
 ### 11.3 Mathematical scalar catalog
@@ -1987,14 +1989,16 @@ Decimal addition and subtraction align scales and reserve carry capacity. Multip
 | `pi()` | DOUBLE approximation `3.141592653589793`. |
 | `gamma(N)` | Gamma extension of factorial with poles at nonpositive integers. |
 | `lgamma(N)` | Logarithmic gamma magnitude with explicit pole handling. |
-| `factorial(I)`, `I!` | HUGEINT factorial, zero factorial one, negative input invalid and values above 33 overflowing. |
-| `binom(I,I)` | HUGEINT binomial coefficient with exact cancellation and checked final range. |
+| `factorial(I)`, `I!` | Factorial, with zero factorial one and negative input invalid. Ordinary integer inputs use the existing HUGEINT result and limit of 33; extended integer inputs follow the BIGNUM rules below. |
+| `binom(I,I)` | Exact binomial coefficient with checked final range; extended integer inputs follow the BIGNUM rules below. |
 | `gcd(I,I)`, `greatest_common_divisor(I,I)` | Nonnegative greatest common divisor, including `gcd(0,0)=0`. |
 | `lcm(I,I)`, `least_common_multiple(I,I)` | Nonnegative least common multiple, zero when either input is zero. |
 | `fdiv(N,N)` | Floor of the quotient, FLOAT when a FLOAT input occurs without DOUBLE, otherwise DOUBLE. |
 | `fmod(N,N)` | Floor-division remainder with the divisor's sign and the same floating result selection as `fdiv`. |
 
-Factorial postfix binding must be defined in the grammar and tested independently from multiplication. Gcd/lcm compute unsigned magnitudes safely for minimum signed inputs. Lcm divides before multiplying to reduce intermediate overflow. Binomial validates `0 <= k <= n`, uses `min(k,n-k)` and avoids factorial intermediates. Mathematical domain errors, floating overflow, poles and NaN propagation require individual vectors per overload. Gamma algorithms must include accuracy bounds and reference vectors near poles and large positive arguments.
+**Extended integer behavior.** When both GCD or LCM operands are UHUGEINT, the result is UHUGEINT and LCM multiplication is checked against the UInt128 range. If either operand is BIGNUM or UHUGEINT is mixed with another integral type, use exact BigInteger magnitudes and return BIGNUM, subject to the 100,000-decimal-digit result ceiling. When any input to `binom` or `factorial`, including postfix `!`, is UHUGEINT or BIGNUM, return a BIGNUM result. Extended factorial accepts nonnegative arguments through 25,205; larger arguments overflow. Extended binomial retains exact cancellation, rejects negative operands and returns zero when k exceeds n. Its result must also fit the 100,000-digit BIGNUM ceiling. No extended integer path converts through floating point.
+
+Factorial postfix binding must be defined in the grammar and tested independently from multiplication. Gcd/lcm compute unsigned magnitudes safely for minimum signed inputs. Lcm divides before multiplying to reduce intermediate overflow. Binomial rejects negative operands, returns zero for `k > n`, uses `min(k,n-k)` when `k <= n` and avoids factorial intermediates. Mathematical domain errors, floating overflow, poles and NaN propagation require individual vectors per overload. Gamma algorithms must include accuracy bounds and reference vectors near poles and large positive arguments.
 
 ### 11.4 Integral bit operations
 
@@ -2010,7 +2014,7 @@ For an integral shift count `k`, the bit at output index `i` comes from index `i
 
 **Target.** `I & I`, `I \| I`, `xor(I,I)` and `~I` operate over the bound integral width. Signed values use two's-complement representation. The binary operators first resolve a common integral type. Fractional operands fail binding. `I << I` shifts left with checked representability and `I >> I` performs arithmetic right shift for signed inputs and logical right shift for unsigned inputs. Counts outside the usable width require explicit SQL handling and must never inherit CLR shift-count masking. Preserve baseline boundary vectors when defining the compatibility profile.
 
-`bit_count(I)` counts set bits in the operand's declared width, including sign bits. Thus `bit_count(-1::TINYINT)` is 8 and `bit_count(-1::BIGINT)` is 64. BIT overloads belong to the bit-string type contract and share the name through normal overload resolution. A null input to a binary bit operator yields null.
+`bit_count(I)` counts set bits in fixed-width operands, including sign bits. Thus `bit_count(-1::TINYINT)` is 8 and `bit_count(-1::BIGINT)` is 64. For UHUGEINT it counts the 128-bit unsigned value and returns a SMALLINT (`short`); for BIGNUM it counts bits in the absolute magnitude and returns an INTEGER (`int`). BIT overloads belong to the bit-string type contract and share the name through normal overload resolution. A null input to a binary bit operator yields null.
 
 ### 11.5 Comparisons, logic and conditional expressions
 
@@ -2082,6 +2086,9 @@ Session setting accessors, variables, dynamic query execution and environment id
 - **MATH-12** `SELECT typeof(NULL::DECIMAL(18,4)), can_cast_implicitly(1::INTEGER,1::BIGINT)` yields `DECIMAL(18,4),true`.
 - **MATH-13** Repeating seed initialization and an ordered random query reproduces the sequence, every sample satisfies `0 <= x AND x < 1`, and independent connections have isolated state.
 - **MATH-14** Execute exact arithmetic, signed-zero, NaN, decimal overflow, hash and UUID vectors on net10.0 and net11.0 Native AOT builds. Persisted `.dbrx` values round-trip without losing decimal coefficients or UUID byte order.
+
+- **MATH-15** Exercise extended `abs`, rounding, `even`, `sign` and finite predicates on values above 2^53, negative BIGNUM values and UHUGEINT boundaries. Check exact results, preserved types, null propagation and checked UHUGEINT overflow.
+- **MATH-16** Verify `bit_count` for the UHUGEINT maximum and positive and negative BIGNUM magnitudes, including result types. Check UHUGEINT GCD/LCM result types and LCM overflow, mixed integral promotion to BIGNUM, and exact extended binomial and factorial results. Test factorial 25,205 and 25,206, postfix `!`, and the 100,000-digit BIGNUM ceiling.
 
 ## Chapter 12 Text, binary, regex and path functions
 

@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Numerics;
+
 namespace ReactiveDB;
 
 /// <summary>Rounds floating, fixed-point and integral values with signed decimal precision.</summary>
@@ -71,6 +73,11 @@ internal static class SqlPrecision
         ushort n => n,
         int n => n,
         long n => checked((int)n),
+        uint n => checked((int)n),
+        ulong n => checked((int)n),
+        Int128 n => checked((int)n),
+        UInt128 n => checked((int)n),
+        BigInteger n => checked((int)n),
         _ => throw new FormatException("Precision must be an integer."),
     };
 
@@ -97,6 +104,17 @@ internal static class SqlPrecision
     /// <returns>Promoted result for rounding, or the original width for truncation.</returns>
     private static object RoundInteger(object value, int precision, MidpointRounding mode)
     {
+        if (value is UInt128 or BigInteger)
+        {
+            if (precision >= 0)
+            {
+                return value;
+            }
+
+            var rounded = WideIntegral(value, precision, mode);
+            return value is UInt128 ? (object)checked((UInt128)rounded) : SqlBigNumber.Checked(rounded);
+        }
+
         if (mode != MidpointRounding.ToZero)
         {
             value = value switch
@@ -217,6 +235,31 @@ internal static class SqlPrecision
     /// <returns>True when rounding away from zero.</returns>
     private static bool Increment(MidpointRounding mode, int comparison, bool odd) =>
         mode != MidpointRounding.ToZero && (comparison > 0 || (comparison == 0 && (mode == MidpointRounding.AwayFromZero || odd)));
+
+    /// <summary>Rounds arbitrary precision integers with bounded decimal scale allocation.</summary>
+    /// <param name="value">Original integral operand.</param>
+    /// <param name="precision">Signed decimal precision.</param>
+    /// <param name="mode">Rounding policy.</param>
+    /// <returns>Checked result in the operand's domain.</returns>
+    private static BigInteger WideIntegral(object value, int precision, MidpointRounding mode)
+    {
+        var number = SqlBigNumber.Integer(value);
+        var places = -(long)precision;
+        if (places > SqlBigNumber.MaximumDigits || places > number.GetBitLength())
+        {
+            return BigInteger.Zero;
+        }
+
+        var factor = SqlExactDecimal.Power((int)places);
+        var quotient = BigInteger.DivRem(number, factor, out var remainder);
+        var comparison = BigInteger.Abs(remainder).CompareTo(factor / Halves);
+        if (Increment(mode, comparison, !quotient.IsEven))
+        {
+            quotient += number.Sign;
+        }
+
+        return quotient * factor;
+    }
 
     /// <summary>Restores the original numeric width after rounding.</summary>
     /// <param name="value">Original number.</param>

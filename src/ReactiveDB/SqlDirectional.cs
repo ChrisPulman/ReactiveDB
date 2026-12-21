@@ -26,6 +26,7 @@ internal static class SqlDirectional
         float single => (object)MathF.Ceiling(single),
         decimal exact => decimal.Ceiling(exact),
         ExactDecimal exact => Integral(exact, 1),
+        UInt128 or BigInteger => value,
         _ => Math.Ceiling(SqlFinite.Number(value, false)),
     };
 
@@ -37,6 +38,7 @@ internal static class SqlDirectional
         float single => (object)MathF.Floor(single),
         decimal exact => decimal.Floor(exact),
         ExactDecimal exact => Integral(exact, -1),
+        UInt128 or BigInteger => value,
         _ => Math.Floor(SqlFinite.Number(value, false)),
     };
 
@@ -45,6 +47,16 @@ internal static class SqlDirectional
     /// <returns>Even result with the original sign.</returns>
     internal static object Even(object value)
     {
+        if (value is UInt128 unsigned)
+        {
+            return UInt128.IsEvenInteger(unsigned) ? unsigned : checked(unsigned + UInt128.One);
+        }
+
+        if (value is BigInteger integer)
+        {
+            return integer.IsEven ? integer : SqlBigNumber.Checked(integer + integer.Sign);
+        }
+
         if (value is ExactDecimal exact)
         {
             var sign = Int128.Sign(exact.Coefficient);
@@ -60,7 +72,13 @@ internal static class SqlDirectional
     /// <summary>Classifies positive and negative values, returning zero for zeros and NaNs.</summary>
     /// <param name="value">Numeric input.</param>
     /// <returns>Shared signed byte.</returns>
-    internal static object Sign(object value) => (value is ExactDecimal exact ? Int128.Sign(exact.Coefficient) : SqlFinite.Number(value, false)) switch
+    internal static object Sign(object value) => (value switch
+    {
+        ExactDecimal exact => Int128.Sign(exact.Coefficient),
+        UInt128 unsigned => unsigned == UInt128.Zero ? 0 : 1,
+        BigInteger integer => integer.Sign,
+        _ => SqlFinite.Number(value, false),
+    }) switch
     {
         > 0 => Positive,
         < 0 => Negative,

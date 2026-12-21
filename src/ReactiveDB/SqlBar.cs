@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-
 namespace ReactiveDB;
 
 /// <summary>Renders a proportional Unicode bar.</summary>
@@ -30,11 +28,7 @@ internal static class SqlBar
             var min = args[1](row);
             var max = args[2](row);
             var width = args.Count == optional ? args[required](row) : defaultWidth;
-            return value is null || min is null || max is null || width is null ? null : Render(
-                Convert.ToDouble(value, CultureInfo.InvariantCulture),
-                Convert.ToDouble(min, CultureInfo.InvariantCulture),
-                Convert.ToDouble(max, CultureInfo.InvariantCulture),
-                Convert.ToDouble(width, CultureInfo.InvariantCulture));
+            return value is null || min is null || max is null || width is null ? null : Render(value, min, max, SqlWideMath.ToDouble(width));
         };
     }
 
@@ -45,7 +39,7 @@ internal static class SqlBar
     /// <param name="maxWidth">Maximum width.</param>
     /// <returns>Bar.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Invalid width.</exception>
-    private static string Render(double value, double min, double max, double maxWidth)
+    private static string Render(object value, object min, object max, double maxWidth)
     {
         const int maximumWidth = 1000;
         const int blocks = 8;
@@ -54,7 +48,9 @@ internal static class SqlBar
             throw new ArgumentOutOfRangeException(nameof(maxWidth));
         }
 
-        var width = Width(value, min, max, maxWidth);
+        var width = UseIntegerScale(value, min, max, maxWidth)
+            ? IntegerWidth(value, min, max, (int)maxWidth * blocks) / (double)blocks
+            : Width(SqlWideMath.ToDouble(value), SqlWideMath.ToDouble(min), SqlWideMath.ToDouble(max), maxWidth);
         if (!double.IsFinite(width))
         {
             throw new ArgumentOutOfRangeException(nameof(value));
@@ -72,6 +68,35 @@ internal static class SqlBar
                 output[state.full] = " ▏▎▍▌▋▊▉"[state.partial];
             }
         });
+    }
+
+    /// <summary>Chooses exact scaling for extended integer ranges.</summary>
+    /// <param name="value">Value.</param>
+    /// <param name="min">Low bound.</param>
+    /// <param name="max">High bound.</param>
+    /// <param name="width">Width in characters.</param>
+    /// <returns>Whether all operands allow integer scaling.</returns>
+    private static bool UseIntegerScale(object value, object min, object max, double width) =>
+        (SqlBigNumber.IsExtended(value) || SqlBigNumber.IsExtended(min) || SqlBigNumber.IsExtended(max))
+        && double.IsInteger(width) && SqlBigNumber.IsInteger(value) && SqlBigNumber.IsInteger(min) && SqlBigNumber.IsInteger(max);
+
+    /// <summary>Counts visible eighths using exact differences even for adjacent large counters.</summary>
+    /// <param name="value">Value.</param>
+    /// <param name="min">Low bound.</param>
+    /// <param name="max">High bound.</param>
+    /// <param name="blocks">Maximum number of eighths.</param>
+    /// <returns>Number of visible eighths.</returns>
+    private static int IntegerWidth(object value, object min, object max, int blocks)
+    {
+        var current = SqlBigNumber.Integer(value);
+        var lower = SqlBigNumber.Integer(min);
+        if (current <= lower)
+        {
+            return 0;
+        }
+
+        var upper = SqlBigNumber.Integer(max);
+        return current >= upper ? blocks : (int)(((current - lower) * blocks) / (upper - lower));
     }
 
     /// <summary>Calculates the bounded width.</summary>

@@ -16,6 +16,18 @@ internal static class SqlBigNumber
     /// <summary>Bit length of ten raised to the maximum digit count.</summary>
     private const int BoundaryBits = 332_193;
 
+    /// <summary>Recognizes operands that require extended integral arithmetic.</summary>
+    /// <param name="value">SQL value.</param>
+    /// <returns>Whether the operand is an extended integer.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool IsExtended(object value) => value is BigInteger or UInt128;
+
+    /// <summary>Recognizes integral numeric carriers without converting them.</summary>
+    /// <param name="value">SQL operand.</param>
+    /// <returns>Whether the value has an integer representation.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool IsInteger(object value) => value is sbyte or byte or short or ushort or int or uint or long or ulong or Int128 || IsExtended(value);
+
     /// <summary>Converts a scalar without formatting numeric inputs as strings.</summary>
     /// <param name="value">Input scalar.</param>
     /// <returns>Exact integer or null on failure.</returns>
@@ -38,6 +50,20 @@ internal static class SqlBigNumber
         UInt128 wide => wide,
         Int128 signed => signed,
         _ => new BigInteger(Convert.ToDecimal(value, CultureInfo.InvariantCulture)),
+    };
+
+    /// <summary>Validates mixed integer function operands without rounding fractional values.</summary>
+    /// <param name="value">Non-null SQL operand.</param>
+    /// <returns>Exact integer value.</returns>
+    /// <exception cref="FormatException">The operand is not a finite integer.</exception>
+    internal static BigInteger RequireInteger(object value) => value switch
+    {
+        ExactDecimal exact => RequireIntegralDecimal(exact),
+        decimal number when decimal.IsInteger(number) => new BigInteger(number),
+        double number when double.IsInteger(number) => new BigInteger(number),
+        float number when float.IsInteger(number) => new BigInteger(number),
+        _ when SqlComparison.IsNumber(value) && value is not (decimal or double or float) => Integer(value),
+        _ => throw new FormatException("Expected an integer."),
     };
 
     /// <summary>Evaluates full-width arithmetic with a bounded result.</summary>
@@ -73,6 +99,16 @@ internal static class SqlBigNumber
     /// <exception cref="OverflowException">Result exceeds the supported size.</exception>
     internal static BigInteger Checked(BigInteger value) =>
         Fits(value) ? value : throw new OverflowException("BIGNUM result exceeds the decimal digit limit.");
+
+    /// <summary>Checks all decimal places before accepting an exact decimal.</summary>
+    /// <param name="value">Fixed point operand.</param>
+    /// <returns>Its integral value.</returns>
+    /// <exception cref="FormatException">Nonzero fractional digits.</exception>
+    private static BigInteger RequireIntegralDecimal(ExactDecimal value)
+    {
+        var result = BigInteger.DivRem(value.Coefficient, SqlExactDecimal.Power(value.Scale), out var remainder);
+        return remainder.IsZero ? result : throw new FormatException("Expected an integer.");
+    }
 
     /// <summary>Performs arithmetic after promotion.</summary>
     /// <param name="a">Left operand.</param>
