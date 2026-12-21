@@ -41,10 +41,11 @@ public sealed partial class SqliteSnapshot
         var binding = SqliteScanBinding.Bind(sql);
         var entry = await ResolveTableAsync(binding.Table, cancellationToken).ConfigureAwait(false);
         var info = SqliteLogicalRow.Describe(entry);
+        var readers = SqliteGeneratedPlan.Bind(info);
         var columns = new Dictionary<string, Func<SqliteLogicalRow, object?>>(info.Columns.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var column in info.Columns)
         {
-            columns.Add(column.Name, row => row.Read(column));
+            columns.Add(column.Name, readers is null ? row => row.Read(column) : readers[column.Ordinal]);
         }
 
         var rows = ReadLogicalRowsAsync(entry.RootPage, info, cancellationToken);
@@ -64,13 +65,14 @@ public sealed partial class SqliteSnapshot
     {
         var entry = await ResolveTableAsync(tableName, cancellationToken).ConfigureAwait(false);
         var info = SqliteLogicalRow.Describe(entry);
+        var readers = SqliteGeneratedPlan.Bind(info);
         await foreach (var row in ReadLogicalRowsAsync(entry.RootPage, info, cancellationToken).ConfigureAwait(false))
         {
             var values = new Dictionary<string, object?>(info.Columns.Count, StringComparer.OrdinalIgnoreCase);
             for (var index = 0; index < info.Columns.Count; index++)
             {
                 var column = info.Columns[index];
-                values.Add(column.Name, row.Read(column));
+                values.Add(column.Name, readers is null ? row.Read(column) : readers[index](row));
             }
 
             yield return values;

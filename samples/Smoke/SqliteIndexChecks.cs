@@ -7,7 +7,7 @@ using ReactiveDB;
 
 namespace Smoke;
 
-/// <summary>Native AOT checks for SQLite WITHOUT ROWID snapshots.</summary>
+/// <summary>Native AOT checks for SQLite index and generated-column snapshots.</summary>
 internal static class SqliteIndexChecks
 {
     /// <summary>Reads physical records from a composite primary key table.</summary>
@@ -36,6 +36,46 @@ internal static class SqliteIndexChecks
         return rows.Count == expectedCount
             && rows[0] is [1L, second, "v2"]
             && rows[1] is [1L, 1L, "v1"]
-            && rows[2] is [second, 1L, "v1"];
+            && rows[2] is [second, 1L, "v1"]
+            && await VerifyGeneratedColumnsAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Reads stored and virtual generated columns by name from a physical snapshot.</summary>
+    /// <returns>Whether both generated rows retain their expected values.</returns>
+    private static async Task<bool> VerifyGeneratedColumnsAsync()
+    {
+        const int expectedCount = 2;
+        await using var stream = new MemoryStream(SqliteGeneratedFixtures.Small());
+        await using var snapshot = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None).ConfigureAwait(false);
+        var rows = new List<IReadOnlyDictionary<string, object?>>();
+        await foreach (var row in snapshot.ReadNamedRowsAsync("readings", CancellationToken.None).ConfigureAwait(false))
+        {
+            rows.Add(row);
+        }
+
+        return rows.Count == expectedCount
+            && IsFirstGeneratedRow(rows[0]) && IsSecondGeneratedRow(rows[1]);
+    }
+
+    /// <summary>Checks the generated values for the first reading.</summary>
+    /// <param name="row">Named snapshot row.</param>
+    /// <returns>Whether the row contains the expected values.</returns>
+    private static bool IsFirstGeneratedRow(IReadOnlyDictionary<string, object?> row)
+    {
+        const long rawValue = 10L;
+        const long doubledValue = 20L;
+        const long totalValue = 21L;
+        return row["id"] is 1L && row["raw"] is rawValue && row["doubled"] is doubledValue
+            && row["tag"] is "ab" && row["stamp"] is "AB:1" && row["total"] is totalValue;
+    }
+
+    /// <summary>Checks null propagation and the stored value for the second reading.</summary>
+    /// <param name="row">Named snapshot row.</param>
+    /// <returns>Whether the row contains the expected values.</returns>
+    private static bool IsSecondGeneratedRow(IReadOnlyDictionary<string, object?> row)
+    {
+        const long secondId = 2L;
+        return row["id"] is secondId && row["raw"] is null && row["doubled"] is null
+            && row["tag"] is "xy" && row["stamp"] is "XY:2" && row["total"] is null;
     }
 }

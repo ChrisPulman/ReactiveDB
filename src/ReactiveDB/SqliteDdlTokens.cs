@@ -186,7 +186,12 @@ internal static class SqliteDdlTokens
     private static int TokenEnd(string sql, int index)
     {
         var current = sql[index];
-        if (current is 'x' or 'X' && index + 1 < sql.Length && sql[index + 1] == '\'')
+        if (sql.AsSpan(index).StartsWith("||", StringComparison.Ordinal))
+        {
+            return index + "||".Length;
+        }
+
+        if (sql.AsSpan(index).StartsWith("x'", StringComparison.OrdinalIgnoreCase))
         {
             return QuotedEnd(sql, index + 1);
         }

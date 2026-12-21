@@ -49,13 +49,43 @@ public sealed class SqliteDdlColumnTests
         await Check("x TEXT DEFAULT (lower('A')) UNIQUE", "x", "TEXT", defaultSql: "( lower ( 'A' ) )");
     }
 
-    /// <summary>Rejects generated columns explicitly.</summary>
+    /// <summary>Preserves generated expressions and explicit or default persistence.</summary>
     /// <returns>Completion.</returns>
     [Test]
     public async Task GeneratedColumns()
     {
-        await Assert.That(static () => SqliteDdlColumn.Parse(SqliteDdlTokens.Tokenize("x INTEGER GENERATED ALWAYS AS (1)"))).Throws<NotSupportedException>();
-        await Assert.That(static () => SqliteDdlColumn.Parse(SqliteDdlTokens.Tokenize("x INTEGER AS (1)"))).Throws<NotSupportedException>();
+        var full = SqliteDdlColumn.Parse(SqliteDdlTokens.Tokenize("x INTEGER GENERATED ALWAYS AS ((a + 1) * 2) STORED NOT NULL"));
+        await Assert.That(full.GeneratedSql).IsEqualTo("( a + 1 ) * 2");
+        await Assert.That(full.IsStored).IsTrue();
+        await Assert.That(full.NotNull).IsTrue();
+        var abbreviated = SqliteDdlColumn.Parse(SqliteDdlTokens.Tokenize("x TEXT AS (lower(\"a\") || 'a | | b')"));
+        await Assert.That(abbreviated.GeneratedSql).IsEqualTo("lower ( \"a\" ) || 'a | | b'");
+        await Assert.That(abbreviated.IsStored).IsFalse();
+        var virtualColumn = SqliteDdlColumn.Parse(SqliteDdlTokens.Tokenize("x AS (1) VIRTUAL"));
+        await Assert.That(virtualColumn.GeneratedSql).IsEqualTo("1");
+        await Assert.That(virtualColumn.IsStored).IsFalse();
+        var ordinary = SqliteDdlColumn.Parse(SqliteDdlTokens.Tokenize("x INTEGER"));
+        await Assert.That(ordinary.GeneratedSql).IsNull();
+        await Assert.That(ordinary.IsStored).IsFalse();
+    }
+
+    /// <summary>Rejects malformed, duplicated and conflicting generated declarations.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task InvalidGeneratedColumns()
+    {
+        string[] declarations =
+        [
+            "x AS", "x AS 1", "x AS ()", "x AS (1", "x GENERATED AS (1)",
+            "x GENERATED ALWAYS (1)", "x AS (1) AS (2)", "x AS (1) GENERATED ALWAYS AS (2)",
+            "x AS (1) VIRTUAL STORED", "x AS (1) STORED VIRTUAL",
+            "x AS (1) DEFAULT 2", "x DEFAULT 2 AS (1)",
+            "x AS (1) PRIMARY KEY", "x PRIMARY KEY AS (1)"
+        ];
+        foreach (var sql in declarations)
+        {
+            await Assert.That(() => SqliteDdlColumn.Parse(SqliteDdlTokens.Tokenize(sql))).Throws<InvalidDataException>();
+        }
     }
 
     /// <summary>Rejects incomplete constraints and malformed groups.</summary>

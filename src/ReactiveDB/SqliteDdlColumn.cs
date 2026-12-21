@@ -19,6 +19,12 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
     private static readonly string[] ConstraintKeywords =
         ["CONSTRAINT", "PRIMARY", "NOT", "NULL", "UNIQUE", "CHECK", "DEFAULT", "COLLATE", "REFERENCES", "GENERATED", "AS"];
 
+    /// <summary>Gets the normalized inner generated expression, or null for ordinary columns.</summary>
+    internal string? GeneratedSql { get; init; }
+
+    /// <summary>Gets a value indicating whether the generated column uses stored persistence.</summary>
+    internal bool IsStored { get; init; }
+
     /// <summary>Parses one tokenized column definition.</summary>
     /// <param name="keywords">The column keywords.</param>
     /// <returns>The parsed column.</returns>
@@ -41,6 +47,11 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
             column = ReadConstraint(column, keywords, ref index);
         }
 
+        if (column.GeneratedSql is not null && (column.DefaultSql is not null || column.PrimaryKey))
+        {
+            throw new InvalidDataException("Generated columns cannot declare DEFAULT or PRIMARY KEY.");
+        }
+
         return column;
     }
 
@@ -50,14 +61,13 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
     /// <param name="index">The current position, advanced on success.</param>
     /// <returns>The parsed result.</returns>
     /// <exception cref="InvalidDataException">The schema syntax is malformed.</exception>
-    /// <exception cref="NotSupportedException">A generated column is declared.</exception>
     private static SqliteDdlColumn ReadConstraint(SqliteDdlColumn column, string[] keywords, ref int index)
     {
         var keyword = keywords[index];
         index++;
         if (Is(keyword, "GENERATED") || Is(keyword, "AS"))
         {
-            throw new NotSupportedException("Generated SQLite columns are not supported.");
+            return ReadGenerated(column, keyword, keywords, ref index);
         }
 
         if (Is(keyword, "PRIMARY"))
@@ -78,6 +88,44 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
 
         SkipConstraint(keyword, keywords, ref index);
         return column;
+    }
+
+    /// <summary>Consumes a generated expression and its optional persistence keyword.</summary>
+    /// <param name="column">Current column metadata.</param>
+    /// <param name="keyword">Generated constraint introducer.</param>
+    /// <param name="keywords">Declaration tokens.</param>
+    /// <param name="index">Current position, advanced on success.</param>
+    /// <returns>Column with its generated expression.</returns>
+    /// <exception cref="InvalidDataException">The declaration is malformed or repeated.</exception>
+    private static SqliteDdlColumn ReadGenerated(SqliteDdlColumn column, string keyword, string[] keywords, ref int index)
+    {
+        if (column.GeneratedSql is not null)
+        {
+            throw new InvalidDataException("Duplicate generated column expression.");
+        }
+
+        if (Is(keyword, "GENERATED"))
+        {
+            Require(keywords, ref index, "ALWAYS");
+            Require(keywords, ref index, "AS");
+        }
+
+        var start = index + 1;
+        SkipGroup(keywords, ref index);
+        if (index - 1 == start)
+        {
+            throw new InvalidDataException("Empty generated column expression.");
+        }
+
+        var expression = string.Join(" ", keywords, start, index - start - 1);
+        var stored = false;
+        if (index < keywords.Length && (Is(keywords[index], "VIRTUAL") || Is(keywords[index], "STORED")))
+        {
+            stored = Is(keywords[index], "STORED");
+            index++;
+        }
+
+        return column with { GeneratedSql = expression, IsStored = stored };
     }
 
     /// <summary>Consumes constraints that do not affect stored values.</summary>
