@@ -44,6 +44,7 @@ public sealed class VectorAllocationTests
     /// <param name="vector">Whether to use the vector path.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [NotInParallel]
     [Arguments(false)]
     [Arguments(true)]
     public async Task StreamAggregationIsBounded(bool vector)
@@ -52,13 +53,23 @@ public sealed class VectorAllocationTests
         var values = new long[Capacity];
         var batch = new VectorBatch<long>(VectorColumns.Flat<long>(values, null), null);
         var batches = Repeat(batch);
-        _ = await batches.ToAsyncEnumerable().AggregateAsync(mode, CancellationToken.None);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var pending = batches.ToAsyncEnumerable().AggregateAsync(mode, CancellationToken.None);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        var result = await pending;
-        await Assert.That(allocated).IsLessThan(StatementBudget);
-        await Assert.That(result.Count).IsEqualTo((long)Capacity * Batches);
+        const int warmups = 3;
+        const int measurements = 3;
+        for (var iteration = 0; iteration < warmups + measurements; iteration++)
+        {
+            // Warm the same call site and measure only a synchronously consumed in-memory stream.
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var pending = batches.ToAsyncEnumerable().AggregateAsync(mode, CancellationToken.None);
+            var completed = pending.IsCompletedSuccessfully;
+            var result = await pending;
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            await Assert.That(completed).IsTrue();
+            await Assert.That(result.Count).IsEqualTo((long)Capacity * Batches);
+            if (iteration >= warmups)
+            {
+                await Assert.That(allocated).IsLessThan(StatementBudget);
+            }
+        }
     }
 
     /// <summary>Stream filtering allocates one owned selection per batch, proportional to its logical rows.</summary>
