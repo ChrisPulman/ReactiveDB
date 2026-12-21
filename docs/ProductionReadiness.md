@@ -49,6 +49,12 @@ lexical scoping across nested queries remains open.
 
 R18 can now order typed batches by a supported DOUBLE expression or its output alias and project arithmetic over the retained page. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
 
+Eligible scans also lower typed literal `IN` and `NOT IN`, `NOT BETWEEN` and
+nested `NOT` with SQL null semantics. Supported membership inputs are direct
+INTEGER, BIGINT, DOUBLE and binary text columns; unsupported expressions,
+collations and subqueries retain row execution. [Vectorized scans](SqlVectorizedScans.md#membership-and-negation-filters)
+describe the supported literal forms and comparison rules.
+
 ### Point reads
 
 R18 now reuses validated integer primary-key bindings for repeated SQL text on the same table layout. The cache uses weak references to SQL and layout identities. Each query captures its own immutable row index. [Point-cache tests](../tests/ReactiveDB.Tests/SqlPointCacheTests.cs) cover concurrent readers, schema changes and snapshot isolation. Performance evidence is limited to the measured workloads and does not close the vectorized operator matrix.

@@ -8,7 +8,7 @@ namespace ReactiveDB;
 
 /// <summary>Numeric column-versus-constant comparisons joined by conjunctions and disjunctions, evaluated as batch selections.</summary>
 /// <remarks>Selections stay in ascending physical order without repeats, so a disjunction merges two selections.</remarks>
-internal sealed class SqlVectorizedPredicate
+internal sealed partial class SqlVectorizedPredicate
 {
     /// <summary>Left operand of a conjunction or disjunction.</summary>
     private readonly SqlVectorizedPredicate? _left;
@@ -37,8 +37,16 @@ internal sealed class SqlVectorizedPredicate
     /// <summary>DOUBLE comparison, when this leaf reads a DOUBLE slot.</summary>
     private readonly SqlDoublePredicateFilter? _double;
 
+    /// <summary>Constant-set membership for an IN or NOT IN leaf.</summary>
+    private readonly SqlVectorMembership? _membership;
+
     /// <summary>Required validity for IS NULL or IS NOT NULL.</summary>
     private readonly bool? _valid;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for membership.</summary>
+    /// <param name="slot">Compared column slot.</param>
+    /// <param name="membership">Bound constant set and null policy.</param>
+    private SqlVectorizedPredicate(int slot, SqlVectorMembership membership) => (_slot, _membership) = (slot, membership);
 
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for ordinal text.</summary>
     /// <param name="slot">Text slot.</param>
@@ -97,6 +105,11 @@ internal sealed class SqlVectorizedPredicate
     {
         if (_left is null)
         {
+            if (_membership is not null)
+            {
+                return _membership.Filter(scan, _slot, input, destination, token);
+            }
+
             if (_valid.HasValue)
             {
                 return scan.FilterValidity(_slot, _valid.Value, input, destination, token);
@@ -268,7 +281,7 @@ internal sealed class SqlVectorizedPredicate
             return Next(text, next, static c => c is '=' or '>') ? next + 1 : next;
         }
 
-        return symbol is '(' or ')' or '=' ? next : start;
+        return symbol is '(' or ')' or '=' or ',' ? next : start;
     }
 
     /// <summary>Checks the character at an index, if any.</summary>
@@ -298,7 +311,7 @@ internal sealed class SqlVectorizedPredicate
     /// <param name="resolve">Integer slot lookup.</param>
     /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
     /// <param name="textColumn">Whether a resolved slot stores ordinal text.</param>
-    private sealed class Parser(List<string>? tokens, Func<string, int> resolve, Func<int, bool>? real, Func<int, bool>? textColumn)
+    private sealed partial class Parser(List<string>? tokens, Func<string, int> resolve, Func<int, bool>? real, Func<int, bool>? textColumn)
     {
         /// <summary>Deepest supported parenthesis nesting.</summary>
         private const int MaximumDepth = 64;
@@ -337,13 +350,14 @@ internal sealed class SqlVectorizedPredicate
         internal bool Complete => !_failed && _position == _tokens.Count;
 
         /// <summary>Parses disjunctions, the loosest operator.</summary>
+        /// <param name="negated">Whether to push logical negation through this expression.</param>
         /// <returns>Predicate.</returns>
-        internal SqlVectorizedPredicate Any()
+        internal SqlVectorizedPredicate Any(bool negated = false)
         {
-            var left = All();
+            var left = All(negated);
             while (Take("OR"))
             {
-                left = new(left, All(), true, Reserve(DisjunctionBuffers));
+                left = Combine(left, All(negated), !negated);
             }
 
             return left;
@@ -405,35 +419,63 @@ internal sealed class SqlVectorizedPredicate
             return swapped ? pair.Swapped : pair.Plain;
         }
 
-        /// <summary>Parses conjunctions.</summary>
-        /// <returns>Predicate.</returns>
-        private SqlVectorizedPredicate All()
+        /// <summary>Complements a comparison while preserving null rejection.</summary>
+        /// <param name="comparison">Original comparison.</param>
+        /// <returns>The opposite comparison.</returns>
+        private static VectorComparison Opposite(VectorComparison comparison) => comparison switch
         {
-            var left = Unit();
+            VectorComparison.Equal => VectorComparison.NotEqual,
+            VectorComparison.NotEqual => VectorComparison.Equal,
+            VectorComparison.Less => VectorComparison.GreaterOrEqual,
+            VectorComparison.LessOrEqual => VectorComparison.Greater,
+            VectorComparison.Greater => VectorComparison.LessOrEqual,
+            _ => VectorComparison.Less,
+        };
+
+        /// <summary>Parses conjunctions.</summary>
+        /// <param name="negated">Whether to push logical negation through this expression.</param>
+        /// <returns>Predicate.</returns>
+        private SqlVectorizedPredicate All(bool negated)
+        {
+            var left = Unit(negated);
             while (Take("AND"))
             {
-                left = Conjoin(left, Unit());
+                left = Combine(left, Unit(negated), negated);
             }
 
             return left;
         }
 
         /// <summary>Parses a parenthesized predicate or one comparison.</summary>
+        /// <param name="negated">Whether to complement the predicate.</param>
         /// <returns>Predicate.</returns>
-        private SqlVectorizedPredicate Unit()
+        private SqlVectorizedPredicate Unit(bool negated)
         {
+            while (Take("NOT"))
+            {
+                negated = !negated;
+            }
+
             if (!Take("("))
             {
-                return Compare();
+                return Compare(negated);
             }
 
             _depth++;
             _failed |= _depth > MaximumDepth;
-            var inner = _failed ? Compare() : Any();
+            var inner = _failed ? Compare(negated) : Any(negated);
             _depth--;
             _failed |= !Take(")");
             return inner;
         }
+
+        /// <summary>Combines operands after pushing a logical negation into their leaves.</summary>
+        /// <param name="left">First operand.</param>
+        /// <param name="right">Second operand.</param>
+        /// <param name="any">Whether the resulting operation is OR.</param>
+        /// <returns>The combined selection.</returns>
+        private SqlVectorizedPredicate Combine(SqlVectorizedPredicate left, SqlVectorizedPredicate right, bool any) =>
+            any ? new(left, right, true, Reserve(DisjunctionBuffers)) : Conjoin(left, right);
 
         /// <summary>Combines two comparisons on the same text slot without an intermediate selection.</summary>
         /// <param name="left">First operand.</param>
@@ -446,34 +488,69 @@ internal sealed class SqlVectorizedPredicate
         }
 
         /// <summary>Parses a column compared with a number in either order, or a column BETWEEN two numbers.</summary>
+        /// <param name="negated">Whether to complement the leaf operation.</param>
         /// <returns>Predicate.</returns>
-        private SqlVectorizedPredicate Compare()
+        private SqlVectorizedPredicate Compare(bool negated)
         {
             var first = Literal();
             var swapped = Number(first) is not null || first.StartsWith('\'');
-            if (!swapped && Take("IS"))
+            if (swapped)
+            {
+                return Binary(first, true, negated);
+            }
+
+            if (Take("IS"))
             {
                 var column = resolve(first);
                 var valid = Take("NOT");
                 _failed |= !Take("NULL") || column < 0;
-                return new(column, valid);
+                return new(column, valid ^ negated);
             }
 
-            if (!swapped && Take("BETWEEN"))
+            var postfix = Take("NOT");
+            var inverse = negated ^ postfix;
+            if (Take("IN"))
             {
-                var column = resolve(first);
-                var low = Literal();
-                var conjunction = Take("AND");
-                var high = Literal();
-                _failed |= !conjunction;
-                return Conjoin(Leaf(column, VectorComparison.GreaterOrEqual, low), Leaf(column, VectorComparison.LessOrEqual, high));
+                return Membership(resolve(first), inverse);
             }
 
+            if (Take("BETWEEN"))
+            {
+                return Between(resolve(first), inverse);
+            }
+
+            _failed |= postfix;
+            return Binary(first, false, negated);
+        }
+
+        /// <summary>Reads a comparison in either operand order.</summary>
+        /// <param name="first">First operand.</param>
+        /// <param name="swapped">Whether the literal comes first.</param>
+        /// <param name="negated">Whether to invert the comparison.</param>
+        /// <returns>Comparison leaf.</returns>
+        private SqlVectorizedPredicate Binary(string first, bool swapped, bool negated)
+        {
             var comparison = Comparison(Next(), swapped);
             var slot = resolve(swapped ? Next() : first);
             var literal = swapped ? first : Literal();
             _failed |= comparison is null;
-            return Leaf(slot, comparison.GetValueOrDefault(), literal);
+            var operation = comparison.GetValueOrDefault();
+            return Leaf(slot, negated ? Opposite(operation) : operation, literal);
+        }
+
+        /// <summary>Reads both BETWEEN bounds and selects the appropriate interval or complement.</summary>
+        /// <param name="slot">Compared column.</param>
+        /// <param name="negated">Whether to select outside the interval.</param>
+        /// <returns>The combined bounds predicate.</returns>
+        private SqlVectorizedPredicate Between(int slot, bool negated)
+        {
+            var low = Literal();
+            var conjunction = Take("AND");
+            var high = Literal();
+            _failed |= !conjunction;
+            var lower = negated ? VectorComparison.Less : VectorComparison.GreaterOrEqual;
+            var upper = negated ? VectorComparison.Greater : VectorComparison.LessOrEqual;
+            return Combine(Leaf(slot, lower, low), Leaf(slot, upper, high), negated);
         }
 
         /// <summary>Binds the literal using the column's numeric domain.</summary>
