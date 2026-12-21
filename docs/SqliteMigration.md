@@ -8,6 +8,31 @@ Use [`ImportWithoutRowIdAsync`](SQLiteWithoutRowId.md) for primary-key storage. 
 indexes, defaults, constraints and sequences are not translated automatically.
 Define and validate the destination schema explicitly.
 
+## Catalog migration
+
+`SqliteMigration.ImportTablesAsync` imports selected snapshot tables as SQL
+tables into a `Database` or `DatabaseFile`. Pass an empty table list to select
+all user tables. It profiles observed values before bulk insertion and publishes
+the selected tables atomically; existing destination tables are not overwritten.
+The caller retains ownership of the snapshot.
+
+```csharp
+using ReactiveDB;
+
+var token = CancellationToken.None;
+await using var source = await SqliteSnapshot.OpenAsync("telemetry.snapshot.sqlite", token);
+var destination = new Database();
+var result = await SqliteMigration.ImportTablesAsync(
+    destination, source, [], batchRows: 4096, cancellationToken: token);
+```
+
+The import preserves primary keys and NOT NULL constraints. Generated columns
+become ordinary columns containing the imported values. Indexes, defaults,
+triggers and foreign keys are not recreated. Review the resulting schema and
+application semantics before using the migrated catalog. See
+[catalog migration](SqliteCatalogMigration.md) for selection, type profiling and
+publication details.
+
 For schema inspection, `source.DescribeTableAsync(tableName, token)` returns
 `SqliteTableInfo` with table flags and column metadata. `ReadNamedRowsAsync` and
 `QuerySqliteAsync` expose logical dictionaries on the caller-owned snapshot.
