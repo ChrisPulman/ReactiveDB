@@ -68,7 +68,7 @@ internal readonly record struct SqlGroupCell(long? Number, string? Text)
                 }
                 else
                 {
-                    hash.Add(cell.Number);
+                    hash.Add(cell.Number.GetValueOrDefault());
                 }
 
                 hash.Add(cell.Text, StringComparer.Ordinal);
