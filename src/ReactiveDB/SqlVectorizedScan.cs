@@ -312,6 +312,12 @@ internal sealed class SqlVectorizedScan : IDisposable
     {
         switch (kind)
         {
+            case SqlVectorizedKind.Boolean:
+            {
+                _integers[slot][row] = (bool)value ? 1L : 0L;
+                break;
+            }
+
             case SqlVectorizedKind.Int32:
             {
                 _integers[slot][row] = (int)value;

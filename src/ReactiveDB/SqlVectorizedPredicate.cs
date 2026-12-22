@@ -99,10 +99,17 @@ internal sealed partial class SqlVectorizedPredicate
     /// <param name="buffers">Number of scratch selections the predicate needs.</param>
     /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
     /// <param name="textColumn">Whether a resolved slot stores ordinal text.</param>
+    /// <param name="boolean">Whether a resolved slot stores Boolean values.</param>
     /// <returns>The predicate, or null when any part is unsupported.</returns>
-    internal static SqlVectorizedPredicate? Parse(string text, Func<string, int> resolve, out int buffers, Func<int, bool>? real = null, Func<int, bool>? textColumn = null)
+    internal static SqlVectorizedPredicate? Parse(
+        string text,
+        Func<string, int> resolve,
+        out int buffers,
+        Func<int, bool>? real = null,
+        Func<int, bool>? textColumn = null,
+        Func<int, bool>? boolean = null)
     {
-        var parser = new Parser(Tokenize(text), resolve, real, textColumn);
+        var parser = new Parser(Tokenize(text), resolve, real, textColumn, boolean ?? (static _ => false));
         var result = parser.Any();
         buffers = parser.Buffers;
         return parser.Complete ? result : null;
@@ -342,7 +349,8 @@ internal sealed partial class SqlVectorizedPredicate
     /// <param name="resolve">Integer slot lookup.</param>
     /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
     /// <param name="textColumn">Whether a resolved slot stores ordinal text.</param>
-    private sealed partial class Parser(List<string>? tokens, Func<string, int> resolve, Func<int, bool>? real, Func<int, bool>? textColumn)
+    /// <param name="boolean">Whether a resolved slot stores Boolean values.</param>
+    private sealed partial class Parser(List<string>? tokens, Func<string, int> resolve, Func<int, bool>? real, Func<int, bool>? textColumn, Func<int, bool> boolean)
     {
         /// <summary>Deepest supported parenthesis nesting.</summary>
         private const int MaximumDepth = 64;
@@ -533,7 +541,7 @@ internal sealed partial class SqlVectorizedPredicate
         private SqlVectorizedPredicate Compare(bool negated)
         {
             var first = Literal();
-            var swapped = Number(first) is not null || first.StartsWith('\'') || first.Equals("NULL", StringComparison.OrdinalIgnoreCase);
+            var swapped = Number(first) is not null || first.StartsWith('\'') || first.Equals("NULL", StringComparison.OrdinalIgnoreCase) || BooleanLiteral(first, out _);
             if (Take("IS"))
             {
                 return Identity(first, swapped, negated);
@@ -542,6 +550,11 @@ internal sealed partial class SqlVectorizedPredicate
             if (swapped)
             {
                 return Binary(first, true, negated);
+            }
+
+            if (BooleanBare(first, negated) is { } bare)
+            {
+                return bare;
             }
 
             var postfix = Take("NOT");
@@ -576,6 +589,11 @@ internal sealed partial class SqlVectorizedPredicate
             if (!Take("DISTINCT"))
             {
                 var column = resolve(first);
+                if (TruthIdentity(column, inverse) is { } truth)
+                {
+                    return truth;
+                }
+
                 _failed |= !Take("NULL") || column < 0;
                 return new(column, inverse);
             }
@@ -642,11 +660,23 @@ internal sealed partial class SqlVectorizedPredicate
                 return pair;
             }
 
-            if (slot >= 0 && textColumn?.Invoke(slot) == true)
+            if (BooleanLeaf(slot, comparison, literal) is { } booleanLeaf)
             {
-                return TextLeaf(slot, comparison, literal);
+                return booleanLeaf;
             }
 
+            return slot >= 0 && textColumn?.Invoke(slot) == true
+                ? TextLeaf(slot, comparison, literal)
+                : NumericLeaf(slot, comparison, literal);
+        }
+
+        /// <summary>Binds a numeric literal in the destination column's domain.</summary>
+        /// <param name="slot">Resolved column slot.</param>
+        /// <param name="comparison">Requested comparison.</param>
+        /// <param name="literal">SQL literal text.</param>
+        /// <returns>Numeric comparison leaf.</returns>
+        private SqlVectorizedPredicate NumericLeaf(int slot, VectorComparison comparison, string literal)
+        {
             var isReal = slot >= 0 && real?.Invoke(slot) == true;
             if (isReal && Number(literal) is { } number)
             {
@@ -690,6 +720,7 @@ internal sealed partial class SqlVectorizedPredicate
 
             var text = textColumn?.Invoke(slot) == true;
             _failed |= text != (textColumn?.Invoke(other) == true);
+            _failed |= boolean(slot) != boolean(other);
             return new(new SqlPairSelection(slot, other, comparison, identity, text, real?.Invoke(slot) == true, real?.Invoke(other) == true));
         }
 

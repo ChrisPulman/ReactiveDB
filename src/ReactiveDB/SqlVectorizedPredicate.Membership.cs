@@ -45,6 +45,12 @@ internal sealed partial class SqlVectorizedPredicate
                 return;
             }
 
+            if (boolean(slot))
+            {
+                AddBoolean(membership, literal);
+                return;
+            }
+
             if (textColumn?.Invoke(slot) == true)
             {
                 AddText(membership, literal);
@@ -67,6 +73,18 @@ internal sealed partial class SqlVectorizedPredicate
             if (!_failed)
             {
                 membership.Add(integer);
+            }
+        }
+
+        /// <summary>Adds a Boolean literal using its integer lane representation.</summary>
+        /// <param name="membership">Target collection.</param>
+        /// <param name="literal">SQL token.</param>
+        private void AddBoolean(SqlVectorMembership membership, string literal)
+        {
+            _failed |= !BooleanLiteral(literal, out var value);
+            if (!_failed)
+            {
+                membership.Add(value);
             }
         }
 

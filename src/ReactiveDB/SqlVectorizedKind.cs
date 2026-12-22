@@ -32,4 +32,7 @@ internal enum SqlVectorizedKind
 
     /// <summary>UINTEGER, stored as <see cref="uint"/> and widened to a 64-bit lane.</summary>
     UInt32 = 8,
+
+    /// <summary>BOOLEAN, stored as <see cref="bool"/> and encoded as a zero or one integer lane.</summary>
+    Boolean = 9,
 }

@@ -4,7 +4,7 @@ Direct table SELECTs with column projections use batches of at most 2048 records
 An exact index probe with zero or one candidate stays on the row engine. The binder
 preserves the source layout for result metadata, including empty lookups.
 Projection retains the stored CLR types, nulls, aliases and source order, including
-text and nested values. Integer, [DOUBLE](DoublePredicates.md) and binary text WHERE comparisons, `IS NULL`, `IS NOT NULL`, `BETWEEN`, `NOT BETWEEN`, literal `IN` and `NOT IN`, nested `NOT`, `AND`, `OR` and parentheses
+text and nested values. Boolean, integer, [DOUBLE](DoublePredicates.md) and binary text WHERE comparisons, `IS NULL`, `IS NOT NULL`, `BETWEEN`, `NOT BETWEEN`, literal `IN` and `NOT IN`, nested `NOT`, `AND`, `OR` and parentheses
 use typed batch predicates where supported. Filter columns need not appear in SELECT.
 
 ```sql
@@ -35,7 +35,61 @@ SELECT channel, MIN(signal), MAX(sequence_id)
 FROM packets WHERE sequence_id > 0 GROUP BY channel;
 ```
 
-### Telemetry measurements
+## Boolean columns
+
+Direct `BOOL` and `BOOLEAN` columns use 64-bit lanes containing 0 for false
+and 1 for true, with a separate validity mask for SQL null. This is an internal
+representation: direct projections and Boolean `MIN` and `MAX` return Boolean
+values. Boolean values are not coerced into numeric arithmetic expressions.
+Unsupported Boolean expressions or mixed Boolean and numeric comparisons
+retain row execution.
+
+Supported predicates include bare Boolean columns, Boolean literal and
+Boolean-column comparisons, `IS [NOT] TRUE`, `IS [NOT] FALSE`, null checks,
+`IN`/`NOT IN`, `BETWEEN`/`NOT BETWEEN` and combinations with `NOT`, `AND`
+and `OR`. SQL three-valued logic still applies. Nulls group
+together, and sorting places false before true, subject to the requested
+direction and null placement. Direct Boolean columns can be grouping and
+ordering keys, including alongside supported keys of other types. Global and
+grouped reductions support `COUNT`, `COUNT(DISTINCT ...)`, `MIN`, `MAX`,
+`BOOL_AND`, `BOOL_OR`, `SUM`
+and `AVG` on Boolean columns. These reductions ignore null inputs. `SUM` and
+`AVG` use false as 0 and true as 1 and return decimal results, matching the row
+engine.
+
+```sql
+SELECT device_id, online, COUNT(*) AS samples,
+       COUNT(DISTINCT alarm) AS alarm_states,
+       BOOL_AND(alarm) AS all_alarms, BOOL_OR(alarm) AS any_alarm
+FROM sensor_readings
+WHERE online IN (TRUE, FALSE)
+GROUP BY device_id, online
+ORDER BY device_id, online;
+```
+
+Here `online` and `alarm` are Boolean columns. `COUNT(DISTINCT alarm)` counts
+the non-null Boolean states observed in each group. Use `EXPLAIN` to verify
+whether a particular query is lowered.
+
+### Boolean telemetry measurements
+
+`BooleanVectorBenchmarks` filters 8,192 readings by a stored flag, groups by
+a nullable Boolean and sums the selected readings. Setup checks each path
+against the independent total. These are local BenchmarkDotNet 0.15.8
+in-process means on Windows 11 x64, .NET 10.0.14, with three warmups and six
+measured iterations.
+
+| Execution | Mean per query | Managed allocation |
+| --- | ---: | ---: |
+| Row | 743.3 µs | 36.17 KB |
+| Scalar batches | 696.4 µs | 40.85 KB |
+| Vector batches | 664.3 µs | 40.85 KB |
+
+Vector batches had the lowest observed mean. Both batch paths allocated
+4.68 KB more per query than row execution. Measure your query mix and device
+before relying on this tradeoff.
+
+## Small-integer telemetry measurements
 
 `SqlVectorizedSmallIntegerBenchmarks` filters 65,536 packets by unsigned
 device ID and signed temperature, then counts samples and sums humidity and
@@ -53,7 +107,7 @@ and allocated 7.81 KB more per query on this workload.
 
 ## Membership and negation filters
 
-A direct integer column listed above can use a nonempty list of integral literals in `IN` or `NOT IN`. A DOUBLE column accepts supported numeric literals, and a VARCHAR or TEXT column accepts quoted string literals under binary comparison. Lists can include `NULL`. Supported comparisons, null checks and membership predicates can be combined with nested `NOT`, `AND`, `OR` and parentheses. `NOT BETWEEN` selects values outside the inclusive bounds.
+A direct integer column listed above can use a nonempty list of integral literals in `IN` or `NOT IN`. A Boolean column accepts Boolean literals, a DOUBLE column accepts supported numeric literals, and a VARCHAR or TEXT column accepts quoted string literals under binary comparison. Lists can include `NULL`. Supported comparisons, null checks and membership predicates can be combined with nested `NOT`, `AND`, `OR` and parentheses. `NOT BETWEEN` selects values outside the inclusive bounds.
 
 ```sql
 SELECT device_id, site, temperature FROM sensor_readings
@@ -67,7 +121,7 @@ DOUBLE membership follows SQL numeric equality. Values representable in the deci
 
 ## Comparisons between columns
 
-Supported unquoted column names from the same table can be compared with `=`, `<>`, `!=`, `<`, `<=`, `>` or `>=`. INTEGER and BIGINT pairs use integer lanes. Dense integer comparisons can use SIMD. DOUBLE pairs and mixed supported numeric pairs use typed numeric lanes and retain the row engine's numeric comparison rules. VARCHAR and TEXT pairs use ordinal, case-sensitive text lanes with SQL binary ordering. Null in either operand makes an ordinary comparison unknown, so that row is not selected by the comparison alone. Unsupported types, expressions or collations use the row engine.
+Supported unquoted column names from the same table can be compared with `=`, `<>`, `!=`, `<`, `<=`, `>` or `>=`. Boolean pairs and INTEGER and BIGINT pairs use integer lanes. Dense integer comparisons can use SIMD. DOUBLE pairs and mixed supported numeric pairs use typed numeric lanes and retain the row engine's numeric comparison rules. VARCHAR and TEXT pairs use ordinal, case-sensitive text lanes with SQL binary ordering. Null in either operand makes an ordinary comparison unknown, so that row is not selected by the comparison alone. Unsupported types, expressions or collations use the row engine.
 
 ```sql
 SELECT device_id, temperature, minimum, maximum FROM sensor_readings
@@ -92,7 +146,7 @@ WHERE site ILIKE 'factory!_%' ESCAPE '!'
   AND device_id IS DISTINCT FROM 0;
 ```
 
-This includes a site such as `Factory_12`. A null site fails the filter. A null device ID passes the second condition because it differs from zero. Use `IS NOT DISTINCT FROM` to select equal values, including two nulls. Batch identity comparisons support a direct integer, DOUBLE or binary text column and a compatible literal on either side. Comparing to `NULL` uses the column validity mask.
+This includes a site such as `Factory_12`. A null site fails the filter. A null device ID passes the second condition because it differs from zero. Use `IS NOT DISTINCT FROM` to select equal values, including two nulls. Batch identity comparisons support a direct Boolean, integer, DOUBLE or binary text column and a compatible literal on either side. Comparing to `NULL` uses the column validity mask.
 
 The batch matcher retains candidate order and uses existing Unicode matching rules for supplementary characters. Simple ASCII patterns can use ordinal string operations. A case-insensitive prefix without surrogate code units can be folded once per query. A standalone `SIMILAR TO` expression is parsed once and evaluated without capturing matched strings. It keeps the row engine's pattern, input and operation limits. A compound predicate containing `SIMILAR TO` stays on the row engine to preserve short-circuit behavior at those limits. Dynamic pattern or escape operands, unsupported collations and malformed patterns also use row evaluation.
 
@@ -185,7 +239,7 @@ WHERE name <> 'retired' AND amount > 0
 ORDER BY amount DESC NULLS LAST, name ASC NULLS FIRST LIMIT 25 OFFSET 10;
 ```
 
-Ordering can use one or more direct stored integer, DOUBLE, VARCHAR or
+Ordering can use one or more direct stored Boolean, integer, DOUBLE, VARCHAR or
 TEXT columns, including mixed types. Each term has its own direction and null
 placement. Rows equal on all ORDER BY terms are SQL peers and retain their input
 order. Text keys are compared directly on retained rows. DOUBLE keys use the row
@@ -233,7 +287,7 @@ ANALYZE also reports the number of nonempty batches.
 
 ## Grouped aggregation
 
-Grouped aggregates can use direct integer, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Supported computed integer and DOUBLE arithmetic expressions can also be grouping keys and arguments to `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` and `COUNT(DISTINCT ...)`. Null key components group together. DOUBLE grouping uses the row engine comparison rules, including decimal normalization where applicable, so distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
+Grouped aggregates can use direct Boolean, integer, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Supported computed integer and DOUBLE arithmetic expressions can also be grouping keys and arguments to `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` and `COUNT(DISTINCT ...)`. Null key components group together. DOUBLE grouping uses the row engine comparison rules, including decimal normalization where applicable, so distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text or Boolean column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Boolean columns also support `SUM` and `AVG`. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
 
 For INTEGER `device_id`, `reading` and `active`, for example:
 
@@ -293,7 +347,7 @@ SELECT site, COUNT(*) FILTER (WHERE temperature BETWEEN minimum AND maximum)
 FROM sensor_readings GROUP BY site;
 ```
 
-A false or unknown aggregate filter does not contribute to that aggregate. For an empty filtered group, `COUNT` returns zero and `SUM`, `AVG`, `MIN` and `MAX` return null. `EXPLAIN` reports `scan, filter, aggregate filter, grouped aggregate` for the example when it is lowered. Without a query-level `WHERE`, the label omits `filter`. Unsupported predicates, computed aggregate arguments and unsupported reductions fall back to the row engine for the query.
+A false or unknown aggregate filter does not contribute to that aggregate. For an empty filtered group, `COUNT` returns zero and `SUM`, `AVG`, `MIN` and `MAX` return null. `EXPLAIN` reports `scan, filter, aggregate filter, grouped aggregate` for the example when it is lowered. Without a query-level `WHERE`, the label omits `filter`. Unsupported predicates, unsupported computed aggregate arguments and unsupported reductions fall back to the row engine for the query.
 
 Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Grouping sets and unsupported expression keys use the row engine. Unsupported aggregate arguments, aggregate filter predicates or unsupported distinct aggregates also fall back. Computed expressions in `WHERE` are not lowered. `EXPLAIN` shows whether the grouped aggregate was lowered.
 

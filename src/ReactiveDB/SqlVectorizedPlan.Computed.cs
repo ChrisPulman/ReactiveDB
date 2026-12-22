@@ -38,7 +38,15 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="right">Right calculation kind.</param>
     /// <param name="operation">Binary operator.</param>
     /// <returns>The promoted type, or null for a scalar fallback.</returns>
-    private static SqlVectorizedKind? Promote(SqlVectorizedKind? left, SqlVectorizedKind? right, string operation)
+    private static SqlVectorizedKind? Promote(SqlVectorizedKind? left, SqlVectorizedKind? right, string operation) =>
+        left == SqlVectorizedKind.Boolean || right == SqlVectorizedKind.Boolean ? null : PromoteNumeric(left, right, operation);
+
+    /// <summary>Applies numeric promotion after excluding Boolean lanes.</summary>
+    /// <param name="left">Left calculation kind.</param>
+    /// <param name="right">Right calculation kind.</param>
+    /// <param name="operation">Binary operator.</param>
+    /// <returns>The promoted type, or null for a scalar fallback.</returns>
+    private static SqlVectorizedKind? PromoteNumeric(SqlVectorizedKind? left, SqlVectorizedKind? right, string operation)
     {
         if (operation == "/" || left == SqlVectorizedKind.Double || right == SqlVectorizedKind.Double)
         {

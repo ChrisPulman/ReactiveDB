@@ -22,6 +22,9 @@ internal sealed partial class SqlAggregate<T>
     /// <summary>Collect values including nulls.</summary>
     private const string ListOperation = "LIST";
 
+    /// <summary>True when every present input is true.</summary>
+    private const string AllOperation = "BOOL_AND";
+
     /// <summary>Counts accepted rows.</summary>
     private const string CountOperation = "COUNT";
 
@@ -871,7 +874,13 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Identifies reductions that accept a complete Boolean predicate.</summary>
         /// <param name="operation">Function name.</param>
         /// <returns>Whether predicate binding applies.</returns>
-        private static bool IsBoolean(string operation) => operation is "COUNTIF" or "COUNT_IF" or "BOOL_AND" or "BOOL_OR";
+        private static bool IsBoolean(string operation) => operation is "COUNTIF" or "COUNT_IF" or AllOperation or "BOOL_OR";
+
+        /// <summary>Recognizes either stored spelling without allocating a normalized copy.</summary>
+        /// <param name="type">Declared column type.</param>
+        /// <returns>Whether the selector returns Boolean values.</returns>
+        private static bool IsBooleanColumn(string? type) =>
+            string.Equals(type, "BOOLEAN", StringComparison.OrdinalIgnoreCase) || string.Equals(type, "BOOL", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>Checks JSON aggregate names.</summary>
         /// <param name="operation">Aggregate name.</param>
@@ -1195,13 +1204,19 @@ internal sealed partial class SqlAggregate<T>
         /// <returns>Bound Boolean reduction.</returns>
         private Projection BindBoolean(string operation, string argument, Dictionary<string, Func<T, object?>> columns, bool distinct, Func<T, bool?>? filter)
         {
+            var reduction = operation == AllOperation ? "MIN" : "MAX";
+            if (operation is AllOperation or "BOOL_OR" && columns.TryGetValue(argument, out var read) && IsBooleanColumn(SqlTypeInspection.Declaration(read)))
+            {
+                return new(reduction, read, distinct, filter);
+            }
+
             var evaluate = new SqlPredicate<T>(new SqlExpression<T>(argument, columns, true) { Outer = Outer }, SqlComparison.Values, false).Bind();
             if (operation is "COUNTIF" or "COUNT_IF")
             {
                 return new(CountOperation, row => evaluate(row) == true ? SqlComparison.Box(true) : null, distinct, filter);
             }
 
-            return new(operation == "BOOL_AND" ? "MIN" : "MAX", SqlDeclaredReader<T>.Bind(row => SqlComparison.Box(evaluate(row)), "BOOLEAN"), distinct, filter);
+            return new(reduction, SqlDeclaredReader<T>.Bind(row => SqlComparison.Box(evaluate(row)), "BOOLEAN"), distinct, filter);
         }
 
         /// <summary>Disables endpoint reductions when evaluating a transformed argument.</summary>

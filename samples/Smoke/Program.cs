@@ -130,6 +130,8 @@ if (window["previous"] is not 0L || window["rolling"] is not 1M || window["prior
     return 1;
 }
 
+await Smoke.BooleanChecks.VerifyAsync().ConfigureAwait(false);
+
 var directory = Directory.CreateTempSubdirectory();
 
 try
