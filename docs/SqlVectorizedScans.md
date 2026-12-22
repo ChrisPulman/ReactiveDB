@@ -20,9 +20,40 @@ publishing each buffered result. Each enumeration borrows its own numeric, text,
 cancellation, failure and early disposal clear and return them to the pool.
 Published result rows remain independent of subsequent batches.
 
+## Integer storage
+
+The batch engine widens `TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `UTINYINT`,
+`USMALLINT` and `UINTEGER` to signed 64-bit lanes. This covers the entire
+`UINTEGER` range through 4,294,967,295. Direct projections, group keys and
+`MIN` and `MAX` results keep the stored CLR type. Nulls are tracked separately.
+`UBIGINT` and wider integers still use the row engine for these reductions.
+
+```sql
+CREATE TABLE packets (channel UTINYINT, signal SMALLINT, sequence_id UINTEGER);
+INSERT INTO packets VALUES (255, -91, 4294967295), (255, NULL, 7);
+SELECT channel, MIN(signal), MAX(sequence_id)
+FROM packets WHERE sequence_id > 0 GROUP BY channel;
+```
+
+### Telemetry measurements
+
+`SqlVectorizedSmallIntegerBenchmarks` filters 65,536 packets by unsigned
+device ID and signed temperature, then counts samples and sums humidity and
+temperature. Setup verifies both the results and the selected operators.
+
+| Execution | Mean | Managed allocation per query |
+| --- | ---: | ---: |
+| Row engine | 7.556 ms | 59.93 KB |
+| Scalar batches | 5.273 ms | 67.74 KB |
+| Automatic batches | 4.822 ms | 67.74 KB |
+
+This Windows x64 .NET 10 BenchmarkDotNet in-process run used three warmups
+and six measured iterations. Automatic batching took about 36% less time
+and allocated 7.81 KB more per query on this workload.
+
 ## Membership and negation filters
 
-A direct INTEGER or BIGINT column can use a nonempty list of integral literals in `IN` or `NOT IN`. A DOUBLE column accepts supported numeric literals, and a VARCHAR or TEXT column accepts quoted string literals under binary comparison. Lists can include `NULL`. Supported comparisons, null checks and membership predicates can be combined with nested `NOT`, `AND`, `OR` and parentheses. `NOT BETWEEN` selects values outside the inclusive bounds.
+A direct integer column listed above can use a nonempty list of integral literals in `IN` or `NOT IN`. A DOUBLE column accepts supported numeric literals, and a VARCHAR or TEXT column accepts quoted string literals under binary comparison. Lists can include `NULL`. Supported comparisons, null checks and membership predicates can be combined with nested `NOT`, `AND`, `OR` and parentheses. `NOT BETWEEN` selects values outside the inclusive bounds.
 
 ```sql
 SELECT device_id, site, temperature FROM sensor_readings
@@ -44,7 +75,7 @@ WHERE site ILIKE 'factory!_%' ESCAPE '!'
   AND device_id IS DISTINCT FROM 0;
 ```
 
-This includes a site such as `Factory_12`. A null site fails the filter. A null device ID passes the second condition because it differs from zero. Use `IS NOT DISTINCT FROM` to select equal values, including two nulls. Batch identity comparisons support a direct INTEGER, BIGINT, DOUBLE or binary text column and a compatible literal on either side. Comparing to `NULL` uses the column validity mask.
+This includes a site such as `Factory_12`. A null site fails the filter. A null device ID passes the second condition because it differs from zero. Use `IS NOT DISTINCT FROM` to select equal values, including two nulls. Batch identity comparisons support a direct integer, DOUBLE or binary text column and a compatible literal on either side. Comparing to `NULL` uses the column validity mask.
 
 The batch matcher retains candidate order and uses existing Unicode matching rules for supplementary characters. Simple ASCII patterns can use ordinal string operations. A case-insensitive prefix without surrogate code units can be folded once per query. A standalone `SIMILAR TO` expression is parsed once and evaluated without capturing matched strings. It keeps the row engine's pattern, input and operation limits. A compound predicate containing `SIMILAR TO` stays on the row engine to preserve short-circuit behavior at those limits. Dynamic pattern or escape operands, unsupported collations and malformed patterns also use row evaluation.
 
@@ -64,7 +95,7 @@ The LIKE difference falls within measurement variability. The batch runs allocat
 ## Computed numeric projections
 
 Direct-table scans can also batch binary arithmetic projections, including ordered scans with supported ordering keys. Operands
-may be direct INTEGER, BIGINT or DOUBLE columns, numeric literals (int, long,
+may be direct integer or DOUBLE columns, numeric literals (int, long,
 double or decimal), or supported nested expressions. Each `+`, `-`, `*` or `/`
 node must produce DOUBLE: addition, subtraction and multiplication need a DOUBLE
 operand, while division produces DOUBLE even with integral operands. For example:
@@ -98,7 +129,7 @@ WHERE name <> 'retired' AND amount > 0
 ORDER BY amount DESC NULLS LAST, name ASC NULLS FIRST LIMIT 25 OFFSET 10;
 ```
 
-Ordering can use one or more direct stored INTEGER, BIGINT, DOUBLE, VARCHAR or
+Ordering can use one or more direct stored integer, DOUBLE, VARCHAR or
 TEXT columns, including mixed types. Each term has its own direction and null
 placement. Rows equal on all ORDER BY terms are SQL peers and retain their input
 order. Text keys are compared directly on retained rows. DOUBLE keys use the row
@@ -146,7 +177,7 @@ ANALYZE also reports the number of nonempty batches.
 
 ## Grouped aggregation
 
-Grouped aggregates can use direct INTEGER, BIGINT, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Null key components group together. DOUBLE grouping uses the row engine comparison rules, including decimal normalization where applicable, so distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
+Grouped aggregates can use direct integer, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Null key components group together. DOUBLE grouping uses the row engine comparison rules, including decimal normalization where applicable, so distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
 
 For an IoT readings table with INTEGER `device_id`, TEXT `site` and DOUBLE `temperature`, a query can group by all three kinds of key.
 

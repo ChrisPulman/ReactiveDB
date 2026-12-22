@@ -269,7 +269,16 @@ internal sealed class SqlVectorizedScan : IDisposable
             }
             else
             {
-                _integers[slot][row] = kind == SqlVectorizedKind.Int32 ? (int)value : (long)value;
+                _integers[slot][row] = kind switch
+                {
+                    SqlVectorizedKind.Int32 => (int)value,
+                    SqlVectorizedKind.Int8 => (sbyte)value,
+                    SqlVectorizedKind.Int16 => (short)value,
+                    SqlVectorizedKind.UInt8 => (byte)value,
+                    SqlVectorizedKind.UInt16 => (ushort)value,
+                    SqlVectorizedKind.UInt32 => (uint)value,
+                    _ => (long)value,
+                };
             }
         }
     }

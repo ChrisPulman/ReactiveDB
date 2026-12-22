@@ -14,6 +14,11 @@ public sealed class SqlVectorizedNumericKeyTests
     {
         object?[] integers = [null, int.MinValue, -1, 0, 1, int.MaxValue];
         object?[] longs = [null, long.MinValue, -1L, 0L, 1L, long.MaxValue];
+        await CheckDomain(SqlVectorizedKind.Int8, [null, sbyte.MinValue, (sbyte)0, sbyte.MaxValue]);
+        await CheckDomain(SqlVectorizedKind.UInt8, [null, byte.MinValue, byte.MaxValue]);
+        await CheckDomain(SqlVectorizedKind.Int16, [null, short.MinValue, (short)0, short.MaxValue]);
+        await CheckDomain(SqlVectorizedKind.UInt16, [null, ushort.MinValue, ushort.MaxValue]);
+        await CheckDomain(SqlVectorizedKind.UInt32, [null, uint.MinValue, (uint)int.MaxValue, uint.MaxValue]);
         await CheckDomain(SqlVectorizedKind.Int32, integers);
         await CheckDomain(SqlVectorizedKind.Int64, longs);
     }
