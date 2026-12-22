@@ -50,6 +50,16 @@ public sealed class SqlVectorizedNumericKeyTests
         await Assert.That(() => key.Compare(row, row)).Throws<InvalidOperationException>();
     }
 
+    /// <summary>Unrecognized scan kinds cannot silently reinterpret integer values.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LoadPage_UnknownKind_RejectsInvalidBinding()
+    {
+        using var scan = new SqlVectorizedScan([(0, (SqlVectorizedKind)int.MaxValue)]);
+        SqlRecord[] page = [new(1, [1U])];
+        await Assert.That(() => scan.LoadPage(page, 0)).Throws<InvalidOperationException>();
+    }
+
     /// <summary>Compares every pair at a nonzero offset, including nulls and distinct record identities.</summary>
     /// <param name="kind">Stored numeric lane type.</param>
     /// <param name="values">Values in that lane's domain.</param>

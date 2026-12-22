@@ -248,6 +248,7 @@ internal sealed class SqlVectorizedScan : IDisposable
     /// <summary>Copies stored record lanes.</summary>
     /// <param name="values">Stored record values.</param>
     /// <param name="row">Batch row.</param>
+    /// <exception cref="InvalidOperationException">The plan supplied an unknown storage kind.</exception>
     private void Read(object?[] values, int row)
     {
         for (var slot = 0; slot < _columns.Length; slot++)
@@ -259,27 +260,76 @@ internal sealed class SqlVectorizedScan : IDisposable
             }
 
             _validity[slot][row / VectorColumns.BitsPerWord] |= 1UL << (row % VectorColumns.BitsPerWord);
-            if (kind == SqlVectorizedKind.Text)
+            Store(slot, row, kind, value);
+        }
+    }
+
+    /// <summary>Unboxes one non-null value according to the bound column.</summary>
+    /// <param name="slot">Column position.</param>
+    /// <param name="row">Batch position.</param>
+    /// <param name="kind">Stored type.</param>
+    /// <param name="value">Non-null stored value.</param>
+    /// <exception cref="InvalidOperationException">The plan supplied an unknown storage kind.</exception>
+    private void Store(int slot, int row, SqlVectorizedKind kind, object value)
+    {
+        switch (kind)
+        {
+            case SqlVectorizedKind.Int32:
             {
-                _texts[slot][row] = (string)value;
+                _integers[slot][row] = (int)value;
+                break;
             }
-            else if (kind == SqlVectorizedKind.Double)
+
+            case SqlVectorizedKind.Int64:
+            {
+                _integers[slot][row] = (long)value;
+                break;
+            }
+
+            case SqlVectorizedKind.Double:
             {
                 _doubles[slot][row] = (double)value;
+                break;
             }
-            else
+
+            case SqlVectorizedKind.Text:
             {
-                _integers[slot][row] = kind switch
-                {
-                    SqlVectorizedKind.Int32 => (int)value,
-                    SqlVectorizedKind.Int8 => (sbyte)value,
-                    SqlVectorizedKind.Int16 => (short)value,
-                    SqlVectorizedKind.UInt8 => (byte)value,
-                    SqlVectorizedKind.UInt16 => (ushort)value,
-                    SqlVectorizedKind.UInt32 => (uint)value,
-                    _ => (long)value,
-                };
+                _texts[slot][row] = (string)value;
+                break;
             }
+
+            case SqlVectorizedKind.Int8:
+            {
+                _integers[slot][row] = (sbyte)value;
+                break;
+            }
+
+            case SqlVectorizedKind.Int16:
+            {
+                _integers[slot][row] = (short)value;
+                break;
+            }
+
+            case SqlVectorizedKind.UInt8:
+            {
+                _integers[slot][row] = (byte)value;
+                break;
+            }
+
+            case SqlVectorizedKind.UInt16:
+            {
+                _integers[slot][row] = (ushort)value;
+                break;
+            }
+
+            case SqlVectorizedKind.UInt32:
+            {
+                _integers[slot][row] = (uint)value;
+                break;
+            }
+
+            default:
+                throw new InvalidOperationException("Unsupported vectorized scan type.");
         }
     }
 
