@@ -71,22 +71,22 @@ internal static class SqlQuotient
             throw new FormatException($"{name} requires two arguments.");
         }
 
-        Func<T, object?> reader = row => Evaluate(name, args[0](row), args[1](row));
         if (name is not (Divide or "MOD"))
         {
-            return reader;
+            return row => Evaluate(name, args[0](row), args[1](row));
         }
 
-        return SqlGetTypeMetadata.Binary(args[0], args[1], name == Divide ? "//" : "%", reader, inspection: false);
+        var expression = new SqlBinaryReader<T>(args[0], args[1], name == Divide ? "//" : "%");
+        return SqlGetTypeMetadata.Binary(args[0], args[1], expression.Operation, expression.ReadQuotient, inspection: false);
     }
 
     /// <summary>Computes the selected quotient or remainder.</summary>
-    /// <param name="name">Function name.</param>
+    /// <param name="name">Binary operator or floating function name.</param>
     /// <param name="left">Dividend.</param>
     /// <param name="right">Divisor.</param>
     /// <returns>Computed numeric value.</returns>
     /// <exception cref="FormatException">An operand is not numeric.</exception>
-    private static object? Evaluate(string name, object? left, object? right)
+    internal static object? Evaluate(string name, object? left, object? right)
     {
         if (left is null || right is null)
         {
@@ -98,12 +98,7 @@ internal static class SqlQuotient
             throw new FormatException("Quotients require numeric arguments.");
         }
 
-        if (name is Divide or "MOD")
-        {
-            return SqlMath.Binary(left, right, name == Divide ? "//" : "%");
-        }
-
-        return Floating(name, left, right);
+        return name is "//" or "%" ? SqlMath.Binary(left, right, name) : Floating(name, left, right);
     }
 
     /// <summary>Applies floor division or a divisor-signed remainder.</summary>
@@ -129,8 +124,9 @@ internal static class SqlQuotient
     /// <param name="b">Divisor.</param>
     /// <param name="operation">Operator.</param>
     /// <returns>Exact quotient or remainder.</returns>
+    /// <exception cref="OverflowException">The signed quotient is outside the operand width.</exception>
     private static object? Compute<T>(T a, T b, string operation)
-        where T : IBinaryInteger<T>
+        where T : IBinaryInteger<T>, IMinMaxValue<T>
     {
         if (T.IsZero(b))
         {
@@ -139,6 +135,11 @@ internal static class SqlQuotient
 
         if (operation == "//")
         {
+            if (a == T.MinValue && T.IsNegative(b) && b == -T.One)
+            {
+                throw new OverflowException();
+            }
+
             return checked(a / b);
         }
 

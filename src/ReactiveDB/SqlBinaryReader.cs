@@ -25,4 +25,11 @@ internal sealed class SqlBinaryReader<T>(Func<T, object?> left, Func<T, object?>
     /// <returns>Arithmetic result, including SQL null.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal object? Read(T row) => SqlMath.Binary(Left(row), Right(row), Operation);
+
+    /// <summary>Validates and evaluates the DIVIDE and MOD function forms.</summary>
+    /// <param name="row">Input row.</param>
+    /// <returns>Numeric quotient, remainder or SQL null.</returns>
+    /// <exception cref="FormatException">An argument is not numeric.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal object? ReadQuotient(T row) => SqlQuotient.Evaluate(Operation, Left(row), Right(row));
 }

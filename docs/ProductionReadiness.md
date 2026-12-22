@@ -278,12 +278,13 @@ R18 [column comparisons](SqlVectorizedScans.md#comparisons-between-columns) now 
 
 ### Computed SQL projections
 
-R18 now evaluates eligible [DOUBLE arithmetic](SqlVectorizedScans.md#computed-numeric-projections)
-in table scans, including nullable inputs, selected rows, supported ordering and paging.
-The binder checks promotion at every operator. Checked integer subexpressions and
-unsupported operand types use the row engine. Each enumeration owns its arithmetic
-buffers. The remaining operator matrix, including joins, windows and recursive
-operators, still needs evidence.
+R18 evaluates [checked integer and DOUBLE arithmetic](SqlVectorizedScans.md#computed-numeric-projections)
+in projections and ordering keys. The batch engine accepts `//`, `%`, `DIVIDE` and
+`MOD`, checks promotion at each operator and preserves matching integer types.
+Tests cover zero divisors, signed limits, nulls, nested arithmetic, pagination,
+peer groups, cancelled enumeration and concurrent replay. Unsupported numeric
+types retain row execution. Joins, windows, recursive operators and external
+sorting still need batch execution and verification.
 
 R18 also lowers direct DOUBLE grouping keys and distinct counts, including
 mixed nullable keys and filtered batches. [Grouping tests](../tests/ReactiveDB.Tests/SqlVectorizedDoubleTieTests.cs)

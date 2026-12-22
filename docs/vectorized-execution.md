@@ -41,7 +41,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | IS DISTINCT FROM and IS NOT DISTINCT FROM | Comparison and validity selections | Row engine | Direct integral, DOUBLE and binary text columns versus a literal | `SqlVectorizedIntegerIdentityTests`, `SqlVectorizedDoubleIdentityTests`, `SqlVectorizedTextIdentityTests` | Scan cancellation tests | `SqlIdentityBenchmarks` |
 | Filter: other predicates (unsupported expressions, linguistic text comparisons, dynamic patterns, compound regular expressions, subqueries) | None | Row engine | n/a | Row engine suites | Row engine suites | n/a |
 | Direct column projection | Typed scan with optional predicate and page | Row engine | Yes | `SqlVectorizedSelectTests` | `SqlVectorizedSelectTests` | `SqlVectorizedScanBenchmarks` |
-| Computed numeric projection | Direct-table scan with checked integer and DOUBLE arithmetic, optional predicate, ordering and page | Row engine | Yes, for supported ordering keys | `SqlComputedKernelTests`, `SqlComputedArithmeticTests` | Scan cancellation checks | `SqlComputedBenchmarks`, `SqlIntegerBatchBenchmarks` |
+| Computed numeric projection | Direct-table scan with checked integer and DOUBLE arithmetic, including lane-specific `//` quotient and `%` remainder, optional predicate, ordering and page | Row engine | Yes, for supported expressions in every ordering-key position | `SqlComputedKernelTests`, `SqlComputedArithmeticTests` | Scan cancellation checks | `SqlComputedBenchmarks`, `SqlIntegerBatchBenchmarks` |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX` over `int` batches | SIMD, `IntegerBatchReductionExtensions`, `NullableIntegerBatchReductionExtensions` (public) | Scalar loops in tests | No | `IntegerBatchReductionTests`, `NullableIntegerBatchTests` | Same | `IntegerBatchReductionBenchmarks`, `NullableIntegerBatchBenchmarks` |
 | Aggregate: closed-form `SUM/COUNT/MIN/MAX/AVG` over a whole or `BETWEEN`-filtered series | Endpoint arithmetic, `SqlSeries.Reduction.cs` | Row aggregation | Yes | `SqlSeriesTests`, `SqlSeriesBetweenTests` | Same | `SeriesReductionBenchmarks` |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX/AVG` over nullable `long` | SIMD with exact 128-bit sums (signed high and unsigned low lane halves). Constant and unselected sequence columns use closed forms | `VectorExecution.Scalar` | Yes, integer columns, and `COUNT(*)` | `VectorAggregateTests` (also against an independent `Int128` reference), `VectorRepresentationTests` (OPTIMIZER-07) | `VectorCancellationTests` | `VectorAllocationTests`, `VectorAggregateBenchmarks` |
@@ -135,13 +135,25 @@ Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the ro
 
 Supported direct projections can order by multiple direct integer, DOUBLE, VARCHAR or TEXT columns, including mixed types. Each term retains its direction and null placement. Rows equal on every SQL ordering key are peers. Their input order is preserved, including when selecting a bounded page. Unsupported ordering terms fall back to the row engine.
 
-Supported computed integer and DOUBLE expressions and projection aliases can be primary or
-secondary ordering keys, including hidden expressions. They can be combined with
+Supported computed integer and DOUBLE expressions and projection aliases can appear in
+every ordering-key position, including hidden expressions. They can be combined with
 direct stored-column keys in full sorts, bounded top-N pages and WITH TIES.
 Projected and ordering calculations share a 64-step budget. Unsupported expressions
 and plans exceeding the budget retain the row engine. Retained computed values
 use pooled storage. The eligible arithmetic and detailed ordering limits are in
 [vectorized scans](SqlVectorizedScans.md).
+
+Computed arithmetic includes `//` and `%` over integer and DOUBLE operands.
+Integer division truncates toward zero and a zero integer divisor yields SQL
+null. A DOUBLE operand selects floating-point division for `//`, preserving
+fractional quotients, infinities and NaN. Remainders follow the dividend's sign.
+The same rules apply in projections, aliases and hidden ordering expressions
+at every ordering position.
+
+The batch engine evaluates integer quotient and remainder and DOUBLE remainder
+one lane at a time. DOUBLE division uses SIMD when available in vector mode.
+The validity bitmap tracks nulls and a separate error bitmap defers overflow
+until a selected row or an ordering comparison needs that result.
 
 A bounded, non-percent `LIMIT` or `FETCH` without `WITH TIES` uses a heap when `limit + offset` is less than `int.MaxValue`. EXPLAIN reports `top n`. Unbounded ordering, `WITH TIES`, and bounds where `limit + offset` is at least `int.MaxValue` use an in-memory sort, reported as `sort`. Ordered percentages strictly between 0% and 100% sort in memory before applying the percentage. A 0% limit exits without scanning and 100% uses the unbounded path. The full sort retains rows in memory and can therefore grow with the input.
 

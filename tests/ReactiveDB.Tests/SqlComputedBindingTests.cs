@@ -15,7 +15,7 @@ public sealed class SqlComputedBindingTests
     [Test]
     [Arguments(0, 1, "+")]
     [Arguments(1, 0, "+")]
-    [Arguments(1, 1, "%")]
+    [Arguments(1, 1, "unsupported")]
     public async Task InvalidKernel(int right, int output, string operation) =>
         await Assert.That(() => SqlComputedKernel.Evaluate([1D], new double[right], new double[output], operation, VectorExecution.Scalar)).Throws<ArgumentException>();
 

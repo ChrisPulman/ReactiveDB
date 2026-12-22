@@ -14,7 +14,7 @@ public sealed class SqlComputedSortFallbackTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("SELECT id FROM t ORDER BY abs(a - 2) NULLS LAST, id", "id=Int32:3;\nid=Int32:4;\nid=Int32:1;\nid=Int32:2;\nid=Int32:5;\n", "none")]
-    [Arguments("SELECT id FROM t ORDER BY a % 2 NULLS LAST, id", "id=Int32:3;\nid=Int32:4;\nid=Int32:1;\nid=Int32:2;\nid=Int32:5;\n", "none")]
+    [Arguments("SELECT id FROM t ORDER BY a % 2 NULLS LAST, id", "id=Int32:3;\nid=Int32:4;\nid=Int32:1;\nid=Int32:2;\nid=Int32:5;\n", "scan, sort, projection")]
     [Arguments("SELECT id FROM t ORDER BY a NULLS LAST, b + 1 DESC, id", "id=Int32:1;\nid=Int32:2;\nid=Int32:4;\nid=Int32:3;\nid=Int32:5;\n", "scan, sort, projection")]
     [Arguments("SELECT id FROM t ORDER BY a NULLS LAST, b + 1 DESC, id LIMIT 2 OFFSET 1", "id=Int32:2;\nid=Int32:4;\n", "scan, top n, projection")]
     [Arguments("SELECT id FROM t ORDER BY d NULLS LAST, b + 1 DESC, id", "id=Int32:1;\nid=Int32:2;\nid=Int32:4;\nid=Int32:3;\nid=Int32:5;\n", "scan, sort, projection")]

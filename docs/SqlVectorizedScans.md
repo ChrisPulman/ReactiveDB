@@ -116,7 +116,10 @@ may be direct integer or DOUBLE columns, numeric literals (int, long,
 double or decimal), or supported nested expressions. Addition, subtraction and multiplication
 use checked 32-bit integers for narrow integer inputs and INTEGER. A BIGINT
 or UINTEGER operand promotes the operation to checked 64-bit arithmetic.
-A DOUBLE operand or division promotes that node to DOUBLE. For example
+A DOUBLE operand or `/` division promotes that node to DOUBLE. The `//` and
+`%` operators are also supported for all the batch integer widths listed above
+and for DOUBLE, both in projections and computed ordering keys. The functions
+`DIVIDE` and `MOD` use the same batch instructions. For example
 
 ```sql
 SELECT a, (d + b) * 2 AS scaled, (b - a) / 2 AS ratio, a * 10 + 1 AS tick
@@ -128,7 +131,20 @@ computed outputs can be mixed, including repeated output expressions. Supported
 filters and unordered paging apply in source order. The binder allows up to 64 input and operator steps across calculated outputs. Larger expressions use the row engine. EXPLAIN reports
 `scan, computed projection`, or `scan, filter, computed projection` with a filter.
 
-In the example, subtraction happens before floating point conversion.
+Integer `//` truncates toward zero and `%` returns the corresponding remainder.
+When both integer operands have the same type, these operators preserve that
+width in the result. Mixed widths follow the usual numeric promotion rules.
+A null operand produces SQL null, as does a zero divisor with integer operands.
+A signed minimum divided by negative one can overflow, while its remainder is zero. DOUBLE
+operations follow IEEE floating-point behavior, including infinities and NaN
+for zero divisors. With DOUBLE inputs, `//` retains fractional results.
+
+```sql
+SELECT a // b AS quotient, a % b AS remainder
+FROM t ORDER BY a % b NULLS LAST;
+```
+
+In the first example, subtraction happens before floating point conversion.
 This preserves small differences between large integer readings. A nested
 integer operation can overflow even if the final result would fit.
 The evaluator records failures in a bitmap on the first overflow. Reading
@@ -140,6 +156,22 @@ Casts, exact decimal calculations and unsupported computed expressions
 retain row execution. The scalar and vector kernels process batches of at
 most 2048 values. `SqlComputedBenchmarks` and `SqlIntegerBatchBenchmarks`
 compare execution paths.
+
+### Quotient and remainder measurements
+
+`BatchQuotientBenchmarks` materializes 4,096 rows with an INTEGER quotient,
+an INTEGER remainder and a DOUBLE remainder. A local .NET 10 Windows x64
+run used three warmups and six measurement iterations.
+
+| Execution | Mean per query | Allocated per query |
+| --- | ---: | ---: |
+| Row | 834.3 µs | 722.41 KB |
+| Scalar batch | 698.1 µs | 726.43 KB |
+| Vector batch | 675.2 µs | 725.81 KB |
+
+Both batch modes used slightly more memory and completed faster in this run.
+These three operations run per lane in both modes. The timing difference
+between batch modes does not demonstrate SIMD acceleration.
 
 ## Text filters and ordered pages
 

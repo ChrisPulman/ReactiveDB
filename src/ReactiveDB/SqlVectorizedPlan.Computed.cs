@@ -47,8 +47,20 @@ internal sealed partial class SqlVectorizedPlan
             return null;
         }
 
-        return left == SqlVectorizedKind.Int64 || right == SqlVectorizedKind.Int64 ? SqlVectorizedKind.Int64 : SqlVectorizedKind.Int32;
+        if (left == right && IsQuotient(operation))
+        {
+            return left;
+        }
+
+        return Wide(left.Value) || Wide(right.Value) ? SqlVectorizedKind.Int64 : SqlVectorizedKind.Int32;
+
+        static bool Wide(SqlVectorizedKind kind) => kind is SqlVectorizedKind.Int64 or SqlVectorizedKind.UInt32;
     }
+
+    /// <summary>Checks operations that retain matching integer widths.</summary>
+    /// <param name="operation">Arithmetic token.</param>
+    /// <returns>Whether both inputs can retain their declared type.</returns>
+    private static bool IsQuotient(string operation) => operation is "//" or "%";
 
     /// <summary>Creates independent storage for each enumeration.</summary>
     /// <returns>Temporary storage or null for direct projections.</returns>
@@ -86,7 +98,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Step index or minus one to retain scalar execution.</returns>
     private int BindCalculation<T>(SqlBinaryReader<T> expression, int depth)
     {
-        if (depth >= MaximumSteps || expression.Operation is not ("+" or "-" or "*" or "/"))
+        if (depth >= MaximumSteps || (expression.Operation is not ("+" or "-" or "*" or "/") && !IsQuotient(expression.Operation)))
         {
             return -1;
         }
@@ -125,18 +137,7 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         var slot = Slot(reader, false);
-        if (slot < 0)
-        {
-            return -1;
-        }
-
-        var sourceKind = _columns[slot].Kind switch
-        {
-            SqlVectorizedKind.Int64 or SqlVectorizedKind.UInt32 => SqlVectorizedKind.Int64,
-            SqlVectorizedKind.Double => SqlVectorizedKind.Double,
-            _ => SqlVectorizedKind.Int32,
-        };
-        return AddStep(new(null, slot, -1, sourceKind, 0));
+        return slot < 0 ? -1 : AddStep(new(null, slot, -1, _columns[slot].Kind, 0));
     }
 
     /// <summary>Appends a bounded instruction.</summary>

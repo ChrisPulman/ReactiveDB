@@ -41,7 +41,7 @@ internal sealed partial class SqlComputedBatch
     private ReadOnlySpan<double> Promote(int index, int count)
     {
         var values = _values.AsSpan(index * Capacity, count);
-        if (_steps[index].Kind is SqlVectorizedKind.Int32 or SqlVectorizedKind.Int64)
+        if (_steps[index].Kind is not null and not SqlVectorizedKind.Double)
         {
             var integers = MemoryMarshal.Cast<double, long>(values);
             for (var lane = 0; lane < count; lane++)
