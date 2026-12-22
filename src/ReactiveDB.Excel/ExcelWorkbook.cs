@@ -2,9 +2,11 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Globalization;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -27,6 +29,9 @@ public static class ExcelWorkbook
 
     /// <summary>Maximum uncompressed bytes in a package.</summary>
     private const long MaximumBytes = 128 * 1024 * 1024;
+
+    /// <summary>Characters prohibited in worksheet names.</summary>
+    private static readonly SearchValues<char> Forbidden = SearchValues.Create(":\\/?*[]\r\n\t");
 
     /// <summary>Reads the first worksheet.</summary>
     /// <param name="stream">Caller-owned XLSX stream.</param>
@@ -60,11 +65,121 @@ public static class ExcelWorkbook
         return ReadCoreAsync(stream, sheetName, cancellationToken);
     }
 
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <returns>The asynchronous export.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows) =>
+        WriteAsync(stream, rows, "Sheet1", CancellationToken.None);
+
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <param name="cancellationToken">Cancellation for enumeration and output.</param>
+    /// <returns>The asynchronous export.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows, CancellationToken cancellationToken) =>
+        WriteAsync(stream, rows, "Sheet1", cancellationToken);
+
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <returns>The asynchronous export.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName) =>
+        WriteAsync(stream, rows, sheetName, CancellationToken.None);
+
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <param name="cancellationToken">Cancellation for enumeration and output.</param>
+    /// <returns>The asynchronous export.</returns>
+    /// <exception cref="ArgumentException">The workbook input is invalid.</exception>
+    public static Task WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sheetName);
+        if (!stream.CanWrite)
+        {
+            throw new ArgumentException("The destination must be writable.", nameof(stream));
+        }
+
+        if (sheetName.Length > 31 || sheetName[0] == '\'' || sheetName[^1] == '\'' || sheetName.AsSpan().ContainsAny(Forbidden))
+        {
+            throw new ArgumentException("Invalid worksheet name.", nameof(sheetName));
+        }
+
+        _ = XmlConvert.VerifyXmlChars(sheetName);
+        return WriteCoreAsync(stream, rows, sheetName, cancellationToken);
+    }
+
+    /// <summary>Writes worksheet data in bounded chunks.</summary>
+    /// <param name="stream">Destination.</param>
+    /// <param name="rows">Source rows.</param>
+    /// <param name="sheetName">Validated worksheet name.</param>
+    /// <param name="cancellationToken">Export cancellation.</param>
+    /// <returns>The asynchronous export.</returns>
+    /// <exception cref="ArgumentException">The workbook input is invalid.</exception>
+    private static async Task WriteCoreAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName, CancellationToken cancellationToken)
+    {
+        const int chunkSize = 8192;
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
+        await ExcelParts.WriteAsync(archive, sheetName, cancellationToken).ConfigureAwait(false);
+        var entry = archive.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
+        await using var output = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var writer = new StreamWriter(output, Encoding.UTF8, chunkSize, leaveOpen: true);
+        var buffer = new StringBuilder(chunkSize);
+        _ = buffer.Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
+        var count = 0;
+        await using var cursor = rows.GetAsyncEnumerator(cancellationToken);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var row = cursor.Current;
+            count++;
+            if (row is null || row.Length > MaximumColumns || count > MaximumRows)
+            {
+                throw new ArgumentException("Missing row or worksheet dimensions exceeded.", nameof(rows));
+            }
+
+            _ = buffer.Append("<row>");
+            foreach (var cell in row)
+            {
+                ExcelCells.Append(buffer, cell);
+                if (buffer.Length < chunkSize)
+                {
+                    continue;
+                }
+
+                await writer.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+                _ = buffer.Clear();
+            }
+
+            _ = buffer.Append("</row>");
+            if (buffer.Length < chunkSize)
+            {
+                continue;
+            }
+
+            await writer.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+            _ = buffer.Clear();
+        }
+
+        _ = buffer.Append("</sheetData></worksheet>");
+        await writer.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Reads physical worksheet rows, preserving missing cells as null.</summary>
     /// <param name="stream">Readable, seekable XLSX stream, left open.</param>
     /// <param name="sheetName">Sheet name, or null for the first sheet.</param>
     /// <param name="cancellationToken">Cancellation between XML operations.</param>
-    /// <returns>Rows of strings, booleans, decimals or null values.</returns>
+    /// <returns>Rows of strings, booleans, decimals, doubles or null values.</returns>
     /// <exception cref="InvalidDataException">Workbook data is invalid.</exception>
     private static async IAsyncEnumerable<object?[]> ReadCoreAsync(
         Stream stream,
@@ -275,8 +390,30 @@ public static class ExcelWorkbook
                 : throw new InvalidDataException("Invalid shared string index."),
             "b" => text switch { "1" => true, "0" => false, _ => throw new InvalidDataException("Invalid boolean cell.") },
             "str" or "e" or "d" => text,
-            _ => decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture),
+            _ => Number(text),
         };
+    }
+
+    /// <summary>Retains finite floating-point values beyond decimal range or scientific precision.</summary>
+    /// <param name="text">Numeric cell contents.</param>
+    /// <returns>A decimal where possible or a finite double.</returns>
+    /// <exception cref="InvalidDataException">The number is not finite.</exception>
+    private static object Number(string text)
+    {
+        var exact = decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number);
+        if (exact && !text.AsSpan().ContainsAny('e', 'E'))
+        {
+            return number;
+        }
+
+        var value = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (!double.IsFinite(value))
+        {
+            throw new InvalidDataException("Nonfinite worksheet number.");
+        }
+
+        // A decimal conversion must preserve the stored floating-point value exactly.
+        return exact && BitConverter.DoubleToInt64Bits((double)number) == BitConverter.DoubleToInt64Bits(value) ? number : value;
     }
 
     /// <summary>Finds a matching XML element without query allocations.</summary>
@@ -320,7 +457,7 @@ public static class ExcelWorkbook
     /// <returns>Combined text.</returns>
     private static string Text(XElement element)
     {
-        var text = new System.Text.StringBuilder();
+        var text = new StringBuilder();
         foreach (var descendant in element.Descendants())
         {
             if (descendant.Name.LocalName == "t")
@@ -329,6 +466,6 @@ public static class ExcelWorkbook
             }
         }
 
-        return text.ToString();
+        return ExcelText.Decode(text.ToString());
     }
 }

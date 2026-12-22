@@ -355,6 +355,10 @@ Use the [query guide](docs/Queries.md) for expressions, joins, grouping, sorting
 
 Use `table.InsertParquetAsync` for full records or `table.InsertParquetByFieldIdAsync` for selected fields. Both accept a seekable stream, a `ParquetReadLimits` instance and a typed row projector. A failed read or projection leaves the table unchanged. The [telemetry example](docs/parquet-atomic-import.md) shows how to skip unused payloads, preserve aliases across schema renames and set independent limits for file bytes, rows, physical values and decoded bytes.
 
+## Excel workbooks
+
+Install `ReactiveDB.Excel` to stream XLSX rows with `ExcelWorkbook.ReadAsync` and export a worksheet with `ExcelWorkbook.WriteAsync`. See [Excel interchange](docs/ExcelInterchange.md) for examples, data types and workbook limits.
+
 ## ORC files
 
 Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFile.ReadAsync`. The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard files and preserves nested fields, decimal scales and nanosecond timestamps. See the [streaming example](docs/OptionalFileReaders.md#read-an-orc-file) and [type mappings and limits](docs/OrcInterchange.md).
