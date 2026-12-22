@@ -1,4 +1,10 @@
-<p align="center"><img src="branding/ReactiveDB-wordmark.svg" height="96" alt="ReactiveDB icon"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/ReactiveDB-wordmark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="branding/ReactiveDB-wordmark-light.svg">
+    <img src="branding/ReactiveDB-wordmark.svg" width="360" alt="ReactiveDB — Typed · Async · Reactive">
+  </picture>
+</p>
 
 ---
 

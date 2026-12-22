@@ -1,6 +1,12 @@
 # ReactiveDB brand assets
 
-![ReactiveDB](ReactiveDB-wordmark.svg)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="ReactiveDB-wordmark-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="ReactiveDB-wordmark-light.svg">
+    <img src="ReactiveDB-wordmark.svg" width="360" alt="ReactiveDB — Typed · Async · Reactive">
+  </picture>
+</p>
 
 Use the square mark for the library and applications. The folded page identifies a `.dbrx` database checkpoint. Keep the journal directory and lock files visually distinct from the checkpoint.
 
@@ -13,7 +19,7 @@ Use the square mark for the library and applications. The folded page identifies
 | Windows | [ICO](ReactiveDB.ico) | [ICO](ReactiveDB-file.ico) |
 | macOS | [ICNS](ReactiveDB.icns) | [ICNS](ReactiveDB-file.icns) |
 
-[Horizontal wordmark](ReactiveDB-wordmark.svg) · [Workflow infographic](ReactiveDB-overview.svg) · [MIT license](../LICENSE)
+[Adaptive logo](ReactiveDB-wordmark.svg) · [Light surfaces](ReactiveDB-wordmark-light.svg) · [Dark surfaces](ReactiveDB-wordmark-dark.svg) · [Workflow infographic](ReactiveDB-overview.svg) · [MIT license](../LICENSE)
 
 ## Integration
 
@@ -27,4 +33,8 @@ Desktop file icons belong to the application that opens a database. Installing t
 
 ## Visual identity
 
-Use midnight navy `#10203D` for backgrounds, aqua `#52E6C4` for outlines, blue `#387BFF` for fills and white for the pulse. Preserve the artwork's aspect ratio and transparency. Use the square icon wherever the wordmark would be too small to read.
+The three database tiers, pulse and orbit form one mark. Leave the canvas transparent. Use the square icon when the full logo would make the lettering too small to read. Keep the original aspect ratio.
+
+The [adaptive SVG](ReactiveDB-wordmark.svg) uses `prefers-color-scheme` to switch the Reactive lettering from navy `#101C38` to near-white `#FBFCFF`. The tagline and DB gradient change with it. Lettering is drawn as paths so it renders consistently without a local font. The workflow infographic follows the same theme preference.
+
+For Markdown hosts that support `<picture>`, use the markup at the top of this file. Where the application controls the theme independently of the browser, select the light or dark surface SVG explicitly. For a fixed background, use the matching surface variant. Package and desktop icons use the same transparent, text-free application mark in both themes.

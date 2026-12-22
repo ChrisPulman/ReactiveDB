@@ -1,1 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect width="256" height="256" rx="52" fill="#10203D"/><path d="M56 76V174C56 205 200 205 200 174V76" fill="#10203D" stroke="#52E6C4" stroke-width="10"/><ellipse cx="128" cy="76" rx="72" ry="25" fill="#387BFF" stroke="#52E6C4" stroke-width="10"/><path d="M56 121C56 151 200 151 200 121M56 161C56 191 200 191 200 161" fill="none" stroke="#52E6C4" stroke-width="8"/><path d="M34 145H86L105 115L128 169L150 137H222" fill="none" stroke="white" stroke-width="10" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title">
+  <title id="title">ReactiveDB database</title>
+  <defs>
+    <linearGradient id="body">
+      <stop stop-color="#62ffff"/><stop offset=".045" stop-color="#00daff"/><stop offset=".17" stop-color="#0089cf"/>
+      <stop offset=".38" stop-color="#004486"/><stop offset=".6" stop-color="#0e2467"/>
+      <stop offset=".82" stop-color="#2d1885"/><stop offset=".96" stop-color="#5d21cb"/><stop offset="1" stop-color="#b94fff"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1=".25" x2="1" y2=".5">
+      <stop stop-color="#00f5fa"/><stop offset=".28" stop-color="#00baf0"/><stop offset=".55" stop-color="#1264ce"/>
+      <stop offset=".83" stop-color="#7141ef"/><stop offset="1" stop-color="#df51fc"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#a5ffff"/><stop offset=".24" stop-color="#00f8ff"/><stop offset=".55" stop-color="#49caff"/>
+      <stop offset=".8" stop-color="#9577ff"/><stop offset="1" stop-color="#fb90ff"/>
+    </linearGradient>
+    <linearGradient id="orbit" gradientUnits="userSpaceOnUse" x1="214" y1="560" x2="1040" y2="620">
+      <stop stop-color="#00f2f6"/><stop offset=".33" stop-color="#00b8ff"/><stop offset=".53" stop-color="#528cff"/>
+      <stop offset=".78" stop-color="#a359fa"/><stop offset="1" stop-color="#fb44fa"/>
+    </linearGradient>
+    <linearGradient id="base" x1=".4" y1="0" x2=".6" y2="1">
+      <stop stop-color="#0078e7" stop-opacity="0"/><stop offset="1" stop-color="#9764ff" stop-opacity=".45"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(-200 0) scale(1.135)">
+  <g id="database">
+    <path fill="url(#orbit)" d="M384 402C303 458 203 560 262 645C278 667 298 684 328 694L291 722C235 710 197 676 196 630C194 557 262 481 384 388Z"/>
+    <rect x="373" y="282" width="499" height="380" rx="90" fill="#021637"/>
+    <path fill="url(#body)" d="M370 547C370 645 875 645 875 547V661C875 776 370 776 370 661Z"/>
+    <path fill="url(#base)" d="M370 547C370 645 875 645 875 547V661C875 776 370 776 370 661Z"/>
+    <path fill="none" stroke="url(#orbit)" stroke-width="7" d="M374 548C374 649 871 649 871 548M374 661C374 771 871 771 871 661"/>
+    <path fill="url(#body)" d="M370 391C370 484 875 484 875 391V506C875 612 370 612 370 506Z"/>
+    <path fill="none" stroke="url(#top)" stroke-width="7" d="M374 391C374 487 871 487 871 391"/>
+    <path fill="url(#body)" d="M370 240H875V348C875 450 370 450 370 348Z"/>
+    <ellipse cx="622.5" cy="240" rx="248.5" ry="74" fill="url(#top)" stroke="url(#rim)" stroke-width="8"/>
+    <path fill="url(#orbit)" d="M875 254C1003 247 1079 303 1055 389C1007 568 563 786 290 722L326 693C565 728 950 531 1005 378C1031 302 964 263 875 264Z"/>
+    <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path stroke="#03bdfd" opacity=".13" stroke-width="42" d="M426 519H494Q504 519 510 504L523 473Q534 447 543 475L570 571Q579 599 587 571L631 376Q640 347 650 376L688 538Q698 573 714 539L734 494Q744 472 758 493Q766 504 779 504H840"/>
+      <path stroke="#fbfeff" stroke-width="20" d="M426 519H494Q504 519 510 504L523 473Q534 447 543 475L570 571Q579 599 587 571L631 376Q640 347 650 376L688 538Q698 573 714 539L734 494Q744 472 758 493Q766 504 779 504H840"/>
+    </g>
+    <g fill="#fbfeff"><circle cx="426" cy="519" r="22"/><circle cx="840" cy="504" r="22"/></g>
+  </g>
+  </g>
+</svg>
