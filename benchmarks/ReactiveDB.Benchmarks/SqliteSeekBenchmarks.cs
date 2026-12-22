@@ -38,7 +38,7 @@ public class SqliteSeekBenchmarks
     {
         await using var stream = new MemoryStream(_bytes, false);
         await using var snapshot = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None);
-        return await CountAsync(snapshot.ReadIndexRangeAsync(IndexName, [], [], CancellationToken.None));
+        return await CountAsync(snapshot.ReadIndexAsync(IndexName, CancellationToken.None));
     }
 
     /// <summary>Seeks directly to records whose leading key equals the target.</summary>

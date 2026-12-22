@@ -55,7 +55,7 @@ public sealed partial class SqliteSnapshot
         object?[] upper,
         [EnumeratorCancellation] CancellationToken token)
     {
-        var entry = await FindSeekIndexAsync(name, token).ConfigureAwait(false);
+        var entry = await ResolveIndexAsync(name, token).ConfigureAwait(false);
         var info = await DescribeTableAsync(entry.TableName, token).ConfigureAwait(false);
         var terms = SqliteSeekLayout.Parse(entry, info);
         if (_legacyIndexOrder)
@@ -77,42 +77,6 @@ public sealed partial class SqliteSnapshot
 
             yield return row;
         }
-    }
-
-    /// <summary>Finds an unambiguous secondary index definition.</summary>
-    /// <param name="name">Index name.</param>
-    /// <param name="token">Read cancellation.</param>
-    /// <returns>The matching catalog entry.</returns>
-    /// <exception cref="InvalidDataException">Duplicate index names exist.</exception>
-    /// <exception cref="ArgumentException">The index does not exist.</exception>
-    private async ValueTask<SqliteSchemaEntry> FindSeekIndexAsync(string name, CancellationToken token)
-    {
-        SqliteSchemaEntry? match = null;
-        var cursor = ReadSchemaAsync(token).GetAsyncEnumerator(token);
-        try
-        {
-            while (await cursor.MoveNextAsync().ConfigureAwait(false))
-            {
-                var entry = cursor.Current;
-                if (entry.Type != "index" || !string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (match is not null)
-                {
-                    throw new InvalidDataException("Duplicate SQLite index name.");
-                }
-
-                match = entry;
-            }
-        }
-        finally
-        {
-            await cursor.DisposeAsync().ConfigureAwait(false);
-        }
-
-        return match ?? throw new ArgumentException("SQLite index was not found.", nameof(name));
     }
 
     /// <summary>Locates the earliest candidate on a leaf or interior page.</summary>
