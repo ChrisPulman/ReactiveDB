@@ -132,6 +132,25 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
         return budget.Capture(SqlQueryScope.Apply(sql, SqlPointProjection.BindQualified(route, sql, token) ?? QuerySqlCore(sql, token, route), Extensions, token));
     }
 
+    /// <summary>Binds an enumeration-local registry alongside the captured database catalog.</summary>
+    /// <param name="sql">Rewritten query.</param>
+    /// <param name="sources">Private local file scans.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Rows evaluated under the snapshot's statement limits.</returns>
+    internal IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryFileSources(string sql, Dictionary<string, ISqlSource> sources, CancellationToken token)
+    {
+        using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
+        sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary));
+        var capture = Extensions?.CaptureStatement();
+        var catalog = CaptureSource(capture);
+        var result = CatalogQuery.Execute(
+            sql,
+            new(name => sources.TryGetValue(name, out var file) ? file : catalog(name), 0, Random: RandomState, Bindings: capture?.Bindings),
+            token,
+            SqlSequenceBindings.Bind(sql, Sequences, null, RandomState));
+        return budget.Capture(SqlQueryScope.Apply(sql, result.Rows, Extensions, token));
+    }
+
     /// <summary>Creates the uninstrumented query.</summary>
     /// <param name="sql">SQL statement.</param>
     /// <param name="cancellationToken">Cancellation token.</param>

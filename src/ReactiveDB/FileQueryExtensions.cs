@@ -1,0 +1,108 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Enables explicit, directory-scoped SQL scans of local files.</summary>
+public static class FileQueryExtensions
+{
+    /// <summary>File query entry point.</summary>
+    /// <param name="database">Source database with a configured file transfer root.</param>
+    extension(Database database)
+    {
+        /// <summary>Queries local CSV, JSON or Parquet files with a captured catalog snapshot.</summary>
+        /// <param name="sql">SQL containing a file reader or glob table function.</param>
+        /// <param name="cancellationToken">Discovery and scan cancellation.</param>
+        /// <returns>Rows streamed from files rediscovered on each enumeration.</returns>
+        public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            return Query(database.Current, sql, database.FileTransferRoot, cancellationToken);
+        }
+    }
+
+    /// <summary>File query entry point.</summary>
+    /// <param name="database">Source database with a configured file transfer root.</param>
+    extension(DatabaseFile database)
+    {
+        /// <summary>Queries local CSV, JSON or Parquet files with a captured catalog snapshot.</summary>
+        /// <param name="sql">SQL containing a file reader or glob table function.</param>
+        /// <param name="cancellationToken">Discovery and scan cancellation.</param>
+        /// <returns>Rows streamed from files rediscovered on each enumeration.</returns>
+        public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            return Query(database.Current, sql, database.FileTransferRoot, cancellationToken);
+        }
+    }
+
+    /// <summary>File query entry point.</summary>
+    /// <param name="database">Source snapshot.</param>
+    extension(DatabaseSnapshot database)
+    {
+        /// <summary>Queries local CSV, JSON or Parquet files with a captured catalog snapshot.</summary>
+        /// <param name="sql">SQL containing a file reader or glob table function.</param>
+        /// <param name="root">Existing trusted local directory granted by the application.</param>
+        /// <param name="cancellationToken">Discovery and scan cancellation.</param>
+        /// <returns>Rows streamed from files rediscovered on each enumeration.</returns>
+        public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, string root, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            return Query(database, sql, root, cancellationToken);
+        }
+    }
+
+    /// <summary>Captures the grant before returning the deferred query.</summary>
+    /// <param name="snapshot">Bound catalog.</param>
+    /// <param name="sql">Query text.</param>
+    /// <param name="root">Granted local directory.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Replayable result.</returns>
+    /// <exception cref="UnauthorizedAccessException">No grant is configured.</exception>
+    private static IAsyncEnumerable<Row> Query(DatabaseSnapshot snapshot, string sql, string? root, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        var files = SqlFileAccess.Grant(string.IsNullOrWhiteSpace(root) ? null : root) ?? throw new UnauthorizedAccessException("File queries require a file transfer root.");
+        return Execute(snapshot, sql, files, token);
+    }
+
+    /// <summary>Discovers the statement's file sources without registering them in the catalog.</summary>
+    /// <param name="snapshot">Bound catalog.</param>
+    /// <param name="sql">Query text.</param>
+    /// <param name="files">Captured grant.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Projected rows.</returns>
+    /// <exception cref="FormatException">No file reader appears in the query.</exception>
+    private static async IAsyncEnumerable<Row> Execute(DatabaseSnapshot snapshot, string sql, SqlFileAccess files, [EnumeratorCancellation] CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in snapshot.Tables.Keys)
+        {
+            _ = reserved.Add(SqlSchemaNames.Split(key).Name);
+        }
+
+        var (statement, calls) = SqlFileCalls.Bind(sql, reserved);
+        if (calls.Count == 0)
+        {
+            throw new FormatException("A file query requires a file table function.");
+        }
+
+        var sources = new Dictionary<string, ISqlSource>(calls.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, call) in calls)
+        {
+            var scan = new SqlFileScan(files, call.Function, call.Options);
+            sources.Add(name, await scan.BindAsync(token).ConfigureAwait(false));
+        }
+
+        await using var cursor = snapshot.QueryFileSources(statement, sources, token).GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            yield return cursor.Current;
+        }
+    }
+}
