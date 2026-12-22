@@ -77,16 +77,28 @@ public static partial class AvroFile
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ReadCoreAsync(source, cancellationToken);
+        return ReadCoreAsync(source, false, cancellationToken);
+    }
+
+    /// <summary>Reads records with recognized Avro logical types converted to their .NET representations.</summary>
+    /// <param name="source">Readable container left open by the reader.</param>
+    /// <param name="cancellationToken">Execution cancellation.</param>
+    /// <returns>Logical values for recognized annotations and physical values otherwise.</returns>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadLogicalAsync(Stream source, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return ReadCoreAsync(source, true, cancellationToken);
     }
 
     /// <summary>Streams decoded records from a validated source.</summary>
     /// <param name="source">Readable container stream.</param>
+    /// <param name="logical">Whether to bind logical type annotations.</param>
     /// <param name="cancellationToken">Execution cancellation.</param>
     /// <returns>Decoded records.</returns>
     /// <exception cref="InvalidDataException">The container is malformed.</exception>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadCoreAsync(
         Stream source,
+        bool logical,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var magic = new byte[4];
@@ -99,7 +111,7 @@ public static partial class AvroFile
         var first = new byte[1];
         var metadata = await ReadMetadataAsync(source, first, cancellationToken).ConfigureAwait(false);
         var codec = Codec(metadata);
-        var schema = Schema(metadata);
+        var schema = Schema(metadata, logical);
         var sync = new byte[SyncBytes];
         await source.ReadExactlyAsync(sync, cancellationToken).ConfigureAwait(false);
         var nextSync = new byte[sync.Length];
@@ -250,15 +262,17 @@ public static partial class AvroFile
             schema = schema.Element!;
         }
 
-        return schema.Kind switch
-        {
-            "record" => Record(source, schema, Enter(depth), token),
-            "array" => Array(source, schema.Element!, Enter(depth), token),
-            "map" => Map(source, schema, Enter(depth), token),
-            "enum" => EnumSymbol(source, schema.Symbols, token),
-            "fixed" => Fixed(source, schema.Size, token),
-            _ => schema.Reader!(source, token),
-        };
+        return schema.Conversion is { } conversion
+            ? conversion.Decode(source, token)
+            : schema.Kind switch
+            {
+                "record" => Record(source, schema, Enter(depth), token),
+                "array" => Array(source, schema.Element!, Enter(depth), token),
+                "map" => Map(source, schema, Enter(depth), token),
+                "enum" => EnumSymbol(source, schema.Symbols, token),
+                "fixed" => Fixed(source, schema.Size, token),
+                _ => schema.Reader!(source, token),
+            };
     }
 
     /// <summary>Reads a record in schema field order.</summary>
@@ -513,26 +527,28 @@ public static partial class AvroFile
 
     /// <summary>Reads and validates the embedded record schema.</summary>
     /// <param name="metadata">Container metadata.</param>
+    /// <param name="logical">Whether to bind logical types.</param>
     /// <returns>Owned validated schema document.</returns>
     /// <exception cref="InvalidDataException">The schema is missing or is not a record.</exception>
-    private static Node Schema(Dictionary<string, byte[]> metadata)
+    private static Node Schema(Dictionary<string, byte[]> metadata, bool logical)
     {
         if (!metadata.TryGetValue("avro.schema", out var bytes))
         {
             throw new InvalidDataException("The Avro schema metadata is missing.");
         }
 
-        return ParseSchema(bytes);
+        return ParseSchema(bytes, logical);
     }
 
     /// <summary>Validates the common reader and writer schema before processing records.</summary>
     /// <param name="bytes">Encoded JSON schema.</param>
+    /// <param name="logical">Whether to bind logical types.</param>
     /// <returns>The validated schema.</returns>
     /// <exception cref="InvalidDataException">The root type is unsupported.</exception>
-    private static Node ParseSchema(byte[] bytes)
+    private static Node ParseSchema(byte[] bytes, bool logical)
     {
         using var schema = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaximumDepth });
-        var root = new Binder().Bind(schema.RootElement, string.Empty);
+        var root = new Binder(logical).Bind(schema.RootElement, string.Empty);
         return root.Kind == "record" ? root : throw new InvalidDataException("The root Avro schema must be a record.");
     }
 }

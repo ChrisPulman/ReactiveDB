@@ -26,6 +26,11 @@ internal static class AvroChecks
     /// <returns>Whether all decoded records retain their values.</returns>
     internal static async Task<bool> VerifyAsync()
     {
+        if (!await AvroLogicalChecks.VerifyAsync().ConfigureAwait(false))
+        {
+            return false;
+        }
+
         const string schema = """
             {"type":"record","name":"Sample","fields":[
               {"name":"labels","type":{"type":"map","values":"long"}},

@@ -93,6 +93,105 @@ public static class DeviceRecord
 
 Writer values must match CLR types exactly. Enum strings must be declared symbols and fixed values must have the declared byte length of 1 through 67,108,864 bytes. Every schema field must be present, including nullable fields. Supply null explicitly. Extra dictionary fields are not encoded. Numeric conversions and default substitution are not performed.
 
+## Opt-in logical types
+
+`ReadLogicalAsync` and `WriteLogicalAsync` convert recognized Avro logical
+annotations to CLR values. Existing `ReadAsync` and `WriteAsync` remain in
+physical mode, returning or accepting the primitive carriers in the table
+above. An unknown annotation, or one invalid for its physical type, falls
+back to that physical representation. The same rules apply recursively within
+supported records and collections.
+
+| Avro logical type | Physical type | Logical CLR value |
+| --- | --- | --- |
+| `date` | `int` | `DateOnly` |
+| `time-millis` / `time-micros` | `int` / `long` | `TimeOnly` |
+| `timestamp-millis` / `timestamp-micros` | `long` | `DateTime` with `Kind` UTC |
+| `local-timestamp-millis` / `local-timestamp-micros` | `long` | `DateTime` with `Kind` Unspecified |
+| `timestamp-nanos` / `local-timestamp-nanos` | `long` | `AvroNanoseconds`, containing the signed count |
+| `uuid` | `string` / `fixed` of 16 bytes | `Guid` |
+| `duration` | `fixed` of 12 bytes | `AvroDuration` (months, days, milliseconds) |
+| `decimal` | `bytes` / `fixed` | `AvroDecimal` (unscaled integer and scale) |
+| `big-decimal` | `bytes` | `AvroDecimal` (unscaled integer and scale) |
+
+The logical writer takes an explicit codec and block size. This standalone
+example writes and reads a date and an exact decimal:
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class AvroLogicalExample
+{
+    public static async Task RoundTripAsync(CancellationToken token)
+    {
+        const string schema = """
+            {"type":"record","name":"Invoice","fields":[
+              {"name":"day","type":{"type":"int","logicalType":"date"}},
+              {"name":"amount","type":{"type":"bytes","logicalType":"decimal","precision":8,"scale":2}}
+            ]}
+            """;
+        await using var stream = new MemoryStream();
+        await AvroFile.WriteLogicalAsync(stream, schema, Records(), AvroCodec.None, 1024, token);
+        stream.Position = 0;
+        await foreach (var record in AvroFile.ReadLogicalAsync(stream, token))
+        {
+            Console.WriteLine($"{record["day"]}: {record["amount"]}");
+        }
+    }
+
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Records()
+    {
+        await Task.CompletedTask;
+        yield return new Dictionary<string, object?>
+        {
+            ["day"] = new DateOnly(2026, 1, 15),
+            ["amount"] = new AvroDecimal(new BigInteger(12345), 2)
+        };
+    }
+}
+```
+
+Calendar dates and millisecond or microsecond timestamps must fit the CLR
+calendar. Times must be within one day. Writing a time or timestamp requires
+the exact schema precision, and timestamp `DateTime.Kind` must match the
+table. Neither operation truncates finer fractions. Nanosecond values use the
+signed `long` wrapper instead of `DateTime`, so all encoded nanoseconds are
+preserved. The schema distinguishes UTC and local nanosecond meanings.
+
+UUID strings use the canonical hyphenated `D` form. Fixed UUIDs use network
+byte order. Duration stores its three unsigned components in little-endian
+order without converting months or days into a fixed length of time.
+`AvroDecimal` represents `UnscaledValue × 10^-Scale`. Decimal annotations
+require positive precision, scale from zero through precision, and a precision
+that fits the fixed width when applicable. The writer requires the exact
+declared scale and checks precision and fixed width. Big-decimal carries its
+own scale, including negative scales. Both use signed big-endian two's
+complement integer bytes.
+
+Logical writes require the exact listed CLR types. Incompatible values,
+non-nullable nulls, out-of-range values and precision loss raise
+`InvalidDataException`. Malformed logical payloads also fail. Nullable unions
+still accept explicit null. Raw mode is useful when callers need the original
+integer, string or byte representation or need to handle another annotation.
+
+## Logical reader benchmark
+
+`AvroLogicalBenchmarks` reads the same 128 sensor records into dictionaries,
+including schema binding, from a memory stream. Each record has an epoch
+timestamp, date and UUID. On Windows x64 with .NET 10 Release, BenchmarkDotNet
+in-process, three warmups and six 300 ms iterations, the physical API used
+64.44 KB per container and averaged 38.76 microseconds. The logical API used
+68.81 KB and averaged 46.21 microseconds. Decoding directly from the stream
+removed 6 KB of intermediate allocations per container compared with the
+first typed implementation. Timing varied between runs, so this comparison
+establishes an allocation saving only.
+
 ## Schema benchmark
 
 `AvroSchemaBenchmarks` reads and writes 2,048 rows with eight nested records
