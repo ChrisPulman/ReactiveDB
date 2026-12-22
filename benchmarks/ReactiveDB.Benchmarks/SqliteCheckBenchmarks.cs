@@ -18,7 +18,7 @@ public class SqliteCheckBenchmarks
     private readonly SqliteStorageProfile[] _profiles = new SqliteStorageProfile[2];
 
     /// <summary>Selected tables available for foreign key resolution.</summary>
-    private readonly Dictionary<string, SqliteImportPlan> _selected = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, SqliteImportPlan> _selected = [];
 
     /// <summary>Plans a table without a CHECK constraint.</summary>
     /// <returns>Destination declaration.</returns>
