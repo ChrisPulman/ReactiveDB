@@ -19,31 +19,34 @@ internal static class SqlRecursion
     /// <exception cref="FormatException">Seed and step widths differ.</exception>
     internal static SqlResult Bind(SqlResult seed, bool all, Func<SqlResult, SqlResult> bind, CancellationToken token)
     {
+        seed = SqlRecursivePolicy.Anchor(seed);
         var first = Create();
-        return new(seed.Names, Enumerate(token));
+        var claimed = 0;
+        return seed with { Rows = Enumerate(token) };
 
         (List<Row> Working, IAsyncEnumerable<Row> Step) Create()
         {
             var working = new List<Row>();
-            var step = bind(new(seed.Names, new SqlRecursiveRows(working)));
-            if (step.Names.Length != seed.Names.Length)
+            SqlResult step;
+            do
             {
-                throw new FormatException("Recursive operands must project the same number of columns.");
+                step = bind(seed with { Rows = new SqlRecursiveRows(working) });
             }
+            while (SqlRecursivePolicy.Merge(ref seed, step));
 
             return (working, SqlSet.Align(step, seed.Names, false, token));
         }
 
         async IAsyncEnumerable<Row> Enumerate([EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            var (working, step) = first;
-            if (working is null)
+            var ownsFirst = Interlocked.Exchange(ref claimed, 1) == 0;
+            var (working, step) = ownsFirst ? first : Create();
+            if (ownsFirst)
             {
-                (working, step) = Create();
+                first = default;
             }
 
-            first = default;
-            var seen = all ? null : new HashSet<Row>(new SqlSet.RowComparer(seed.Names));
+            var seen = all ? null : new HashSet<Row>(new SqlSet.RowComparer(seed.Names, seed.Origin?.Collations));
             var next = new List<Row>();
             var input = seed.Rows;
             do

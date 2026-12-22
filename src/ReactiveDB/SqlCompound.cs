@@ -42,9 +42,10 @@ internal static class SqlCompound
 
     /// <summary>Finds the expression root and first outer modifier.</summary>
     /// <param name="text">SQL expression.</param>
+    /// <param name="before">Exclude operators following the first recursive reference when locating the seed.</param>
     /// <returns>Operator position, width and start of modifiers.</returns>
     /// <exception cref="FormatException">Invalid modifier order or unmatched parentheses.</exception>
-    internal static (int Start, int Length, int Tail) Locate(string text)
+    internal static (int Start, int Length, int Tail) Locate(string text, int before = int.MaxValue)
     {
         var depth = 0;
         var start = -1;
@@ -70,7 +71,7 @@ internal static class SqlCompound
                 throw new FormatException("Parenthesize ordered or paged set operands.");
             }
 
-            if (initial == 'I' && !intersection)
+            if (match.Index >= before || LowerPriority(initial, intersection))
             {
                 continue;
             }
@@ -81,6 +82,8 @@ internal static class SqlCompound
         }
 
         return depth == 0 ? (start, length, tail) : throw new FormatException("Unclosed parenthesis.");
+
+        static bool LowerPriority(char initial, bool intersection) => initial == 'I' && !intersection;
     }
 
     /// <summary>Distinguishes a wildcard exclusion from set subtraction.</summary>

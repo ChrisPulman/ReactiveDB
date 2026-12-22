@@ -19,17 +19,20 @@ internal sealed class SqlRecursiveKey
     private readonly int[] _targets;
 
     /// <summary>Initializes a new instance of the <see cref="SqlRecursiveKey"/> class.</summary>
-    /// <param name="names">Recursive output columns.</param>
+    /// <param name="seed">Recursive output names and comparison policies.</param>
     /// <param name="specification">Key columns and aggregate calls.</param>
     /// <exception cref="FormatException">Missing, duplicated or unknown key or aggregate column.</exception>
-    internal SqlRecursiveKey(string[] names, string specification)
+    internal SqlRecursiveKey(SqlResult seed, string specification)
     {
+        var names = seed.Names;
+        var policies = seed.Origin?.Collations;
         var positions = new Dictionary<string, int>(names.Length, StringComparer.OrdinalIgnoreCase);
         var columns = new Dictionary<string, Func<Row, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)
         {
             positions.Add(name, positions.Count);
-            columns.Add(name, row => row[name]);
+            Func<Row, object?> read = row => row[name];
+            columns.Add(name, policies is null ? read : SqlCollatedReader<Row>.Attach(read, policies[positions[name]]));
         }
 
         var keys = new List<string>();
@@ -64,8 +67,8 @@ internal sealed class SqlRecursiveKey
         _positions = positions;
         _template = [.. template];
         _targets = [.. targets];
-        Keys = new([.. keys]);
-        Contents = new(names);
+        Keys = new([.. keys], Align(keys, positions, policies));
+        Contents = new(names, policies);
     }
 
     /// <summary>Gets the comparison for key lookup.</summary>
@@ -101,5 +104,26 @@ internal sealed class SqlRecursiveKey
         }
 
         return new SqlOutputRow(_positions, values);
+    }
+
+    /// <summary>Maps key positions to their actual output columns.</summary>
+    /// <param name="keys">Key labels in declaration order.</param>
+    /// <param name="positions">Output ordinals.</param>
+    /// <param name="policies">All output policies.</param>
+    /// <returns>Comparison policies in key order.</returns>
+    private static SqlCollation?[]? Align(List<string> keys, Dictionary<string, int> positions, SqlCollation?[]? policies)
+    {
+        if (policies is null)
+        {
+            return null;
+        }
+
+        var result = new SqlCollation?[keys.Count];
+        for (var index = 0; index < keys.Count; index++)
+        {
+            result[index] = policies[positions[keys[index]]];
+        }
+
+        return result;
     }
 }

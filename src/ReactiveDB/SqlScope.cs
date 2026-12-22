@@ -450,17 +450,18 @@ internal sealed class SqlScope(
         for (var i = 0; i < group.Count; i++)
         {
             var item = group[i];
-            var (anchor, step, retain) = SqlCte.Split(item.Body);
-            if (!group.Exists(member => SqlNesting.Reads(step, member.Name)))
+            var before = item.Body.Length;
+            foreach (var member in group)
             {
-                throw new FormatException("A mutual step must read a member of the recursive group.");
+                before = Math.Min(before, SqlNesting.FirstRead(item.Body, member.Name));
             }
 
+            var (anchor, step, retain) = SqlCte.Split(item.Body, before);
             var labels = item.Header[Labels].Value;
             var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
             steps[i] = step;
             var keys = item.Header["keys"];
-            plans[i] = new(seed, retain, history, keys.Success ? new SqlRecursiveKey(seed.Names, keys.Value) : null);
+            plans[i] = new(SqlRecursivePolicy.Anchor(seed), retain, history, keys.Success ? keys.Value : null);
         }
 
         return new(plans, BindSteps, cancellationToken);
@@ -471,11 +472,11 @@ internal sealed class SqlScope(
             for (var i = 0; i < inputs.Length; i++)
             {
                 var name = group[i].Name;
-                var names = plans[i].Seed.Names;
-                scope[name] = new(names, new SqlRecursiveRows(inputs[i].Working));
+                var seed = plans[i].Seed;
+                scope[name] = seed with { Rows = new SqlRecursiveRows(inputs[i].Working) };
                 if (history && inputs[i].Index is { } index)
                 {
-                    scope[$"recurring.{name}"] = new(names, new SqlRecursiveRows(index.Rows));
+                    scope[$"recurring.{name}"] = seed with { Rows = new SqlRecursiveRows(index.Rows) };
                 }
             }
 
@@ -516,13 +517,8 @@ internal sealed class SqlScope(
     /// <exception cref="FormatException">Invalid recursive operator or modifiers.</exception>
     private SqlResult Recursive(string text, GroupCollection header, Dictionary<string, SqlResult> tables, int depth)
     {
-        var (anchor, step, all) = SqlCte.Split(text);
         var name = header["name"].Value;
-        if (!SqlNesting.Reads(step, name))
-        {
-            throw new FormatException("The final UNION operand must reference the recursive table.");
-        }
-
+        var (anchor, step, all) = SqlCte.Split(text, SqlNesting.FirstRead(text, name));
         var labels = header[Labels].Value;
         var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
         var keys = header["keys"];

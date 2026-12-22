@@ -76,18 +76,24 @@ internal static class SqlNesting
     /// <param name="text">Definition body.</param>
     /// <param name="name">Local name.</param>
     /// <returns>Whether the definition has a recursive input.</returns>
-    internal static bool Reads(string text, string name)
+    internal static bool Reads(string text, string name) => FirstRead(text, name) < text.Length;
+
+    /// <summary>Locates the first source read outside quoted literals.</summary>
+    /// <param name="text">Definition body.</param>
+    /// <param name="name">Recursive relation name.</param>
+    /// <returns>Offset of the first reference or the length if absent.</returns>
+    internal static int FirstRead(string text, string name)
     {
         var matches = References.Matches(text);
         for (var index = 0; index < matches.Count; index++)
         {
             if (matches[index].Groups["source"].ValueSpan.Equals(name, StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                return matches[index].Index;
             }
         }
 
-        return false;
+        return text.Length;
     }
 
     /// <summary>Scans references for recursive dependency analysis.</summary>
