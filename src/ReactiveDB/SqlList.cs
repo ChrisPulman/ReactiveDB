@@ -146,7 +146,9 @@ internal static class SqlList
             return SqlArrayJoin.Bind(name, args);
         }
 
-        return SqlListConcat.Supports(name) ? row => Concat(args, row) : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
+        return SqlListConcat.Supports(name)
+            ? SqlDeclaredReader<T>.Bind(row => Concat(args, row), SqlListConcat.Declaration(args))
+            : SqlListAggregate.Bind(name, args) ?? Basic(name, args);
     }
 
     /// <summary>Binds single-list operations and binary element accessors.</summary>
@@ -159,7 +161,7 @@ internal static class SqlList
     {
         if (args.Count == Pair && Binary.TryGetValue(name, out var binary))
         {
-            return row => binary(args[0](row), args[1](row));
+            return SqlDeclaredReader<T>.Bind(row => binary(args[0](row), args[1](row)), BinaryDeclaration(name, args));
         }
 
         if (args.Count != 1)
@@ -174,8 +176,95 @@ internal static class SqlList
         }
 
         return Unary.TryGetValue(name, out var unary)
-            ? row => read(row) is { } value ? unary(List(value)) : null
+            ? SqlDeclaredReader<T>.Bind(row => read(row) is { } value ? unary(List(value)) : null, UnaryDeclaration(name, read))
             : throw new FormatException($"Unknown unary function {name}.");
+    }
+
+    /// <summary>Determines metadata for binary list operations without evaluating operands.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Known result declaration, or null.</returns>
+    private static string? BinaryDeclaration<T>(string name, List<Func<T, object?>> args)
+    {
+        if (IsSelection(name))
+        {
+            return SqlCollectionDeclaration.List(args[0]);
+        }
+
+        return name is "LIST_EXTRACT" or "LIST_ELEMENT" or "ARRAY_EXTRACT"
+            ? SqlCollectionDeclaration.Element(args[0])
+            : ExtensionBinaryDeclaration(name, args);
+    }
+
+    /// <summary>Identifies selection operations that retain source element types.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Whether the result contains source elements.</returns>
+    private static bool IsSelection(string name) => name is "LIST_SELECT" or "ARRAY_SELECT" or "LIST_WHERE" or "ARRAY_WHERE" or "LIST_INTERSECT" or "ARRAY_INTERSECT";
+
+    /// <summary>Determines extension or fixed binary result declarations.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Known result declaration, or null.</returns>
+    private static string? ExtensionBinaryDeclaration<T>(string name, List<Func<T, object?>> args) => name switch
+    {
+        "ARRAY_PUSH_BACK" or "ARRAY_PUSH_FRONT" or "LIST_APPEND" or "ARRAY_APPEND" => ExtendDeclaration(args[0], args[1]),
+        "LIST_PREPEND" or "ARRAY_PREPEND" => ExtendDeclaration(args[1], args[0]),
+        _ => FixedBinaryDeclaration(name),
+    };
+
+    /// <summary>Determines the fixed result type of a predicate, index or vector operation.</summary>
+    /// <param name="name">Function name.</param>
+    /// <returns>Result declaration.</returns>
+    private static string FixedBinaryDeclaration(string name)
+    {
+        if (name.Contains("_HAS", StringComparison.Ordinal) || name.EndsWith("_CONTAINS", StringComparison.Ordinal))
+        {
+            return "BOOLEAN";
+        }
+
+        if (name.EndsWith("_POSITION", StringComparison.Ordinal) || name.EndsWith("_INDEXOF", StringComparison.Ordinal) || name == "ARRAY_LENGTH")
+        {
+            return "INTEGER";
+        }
+
+        return name == "ARRAY_CROSS_PRODUCT" ? "DOUBLE[]" : "DOUBLE";
+    }
+
+    /// <summary>Determines metadata for unary list operations.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="read">Bound source.</param>
+    /// <returns>Known result declaration, or null.</returns>
+    private static string? UnaryDeclaration<T>(string name, Func<T, object?> read)
+    {
+        if (name is "ARRAY_LENGTH" or "LIST_COUNT")
+        {
+            return "INTEGER";
+        }
+
+        if (name == "FLATTEN")
+        {
+            var inner = SqlCollectionDeclaration.Element(read);
+            return inner is not null && inner.EndsWith(']') ? $"{inner[..inner.LastIndexOf('[')]}[]" : null;
+        }
+
+        return SqlCollectionDeclaration.List(read);
+    }
+
+    /// <summary>Preserves a list declaration when an appended item has a compatible type.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="list">List operand.</param>
+    /// <param name="item">Appended item.</param>
+    /// <returns>Variable-length list declaration, or null.</returns>
+    private static string? ExtendDeclaration<T>(Func<T, object?> list, Func<T, object?> item)
+    {
+        var element = SqlCollectionDeclaration.Element(list);
+        var itemType = SqlTypeInspection.Declaration(item);
+        return element is not null && (itemType == "NULL" || string.Equals(element, itemType, StringComparison.OrdinalIgnoreCase))
+            ? SqlCollectionDeclaration.List(list)
+            : null;
     }
 
     /// <summary>Keeps the declared child type when removing an element yields an empty or null list.</summary>
@@ -185,8 +274,7 @@ internal static class SqlList
     /// <returns>Bound variable-length list reader.</returns>
     private static Func<T, object?> BindPop<T>(Func<T, object?> read, bool front)
     {
-        var type = SqlTypeInspection.Declaration(read);
-        var declaration = type is not null && type.EndsWith(']') ? $"{type[..type.LastIndexOf('[')]}[]" : null;
+        var declaration = SqlCollectionDeclaration.List(read);
         return SqlDeclaredReader<T>.Bind(row => read(row) is { } value ? Pop(List(value), front) : null, declaration);
     }
 

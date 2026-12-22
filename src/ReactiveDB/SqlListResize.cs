@@ -29,7 +29,14 @@ internal static class SqlListResize
             throw new FormatException($"Invalid arguments for {name}.");
         }
 
-        return row => Resize(args[0](row), args[1](row), args.Count == MaximumArguments ? args[RequiredArguments](row) : null);
+        var declaration = SqlCollectionDeclaration.List(args[0]);
+        if (args.Count == MaximumArguments && args[RequiredArguments].Target is not SqlLiteralReader<T> { Value: null }
+            && !string.Equals(SqlCollectionDeclaration.Element(args[0]), SqlTypeInspection.Declaration(args[RequiredArguments]), StringComparison.OrdinalIgnoreCase))
+        {
+            declaration = null;
+        }
+
+        return SqlDeclaredReader<T>.Bind(row => Resize(args[0](row), args[1](row), args.Count == MaximumArguments ? args[RequiredArguments](row) : null), declaration);
     }
 
     /// <summary>Copies the prefix and fills any additional positions.</summary>

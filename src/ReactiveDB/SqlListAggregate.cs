@@ -94,19 +94,74 @@ internal static class SqlListAggregate
                 throw new FormatException("Expected a list, aggregate name and up to two parameters.");
             }
 
-            return row => Named(args, row);
+            Func<T, object?> read = row => Named(args, row);
+            return args[1].Target is SqlLiteralReader<T> { Value: string literal } && Operations.TryGetValue(literal, out var namedOperation)
+                ? Declare(args, read, namedOperation, named: true)
+                : read;
         }
 
         if (name == "ARRAY_MAD")
         {
-            return Direct(args, "MAD");
+            return Declare(args, Direct(args, "MAD"), "MAD", named: false);
         }
 
         const string prefix = "LIST_";
         return name == "LIST_COUNT" || !name.StartsWith(prefix, StringComparison.Ordinal) || !Operations.TryGetValue(name[prefix.Length..], out var operation)
             ? null
-            : Direct(args, operation);
+            : Declare(args, Direct(args, operation), operation, named: false);
     }
+
+    /// <summary>Retains a safe result declaration without evaluating an operand.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Bound arguments.</param>
+    /// <param name="read">Existing evaluator.</param>
+    /// <param name="operation">Canonical aggregate name.</param>
+    /// <param name="named">Whether the aggregate name is an explicit argument.</param>
+    /// <returns>The unchanged evaluator with known metadata, when available.</returns>
+    private static Func<T, object?> Declare<T>(List<Func<T, object?>> args, Func<T, object?> read, string operation, bool named)
+    {
+        var element = args.Count == 0 ? null : SqlCollectionDeclaration.Element(args[0]);
+        if (element is null)
+        {
+            return read;
+        }
+
+        var declaration = ReductionDeclaration(operation, element, named && args.Count == Pair + 1);
+        return SqlDeclaredReader<T>.Bind(read, declaration);
+    }
+
+    /// <summary>Resolves supported result types for a known list element declaration.</summary>
+    /// <param name="operation">Canonical reduction name.</param>
+    /// <param name="element">Declared element type.</param>
+    /// <param name="limited">Whether a named reduction has an extra argument.</param>
+    /// <returns>The result declaration, or null when it cannot be determined safely.</returns>
+    private static string? ReductionDeclaration(string operation, string element, bool limited)
+    {
+        if (operation is "MIN" or "MAX")
+        {
+            return limited ? $"{element}[]" : element;
+        }
+
+        if (operation is "FIRST" or "LAST" or "ANY_VALUE" or "MODE")
+        {
+            return element;
+        }
+
+        return operation == "LIST" ? $"{element}[]" : ScalarResult(operation, element);
+    }
+
+    /// <summary>Resolves scalar reductions whose output type differs from the element type.</summary>
+    /// <param name="operation">Canonical reduction name.</param>
+    /// <param name="element">Declared element type.</param>
+    /// <returns>Known output type, or null for dynamic numeric results.</returns>
+    private static string? ScalarResult(string operation, string element) => operation switch
+    {
+        "BOOL_AND" or "BOOL_OR" when SqlCast.ScalarName(element) == "BOOLEAN" => "BOOLEAN",
+        Join => "VARCHAR",
+        "PRODUCT" when SqlReductionType.Resolve("AVG", element) is not null => "DOUBLE",
+        "SUM" or "AVG" => null,
+        _ => SqlReductionType.Resolve(operation, element),
+    };
 
     /// <summary>Binds an aggregate named by a list function.</summary>
     /// <typeparam name="T">Row type.</typeparam>

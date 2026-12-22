@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections;
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Globalization;
 
@@ -19,6 +20,13 @@ internal static class SqlListSlices
 
     /// <summary>Two argument count.</summary>
     private const int Two = 2;
+
+    /// <summary>Primitive numeric declarations accepted by integral series conversion.</summary>
+    private static readonly FrozenSet<string> NumericTypes = new[]
+    {
+        "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT",
+        "UINTEGER", "UBIGINT", "UHUGEINT", "FLOAT", "DOUBLE",
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Recognizes functions.</summary>
     /// <param name="name">Function.</param>
@@ -40,7 +48,7 @@ internal static class SqlListSlices
             throw new FormatException($"Invalid arguments for {name}.");
         }
 
-        return row =>
+        Func<T, object?> read = row =>
         {
             var values = new object?[args.Count];
             for (var i = 0; i < values.Length; i++)
@@ -50,6 +58,51 @@ internal static class SqlListSlices
 
             return Evaluate(name, values);
         };
+        return SqlDeclaredReader<T>.Bind(read, Declaration(slice, args));
+    }
+
+    /// <summary>Determines collection metadata without evaluating argument readers.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="slice">Whether this is a slice.</param>
+    /// <param name="args">Bound argument readers.</param>
+    /// <returns>A variable list declaration, or null for dynamic inputs.</returns>
+    private static string? Declaration<T>(bool slice, List<Func<T, object?>> args)
+    {
+        if (slice)
+        {
+            return SqlCollectionDeclaration.List(args[0]);
+        }
+
+        if (args.Count == Three && SqlTypeInspection.Declaration(args[Two]) == "INTERVAL")
+        {
+            return TemporalDeclaration(SqlTypeInspection.Declaration(args[0]), SqlTypeInspection.Declaration(args[1]));
+        }
+
+        foreach (var argument in args)
+        {
+            if (SqlTypeInspection.Declaration(argument) is not { } type || !NumericTypes.Contains(type))
+            {
+                return null;
+            }
+        }
+
+        return "BIGINT[]";
+    }
+
+    /// <summary>Retains compatible calendar endpoint declarations after date promotion.</summary>
+    /// <param name="first">Start declaration.</param>
+    /// <param name="last">Stop declaration.</param>
+    /// <returns>Timestamp list metadata, or null for unknown or incompatible endpoints.</returns>
+    private static string? TemporalDeclaration(string? first, string? last)
+    {
+        if (first is "DATE" or "TIMESTAMP" && last is "DATE" or "TIMESTAMP")
+        {
+            return "TIMESTAMP[]";
+        }
+
+        return first is "TIMESTAMPTZ" or "TIMESTAMP WITH TIME ZONE" && last is "TIMESTAMPTZ" or "TIMESTAMP WITH TIME ZONE"
+            ? "TIMESTAMP WITH TIME ZONE[]"
+            : null;
     }
 
     /// <summary>Recognizes slicing names.</summary>

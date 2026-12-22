@@ -132,6 +132,10 @@ identifies the entry by its one-based ordinal. Supply a key and value for that
 entry. Fixed-array length mismatches still identify the array itself, and tuple
 arity errors still identify the first missing or extra slot.
 
+## Collection projections
+
+[Collection result declarations](CollectionDeclarations.md) describe element and shape propagation through ordering, selection, concatenation, map lookup, lambdas and list reductions. `CollectionPipelineTests` checks the combined projection against empty and null rows. `CollectionDeclarationRecoveryTests` checks stored declarations and values after both journal replay and checkpoint recovery. Dynamic result types and numeric list sum and average declarations remain open.
+
 ## Empty reduction schemas
 
 For typed inputs, empty CTAS preserves the declared result of SUM: integer

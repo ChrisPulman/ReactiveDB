@@ -7,6 +7,9 @@ namespace ReactiveDB;
 /// <summary>Combines maps and searches their entries.</summary>
 internal static class SqlMapCombine
 {
+    /// <summary>Map combination function name.</summary>
+    private const string MapConcat = "MAP_CONCAT";
+
     /// <summary>Binds map combination and membership.</summary>
     /// <typeparam name="T">Input row.</typeparam>
     /// <param name="name">Function name.</param>
@@ -18,12 +21,40 @@ internal static class SqlMapCombine
         const int entryArity = 3;
         const int binaryArity = 2;
         var count = name == "MAP_CONTAINS_ENTRY" ? entryArity : binaryArity;
-        if (args.Count < count || (name != "MAP_CONCAT" && args.Count != count))
+        if (args.Count < count || (name != MapConcat && args.Count != count))
         {
             throw new FormatException("Invalid map function argument count.");
         }
 
-        return row => name == "MAP_CONCAT" ? Concat(args, row) : Contains(args, row, name == "MAP_CONTAINS_ENTRY");
+        Func<T, object?> read = row => name == MapConcat ? Concat(args, row) : Contains(args, row, name == "MAP_CONTAINS_ENTRY");
+        return SqlDeclaredReader<T>.Bind(read, name == MapConcat ? Declaration(args) : "BOOLEAN");
+    }
+
+    /// <summary>Retains a common map declaration only when every non-null input agrees.</summary>
+    /// <typeparam name="T">Input row.</typeparam>
+    /// <param name="args">Map readers.</param>
+    /// <returns>Common declaration, or null when a result type cannot be determined safely.</returns>
+    private static string? Declaration<T>(List<Func<T, object?>> args)
+    {
+        string? result = null;
+        foreach (var read in args)
+        {
+            if (read.Target is SqlLiteralReader<T> { Value: null })
+            {
+                continue;
+            }
+
+            var declaration = SqlTypeInspection.Declaration(read);
+            if (declaration is null || !declaration.StartsWith("MAP(", StringComparison.OrdinalIgnoreCase)
+                || !declaration.EndsWith(')') || (result is not null && !result.Equals(declaration, StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            result = declaration;
+        }
+
+        return result;
     }
 
     /// <summary>Merges maps in argument order.</summary>

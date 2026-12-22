@@ -15,6 +15,42 @@ internal static class SqlListConcat
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static bool Supports(string name) => name is "LIST_CONCAT" or "LIST_CAT" or "ARRAY_CONCAT" or "ARRAY_CAT";
 
+    /// <summary>Preserves a known element type when all non-null inputs agree.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="args">Bound list operands.</param>
+    /// <returns>Variable-length list declaration, or null when inference requires values.</returns>
+    internal static string? Declaration<T>(List<Func<T, object?>> args)
+    {
+        string? element = null;
+        foreach (var read in args)
+        {
+            if (SqlTypeInspection.Declaration(read) == "NULL")
+            {
+                continue;
+            }
+
+            var current = SqlCollectionDeclaration.Element(read);
+            if (current is null)
+            {
+                return null;
+            }
+
+            if (current.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (element is not null && !element.Equals(current, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            element = current;
+        }
+
+        return element is null ? null : $"{element}[]";
+    }
+
     /// <summary>Rejects mixing scalar and list values.</summary>
     /// <param name="mixed">Whether the previous kind differs.</param>
     /// <exception cref="FormatException">Kinds cannot be combined.</exception>

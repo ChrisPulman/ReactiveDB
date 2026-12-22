@@ -108,6 +108,18 @@ public sealed class GetTypeTests
             [[text, "ab", text, "12"]]);
     }
 
+    /// <summary>Known text and length results are available even without a value.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task TextAndLengthDeclarations()
+    {
+        var text = SqlLogicalType.Parse("VARCHAR");
+        var size = SqlLogicalType.Parse("BIGINT");
+        await GroupingAssertions.CheckAsync(
+            "SELECT get_type(upper('x')), get_type(lower(NULL)), get_type(length(NULL)), get_type(bit_length(NULL))",
+            [[text, text, size, size]]);
+    }
+
     /// <summary>Rejects invalid arity and absent metadata without reading user expressions.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -115,7 +127,7 @@ public sealed class GetTypeTests
     {
         foreach (var sql in new[]
         {
-            "SELECT get_type()", "SELECT get_type(1,2)", "SELECT get_type(upper('x'))",
+            "SELECT get_type()", "SELECT get_type(1,2)", "SELECT get_type(sin(0))",
             "SELECT get_type([1] + 1)", "SELECT get_type('a' + 'b')", "SELECT get_type(-'text')",
         })
         {

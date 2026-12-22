@@ -56,6 +56,10 @@ R14 [list relations](ListRelations.md) support dependent list expansion and root
 
 R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. Recording the zone data release in durable metadata remains open.
 
+### Collection result types (R15)
+
+[Collection declarations](CollectionDeclarations.md) carry typed list, array, map and lambda results through empty and all-null projections. The fixtures check CTAS schemas and stored values after journal replay and checkpoint recovery. Dynamic expressions and list sums and averages still depend on value inference. R15 remains open.
+
 ### JSON projection types
 
 R15 [JSON result schemas](JsonResultSchemas.md) cover grouped and window
