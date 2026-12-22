@@ -6,29 +6,7 @@ using ReactiveDB;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Async;
 
-if (!await Smoke.VariantChecks.VerifyAsync().ConfigureAwait(false)
-    || !await Smoke.JsonSchemaChecks.VerifyAsync().ConfigureAwait(false))
-{
-    throw new InvalidOperationException("VARIANT or JSON projection failed.");
-}
-
-await Smoke.PatternChecks.VerifyAsync().ConfigureAwait(false);
-
-await Smoke.JoinPolicyChecks.VerifyAsync().ConfigureAwait(false);
-
-await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
-
-await Smoke.ComputedSecondaryChecks.VerifyAsync().ConfigureAwait(false);
-
-await Smoke.StorageInspectionChecks.VerifyAsync().ConfigureAwait(false);
-
-await Smoke.WindowDistanceChecks.VerifyAsync().ConfigureAwait(false);
-
-await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
-
-await Smoke.CsvRejectChecks.VerifyAsync().ConfigureAwait(false);
-
-await Smoke.CatalogDiscoveryChecks.RunAsync(CancellationToken.None).ConfigureAwait(false);
+await Smoke.QuerySmokeChecks.VerifyAsync().ConfigureAwait(false);
 
 if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
 {
