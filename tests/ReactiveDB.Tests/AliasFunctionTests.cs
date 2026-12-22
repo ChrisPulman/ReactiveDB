@@ -37,6 +37,16 @@ public sealed class AliasFunctionTests
         await Assert.That(static async () => await new Database().Current.QuerySql("SELECT alias(missing)", CancellationToken.None).ToArrayAsync()).Throws<ArgumentException>();
     }
 
+    /// <summary>Checks scalar labels, literal FROM text and mixed-case relation syntax.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task ProjectionSourceDetection()
+    {
+        await GroupingAssertions.CheckAsync("SELECT alias(1) AS scalar_label, concat(alias(2+3))", [["scalar_label", "(2 + 3)"]]);
+        await GroupingAssertions.CheckAsync("SELECT 'FROM' AS marker, alias(1) AS label", [["FROM", "label"]]);
+        await GroupingAssertions.CheckAsync("SELECT i, alias(i) fRoM range(1) t(i)", [[0L, "i"]]);
+    }
+
     /// <summary>Bounds generated name recursion and preserves operators inside strings.</summary>
     /// <returns>Completion.</returns>
     [Test]
