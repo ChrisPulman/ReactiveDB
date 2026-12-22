@@ -361,7 +361,7 @@ Install `ReactiveDB.Excel` to stream XLSX rows with `ExcelWorkbook.ReadAsync` an
 
 ## ORC files
 
-Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFile.ReadAsync`. The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard files and preserves nested fields, decimal scales and nanosecond timestamps. See the [streaming example](docs/OptionalFileReaders.md#read-an-orc-file) and [type mappings and limits](docs/OrcInterchange.md).
+Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFile.ReadAsync`. The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard files and preserves nested fields, decimal scales and nanosecond timestamps. See the [streaming example](docs/OptionalFileReaders.md#read-an-orc-file) and [type mappings and limits](docs/OrcInterchange.md). The optional `ReactiveDB.Iceberg` package also supports snapshot selection by branch or tag, and by timestamp via the snapshot log; see [Iceberg history](docs/IcebergHistory.md).
 
 ## CSV and snapshots
 

@@ -3594,6 +3594,8 @@ A table scan pins a committed snapshot or log version before reading data files.
 
 Time travel accepts explicit snapshot or version identifiers and supported timestamp resolution rules. Retention expiration yields a missing-snapshot diagnostic. Concurrent commits use the catalog conflict mechanism and validate the assumptions behind a write before publishing metadata. Staged data files remain invisible until commit. Cleanup only removes files owned by the failed operation and respects object-store retention policy.
 
+**Iceberg v1/v2 snapshot selection.** `IcebergTable.ReadReferenceAsync(Stream, string, CancellationToken)` resolves named branches and tags using ordinal name comparison. When no explicit `main` reference exists, `main` resolves to the current snapshot. `IcebergTable.ReadSnapshotAtAsync(Stream, DateTimeOffset, CancellationToken)` selects the last retained log entry at or before the requested instant. Log order resolves timestamp ties. This preserves rollback history. It returns `null` when no retained log entry qualifies. The reader must reject a list containing delete manifests before exposing any files or rows.
+
 Transaction logs must reject unsupported mandatory reader or writer features. Iceberg position and equality deletes, Delta deletion vectors and column mapping are individually gated capabilities. Write support requires conflict, cancellation, crash and orphan-file tests. Remote garbage collection is a privileged explicit operation.
 
 **Proposed** introduces managed lakehouse metadata in `.dbrx` with external columnar files. Its commit coordinator, storage ownership and interoperability format require a separate reviewed protocol before write compatibility can be claimed.

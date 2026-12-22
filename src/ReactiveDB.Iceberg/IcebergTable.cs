@@ -23,6 +23,48 @@ public static partial class IcebergTable
     {
         ArgumentNullException.ThrowIfNull(metadata);
         using var document = await JsonDocument.ParseAsync(metadata, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = ValidateMetadata(document);
+        var selected = snapshotId ?? OptionalInteger(root, "current-snapshot-id");
+        return selected is null or -1 ? null : FindSnapshot(root, selected.Value, cancellationToken);
+    }
+
+    /// <summary>Resolves a branch or tag by its exact name, including the implicit main branch.</summary>
+    /// <param name="metadata">Caller-owned metadata JSON stream.</param>
+    /// <param name="name">Case-sensitive reference name.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>The referenced snapshot, or null for an empty main branch.</returns>
+    /// <exception cref="FormatException">The reference is missing, ambiguous or inconsistent.</exception>
+    public static async Task<IcebergSnapshot?> ReadReferenceAsync(Stream metadata, string name, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        using var document = await JsonDocument.ParseAsync(metadata, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = ValidateMetadata(document);
+        var selected = SelectReference(root, name, cancellationToken);
+        return selected.HasValue ? FindSnapshot(root, selected.Value, cancellationToken) : null;
+    }
+
+    /// <summary>Finds the last recorded main snapshot at or before an instant, including rollbacks.</summary>
+    /// <param name="metadata">Caller-owned metadata JSON stream.</param>
+    /// <param name="instant">Inclusive instant at millisecond precision.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>The selected snapshot, or null when no retained log entry qualifies.</returns>
+    /// <exception cref="FormatException">The log is malformed or the requested snapshot is unavailable.</exception>
+    public static async Task<IcebergSnapshot?> ReadSnapshotAtAsync(Stream metadata, DateTimeOffset instant, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        using var document = await JsonDocument.ParseAsync(metadata, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = ValidateMetadata(document);
+        var selected = SelectAt(root, instant.ToUnixTimeMilliseconds(), cancellationToken);
+        return selected.HasValue ? FindSnapshot(root, selected.Value, cancellationToken) : null;
+    }
+
+    /// <summary>Validates the metadata format before resolving any selection.</summary>
+    /// <param name="document">Parsed metadata.</param>
+    /// <returns>The validated root.</returns>
+    /// <exception cref="NotSupportedException">The metadata version is unsupported.</exception>
+    private static JsonElement ValidateMetadata(JsonDocument document)
+    {
         var root = document.RootElement;
         var version = RequiredInteger(root, "format-version");
         if (version is < 1 or > MaximumFormatVersion)
@@ -30,8 +72,7 @@ public static partial class IcebergTable
             throw new NotSupportedException("Only Iceberg format versions 1 and 2 are supported.");
         }
 
-        var selected = snapshotId ?? OptionalInteger(root, "current-snapshot-id");
-        return selected is null or -1 ? null : FindSnapshot(root, selected.Value, cancellationToken);
+        return root;
     }
 
     /// <summary>Finds a unique requested snapshot.</summary>
@@ -83,12 +124,17 @@ public static partial class IcebergTable
     /// <exception cref="FormatException">The property is invalid.</exception>
     private static long? OptionalInteger(JsonElement value, string name)
     {
+        if (value.ValueKind != JsonValueKind.Object)
+        {
+            throw new FormatException("Expected an Iceberg metadata object.");
+        }
+
         if (!value.TryGetProperty(name, out var property) || property.ValueKind == JsonValueKind.Null)
         {
             return null;
         }
 
-        return property.TryGetInt64(out var number) ? number : throw new FormatException($"Invalid Iceberg integer '{name}'.");
+        return property.ValueKind == JsonValueKind.Number && property.TryGetInt64(out var number) ? number : throw new FormatException($"Invalid Iceberg integer '{name}'.");
     }
 
     /// <summary>Reads a required nonempty string.</summary>
@@ -98,7 +144,7 @@ public static partial class IcebergTable
     /// <exception cref="FormatException">The property is missing or invalid.</exception>
     private static string RequiredText(JsonElement value, string name)
     {
-        if (!value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(property.GetString()))
+        if (!value.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.String || property.ValueEquals(string.Empty))
         {
             throw new FormatException($"Invalid Iceberg string '{name}'.");
         }

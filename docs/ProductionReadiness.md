@@ -189,6 +189,10 @@ R14 [storage inspection](StorageInspection.md) adds queryable database size, che
 
 The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. R19 remains open for LZO, writing, projection, SQL integration and broader cross-writer validation.
 
+### Iceberg snapshot selection (R19)
+
+The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the recorded main snapshot at an instant. It follows rollbacks and resolves timestamp ties in log order. The manifest reader checks the entire list for delete manifests before exposing data. Applying row deletes, reading non-Parquet data files and supporting metadata version 3 remain open.
+
 ### Arrow temporal interchange
 
 R19 includes [temporal IPC fields](ArrowTemporal.md) in Arrow streams and files.

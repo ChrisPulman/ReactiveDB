@@ -77,16 +77,26 @@ public static partial class IcebergTable
         Func<Stream, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> readRecords,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var manifests = new List<string>();
+        await using (var list = await resolver(snapshot.ManifestList, cancellationToken).ConfigureAwait(false))
+        {
+            await foreach (var manifest in readRecords(list, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                ValidateManifestContent(manifest);
+                manifests.Add(ManifestText(manifest, "manifest_path"));
+            }
+        }
+
+        // A delete manifest can occur after data manifests and invalidate rows from any of them.
         var paths = new HashSet<string>(StringComparer.Ordinal);
-        await using var list = await resolver(snapshot.ManifestList, cancellationToken).ConfigureAwait(false);
-        await foreach (var manifest in readRecords(list, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
+        foreach (var path in manifests)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ValidateManifestContent(manifest);
-            var path = ManifestText(manifest, "manifest_path");
             await using var stream = await resolver(path, cancellationToken).ConfigureAwait(false);
             await foreach (var entry in readRecords(stream, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var file = LiveFile(entry);
                 if (file is null)
                 {
