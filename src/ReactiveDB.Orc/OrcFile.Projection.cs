@@ -1,0 +1,99 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveDB;
+
+/// <summary>Projects selected root fields from seekable ORC files.</summary>
+public static partial class OrcFile
+{
+    /// <summary>Reads a row window in file order with an optional root field projection.</summary>
+    /// <param name="source">Caller-owned seekable ORC input.</param>
+    /// <param name="options">Field names, row window and per-stripe decoded byte budget. Names are copied immediately.</param>
+    /// <param name="cancellationToken">Cancels range reads and decoding.</param>
+    /// <returns>Rows containing the requested fields and their complete nested values.</returns>
+    /// <exception cref="ArgumentNullException">The stream or options are null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A range or byte budget is invalid.</exception>
+    /// <exception cref="ArgumentException">A field name is null or repeated.</exception>
+    /// <exception cref="KeyNotFoundException">A requested root name is absent during enumeration.</exception>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, OrcReadOptions options, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Offset);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.Limit.GetValueOrDefault());
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaximumDecodedStripeBytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.MaximumDecodedStripeBytes, MaxStreamBytes);
+        var names = options.Columns is { } columns ? Snapshot(columns) : null;
+        var limit = options.Limit is { } length ? (ulong)length : ulong.MaxValue;
+        return ReadRowsAsync(source, options.MaximumDecodedStripeBytes, names, (ulong)options.Offset, limit, cancellationToken);
+    }
+
+    /// <summary>Captures requested fields before deferred execution.</summary>
+    /// <param name="columns">Caller-supplied field list.</param>
+    /// <returns>Owned field names.</returns>
+    /// <exception cref="ArgumentException">Null or duplicate field name.</exception>
+    private static string[] Snapshot(IReadOnlyList<string> columns)
+    {
+        var names = new string[columns.Count];
+        var seen = new HashSet<string>(names.Length, StringComparer.Ordinal);
+        for (var index = 0; index < names.Length; index++)
+        {
+            var name = columns[index];
+            if (name is null || !seen.Add(name))
+            {
+                throw new ArgumentException("ORC projection requires unique, non-null names.", nameof(columns));
+            }
+
+            names[index] = name;
+        }
+
+        return names;
+    }
+
+    /// <summary>Binds the requested order and marks all reachable physical columns in one forward pass.</summary>
+    /// <param name="types">Directory with parent identifiers preceding child identifiers.</param>
+    /// <param name="names">Requested names, or null for the full schema.</param>
+    /// <returns>Row layout and optional physical column mask.</returns>
+    /// <exception cref="FormatException">Duplicate root names.</exception>
+    /// <exception cref="KeyNotFoundException">Requested field is missing.</exception>
+    private static (OrcType Root, bool[]? Included) Project(IReadOnlyList<OrcType> types, string[]? names)
+    {
+        var root = types[0];
+        if (names is null)
+        {
+            return (root, null);
+        }
+
+        var ids = new Dictionary<string, ulong>(root.Children.Count, StringComparer.Ordinal);
+        for (var field = 0; field < root.Children.Count; field++)
+        {
+            if (!ids.TryAdd(root.FieldNames[field], root.Children[field]))
+            {
+                throw new FormatException("Duplicate ORC field name.");
+            }
+        }
+
+        var children = new ulong[names.Length];
+        var included = new bool[types.Count];
+        for (var index = 0; index < names.Length; index++)
+        {
+            var id = ids[names[index]];
+            children[index] = id;
+            included[(int)id] = true;
+        }
+
+        for (var id = 1; id < included.Length; id++)
+        {
+            if (included[id])
+            {
+                foreach (var child in types[id].Children)
+                {
+                    included[(int)child] = true;
+                }
+            }
+        }
+
+        return (new(root.Kind, children, names), included);
+    }
+}

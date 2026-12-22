@@ -183,7 +183,7 @@ R14 [storage inspection](StorageInspection.md) adds queryable database size, che
 
 ### ORC row interchange (R19)
 
-The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. R19 remains open for LZO, writing, projection, SQL integration and broader cross-writer validation.
+The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. Root projection and row windows now skip unselected stream ranges and whole stripes. `OrcProjectionIoTests` verifies physical reads, and the independent file checks compare pages with full scans. R19 remains open for LZO, writing, nested field pruning, SQL integration and broader cross-writer validation.
 
 ### Arrow temporal interchange
 

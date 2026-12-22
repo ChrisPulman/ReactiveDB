@@ -10,7 +10,7 @@ namespace ReactiveDB;
 public static partial class OrcFile
 {
     /// <summary>Maximum size of any one encoded stripe or decoded stream.</summary>
-    private const int MaxStreamBytes = 64 * 1024 * 1024;
+    internal const int MaxStreamBytes = 64 * 1024 * 1024;
 
     /// <summary>Maximum entries per column per stripe.</summary>
     private const int MaxValues = 1_000_000;
@@ -48,12 +48,15 @@ public static partial class OrcFile
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumDecodedStripeBytes);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumDecodedStripeBytes, MaxStreamBytes);
-        return ReadRowsAsync(source, maximumDecodedStripeBytes, cancellationToken);
+        return ReadRowsAsync(source, maximumDecodedStripeBytes, null, 0, ulong.MaxValue, cancellationToken);
     }
 
     /// <summary>Enumerates bounded stripe batches.</summary>
     /// <param name="source">Container stream.</param>
     /// <param name="budget">Decoded column byte limit per stripe.</param>
+    /// <param name="names">Requested root fields.</param>
+    /// <param name="skip">Rows before the requested range.</param>
+    /// <param name="remaining">Maximum rows to emit.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>Rows.</returns>
     /// <exception cref="NotSupportedException">Non-seekable stream.</exception>
@@ -61,6 +64,9 @@ public static partial class OrcFile
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         Stream source,
         int budget,
+        string[]? names,
+        ulong skip,
+        ulong remaining,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -70,22 +76,36 @@ public static partial class OrcFile
         }
 
         var (metadata, compression) = await DirectoryAsync(source, cancellationToken).ConfigureAwait(false);
+        var (root, included) = Project(metadata.Types, names);
         foreach (var stripe in metadata.Stripes)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (remaining == 0)
+            {
+                yield break;
+            }
+
+            if (skip != 0 && skip >= stripe.RowCount)
+            {
+                skip -= stripe.RowCount;
+                continue;
+            }
+
             var size = stripe.IndexLength + stripe.DataLength + stripe.FooterLength;
             if (size > MaxStreamBytes || stripe.RowCount > MaxValues)
             {
                 throw new FormatException("ORC stripe exceeds the configured decoding limits.");
             }
 
-            var bytes = await RangeAsync(source, (long)stripe.Offset, (int)size, cancellationToken).ConfigureAwait(false);
-            var columns = ParseStripe(bytes, (int)stripe.IndexLength, (int)stripe.DataLength, metadata.Types.Count, (compression, budget), cancellationToken);
+            var columns = await ReadStripeAsync(source, stripe, metadata.Types.Count, included, (compression, budget), cancellationToken).ConfigureAwait(false);
             var decoder = new StripeDecoder(metadata.Types, columns, cancellationToken);
-            var root = metadata.Types[0];
-            var count = (int)stripe.RowCount;
-            var fields = decoder.Fields(root, count, 0);
-            for (var index = 0; index < count; index++)
+            var fields = decoder.Fields(root, (int)stripe.RowCount, 0);
+            var take = Math.Min(stripe.RowCount - skip, remaining);
+            var end = (int)(skip + take);
+            remaining -= take;
+            var start = (int)skip;
+            skip = 0;
+            for (var index = start; index < end; index++)
             {
                 yield return decoder.Row(root, fields, index);
             }

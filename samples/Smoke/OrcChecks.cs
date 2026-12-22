@@ -14,8 +14,6 @@ internal static class OrcChecks
     /// <returns>Whether the single row contains the expected integer.</returns>
     internal static async Task<bool> VerifyAsync()
     {
-        const int expectedValue = 42;
-
         // ORC header; signed integer RLEv1 literal 42; stripe footer with one DATA
         // stream for column 1 and DIRECT encodings for the root and integer column.
         // The file footer describes struct<v:int>, one stripe and one row. The
@@ -29,8 +27,24 @@ internal static class OrcChecks
             + "11";
 
         await using var stream = new MemoryStream(Convert.FromHexString(fileHex), writable: false);
+        if (!await VerifyRowsAsync(OrcFile.ReadAsync(stream, CancellationToken.None)).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        stream.Position = 0;
+        var options = new OrcReadOptions { Columns = ["v"], Offset = 0, Limit = 1 };
+        return await VerifyRowsAsync(OrcFile.ReadAsync(stream, options, CancellationToken.None)).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks the decoded row and ensures there is exactly one.</summary>
+    /// <param name="rows">Rows to verify.</param>
+    /// <returns>Whether the rows contain the expected value.</returns>
+    private static async Task<bool> VerifyRowsAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows)
+    {
+        const int expectedValue = 42;
         var found = false;
-        await foreach (var row in OrcFile.ReadAsync(stream, CancellationToken.None).ConfigureAwait(false))
+        await foreach (var row in rows.ConfigureAwait(false))
         {
             if (found || row.Count != 1 || !row.TryGetValue("v", out var value) || value is not int integer || integer != expectedValue)
             {
