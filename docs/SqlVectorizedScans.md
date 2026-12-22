@@ -43,12 +43,12 @@ temperature. Setup verifies both the results and the selected operators.
 
 | Execution | Mean | Managed allocation per query |
 | --- | ---: | ---: |
-| Row engine | 7.556 ms | 59.93 KB |
-| Scalar batches | 5.273 ms | 67.74 KB |
-| Automatic batches | 4.822 ms | 67.74 KB |
+| Row engine | 7.029 ms | 59.93 KB |
+| Scalar batches | 5.005 ms | 67.74 KB |
+| Automatic batches | 5.260 ms | 67.74 KB |
 
 This Windows x64 .NET 10 BenchmarkDotNet in-process run used three warmups
-and six measured iterations. Automatic batching took about 36% less time
+and six measured iterations. Automatic batching took about 25% less time
 and allocated 7.81 KB more per query on this workload.
 
 ## Membership and negation filters
