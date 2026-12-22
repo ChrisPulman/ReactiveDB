@@ -41,9 +41,9 @@ internal static class OrcFixture
     /// <param name="encoding">Column encoding.</param>
     /// <param name="present">Optional presence stream.</param>
     /// <param name="lengths">Optional length stream.</param>
-    /// <param name="compressed">Whether to compress streams.</param>
+    /// <param name="codec">ORC compression kind.</param>
     /// <returns>A readable file positioned at its start.</returns>
-    internal static MemoryStream Single(int kind, int count, byte[] data, int encoding = 0, byte[]? present = null, byte[]? lengths = null, bool compressed = false)
+    internal static MemoryStream Single(int kind, int count, byte[] data, int encoding = 0, byte[]? present = null, byte[]? lengths = null, int codec = 0)
     {
         var streams = new List<(int Column, int Kind, byte[] Bytes)>();
         if (present is not null)
@@ -57,7 +57,7 @@ internal static class OrcFixture
             streams.Add((1, Second, lengths));
         }
 
-        return Create(count, [(StructKind, [1], ["v"]), (kind, [], [])], streams.ToArray(), [(0, 0), (encoding, 0)], compressed);
+        return Create(count, [(StructKind, [1], ["v"]), (kind, [], [])], streams.ToArray(), [(0, 0), (encoding, 0)], codec: codec);
     }
 
     /// <summary>Creates a one-row dictionary encoded field.</summary>
@@ -66,34 +66,35 @@ internal static class OrcFixture
     /// <param name="data">Dictionary indexes.</param>
     /// <param name="lengths">Entry lengths.</param>
     /// <param name="dictionary">Encoded dictionary data.</param>
+    /// <param name="codec">ORC compression kind.</param>
     /// <returns>Reader fixture.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static MemoryStream DictionaryColumn(int kind, int encoding, byte[] data, byte[] lengths, byte[] dictionary) =>
-        Create(1, [(StructKind, [1], ["v"]), (kind, [], [])], [(1, 1, data), (1, Second, lengths), (1, Third, dictionary)], [(0, 0), (encoding, 1)]);
+    internal static MemoryStream DictionaryColumn(int kind, int encoding, byte[] data, byte[] lengths, byte[] dictionary, int codec = 0) =>
+        Create(1, [(StructKind, [1], ["v"]), (kind, [], [])], [(1, 1, data), (1, Second, lengths), (1, Third, dictionary)], [(0, 0), (encoding, 1)], codec: codec);
 
     /// <summary>Creates a container preserving supplied stream order and duplicates.</summary>
     /// <param name="count">Row count.</param>
     /// <param name="types">Type descriptions including the root.</param>
     /// <param name="streams">Ordered streams.</param>
     /// <param name="encodings">Ordered column encodings.</param>
-    /// <param name="compressed">Whether to compress streams and footers.</param>
     /// <param name="indexLength">Length of the index region.</param>
     /// <param name="zone">Optional writer time zone.</param>
+    /// <param name="codec">ORC compression kind.</param>
     /// <returns>A readable file positioned at its start.</returns>
     internal static MemoryStream Create(
         int count,
         (int Kind, int[] Children, string[] Names)[] types,
         (int Column, int Kind, byte[] Bytes)[] streams,
         (int Encoding, int DictionarySize)[] encodings,
-        bool compressed = false,
         int indexLength = 0,
-        string? zone = null)
+        string? zone = null,
+        int codec = 0)
     {
         using var stripeFooter = new MemoryStream();
         using var body = new MemoryStream();
         foreach (var stream in streams)
         {
-            var bytes = Compress(stream.Bytes, compressed);
+            var bytes = Compress(stream.Bytes, codec);
             using var description = new MemoryStream();
             Integer(description, 1, stream.Kind);
             Integer(description, Second, stream.Column);
@@ -115,7 +116,7 @@ internal static class OrcFixture
             Blob(stripeFooter, Third, Encoding.UTF8.GetBytes(zone));
         }
 
-        var tail = Compress(stripeFooter.ToArray(), compressed);
+        var tail = Compress(stripeFooter.ToArray(), codec);
         using var footer = new MemoryStream();
         using var stripe = new MemoryStream();
         Integer(stripe, 1, "ORC"u8.Length);
@@ -142,21 +143,21 @@ internal static class OrcFixture
         }
 
         Integer(footer, Sixth, count);
-        var footerBytes = Compress(footer.ToArray(), compressed);
-        return Container(body, tail, footerBytes, compressed);
+        var footerBytes = Compress(footer.ToArray(), codec);
+        return Container(body, tail, footerBytes, codec);
     }
 
     /// <summary>Frames a complete ORC file and postscript.</summary>
     /// <param name="body">Column streams.</param>
     /// <param name="tail">Stripe footer.</param>
     /// <param name="footerBytes">File footer.</param>
-    /// <param name="compressed">Whether the payloads use zlib.</param>
+    /// <param name="codec">ORC compression kind.</param>
     /// <returns>A readable container.</returns>
-    private static MemoryStream Container(MemoryStream body, byte[] tail, byte[] footerBytes, bool compressed)
+    private static MemoryStream Container(MemoryStream body, byte[] tail, byte[] footerBytes, int codec)
     {
         using var post = new MemoryStream();
         Integer(post, 1, footerBytes.Length);
-        Integer(post, Second, compressed ? 1 : 0);
+        Integer(post, Second, codec);
         Integer(post, Third, CompressionBlock);
         Integer(post, Fourth, 0);
         Integer(post, Fourth, StructKind);
@@ -210,24 +211,48 @@ internal static class OrcFixture
         output.WriteByte((byte)value);
     }
 
-    /// <summary>Wraps raw deflate bytes in an ORC compression block.</summary>
+    /// <summary>Wraps compressed bytes in an ORC compression block.</summary>
     /// <param name="bytes">Uncompressed bytes.</param>
-    /// <param name="enabled">Whether compression is enabled.</param>
+    /// <param name="codec">ORC compression kind.</param>
     /// <returns>Encoded bytes.</returns>
-    private static byte[] Compress(byte[] bytes, bool enabled)
+    /// <exception cref="ArgumentOutOfRangeException">Unknown codec.</exception>
+    private static byte[] Compress(byte[] bytes, int codec)
     {
-        if (!enabled || bytes.Length == 0)
+        if (codec == 0 || bytes.Length == 0)
         {
             return bytes;
         }
 
-        using var payload = new MemoryStream();
-        using (var deflate = new DeflateStream(payload, CompressionLevel.SmallestSize, true))
+        byte[] payload;
+        if (codec == 1)
         {
-            deflate.Write(bytes);
+            using var compressed = new MemoryStream();
+            using (var deflate = new DeflateStream(compressed, CompressionLevel.SmallestSize, true))
+            {
+                deflate.Write(bytes);
+            }
+
+            payload = compressed.ToArray();
+        }
+        else if (codec == Second)
+        {
+            payload = ParquetSnappyEncoder.Compress(bytes);
+        }
+        else if (codec == Fourth)
+        {
+            payload = ParquetLz4.Compress(bytes);
+        }
+        else if (codec == Fifth)
+        {
+            using var compressor = new ZstdSharp.Compressor();
+            payload = compressor.Wrap(bytes).ToArray();
+        }
+        else
+        {
+            throw new ArgumentOutOfRangeException(nameof(codec));
         }
 
-        var header = checked((int)payload.Length << 1);
+        var header = payload.Length << 1;
         using var result = new MemoryStream();
         const int headerBytes = 3;
         const int byteBits = 8;
@@ -236,8 +261,7 @@ internal static class OrcFixture
             result.WriteByte((byte)(header >> (index * byteBits)));
         }
 
-        payload.Position = 0;
-        payload.CopyTo(result);
+        result.Write(payload);
         return result.ToArray();
     }
 }

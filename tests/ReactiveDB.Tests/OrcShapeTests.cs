@@ -50,7 +50,7 @@ public sealed class OrcShapeTests
     public async Task StripeBudget(bool compressed)
     {
         const int exact = 3;
-        await using var source = OrcFixture.Single(Text, 1, "x"u8.ToArray(), lengths: [0xff, 1], compressed: compressed);
+        await using var source = OrcFixture.Single(Text, 1, "x"u8.ToArray(), lengths: [0xff, 1], codec: compressed ? 1 : 0);
         var rows = await OrcFile.ReadAsync(source, exact, CancellationToken.None).ToArrayAsync();
         await Assert.That(rows[0]["v"]).IsEqualTo("x");
         await Assert.That(async () => await OrcFile.ReadAsync(source, exact - 1, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();

@@ -6,7 +6,7 @@ These development projects target .NET 10 and .NET 11. Reference the project for
 | --- | --- | --- |
 | ReactiveDB.Excel | `ExcelWorkbook.ReadAsync` | XLSX worksheet rows, including sparse cells and stored values. This reader does not evaluate formulas or load legacy XLS files. |
 | ReactiveDB.Avro | [`AvroFile.ReadAsync` and `AvroFile.WriteAsync`](AvroInterchange.md) | Object container records with null or deflate compression. The maximum block size is 64 MiB. |
-| ReactiveDB.Orc | [`OrcFile.ReadMetadata` and `OrcFile.ReadAsync`](OrcInterchange.md) | Metadata and row reads for uncompressed or zlib stripes. |
+| ReactiveDB.Orc | [`OrcFile.ReadMetadata` and `OrcFile.ReadAsync`](OrcInterchange.md) | Metadata and row reads for uncompressed, zlib, Snappy, LZ4 and Zstandard files. |
 | ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests and Parquet data. Delete manifests are unsupported. |
 | ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `ReadAsync` | Replay JSON commits from version zero for unpartitioned Parquet tables. Checkpoint-only histories, deletion vectors and advanced protocol features are unsupported. |
 
