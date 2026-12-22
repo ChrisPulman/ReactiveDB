@@ -62,15 +62,18 @@ This schema describes a device and its components. It reuses the named `Status` 
 A corresponding value can be supplied to `WriteAsync` as an `IReadOnlyDictionary<string, object?>`.
 
 ```csharp
-var device = new Dictionary<string, object?>
+public static class DeviceRecord
 {
-    ["id"] = new byte[] { 0, 0, 0, 1 },
-    ["status"] = "ONLINE",
-    ["previousStatus"] = "OFFLINE",
-    ["labels"] = new Dictionary<string, object?> { ["site"] = "north" },
-    ["components"] = new List<object?>(),
-    ["replacement"] = null
-};
+    public static IReadOnlyDictionary<string, object?> Create() => new Dictionary<string, object?>
+    {
+        ["id"] = new byte[] { 0, 0, 0, 1 },
+        ["status"] = "ONLINE",
+        ["previousStatus"] = "OFFLINE",
+        ["labels"] = new Dictionary<string, object?> { ["site"] = "north" },
+        ["components"] = new List<object?>(),
+        ["replacement"] = null
+    };
+}
 ```
 
 | Avro type | CLR value |
