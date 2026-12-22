@@ -12,6 +12,18 @@ public sealed class DeltaLakeDecimalTests
     /// <summary>Fixture data path.</summary>
     private const string DataPath = "a.parquet";
 
+    /// <summary>Scale for integral partition values.</summary>
+    private const int IntegralScale = 0;
+
+    /// <summary>Scale for hundredths.</summary>
+    private const int HundredthsScale = 2;
+
+    /// <summary>Scale for ten-thousandths.</summary>
+    private const int TenThousandthsScale = 4;
+
+    /// <summary>Maximum supported decimal scale.</summary>
+    private const int MaximumScale = 38;
+
     /// <summary>Returns exact decimal values at supported precision and scale boundaries.</summary>
     /// <param name="type">Declared decimal type.</param>
     /// <param name="value">Partition value in invariant notation.</param>
@@ -31,6 +43,29 @@ public sealed class DeltaLakeDecimalTests
         await Assert.That(parsed).IsEqualTo(decimal.Parse(expected, CultureInfo.InvariantCulture));
     }
 
+    /// <summary>Preserves the exact coefficient and declared scale of wide decimal partitions.</summary>
+    /// <param name="type">Declared decimal type.</param>
+    /// <param name="value">Partition value in invariant notation.</param>
+    /// <param name="coefficient">Expected unscaled integer.</param>
+    /// <param name="scale">Expected declared scale.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments("decimal(38,0)", "99999999999999999999999999999999999999", "99999999999999999999999999999999999999", IntegralScale)]
+    [Arguments("decimal(38,0)", "-99999999999999999999999999999999999999", "-99999999999999999999999999999999999999", IntegralScale)]
+    [Arguments("decimal(38,38)", "0.00000000000000000000000000000000000001", "1", MaximumScale)]
+    [Arguments("decimal(38,2)", "+0001.2300", "123", HundredthsScale)]
+    [Arguments("decimal(38,4)", "1.2300", "12300", TenThousandthsScale)]
+    [Arguments("decimal(29,2)", "0", "0", HundredthsScale)]
+    [Arguments("decimal(29,2)", "1.2", "120", HundredthsScale)]
+    [Arguments("decimal(29,0)", "1", "1", IntegralScale)]
+    public async Task ParsesWideDecimalPartition(string type, string value, string coefficient, int scale)
+    {
+        var snapshot = await DeltaLakeFixture.LoadAsync(type, value);
+        var parsed = await Assert.That(snapshot.GetPartitionValues(DataPath)["p"]).IsTypeOf<ExactDecimal>();
+        await Assert.That(parsed.Coefficient).IsEqualTo(Int128.Parse(coefficient, CultureInfo.InvariantCulture));
+        await Assert.That(parsed.Scale).IsEqualTo(scale);
+    }
+
     /// <summary>Preserves null decimal partition values.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]
@@ -46,7 +81,7 @@ public sealed class DeltaLakeDecimalTests
     [Test]
     [Arguments("decimal")]
     [Arguments("decimal(0,0)")]
-    [Arguments("decimal(29,0)")]
+    [Arguments("decimal(39,0)")]
     [Arguments("decimal(2,3)")]
     [Arguments("decimal(2,-1)")]
     [Arguments("decimal(2)")]

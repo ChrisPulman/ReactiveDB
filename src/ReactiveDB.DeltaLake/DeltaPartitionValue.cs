@@ -20,6 +20,7 @@ internal static class DeltaPartitionValue
     private static readonly Dictionary<string, Func<string, object>> Parsers = new(StringComparer.Ordinal)
     {
         ["string"] = static text => text,
+        ["binary"] = ParseBinary,
         ["integer"] = ParseInteger<int>,
         ["byte"] = ParseInteger<sbyte>,
         ["short"] = ParseInteger<short>,
@@ -29,6 +30,7 @@ internal static class DeltaPartitionValue
         ["boolean"] = static text => ParseBoolean(text),
         ["date"] = static text => DateOnly.ParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture),
         ["timestamp"] = static text => ParseTimestamp(text),
+        ["timestamp_ntz"] = static text => ParseTimestampNtz(text),
     };
 
     /// <summary>Validates a supported partition type.</summary>
@@ -64,6 +66,26 @@ internal static class DeltaPartitionValue
         }
 
         return Parsers.TryGetValue(type, out var parser) ? parser(text) : DeltaPartitionDecimal.Parse(type, text);
+    }
+
+    /// <summary>Maps each decoded binary partition character to its byte value.</summary>
+    /// <param name="text">The decoded partition text.</param>
+    /// <returns>The parsed bytes.</returns>
+    /// <exception cref="FormatException">A character is outside the byte range.</exception>
+    private static byte[] ParseBinary(string text)
+    {
+        var bytes = new byte[text.Length];
+        for (var index = 0; index < text.Length; index++)
+        {
+            if (text[index] > byte.MaxValue)
+            {
+                throw new FormatException("Invalid binary partition value.");
+            }
+
+            bytes[index] = (byte)text[index];
+        }
+
+        return bytes;
     }
 
     /// <summary>Parses an invariant signed integer.</summary>
@@ -118,5 +140,31 @@ internal static class DeltaPartitionValue
         var utc = text.EndsWith('Z');
         var timestamp = DateTime.ParseExact(text, utc ? UtcFormats : LocalFormats, CultureInfo.InvariantCulture, DateTimeStyles.None);
         return DateTime.SpecifyKind(timestamp, utc ? DateTimeKind.Utc : DateTimeKind.Unspecified);
+    }
+
+    /// <summary>Parses a timestamp without a time zone.</summary>
+    /// <param name="text">The partition text.</param>
+    /// <returns>The parsed timestamp with an unspecified kind.</returns>
+    /// <exception cref="FormatException">The partition string is invalid.</exception>
+    private static DateTime ParseTimestampNtz(string text)
+    {
+        const string Format = "yyyy-MM-dd HH:mm:ss.ffffff";
+        const int SecondsLength = 19;
+        const int HourOffset = 11;
+        const int SecondOffset = 17;
+        const int FieldWidth = 2;
+        if (text.Length is < SecondsLength or (SecondsLength + 1) || text.Length > Format.Length)
+        {
+            throw new FormatException("Expected a local timestamp with at most six fractional digits.");
+        }
+
+        // Some runtimes normalize end-of-day or leap-second input to a different wall time.
+        if (text.AsSpan(HourOffset, FieldWidth).SequenceCompareTo("23") > 0
+            || text.AsSpan(SecondOffset, FieldWidth).SequenceCompareTo("59") > 0)
+        {
+            throw new FormatException("Invalid hour or second in local timestamp.");
+        }
+
+        return DateTime.ParseExact(text.AsSpan(), Format.AsSpan(0, text.Length), CultureInfo.InvariantCulture);
     }
 }

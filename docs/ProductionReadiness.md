@@ -217,7 +217,7 @@ The R14 [conformance inventory](SqlConformance.md) now records prepared common t
 
 ### Delta Lake partition reads (R19)
 
-The [Delta Lake reader](DeltaLakePartitions.md) restores typed columns from active log entries and filters files before opening Parquet data. Coverage includes replay across versions, malformed values, nulls and name collisions. Checkpoint recovery, deletion vectors, binary partitions and advanced protocols remain open.
+The [Delta Lake reader](DeltaLakePartitions.md) restores typed columns from active log entries and filters files before opening Parquet data. Coverage includes replay across versions, malformed values, nulls and name collisions. Partition reads include isolated binary values, exact decimals through 38 digits and feature-gated unzoned timestamps. Checkpoint recovery, deletion vectors, column mapping and other reader features remain open.
 
 ### Storage inspection
 
