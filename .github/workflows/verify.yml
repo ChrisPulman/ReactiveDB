@@ -61,7 +61,8 @@ jobs:
               dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure "$MODE" >> "performance-results/$revision.tsv" 2>> "performance-results/$revision-host.txt"
             done
           done
-      # A case fails only if it also fails four fresh alternating rounds of 25 samples per revision for each failing case.
+      # Recheck only failures. Each block gives both revisions two first and two second starts.
+      # Use more independent processes on shared macOS runners to sample host variability.
       - name: Compare agreed performance limits, re-checking failing cases
         run: |
           results=performance-results
@@ -71,13 +72,19 @@ jobs:
           if [ "$status" -eq 0 ]; then exit 0; fi
           if [ ! -s $results/failed.txt ]; then exit "$status"; fi
           cases=$(cat $results/failed.txt)
-          for order in "main candidate" "candidate main" "candidate main" "main candidate"; do
-            for revision in $order; do
-              dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure long $cases >> "$results/$revision-recheck.tsv" 2>> "$results/$revision-host.txt"
+          orders=("main candidate" "candidate main" "candidate main" "main candidate")
+          blocks=1
+          if [[ "$RUNNER_OS" == macOS ]]; then blocks=3; fi
+          rounds=$((blocks * ${#orders[@]}))
+          for ((block=0; block<blocks; block++)); do
+            for order in "${orders[@]}"; do
+              for revision in $order; do
+                dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure long $cases >> "$results/$revision-recheck.tsv" 2>> "$results/$revision-host.txt"
+              done
             done
           done
           printf '\n### Re-check of failing cases\n\n' | tee -a $results/comparison.md "$GITHUB_STEP_SUMMARY"
-          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare $results/main-recheck.tsv $results/candidate-recheck.tsv long 4 --only $results/failed.txt \
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare $results/main-recheck.tsv $results/candidate-recheck.tsv long "$rounds" --only $results/failed.txt \
             | tee -a $results/comparison.md "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
