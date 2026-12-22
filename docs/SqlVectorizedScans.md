@@ -34,6 +34,33 @@ SQL three-valued logic applies. A null input yields unknown for membership or a 
 
 DOUBLE membership follows SQL numeric equality. Values representable in the decimal comparison domain are normalized using the target runtime, while non-finite and out-of-domain floating values use the applicable floating comparison rules. Text membership is ordinal and case-sensitive. Unsupported input types, literal conversions, expressions, collations or subqueries retain the row engine. Use `EXPLAIN` to check whether a particular predicate was lowered.
 
+## Pattern and null-safe filters
+
+A direct binary text column can use a quoted constant with `LIKE`, `ILIKE`, `GLOB` (also spelled `~~~`) or `SIMILAR TO`. Negation excludes null inputs. For `LIKE` and `ILIKE`, a quoted `ESCAPE` can be empty or contain one Unicode scalar. A percent sign matches zero or more scalars, and an underscore consumes exactly one.
+
+```sql
+SELECT device_id, site FROM sensor_readings
+WHERE site ILIKE 'factory!_%' ESCAPE '!'
+  AND device_id IS DISTINCT FROM 0;
+```
+
+This includes a site such as `Factory_12`. A null site fails the filter. A null device ID passes the second condition because it differs from zero. Use `IS NOT DISTINCT FROM` to select equal values, including two nulls. Batch identity comparisons support a direct INTEGER, BIGINT, DOUBLE or binary text column and a compatible literal on either side. Comparing to `NULL` uses the column validity mask.
+
+The batch matcher retains candidate order and uses existing Unicode matching rules for supplementary characters. Simple ASCII patterns can use ordinal string operations. A case-insensitive prefix without surrogate code units can be folded once per query. A standalone `SIMILAR TO` expression is parsed once and evaluated without capturing matched strings. It keeps the row engine's pattern, input and operation limits. A compound predicate containing `SIMILAR TO` stays on the row engine to preserve short-circuit behavior at those limits. Dynamic pattern or escape operands, unsupported collations and malformed patterns also use row evaluation.
+
+### Local filter measurements
+
+BenchmarkDotNet ran in process on Windows x64 with .NET 10, four warmups and ten measurement iterations. The pattern fixture materializes matching IDs from 16,384 telemetry records. The identity fixture counts matches among 65,536 rows. Each setup compares results before timing. Compare the two paths within each row.
+
+| Filter | Row mean | Batch mean | Row allocated | Batch allocated |
+| --- | ---: | ---: | ---: | ---: |
+| LIKE prefix | 1.249 ms | 1.233 ms | 264.44 KB | 267.14 KB |
+| ILIKE Unicode prefix | 1.883 ms | 1.581 ms | 503.14 KB | 505.88 KB |
+| INTEGER IS DISTINCT FROM | 6.626 ms | 4.178 ms | 37.27 KB | 44.10 KB |
+| Text IS NOT DISTINCT FROM | 4.724 ms | 4.218 ms | 41.53 KB | 48.11 KB |
+
+The LIKE difference falls within measurement variability. The batch runs allocated more managed memory per query in all four cases. Reproduce with the `SqlPatternBenchmarks` and `SqlIdentityBenchmarks` filters on the deployment hardware before choosing a performance target.
+
 ## Computed numeric projections
 
 Direct-table scans can also batch binary arithmetic projections, including ordered scans with supported ordering keys. Operands

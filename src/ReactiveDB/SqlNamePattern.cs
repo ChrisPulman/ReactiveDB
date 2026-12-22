@@ -104,6 +104,29 @@ internal sealed class SqlNamePattern
     /// <summary>Gets the parsed number of capture groups.</summary>
     internal int GroupCount => _groups;
 
+    /// <summary>Tests a whole expression without allocating capture strings.</summary>
+    /// <param name="name">Input text.</param>
+    /// <returns>Whether the expression consumes the entire input.</returns>
+    /// <exception cref="FormatException">The input exceeds the matching limit.</exception>
+    internal bool MatchesWhole(string name)
+    {
+        if (name.Length > MaximumNameLength)
+        {
+            throw InvalidPattern();
+        }
+
+        var remaining = MaximumOperations;
+        foreach (var state in Evaluate(_root!, new(0, []), name, ref remaining))
+        {
+            if (state.Position == name.Length)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Matches a column name and returns its captures.</summary>
     /// <param name="name">Input column label.</param>
     /// <returns>The name and numbered captures, or null for no match.</returns>
@@ -270,6 +293,11 @@ internal sealed class SqlNamePattern
     /// <returns>States with this group's capture recorded.</returns>
     private static List<State> EvaluateGroup(Node node, State state, string name, ref int remaining)
     {
+        if (state.Captures.Length == 0)
+        {
+            return Evaluate(node.Children[0], state, name, ref remaining);
+        }
+
         var result = new List<State>();
         foreach (var match in Evaluate(node.Children[0], state, name, ref remaining))
         {
