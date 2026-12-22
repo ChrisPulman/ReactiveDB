@@ -25,6 +25,7 @@ public sealed class ApplicationScalarConcurrencyTests
     [Test]
     [Arguments(2)]
     [Arguments(12)]
+    [Arguments(24)]
     public async Task SharedRegistrationKeepsConcurrentArgumentsIsolated(int arity)
     {
         var argumentTypes = new Type[arity];

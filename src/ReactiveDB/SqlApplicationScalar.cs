@@ -10,7 +10,7 @@ namespace ReactiveDB;
 internal static class SqlApplicationScalar
 {
     /// <summary>Maximum argument count stored without an argument array allocation.</summary>
-    private const int InlineCapacity = 4;
+    private const int InlineCapacity = 16;
 
     /// <summary>Binds immutable argument readers and declared result metadata.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
