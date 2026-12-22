@@ -19,6 +19,9 @@ internal sealed class SqlWindow<T>
     /// <summary>Parsed frame offsets.</summary>
     private readonly SqlWindowBounds _bounds;
 
+    /// <summary>Evaluators for row-dependent frame endpoints.</summary>
+    private readonly SqlWindowDistances<T>? _distances;
+
     /// <summary>Initial aggregate states copied for each execution.</summary>
     private readonly List<SqlAggregate<T>.Window> _aggregates = [];
 
@@ -52,6 +55,11 @@ internal sealed class SqlWindow<T>
     {
         _outer = outer;
         _bounds = SqlWindowBounds.Parse(ref specification);
+        if (_bounds.LowerExpression is not null || _bounds.UpperExpression is not null)
+        {
+            _distances = new(_bounds, columns, outer);
+        }
+
         var order = SqlGrammar.SplitOrdering(ref specification);
         _order = order is null ? [] : SqlOrderedValues<T>.Bind(order, columns, string.Empty, false, outer: outer);
         if (_bounds.NeedsKey && _order.Length != 1)
@@ -261,6 +269,29 @@ internal sealed class SqlWindow<T>
         return calls;
     }
 
+    /// <summary>Prepares an execution-local frame cursor and any variable peer index.</summary>
+    /// <param name="rows">Source rows.</param>
+    /// <param name="indices">Sorted row indices.</param>
+    /// <param name="keys">Cached keys.</param>
+    /// <param name="partition">Partition comparison.</param>
+    /// <param name="peers">Ordering comparison.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Frame cursor.</returns>
+    private SqlFrameCursor CreateCursor(List<T> rows, int[] indices, object?[] keys, Comparison<int> partition, Comparison<int> peers, CancellationToken token)
+    {
+        var cursor = new SqlFrameCursor(_bounds, indices, keys, _partition.Length + _order.Length, _bounds.NeedsKey ? _order[0].Order : default, peers);
+        if (_distances is not null)
+        {
+            cursor.Distances = index => _distances.Read(rows[index]);
+            if (_bounds.Groups)
+            {
+                cursor.PeerIndex = new(indices, (left, right) => partition(left, right) == 0 ? peers(left, right) : 1, token);
+            }
+        }
+
+        return cursor;
+    }
+
     /// <summary>Walks sorted partitions and peer groups.</summary>
     /// <param name="rows">Source rows.</param>
     /// <param name="results">Output rows.</param>
@@ -273,7 +304,7 @@ internal sealed class SqlWindow<T>
     {
         var aggregates = _aggregates.ToArray();
         var calls = Prepare(rows, indices, token);
-        var cursor = new SqlFrameCursor(_bounds, indices, keys, _partition.Length + _order.Length, _bounds.NeedsKey ? _order[0].Order : default, peers);
+        var cursor = CreateCursor(rows, indices, keys, partition, peers, token);
         var start = 0;
         while (start < rows.Count)
         {

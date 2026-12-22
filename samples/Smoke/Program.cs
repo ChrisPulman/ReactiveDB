@@ -21,6 +21,8 @@ await Smoke.ComputedSecondaryChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.StorageInspectionChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.WindowDistanceChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.CsvRejectChecks.VerifyAsync().ConfigureAwait(false);
