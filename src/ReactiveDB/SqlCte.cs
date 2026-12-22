@@ -26,13 +26,14 @@ internal sealed class SqlCte(GroupCollection header, string body)
     /// <summary>Gets the local relation name.</summary>
     internal string Name => header["name"].Value;
 
-    /// <summary>Splits a recursive body at its last top-level union.</summary>
+    /// <summary>Splits a recursive body at the last top-level union preceding a recursive input.</summary>
     /// <param name="text">Query body.</param>
+    /// <param name="before">Offset of the first recursive input.</param>
     /// <returns>Seed, step and duplicate policy.</returns>
     /// <exception cref="FormatException">Invalid recursion operator.</exception>
-    internal static (string Anchor, string Step, bool All) Split(string text)
+    internal static (string Anchor, string Step, bool All) Split(string text, int before)
     {
-        var (start, length, tail) = SqlCompound.Locate(text);
+        var (start, length, tail) = SqlCompound.Locate(text, before);
         if (start < 0 || tail != text.Length || !text.AsSpan(start, length).StartsWith("UNION", StringComparison.OrdinalIgnoreCase)
             || text.AsSpan(start, length).EndsWith("NAME", StringComparison.OrdinalIgnoreCase))
         {

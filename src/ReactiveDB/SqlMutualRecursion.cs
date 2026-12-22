@@ -19,7 +19,7 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     /// <summary>Exposes one member without buffering its entire history.</summary>
     /// <param name="index">Member position.</param>
     /// <returns>Stream of accepted rows.</returns>
-    internal SqlResult Read(int index) => new(plans[index].Seed.Names, Enumerate(index, token));
+    internal SqlResult Read(int index) => plans[index].Seed with { Rows = Enumerate(index, token) };
 
     /// <summary>Validates step widths and connects each step to the previous generation.</summary>
     /// <param name="plans">Component execution plans.</param>
@@ -29,24 +29,35 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     /// <exception cref="FormatException">Mismatched projection widths.</exception>
     private static Member[] Create(Plan[] plans, Func<Member[], SqlResult[]> bind, CancellationToken token)
     {
-        var members = new Member[plans.Length];
-        for (var i = 0; i < plans.Length; i++)
+        while (true)
         {
-            members[i] = new(plans[i]);
-        }
-
-        var steps = bind(members);
-        for (var i = 0; i < steps.Length; i++)
-        {
-            if (steps[i].Names.Length != plans[i].Seed.Names.Length)
+            var members = Array.ConvertAll(plans, static plan => new Member(plan));
+            var steps = bind(members);
+            var changed = false;
+            for (var i = 0; i < steps.Length; i++)
             {
-                throw new FormatException("Recursive operands must project the same number of columns.");
+                var seed = plans[i].Seed;
+                if (!SqlRecursivePolicy.Merge(ref seed, steps[i]))
+                {
+                    continue;
+                }
+
+                plans[i] = plans[i] with { Seed = seed };
+                changed = true;
             }
 
-            members[i].Step = SqlSet.Align(steps[i], plans[i].Seed.Names, false, token);
-        }
+            if (changed)
+            {
+                continue;
+            }
 
-        return members;
+            for (var i = 0; i < steps.Length; i++)
+            {
+                members[i].Step = SqlSet.Align(steps[i], plans[i].Seed.Names, false, token);
+            }
+
+            return members;
+        }
     }
 
     /// <summary>Publishes every member before testing for convergence.</summary>
@@ -110,14 +121,14 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     /// <param name="All">Forward raw candidates.</param>
     /// <param name="History">Whether a step reads accumulated rows.</param>
     /// <param name="Key">Optional key layout.</param>
-    internal readonly record struct Plan(SqlResult Seed, bool All, bool History, SqlRecursiveKey? Key);
+    internal readonly record struct Plan(SqlResult Seed, bool All, bool History, string? Key);
 
     /// <summary>Mutable state local to one query enumerator and relation.</summary>
     /// <param name="plan">Relation definition.</param>
     internal sealed class Member(Plan plan)
     {
         /// <summary>Gets accumulated keyed rows through the last completed generation.</summary>
-        internal SqlRecursiveIndex? Index { get; } = plan.Key is null ? null : new(plan.Key);
+        internal SqlRecursiveIndex? Index { get; } = plan.Key is null ? null : new(new SqlRecursiveKey(plan.Seed, plan.Key));
 
         /// <summary>Gets the previous generation visible to step queries.</summary>
         internal List<Row> Working { get; } = [];
@@ -132,9 +143,9 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         private HashSet<Row>? Seen { get; } = plan.All || plan.Key is not null
             ? null
 #if NET11_0_OR_GREATER
-            : [with(new SqlSet.RowComparer(plan.Seed.Names))];
+            : [with(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin?.Collations))];
 #else
-            : new(new SqlSet.RowComparer(plan.Seed.Names));
+            : new(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin?.Collations));
 #endif
 
         /// <summary>Gets raw candidates for ordinary recursion and keyed UNION ALL.</summary>

@@ -21,33 +21,40 @@ internal static class SqlKeyedRecursion
     /// <exception cref="FormatException">Step and seed widths differ.</exception>
     internal static SqlResult Bind(SqlResult seed, string specification, bool all, bool history, Func<SqlResult, SqlResult?, SqlResult> bind, CancellationToken token)
     {
-        var plan = new SqlRecursiveKey(seed.Names, specification);
+        seed = SqlRecursivePolicy.Anchor(seed);
+        var plan = new SqlRecursiveKey(seed, specification);
         var first = Create();
+        var claimed = 0;
         var defer = all && !history;
-        return new(seed.Names, Enumerate(token));
+        return seed with { Rows = Enumerate(token) };
 
         (SqlRecursiveIndex Index, List<Row> Working, IAsyncEnumerable<Row> Step) Create()
         {
-            var index = new SqlRecursiveIndex(plan);
             var working = new List<Row>();
-            var step = bind(new(seed.Names, new SqlRecursiveRows(working)), new(seed.Names, new SqlRecursiveRows(index.Rows)));
-            if (step.Names.Length != seed.Names.Length)
+            var index = new SqlRecursiveIndex(plan);
+            var step = BindRows(index);
+            while (SqlRecursivePolicy.Merge(ref seed, step))
             {
-                throw new FormatException("Recursive operands must project the same number of columns.");
+                plan = new(seed, specification);
+                index = new(plan);
+                step = BindRows(index);
             }
+
+            SqlResult BindRows(SqlRecursiveIndex state) =>
+                bind(seed with { Rows = new SqlRecursiveRows(working) }, seed with { Rows = new SqlRecursiveRows(state.Rows) });
 
             return (index, working, SqlSet.Align(step, seed.Names, false, token));
         }
 
         async IAsyncEnumerable<Row> Enumerate([EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            var (index, working, step) = first;
-            if (working is null)
+            var ownsFirst = Interlocked.Exchange(ref claimed, 1) == 0;
+            var (index, working, step) = ownsFirst ? first : Create();
+            if (ownsFirst)
             {
-                (index, working, step) = Create();
+                first = default;
             }
 
-            first = default;
             var candidates = all ? new List<Row>() : null;
             var input = seed.Rows;
             var budget = new SqlRecursionBudget();

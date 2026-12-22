@@ -41,6 +41,10 @@ and `NATURAL` hash join keys, and ASOF ordered and partition keys. The separate
 `SqlAsOfTextOrderTests` exercise these policies. R15 remains open for the
 remaining release evidence below.
 
+[Set comparisons](set-collation.md) retain aligned policies in positional and by-name projections. `SetCollationTests` and `SqlJoinRelationCollationTests` cover set operations, chained derived joins, lateral predicates and dynamic-row views. `RecursivePolicyViewTests` exercises a renamed view over a set through checkpoint and reopen.
+
+[Recursive CTEs](RecursiveCollations.md) resolve matching anchor and step policies before scanning rows. The `RecursivePolicy` tests cover ordinary, keyed and mutual recursion, including lookups through accumulated history, mixed column policies, joins and outer set operations.
+
 Byte-size formatting selects the largest available unit that does not exceed the magnitude and truncates to one decimal place toward zero. It reports counts below the first unit in bytes. Binary formatting keeps the existing IEC suffixes; decimal formatting uses powers of 1000 (`kB` through `EB`).
 
 Extended temporal functions work on exact epoch nanoseconds, so they cover the whole stored DATE and TIMESTAMP range rather than the CLR calendar.
@@ -135,4 +139,3 @@ checkpoint recovery. `JsonTransformDynamicSchemaTests` checks per-row targets.
 
 - Extended integer coverage across all numeric functions, durable extension values, and recursive conversion diagnostics beyond lists and arrays.
 - Zone data: recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
-- Collation propagation through joins over derived relations and through set operations, and dynamic-row views.
