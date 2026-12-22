@@ -46,16 +46,14 @@ internal static class SqlJsonWrite
             throw new FormatException("Invalid JSON constructor argument count.");
         }
 
+        var declarations = Declarations(name, args);
         return SqlDeclaredReader<T>.Bind(
             row =>
             {
                 var values = new object?[args.Count];
                 for (var i = 0; i < args.Count; i++)
                 {
-                    var value = args[i](row);
-                    values[i] = name != ObjectFunction || i % PairSize != 0
-                        ? ConvertDeclared(value, SqlCastReader<T>.TypeOf(args[i].Target))
-                        : value;
+                    values[i] = ConvertDeclared(args[i](row), declarations[i]);
                 }
 
                 return Create(name, values);
@@ -111,6 +109,25 @@ internal static class SqlJsonWrite
 
         writer.Flush();
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>Resolves document declarations once, skipping object keys.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Constructor.</param>
+    /// <param name="args">Bound arguments.</param>
+    /// <returns>Types used for embedding JSON values.</returns>
+    private static string?[] Declarations<T>(string name, List<Func<T, object?>> args)
+    {
+        var declarations = new string?[args.Count];
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (name != ObjectFunction || i % PairSize != 0)
+            {
+                declarations[i] = SqlCastReader<T>.TypeOf(args[i].Target);
+            }
+        }
+
+        return declarations;
     }
 
     /// <summary>Converts explicitly declared JSON leaves before embedding.</summary>

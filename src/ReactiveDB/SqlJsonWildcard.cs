@@ -15,11 +15,6 @@ internal static class SqlJsonWildcard
     /// <returns>Ordered matches or null for a scalar selection.</returns>
     internal static List<JsonElement>? Resolve(JsonElement root, string path)
     {
-        if (path.StartsWith('/'))
-        {
-            return null;
-        }
-
         var (offset, array) = Find(path);
         if (offset < 0)
         {
@@ -36,11 +31,53 @@ internal static class SqlJsonWildcard
         return results;
     }
 
+    /// <summary>Infers the rank of a constant path selection without parsing a dummy document.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="path">Path reader.</param>
+    /// <param name="element">Result for one match.</param>
+    /// <returns>Static declaration, or null for a varying selection shape.</returns>
+    internal static string? Declaration<T>(Func<T, object?> path, string element)
+    {
+        if (path.Target is SqlLiteralReader<T> literal)
+        {
+            return literal.Value is string text && Find(text).Offset >= 0 ? $"{element}[]" : element;
+        }
+
+        if (path.Target is not SqlDeclaredReader<T> { Constant: System.Collections.IList paths })
+        {
+            return null;
+        }
+
+        bool? wildcard = null;
+        foreach (var item in paths)
+        {
+            if (item is not string selection)
+            {
+                continue;
+            }
+
+            var multiple = Find(selection).Offset >= 0;
+            if (wildcard.HasValue && wildcard.Value != multiple)
+            {
+                return null;
+            }
+
+            wildcard = multiple;
+        }
+
+        return wildcard == true ? $"{element}[][]" : $"{element}[]";
+    }
+
     /// <summary>Finds the first unquoted wildcard.</summary>
     /// <param name="path">Selection path.</param>
     /// <returns>Offset and wildcard kind.</returns>
     private static (int Offset, bool Array) Find(string path)
     {
+        if (path.StartsWith('/'))
+        {
+            return (-1, false);
+        }
+
         var quoted = false;
         for (var offset = 0; offset < path.Length; offset++)
         {

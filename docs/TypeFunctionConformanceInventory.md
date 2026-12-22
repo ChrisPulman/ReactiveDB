@@ -94,7 +94,12 @@ limits. `NumericReductionTypeTests`, `WindowReductionTypeTests` and
 `ReductionRecoveryTests` provide the corresponding CTAS and recovery evidence;
 `WindowNavigationTypeTests` and `WindowRankingTypeTests` cover navigation and
 ranking declarations. Expressions without a bound declaration, incompatible
-navigation defaults and JSON group aggregates can still use value inference.
+navigation defaults and dynamic JSON schemas can still use value inference.
+
+[JSON result schemas](JsonResultSchemas.md) covers grouped and window JSON
+documents, inspection and extraction types, and nested literal transformations.
+`JsonDeclarationRecoveryTests` and `JsonTransformRecoveryTests` check
+checkpoint recovery. `JsonTransformDynamicSchemaTests` checks per-row targets.
 
 ## Remaining release evidence
 

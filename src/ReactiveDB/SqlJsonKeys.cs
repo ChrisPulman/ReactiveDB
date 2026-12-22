@@ -25,7 +25,9 @@ internal static class SqlJsonKeys
             throw new FormatException("JSON_KEYS requires one or two arguments.");
         }
 
-        return row => Evaluate(args[0](row), args.Count == MaximumArguments ? args[1](row) : "$");
+        Func<T, object?> read = row => Evaluate(args[0](row), args.Count == MaximumArguments ? args[1](row) : "$");
+        const string keys = "VARCHAR[]";
+        return SqlDeclaredReader<T>.Bind(read, args.Count == 1 ? keys : SqlJsonWildcard.Declaration(args[1], keys));
     }
 
     /// <summary>Evaluates a document and optional scalar or list path.</summary>

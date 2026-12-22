@@ -228,7 +228,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
 
         return All.IsMatch(statement.Value) && names.AsSpan().SequenceEqual(input.Names)
             ? input
-            : SqlExtensions.Bind(input.Rows, statement, Bindings(input), cancellationToken, queries: SqlSubqueries.Create(null, null, null, catalog.Bindings));
+            : SqlExtensions.Bind(input.Rows, statement, SqlVirtualColumns.Columns(input, names), cancellationToken, queries: SqlSubqueries.Create(null, null, null, catalog.Bindings));
     }
 
     /// <summary>Checks whether delegating a projection preserves the public schema.</summary>
@@ -250,20 +250,5 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         }
 
         return true;
-    }
-
-    /// <summary>Renames definition outputs to the public column names, keeping explicit collations.</summary>
-    /// <param name="input">Bound definition.</param>
-    /// <returns>Readers by public name.</returns>
-    private Dictionary<string, Func<Row, object?>> Bindings(SqlResult input)
-    {
-        var bindings = new Dictionary<string, Func<Row, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
-        for (var index = 0; index < names.Length; index++)
-        {
-            var source = input.Names[index];
-            bindings.Add(names[index], SqlCollatedReader<Row>.Attach(row => row[source], input.Origin?.Collations?[index]));
-        }
-
-        return bindings;
     }
 }

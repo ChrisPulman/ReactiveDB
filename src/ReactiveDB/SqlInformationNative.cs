@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -9,6 +10,11 @@ namespace ReactiveDB;
 /// <summary>Native catalog relations over a captured catalog.</summary>
 internal sealed partial class SqlInformation
 {
+    /// <summary>Only these prefixes can introduce a native source. Ordinary scalar calls skip regex matching.</summary>
+    private static readonly SearchValues<string> NativePrefixes = SearchValues.Create(
+        ["reactivedb_", "pragma_"],
+        StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Recognizes catalog function sources without rewriting quoted literals.</summary>
     private static readonly Regex NativeRelation = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|(?<prefix>\b(?:FROM|JOIN))\s+(?:reactivedb_"""
@@ -21,7 +27,7 @@ internal sealed partial class SqlInformation
     /// <param name="resolve">Captured resolver.</param>
     /// <returns>Query and resolver.</returns>
     internal static (string Sql, Func<string, ISqlSource> Resolve) PrepareNative(string sql, Func<string, ISqlSource> resolve) =>
-        !sql.Contains('_') ? (sql, resolve) : (NativeRelation.Replace(sql, ReplaceSource), resolve);
+        !sql.AsSpan().ContainsAny(NativePrefixes) ? (sql, resolve) : (NativeRelation.Replace(sql, ReplaceSource), resolve);
 
     /// <summary>Rewrites only the source calls recognized outside quoted tokens.</summary>
     /// <param name="match">Matched token or function.</param>

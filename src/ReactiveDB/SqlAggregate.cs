@@ -361,7 +361,7 @@ internal sealed partial class SqlAggregate<T>
         return SqlCollatedReader<object?[]>.Policy(selectors[index].Read);
     }
 
-    /// <summary>Finds a reduction's static result type, leaving JSON documents to their own finalizer.</summary>
+    /// <summary>Finds a reduction's static result type, including finalized JSON documents.</summary>
     /// <param name="expression">Aggregate call.</param>
     /// <param name="item">Bound reduction.</param>
     /// <returns>Result declaration or null.</returns>
@@ -377,7 +377,7 @@ internal sealed partial class SqlAggregate<T>
             return "VARIANT";
         }
 
-        return SqlJsonAggregate.Supports(expression) ? null : item.Declaration();
+        return SqlJsonAggregate.Supports(expression) ? "JSON" : item.Declaration();
     }
 
     /// <summary>Binds a grouped filter with lexical and local-name rules.</summary>
