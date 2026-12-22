@@ -13,6 +13,7 @@ internal static class InterchangeChecks
     internal static async Task<bool> VerifyAsync() =>
         OrcCompressionChecks.Verify()
         && await DeltaPartitionChecks.VerifyAsync().ConfigureAwait(false)
+        && await DeltaPartitionChecks.VerifyScalarAsync().ConfigureAwait(false)
         && await OrcChecks.VerifyAsync().ConfigureAwait(false)
         && await AvroChecks.VerifyAsync().ConfigureAwait(false)
         && await IcebergChecks.VerifyAsync().ConfigureAwait(false)

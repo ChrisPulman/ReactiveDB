@@ -42,13 +42,14 @@ public sealed partial class DeltaLakeSnapshot
     /// <param name="resolver">Opens caller-owned resources by relative log or data path; returned streams are disposed.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>The validated active-file snapshot.</returns>
+    /// <exception cref="NotSupportedException">Partition types require unavailable protocol features.</exception>
     /// <exception cref="FormatException">Initial metadata or protocol is missing.</exception>
     public static async Task<DeltaLakeSnapshot> LoadAsync(long version, Func<string, CancellationToken, ValueTask<Stream>> resolver, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(version);
         ArgumentNullException.ThrowIfNull(resolver);
         var active = new Dictionary<string, Dictionary<string, object?>?>(StringComparer.Ordinal);
-        var protocol = false;
+        bool? protocol = null;
         Dictionary<string, string>? metadata = null;
         long current = 0;
         while (true)
@@ -69,9 +70,14 @@ public sealed partial class DeltaLakeSnapshot
                 Apply(document.RootElement, active, ref protocol, ref metadata);
             }
 
-            if (!protocol || metadata is null)
+            if (protocol is null || metadata is null)
             {
                 throw new FormatException("Delta snapshot requires protocol and metadata in its initial commit.");
+            }
+
+            if (!protocol.Value && metadata.ContainsValue("timestamp_ntz"))
+            {
+                throw new NotSupportedException("Delta timestamp_ntz requires the timestampNtz table feature.");
             }
 
             if (current == version)
@@ -102,11 +108,11 @@ public sealed partial class DeltaLakeSnapshot
     /// <summary>Applies one log action.</summary>
     /// <param name="root">Action wrapper.</param>
     /// <param name="active">Active paths.</param>
-    /// <param name="protocol">Protocol seen.</param>
+    /// <param name="protocol">Whether the active protocol enables timestampNtz, or null before the first protocol.</param>
     /// <param name="metadata">Current partition schema.</param>
     /// <exception cref="FormatException">Action wrapper is invalid.</exception>
     /// <exception cref="NotSupportedException">Action is unsupported.</exception>
-    private static void Apply(JsonElement root, Dictionary<string, Dictionary<string, object?>?> active, ref bool protocol, ref Dictionary<string, string>? metadata)
+    private static void Apply(JsonElement root, Dictionary<string, Dictionary<string, object?>?> active, ref bool? protocol, ref Dictionary<string, string>? metadata)
     {
         if (root.ValueKind != JsonValueKind.Object)
         {
@@ -129,8 +135,7 @@ public sealed partial class DeltaLakeSnapshot
         {
             case "protocol":
             {
-                ValidateProtocol(action.Value);
-                protocol = true;
+                protocol = DeltaReaderProtocol.Parse(action.Value);
                 break;
             }
 
@@ -151,18 +156,6 @@ public sealed partial class DeltaLakeSnapshot
                 break;
             default:
                 throw new NotSupportedException($"Unsupported Delta action '{action.Name}'.");
-        }
-    }
-
-    /// <summary>Validates the reader protocol.</summary>
-    /// <param name="value">Protocol action.</param>
-    /// <exception cref="NotSupportedException">Protocol requires unsupported features.</exception>
-    private static void ValidateProtocol(JsonElement value)
-    {
-        if (value.GetProperty("minReaderVersion").GetInt32() != 1 || value.GetProperty("minWriterVersion").GetInt32() < 1
-            || value.TryGetProperty("readerFeatures", out _) || value.TryGetProperty("writerFeatures", out _))
-        {
-            throw new NotSupportedException("Delta protocol features require an unsupported reader.");
         }
     }
 

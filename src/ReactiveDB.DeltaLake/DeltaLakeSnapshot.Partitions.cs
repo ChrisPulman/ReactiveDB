@@ -10,7 +10,7 @@ namespace ReactiveDB;
 /// <summary>Restores typed partition columns from active transaction log entries.</summary>
 public sealed partial class DeltaLakeSnapshot
 {
-    /// <summary>Gets the immutable partition values for an active log path.</summary>
+    /// <summary>Gets isolated partition values for an active log path.</summary>
     /// <param name="path">Original relative path from <see cref="ActiveFiles"/>.</param>
     /// <returns>Typed values or an empty map for unpartitioned files.</returns>
     /// <exception cref="KeyNotFoundException">The path is not active in this version.</exception>
@@ -35,11 +35,30 @@ public sealed partial class DeltaLakeSnapshot
         return ReadCoreAsync(resolver, predicate, cancellationToken);
     }
 
-    /// <summary>Exposes only read access to snapshot state.</summary>
+    /// <summary>Exposes read-only partition values with isolated binary buffers.</summary>
     /// <param name="values">Bound partition values.</param>
-    /// <returns>A read-only view.</returns>
-    private static ReadOnlyDictionary<string, object?> ReadOnlyValues(Dictionary<string, object?>? values) =>
-        values is null ? ReadOnlyDictionary<string, object?>.Empty : values.AsReadOnly();
+    /// <returns>A read-only view with copies of mutable binary values.</returns>
+    private static ReadOnlyDictionary<string, object?> ReadOnlyValues(Dictionary<string, object?>? values)
+    {
+        if (values is null)
+        {
+            return ReadOnlyDictionary<string, object?>.Empty;
+        }
+
+        Dictionary<string, object?>? copy = null;
+        foreach (var column in values)
+        {
+            if (column.Value is not byte[] bytes)
+            {
+                continue;
+            }
+
+            copy ??= new Dictionary<string, object?>(values, values.Comparer);
+            copy[column.Key] = bytes.Clone();
+        }
+
+        return (copy ?? values).AsReadOnly();
+    }
 
     /// <summary>Retains partition strings independently of the transient action document.</summary>
     /// <param name="file">Add action.</param>
@@ -147,7 +166,7 @@ public sealed partial class DeltaLakeSnapshot
         var result = row as Dictionary<string, object?> ?? new Dictionary<string, object?>(row, StringComparer.Ordinal);
         foreach (var column in partition)
         {
-            result.Add(column.Key, column.Value);
+            result.Add(column.Key, column.Value is byte[] bytes ? bytes.Clone() : column.Value);
         }
 
         return result;

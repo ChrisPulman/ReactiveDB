@@ -10,6 +10,9 @@ public sealed class DeltaLakeScalarTests
     /// <summary>Partitioned fixture file.</summary>
     private const string FilePath = "a.parquet";
 
+    /// <summary>Delta binary schema type.</summary>
+    private const string BinaryType = "binary";
+
     /// <summary>Reads lower-case boolean partition values as booleans.</summary>
     /// <param name="value">Serialized partition value.</param>
     /// <param name="expected">Expected boolean.</param>
@@ -46,6 +49,34 @@ public sealed class DeltaLakeScalarTests
         await Assert.That(parsed).IsEqualTo(value);
     }
 
+    /// <summary>Reads every byte value, including NUL and JSON-escaped controls.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task ParsesAllBinaryByteValues()
+    {
+        var expected = new byte[byte.MaxValue + 1];
+        for (var i = 0; i < expected.Length; i++)
+        {
+            expected[i] = (byte)i;
+        }
+
+        var value = System.Text.Encoding.Latin1.GetString(expected);
+        var snapshot = await DeltaLakeFixture.LoadAsync(BinaryType, value);
+        var parsed = snapshot.GetPartitionValues(FilePath)["p"];
+        await Assert.That(parsed is byte[]).IsTrue();
+        await Assert.That(((byte[])parsed!).SequenceEqual(expected)).IsTrue();
+    }
+
+    /// <summary>Rejects binary characters outside the byte range.</summary>
+    /// <param name="value">Invalid binary partition value.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments("\u0100")]
+    [Arguments("A東京")]
+    [Arguments("😀")]
+    public async Task RejectsNonByteBinaryCharacters(string value) =>
+        await Assert.That(async () => await DeltaLakeFixture.LoadAsync(BinaryType, value)).Throws<FormatException>();
+
     /// <summary>Maps null and empty partition values to null for supported types.</summary>
     /// <param name="type">Delta schema type.</param>
     /// <param name="value">Null or empty partition value.</param>
@@ -53,6 +84,8 @@ public sealed class DeltaLakeScalarTests
     [Test]
     [Arguments("string", null)]
     [Arguments("string", "")]
+    [Arguments(BinaryType, null)]
+    [Arguments(BinaryType, "")]
     [Arguments("boolean", null)]
     [Arguments("boolean", "")]
     [Arguments("byte", null)]
@@ -84,7 +117,7 @@ public sealed class DeltaLakeScalarTests
     /// <param name="type">Unsupported Delta schema type.</param>
     /// <returns>Assertion completion.</returns>
     [Test]
-    [Arguments("binary")]
+    [Arguments("interval")]
     [Arguments("timestamp_ntz")]
     public async Task RejectsUnsupportedTypes(string type) =>
         await Assert.That(async () => await DeltaLakeFixture.LoadAsync(type, "value")).Throws<NotSupportedException>();
