@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
-/// <summary>Constant frame offsets relative to the current row or its peers.</summary>
+/// <summary>Frame offsets relative to the current row or its peers.</summary>
 /// <param name="Rows">Whether offsets count physical rows.</param>
 /// <param name="Groups">Whether offsets count peer groups.</param>
 /// <param name="Lower">Signed start offset.</param>
@@ -17,15 +17,21 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
 {
     /// <summary>Frame suffix outside quoted literals.</summary>
     private static readonly Regex Clause = new(
-        @"\A(?<prefix>(?:[^']|'(?:[^']|'')*')*?)(?:\A|\s+)(?<unit>ROWS|RANGE|GROUPS)\s+(?:(?:BETWEEN\s+(?<start>.+?)\s+AND\s+(?<end>.+?))|(?<single>(?:CURRENT|UNBOUNDED|INTERVAL|\d+)\s+.+?))(?:\s+EXCLUDE\s+(?<exclude>CURRENT\s+ROW|GROUP|TIES|NO\s+OTHERS))?\z",
+        @"\A(?<prefix>(?:[^']|'(?:[^']|'')*')*?)(?:\A|\s+)(?<unit>ROWS|RANGE|GROUPS)\s+(?:(?:BETWEEN\s+(?<start>.+?\s+(?:PRECEDING|FOLLOWING|ROW))\s+AND\s+(?<end>.+?))|(?<single>CURRENT\s+ROW|.+?\s+(?:PRECEDING|FOLLOWING)))(?:\s+EXCLUDE\s+(?<exclude>CURRENT\s+ROW|GROUP|TIES|NO\s+OTHERS))?\z",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>One inclusive endpoint.</summary>
     private static readonly Regex Endpoint = new(
-        @"\A(?:(?<current>CURRENT)\s+ROW|(?<amount>\d+|UNBOUNDED)\s+(?<direction>PRECEDING|FOLLOWING))\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        @"\A(?:(?<current>CURRENT)\s+ROW|(?<amount>.+?)\s+(?<direction>PRECEDING|FOLLOWING))\z",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Gets the scalar expression for a variable lower edge.</summary>
+    internal string? LowerExpression { get; private init; }
+
+    /// <summary>Gets the scalar expression for a variable upper edge.</summary>
+    internal string? UpperExpression { get; private init; }
 
     /// <summary>Gets a value indicating whether the frame uses key distances.</summary>
     internal bool NeedsKey => !Rows && !Groups && (HasDistance || LowerInterval.HasValue || UpperInterval.HasValue);
@@ -55,16 +61,23 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
         var unit = match.Groups["unit"].Value.ToUpperInvariant();
         var groups = unit == "GROUPS";
         var single = match.Groups["single"];
-        var start = ParseEndpoint(single.Success ? single.Value : match.Groups["start"].Value, unit == "RANGE", groups, out var lowerInterval);
+        var start = ParseEndpoint(single.Success ? single.Value : match.Groups["start"].Value, unit == "RANGE", groups, out var lowerInterval, out var lowerExpression);
         Interval? upperInterval = null;
-        var end = single.Success ? 0 : ParseEndpoint(match.Groups["end"].Value, unit == "RANGE", groups, out upperInterval);
+        string? upperExpression = null;
+        var end = single.Success ? 0 : ParseEndpoint(match.Groups["end"].Value, unit == "RANGE", groups, out upperInterval, out upperExpression);
         if (start == long.MaxValue || end == long.MinValue || Math.Sign(start) > Math.Sign(end))
         {
             throw new FormatException("Invalid frame boundary order.");
         }
 
         var exclusion = match.Groups["exclude"];
-        return new(unit == "ROWS", groups, start, end, exclusion.Success ? char.ToUpperInvariant(exclusion.ValueSpan[0]) : 'N') { LowerInterval = lowerInterval, UpperInterval = upperInterval };
+        return new(unit == "ROWS", groups, start, end, exclusion.Success ? char.ToUpperInvariant(exclusion.ValueSpan[0]) : 'N')
+        {
+            LowerInterval = lowerInterval,
+            UpperInterval = upperInterval,
+            LowerExpression = lowerExpression,
+            UpperExpression = upperExpression,
+        };
     }
 
     /// <summary>Intersects the exclusion with the current frame.</summary>
@@ -99,17 +112,29 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
         return (lower, Math.Max(lower, upper));
     }
 
+    /// <summary>Distinguishes an interval keyword from an identifier with the same prefix.</summary>
+    /// <param name="text">Endpoint syntax.</param>
+    /// <returns>Whether a standalone interval keyword starts the endpoint.</returns>
+    private static bool IsIntervalLiteral(string text)
+    {
+        const string keyword = "INTERVAL";
+        return text.StartsWith(keyword, StringComparison.OrdinalIgnoreCase)
+            && char.IsWhiteSpace(text[keyword.Length]);
+    }
+
     /// <summary>Converts a frame endpoint to a signed displacement.</summary>
     /// <param name="text">Endpoint syntax.</param>
     /// <param name="range">Whether calendar offsets are permitted.</param>
     /// <param name="groups">Whether offsets count peer groups.</param>
     /// <param name="interval">Calendar displacement when specified.</param>
+    /// <param name="expression">Per-row distance expression when present.</param>
     /// <returns>Displacement or unbounded sentinel.</returns>
     /// <exception cref="FormatException">Invalid or unsupported frame endpoint.</exception>
-    private static long ParseEndpoint(string text, bool range, bool groups, out Interval? interval)
+    private static long ParseEndpoint(string text, bool range, bool groups, out Interval? interval, out string? expression)
     {
         interval = null;
-        if (text.StartsWith("INTERVAL", StringComparison.OrdinalIgnoreCase))
+        expression = null;
+        if (IsIntervalLiteral(text))
         {
             var endpoint = SqlWindowInterval.Parse(text, range);
             interval = endpoint.Interval;
@@ -129,6 +154,23 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
             return preceding ? long.MinValue : long.MaxValue;
         }
 
+        if (amount.Length != 0 && amount.AsSpan().ContainsAnyExceptInRange('0', '9'))
+        {
+            expression = amount;
+            return preceding ? -1 : 1;
+        }
+
+        return FixedDistance(amount, groups, preceding);
+    }
+
+    /// <summary>Validates a literal integer distance.</summary>
+    /// <param name="amount">Digits of a nonnegative displacement.</param>
+    /// <param name="groups">Whether to saturate large peer offsets.</param>
+    /// <param name="preceding">Whether the displacement is negative.</param>
+    /// <returns>Signed displacement.</returns>
+    /// <exception cref="FormatException">Out-of-domain displacement.</exception>
+    private static long FixedDistance(string amount, bool groups, bool preceding)
+    {
         if (!long.TryParse(amount, NumberStyles.None, CultureInfo.InvariantCulture, out var offset) || (!groups && offset > int.MaxValue))
         {
             throw new FormatException("Expected CURRENT ROW, an unbounded endpoint or a nonnegative frame offset.");

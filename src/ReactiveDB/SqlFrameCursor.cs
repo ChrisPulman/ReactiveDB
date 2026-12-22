@@ -13,7 +13,7 @@ namespace ReactiveDB;
 /// <param name="width">Key count per row.</param>
 /// <param name="order">Single ordering key for distance comparisons.</param>
 /// <param name="peers">Comparison of sorted peer keys.</param>
-internal sealed class SqlFrameCursor(SqlWindowBounds bounds, int[] indices, object?[] keys, int width, SqlOrder order, Comparison<int> peers)
+internal sealed partial class SqlFrameCursor(SqlWindowBounds bounds, int[] indices, object?[] keys, int width, SqlOrder order, Comparison<int> peers)
 {
     /// <summary>Zero-based group number of the leading edge.</summary>
     private int _lowerGroup;
@@ -50,6 +50,11 @@ internal sealed class SqlFrameCursor(SqlWindowBounds bounds, int[] indices, obje
     /// <returns>Clipped frame bounds.</returns>
     internal (int Lower, int Upper) Resolve(int start, int end, int first, int after, long dense, int position)
     {
+        if (Distances is not null)
+        {
+            return Variable(start, end, first, after, position, Distances(indices[position]));
+        }
+
         if (bounds.Rows)
         {
             return bounds.ResolveRows(start, end, position);
