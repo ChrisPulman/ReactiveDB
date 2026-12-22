@@ -33,6 +33,18 @@ internal sealed class SqlStatementBindings
         _functions = functions;
     }
 
+    /// <summary>Gets the statement snapshot and cancellation token for full-text lookups.</summary>
+    private (Func<string, ISqlSource> Resolve, CancellationToken Token)? Search { get; init; }
+
+    /// <summary>Captures a resolver without changing application or spatial registrations.</summary>
+    /// <param name="current">Existing exports.</param>
+    /// <param name="resolve">Statement snapshot resolver.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>Statement-local services.</returns>
+    internal static SqlStatementBindings WithFullText(SqlStatementBindings? current, Func<string, ISqlSource> resolve, CancellationToken token) =>
+        new(current?._spatial ?? false, current?._functions ?? ImmutableDictionary<string, BoundScalarFunction>.Empty)
+        { Search = (resolve, token) };
+
     /// <summary>Combines services from one atomic activation publication.</summary>
     /// <param name="services">Captured services.</param>
     /// <returns>A merged service or null before activation.</returns>
@@ -54,19 +66,38 @@ internal sealed class SqlStatementBindings
     internal static SqlStatementBindings? Capture<T>(Dictionary<string, Func<T, object?>> columns) =>
         columns.TryGetValue(Spatial, out var reader) ? reader.Target as SqlStatementBindings : null;
 
-    /// <summary>Binds spatial functions only when the statement captured their activated service.</summary>
+    /// <summary>Binds functions against the services and full-text indexes visible to this statement.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="name">Normalized function name.</param>
     /// <param name="args">Bound argument readers.</param>
     /// <param name="columns">Private binding scope.</param>
-    /// <returns>Spatial reader or null when unavailable.</returns>
+    /// <returns>Bound reader or null when unavailable.</returns>
     /// <exception cref="FormatException">An application function has invalid arity.</exception>
+    /// <exception cref="InvalidOperationException">The requested full-text index is missing.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args, Dictionary<string, Func<T, object?>> columns)
     {
         var service = Capture(columns);
         if (service is null)
         {
             return null;
+        }
+
+        const string prefix = "FTS_MAIN_";
+        const string suffix = ".MATCH_BM25";
+        if (service.Search is { } scope && name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            if (args.Count != 2)
+            {
+                throw new FormatException("match_bm25 requires a document key and a search query.");
+            }
+
+            if (scope.Resolve(name[prefix.Length..^suffix.Length]) is not SqlTable { FullText: not null } table)
+            {
+                throw new InvalidOperationException("No full-text index exists for the specified table.");
+            }
+
+            var search = new SqlFtsSearch(table);
+            return SqlDeclaredReader<T>.Bind(row => search.Match(args[0](row), args[1](row), scope.Token), "DOUBLE");
         }
 
         if (service._functions.TryGetValue(name, out var function))

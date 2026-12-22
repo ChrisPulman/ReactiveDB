@@ -7,9 +7,6 @@ namespace ReactiveDB;
 /// <summary>Evaluates parsed Boolean search expressions against an immutable document index.</summary>
 internal sealed class FullTextExpressionIndex
 {
-    /// <summary>Document keys in source order, including empty documents.</summary>
-    private readonly object[] _keys;
-
     /// <summary>Shared document and query analysis.</summary>
     private readonly FullTextTokenizer _tokenizer;
 
@@ -33,13 +30,6 @@ internal sealed class FullTextExpressionIndex
             analyzed.Add(new(document.Key, Analyze(document.Value, cancellationToken)));
         }
 
-        var keys = new List<object>();
-        foreach (var document in analyzed)
-        {
-            keys.Add(document.Key);
-        }
-
-        _keys = keys.ToArray();
         _index = new(analyzed, cancellationToken);
     }
 
@@ -51,14 +41,11 @@ internal sealed class FullTextExpressionIndex
     /// <returns>Matching document keys with nonnegative relevance scores.</returns>
     internal IReadOnlyList<KeyValuePair<object, double>> Search(FullTextQueryNode query, double k1, double b, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(query);
-        IReadOnlyList<IReadOnlyList<(string Text, int Position)>> empty = [];
-        _ = _index.Search(empty, false, k1, b, cancellationToken);
-        var matches = Evaluate(query, k1, b, cancellationToken);
+        var matches = Scores(query, k1, b, cancellationToken);
         var result = new List<KeyValuePair<object, double>>(matches.Count);
         var ordered = true;
         var previous = double.PositiveInfinity;
-        foreach (var key in _keys)
+        foreach (var key in _index.Keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!matches.TryGetValue(key, out var score))
@@ -77,6 +64,20 @@ internal sealed class FullTextExpressionIndex
         }
 
         return result;
+    }
+
+    /// <summary>Provides key lookups without allocating and sorting a ranked output.</summary>
+    /// <param name="query">Parsed search query.</param>
+    /// <param name="k1">Term saturation.</param>
+    /// <param name="b">Length normalization.</param>
+    /// <param name="cancellationToken">Execution cancellation.</param>
+    /// <returns>Statement-owned scores by document key.</returns>
+    internal Dictionary<object, double> Scores(FullTextQueryNode query, double k1, double b, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        IReadOnlyList<IReadOnlyList<(string Text, int Position)>> empty = [];
+        _ = _index.Search(empty, false, k1, b, cancellationToken);
+        return Evaluate(query, k1, b, cancellationToken);
     }
 
     /// <summary>Ranks unordered hits using source ordinals to resolve ties.</summary>
@@ -162,7 +163,7 @@ internal sealed class FullTextExpressionIndex
     private Dictionary<object, double> Combine(Dictionary<object, double> left, Dictionary<object, double> right, bool conjunctive, CancellationToken cancellationToken)
     {
         var result = new Dictionary<object, double>();
-        foreach (var key in _keys)
+        foreach (var key in _index.Keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var inLeft = left.TryGetValue(key, out var leftScore);
@@ -204,7 +205,7 @@ internal sealed class FullTextExpressionIndex
     private Dictionary<object, double> Complement(Dictionary<object, double> matches, CancellationToken cancellationToken)
     {
         var result = new Dictionary<object, double>();
-        foreach (var key in _keys)
+        foreach (var key in _index.Keys)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!matches.ContainsKey(key))

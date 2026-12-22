@@ -45,7 +45,7 @@ internal static class SqlTableStorage
             writer.WriteStringValue(table.Layout.Declaration);
             writer.WriteNumberValue(state.Version);
             WriteRows(writer, state.Rows.Values, hidden, token);
-            if (table.Indexes.Length != table.Layout.EmptyIndexes.Length || table.Lookups.Length != 0)
+            if (table.Indexes.Length != table.Layout.EmptyIndexes.Length || table.Lookups.Length != 0 || table.FullText is not null)
             {
                 WriteIndexes(writer, table);
             }
@@ -145,7 +145,22 @@ internal static class SqlTableStorage
             result.RecoverIndexes(previous, keys, token);
         }
 
+        RestoreFullText(rebuild, previous, result, token);
+
         return result;
+    }
+
+    /// <summary>Restores an unchanged full-text declaration after replaying row changes.</summary>
+    /// <param name="rebuild">Whether declarations were supplied by the delta.</param>
+    /// <param name="previous">Prior table.</param>
+    /// <param name="result">Recovered table.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    private static void RestoreFullText(bool rebuild, SqlTable previous, SqlTable result, CancellationToken token)
+    {
+        if (!rebuild && previous.FullText is not null)
+        {
+            result.SetFullText(previous.FullText, token);
+        }
     }
 
     /// <summary>Appends the current standalone definitions without serializing index nodes.</summary>
@@ -164,6 +179,11 @@ internal static class SqlTableStorage
             Write(lookup.Projection, false);
         }
 
+        if (table.FullText is not null)
+        {
+            SqlFtsStorage.Write(writer, table.FullText);
+        }
+
         writer.WriteEndArray();
 
         void Write(SqlUniqueIndex projection, bool unique)
@@ -180,11 +200,25 @@ internal static class SqlTableStorage
     /// <param name="definitions">Stored declarations.</param>
     /// <param name="table">Recovered version.</param>
     /// <param name="token">Recovery cancellation.</param>
+    /// <exception cref="InvalidDataException">More than one full-text definition is present.</exception>
     private static void ReadIndexes(JsonElement definitions, SqlTable table, CancellationToken token)
     {
         const int fields = 2;
+        var hasFullText = false;
         foreach (var item in definitions.EnumerateArray())
         {
+            if (item.ValueKind == JsonValueKind.Object)
+            {
+                if (hasFullText)
+                {
+                    throw new InvalidDataException("Duplicate stored full-text definition.");
+                }
+
+                hasFullText = true;
+                table.SetFullText(SqlFtsStorage.Read(item, table.Layout), token);
+                continue;
+            }
+
             table.AddIndex(RecoveryContent.Text(item[0]), RecoveryContent.Text(item[fields]).Split(','), item[1].GetBoolean(), token);
         }
     }

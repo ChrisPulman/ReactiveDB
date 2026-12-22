@@ -158,6 +158,8 @@ R18 now reuses validated integer primary-key bindings for repeated SQL text on t
 
 ## Release acceptance evidence
 
+R19 [SQL full-text search](SqlFullText.md) covers create, replace and drop, scoped BM25 scoring, transactional updates and versioned analyzer recovery. Indexed writes rebuild postings for the changed table. Incremental posting updates, custom stopword sets and stemming remain open.
+
 Keep R25 open until every earlier requirement has evidence for the intended deployment scope. The [R01–R08 audit](readiness-audit/R01-R08.md), [R09–R16 audit](readiness-audit/R09-R16.md) and [R17–R24 audit](readiness-audit/R17-R24.md) distinguish historical results from checks that must run again on the integrated candidate. The [IoT deployment requirements](readiness-audit/IoT.md) cover the additional interoperability, concurrency and transport scenarios.
 
 ## Issue and milestone tracking

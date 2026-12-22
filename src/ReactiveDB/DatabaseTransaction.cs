@@ -148,6 +148,18 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var fullText = sql.Contains("_fts_index", StringComparison.OrdinalIgnoreCase) ? SqlFtsCommand.Parse(SqlComments.Normalize(sql)) : null;
+        if (fullText is not null)
+        {
+            if (output is not null)
+            {
+                throw new FormatException("Full-text index statements do not return rows.");
+            }
+
+            ChangeFullText(fullText, cancellationToken);
+            return new(0L);
+        }
+
         if (Define(sql))
         {
             return new(0L);
@@ -574,6 +586,31 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         var destination = Writable(name) as SqlTable ?? throw new FormatException("Indexes require a SQL-created table.");
         destination.AddIndex(index, groups["fields"].Value.Split(',', StringSplitOptions.TrimEntries), groups["unique"].Success, token);
         owners.Add(index, name);
+    }
+
+    /// <summary>Stages a full-text index definition on a private table version.</summary>
+    /// <param name="command">Parsed create or drop operation.</param>
+    /// <param name="token">Validation cancellation.</param>
+    /// <exception cref="FormatException">The named relation is not a SQL table.</exception>
+    /// <exception cref="InvalidOperationException">An index already exists without overwrite.</exception>
+    /// <exception cref="KeyNotFoundException">The requested index does not exist.</exception>
+    private void ChangeFullText(SqlFtsCommand command, CancellationToken token)
+    {
+        var current = Parent(command.Table);
+        if (command.Definition is null)
+        {
+            if (current.FullText is null)
+            {
+                throw new KeyNotFoundException($"Full-text index for '{command.Table}' does not exist.");
+            }
+        }
+        else if (current.FullText is not null && !command.Overwrite)
+        {
+            throw new InvalidOperationException($"Full-text index for '{command.Table}' already exists.");
+        }
+
+        token.ThrowIfCancellationRequested();
+        ((SqlTable)Writable(command.Table)).SetFullText(command.Definition, token);
     }
 
     /// <summary>Opens a private copy on the first typed or SQL write.</summary>

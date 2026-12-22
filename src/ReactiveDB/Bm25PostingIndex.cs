@@ -69,6 +69,9 @@ internal sealed class Bm25PostingIndex
         _lengths = lengths.ToArray();
     }
 
+    /// <summary>Gets the document keys in source order without copying the snapshot.</summary>
+    internal ReadOnlySpan<object> Keys => _keys;
+
     /// <summary>Gets the corpus document count, including empty documents.</summary>
     internal int DocumentCount => _keys.Length;
 
