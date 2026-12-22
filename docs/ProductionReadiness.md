@@ -56,7 +56,7 @@ temporal keywords in the call. R14 remains open for the wider SQL inventory.
 
 ### Ordered calculations
 
-R18 can now order typed batches by a supported DOUBLE expression or its output alias and project arithmetic over the retained page. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
+R18 can order typed batches by supported DOUBLE expressions or their output aliases, including hidden and secondary keys, and project arithmetic over the retained page. Full sorts, top-N pages and WITH TIES are supported. Projection and ordering calculations share a 64-step budget, and retained computed values use pooled storage. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
 
 Eligible scans also lower typed literal `IN` and `NOT IN`, `NOT BETWEEN` and
 nested `NOT` with SQL null semantics. Supported membership inputs are direct
@@ -193,11 +193,11 @@ with R18. Known limits are listed in the optimization guide.
 ### Computed SQL projections
 
 R18 now evaluates eligible [DOUBLE arithmetic](SqlVectorizedScans.md#computed-numeric-projections)
-in unordered table scans, including nullable inputs, selected rows and paging.
-The binder checks promotion at every operator. Checked integer subexpressions,
-ordered calculated outputs and unsupported operand types use the row engine.
-Each enumeration owns its arithmetic buffers. Computed ordering, joins,
-windows and recursive operators still need separate evidence.
+in table scans, including nullable inputs, selected rows, supported ordering and paging.
+The binder checks promotion at every operator. Checked integer subexpressions and
+unsupported operand types use the row engine. Each enumeration owns its arithmetic
+buffers. The remaining operator matrix, including joins, windows and recursive
+operators, still needs evidence.
 
 R18 also lowers direct DOUBLE grouping keys and distinct counts, including
 mixed nullable keys and filtered batches. [Grouping tests](../tests/ReactiveDB.Tests/SqlVectorizedDoubleTieTests.cs)

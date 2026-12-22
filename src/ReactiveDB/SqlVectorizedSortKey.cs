@@ -4,8 +4,8 @@
 
 namespace ReactiveDB;
 
-/// <summary>A directly read, typed ordering key for vectorized projection.</summary>
-/// <param name="Offset">Record value offset.</param>
+/// <summary>A typed ordering key for vectorized projection.</summary>
+/// <param name="Offset">Record value offset, or the bitwise complement of the computed value ordinal when negative.</param>
 /// <param name="Kind">Stored column type.</param>
 /// <param name="Order">Direction and null placement.</param>
 internal readonly record struct SqlVectorizedSortKey(int Offset, SqlVectorizedKind Kind, SqlOrder Order)
@@ -47,5 +47,34 @@ internal readonly record struct SqlVectorizedSortKey(int Offset, SqlVectorizedKi
             SqlVectorizedKind.Text => SqlComparison.CompareText((string)first, (string)second),
             _ => throw new InvalidOperationException("Unsupported vectorized ordering type."),
         };
+    }
+
+    /// <summary>Compares computed double keys represented by their raw bits.</summary>
+    /// <param name="left">First computed value, or null.</param>
+    /// <param name="right">Second computed value, or null.</param>
+    /// <returns>Relative key ordering, with zero for equal keys.</returns>
+    internal int CompareComputed(long? left, long? right)
+    {
+        if (left is null)
+        {
+            if (right is null)
+            {
+                return 0;
+            }
+
+            return Order.NullsFirst ? -1 : 1;
+        }
+
+        if (right is null)
+        {
+            return Order.NullsFirst ? 1 : -1;
+        }
+
+        if (Order.Descending)
+        {
+            (left, right) = (right, left);
+        }
+
+        return SqlVectorizedPlan.CompareDouble(BitConverter.Int64BitsToDouble(left.Value), BitConverter.Int64BitsToDouble(right.Value));
     }
 }

@@ -86,21 +86,22 @@ FROM sensor_readings
 ORDER BY site ASC, device_id DESC LIMIT 20;
 ```
 
-A supported DOUBLE expression can supply the first ordering key directly or through its SELECT alias. For example, `SELECT device_id FROM sensor_readings ORDER BY temperature * 1.8 + 32 DESC` returns just the device IDs. The calculated key stays internal. Optional secondary keys must be supported direct stored columns. Each key can specify its own direction and null placement.
+Supported DOUBLE arithmetic expressions can appear at any position in the ordering, directly or through SELECT aliases, alongside supported direct stored columns. An expression used only in ORDER BY remains an internal key and does not appear in the result. Each term can specify its own direction and null placement.
 
 ```sql
 SELECT device_id, site, temperature * 1.8 + 32 AS fahrenheit
 FROM sensor_readings
-ORDER BY fahrenheit DESC NULLS LAST, site ASC, device_id ASC LIMIT 20;
+ORDER BY site ASC NULLS FIRST, fahrenheit DESC NULLS LAST,
+         temperature / 2 ASC NULLS FIRST, device_id ASC LIMIT 20;
 ```
 
-The computed key follows the numeric projection rules above and the same DOUBLE ordering and peer behavior as a direct DOUBLE key. Calculated secondary keys and unsupported ordering expressions fall back to their existing execution paths. Use `EXPLAIN` to check the selected plan. An ordered calculated projection is reported as `sort, computed projection` or `top n, computed projection`, with `filter` when applicable.
+Here `fahrenheit` is a projected alias and `temperature / 2` is a hidden secondary key. Computed keys follow the numeric projection rules above and the same DOUBLE comparison and peer behavior as direct DOUBLE keys. Rows are peers only when every ordering term compares equal. Unsupported expressions and calculations exceeding the shared 64-step budget use the row engine. Use `EXPLAIN` to check the selected plan. An ordered calculated projection is reported as `sort, computed projection` or `top n, computed projection`, with `filter` when applicable.
 
 For a bounded page without WITH TIES and with LIMIT + OFFSET less than
 `int.MaxValue`, the engine scans all matching batches and uses a bounded heap to
 retain the best LIMIT + OFFSET rows. The earlier `items` example retains at most 35 candidates and
 skips the first ten when returning the page. Large offsets increase memory use.
-EXPLAIN reports `top n` for this path.
+Computed ordering keys for retained rows use pooled storage, with room for the retained top rows plus one candidate during comparison. EXPLAIN reports `top n` for this path.
 
 Unbounded ordering, WITH TIES, and pages where LIMIT + OFFSET is at least
 `int.MaxValue` use an in-memory `sort` instead. An ordered percentage between 0% and 100% exclusive
