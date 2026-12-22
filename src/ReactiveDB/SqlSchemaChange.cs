@@ -17,6 +17,7 @@ internal static class SqlSchemaChange
     /// <returns>Replacement with complete indexes.</returns>
     internal static SqlTable Build(SqlTable source, SqlAlter edit, bool local, CancellationToken token)
     {
+        ValidateFullText(source, edit, local);
         var layout = new SqlLayout(new SqlSchemaText(source.Layout, edit, local).Render());
         if (!local || !edit.RewritesRows)
         {
@@ -46,12 +47,49 @@ internal static class SqlSchemaChange
             Restore(lookup.Projection, false);
         }
 
+        result.SetFullText(source.FullText, token);
         return result;
 
         void Restore(SqlUniqueIndex projection, bool unique)
         {
             var columns = Array.ConvertAll(projection.Positions, position => source.Layout.Columns[position].Name);
             result.AddIndex(projection.Name!, columns, unique, token);
+        }
+    }
+
+    /// <summary>Rejects edits that invalidate referenced full-text columns before rewriting rows.</summary>
+    /// <param name="source">Original table.</param>
+    /// <param name="edit">Requested schema edit.</param>
+    /// <param name="local">Whether this table is directly edited.</param>
+    /// <exception cref="InvalidOperationException">A full-text column would be renamed, removed or retyped.</exception>
+    private static void ValidateFullText(SqlTable source, SqlAlter edit, bool local)
+    {
+        if (!local || source.FullText is not { } definition || edit.Column.Length == 0
+            || !(edit.Parts["remove"].Success || edit.Parts["rename"].Success || edit.Parts["type"].Success))
+        {
+            return;
+        }
+
+        CheckReference(source, edit, definition);
+    }
+
+    /// <summary>Checks the key and explicit or wildcard text fields.</summary>
+    /// <param name="source">Indexed table.</param>
+    /// <param name="edit">Column change.</param>
+    /// <param name="definition">Current definition.</param>
+    /// <exception cref="InvalidOperationException">The column participates in full-text search.</exception>
+    private static void CheckReference(SqlTable source, SqlAlter edit, SqlFtsDefinition definition)
+    {
+        var referenced = definition.Key.Equals(edit.Column, StringComparison.OrdinalIgnoreCase)
+            || Array.Exists(definition.Fields, field => field.Equals(edit.Column, StringComparison.OrdinalIgnoreCase));
+        if (!referenced && definition.Fields is ["*"])
+        {
+            referenced = Array.Exists(source.Layout.Columns, column => column.Name.Equals(edit.Column, StringComparison.OrdinalIgnoreCase) && SqlFtsDefinition.IsText(column));
+        }
+
+        if (referenced)
+        {
+            throw new InvalidOperationException("Drop the full-text index before changing a referenced column.");
         }
     }
 

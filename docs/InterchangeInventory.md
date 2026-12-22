@@ -116,7 +116,7 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | EXT-06 | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` (unknown table sources are deterministic) | No table-function UDF contract. |
 | EXT-07 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`ATTACH`), `InterchangeRejectionTests.RejectsUnbundledSources` (`postgres_scan`, `mysql_scan`, `sqlite_scan`) | SQL connectors to external engines remain unavailable. [Connection-local attachments](Attachments.md) cover native databases. See [provider-backed C# adapters](LiveDatabases.md) for external databases. |
 | EXT-08 | Partial | `SqlSpatialIntegrationTests.DocumentedPointIntersection`, `SqlSpatialIntegrationTests.CoordinatePredicates` (boundary containment is false, intersection is true), `SpatialEnvelopeIndexTests.MatchesScan`, `SpatialJoinTests.MatchesScan` | Indexed and sequential results are compared only at component level. No SQL R-tree. |
-| EXT-09 | Partial | `FullTextExhaustiveReferenceTests.SpecificationArticleAcceptance`, `Bm25PostingIndexTests.Articles`, `FullTextIndexCatalogTests.Lifecycle` | No `PRAGMA create_fts_index` or `match_bm25` SQL. No checkpoint or reopen persistence. |
+| EXT-09 | Implemented | `SqlFtsLifecycleTests`, `SqlFtsRecoveryTests`, `SqlFtsStorageTests`, `SqlFtsSnapshotTests`, `FullTextExhaustiveReferenceTests.SpecificationArticleAcceptance` | [SQL full-text search](SqlFullText.md) rebuilds the versioned index from committed rows during recovery. |
 | EXT-10 | Partial | `ApproximateVectorGraphTests.FixtureRecall`, `ApproximateVectorGraphTests.GraphOwnsInputAndValidatesQuery`, `ExactVectorIndexDifferentialTests.ExhaustiveRanking` | Not exposed in SQL. No persisted graph version or reopen. |
 | EXT-11 | Partial | `SqlCollationTests.Policies`, `CollateBindingTests.Columns` | No `icu` descriptor, pinned locale data or index invalidation. |
 | EXT-12 | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` (`iceberg_scan`, `delta_scan`), `InterchangeRejectionTests.RejectsUnbundledExtensions` (`iceberg`, `delta`) | No lakehouse adapters. |
@@ -137,7 +137,7 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | 19.4.3 table UDF | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` | — |
 | 19.5 connectors and languages | Not supported | EXT-07 | — |
 | 19.6 spatial | Partial | WKT, WKB and GeoJSON: `WktGeometryTests.RoundTrip`, `WkbGeometryTests.RejectsInvalid`, `SqlSpatialGeoJsonTests.RoundTrip`. Transforms: `SqlSpatialTransformTests.Shapes`. Geodesics: `EllipsoidGeodesicTests.DeclaredModels`. | Predicates are point-against-polygon. Small built-in CRS set. In-memory envelope index only. |
-| 19.7 full text | Partial | EXT-09 | No SQL surface or persistence. |
+| 19.7 full text | Partial | EXT-09 | Main-schema index commands and BM25 search are available. Custom stopword sets and stemming remain open. |
 | 19.8 vectors | Partial | `VectorTests.Metrics`, `VectorTests.Invalid`, EXT-10 | No SQL index or persistence. |
 | 19.9 locale | Partial | EXT-11 | Built-in collations only. |
 | 19.10 adapters and lakehouse | Not supported | EXT-12 | — |

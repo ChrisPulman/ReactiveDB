@@ -492,6 +492,8 @@ ORDER BY table_name, column_index;
 
 ## More SQL examples
 
+[Full-text search](docs/SqlFullText.md) shows how to index text columns, match phrases and Boolean expressions, and rank documents with BM25.
+
 See [tuple and union columns](docs/tuple-union-columns.md) for examples of storing fixed-length records and tagged values, extracting fields and converting nested values.
 
 Use an [uncorrelated subquery](docs/Queries.md#subqueries) to compare rows with an aggregate. This example returns 3 and 4.

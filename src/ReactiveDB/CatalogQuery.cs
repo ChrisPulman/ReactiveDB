@@ -42,6 +42,11 @@ internal static class CatalogQuery
                     original);
         }
 
+        if (sql.Contains(".match_bm25", StringComparison.OrdinalIgnoreCase))
+        {
+            bindings = SqlStatementBindings.WithFullText(bindings, resolve, cancellationToken);
+        }
+
         if (sql.Contains("table_info", StringComparison.OrdinalIgnoreCase))
         {
             (sql, resolve) = SqlTableInfo.Prepare(sql, resolve);

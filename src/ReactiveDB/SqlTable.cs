@@ -13,7 +13,7 @@ namespace ReactiveDB;
 /// <summary>Combines a runtime SQL schema with the same immutable index used by typed tables.</summary>
 /// <param name="layout">Column and constraint bindings.</param>
 /// <param name="table">Index owning this version.</param>
-internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table) : ITableState
+internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord> table) : ITableState
 {
     /// <summary>Initializes a new instance of the <see cref="SqlTable"/> class.</summary>
     /// <param name="declaration">Column definitions.</param>
@@ -59,12 +59,20 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) =>
-        new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges)) { Indexes = Indexes, Lookups = Lookups };
+        new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges))
+        { Indexes = Indexes, Lookups = Lookups, FullText = FullText, FullTextIndex = FullTextIndex };
 
     /// <inheritdoc/>
     ITableState ITableState.ForkStaged()
     {
-        var copy = new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(Changes is not null)) { Indexes = Indexes, Lookups = Lookups, IndexesChanged = IndexesChanged };
+        var copy = new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(Changes is not null))
+        {
+            Indexes = Indexes,
+            Lookups = Lookups,
+            FullText = FullText,
+            FullTextIndex = FullTextIndex,
+            IndexesChanged = IndexesChanged,
+        };
         if (Changes is { } changes)
         {
             foreach (var pair in changes)
@@ -88,7 +96,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<Row>? output, CancellationToken token)
     {
         var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output, context.Transaction.Started);
-        return Indexes.Length == 0 && Lookups.Length == 0 && !context.Transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
+        return Indexes.Length == 0 && Lookups.Length == 0 && FullText is null && !context.Transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
             ? Writer(context, Data, projection).ExecuteAsync(command, context, token)
             : ExecuteIndexedAsync(command, context, projection, token);
     }
@@ -99,11 +107,13 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
     internal SqlTable Rebind(SqlLayout schema)
     {
         schema.ContinueSequence(Layout);
-        return new(schema, (Table<object, SqlRecord>)((ITableState)Data).Fork(false))
+        var rebound = new SqlTable(schema, (Table<object, SqlRecord>)((ITableState)Data).Fork(false))
         {
             Indexes = Array.ConvertAll(Indexes, index => index.Rebind(schema)),
             Lookups = Array.ConvertAll(Lookups, lookup => lookup with { Projection = lookup.Projection.Rebind(schema) }),
         };
+        rebound.SetFullText(FullText, CancellationToken.None);
+        return rebound;
     }
 
     /// <summary>Registers standalone index names for catalog operations.</summary>
@@ -231,9 +241,10 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
         var count = await Writer(context, candidate, projection, conflict).ExecuteAsync(command, context, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var lookups = SqlLookupIndex.Update(Lookups, Data.Current.Rows, candidate.Current.Rows, keys, token);
+        var fullText = FullText?.Build(new SqlTable(Layout, candidate), token);
         if (!context.Transaction.Relations.IsEmpty)
         {
-            var after = new SqlTable(Layout, candidate) { Indexes = indexes };
+            var after = new SqlTable(Layout, candidate) { Indexes = indexes, Lookups = lookups, FullText = FullText, FullTextIndex = fullText };
             context.Transaction.Relations = SqlRelations.Apply(context.Transaction, command.Groups[SqlCommand.TableGroup].Value, this, after, keys, token);
         }
 
@@ -245,6 +256,7 @@ internal sealed class SqlTable(SqlLayout layout, Table<object, SqlRecord> table)
         Lookups = lookups;
         Data = candidate;
         Indexes = indexes;
+        FullTextIndex = fullText;
         return count;
     }
 }
