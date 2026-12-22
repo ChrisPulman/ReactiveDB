@@ -121,7 +121,7 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
     public IAsyncEnumerable<SqliteRow> ReadTableAsync(string tableName, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
-        return ReadTableCoreAsync(tableName, cancellationToken);
+        return ReadTableCoreAsync(tableName, null, cancellationToken);
     }
 
     /// <summary>Streams WITHOUT ROWID records in primary-key order with primary-key fields first.</summary>
@@ -179,14 +179,15 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
 
     /// <summary>Looks up a table and enumerates its tree.</summary>
     /// <param name="tableName">TableName input.</param>
+    /// <param name="range">Optional inclusive rowid bounds.</param>
     /// <param name="cancellationToken">CancellationToken input.</param>
     /// <returns>Physical table records.</returns>
     /// <exception cref="ArgumentException">The requested name does not identify readable table storage.</exception>
     /// <exception cref="NotSupportedException">The storage layout is unsupported.</exception>
-    private async IAsyncEnumerable<SqliteRow> ReadTableCoreAsync(string tableName, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<SqliteRow> ReadTableCoreAsync(string tableName, RowRange? range, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var root = await ResolveTableAsync(tableName, cancellationToken).ConfigureAwait(false);
-        await foreach (var row in ReadTreeAsync(root.RootPage, cancellationToken).ConfigureAwait(false))
+        await foreach (var row in ReadTreeAsync(root.RootPage, cancellationToken, range).ConfigureAwait(false))
         {
             yield return row;
         }

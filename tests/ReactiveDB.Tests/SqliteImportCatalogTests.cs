@@ -144,7 +144,7 @@ public sealed class SqliteImportCatalogTests
     /// <summary>Builds small synthetic catalog records in a valid reference snapshot.</summary>
     /// <param name="entries">Catalog type, name, and physical-root indicator.</param>
     /// <returns>A snapshot with a replacement catalog leaf page.</returns>
-    private static byte[] Catalog(params (string Type, string Name, bool HasRoot)[] entries)
+    internal static byte[] Catalog(params (string Type, string Name, bool HasRoot)[] entries)
     {
         var bytes = SqliteFixtureData.Utf8();
         bytes.AsSpan(HeaderSize, PageSize - HeaderSize).Clear();

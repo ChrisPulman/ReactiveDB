@@ -65,7 +65,7 @@ public sealed class SqliteSkippedIndexTests
     /// <summary>Returns a SQLite-generated fixture with partial, expression, NOCASE and automatic unique indexes.</summary>
     /// <returns>Independent SQLite database bytes.</returns>
     /// <remarks>The partial index excludes two rows sharing a value; the other three tables contain distinct values.</remarks>
-    private static byte[] Fixture()
+    internal static byte[] Fixture()
     {
         const string encoded =
             "G/8VAMTnW0v/n9nldyowwXaKrBOehHcDpLpvwhs6mjS1MaKq8oSsrLBnXHwJJ24JQokH/r3UrwUYvQ/wjwWWB9g2m8HL+9HCEQY4"

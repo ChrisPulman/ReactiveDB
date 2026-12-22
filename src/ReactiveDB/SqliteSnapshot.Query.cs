@@ -27,7 +27,38 @@ public sealed partial class SqliteSnapshot
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadNamedRowsAsync(string tableName, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
-        return ReadNamedCoreAsync(tableName, cancellationToken);
+        return ReadNamedCoreAsync(tableName, null, cancellationToken);
+    }
+
+    /// <summary>Reads a single named record by signed rowid, restoring aliases and generated values.</summary>
+    /// <param name="tableName">Literal table name.</param>
+    /// <param name="rowId">Signed SQLite row identifier.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Logical column values, or null when the key is absent.</returns>
+    public async ValueTask<IReadOnlyDictionary<string, object?>?> ReadNamedRowAsync(string tableName, long rowId, CancellationToken cancellationToken)
+    {
+        await using var cursor = ReadNamedRowRangeAsync(tableName, rowId, rowId, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        return await cursor.MoveNextAsync().ConfigureAwait(false) ? cursor.Current : null;
+    }
+
+    /// <summary>Streams named records within an inclusive signed rowid interval.</summary>
+    /// <param name="tableName">Literal table name.</param>
+    /// <param name="minRowId">First rowid to include.</param>
+    /// <param name="maxRowId">Last rowid to include.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Logical column values in signed rowid order.</returns>
+    /// <exception cref="ArgumentException">The table name is empty.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The upper bound precedes the lower bound.</exception>
+    /// <exception cref="NotSupportedException">The table uses WITHOUT ROWID storage.</exception>
+    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadNamedRowRangeAsync(
+        string tableName,
+        long minRowId,
+        long maxRowId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxRowId, minRowId);
+        return ReadNamedCoreAsync(tableName, new(minRowId, maxRowId), cancellationToken);
     }
 
     /// <summary>Executes a query over sqlite_scan('input', 'table') on this snapshot.</summary>
@@ -57,16 +88,24 @@ public sealed partial class SqliteSnapshot
 
     /// <summary>Maps each record to its declared column names.</summary>
     /// <param name="tableName">Catalog name.</param>
+    /// <param name="range">Optional inclusive rowid interval.</param>
     /// <param name="cancellationToken">Read cancellation.</param>
     /// <returns>Named snapshot records.</returns>
+    /// <exception cref="NotSupportedException">Cannot seek by rowid on index storage.</exception>
     private async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadNamedCoreAsync(
         string tableName,
+        RowRange? range,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var entry = await ResolveTableAsync(tableName, cancellationToken).ConfigureAwait(false);
         var info = SqliteLogicalRow.Describe(entry);
+        if (range.HasValue && info.WithoutRowId)
+        {
+            throw new NotSupportedException("Cannot seek by rowid on a WITHOUT ROWID table.");
+        }
+
         var readers = SqliteGeneratedPlan.Bind(info);
-        await foreach (var row in ReadLogicalRowsAsync(entry.RootPage, info, cancellationToken).ConfigureAwait(false))
+        await foreach (var row in ReadLogicalRowsAsync(entry.RootPage, info, cancellationToken, range).ConfigureAwait(false))
         {
             var values = new Dictionary<string, object?>(info.Columns.Count, StringComparer.OrdinalIgnoreCase);
             for (var index = 0; index < info.Columns.Count; index++)
@@ -83,9 +122,10 @@ public sealed partial class SqliteSnapshot
     /// <param name="root">Physical root page.</param>
     /// <param name="info">Table declaration.</param>
     /// <param name="token">Read cancellation.</param>
+    /// <param name="range">Optional rowid interval.</param>
     /// <returns>Logical records.</returns>
-    private IAsyncEnumerable<SqliteLogicalRow> ReadLogicalRowsAsync(uint root, SqliteTableInfo info, CancellationToken token) =>
+    private IAsyncEnumerable<SqliteLogicalRow> ReadLogicalRowsAsync(uint root, SqliteTableInfo info, CancellationToken token, RowRange? range = null) =>
         info.WithoutRowId
             ? ReadIndexPagesAsync(root, token).Select(static values => new SqliteLogicalRow(0, values))
-            : ReadTreeAsync(root, token).Select(static row => new SqliteLogicalRow(row.RowId, row.Values));
+            : ReadTreeAsync(root, token, range).Select(static row => new SqliteLogicalRow(row.RowId, row.Values));
 }

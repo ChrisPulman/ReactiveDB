@@ -2,6 +2,8 @@
 
 The optional `ReactiveDB.Sqlite`, `ReactiveDB.PostgreSql`, `ReactiveDB.MySql`, and `ReactiveDB.SqlServer` packages expose live database operations over `ReactiveDB.Relational`. These are development APIs until included in a published release. Use project references from a matching checkout while developing; check the release contents before adding package references.
 
+See [SQLite access](SqliteAccess.md) to inspect indexes, columns within an index and foreign keys before importing tables.
+
 Each adapter supplies catalog discovery and table reads for its database dialect. `RelationalDatabase` supplies parameterized commands, streaming queries, and transaction callbacks. These packages do not bundle an ADO.NET provider. Your application selects, references, configures, and deploys a compatible provider, including any native dependencies it requires.
 
 | Optional package | Entry point | Example schema argument |
