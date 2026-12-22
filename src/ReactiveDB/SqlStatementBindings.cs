@@ -7,7 +7,7 @@ using System.Collections.Immutable;
 namespace ReactiveDB;
 
 /// <summary>Immutable spatial service captured from one database at statement binding.</summary>
-internal sealed class SqlStatementBindings
+internal sealed partial class SqlStatementBindings
 {
     /// <summary>Unspellable SQL identifier carrying the activated spatial capability after wildcard expansion.</summary>
     private const string Spatial = "\0spatial";
@@ -41,7 +41,7 @@ internal sealed class SqlStatementBindings
         SqlStatementBindings? combined = null;
         foreach (var service in services)
         {
-            combined = combined is null ? service : new(combined._spatial || service._spatial, combined._functions.AddRange(service._functions));
+            combined = combined is null ? service : Merge(combined, service);
         }
 
         return combined;

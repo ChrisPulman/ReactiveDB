@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 namespace ReactiveDB;
 
 /// <summary>Roots the built-in spatial implementation in an independent database scope.</summary>
@@ -70,14 +72,28 @@ internal static class DatabaseExtensionFactory
     /// <summary>Combines application bundles with the reserved built-in catalog.</summary>
     /// <param name="extensions">Application-selected bundles.</param>
     /// <returns>An independent lifecycle and immutable dispatch catalog.</returns>
-    internal static DatabaseExtensions Create(IEnumerable<ApplicationScalarExtension> extensions)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static DatabaseExtensions Create(IEnumerable<ApplicationScalarExtension> extensions) => Create(extensions, []);
+
+    /// <summary>Combines application scalar and table bundles with the built-in catalog.</summary>
+    /// <param name="extensions">Application-selected scalar bundles.</param>
+    /// <param name="tables">Application-selected table bundles.</param>
+    /// <returns>An independent lifecycle and immutable dispatch catalog.</returns>
+    internal static DatabaseExtensions Create(IEnumerable<ApplicationScalarExtension> extensions, IEnumerable<ApplicationTableExtension> tables)
     {
         ArgumentNullException.ThrowIfNull(extensions);
+        ArgumentNullException.ThrowIfNull(tables);
         var descriptors = Registry.CreatePlan(Contract).ToBuilder();
         foreach (var extension in extensions)
         {
             ArgumentNullException.ThrowIfNull(extension);
             descriptors.Add(extension.Descriptor);
+        }
+
+        foreach (var table in tables)
+        {
+            ArgumentNullException.ThrowIfNull(table);
+            descriptors.Add(table.Descriptor);
         }
 
         return new(new(new(descriptors), Contract, static (entry, _) => ValueTask.FromResult(entry.Factory(entry)), static _ => ValueTask.CompletedTask));

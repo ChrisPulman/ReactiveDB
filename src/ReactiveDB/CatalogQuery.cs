@@ -24,6 +24,8 @@ internal static class CatalogQuery
         sql = SqlPragmaShowTables.Normalize(SqlComments.Normalize(sql).TrimEnd());
         var (resolve, depth, started, random, bindings) = catalog;
         (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
+        (sql, resolve, bindings) = SqlApplicationTables.Bind(sql, resolve, bindings);
+
         var instant = started ?? new SqlTransactionContext();
         var root = instant.Query is null;
         if (root)

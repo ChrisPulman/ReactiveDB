@@ -113,7 +113,7 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | EXT-03 | Partial | `StaticExtensionLifecycleTests.FailureRollsBackStaging`, `StaticExtensionLifecycleTests.CancellationRollsBack`, `StaticExtensionCatalogSnapshotTests.FailedActivation` | Rollback is per descriptor. There is no per-function registration failure fixture. |
 | EXT-04 | Partial | `BoundScalarFunctionTests.Execution` (strict-null bypass and volatility) | `BoundScalarFunction` and `ScalarDispatchRegistry` are internal and not bound by SQL. There is no public UDF registration. |
 | EXT-05 | Not supported | — | No aggregate UDF contract. Unreachable. |
-| EXT-06 | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` (unknown table sources are deterministic) | No table-function UDF contract. |
+| EXT-06 | Implemented | `ApplicationTableEquivalenceTests`, `ApplicationTableCancellationTests` | Partial comparison hints, engine residual filtering, cancellation and disposal. |
 | EXT-07 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`ATTACH`), `InterchangeRejectionTests.RejectsUnbundledSources` (`postgres_scan`, `mysql_scan`, `sqlite_scan`) | SQL connectors to external engines remain unavailable. [Connection-local attachments](Attachments.md) cover native databases. See [provider-backed C# adapters](LiveDatabases.md) for external databases. |
 | EXT-08 | Partial | `SqlSpatialIntegrationTests.DocumentedPointIntersection`, `SqlSpatialIntegrationTests.CoordinatePredicates` (boundary containment is false, intersection is true), `SpatialEnvelopeIndexTests.MatchesScan`, `SpatialJoinTests.MatchesScan` | Indexed and sequential results are compared only at component level. No SQL R-tree. |
 | EXT-09 | Partial | `FullTextExhaustiveReferenceTests.SpecificationArticleAcceptance`, `Bm25PostingIndexTests.Articles`, `FullTextIndexCatalogTests.Lifecycle` | No `PRAGMA create_fts_index` or `match_bm25` SQL. No checkpoint or reopen persistence. |
@@ -134,7 +134,7 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | 19.3 governance | Partial | `ExtensionHostPolicy.cs`, `ExtensionResourceBudget.cs`. Tests: `ExtensionHostPolicyTests.GrantsAndSnapshots`, `ExtensionHostAsyncTests.HeldLeaseAndRollback` | The policy is not wired into activation. No path, endpoint or secret services. |
 | 19.4.1 scalar UDF | Partial | EXT-04 | Internal only. |
 | 19.4.2 aggregate UDF | Not supported | — | Unreachable. |
-| 19.4.3 table UDF | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` | — |
+| 19.4.3 table UDF | Partial | `ApplicationTableBindingTests`, `ApplicationTableRowsTests` | [Fixed-schema asynchronous scans](application-table-extensions.md). Partition-local state and planner use of estimates remain open. |
 | 19.5 connectors and languages | Not supported | EXT-07 | — |
 | 19.6 spatial | Partial | WKT, WKB and GeoJSON: `WktGeometryTests.RoundTrip`, `WkbGeometryTests.RejectsInvalid`, `SqlSpatialGeoJsonTests.RoundTrip`. Transforms: `SqlSpatialTransformTests.Shapes`. Geodesics: `EllipsoidGeodesicTests.DeclaredModels`. | Predicates are point-against-polygon. Small built-in CRS set. In-memory envelope index only. |
 | 19.7 full text | Partial | EXT-09 | No SQL surface or persistence. |
@@ -143,16 +143,13 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | 19.10 adapters and lakehouse | Not supported | EXT-12 | — |
 | 19.11 advanced families | Partial | Built-in HLL and recursive CTEs only | No custom-type, sketch-merge or experimental-flag contracts. |
 
-Counts for chapter 19:
+Chapter 19 tracks 14 acceptance cases and 15 specification sections separately. Passing the EXT-06 scan fixture leaves the broader table-function contract in section 19.4.3 partially implemented.
 
-- Acceptance IDs: 2 implemented, 6 partial, 6 not supported.
-- Sections: 1 implemented, 10 partial, 4 not supported.
-
-The optional Avro managed API reads and writes named record, enum and fixed references and recursive values within its depth bound. `AvroNamespaceTests`, `AvroRecursiveTests`, `AvroRecursiveLimitTests` and `AvroNamedWireTests` provide evidence for name resolution, recursion limits and wire interoperability. The managed reader and writer handle uncompressed, DEFLATE, Snappy and Zstandard blocks. Tests include independent Snappy and Zstandard wire fixtures, invalid checksums, excessive expansion and mixed-codec Iceberg traversal. General unions remain unsupported. This managed API does not change the SQL source status or the chapter counts above.
+The optional Avro managed API reads and writes named record, enum and fixed references and recursive values within its depth bound. `AvroNamespaceTests`, `AvroRecursiveTests`, `AvroRecursiveLimitTests` and `AvroNamedWireTests` provide evidence for name resolution, recursion limits and wire interoperability. The managed reader and writer handle uncompressed, DEFLATE, Snappy and Zstandard blocks. Tests include independent Snappy and Zstandard wire fixtures, invalid checksums, excessive expansion and mixed-codec Iceberg traversal. General unions remain unsupported. This managed API does not change the SQL source status or the chapter inventory above.
 
 ## Known limits
 
-These capabilities remain unavailable through the core SQL interface. Optional adapters have a separate API and validation scope.
+The list below covers gaps in the full SQL contracts. Fixed-schema application table functions are available through [registered readers](application-table-extensions.md). Optional adapters have a separate API and validation scope.
 
 - External database connectors (PostgreSQL, MySQL, SQLite) and `ATTACH`/`DETACH` (`InterchangeUnsupported` / `ExtensionNotBundled`).
 - Avro, ORC, XLSX, Iceberg and Delta SQL sources (`ExtensionNotBundled`). The [Excel package](ExcelInterchange.md) reads named sheets and writes single-sheet XLSX workbooks through caller-owned streams. The separate [Avro package](AvroInterchange.md) supports streaming container import and export through its managed API. The [ORC package](OrcInterchange.md) reads uncompressed, zlib, Snappy, LZ4 and Zstandard files.
