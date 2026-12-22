@@ -163,19 +163,30 @@ internal sealed class SqlJoinSchema
         }
         else
         {
-            for (var index = 0; index < shared.Length; index++)
-            {
-                if (SqlCollatedReader<SqlJoinPair>.Policy(Scope[shared[index]]) is not { } policy)
-                {
-                    continue;
-                }
-
-                policies ??= new SqlCollation?[shared.Length];
-                policies[index] = policy;
-            }
+            policies = SharedPolicies(shared);
         }
 
         return new(shared, names.NullSafe, policies);
+    }
+
+    /// <summary>Gets the resolved policies in USING or NATURAL key order.</summary>
+    /// <param name="shared">Shared column names.</param>
+    /// <returns>Policies by key position or null when all keys use default equality.</returns>
+    internal SqlCollation?[]? SharedPolicies(string[] shared)
+    {
+        SqlCollation?[]? policies = null;
+        for (var index = 0; index < shared.Length; index++)
+        {
+            if (SqlCollatedReader<SqlJoinPair>.Policy(Scope[shared[index]]) is not { } policy)
+            {
+                continue;
+            }
+
+            policies ??= new SqlCollation?[shared.Length];
+            policies[index] = policy;
+        }
+
+        return policies;
     }
 
     /// <summary>Attaches source policies to their qualified and unqualified readers.</summary>

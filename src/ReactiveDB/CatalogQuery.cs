@@ -98,8 +98,8 @@ internal static class CatalogQuery
         queries?.Map(schema.Scope);
         if (lateral is not null)
         {
-            var lateralCollated = CollatedCondition(statement, schema, shared, previous, ref condition);
-            return (lateral.Join(left, right.Rows, Predicate(statement, condition, schema, queries), (kind, LateralKeys(shared, lateralCollated)), token), schema);
+            var options = (kind, shared, schema.SharedPolicies(shared));
+            return (lateral.Join(left, right.Rows, Predicate(statement, condition, schema, queries), options, token), schema);
         }
 
         if (kind == "POSITIONAL")
@@ -165,44 +165,6 @@ internal static class CatalogQuery
         }
 
         return Join(left, right, LeftKey, RightKey, kind, comparer, token);
-    }
-
-    /// <summary>Leaves collated shared-key comparisons to the bound predicate.</summary>
-    /// <param name="shared">Shared key columns.</param>
-    /// <param name="collated">Whether the predicate applies a collation policy.</param>
-    /// <returns>Keys requiring direct value comparison.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static string[] LateralKeys(string[] shared, bool collated) => collated ? [] : shared;
-
-    /// <summary>Builds comparison-aware shared-key conditions when source policies require them.</summary>
-    /// <param name="statement">Join specification.</param>
-    /// <param name="schema">Bound readers.</param>
-    /// <param name="shared">Shared column names.</param>
-    /// <param name="previous">Previous chain stage.</param>
-    /// <param name="condition">Condition updated for shared keys.</param>
-    /// <returns>Whether a comparison policy requires predicate execution.</returns>
-    private static bool CollatedCondition(Match statement, SqlJoinSchema schema, string[] shared, SqlJoinSchema? previous, ref string condition)
-    {
-        var collated = false;
-        foreach (var read in schema.Scope.Values)
-        {
-            if (SqlCollatedReader<Pair>.Policy(read) is null)
-            {
-                continue;
-            }
-
-            collated = true;
-            break;
-        }
-
-        if (collated && shared.Length != 0)
-        {
-            var leftAlias = SqlProjection.Source(statement, false);
-            var rightAlias = SqlProjection.Source(statement, true);
-            condition = string.Join(" AND ", Array.ConvertAll(shared, key => $"{(previous is null ? $"{leftAlias}.{key}" : key)} = {rightAlias}.{key}"));
-        }
-
-        return collated;
     }
 
     /// <summary>Recognizes equality joins with directly addressable keys.</summary>
