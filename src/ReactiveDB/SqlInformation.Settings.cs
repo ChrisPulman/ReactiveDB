@@ -30,6 +30,7 @@ internal sealed partial class SqlInformation
 
         return key.ToUpperInvariant() switch
         {
+            "BIGNUM_MAX_DIGITS" => session.BigNumberLimit?.Digits ?? SqlBigNumber.MaximumDigits,
             "SCHEMA" => session.Path[0],
             "SEARCH_PATH" => string.Join(", ", session.Path),
             _ => throw new KeyNotFoundException($"Unknown session setting '{key}'."),
@@ -43,11 +44,13 @@ internal sealed partial class SqlInformation
     private static object?[][] SettingsRows(SqlSession session, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        const string scope = "SESSION";
         var path = session.Path;
         return
         [
-            ["schema", path[0], "Schema used for unqualified creations.", "VARCHAR", "SESSION", Schema],
-            ["search_path", string.Join(", ", path), "Ordered schemas used for unqualified lookup.", "VARCHAR", "SESSION", Schema],
+            ["bignum_max_digits", session.BigNumberLimit?.Digits ?? SqlBigNumber.MaximumDigits, "Maximum digits allowed for BIGNUM values.", "INTEGER", scope, SqlBigNumber.MaximumDigits],
+            ["schema", path[0], "Schema used for unqualified creations.", "VARCHAR", scope, Schema],
+            ["search_path", string.Join(", ", path), "Ordered schemas used for unqualified lookup.", "VARCHAR", scope, Schema],
         ];
     }
 }

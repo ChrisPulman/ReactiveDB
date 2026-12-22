@@ -12,7 +12,7 @@ SELECT '340282366920938463463374607431768211455'::UINT128 AS counter,
 SELECT TRY_CAST('-1' AS UHUGEINT) AS invalid_counter;
 ```
 
-A failed `TRY_CAST` produces SQL null. Conversions to smaller integers check both boundaries. `BIGNUM` text accepts an optional sign and up to 100,000 decimal digits after trimming surrounding whitespace. The sign does not consume the digit budget. Leading zeros do. Decimal points and exponents are invalid in this integer text format. The same magnitude ceiling applies to arithmetic results.
+A failed `TRY_CAST` produces SQL null. Conversions to smaller integers check both boundaries. `BIGNUM` text accepts an optional sign and up to the [session digit limit](BigNumberLimits.md) (100,000 by default) after trimming surrounding whitespace. The sign does not consume the digit budget. Leading zeros do. Decimal points and exponents are invalid in this integer text format. The same magnitude ceiling applies to arithmetic results.
 
 ## Arithmetic and grouping
 
@@ -35,7 +35,7 @@ For integral input, `SUM` of extended integers accumulates an exact signed total
 
 `GCD` and `LCM` (also available as `GREATEST_COMMON_DIVISOR` and `LEAST_COMMON_MULTIPLE`) use exact integer arithmetic. A pair of `UHUGEINT` operands returns `UInt128`, with checked overflow. Other pairs containing an extended integer return a `BigInteger` subject to the digit ceiling.
 
-`BINOM`, `FACTORIAL` and postfix `!` return `BigInteger` when given extended-integer input. The result must fit the 100,000-digit ceiling. Extended-integer factorial accepts nonnegative inputs through 25,205. Larger inputs exceed the supported factorial limit. These extended overloads do not change the result types and limits of ordinary integer inputs.
+`BINOM`, `FACTORIAL` and postfix `!` return `BigInteger` when given extended-integer input. The result must fit the session digit ceiling. Extended-integer factorial accepts nonnegative inputs through 25,205. Larger inputs exceed the supported factorial limit. These extended overloads do not change the result types and limits of ordinary integer inputs.
 
 ## Counter statistics and presentation
 
@@ -56,4 +56,4 @@ For a sequence of large integer counters, the variance and standard deviation ag
 
 SQL tables store these values as invariant decimal text in the existing scalar cell format. The declared type restores the CLR representation during replay and checkpoint recovery. Readers must understand the new type declarations to reopen these tables. Test older application versions before using a new type in a shared database.
 
-This support covers SQL scalar values. It does not add an arbitrary-precision column encoding to external formats, a configurable per-session digit budget, or specialized vector kernels for these types.
+This support covers SQL scalar values. It does not add an arbitrary-precision column encoding to external formats or specialized vector kernels for these types.

@@ -105,8 +105,10 @@ documents, inspection and extraction types, and nested literal transformations.
 `JsonDeclarationRecoveryTests` and `JsonTransformRecoveryTests` check
 checkpoint recovery. `JsonTransformDynamicSchemaTests` checks per-row targets.
 
+[Session digit limits](BigNumberLimits.md) apply to new BIGNUM conversions and checked results. Per-value bounds do not cap aggregate working memory.
+
 ## Remaining release evidence
 
-- Configurable `BIGNUM` allocation limits and extended integer coverage across all numeric functions, durable extension values, and recursive conversion diagnostics beyond lists and arrays.
+- Extended integer coverage across all numeric functions, durable extension values, and recursive conversion diagnostics beyond lists and arrays.
 - Zone data: recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
 - Collation propagation through joins over derived relations and through set operations, and dynamic-row views.

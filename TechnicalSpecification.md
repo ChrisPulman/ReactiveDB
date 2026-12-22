@@ -1780,7 +1780,7 @@ Every operator must propagate cancellation, release owned streams and temporary 
 | UINTEGER, UINT32 | uint | Unsigned 32 bits, 0 through 2^32-1 |
 | UBIGINT, UINT64 | ulong | Unsigned 64 bits, 0 through 2^64-1 |
 | UHUGEINT | UInt128 | Unsigned 128 bits, 0 through 2^128-1 |
-| BIGNUM | System.Numerics.BigInteger | Variable length signed integer, bounded by configured allocation limits |
+| BIGNUM | System.Numerics.BigInteger | Variable length signed integer, subject to the configured digit limit for new conversions and checked calculations |
 | FLOAT, REAL, FLOAT4 | float | IEEE binary32, 24 significant binary digits |
 | DOUBLE, FLOAT8 | double | IEEE binary64, 53 significant binary digits |
 | DECIMAL(p,s), NUMERIC(p,s) | Exact coefficient and scale carrier | 1 <= p <= 38, 0 <= s <= p |
@@ -1801,6 +1801,8 @@ Every operator must propagate cancellation, release owned streams and temporary 
 | NULL | Untyped null marker during binding | Becomes contextual nullable type before execution |
 
 `DECIMAL` without parameters means `DECIMAL(18,3)`. A single precision parameter implies scale zero. `CHAR(n)` and `VARCHAR(n)` accept the length annotation without imposing truncation, padding or a maximum character count. This behavior is explicit in catalog metadata and import documentation. Aliases normalize at binding, preserving original spelling only for source display.
+
+The per-handle `bignum_max_digits` setting controls the decimal digit limit for new BIGNUM conversions and checked calculations. `SET bignum_max_digits = integer` and `SET bignum_max_digits TO integer` accept values from 1 through 100,000 inclusive. `RESET bignum_max_digits` restores the default of 100,000. `current_setting('bignum_max_digits')` returns the effective value as an INTEGER. Invalid settings leave the previous value unchanged. When converting decimal text, leading zeros count toward the limit. An optional sign is excluded. Lowering the limit does not prevent existing stored BIGNUM values from being read. The setting is not persisted, and a query captures its handle's value at creation so later changes do not alter that query's limit.
 
 Dates and timestamps require extended carriers because CLR calendar types cannot express the complete SQL domain or infinity. CLR conversion APIs reject values outside their representable domains. They never clamp to `DateTime.MinValue` or silently remove precision. `DateTime.Kind` cannot determine whether an already bound expression is aware. `DateTimeOffset` conversion preserves the instant but does not imply preservation of its presentation offset in TIMESTAMPTZ storage.
 
