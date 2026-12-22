@@ -365,6 +365,8 @@ Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFi
 
 Use [OrcReadOptions](docs/OptionalFileReaders.md#project-an-orc-page) to select columns, skip rows and bound the decoded stripe size.
 
+Install `ReactiveDB.DeltaLake` to inspect [typed Delta Lake partitions](docs/DeltaLakePartitions.md). Use `ReadPartitionsAsync` to select sites or dates before opening Parquet files.
+
 ## CSV and snapshots
 
 `Csv.ReadAsync` reads data records from a caller-owned `TextReader` and returns `string?[]` rows. `Csv.WriteAsync` writes to a caller-owned `TextWriter`. Both use a comma delimiter, double quotes and doubled quote escapes. Unquoted empty fields are null and quoted empty fields are empty text. The reader treats the first record as data. Headers, schema inference and dialect detection are not automatic.

@@ -39,6 +39,7 @@ public sealed class DeltaLakeTests
         }
 
         var snapshot = await DeltaLakeSnapshot.LoadAsync(1, Resolve, CancellationToken.None);
+        await Assert.That(snapshot.GetPartitionValues(snapshot.ActiveFiles[0]).Count).IsEqualTo(0);
         await Assert.That(snapshot.Version).IsEqualTo(1L);
         await Assert.That(snapshot.ActiveFiles[0]).IsEqualTo("live.parquet");
         var actual = await snapshot.ReadAsync(Resolve, CancellationToken.None).ToArrayAsync();
