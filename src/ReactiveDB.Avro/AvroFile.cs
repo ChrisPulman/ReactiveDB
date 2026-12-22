@@ -49,22 +49,17 @@ public static partial class AvroFile
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     /// <summary>Shared registry for validating and decoding supported schema types.</summary>
-    private static readonly FrozenDictionary<string, Func<Stream, JsonElement, CancellationToken, object?>> Decoders =
-        new Dictionary<string, Func<Stream, JsonElement, CancellationToken, object?>>(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, Func<Stream, CancellationToken, object?>> Decoders =
+        new Dictionary<string, Func<Stream, CancellationToken, object?>>(StringComparer.Ordinal)
         {
-            ["null"] = static (_, _, _) => null,
-            ["boolean"] = static (source, _, _) => Boolean(source),
-            ["int"] = static (source, _, token) => Integer(source, token),
-            ["long"] = static (source, _, token) => Long(source, token),
-            ["float"] = static (source, _, token) => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(Fixed(source, sizeof(float), token))),
-            ["double"] = static (source, _, token) => BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(Fixed(source, sizeof(double), token))),
-            ["bytes"] = static (source, _, token) => Bytes(source, token),
-            ["string"] = static (source, _, token) => Utf8.GetString(Bytes(source, token)),
-            ["record"] = Record,
-            ["map"] = Map,
-            ["fixed"] = FixedValue,
-            ["enum"] = EnumSymbol,
-            ["array"] = static (source, schema, token) => Array(source, schema.GetProperty("items"), token),
+            ["null"] = static (_, _) => null,
+            ["boolean"] = static (source, _) => Boolean(source),
+            ["int"] = static (source, token) => Integer(source, token),
+            ["long"] = static (source, token) => Long(source, token),
+            ["float"] = static (source, token) => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(Fixed(source, sizeof(float), token))),
+            ["double"] = static (source, token) => BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(Fixed(source, sizeof(double), token))),
+            ["bytes"] = Bytes,
+            ["string"] = static (source, token) => Utf8.GetString(Bytes(source, token)),
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Streams records from an Avro object container.</summary>
@@ -104,7 +99,7 @@ public static partial class AvroFile
         var first = new byte[1];
         var metadata = await ReadMetadataAsync(source, first, cancellationToken).ConfigureAwait(false);
         var codec = Codec(metadata);
-        using var schema = Schema(metadata);
+        var schema = Schema(metadata);
         var sync = new byte[SyncBytes];
         await source.ReadExactlyAsync(sync, cancellationToken).ConfigureAwait(false);
         var nextSync = new byte[sync.Length];
@@ -128,7 +123,7 @@ public static partial class AvroFile
             for (long index = 0; index < count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return (IReadOnlyDictionary<string, object?>)Value(block, schema.RootElement, cancellationToken)!;
+                yield return Record(block, schema, 1, cancellationToken);
             }
 
             if (block.Position != block.Length)
@@ -221,37 +216,52 @@ public static partial class AvroFile
     /// <summary>Reads one schema-directed datum.</summary>
     /// <param name="source">Encoded input stream.</param>
     /// <param name="schema">Schema describing the datum.</param>
+    /// <param name="depth">Current value depth.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>The decoded or validated result.</returns>
     /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
-    private static object? Value(Stream source, JsonElement schema, CancellationToken token)
+    private static object? Value(Stream source, Node schema, int depth, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (schema.ValueKind == JsonValueKind.Array)
+        if (schema.NullIndex >= 0)
         {
             var branch = Long(source, token);
-            if (branch < 0 || branch >= schema.GetArrayLength())
+            if (branch is < 0 or >= NullableBranches)
             {
                 throw new InvalidDataException("Invalid Avro union branch.");
             }
 
-            return Value(source, schema[(int)branch], token);
+            if (branch == schema.NullIndex)
+            {
+                return null;
+            }
+
+            schema = schema.Element!;
         }
 
-        return Decoders[Type(schema)!](source, schema, token);
+        return schema.Kind switch
+        {
+            "record" => Record(source, schema, Enter(depth), token),
+            "array" => Array(source, schema.Element!, Enter(depth), token),
+            "map" => Map(source, schema, Enter(depth), token),
+            "enum" => EnumSymbol(source, schema.Symbols, token),
+            "fixed" => Fixed(source, schema.Size, token),
+            _ => schema.Reader!(source, token),
+        };
     }
 
     /// <summary>Reads a record in schema field order.</summary>
     /// <param name="source">Encoded input stream.</param>
     /// <param name="schema">Schema describing the datum.</param>
+    /// <param name="depth">Current value depth.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>The decoded or validated result.</returns>
-    private static Dictionary<string, object?> Record(Stream source, JsonElement schema, CancellationToken token)
+    private static Dictionary<string, object?> Record(Stream source, Node schema, int depth, CancellationToken token)
     {
-        var record = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var field in schema.GetProperty("fields").EnumerateArray())
+        var record = new Dictionary<string, object?>(schema.Fields.Length, StringComparer.Ordinal);
+        foreach (var (name, type) in schema.Fields)
         {
-            record.Add(field.GetProperty("name").GetString()!, Value(source, field.GetProperty("type"), token));
+            record.Add(name, Value(source, type, depth, token));
         }
 
         return record;
@@ -260,10 +270,11 @@ public static partial class AvroFile
     /// <summary>Reads positive or size-delimited array blocks.</summary>
     /// <param name="source">Encoded input stream.</param>
     /// <param name="items">Array element schema.</param>
+    /// <param name="depth">Current value depth.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>The decoded or validated result.</returns>
     /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
-    private static object?[] Array(Stream source, JsonElement items, CancellationToken token)
+    private static object?[] Array(Stream source, Node items, int depth, CancellationToken token)
     {
         var result = new List<object?>();
         while (true)
@@ -284,7 +295,7 @@ public static partial class AvroFile
             using var block = sized ? new MemoryStream(Bytes(source, token), false) : null;
             for (long index = 0; index < count; index++)
             {
-                result.Add(Value(block ?? source, items, token));
+                result.Add(Value(block ?? source, items, depth, token));
             }
 
             Complete(block);
@@ -472,116 +483,6 @@ public static partial class AvroFile
         return bytes;
     }
 
-    /// <summary>Gets the simple schema type name.</summary>
-    /// <param name="schema">Schema describing the datum.</param>
-    /// <returns>The decoded or validated result.</returns>
-    private static string? Type(JsonElement schema) => schema.ValueKind == JsonValueKind.String
-        ? schema.GetString()
-        : schema.GetProperty("type").GetString();
-
-    /// <summary>Rejects unsupported schemas before reading records.</summary>
-    /// <param name="schema">Schema describing the datum.</param>
-    /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
-    private static void Validate(JsonElement schema)
-    {
-        if (schema.ValueKind == JsonValueKind.Array)
-        {
-            ValidateUnion(schema);
-            return;
-        }
-
-        switch (Type(schema))
-        {
-            case "record":
-            {
-                ValidateRecord(schema);
-                break;
-            }
-
-            case "map":
-            {
-                Validate(schema.GetProperty("values"));
-                break;
-            }
-
-            case "fixed":
-            {
-                ValidateFixed(schema);
-                break;
-            }
-
-            case "enum":
-            {
-                ValidateEnum(schema);
-                break;
-            }
-
-            case "array":
-            {
-                Validate(schema.GetProperty("items"));
-                break;
-            }
-
-            default:
-            {
-                if (!Decoders.ContainsKey(Type(schema) ?? string.Empty))
-                {
-                    throw new InvalidDataException("Unsupported Avro schema type or named reference.");
-                }
-
-                break;
-            }
-        }
-    }
-
-    /// <summary>Validates inline record fields.</summary>
-    /// <param name="schema">Record schema.</param>
-    /// <exception cref="InvalidDataException">Field names are duplicated.</exception>
-    private static void ValidateRecord(JsonElement schema)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var field in schema.GetProperty("fields").EnumerateArray())
-        {
-            if (!names.Add(field.GetProperty("name").GetString()!))
-            {
-                throw new InvalidDataException("Duplicate Avro record field.");
-            }
-
-            Validate(field.GetProperty("type"));
-        }
-    }
-
-    /// <summary>Validates a two-branch nullable union.</summary>
-    /// <param name="schema">Union schema.</param>
-    /// <exception cref="InvalidDataException">The union is unsupported.</exception>
-    private static void ValidateUnion(JsonElement schema)
-    {
-        if (schema.GetArrayLength() != NullableBranches)
-        {
-            throw new InvalidDataException("Only nullable two-branch Avro unions are supported.");
-        }
-
-        var nullCount = 0;
-        foreach (var item in schema.EnumerateArray())
-        {
-            if (item.ValueKind == JsonValueKind.Array)
-            {
-                throw new InvalidDataException("Nested Avro unions are invalid.");
-            }
-
-            Validate(item);
-            if (Type(item) == "null")
-            {
-                nullCount++;
-            }
-        }
-
-        if (nullCount != 1)
-        {
-            throw new InvalidDataException("Only nullable two-branch Avro unions are supported.");
-        }
-    }
-
     /// <summary>Resolves the supported block codec.</summary>
     /// <param name="metadata">Container metadata.</param>
     /// <returns>Validated codec name.</returns>
@@ -596,7 +497,7 @@ public static partial class AvroFile
     /// <param name="metadata">Container metadata.</param>
     /// <returns>Owned validated schema document.</returns>
     /// <exception cref="InvalidDataException">The schema is missing or is not a record.</exception>
-    private static JsonDocument Schema(Dictionary<string, byte[]> metadata)
+    private static Node Schema(Dictionary<string, byte[]> metadata)
     {
         if (!metadata.TryGetValue("avro.schema", out var bytes))
         {
@@ -610,23 +511,10 @@ public static partial class AvroFile
     /// <param name="bytes">Encoded JSON schema.</param>
     /// <returns>The validated schema.</returns>
     /// <exception cref="InvalidDataException">The root type is unsupported.</exception>
-    private static JsonDocument ParseSchema(byte[] bytes)
+    private static Node ParseSchema(byte[] bytes)
     {
-        var schema = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaximumDepth });
-        try
-        {
-            Validate(schema.RootElement);
-            if (Type(schema.RootElement) != "record")
-            {
-                throw new InvalidDataException("The root Avro schema must be a record.");
-            }
-
-            return schema;
-        }
-        catch
-        {
-            schema.Dispose();
-            throw;
-        }
+        using var schema = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaximumDepth });
+        var root = new Binder().Bind(schema.RootElement, string.Empty);
+        return root.Kind == "record" ? root : throw new InvalidDataException("The root Avro schema must be a record.");
     }
 }

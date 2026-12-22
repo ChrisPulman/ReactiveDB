@@ -148,6 +148,8 @@ Counts for chapter 19:
 - Acceptance IDs: 2 implemented, 6 partial, 6 not supported.
 - Sections: 1 implemented, 10 partial, 4 not supported.
 
+The optional Avro managed API reads and writes named record, enum and fixed references and recursive values within its depth bound. `AvroNamespaceTests`, `AvroRecursiveTests`, `AvroRecursiveLimitTests` and `AvroNamedWireTests` provide evidence for name resolution, recursion limits and wire interoperability. General unions remain unsupported. This managed API does not change the SQL source status or the chapter counts above.
+
 ## Known limits
 
 These capabilities remain unavailable through the core SQL interface. Optional adapters have a separate API and validation scope.

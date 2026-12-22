@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace ReactiveDB;
 
@@ -80,7 +79,7 @@ public static partial class AvroFile
         cancellationToken.ThrowIfCancellationRequested();
         CheckSize(Utf8.GetByteCount(schema));
         var bytes = Utf8.GetBytes(schema);
-        using var document = ParseSchema(bytes);
+        var document = ParseSchema(bytes);
         var sync = RandomNumberGenerator.GetBytes(SyncBytes);
         await WriteHeaderAsync(destination, bytes, sync, deflate, cancellationToken).ConfigureAwait(false);
         await using var block = new BoundedBlock();
@@ -90,7 +89,7 @@ public static partial class AvroFile
         {
             var record = cursor.Current;
             ArgumentNullException.ThrowIfNull(record);
-            WriteRecord(block, document.RootElement, record, cancellationToken);
+            WriteRecord(block, document, record, 1, cancellationToken);
             count++;
             if (count != recordsPerBlock)
             {
@@ -124,46 +123,52 @@ public static partial class AvroFile
     /// <param name="output">Block buffer.</param>
     /// <param name="schema">Field definition.</param>
     /// <param name="value">Field value.</param>
+    /// <param name="depth">Current value depth.</param>
     /// <param name="token">Cancellation signal.</param>
-    private static void WriteValue(Stream output, JsonElement schema, object? value, CancellationToken token)
+    private static void WriteValue(Stream output, Node schema, object? value, int depth, CancellationToken token)
     {
-        if (schema.ValueKind == JsonValueKind.Array)
+        if (schema.NullIndex >= 0)
         {
-            var index = (Type(schema[0]) == "null") == (value is null) ? 0 : 1;
-            WriteLong(output, index);
-            schema = schema[index];
+            if (value is null)
+            {
+                WriteLong(output, schema.NullIndex);
+                return;
+            }
+
+            WriteLong(output, 1 - schema.NullIndex);
+            schema = schema.Element!;
         }
 
-        var type = Type(schema)!;
+        var type = schema.Kind;
         switch (type)
         {
             case "record" when value is IReadOnlyDictionary<string, object?> record:
             {
-                WriteRecord(output, schema, record, token);
+                WriteRecord(output, schema, record, Enter(depth), token);
                 break;
             }
 
             case "array" when value is IReadOnlyList<object?> array:
             {
-                WriteArray(output, schema, array, token);
+                WriteArray(output, schema, array, Enter(depth), token);
                 break;
             }
 
             case "map" when value is IReadOnlyDictionary<string, object?> map:
             {
-                WriteMap(output, schema, map, token);
+                WriteMap(output, schema, map, Enter(depth), token);
                 break;
             }
 
             case "enum" when value is string symbol:
             {
-                WriteEnum(output, schema, symbol);
+                WriteEnum(output, schema.Symbols, symbol);
                 break;
             }
 
             case "fixed" when value is byte[] data:
             {
-                WriteFixed(output, schema, data);
+                WriteFixed(output, schema.Size, data);
                 break;
             }
 

@@ -10,7 +10,7 @@ namespace Smoke;
 /// <summary>Exercises Avro container writing in the native package consumer.</summary>
 internal static class AvroChecks
 {
-    /// <summary>Round trips maps, symbols and fixed bytes through both codecs and multiple blocks.</summary>
+    /// <summary>Round trips maps, symbols, fixed bytes and recursive records through both codecs.</summary>
     /// <returns>Whether all decoded records retain their values.</returns>
     internal static async Task<bool> VerifyAsync()
     {
@@ -47,6 +47,41 @@ internal static class AvroChecks
             if (first["count"] is not expectedCount || second.Count != 0
                 || !firstKey.AsSpan().SequenceEqual((byte[])decoded[0]["key"]!)
                 || !secondKey.AsSpan().SequenceEqual((byte[])decoded[1]["key"]!))
+            {
+                return false;
+            }
+        }
+
+        return await VerifyRecursiveAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Checks recursive values across separate blocks.</summary>
+    /// <returns>Whether all values retain their types and nesting.</returns>
+    private static async Task<bool> VerifyRecursiveAsync()
+    {
+        const string ValueKey = "value";
+        const long ChildValue = 2L;
+        const long LastValue = 3L;
+        const string schema = """
+            {"type":"record","name":"Node","namespace":"smoke","fields":[
+              {"name":"value","type":"long"},
+              {"name":"next","type":["null","smoke.Node"]}]}
+            """;
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?> { [ValueKey] = 1L, ["next"] = new Dictionary<string, object?> { [ValueKey] = ChildValue, ["next"] = null } },
+            new Dictionary<string, object?> { [ValueKey] = LastValue, ["next"] = null },
+        ];
+        foreach (var deflate in new[] { false, true })
+        {
+            await using var stream = new MemoryStream();
+            await AvroFile.WriteAsync(stream, schema, rows.ToAsyncEnumerable(), deflate, recordsPerBlock: 1, CancellationToken.None).ConfigureAwait(false);
+            stream.Position = 0;
+            var decoded = await AvroFile.ReadAsync(stream, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+            if (decoded.Length != 2 || decoded[0][ValueKey] is not 1L
+                || decoded[0]["next"] is not IReadOnlyDictionary<string, object?> child
+                || child[ValueKey] is not ChildValue || child["next"] is not null
+                || decoded[1][ValueKey] is not LastValue || decoded[1]["next"] is not null)
             {
                 return false;
             }
