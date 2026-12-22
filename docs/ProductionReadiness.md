@@ -234,6 +234,10 @@ R19 [application scalar extensions](application-scalar-extensions.md) accept typ
 
 [Application table extensions](application-table-extensions.md) expose fixed-schema asynchronous readers through SQL after a bundle is loaded. Readers receive typed literal arguments and optional projection, comparison and limit hints. SQL rechecks the full predicate. The EXT-06 fixture compares pushdown settings and covers cancellation during a pending read. Dynamic binding, partition-local scan state and planner use of row estimates remain open under 19.4.3.
 
+### Local SQL file queries (R19)
+
+[File queries](SqlFileQueries.md) expose local CSV, JSON, NDJSON and Parquet sources through an explicit directory grant. Queries support joins, ordered path lists, glob expansion, by-name unions and Hive partition columns. Schema discovery samples CSV and JSON inputs. File contents remain external to transaction snapshots. IO-10 remains open for broader scan options and optimizations.
+
 ### Delta Lake partition reads (R19)
 
 The [Delta Lake reader](DeltaLakePartitions.md) restores typed columns from active log entries and filters files before opening Parquet data. Coverage includes replay across versions, malformed values, nulls and name collisions. Partition reads include isolated binary values, exact decimals through 38 digits and feature-gated unzoned timestamps. Checkpoint recovery, deletion vectors, column mapping and other reader features remain open.

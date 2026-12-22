@@ -106,6 +106,8 @@ await Smoke.ComputedReductionChecks.VerifyAsync().ConfigureAwait(false);
 
 var lag = await current.Lag(static _ => 0, static x => x).CountAsync().ConfigureAwait(false);
 
+await Smoke.FileQueryChecks.VerifyAsync().ConfigureAwait(false);
+
 const decimal expectedTotal = 2M;
 
 using var csv = new StringReader("a,\"b,c\"\n");

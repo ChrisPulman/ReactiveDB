@@ -1,0 +1,122 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Identifies file table calls and binds each to a private statement-local name.</summary>
+internal static class SqlFileCalls
+{
+    /// <summary>Finds supported source calls outside quoted tokens.</summary>
+    private static readonly Regex Source = new(
+        "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[(?:[^\\]]|\\]\\])*\\]|"
+        + "\\b(?:FROM|JOIN)\\s+(?<name>read_csv(?:_auto)?|read_json(?:_auto)?|read_ndjson(?:_auto)?|read_parquet|parquet_scan|glob)\\s*\\(",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Recognizes a quoted word alias after a source call.</summary>
+    private static readonly Regex QuotedAlias = new(
+        "\\A\\s+(?:AS\\s+)?\"(?<name>\\w+)\"",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Rewrites file calls and records their function names and parsed options.</summary>
+    /// <param name="sql">SQL statement.</param>
+    /// <param name="reserved">Case-insensitive catalog relation names that cannot be used as private bindings.</param>
+    /// <returns>Rewritten statement and private source bindings.</returns>
+    /// <exception cref="FormatException">A call or its options are malformed.</exception>
+    internal static (string Sql, Dictionary<string, (string Function, SqlFileOptions Options)> Sources) Bind(string sql, IReadOnlySet<string>? reserved = null)
+    {
+        var sources = new Dictionary<string, (string Function, SqlFileOptions Options)>(StringComparer.OrdinalIgnoreCase);
+        var input = SqlComments.Normalize(sql);
+        StringBuilder? output = null;
+        List<string>? aliases = null;
+        var consumed = 0;
+        var matches = Source.Matches(input);
+        for (var index = 0; index < matches.Count; index++)
+        {
+            var match = matches[index];
+            var name = match.Groups["name"];
+            if (!name.Success || match.Index < consumed)
+            {
+                continue;
+            }
+
+            var open = match.Index + match.Length - 1;
+            var close = SqlNesting.Close(input.AsSpan(), open + 1);
+            var options = SqlFileOptions.Parse(input[(open + 1)..close]);
+            var key = NextKey(input, sources, reserved);
+            sources.Add(key, (name.Value.ToLowerInvariant(), options));
+            output ??= new(input.Length);
+            _ = output.Append(input, consumed, name.Index - consumed).Append(key);
+            consumed = close + 1 + AppendAlias(output, input[(close + 1)..], name.Value, ref aliases);
+        }
+
+        if (output is null)
+        {
+            return (sql, sources);
+        }
+
+        _ = output.Append(input, consumed, input.Length - consumed);
+        var statement = output.ToString();
+        if (aliases is not null)
+        {
+            foreach (var alias in aliases)
+            {
+                statement = SqlNesting.NormalizeQualifier(statement, alias);
+            }
+        }
+
+        return (statement, sources);
+    }
+
+    /// <summary>Preserves source aliases and normalizes quoted word aliases.</summary>
+    /// <param name="output">Rewritten statement.</param>
+    /// <param name="suffix">Text following the call.</param>
+    /// <param name="functionName">Original function name.</param>
+    /// <param name="aliases">Aliases requiring qualifier normalization.</param>
+    /// <returns>Number of suffix characters consumed.</returns>
+    private static int AppendAlias(StringBuilder output, string suffix, string functionName, ref List<string>? aliases)
+    {
+        var quoted = QuotedAlias.Match(suffix);
+        if (quoted.Success)
+        {
+            var alias = quoted.Groups["name"].Value;
+            aliases ??= [];
+            aliases.Add(alias);
+            _ = output.Append(" AS ").Append(alias);
+            return quoted.Length;
+        }
+
+        _ = SqlNesting.SkipAlias(suffix, out _, out var existing);
+        if (existing.Length == 0)
+        {
+            _ = output.Append(" AS ").Append(functionName);
+            aliases ??= [];
+            aliases.Add(functionName);
+        }
+
+        return 0;
+    }
+
+    /// <summary>Chooses a name absent from the original SQL and earlier calls.</summary>
+    /// <param name="input">Normalized source statement.</param>
+    /// <param name="sources">Names already bound.</param>
+    /// <param name="reserved">Names already present in the catalog.</param>
+    /// <returns>An unused private relation name.</returns>
+    private static string NextKey(string input, Dictionary<string, (string Function, SqlFileOptions Options)> sources, IReadOnlySet<string>? reserved)
+    {
+        var candidate = sources.Count;
+        var key = $"__file_source_{candidate}";
+        while (input.Contains(key, StringComparison.OrdinalIgnoreCase) || sources.ContainsKey(key) || reserved?.Contains(key) == true)
+        {
+            candidate++;
+            key = $"__file_source_{candidate}";
+        }
+
+        return key;
+    }
+}

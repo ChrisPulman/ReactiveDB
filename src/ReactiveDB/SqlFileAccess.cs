@@ -49,6 +49,20 @@ internal sealed class SqlFileAccess
         return Directory.Exists(root) ? new(root) : throw new DirectoryNotFoundException("The file transfer root does not exist.");
     }
 
+    /// <summary>Recognizes URLs, URI schemes and network shares.</summary>
+    /// <param name="path">Path text.</param>
+    /// <returns>Whether the path names a non-local resource.</returns>
+    internal static bool IsRemote(string path)
+    {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var colon = path.IndexOf(':');
+        return colon > 1 && char.IsAsciiLetter(path[0]) && !path.AsSpan(0, colon).ContainsAnyExcept(SchemeCharacters);
+    }
+
     /// <summary>Resolves a SQL path literal to a local path under the root.</summary>
     /// <param name="literal">Path text with SQL quote escapes removed.</param>
     /// <returns>Canonical full path.</returns>
@@ -66,6 +80,15 @@ internal sealed class SqlFileAccess
             throw new NotSupportedException("InterchangeUnsupported: glob patterns are not supported; name one local file.");
         }
 
+        return ResolveLocal(literal);
+    }
+
+    /// <summary>Validates a local path without interpreting discovered filenames as patterns.</summary>
+    /// <param name="literal">Local filename.</param>
+    /// <returns>Validated absolute path.</returns>
+    /// <exception cref="UnauthorizedAccessException">The path escapes the root or traverses a link.</exception>
+    internal string ResolveLocal(string literal)
+    {
         var full = Path.GetFullPath(literal, Root);
         if (!full.StartsWith(Prefix, StringComparison.Ordinal))
         {
@@ -97,20 +120,6 @@ internal sealed class SqlFileAccess
         }
 
         return [.. inputs];
-    }
-
-    /// <summary>Recognizes URLs, URI schemes and network shares.</summary>
-    /// <param name="path">Path text.</param>
-    /// <returns>Whether the path names a non-local resource.</returns>
-    private static bool IsRemote(string path)
-    {
-        if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var colon = path.IndexOf(':');
-        return colon > 1 && char.IsAsciiLetter(path[0]) && !path.AsSpan(0, colon).ContainsAnyExcept(SchemeCharacters);
     }
 
     /// <summary>Appends matching files in deterministic order after checking the directory.</summary>
@@ -152,12 +161,12 @@ internal sealed class SqlFileAccess
         inputs.Sort(start, inputs.Count - start, StringComparer.Ordinal);
     }
 
-    /// <summary>Rejects a path whose existing components below the root include a symbolic link or junction.</summary>
+    /// <summary>Rejects a path whose existing components at or below the root include a symbolic link or junction.</summary>
     /// <param name="full">Canonical path under the root.</param>
     /// <exception cref="UnauthorizedAccessException">A component is a link.</exception>
     private void RejectLinks(string full)
     {
-        var end = Root.Length;
+        var end = Root.Length - 1;
         while (end >= 0)
         {
             end = full.IndexOf(Path.DirectorySeparatorChar, end + 1);
