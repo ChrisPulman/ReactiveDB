@@ -15,6 +15,8 @@ await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.CsvRejectChecks.VerifyAsync().ConfigureAwait(false);
+
 if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;

@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -21,6 +22,15 @@ internal sealed class CsvReaderBinding
 
     /// <summary>Gets explicit typed columns.</summary>
     internal Dictionary<string, Func<string, object?>>? Columns { get; private set; }
+
+    /// <summary>Gets whether malformed rows are skipped.</summary>
+    internal bool IgnoreErrors { get; private set; }
+
+    /// <summary>Gets whether short rows are padded with nulls.</summary>
+    internal bool NullPadding { get; private set; }
+
+    /// <summary>Gets the maximum number of reported rejects, or zero for no limit.</summary>
+    internal long RejectsLimit { get; private set; }
 
     /// <summary>Gets or sets the optional field separator.</summary>
     private char? Separator { get; set; }
@@ -106,6 +116,26 @@ internal sealed class CsvReaderBinding
             case "HEADER":
             {
                 Header = bool.TryParse(value, out var header) ? header : throw new FormatException("Invalid CSV header flag.");
+                break;
+            }
+
+            case "IGNORE_ERRORS":
+            {
+                IgnoreErrors = bool.TryParse(value, out var ignoreErrors) ? ignoreErrors : throw new FormatException("Invalid CSV ignore_errors flag.");
+                break;
+            }
+
+            case "NULL_PADDING":
+            {
+                NullPadding = bool.TryParse(value, out var nullPadding) ? nullPadding : throw new FormatException("Invalid CSV null_padding flag.");
+                break;
+            }
+
+            case "REJECTS_LIMIT":
+            {
+                RejectsLimit = !value.AsSpan().ContainsAnyExceptInRange('0', '9') && long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var limit)
+                    ? limit
+                    : throw new FormatException("Invalid CSV rejects_limit.");
                 break;
             }
 
