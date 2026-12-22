@@ -35,6 +35,9 @@ public sealed class AvroSchemaCoverageTests
     /// <param name="schema">Schema embedded in the container.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":["null","null"]}]}""")]
+    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":["null",["null","int"]]}]}""")]
+    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":"fixed"}]}""")]
     [Arguments("\"int\"")]
     [Arguments("\"unresolved\"")]
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":"unknown"}]}""")]

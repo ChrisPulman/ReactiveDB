@@ -11,8 +11,8 @@ using System.Text.Json;
 
 namespace ReactiveDB;
 
-/// <summary>Reads Apache Avro object container files without generated serializers.</summary>
-public static class AvroFile
+/// <summary>Reads and writes Apache Avro object container files without generated serializers.</summary>
+public static partial class AvroFile
 {
     /// <summary>Maximum encoded or decoded block size.</summary>
     private const int MaximumBytes = 64 * 1024 * 1024;
@@ -61,6 +61,9 @@ public static class AvroFile
             ["bytes"] = static (source, _, token) => Bytes(source, token),
             ["string"] = static (source, _, token) => Utf8.GetString(Bytes(source, token)),
             ["record"] = Record,
+            ["map"] = Map,
+            ["fixed"] = FixedValue,
+            ["enum"] = EnumSymbol,
             ["array"] = static (source, schema, token) => Array(source, schema.GetProperty("items"), token),
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -98,22 +101,22 @@ public static class AvroFile
             throw new InvalidDataException("Invalid Avro object container magic.");
         }
 
-        var metadata = ReadMetadata(source, cancellationToken);
+        var first = new byte[1];
+        var metadata = await ReadMetadataAsync(source, first, cancellationToken).ConfigureAwait(false);
         var codec = Codec(metadata);
         using var schema = Schema(metadata);
         var sync = new byte[SyncBytes];
         await source.ReadExactlyAsync(sync, cancellationToken).ConfigureAwait(false);
         var nextSync = new byte[sync.Length];
-        var first = new byte[1];
         while (await source.ReadAsync(first, cancellationToken).ConfigureAwait(false) != 0)
         {
-            var count = Long(source, first[0], cancellationToken);
+            var count = await ReadLongAsync(source, first, first[0], cancellationToken).ConfigureAwait(false);
             if (count is <= 0 or > MaximumEntries)
             {
                 throw new InvalidDataException("Invalid Avro record block count.");
             }
 
-            var payload = Bytes(source, cancellationToken);
+            var payload = await ReadBytesAsync(source, first, cancellationToken).ConfigureAwait(false);
             await source.ReadExactlyAsync(nextSync, cancellationToken).ConfigureAwait(false);
             if (!nextSync.AsSpan().SequenceEqual(sync))
             {
@@ -137,21 +140,17 @@ public static class AvroFile
 
     /// <summary>Reads bounded header metadata blocks.</summary>
     /// <param name="source">Encoded input stream.</param>
+    /// <param name="scratch">Framing byte buffer.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>The decoded or validated result.</returns>
     /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
-    private static Dictionary<string, byte[]> ReadMetadata(Stream source, CancellationToken token)
+    private static async ValueTask<Dictionary<string, byte[]>> ReadMetadataAsync(Stream source, byte[] scratch, CancellationToken token)
     {
         var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         long total = 0;
-        while (true)
+        var count = await ReadLongAsync(source, scratch, -1, token).ConfigureAwait(false);
+        while (count != 0)
         {
-            var count = Long(source, token);
-            if (count == 0)
-            {
-                return result;
-            }
-
             var sized = count < 0;
             count = Count(count);
             total += count;
@@ -160,19 +159,22 @@ public static class AvroFile
                 throw new InvalidDataException("Too many Avro metadata entries.");
             }
 
-            using var block = sized ? new MemoryStream(Bytes(source, token), false) : null;
+            await using var block = sized ? new MemoryStream(await ReadBytesAsync(source, scratch, token).ConfigureAwait(false), false) : null;
             var input = block ?? source;
             for (long index = 0; index < count; index++)
             {
-                var key = Utf8.GetString(Bytes(input, token));
-                if (!result.TryAdd(key, Bytes(input, token)))
+                var key = Utf8.GetString(await ReadBytesAsync(input, scratch, token).ConfigureAwait(false));
+                if (!result.TryAdd(key, await ReadBytesAsync(input, scratch, token).ConfigureAwait(false)))
                 {
                     throw new InvalidDataException("Duplicate Avro metadata key.");
                 }
             }
 
             Complete(block);
+            count = await ReadLongAsync(source, scratch, -1, token).ConfigureAwait(false);
         }
+
+        return result;
     }
 
     /// <summary>Decodes a bounded data block.</summary>
@@ -332,48 +334,95 @@ public static class AvroFile
         return value is < int.MinValue or > int.MaxValue ? throw new InvalidDataException("Avro int overflow.") : (int)value;
     }
 
-    /// <summary>Reads an Avro zigzag variable length integer.</summary>
-    /// <param name="source">Encoded input.</param>
-    /// <param name="token">Execution cancellation.</param>
-    /// <returns>Decoded integer.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static long Long(Stream source, CancellationToken token) => Long(source, -1, token);
-
-    /// <summary>Reads an Avro zigzag variable length integer.</summary>
-    /// <param name="source">Encoded input stream.</param>
-    /// <param name="first">Already-read first byte, or a negative sentinel.</param>
-    /// <param name="token">Execution cancellation.</param>
-    /// <returns>The decoded or validated result.</returns>
-    /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
-    /// <exception cref="EndOfStreamException">The encoded input is truncated.</exception>
-    private static long Long(Stream source, int first, CancellationToken token)
+    /// <summary>Reads a signed integer from a decoded in-memory block.</summary>
+    /// <param name="source">Decoded block.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>The signed integer.</returns>
+    /// <exception cref="EndOfStreamException">The block ends inside an integer.</exception>
+    private static long Long(Stream source, CancellationToken token)
     {
         ulong value = 0;
         var shift = 0;
-
-        // At the last shift, the overflow check rejects every continuation byte.
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            var next = shift == 0 && first >= 0 ? first : source.ReadByte();
+            var next = source.ReadByte();
             if (next < 0)
             {
                 throw new EndOfStreamException();
             }
 
-            if (shift == LastShift && next > 1)
+            if (Accumulate(ref value, next, shift))
             {
-                throw new InvalidDataException("Avro variable length integer overflow.");
-            }
-
-            value |= (ulong)(next & PayloadMask) << shift;
-            if ((next & Continuation) == 0)
-            {
-                return (long)(value >> 1) ^ -((long)value & 1);
+                return Unzigzag(value);
             }
 
             shift += VarintBits;
         }
+    }
+
+    /// <summary>Reads a signed integer without synchronous I/O on caller-owned streams.</summary>
+    /// <param name="source">Container stream.</param>
+    /// <param name="scratch">Single-byte buffer reused for all framing values.</param>
+    /// <param name="first">Already consumed first byte or negative sentinel.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>The signed integer.</returns>
+    private static async ValueTask<long> ReadLongAsync(Stream source, byte[] scratch, int first, CancellationToken token)
+    {
+        ulong value = 0;
+        var shift = 0;
+        while (true)
+        {
+            if (first < 0)
+            {
+                await source.ReadExactlyAsync(scratch, token).ConfigureAwait(false);
+                first = scratch[0];
+            }
+
+            if (Accumulate(ref value, first, shift))
+            {
+                return Unzigzag(value);
+            }
+
+            shift += VarintBits;
+            first = -1;
+        }
+    }
+
+    /// <summary>Appends one checked group of seven bits.</summary>
+    /// <param name="value">Accumulated unsigned integer.</param>
+    /// <param name="next">Encoded byte.</param>
+    /// <param name="shift">Current bit offset.</param>
+    /// <returns>Whether the integer is complete.</returns>
+    /// <exception cref="InvalidDataException">The value exceeds 64 bits.</exception>
+    private static bool Accumulate(ref ulong value, int next, int shift)
+    {
+        if (shift == LastShift && next > 1)
+        {
+            throw new InvalidDataException("Avro variable length integer overflow.");
+        }
+
+        value |= (ulong)(next & PayloadMask) << shift;
+        return (next & Continuation) == 0;
+    }
+
+    /// <summary>Restores the sign bit from zigzag encoding.</summary>
+    /// <param name="value">Encoded value.</param>
+    /// <returns>Signed result.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long Unzigzag(ulong value) => (long)(value >> 1) ^ -((long)value & 1);
+
+    /// <summary>Reads length-prefixed container bytes asynchronously.</summary>
+    /// <param name="source">Container stream.</param>
+    /// <param name="scratch">Single-byte buffer.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>The payload.</returns>
+    private static async ValueTask<byte[]> ReadBytesAsync(Stream source, byte[] scratch, CancellationToken token)
+    {
+        var size = await ReadLongAsync(source, scratch, -1, token).ConfigureAwait(false);
+        var payload = new byte[ByteCount(size)];
+        await source.ReadExactlyAsync(payload, token).ConfigureAwait(false);
+        return payload;
     }
 
     /// <summary>Reads a length-prefixed byte sequence.</summary>
@@ -381,15 +430,21 @@ public static class AvroFile
     /// <param name="token">Execution cancellation.</param>
     /// <returns>The decoded or validated result.</returns>
     /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
-    private static byte[] Bytes(Stream source, CancellationToken token)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static byte[] Bytes(Stream source, CancellationToken token) => Fixed(source, ByteCount(Long(source, token)), token);
+
+    /// <summary>Checks the declared byte count before allocation.</summary>
+    /// <param name="size">Encoded count.</param>
+    /// <returns>Bounded array length.</returns>
+    /// <exception cref="InvalidDataException">The size is outside the supported range.</exception>
+    private static int ByteCount(long size)
     {
-        var size = Long(source, token);
         if (size is < 0 or > MaximumBytes)
         {
             throw new InvalidDataException("Invalid Avro byte sequence length.");
         }
 
-        return Fixed(source, (int)size, token);
+        return (int)size;
     }
 
     /// <summary>Reads exactly the requested bytes.</summary>
@@ -443,6 +498,24 @@ public static class AvroFile
                 break;
             }
 
+            case "map":
+            {
+                Validate(schema.GetProperty("values"));
+                break;
+            }
+
+            case "fixed":
+            {
+                ValidateFixed(schema);
+                break;
+            }
+
+            case "enum":
+            {
+                ValidateEnum(schema);
+                break;
+            }
+
             case "array":
             {
                 Validate(schema.GetProperty("items"));
@@ -488,14 +561,22 @@ public static class AvroFile
             throw new InvalidDataException("Only nullable two-branch Avro unions are supported.");
         }
 
-        var nullable = false;
+        var nullCount = 0;
         foreach (var item in schema.EnumerateArray())
         {
+            if (item.ValueKind == JsonValueKind.Array)
+            {
+                throw new InvalidDataException("Nested Avro unions are invalid.");
+            }
+
             Validate(item);
-            nullable |= Type(item) == "null";
+            if (Type(item) == "null")
+            {
+                nullCount++;
+            }
         }
 
-        if (!nullable)
+        if (nullCount != 1)
         {
             throw new InvalidDataException("Only nullable two-branch Avro unions are supported.");
         }
@@ -522,6 +603,15 @@ public static class AvroFile
             throw new InvalidDataException("The Avro schema metadata is missing.");
         }
 
+        return ParseSchema(bytes);
+    }
+
+    /// <summary>Validates the common reader and writer schema before processing records.</summary>
+    /// <param name="bytes">Encoded JSON schema.</param>
+    /// <returns>The validated schema.</returns>
+    /// <exception cref="InvalidDataException">The root type is unsupported.</exception>
+    private static JsonDocument ParseSchema(byte[] bytes)
+    {
         var schema = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaximumDepth });
         try
         {

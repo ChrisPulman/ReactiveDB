@@ -66,6 +66,7 @@ public sealed class AvroValueCoverageTests
     /// <param name="payload">Hexadecimal encoded record.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments("\"long\"", "80")]
     [Arguments("\"boolean\"", "")]
     [Arguments("\"float\"", "0000")]
     [Arguments("\"double\"", "00000000")]
