@@ -148,14 +148,9 @@ public static partial class AvroFile
     {
         var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         long total = 0;
-        while (true)
+        var count = await ReadLongAsync(source, scratch, -1, token).ConfigureAwait(false);
+        while (count != 0)
         {
-            var count = await ReadLongAsync(source, scratch, -1, token).ConfigureAwait(false);
-            if (count == 0)
-            {
-                return result;
-            }
-
             var sized = count < 0;
             count = Count(count);
             total += count;
@@ -176,7 +171,10 @@ public static partial class AvroFile
             }
 
             Complete(block);
+            count = await ReadLongAsync(source, scratch, -1, token).ConfigureAwait(false);
         }
+
+        return result;
     }
 
     /// <summary>Decodes a bounded data block.</summary>

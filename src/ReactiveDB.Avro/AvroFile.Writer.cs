@@ -85,8 +85,10 @@ public static partial class AvroFile
         await WriteHeaderAsync(destination, bytes, sync, deflate, cancellationToken).ConfigureAwait(false);
         await using var block = new BoundedBlock();
         var count = 0;
-        await foreach (var record in records.WithCancellation(cancellationToken).ConfigureAwait(false))
+        await using var cursor = records.GetAsyncEnumerator(cancellationToken);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
+            var record = cursor.Current;
             ArgumentNullException.ThrowIfNull(record);
             WriteRecord(block, document.RootElement, record, cancellationToken);
             count++;
