@@ -205,12 +205,6 @@ try
     var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
-#if FULL_RELEASE
-    if (!Smoke.OrcCompressionChecks.Verify() || !await Smoke.OrcChecks.VerifyAsync().ConfigureAwait(false))
-    {
-        return 1;
-    }
-#endif
 
     var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
     const int expectedDetails = 2;
@@ -226,7 +220,7 @@ finally
 }
 
 #if FULL_RELEASE
-if (!await Smoke.AvroChecks.VerifyAsync().ConfigureAwait(false))
+if (!await Smoke.InterchangeChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;
 }

@@ -87,6 +87,7 @@ public sealed class ExcelWorkbookTests
     [Test]
     [Arguments("<c r='A1' t='b'><v>2</v></c>")]
     [Arguments("<c r='A1' t='s'><v>4</v></c>")]
+    [Arguments("<c><v>1E9999</v></c>")]
     [Arguments("<c r='A0'><v>1</v></c>")]
     public async Task RejectsInvalidCells(string cell)
     {

@@ -121,7 +121,7 @@ try
                         }
                     }
 
-                    if (Path.GetFileName(document) is "LiveDatabases.md" or "OptionalFileReaders.md" or "AvroInterchange.md")
+                    if (Path.GetFileName(document) is "LiveDatabases.md" or "OptionalFileReaders.md" or "AvroInterchange.md" or "ExcelInterchange.md")
                     {
                         _ = libraries.Add(project);
                     }
