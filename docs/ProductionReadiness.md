@@ -31,6 +31,8 @@ R19 adds [streaming XLSX export](ExcelInterchange.md) with literal text, typed n
 
 R14 now covers [row-dependent window frames](WindowExpressions.md#row-dependent-window-frames), including repeated ordering keys, fractional numeric distances and interval columns. SQL-62 through SQL-64 in the [executable inventory](SqlConformance.md) pair results with invalid queries. `WindowVariableDifferentialTests` compares sums and counts with an independent scan of 291 rows across three partitions. Reopen tests exercise a stored view. This leaves the broader SQL inventory and R18 window vectorization open.
 
+R14 [list relations](ListRelations.md) support dependent list expansion and root subscripts. SQL-65 and SQL-66 cover table positions, aliases and rejected inputs. The tests also cover nested lateral joins, left-side preservation, deferred schema resolution and cancellation. Higher-dimensional subscripts and wider table function coverage remain open.
+
 ### Timestamp parsing
 
 R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. Recording the zone data release in durable metadata remains open.

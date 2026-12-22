@@ -275,7 +275,7 @@ internal sealed class SqlScope(
     /// <returns>Executable selection.</returns>
     private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
-        text = SqlLateralSources.Expand(text);
+        text = SqlLateralSources.Expand(SqlUnnestSyntax.Tables(text));
         var queries = SqlSubqueries.Create(parameters, sequences, clock, bindings);
         while (true)
         {
@@ -344,8 +344,10 @@ internal sealed class SqlScope(
             name = $"__derived_{index}";
         }
 
-        var remaining = SqlNesting.SkipAlias(text[(close + 1)..], out var columns, out var alias);
-        tables.Add(name, Rename(result, columns));
+        var suffix = text[(close + 1)..];
+        var position = suffix.AsSpan().TrimStart().StartsWith("WITH", StringComparison.OrdinalIgnoreCase) ? SqlLateralSources.Ordinality.Match(suffix) : Match.Empty;
+        var remaining = SqlNesting.SkipAlias(suffix[position.Length..], out var columns, out var alias);
+        tables.Add(name, position.Success ? SqlSourceOrdinality.Append(result, cancellationToken, columns) : Rename(result, columns));
         if (correlation?.Required == true)
         {
             queries ??= new();

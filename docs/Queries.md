@@ -938,7 +938,7 @@ ORDER BY id, position
 
 The output is `(1,12,1)`, `(1,15,2)` and `(3,18,1)`. A null or empty list contributes no elements. Multiple calls in a projection advance together and pad shorter inputs with nulls. Use `recursive := true` for nested lists or `max_depth := 2` to expand two levels. Positions currently support dimension one.
 
-Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query.
+Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query. See [list relations](ListRelations.md) for lateral joins and `WITH ORDINALITY`.
 
 ### Expanding struct fields
 

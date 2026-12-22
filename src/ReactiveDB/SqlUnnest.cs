@@ -163,7 +163,7 @@ internal sealed class SqlUnnest<T>
         StringBuilder? result = null;
         foreach (var token in SqlUnnestSyntax.Calls.EnumerateMatches(text))
         {
-            if (text[token.Index] == '\'')
+            if (text[token.Index] is '\'' or '"')
             {
                 continue;
             }
