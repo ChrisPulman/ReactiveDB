@@ -33,11 +33,17 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
 
     /// <summary>Parses literal paths and named reader options.</summary>
     /// <param name="arguments">Text inside the reader call.</param>
+    /// <param name="allowOptions">Whether named options may be supplied.</param>
     /// <returns>Validated reader settings.</returns>
     /// <exception cref="FormatException">An argument or option is invalid.</exception>
-    internal static SqlFileOptions Parse(string arguments)
+    internal static SqlFileOptions Parse(string arguments, bool allowOptions = true)
     {
         var parts = SqlGrammar.Split(arguments);
+        if (!allowOptions && parts.Length > 1)
+        {
+            throw new FormatException("This file reader does not accept options.");
+        }
+
         var result = new SqlFileOptions(ReadPaths(parts[0]), null, false, false, true, false, ',');
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 1; index < parts.Length; index++)
