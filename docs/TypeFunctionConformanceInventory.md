@@ -82,6 +82,30 @@ The storage codec records the type of each scalar and preserves floating-point
 bits and decimal scale. The SQL and storage tests cover missing children,
 embedded nulls, rejected payloads and recovery after updates and deletion.
 
+## Nested conversion diagnostics
+
+A strict composite `CAST` identifies the failing target relative to `$`.
+Structure fields and known union members use the declared spelling. Lists,
+fixed arrays and tuples use one-based positions. Maps use the entry's
+one-based insertion position followed by `.key` or `.value`, so messages
+can locate a bad key without displaying its contents. A duplicate introduced
+by key conversion points to the later key. A length mismatch identifies the
+array itself. Tuple arity errors identify the first missing or extra slot.
+
+```sql
+SELECT CAST(struct_pack(samples := ['7', 'bad'])
+            AS STRUCT(samples INTEGER[])) AS reading;
+```
+
+This fails with `Cannot convert nested value at $.samples[2].` Changing
+`CAST` to `TRY_CAST` returns SQL null for the entire reading. Null elements
+in otherwise valid inputs stay null. Invalid target declarations, including
+oversized decimal precision and scale, still fail before reading rows.
+A standalone scalar list retains its existing `Cannot convert list element`
+message. Whole-value shape errors without a matching target member can
+still report a general conversion error. The remaining diagnostic work below
+covers those shape errors, including unknown union tags and extra fields.
+
 ## Empty reduction schemas
 
 For typed inputs, empty CTAS preserves the declared result of SUM: integer

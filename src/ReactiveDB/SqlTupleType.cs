@@ -22,7 +22,7 @@ internal sealed class SqlTupleType(SqlColumn[] fields)
         if (source.Count != fields.Length)
         {
             var position = Math.Min(source.Count, fields.Length) + 1;
-            throw new FormatException($"Tuple has an invalid number of fields at position {position}.");
+            throw SqlConversionPath.Index(position - 1, new($"Tuple has an invalid number of fields at position {position}."));
         }
 
         var result = new object?[fields.Length];
@@ -34,7 +34,7 @@ internal sealed class SqlTupleType(SqlColumn[] fields)
             }
             catch (FormatException error)
             {
-                throw new FormatException($"Invalid tuple field at position {i + 1}.", error);
+                throw SqlConversionPath.Index(i, error);
             }
         }
 

@@ -17,9 +17,10 @@ internal static class SqlListType
     /// <param name="scalar">Conversion for non-null leaf values.</param>
     /// <param name="suffix">Bracketed dimensions in declaration order.</param>
     /// <param name="reportFailurePath">Whether to throw with the path of a failed conversion.</param>
+    /// <param name="compositePath">Whether to preserve composite conversion paths.</param>
     /// <returns>Converter that owns a read-only copy of each list level.</returns>
     /// <exception cref="FormatException">Too many nested lists or a reported conversion failure.</exception>
-    internal static Func<object, object?> Bind(Func<object, object?> scalar, ReadOnlySpan<char> suffix, bool reportFailurePath)
+    internal static Func<object, object?> Bind(Func<object, object?> scalar, ReadOnlySpan<char> suffix, bool reportFailurePath, bool compositePath = false)
     {
         if (suffix.IsWhiteSpace())
         {
@@ -30,7 +31,7 @@ internal static class SqlListType
         return value =>
         {
             string? path = null;
-            var result = ConvertList(value, scalar, shape, reportFailurePath, ref path);
+            var result = ConvertList(value, scalar, shape, reportFailurePath, compositePath, ref path);
             return result is null && reportFailurePath
                 ? throw new FormatException($"Cannot convert list element at ${path}.")
                 : result;
@@ -73,6 +74,7 @@ internal static class SqlListType
     /// <param name="scalar">Bound leaf conversion.</param>
     /// <param name="shape">Remaining list levels.</param>
     /// <param name="reportFailurePath">Whether to record the path of a failed conversion.</param>
+    /// <param name="compositePath">Whether to preserve composite conversion paths.</param>
     /// <param name="path">Path relative to this list on failure.</param>
     /// <returns>A list, or null if any conversion fails.</returns>
     private static System.Collections.ObjectModel.ReadOnlyCollection<object?>? ConvertList(
@@ -80,6 +82,7 @@ internal static class SqlListType
         Func<object, object?> scalar,
         ReadOnlySpan<int> shape,
         bool reportFailurePath,
+        bool compositePath,
         ref string? path)
     {
         if (value is not IList list || value is byte[] || (shape[^1] != 0 && list.Count != shape[^1]))
@@ -95,17 +98,21 @@ internal static class SqlListType
                 continue;
             }
 
-            result[i] = shape.Length == 1 ? ConvertLeaf(item, scalar) : ConvertList(item, scalar, shape[..^1], reportFailurePath, ref path);
+            try
+            {
+                result[i] = shape.Length == 1 ? ConvertLeaf(item, scalar) : ConvertList(item, scalar, shape[..^1], reportFailurePath, compositePath, ref path);
+            }
+            catch (FormatException error)
+            {
+                throw SqlConversionPath.Index(i, error);
+            }
+
             if (result[i] is not null)
             {
                 continue;
             }
 
-            if (reportFailurePath)
-            {
-                path = string.Create(CultureInfo.InvariantCulture, $"[{i + 1}]{path}");
-            }
-
+            ReportFailure(i, compositePath, reportFailurePath, ref path);
             return null;
         }
 
@@ -113,6 +120,24 @@ internal static class SqlListType
 
         static System.Collections.ObjectModel.ReadOnlyCollection<object?> Wrap(object?[] items, int width) =>
             width == 0 ? Array.AsReadOnly(items) : new SqlFixedArray(items);
+    }
+
+    /// <summary>Identifies a failed element according to the bound target.</summary>
+    /// <param name="index">Zero-based position.</param>
+    /// <param name="compositePath">Whether a composite field encloses the element.</param>
+    /// <param name="reportFailurePath">Whether to record a scalar list path.</param>
+    /// <param name="path">Path relative to this list.</param>
+    private static void ReportFailure(int index, bool compositePath, bool reportFailurePath, ref string? path)
+    {
+        if (compositePath)
+        {
+            throw SqlConversionPath.Index(index, new("Cannot convert list element."));
+        }
+
+        if (reportFailurePath)
+        {
+            path = string.Create(CultureInfo.InvariantCulture, $"[{index + 1}]{path}");
+        }
     }
 
     /// <summary>Rejects a nested collection where a scalar was declared.</summary>

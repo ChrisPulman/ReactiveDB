@@ -83,11 +83,29 @@ internal static class SqlMapType
             var values = new object?[map.Count];
             for (var i = 0; i < map.Count; i++)
             {
-                keys[i] = key.ConvertValue(map[i].Key);
-                values[i] = value.ConvertValue(map[i].Value);
+                keys[i] = ConvertComponent(key, map[i].Key, i, true);
+                values[i] = ConvertComponent(value, map[i].Value, i, false);
             }
 
-            return SqlMap.Create(keys, values);
+            return SqlMap.Create(keys, values, true);
+        }
+    }
+
+    /// <summary>Converts an entry component and identifies failures by ordinal.</summary>
+    /// <param name="column">Component type.</param>
+    /// <param name="item">Source value.</param>
+    /// <param name="index">Zero-based position.</param>
+    /// <param name="key">Whether the component is a key.</param>
+    /// <returns>Converted component.</returns>
+    private static object? ConvertComponent(SqlColumn column, object? item, int index, bool key)
+    {
+        try
+        {
+            return column.ConvertValue(item);
+        }
+        catch (FormatException error)
+        {
+            throw SqlConversionPath.Entry(index, key, error);
         }
     }
 

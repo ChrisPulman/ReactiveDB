@@ -57,7 +57,7 @@ internal sealed class SqlColumn
 
         Name = match.Groups["name"].Value;
         TypeName = original[match.Groups["type"].Index..(original.Length - match.Groups["rest"].Length)];
-        _convert = SqlListType.Bind(composite ?? Converter(match.Groups), match.Groups["lists"].ValueSpan, false);
+        _convert = BindConversion(composite, match.Groups, depth);
         var rest = match.Groups["rest"].Value;
         var hasDefault = false;
         while (rest.Length != 0)
@@ -198,8 +198,24 @@ internal sealed class SqlColumn
         }
 
         var scale = groups["scale"];
-        return SqlCast.FixedPoint(int.Parse(width.ValueSpan, CultureInfo.InvariantCulture), scale.Success ? int.Parse(scale.ValueSpan, CultureInfo.InvariantCulture) : 0);
+        var digits = 0;
+        if (!int.TryParse(width.ValueSpan, CultureInfo.InvariantCulture, out var precision)
+            || (scale.Success && !int.TryParse(scale.ValueSpan, CultureInfo.InvariantCulture, out digits)))
+        {
+            throw new FormatException("Decimal precision or scale is out of range.");
+        }
+
+        return SqlCast.FixedPoint(precision, digits);
     }
+
+    /// <summary>Binds dimensions once and selects the error format for composite targets.</summary>
+    /// <param name="composite">Composite converter when present.</param>
+    /// <param name="groups">Column declaration groups.</param>
+    /// <param name="depth">Enclosing target depth.</param>
+    /// <returns>The declared converter.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Func<object, object?> BindConversion(Func<object, object?>? composite, GroupCollection groups, int depth) =>
+        SqlListType.Bind(composite ?? Converter(groups), groups["lists"].ValueSpan, false, depth > 0 || composite is not null);
 
     /// <summary>Validates an optional length before binding its character converter.</summary>
     /// <param name="name">Type name.</param>

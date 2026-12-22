@@ -139,7 +139,16 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     /// <param name="values">Values list.</param>
     /// <returns>Map or null.</returns>
     /// <exception cref="FormatException">Invalid keys or dimensions.</exception>
-    internal static SqlMap? Create(object? keys, object? values)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static SqlMap? Create(object? keys, object? values) => Create(keys, values, false);
+
+    /// <summary>Constructs an ordered map, optionally reporting collisions after key conversion.</summary>
+    /// <param name="keys">Ordered keys.</param>
+    /// <param name="values">Ordered values.</param>
+    /// <param name="conversion">Whether to report the offending target position.</param>
+    /// <returns>The map or SQL null.</returns>
+    /// <exception cref="FormatException">Invalid keys or dimensions.</exception>
+    internal static SqlMap? Create(object? keys, object? values, bool conversion)
     {
         if (keys is null || values is null)
         {
@@ -160,7 +169,8 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         {
             if (Snapshot(a[i], 0) is not { } key || !seen.TryAdd(key, i))
             {
-                throw new FormatException("Map keys must be non-null and unique.");
+                var error = new FormatException("Map keys must be non-null and unique.");
+                throw conversion ? SqlConversionPath.Entry(i, true, error) : error;
             }
 
             k[i] = key;

@@ -110,11 +110,27 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
             for (var i = 0; i < columns.Length; i++)
             {
                 var field = columns[i];
-                result.Add(field.Name, i < readers.Count ? field.ConvertValue(readers[i](row)) : null);
+                result.Add(field.Name, i < readers.Count ? ConvertField(field, readers[i](row)) : null);
             }
 
             return new SqlStructValue(result);
         };
+    }
+
+    /// <summary>Converts a field while preserving its recursive failure path.</summary>
+    /// <param name="field">Declared field.</param>
+    /// <param name="value">Field value.</param>
+    /// <returns>Converted field value.</returns>
+    private static object? ConvertField(SqlColumn field, object? value)
+    {
+        try
+        {
+            return field.ConvertValue(value);
+        }
+        catch (FormatException error)
+        {
+            throw SqlConversionPath.Field(field.Name, error);
+        }
     }
 
     /// <summary>Copies exactly the declared fields in their schema order.</summary>
@@ -122,7 +138,7 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
     /// <returns>Owned record or null when the shape is incompatible.</returns>
     private SqlStructValue? Convert(object value)
     {
-        if (value is not IReadOnlyDictionary<string, object?> source || (!align && source.Count != columns.Length))
+        if (value is not IReadOnlyDictionary<string, object?> source || (!align && source.Count > columns.Length))
         {
             return null;
         }
@@ -146,8 +162,8 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
 
     /// <summary>Validates and converts each field in declaration order.</summary>
     /// <param name="lookup">Case-insensitive fields.</param>
-    /// <returns>Owned struct, or null if a field is missing.</returns>
-    private SqlStructValue? Copy(IReadOnlyDictionary<string, object?> lookup)
+    /// <returns>Owned struct with converted fields.</returns>
+    private SqlStructValue Copy(IReadOnlyDictionary<string, object?> lookup)
     {
         var fields = columns;
         var result = new Dictionary<string, object?>(fields.Length, StringComparer.OrdinalIgnoreCase);
@@ -155,10 +171,10 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
         {
             if (!lookup.TryGetValue(field.Name, out var item) && !align)
             {
-                return null;
+                throw SqlConversionPath.Field(field.Name, new("Missing structure field."));
             }
 
-            result.Add(field.Name, field.ConvertValue(item));
+            result.Add(field.Name, ConvertField(field, item));
         }
 
         return new(result);
