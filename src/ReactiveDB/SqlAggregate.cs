@@ -807,7 +807,7 @@ internal sealed partial class SqlAggregate<T>
 
             var order = SqlGrammar.SplitOrdering(ref argument);
             var distinct = match.Groups["distinct"].Success;
-            if (SqlArgExtrema.Supports(operation))
+            if (IsExtrema(operation, argument))
             {
                 RequiresScan = true;
                 return BindArgExtrema(operation, argument, columns, distinct, predicate, order, Outer);
@@ -844,6 +844,14 @@ internal sealed partial class SqlAggregate<T>
             var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator, Quantile = quantile };
             return BindOrdering(item, argument, order, columns);
         }
+
+        /// <summary>Routes associated extrema and ranked ordinary extrema to bounded selection.</summary>
+        /// <param name="operation">Aggregate name.</param>
+        /// <param name="argument">Arguments without local ordering.</param>
+        /// <returns>Whether selection requires a comparison key.</returns>
+        private static bool IsExtrema(string operation, string argument) =>
+            SqlArgExtrema.Supports(operation)
+            || (operation is "MIN" or "MAX" && argument.Contains(',') && SqlGrammar.Split(argument).Length > 1);
 
         /// <summary>Rejects explicit value quantifiers applied to wildcard input.</summary>
         /// <param name="match">Recognized aggregate call.</param>
@@ -937,27 +945,18 @@ internal sealed partial class SqlAggregate<T>
             SqlCorrelation? outer)
         {
             var parts = SqlGrammar.Split(argument);
-            const int pair = 2;
-            const int triple = 3;
-            if (parts.Length is < pair or > triple || (parts.Length == triple && operation.EndsWith("_NULL", StringComparison.Ordinal)))
-            {
-                throw new FormatException("Expected an argument, ordering value and optional limit.");
-            }
-
-            var limit = 0;
-            if (parts.Length == triple && (!int.TryParse(parts[pair], out limit) || limit < 1))
-            {
-                throw new FormatException("The extrema limit must be a positive integer.");
-            }
-
-            var terms = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, parts[1], outer);
+            var ranked = operation is "MIN" or "MAX";
+            var limit = SqlExtremaLimit.Bind(operation, parts, ranked);
+            var key = ranked ? parts[0] : parts[1];
+            var read = new SqlExpression<T>(parts[0], columns) { Outer = outer }.Bind();
+            var terms = order is null ? null : SqlOrderedValues<T>.Bind(order, columns, parts[0], distinct, key, outer);
             return new(
-                operation,
-                new SqlExpression<T>(parts[0], columns) { Outer = outer }.Bind(),
+                ranked ? $"ARG_{operation}" : operation,
+                read,
                 distinct,
                 filter,
                 Terms: terms,
-                Second: new SqlExpression<T>(parts[1], columns) { Outer = outer }.Bind(),
+                Second: ranked ? read : new SqlExpression<T>(key, columns) { Outer = outer }.Bind(),
                 ArgLimit: limit);
         }
 
@@ -1326,10 +1325,11 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Updates a statistic only for complete pairs.</summary>
         /// <param name="item">Bound reduction.</param>
         /// <param name="y">Dependent value.</param>
-        /// <param name="x">Independent value.</param>
+        /// <param name="second">Independent value reader.</param>
         /// <param name="row">Current input row.</param>
-        private void AddPair(in Projection item, object? y, object? x, T row)
+        private void AddPair(in Projection item, object? y, Func<T, object?> second, T row)
         {
+            var x = ReferenceEquals(second, item.Read) ? y : second(row);
             if (item.Operation == SqlTopK.Name)
             {
                 if (Accept(item, y))
@@ -1359,7 +1359,7 @@ internal sealed partial class SqlAggregate<T>
 
             if (item.Second is { } second)
             {
-                AddPair(item, value, second(row), row);
+                AddPair(item, value, second, row);
                 return;
             }
 

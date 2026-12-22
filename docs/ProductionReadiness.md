@@ -49,6 +49,16 @@ aliases in QUALIFY. Tests cover duplicate timestamps, precision, extrapolation,
 overflow, cancellation and ordering after filtering. These cases leave both
 broader conformance reviews open.
 
+### Ranked minimum and maximum
+
+R14 [ranked extrema](RankedExtrema.md) add list-valued MIN and MAX for
+groups and window frames. Selection retains the best candidates in stable
+order, with a separate set of seen keys for DISTINCT. The count accepts
+positive integer literals and bounded constant integer expressions.
+Regression cases cover empty and all-null schemas, frame exclusions,
+journal replay and checkpoint recovery. R14 remains open for the outstanding
+query conformance work.
+
 ### Per-row window distances
 
 R19 adds [streaming XLSX export](ExcelInterchange.md) with literal text, typed numeric and Boolean cells, cancellation and worksheet bounds. Tests exercise XML relationships, escape sequences, reused input buffers and malformed values. Multi-sheet export, styles, formula evaluation and SQL workbook scans remain outside this implementation.

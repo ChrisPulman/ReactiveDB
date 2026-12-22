@@ -104,6 +104,8 @@ await Smoke.SeriesChecks.VerifyAsync(database.Current).ConfigureAwait(false);
 
 await Smoke.SqlInferredSeriesChecks.VerifyAsync(database.Current).ConfigureAwait(false);
 
+await Smoke.RankedExtremaChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.BitStringChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.ComputedReductionChecks.VerifyAsync().ConfigureAwait(false);
