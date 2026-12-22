@@ -86,6 +86,11 @@ internal sealed partial class SqlInformation(
         }
 
         var name = source[(source.IndexOf('.') + 1)..].ToUpperInvariant();
+        if (name is "PRAGMA_DATABASE_SIZE" or "PRAGMA_METADATA_INFO" or "STORAGE_BYTES")
+        {
+            return StorageReport(name, statement, cancellationToken);
+        }
+
         return name.StartsWith("REACTIVEDB_", StringComparison.Ordinal)
             ? BindEngine(name, statement, catalog, cancellationToken)
             : name switch

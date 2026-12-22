@@ -160,6 +160,10 @@ and branch coverage on both .NET 10 and .NET 11.
 
 The R14 [conformance inventory](SqlConformance.md) now records prepared common table expressions, decimal and composite declarations, quoted projection aliases and scalar subquery assignments. R14 and R15 remain open for the outstanding grammar, type and function cases.
 
+### Storage inspection
+
+R14 [storage inspection](StorageInspection.md) adds queryable database size, checkpoint and journal metadata and logical column ranges. The memory measurement estimates row slots. Allocator peaks, spill accounting and query-owned temporary file inspection remain open under specification §20.5.
+
 ## Complete engine scope blockers
 
 | ID | Open task | Required completion evidence |

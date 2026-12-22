@@ -31,4 +31,13 @@ internal sealed class SqlMetadata
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal SqlResult Bind(IEnumerable<object?[]> rows, Match statement, CancellationToken token) =>
         SqlExtensions.Bind(rows.ToAsyncEnumerable(), statement, _columns, token);
+
+    /// <summary>Binds metadata produced by asynchronous file inspection.</summary>
+    /// <param name="rows">Storage observations.</param>
+    /// <param name="statement">Selection to apply.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Bound result.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal SqlResult BindAsyncRows(IAsyncEnumerable<object?[]> rows, Match statement, CancellationToken token) =>
+        SqlExtensions.Bind(rows, statement, _columns, token);
 }
