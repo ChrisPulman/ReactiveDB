@@ -69,6 +69,14 @@ nearest-neighbour ordering, cancellation in products, type declarations and
 recovery. Metrics convert each component to binary64, so differences below
 that precision can still disappear before arithmetic.
 
+### Bracket slicing (R15)
+
+[Bracket slices](BracketSlices.md) support per-row endpoints, negative
+strides and Unicode scalar indexing. Tests cover typed empty results,
+prepared parameters, nested collections and recovery after checkpointing.
+R15 still requires the remaining numeric and persistence checks in the
+[type and function inventory](TypeFunctionConformanceInventory.md).
+
 ### Collection result types (R15)
 
 [Collection declarations](CollectionDeclarations.md) carry typed list, array, map and lambda results through empty and all-null projections. The fixtures check CTAS schemas and stored values after journal replay and checkpoint recovery. Dynamic expressions and list sums and averages still depend on value inference. R15 remains open.

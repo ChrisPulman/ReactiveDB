@@ -53,6 +53,8 @@ if (!await Smoke.AttachedDatabaseChecks.VerifyAsync().ConfigureAwait(false))
 
 var database = new Database();
 
+await Smoke.BracketSliceChecks.VerifyAsync().ConfigureAwait(false);
+
 if (!await Smoke.SqlExecutionChecks.VerifyAsync(database).ConfigureAwait(false))
 {
     return 1;

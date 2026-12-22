@@ -136,7 +136,7 @@ internal sealed partial class SqlExpression<T>
         var readers = new List<Func<T, object?>>();
         do
         {
-            var name = literal ? LiteralField() : SqlStruct.Name(_current);
+            var name = literal || _current.StartsWith('"') ? LiteralField() : SqlStruct.Name(_current);
             if (!seen.Add(name))
             {
                 throw new FormatException("Struct field names must be unique.");

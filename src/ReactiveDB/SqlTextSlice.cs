@@ -8,7 +8,7 @@ using System.Text;
 namespace ReactiveDB;
 
 /// <summary>Computes SQL substring ranges in Unicode scalar or grapheme coordinates.</summary>
-internal static class SqlTextSlice
+internal static partial class SqlTextSlice
 {
     /// <summary>Arity for an explicit substring length.</summary>
     private const int WithLength = 3;

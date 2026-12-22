@@ -163,6 +163,8 @@ checkpoint recovery. `JsonTransformDynamicSchemaTests` checks per-row targets.
 
 [Numeric vector metrics](VectorMetrics.md) describe DOUBLE conversion, scaled distance and cosine, compensated dot products and scaled cross products. The `VectorMetric` tests cover aliases, extreme magnitudes, cancellation, declared schemas and recovery. This evidence does not close the remaining numeric review below.
 
+[Bracket slices](BracketSlices.md) cover inclusive list, array and Unicode-scalar text indexing and slicing, including omitted bounds, signed steps and cast expressions. `BracketSliceListTests`, `BracketSliceDynamicTests`, `BracketSliceTextTests`, `BracketSliceCastTests` and `BracketSliceRecoveryTests` provide related executable cases. These are separate from the R15-LIST inventory case above.
+
 ## Remaining release evidence
 
 - Complete the review of numeric overloads beyond the scalar cases above and verify persistence of extension-defined values.
