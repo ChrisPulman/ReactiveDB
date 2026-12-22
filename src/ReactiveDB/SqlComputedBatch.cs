@@ -71,14 +71,8 @@ internal sealed partial class SqlComputedBatch : IDisposable
             return null;
         }
 
-        var value = _values[(step * Capacity) + physical];
-        if (_steps[step].Kind == SqlVectorizedKind.Double)
-        {
-            return value;
-        }
-
-        var integer = BitConverter.DoubleToInt64Bits(value);
-        return _steps[step].Kind == SqlVectorizedKind.Int32 ? (object)(int)integer : integer;
+        var bits = BitConverter.DoubleToInt64Bits(_values[(step * Capacity) + physical]);
+        return SqlVectorizedPlan.Box(bits, _steps[step].Kind!.Value);
     }
 
     /// <summary>Reads an unboxed computed ordering key from the current batch.</summary>
@@ -119,6 +113,10 @@ internal sealed partial class SqlComputedBatch : IDisposable
             {
                 SqlComputedKernel.Evaluate(Promote(step.Left, count), Promote(step.Right, count), values, step.Operation, _mode);
             }
+            else if (step.Operation is "//" or "%")
+            {
+                Quotients(index, step, values, mask);
+            }
             else
             {
                 Integers(index, step, values, mask);
@@ -140,7 +138,7 @@ internal sealed partial class SqlComputedBatch : IDisposable
     {
         if (step.Left < 0)
         {
-            values.Fill(step.Kind is SqlVectorizedKind.Int32 or SqlVectorizedKind.Int64 ? BitConverter.Int64BitsToDouble(step.Integer) : step.Literal);
+            values.Fill(step.Kind is not null and not SqlVectorizedKind.Double ? BitConverter.Int64BitsToDouble(step.Integer) : step.Literal);
             mask.Fill(ulong.MaxValue);
             return;
         }

@@ -44,9 +44,15 @@ internal static class SqlComputedKernel
                 break;
             }
 
-            case "/":
+            case "/" or "//":
             {
                 Divide(left, right, result, vectorized);
+                break;
+            }
+
+            case "%":
+            {
+                Remainder(left, right, result);
                 break;
             }
 
@@ -118,6 +124,18 @@ internal static class SqlComputedKernel
         for (; lane < left.Length; lane++)
         {
             result[lane] = left[lane] * right[lane];
+        }
+    }
+
+    /// <summary>Computes the C# double remainder for corresponding lanes.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <param name="result">Destination.</param>
+    private static void Remainder(ReadOnlySpan<double> left, ReadOnlySpan<double> right, Span<double> result)
+    {
+        for (var lane = 0; lane < left.Length; lane++)
+        {
+            result[lane] = left[lane] % right[lane];
         }
     }
 

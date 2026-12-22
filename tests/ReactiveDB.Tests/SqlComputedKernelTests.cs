@@ -24,10 +24,14 @@ public sealed class SqlComputedKernelTests
     [Arguments("-", false)]
     [Arguments("*", false)]
     [Arguments("/", false)]
+    [Arguments("//", false)]
+    [Arguments("%", false)]
     [Arguments("+", true)]
     [Arguments("-", true)]
     [Arguments("*", true)]
     [Arguments("/", true)]
+    [Arguments("//", true)]
+    [Arguments("%", true)]
     public async Task Evaluate_MatchesScalarArithmeticAndRespectsOutputSpan(string operation, bool vector)
     {
         const int twoVectors = 2;
@@ -67,5 +71,15 @@ public sealed class SqlComputedKernelTests
                 }
             }
         }
+    }
+
+    /// <summary>Rejects an unsupported operator before writing output.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task Evaluate_RejectsUnsupportedOperator()
+    {
+        double[] output = [Guard];
+        await Assert.That(() => SqlComputedKernel.Evaluate([1D], [1D], output, "invalid", VectorExecution.Scalar)).Throws<ArgumentException>();
+        await Assert.That(output[0]).IsEqualTo(Guard);
     }
 }

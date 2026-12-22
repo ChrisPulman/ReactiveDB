@@ -14,7 +14,7 @@ public sealed class SqlComputedFallbackTests
     [Test]
     [Arguments("SELECT CAST(d AS DOUBLE) + 1 AS value FROM t", SqlVectorizedFixture.None)]
     [Arguments("SELECT ABS(d) AS value FROM t", SqlVectorizedFixture.None)]
-    [Arguments("SELECT d % 1 AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT d % 1 AS value FROM t", "scan, computed projection")]
     [Arguments("SELECT ABS(d) + 1 AS value FROM t", SqlVectorizedFixture.None)]
     [Arguments("SELECT (a + 1) + d AS value FROM t", "scan, computed projection")]
     [Arguments("SELECT a + 1 AS value FROM t", "scan, computed projection")]

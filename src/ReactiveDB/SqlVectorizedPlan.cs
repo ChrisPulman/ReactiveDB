@@ -89,6 +89,23 @@ internal sealed partial class SqlVectorizedPlan
         _ => "projection",
     };
 
+    /// <summary>Boxes a numeric lane using the CLR type of its column or expression.</summary>
+    /// <param name="value">Value or null.</param>
+    /// <param name="kind">Stored type.</param>
+    /// <returns>Boxed value.</returns>
+    internal static object? Box(long? value, SqlVectorizedKind kind) => value switch
+    {
+        null => null,
+        { } number when kind == SqlVectorizedKind.Int32 => (int)number,
+        { } number when kind == SqlVectorizedKind.Int8 => (sbyte)number,
+        { } number when kind == SqlVectorizedKind.Int16 => (short)number,
+        { } number when kind == SqlVectorizedKind.UInt8 => (byte)number,
+        { } number when kind == SqlVectorizedKind.UInt16 => (ushort)number,
+        { } number when kind == SqlVectorizedKind.UInt32 => (uint)number,
+        { } number when kind == SqlVectorizedKind.Double => BitConverter.Int64BitsToDouble(number),
+        { } number => number,
+    };
+
     /// <summary>Adds a direct numeric or ordinal text grouping column.</summary>
     /// <param name="reader">Bound key reader.</param>
     /// <returns>Whether the key is a supported column.</returns>
@@ -157,23 +174,6 @@ internal sealed partial class SqlVectorizedPlan
 
         return _key < 0 ? [Finish(run, run.Rows, null, 0)] : FinishGroups(run, token);
     }
-
-    /// <summary>Boxes an integer with the stored CLR type of its column.</summary>
-    /// <param name="value">Value or null.</param>
-    /// <param name="kind">Stored type.</param>
-    /// <returns>Boxed value.</returns>
-    private static object? Box(long? value, SqlVectorizedKind kind) => value switch
-    {
-        null => null,
-        { } number when kind == SqlVectorizedKind.Int32 => (int)number,
-        { } number when kind == SqlVectorizedKind.Int8 => (sbyte)number,
-        { } number when kind == SqlVectorizedKind.Int16 => (short)number,
-        { } number when kind == SqlVectorizedKind.UInt8 => (byte)number,
-        { } number when kind == SqlVectorizedKind.UInt16 => (ushort)number,
-        { } number when kind == SqlVectorizedKind.UInt32 => (uint)number,
-        { } number when kind == SqlVectorizedKind.Double => BitConverter.Int64BitsToDouble(number),
-        { } number => number,
-    };
 
     /// <summary>Sums non-null DOUBLE values in decimal in logical order, exactly as the row engine's SUM does.</summary>
     /// <param name="batch">Selected values.</param>

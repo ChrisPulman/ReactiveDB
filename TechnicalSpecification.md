@@ -2986,6 +2986,8 @@ Inner equijoins may reorder across proven associative regions. Outer, positional
 
 ### 16.6 Vector batches and expression execution
 
+For batch projections and ordering keys, bind `DIVIDE` and `MOD` to the same numeric instructions as `//` and `%`. Preserve the declared width and signedness for identical integer inputs. Promote mixed types before applying range checks. Signed minimum divided by negative one overflows in its result type. The corresponding remainder is zero. Track null validity separately from deferred overflow so an unselected projection does not fail the query. The current zero-divisor profile is specified in §11.2.
+
 **Target** internal batches carry a shared logical row count, typed columns, validity masks and optional selection vectors. Flat, constant, dictionary and arithmetic-sequence representations provide the same logical interface. Nested columns carry child ownership and offsets validated against child lengths. Null storage bytes have no semantic value.
 
 **Proposed** the initial default batch capacity is 2048 rows, configurable internally for tests. Capacity is an implementation parameter. Empty intermediate batches mean no current output and do not mean end of stream. End of stream is explicit. Operators accept partially filled batches and selection vectors with repeated indices.

@@ -157,8 +157,12 @@ internal static class SqlMath
     {
         var culture = CultureInfo.InvariantCulture;
         return left is long or uint || right is long or uint
-            ? (object)Apply(Convert.ToInt64(left, culture), Convert.ToInt64(right, culture), operation)
-            : Apply(Convert.ToInt32(left, culture), Convert.ToInt32(right, culture), operation);
+            ? (object)Signed(Convert.ToInt64(left, culture), Convert.ToInt64(right, culture), operation)
+            : Signed(Convert.ToInt32(left, culture), Convert.ToInt32(right, culture), operation);
+
+        static T Signed<T>(T dividend, T divisor, string op)
+            where T : IBinaryInteger<T> =>
+            op == "%" && divisor == -T.One ? T.Zero : Apply(dividend, divisor, op);
     }
 
     /// <summary>Identifies binary floating point values.</summary>
