@@ -49,7 +49,14 @@ internal sealed class SqlUnionType(SqlColumn[] fields)
             throw new FormatException("Unknown union member.");
         }
 
-        return new SqlUnion.Value(field.Name, field.ConvertValue(member));
+        try
+        {
+            return new SqlUnion.Value(field.Name, field.ConvertValue(member));
+        }
+        catch (FormatException error)
+        {
+            throw SqlConversionPath.Field(field.Name, error);
+        }
     }
 
     /// <summary>Validates unique names once when binding the declaration.</summary>
