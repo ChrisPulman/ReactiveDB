@@ -42,6 +42,16 @@ public sealed class DeltaLakeNtzTests
         await Assert.That(parsed.Kind).IsEqualTo(DateTimeKind.Unspecified);
     }
 
+    /// <summary>Preserves the last microsecond without rolling into the next day.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task PreservesEndOfDay()
+    {
+        var snapshot = await DeltaLakeFixture.LoadNtzAsync("9999-12-31 23:59:59.999999");
+        var parsed = await Assert.That(snapshot.GetPartitionValues(DataPath)[Partition]).IsTypeOf<DateTime>();
+        await Assert.That(parsed).IsEqualTo(DateTime.MaxValue.AddTicks(1 - TimeSpan.TicksPerMicrosecond));
+    }
+
     /// <summary>Treats null and empty timestamp partition values as null.</summary>
     /// <param name="value">The null or empty partition text.</param>
     /// <returns>A task representing the asynchronous test.</returns>

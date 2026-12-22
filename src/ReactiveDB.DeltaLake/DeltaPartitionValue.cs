@@ -150,9 +150,19 @@ internal static class DeltaPartitionValue
     {
         const string Format = "yyyy-MM-dd HH:mm:ss.ffffff";
         const int SecondsLength = 19;
+        const int HourOffset = 11;
+        const int SecondOffset = 17;
+        const int FieldWidth = 2;
         if (text.Length is < SecondsLength or (SecondsLength + 1) || text.Length > Format.Length)
         {
             throw new FormatException("Expected a local timestamp with at most six fractional digits.");
+        }
+
+        // Some runtimes normalize end-of-day or leap-second input to a different wall time.
+        if (text.AsSpan(HourOffset, FieldWidth).SequenceCompareTo("23") > 0
+            || text.AsSpan(SecondOffset, FieldWidth).SequenceCompareTo("59") > 0)
+        {
+            throw new FormatException("Invalid hour or second in local timestamp.");
         }
 
         return DateTime.ParseExact(text.AsSpan(), Format.AsSpan(0, text.Length), CultureInfo.InvariantCulture);
