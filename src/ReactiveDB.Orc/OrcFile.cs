@@ -126,7 +126,7 @@ public static partial class OrcFile
     /// <exception cref="NotSupportedException">Encrypted file.</exception>
     private static OrcMetadata Footer(ReadOnlySpan<byte> bytes, long end, int blockSize, CancellationToken token)
     {
-        var footer = Parse(blockSize == 0 ? bytes : InflateOrc(bytes, blockSize, token));
+        var footer = Parse(blockSize == 0 ? bytes : InflateOrc(bytes, blockSize, MaxStreamBytes, token));
         if (footer.ContainsKey(ListKind))
         {
             throw new NotSupportedException("Encrypted ORC metadata is unsupported.");

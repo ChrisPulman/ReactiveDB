@@ -31,14 +31,39 @@ public sealed class OrcShapeTests
     public async Task MultipleStripes()
     {
         const string stripeFooter = "0A060801100118021202080012020800";
+        const int stripeBytes = 2;
         const int first = 42;
         const int second = 43;
         const string file = $"4F5243FF54{stripeFooter}FF56{stripeFooter}1A0A080310001802201028011A0A081510001802201028012208080C1201011A01762202080330020828100004";
         await using var source = new MemoryStream(Convert.FromHexString(file));
-        var rows = await OrcFile.ReadAsync(source).ToArrayAsync();
+        var rows = await OrcFile.ReadAsync(source, stripeBytes, CancellationToken.None).ToArrayAsync();
         await Assert.That(rows[0]["v"]).IsEqualTo(first);
         await Assert.That(rows[1]["v"]).IsEqualTo(second);
     }
+
+    /// <summary>Counts both the length and data streams against the same budget.</summary>
+    /// <param name="compressed">Whether to use zlib.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task StripeBudget(bool compressed)
+    {
+        const int exact = 3;
+        await using var source = OrcFixture.Single(Text, 1, "x"u8.ToArray(), lengths: [0xff, 1], compressed: compressed);
+        var rows = await OrcFile.ReadAsync(source, exact, CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows[0]["v"]).IsEqualTo("x");
+        await Assert.That(async () => await OrcFile.ReadAsync(source, exact - 1, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
+    }
+
+    /// <summary>Rejects invalid stripe limits before opening the input.</summary>
+    /// <param name="budget">Invalid byte limit.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments(0)]
+    [Arguments(int.MaxValue)]
+    public async Task InvalidBudget(int budget) =>
+        await Assert.That(() => OrcFile.ReadAsync(Stream.Null, budget, CancellationToken.None)).Throws<ArgumentOutOfRangeException>();
 
     /// <summary>Reads repeated unsigned lengths and exercises linked cancellation.</summary>
     /// <returns>Assertion completion.</returns>

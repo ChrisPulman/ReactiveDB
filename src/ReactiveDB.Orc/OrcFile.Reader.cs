@@ -29,22 +29,38 @@ public static partial class OrcFile
     /// <exception cref="ArgumentNullException">The stream is null.</exception>
     /// <exception cref="NotSupportedException">The input is not seekable or uses an unsupported feature.</exception>
     /// <exception cref="FormatException">Malformed ORC framing, schema or column.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
         Stream source,
+        CancellationToken cancellationToken) =>
+        ReadAsync(source, MaxStreamBytes, cancellationToken);
+
+    /// <summary>Reads records with an explicit limit on the combined column bytes in each stripe.</summary>
+    /// <param name="source">Caller-owned seekable ORC file.</param>
+    /// <param name="maximumDecodedStripeBytes">Maximum expanded column stream bytes per stripe, from 1 through 64 MiB.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Records in file order.</returns>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
+        Stream source,
+        int maximumDecodedStripeBytes,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ReadRowsAsync(source, cancellationToken);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumDecodedStripeBytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumDecodedStripeBytes, MaxStreamBytes);
+        return ReadRowsAsync(source, maximumDecodedStripeBytes, cancellationToken);
     }
 
     /// <summary>Enumerates bounded stripe batches.</summary>
     /// <param name="source">Container stream.</param>
+    /// <param name="budget">Decoded column byte limit per stripe.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>Rows.</returns>
     /// <exception cref="NotSupportedException">Non-seekable stream.</exception>
     /// <exception cref="FormatException">Oversized stripe.</exception>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         Stream source,
+        int budget,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -64,7 +80,7 @@ public static partial class OrcFile
             }
 
             var bytes = await RangeAsync(source, (long)stripe.Offset, (int)size, cancellationToken).ConfigureAwait(false);
-            var columns = ParseStripe(bytes, (int)stripe.IndexLength, (int)stripe.DataLength, metadata.Types.Count, blockSize, cancellationToken);
+            var columns = ParseStripe(bytes, (int)stripe.IndexLength, (int)stripe.DataLength, metadata.Types.Count, (blockSize, budget), cancellationToken);
             var decoder = new StripeDecoder(metadata.Types, columns, cancellationToken);
             var root = metadata.Types[0];
             var count = (int)stripe.RowCount;
@@ -119,11 +135,12 @@ public static partial class OrcFile
     /// <summary>Returns the original data slice or its decoded bytes.</summary>
     /// <param name="input">Encoded payload.</param>
     /// <param name="blockSize">Maximum chunk size or zero.</param>
+    /// <param name="remaining">Available output bytes.</param>
     /// <param name="token">Cancellation signal.</param>
     /// <returns>Readable payload.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ReadOnlyMemory<byte> Expand(ReadOnlyMemory<byte> input, int blockSize, CancellationToken token) =>
-        blockSize == 0 ? input : InflateOrc(input.Span, blockSize, token);
+    private static ReadOnlyMemory<byte> Expand(ReadOnlyMemory<byte> input, int blockSize, int remaining, CancellationToken token) =>
+        blockSize == 0 ? input : InflateOrc(input.Span, blockSize, remaining, token);
 
     /// <summary>Stripe-local stream slices and encoding metadata for a column.</summary>
     private sealed class ColumnStreams

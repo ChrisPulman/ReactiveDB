@@ -32,4 +32,6 @@ The reader preserves timestamp components without converting them to the machine
 
 The reader supports uncompressed and zlib stripes, direct and dictionary text, byte runs, bit-packed presence and Boolean streams, RLEv1 integers and all four RLEv2 modes. Index streams are skipped. Reads decode all fields. Predicate pushdown, column projection, encrypted data, Snappy, LZO, LZ4, Zstandard, SQL table scans and ORC output remain unsupported.
 
-An encoded stripe and each expanded stream are individually limited to 64 MiB. The reader permits up to 1,000,000 rows per stripe, 1,000,000 values per column, 16,000,000 decoded column positions per stripe and 64 nesting levels. These are format limits in this implementation. Memory use includes decoded columns, nested objects and any rows retained by the caller.
+An encoded stripe and the combined expanded column streams in a stripe each have a 64 MiB limit. For a smaller device, pass a lower byte limit as the second argument of `OrcFile.ReadAsync(input, maximumDecodedStripeBytes, token)`. This limit resets at every stripe and excludes indexes and metadata. It applies to both uncompressed and zlib data.
+
+The reader permits up to 1,000,000 rows per stripe, 1,000,000 values per column, 16,000,000 decoded column positions per stripe and 64 nesting levels. These are format limits in this implementation. Memory use includes decoded columns, nested objects and any rows retained by the caller.
