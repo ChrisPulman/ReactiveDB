@@ -110,18 +110,16 @@ internal static class SqlComparison
             return bits.CompareTo(otherBits);
         }
 
-        return TryBinary(left, out var binary) && TryBinary(right, out var payload)
-            ? binary.SequenceCompareTo(payload)
-            : CompareNumeric(left, right, depth);
+        return IsNumber(left) && IsNumber(right) ? SqlNumericKeys.Compare(left, right) : CompareOther(left, right, depth);
     }
 
-    /// <summary>Routes numeric or structured ordering.</summary>
-    /// <param name="left">Left operand.</param>
-    /// <param name="right">Right operand.</param>
-    /// <param name="depth">Nesting depth.</param>
+    /// <summary>Handles binary and structured values after scalar dispatch.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <param name="depth">Active list depth.</param>
     /// <returns>Relative order.</returns>
-    private static int CompareNumeric(object left, object right, int depth) =>
-        IsNumber(left) && IsNumber(right) ? SqlNumericKeys.Compare(left, right) : CompareStructured(left, right, depth);
+    private static int CompareOther(object left, object right, int depth) =>
+        TryBinary(left, out var binary) && TryBinary(right, out var payload) ? binary.SequenceCompareTo(payload) : CompareStructured(left, right, depth);
 
     /// <summary>Compares list elements lexicographically, with shorter prefixes first.</summary>
     /// <param name="left">Left operand.</param>

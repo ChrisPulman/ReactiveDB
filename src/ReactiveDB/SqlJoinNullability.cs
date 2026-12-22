@@ -26,20 +26,79 @@ internal static class SqlJoinNullability
         Add(values, right.Names, rightValues, SqlProjection.Source(statement, true), kind is "LEFT" or "FULL");
         Shared(values, statement, left.Names, right.Names, leftValues, rightValues, kind);
 
-        var expressions = Expressions(statement, schema.Columns, schema.Visible);
-        var nullable = new bool?[result.Names.Length];
-        for (var index = 0; index < Math.Min(expressions.Length, nullable.Length); index++)
+        var selected = SqlGrammar.Projection(statement, out _);
+        var expressions = selected == "*" ? schema.Visible : Expressions(statement, selected, schema.Columns, schema.Visible);
+        var nullable = Project(expressions, result.Names.Length, schema, values);
+        if (nullable is null)
         {
-            var alias = SqlGrammar.ColumnAlias.Match(expressions[index]);
-            var input = alias.Success ? alias.Groups["input"].Value : expressions[index];
-            if (schema.Columns.ContainsKey(input) && values.TryGetValue(input, out var value))
-            {
-                nullable[index] = value;
-            }
+            return result;
         }
 
         var origin = result.Origin ?? new SqlOrigin(null, statement);
         return result with { Origin = origin with { Nullable = nullable } };
+    }
+
+    /// <summary>Reads nullability for direct source projections, leaving expressions unknown.</summary>
+    /// <param name="source">Bound input.</param>
+    /// <returns>Known nullability in output order.</returns>
+    internal static bool?[] Source(SqlResult source)
+    {
+        if (source.Origin?.Nullable is { } known && known.Length == source.Names.Length)
+        {
+            return known;
+        }
+
+        var result = new bool?[source.Names.Length];
+        if (source.Origin is not { Layout: { } layout, Statement: { } statement })
+        {
+            return result;
+        }
+
+        var selected = SqlGrammar.Projection(statement, out _);
+        if (selected == "*")
+        {
+            return Direct(layout, result);
+        }
+
+        var expressions = Expressions(statement, selected, layout.Selectors, null);
+        for (var index = 0; index < Math.Min(expressions.Length, result.Length); index++)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(expressions[index]);
+            var input = alias.Success ? alias.Groups["input"].Value : expressions[index];
+            var name = input[(input.IndexOf('.') + 1)..];
+            var columnIndex = layout.Selectors.IndexOf(name);
+            if (columnIndex >= 0)
+            {
+                result[index] = !layout.Columns[columnIndex].Required && !layout.KeyColumns.Contains(name);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Allocates projection annotations only when at least one reference has known nullability.</summary>
+    /// <param name="expressions">Projection expressions.</param>
+    /// <param name="width">Output width.</param>
+    /// <param name="schema">Visible join bindings.</param>
+    /// <param name="values">Source annotations by reference.</param>
+    /// <returns>Known annotations or null when all outputs are unknown.</returns>
+    private static bool?[]? Project(string[] expressions, int width, SqlJoinSchema schema, Dictionary<string, bool?> values)
+    {
+        bool?[]? nullable = null;
+        for (var index = 0; index < Math.Min(expressions.Length, width); index++)
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(expressions[index]);
+            var input = alias.Success ? alias.Groups["input"].Value : expressions[index];
+            if (!schema.Columns.ContainsKey(input) || !values.TryGetValue(input, out var value) || !value.HasValue)
+            {
+                continue;
+            }
+
+            nullable ??= new bool?[width];
+            nullable[index] = value;
+        }
+
+        return nullable;
     }
 
     /// <summary>Resolves coalesced USING and NATURAL key nullability.</summary>
@@ -68,17 +127,12 @@ internal static class SqlJoinNullability
     /// <summary>Extracts simple projection text and expands only projections that need it.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="statement">Parsed selection.</param>
+    /// <param name="selected">Non-wildcard projection text.</param>
     /// <param name="columns">Input bindings.</param>
     /// <param name="visible">Joined wildcard names, if applicable.</param>
     /// <returns>Output expressions in projection order.</returns>
-    private static string[] Expressions<T>(Match statement, IReadOnlyDictionary<string, Func<T, object?>> columns, string[]? visible)
+    private static string[] Expressions<T>(Match statement, string selected, IReadOnlyDictionary<string, Func<T, object?>> columns, string[]? visible)
     {
-        var selected = SqlGrammar.Projection(statement, out _);
-        if (selected == "*")
-        {
-            return visible ?? [.. columns.Keys];
-        }
-
         if (!selected.Contains('*') && !SqlColumns.Required(selected))
         {
             return SqlGrammar.Split(selected);
@@ -88,33 +142,16 @@ internal static class SqlJoinNullability
         return SqlProjection.Bind(statement, selected, columns, mapping, visible);
     }
 
-    /// <summary>Reads nullability for direct source projections, leaving expressions unknown.</summary>
-    /// <param name="source">Bound input.</param>
-    /// <returns>Known nullability in output order.</returns>
-    private static bool?[] Source(SqlResult source)
+    /// <summary>Reads exact wildcard nullability directly from the source declaration.</summary>
+    /// <param name="layout">Source declaration.</param>
+    /// <param name="result">Output annotations.</param>
+    /// <returns>The populated annotations.</returns>
+    private static bool?[] Direct(SqlLayout layout, bool?[] result)
     {
-        if (source.Origin?.Nullable is { } known && known.Length == source.Names.Length)
+        for (var index = 0; index < Math.Min(layout.Columns.Length, result.Length); index++)
         {
-            return known;
-        }
-
-        var result = new bool?[source.Names.Length];
-        if (source.Origin is not { Layout: { } layout, Statement: { } statement })
-        {
-            return result;
-        }
-
-        var expressions = Expressions(statement, layout.Selectors, null);
-        for (var index = 0; index < Math.Min(expressions.Length, result.Length); index++)
-        {
-            var alias = SqlGrammar.ColumnAlias.Match(expressions[index]);
-            var input = alias.Success ? alias.Groups["input"].Value : expressions[index];
-            var name = input[(input.IndexOf('.') + 1)..];
-            var columnIndex = layout.Selectors.IndexOf(name);
-            if (columnIndex >= 0)
-            {
-                result[index] = !layout.Columns[columnIndex].Required && !layout.KeyColumns.Contains(name);
-            }
+            var column = layout.Columns[index];
+            result[index] = !column.Required && !layout.KeyColumns.Contains(column.Name);
         }
 
         return result;

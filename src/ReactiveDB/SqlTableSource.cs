@@ -64,8 +64,19 @@ internal static class SqlTableSource
             return result;
         }
 
+        var selected = SqlGrammar.Projection(statement, out _);
+        if (selected == "*")
+        {
+            for (var index = 0; index < Math.Min(layout.Columns.Length, width); index++)
+            {
+                result[index] = layout.Columns[index].TypeName;
+            }
+
+            return result;
+        }
+
         var mapping = new Dictionary<string, Func<SqlRecord, object?>>(layout.Selectors, StringComparer.OrdinalIgnoreCase);
-        var expressions = SqlProjection.Bind(statement, SqlGrammar.Projection(statement, out _), layout.Selectors, mapping, null);
+        var expressions = SqlProjection.Bind(statement, selected, layout.Selectors, mapping, null);
         for (var index = 0; index < Math.Min(expressions.Length, width); index++)
         {
             var alias = SqlGrammar.ColumnAlias.Match(expressions[index]);

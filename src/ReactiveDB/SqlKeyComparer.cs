@@ -67,6 +67,11 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
     /// <returns>Whether both values belong to the same group.</returns>
     internal static bool Equal(object? left, object? right, int depth)
     {
+        if (SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right))
+        {
+            return SqlNumericKeys.Compare(left!, right!) == 0;
+        }
+
         if (SqlComparison.TryBinary(left, out var bytes))
         {
             return SqlComparison.TryBinary(right, out var other) && bytes.SequenceEqual(other);
@@ -82,6 +87,11 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
     /// <returns>Content hash.</returns>
     internal static int Hash(object? value, int depth)
     {
+        if (SqlComparison.IsNumber(value))
+        {
+            return SqlNumericKeys.Hash(value!);
+        }
+
         if (SqlComparison.TryBinary(value, out var bytes))
         {
             HashCode binaryHash = default;
@@ -109,7 +119,7 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
 
         if (value is not IList list || value is byte[])
         {
-            return NumericHash(value);
+            return ScalarHash(value);
         }
 
         CheckDepth(depth);
@@ -191,34 +201,19 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
         return true;
     }
 
-    /// <summary>Hashes ordinary numeric and scalar values.</summary>
+    /// <summary>Hashes nonnumeric scalar values.</summary>
     /// <param name="value">Scalar.</param>
     /// <returns>Hash.</returns>
-    private static int NumericHash(object? value)
-    {
-        if (SqlExtendedTemporal.IsCalendar(value))
-        {
-            return SqlExtendedTemporal.Hash(value!);
-        }
+    private static int ScalarHash(object? value) => SqlExtendedTemporal.IsCalendar(value) ? SqlExtendedTemporal.Hash(value!) : value?.GetHashCode() ?? 0;
 
-        return SqlComparison.IsNumber(value) ? SqlNumericKeys.Hash(value!) : value?.GetHashCode() ?? 0;
-    }
-
-    /// <summary>Uses the shared temporal and numeric comparison domains for scalar keys.</summary>
+    /// <summary>Compares nonnumeric scalar keys, including temporal values.</summary>
     /// <param name="left">First scalar.</param>
     /// <param name="right">Second scalar.</param>
     /// <returns>Whether both values are peers.</returns>
-    private static bool EqualScalar(object? left, object? right)
-    {
-        if (SqlExtendedTemporal.IsCalendar(left) && SqlExtendedTemporal.IsCalendar(right))
-        {
-            return SqlExtendedTemporal.Aware(left!) == SqlExtendedTemporal.Aware(right!) && SqlExtendedTemporal.Compare(left!, right!) == 0;
-        }
-
-        return SqlComparison.IsNumber(left) && SqlComparison.IsNumber(right)
-            ? SqlComparison.Compare(left, right) == 0
+    private static bool EqualScalar(object? left, object? right) =>
+        SqlExtendedTemporal.IsCalendar(left) && SqlExtendedTemporal.IsCalendar(right)
+            ? SqlExtendedTemporal.Aware(left!) == SqlExtendedTemporal.Aware(right!) && SqlExtendedTemporal.Compare(left!, right!) == 0
             : object.Equals(SqlComparison.PromoteDate(left), SqlComparison.PromoteDate(right));
-    }
 
     /// <summary>Applies an explicit text policy to this position only.</summary>
     /// <param name="index">Key position.</param>

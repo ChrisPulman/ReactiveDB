@@ -126,17 +126,16 @@ internal sealed class SqlJoinSchema
         {
             var name = previous is null ? $"{_left}.{left[index]}" : previous.Visible[index];
             var type = previous is null ? leftTypes[index] : SqlTypeInspection.Declaration(previous.Columns[name]);
-            DeclareColumn(name, type);
-            DeclareColumn(left[index], type);
+            DeclarePair(name, left[index], type);
         }
 
         for (var index = 0; index < right.Length; index++)
         {
             var name = right[index];
             var type = rightTypes[index];
-            DeclareColumn($"{_right}.{name}", type);
             if (SharedContains(shared, name))
             {
+                DeclareColumn($"{_right}.{name}", type);
                 var first = SqlTypeInspection.Declaration(Scope[name]);
                 var common = SqlSetType.Common(first, type);
                 if (first is not null && type is not null && common is null)
@@ -148,7 +147,7 @@ internal sealed class SqlJoinSchema
             }
             else
             {
-                DeclareColumn(name, type);
+                DeclarePair($"{_right}.{name}", name, type);
             }
         }
     }
@@ -245,8 +244,9 @@ internal sealed class SqlJoinSchema
             }
 
             var name = names[index];
-            columns[$"{alias}.{name}"] = SqlCollatedReader<SqlJoinPair>.Attach(columns[$"{alias}.{name}"], policy);
-            columns[name] = SqlCollatedReader<SqlJoinPair>.Attach(columns[name], policy);
+            var reader = SqlCollatedReader<SqlJoinPair>.Attach(columns[name], policy);
+            columns[$"{alias}.{name}"] = reader;
+            columns[name] = reader;
         }
     }
 
@@ -283,16 +283,54 @@ internal sealed class SqlJoinSchema
     /// <param name="type">Optional declaration.</param>
     private void DeclareColumn(string name, string? type)
     {
-        if (!Scope.TryGetValue(name, out var reader))
+        if (type is null || !Scope.TryGetValue(name, out var reader))
+        {
+            return;
+        }
+
+        if ((reader.Target is SqlDeclaredReader<SqlJoinPair> declaredReader && declaredReader.Declaration == type)
+            || (reader.Target is SqlCollatedReader<SqlJoinPair> && type == "VARCHAR"))
         {
             return;
         }
 
         var declared = SqlCollatedReader<SqlJoinPair>.Attach(SqlDeclaredReader<SqlJoinPair>.Bind(reader, type), SqlCollatedReader<SqlJoinPair>.Policy(reader));
-        Scope[name] = declared;
-        if (Columns.ContainsKey(name))
+        SetReader(name, declared);
+    }
+
+    /// <summary>Reuses an annotated accessor when qualified and bare names refer to the same input.</summary>
+    /// <param name="qualified">Qualified source name.</param>
+    /// <param name="bare">Unqualified source name.</param>
+    /// <param name="type">Optional declaration.</param>
+    private void DeclarePair(string qualified, string bare, string? type)
+    {
+        if (type is null)
         {
-            Columns[name] = declared;
+            return;
+        }
+
+        var same = Scope.TryGetValue(qualified, out var first)
+            && Scope.TryGetValue(bare, out var second) && ReferenceEquals(first, second);
+        DeclareColumn(qualified, type);
+        if (same)
+        {
+            SetReader(bare, Scope[qualified]);
+        }
+        else
+        {
+            DeclareColumn(bare, type);
+        }
+    }
+
+    /// <summary>Updates the condition scope and any separately retained output scope.</summary>
+    /// <param name="name">Bound name.</param>
+    /// <param name="reader">Annotated accessor.</param>
+    private void SetReader(string name, Func<SqlJoinPair, object?> reader)
+    {
+        Scope[name] = reader;
+        if (!ReferenceEquals(Columns, Scope) && Columns.ContainsKey(name))
+        {
+            Columns[name] = reader;
         }
     }
 
