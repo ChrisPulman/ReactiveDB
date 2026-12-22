@@ -58,7 +58,7 @@ internal sealed partial class SqlVectorizedPlan
             }
 
             secondarySteps ??= [];
-            secondary[index - 1] = new(~secondarySteps.Count, SqlVectorizedKind.Double, terms[index]);
+            secondary[index - 1] = new(~secondarySteps.Count, _steps![step].Kind!.Value, terms[index]);
             secondarySteps.Add(step);
         }
 
@@ -69,7 +69,7 @@ internal sealed partial class SqlVectorizedPlan
         return true;
     }
 
-    /// <summary>Binds a stored key or a supported DOUBLE calculation.</summary>
+    /// <summary>Binds a stored key or a supported numeric calculation.</summary>
     /// <typeparam name="T">Mapped row type.</typeparam>
     /// <param name="order">Primary ordering policy.</param>
     /// <param name="reader">Mapped expression reader.</param>

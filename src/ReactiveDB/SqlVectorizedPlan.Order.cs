@@ -201,7 +201,7 @@ internal sealed partial class SqlVectorizedPlan
         var result = 0;
         if (left.Valid)
         {
-            var (offset, kind) = _orderStep >= 0 ? (0, SqlVectorizedKind.Double) : _columns[_orderSlot];
+            var (offset, kind) = _orderStep >= 0 ? (0, _steps![_orderStep].Kind!.Value) : _columns[_orderSlot];
             result = kind switch
             {
                 SqlVectorizedKind.Text => SqlComparison.CompareText((string)left.Row.Values[offset]!, (string)right.Row.Values[offset]!),

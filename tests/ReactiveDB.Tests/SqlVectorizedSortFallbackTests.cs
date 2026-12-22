@@ -15,8 +15,8 @@ public sealed class SqlVectorizedSortFallbackTests
     [Arguments("SELECT id, a, s FROM t ORDER BY a, s COLLATE nocase LIMIT 2 OFFSET 1")]
     [Arguments("SELECT id, a, cost FROM t ORDER BY a, cost DESC")]
     [Arguments("SELECT id, a, cost FROM t ORDER BY a, cost DESC LIMIT 2 OFFSET 1")]
-    [Arguments("SELECT id, a, a + 1 AS computed FROM t ORDER BY a, computed DESC")]
-    [Arguments("SELECT id, a, a + 1 AS computed FROM t ORDER BY a, computed DESC LIMIT 2 OFFSET 1")]
+    [Arguments("SELECT id, a, a % 2 AS computed FROM t ORDER BY a, computed DESC")]
+    [Arguments("SELECT id, a, a % 2 AS computed FROM t ORDER BY a, computed DESC LIMIT 2 OFFSET 1")]
     [Arguments("SELECT i FROM range(4) r(i) ORDER BY i DESC")]
     [Arguments("SELECT i FROM range(4) r(i) ORDER BY i DESC LIMIT 2 OFFSET 1")]
     public async Task UnsupportedSortsUseRowEngine(string sql)

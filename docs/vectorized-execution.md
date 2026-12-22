@@ -41,7 +41,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | IS DISTINCT FROM and IS NOT DISTINCT FROM | Comparison and validity selections | Row engine | Direct integral, DOUBLE and binary text columns versus a literal | `SqlVectorizedIntegerIdentityTests`, `SqlVectorizedDoubleIdentityTests`, `SqlVectorizedTextIdentityTests` | Scan cancellation tests | `SqlIdentityBenchmarks` |
 | Filter: other predicates (unsupported expressions, linguistic text comparisons, dynamic patterns, compound regular expressions, subqueries) | None | Row engine | n/a | Row engine suites | Row engine suites | n/a |
 | Direct column projection | Typed scan with optional predicate and page | Row engine | Yes | `SqlVectorizedSelectTests` | `SqlVectorizedSelectTests` | `SqlVectorizedScanBenchmarks` |
-| Computed numeric projection | Direct-table scan with supported DOUBLE arithmetic, optional predicate, ordering and page | Row engine | Yes, for supported ordering keys | `SqlComputedKernelTests`, `SqlComputedArithmeticTests` | Scan cancellation checks | `SqlComputedBenchmarks` |
+| Computed numeric projection | Direct-table scan with checked integer and DOUBLE arithmetic, optional predicate, ordering and page | Row engine | Yes, for supported ordering keys | `SqlComputedKernelTests`, `SqlComputedArithmeticTests` | Scan cancellation checks | `SqlComputedBenchmarks`, `SqlIntegerBatchBenchmarks` |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX` over `int` batches | SIMD, `IntegerBatchReductionExtensions`, `NullableIntegerBatchReductionExtensions` (public) | Scalar loops in tests | No | `IntegerBatchReductionTests`, `NullableIntegerBatchTests` | Same | `IntegerBatchReductionBenchmarks`, `NullableIntegerBatchBenchmarks` |
 | Aggregate: closed-form `SUM/COUNT/MIN/MAX/AVG` over a whole or `BETWEEN`-filtered series | Endpoint arithmetic, `SqlSeries.Reduction.cs` | Row aggregation | Yes | `SqlSeriesTests`, `SqlSeriesBetweenTests` | Same | `SeriesReductionBenchmarks` |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX/AVG` over nullable `long` | SIMD with exact 128-bit sums (signed high and unsigned low lane halves). Constant and unselected sequence columns use closed forms | `VectorExecution.Scalar` | Yes, integer columns, and `COUNT(*)` | `VectorAggregateTests` (also against an independent `Int128` reference), `VectorRepresentationTests` (OPTIMIZER-07) | `VectorCancellationTests` | `VectorAllocationTests`, `VectorAggregateBenchmarks` |
@@ -135,7 +135,7 @@ Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the ro
 
 Supported direct projections can order by multiple direct integer, DOUBLE, VARCHAR or TEXT columns, including mixed types. Each term retains its direction and null placement. Rows equal on every SQL ordering key are peers. Their input order is preserved, including when selecting a bounded page. Unsupported ordering terms fall back to the row engine.
 
-Supported computed DOUBLE expressions and projection aliases can be primary or
+Supported computed integer and DOUBLE expressions and projection aliases can be primary or
 secondary ordering keys, including hidden expressions. They can be combined with
 direct stored-column keys in full sorts, bounded top-N pages and WITH TIES.
 Projected and ordering calculations share a 64-step budget. Unsupported expressions

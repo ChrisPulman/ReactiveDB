@@ -153,7 +153,7 @@ public sealed class SqlVectorizedSelectTests
         var db = await SqlVectorizedFixture.CreateAsync(sampleRows);
         string[] queries =
         [
-            "SELECT a + 1 AS n FROM t",
+            "SELECT a % 2 AS n FROM t",
             "SELECT DISTINCT a FROM t",
             "SELECT a FROM t LIMIT 20%",
         ];
@@ -162,6 +162,7 @@ public sealed class SqlVectorizedSelectTests
             _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, "none");
         }
 
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a + 1 AS n FROM t", "scan, computed projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a FROM t ORDER BY a", "scan, sort, projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a FROM t UNION ALL SELECT b FROM t", "scan, projection");
     }

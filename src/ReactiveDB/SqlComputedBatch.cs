@@ -3,11 +3,12 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
+using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
 
 /// <summary>Owns arithmetic lanes for one scan enumeration. Results are boxed only on output.</summary>
-internal sealed class SqlComputedBatch : IDisposable
+internal sealed partial class SqlComputedBatch : IDisposable
 {
     /// <summary>Number of physical lanes reserved for each value.</summary>
     private const int Capacity = SqlVectorizedScan.Capacity;
@@ -29,6 +30,9 @@ internal sealed class SqlComputedBatch : IDisposable
 
     /// <summary>Non-null bits indexed by instruction and physical source position.</summary>
     private readonly ulong[] _valid;
+
+    /// <summary>Deferred arithmetic failures, allocated only if an active lane overflows.</summary>
+    private ulong[]? _errors;
 
     /// <summary>Initializes a new instance of the <see cref="SqlComputedBatch"/> class.</summary>
     /// <param name="steps">Operand and operator descriptors.</param>
@@ -58,17 +62,29 @@ internal sealed class SqlComputedBatch : IDisposable
     /// <summary>Returns an independently owned scalar from the current batch.</summary>
     /// <param name="output">Output column.</param>
     /// <param name="physical">Physical row.</param>
-    /// <returns>The computed double or SQL null.</returns>
+    /// <returns>The computed number or SQL null.</returns>
     internal object? Value(int output, int physical)
     {
         var step = _outputs[output] - 1;
-        return IsValid(step, physical) ? _values[(step * Capacity) + physical] : null;
+        if (!IsValid(step, physical))
+        {
+            return null;
+        }
+
+        var value = _values[(step * Capacity) + physical];
+        if (_steps[step].Kind == SqlVectorizedKind.Double)
+        {
+            return value;
+        }
+
+        var integer = BitConverter.DoubleToInt64Bits(value);
+        return _steps[step].Kind == SqlVectorizedKind.Int32 ? (object)(int)integer : integer;
     }
 
     /// <summary>Reads an unboxed computed ordering key from the current batch.</summary>
     /// <param name="step">Zero-based calculation index.</param>
     /// <param name="physical">Physical source row position.</param>
-    /// <returns>Validity and raw IEEE double bits, with zero bits for SQL null.</returns>
+    /// <returns>Validity and signed integer or raw IEEE double bits, with zero bits for SQL null.</returns>
     internal (bool Valid, long Bits) OrderKey(int step, int physical)
     {
         var valid = IsValid(step, physical);
@@ -80,6 +96,7 @@ internal sealed class SqlComputedBatch : IDisposable
     /// <param name="token">Cancellation between instructions.</param>
     internal void Evaluate(SqlVectorizedScan scan, CancellationToken token)
     {
+        _errors.AsSpan().Clear();
         var count = scan.Count;
         for (var index = 0; index < _steps.Count; index++)
         {
@@ -93,12 +110,23 @@ internal sealed class SqlComputedBatch : IDisposable
                 continue;
             }
 
-            var left = _values.AsSpan(step.Left * Capacity, count);
-            var right = _values.AsSpan(step.Right * Capacity, count);
-            SqlComputedKernel.Evaluate(left, right, values, step.Operation, _mode);
             for (var word = 0; word < Words; word++)
             {
                 mask[word] = _valid[(step.Left * Words) + word] & _valid[(step.Right * Words) + word];
+            }
+
+            if (step.Kind == SqlVectorizedKind.Double)
+            {
+                SqlComputedKernel.Evaluate(Promote(step.Left, count), Promote(step.Right, count), values, step.Operation, _mode);
+            }
+            else
+            {
+                Integers(index, step, values, mask);
+            }
+
+            if (_errors is not null)
+            {
+                Propagate(_errors, index, step);
             }
         }
     }
@@ -112,12 +140,12 @@ internal sealed class SqlComputedBatch : IDisposable
     {
         if (step.Left < 0)
         {
-            values.Fill(step.Literal);
+            values.Fill(step.Kind is SqlVectorizedKind.Int32 or SqlVectorizedKind.Int64 ? BitConverter.Int64BitsToDouble(step.Integer) : step.Literal);
             mask.Fill(ulong.MaxValue);
             return;
         }
 
-        if (step.Floating)
+        if (step.Kind == SqlVectorizedKind.Double)
         {
             var column = scan.Doubles(step.Left);
             column.Values.Span.CopyTo(values);
@@ -127,20 +155,23 @@ internal sealed class SqlComputedBatch : IDisposable
 
         var integers = scan.Integers(step.Left);
         integers.Validity!.Value.Span[..Words].CopyTo(mask);
-        var source = integers.Values.Span;
-        for (var lane = 0; lane < source.Length; lane++)
-        {
-            values[lane] = source[lane];
-        }
+        integers.Values.Span.CopyTo(MemoryMarshal.Cast<double, long>(values));
     }
 
     /// <summary>Checks the instruction validity bitmap at a physical row.</summary>
     /// <param name="step">Zero-based calculation index.</param>
     /// <param name="physical">Physical source row position.</param>
     /// <returns>Whether the computed value is non-null.</returns>
+    /// <exception cref="OverflowException">The requested expression exceeded its signed range.</exception>
     private bool IsValid(int step, int physical)
     {
-        var word = _valid[(step * Words) + (physical / VectorColumns.BitsPerWord)];
-        return (word & (1UL << (physical % VectorColumns.BitsPerWord))) != 0;
+        var word = (step * Words) + (physical / VectorColumns.BitsPerWord);
+        var bit = 1UL << (physical % VectorColumns.BitsPerWord);
+        if (_errors is not null && (_errors[word] & bit) != 0)
+        {
+            throw new OverflowException();
+        }
+
+        return (_valid[word] & bit) != 0;
     }
 }

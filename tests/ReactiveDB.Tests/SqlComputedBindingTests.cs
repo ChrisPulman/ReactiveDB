@@ -56,4 +56,21 @@ public sealed class SqlComputedBindingTests
         columns["x"] = new SqlBinaryReader<SqlRecord>(layout.Selectors["d"], new SqlLiteralReader<SqlRecord>("1").Read, "+").Read;
         await Assert.That(SqlVectorizedPlan.Select(layout, ["x"], columns, string.Empty)).IsNull();
     }
+
+    /// <summary>Exact arithmetic stays on the row engine when either child is a decimal literal.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task IntegerAndDecimalOperandsRequireExactArithmetic()
+    {
+        var layout = new SqlLayout("a INTEGER");
+        var integer = layout.Selectors["a"];
+        var fraction = new SqlLiteralReader<SqlRecord>(1M).Read;
+        var columns = new Dictionary<string, Func<SqlRecord, object?>>(StringComparer.OrdinalIgnoreCase);
+        columns["x"] = new SqlBinaryReader<SqlRecord>(fraction, integer, "-").Read;
+        await Assert.That(SqlVectorizedPlan.Select(layout, ["x"], columns, string.Empty)).IsNull();
+        columns["x"] = new SqlBinaryReader<SqlRecord>(integer, fraction, "*").Read;
+        await Assert.That(SqlVectorizedPlan.Select(layout, ["x"], columns, string.Empty)).IsNull();
+        columns["x"] = new SqlBinaryReader<SqlRecord>(integer, fraction, "/").Read;
+        await Assert.That(SqlVectorizedPlan.Select(layout, ["x"], columns, string.Empty)).IsNotNull();
+    }
 }

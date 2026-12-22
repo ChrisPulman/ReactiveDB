@@ -113,12 +113,13 @@ The LIKE difference falls within measurement variability. The batch runs allocat
 
 Direct-table scans can also batch binary arithmetic projections, including ordered scans with supported ordering keys. Operands
 may be direct integer or DOUBLE columns, numeric literals (int, long,
-double or decimal), or supported nested expressions. Each `+`, `-`, `*` or `/`
-node must produce DOUBLE: addition, subtraction and multiplication need a DOUBLE
-operand, while division produces DOUBLE even with integral operands. For example:
+double or decimal), or supported nested expressions. Addition, subtraction and multiplication
+use checked 32-bit integers for narrow integer inputs and INTEGER. A BIGINT
+or UINTEGER operand promotes the operation to checked 64-bit arithmetic.
+A DOUBLE operand or division promotes that node to DOUBLE. For example
 
 ```sql
-SELECT a, (d + b) * 2 AS scaled, a / b AS ratio
+SELECT a, (d + b) * 2 AS scaled, (b - a) / 2 AS ratio, a * 10 + 1 AS tick
 FROM t WHERE k > 10 LIMIT 25 OFFSET 10;
 ```
 
@@ -127,12 +128,18 @@ computed outputs can be mixed, including repeated output expressions. Supported
 filters and unordered paging apply in source order. The binder allows up to 64 input and operator steps across calculated outputs. Larger expressions use the row engine. EXPLAIN reports
 `scan, computed projection`, or `scan, filter, computed projection` with a filter.
 
-An integral addition, subtraction or multiplication node is not eligible even if
-an outer expression would produce DOUBLE; for example, `(a + b) / d` falls
-back. Casts, aggregates, windows and unsupported computed projections also retain the
-row engine. The scalar and vector kernels process batches of at most 2048 values.
-`SqlComputedKernelTests` and `SqlComputedArithmeticTests` cover the kernels and
-SQL behavior; `SqlComputedBenchmarks` compares execution paths.
+In the example, subtraction happens before floating point conversion.
+This preserves small differences between large integer readings. A nested
+integer operation can overflow even if the final result would fit.
+The evaluator records failures in a bitmap on the first overflow. Reading
+a failing projection or ordering key raises the error. Filtered rows do
+not report arithmetic errors. An ordering key is evaluated for every
+matching candidate, including rows later excluded from a top-N page.
+
+Casts, exact decimal calculations and unsupported computed expressions
+retain row execution. The scalar and vector kernels process batches of at
+most 2048 values. `SqlComputedBenchmarks` and `SqlIntegerBatchBenchmarks`
+compare execution paths.
 
 ## Text filters and ordered pages
 
@@ -161,7 +168,7 @@ FROM sensor_readings
 ORDER BY site ASC, device_id DESC LIMIT 20;
 ```
 
-Supported DOUBLE arithmetic expressions can appear at any position in the ordering, directly or through SELECT aliases, alongside supported direct stored columns. An expression used only in ORDER BY remains an internal key and does not appear in the result. Each term can specify its own direction and null placement.
+Supported integer and DOUBLE arithmetic expressions can appear at any position in the ordering, directly or through SELECT aliases, alongside supported direct stored columns. An expression used only in ORDER BY remains an internal key and does not appear in the result. Each term can specify its own direction and null placement.
 
 ```sql
 SELECT device_id, site, temperature * 1.8 + 32 AS fahrenheit
@@ -170,7 +177,7 @@ ORDER BY site ASC NULLS FIRST, fahrenheit DESC NULLS LAST,
          temperature / 2 ASC NULLS FIRST, device_id ASC LIMIT 20;
 ```
 
-Here `fahrenheit` is a projected alias and `temperature / 2` is a hidden secondary key. Computed keys follow the numeric projection rules above and the same DOUBLE comparison and peer behavior as direct DOUBLE keys. Rows are peers only when every ordering term compares equal. Unsupported expressions and calculations exceeding the shared 64-step budget use the row engine. Use `EXPLAIN` to check the selected plan. An ordered calculated projection is reported as `sort, computed projection` or `top n, computed projection`, with `filter` when applicable.
+Here `fahrenheit` is a projected alias and `temperature / 2` is a hidden secondary key. Computed keys follow the numeric projection rules above and compare in the same domain as direct keys of their result type. Rows are peers only when every ordering term compares equal. Unsupported expressions and calculations exceeding the shared 64-step budget use the row engine. Use `EXPLAIN` to check the selected plan. An ordered calculated projection is reported as `sort, computed projection` or `top n, computed projection`, with `filter` when applicable.
 
 For a bounded page without WITH TIES and with LIMIT + OFFSET less than
 `int.MaxValue`, the engine scans all matching batches and uses a bounded heap to
