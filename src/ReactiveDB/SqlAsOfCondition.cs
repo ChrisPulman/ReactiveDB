@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer<Pair>
 {
     /// <summary>Equality partitions evaluated without allocating composite keys.</summary>
-    private readonly List<(Func<Pair, object?> Read, bool Safe)> _partitions = [];
+    private readonly List<(Func<Pair, object?> Read, bool Safe, SqlCollation? Policy)> _partitions = [];
 
     /// <summary>Order expression for a single input.</summary>
     private Func<Pair, object?>? _order;
@@ -22,12 +22,15 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     /// <summary>Gets the inequality normalized to target-first order.</summary>
     internal AsOfMatch Match { get; private set; }
 
+    /// <summary>Gets the comparison bound to the order operands.</summary>
+    internal IComparer<object?> Order { get; private set; } = null!;
+
     /// <inheritdoc/>
     public bool Equals(Pair x, Pair y)
     {
-        foreach (var (read, _) in _partitions)
+        foreach (var (read, _, policy) in _partitions)
         {
-            if (!SqlJoinKeys.Equal(read(x), read(y)))
+            if (!SqlJoinKeys.Equal(read(x), read(y), policy))
             {
                 return false;
             }
@@ -40,9 +43,9 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     public int GetHashCode(Pair obj)
     {
         HashCode hash = default;
-        foreach (var (read, _) in _partitions)
+        foreach (var (read, _, policy) in _partitions)
         {
-            hash.Add(SqlJoinKeys.Hash(read(obj)));
+            hash.Add(SqlJoinKeys.Hash(read(obj), policy));
         }
 
         return hash.ToHashCode();
@@ -62,10 +65,11 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
                 if (name == shared[^1])
                 {
                     _order = schema.Scope[name];
+                    Order = Comparer<object?>.Create(SqlCollatedReader<Pair>.Compare(_order, _order, SqlComparison.Values));
                 }
                 else
                 {
-                    _partitions.Add((schema.Scope[name], false));
+                    _partitions.Add((schema.Scope[name], false, SqlCollatedReader<Pair>.Policy(schema.Scope[name])));
                 }
             }
 
@@ -87,9 +91,9 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     /// <returns>Partition and order value.</returns>
     internal (Pair Partition, object? Order) Key(Pair row)
     {
-        foreach (var (read, safe) in _partitions)
+        foreach (var (read, safe, policy) in _partitions)
         {
-            if (!safe && read(row) is null)
+            if (SqlJoinKeys.Validate(read(row), policy) is null && !safe)
             {
                 return (row, null);
             }
@@ -238,7 +242,10 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
         object? Read(Pair pair) => pair.Left is null ? right(pair) : left(pair);
         if (symbol is "=" or "IS")
         {
-            _partitions.Add((Read, symbol == "IS"));
+            var firstPolicy = SqlCollatedReader<Pair>.Policy(first);
+            var secondPolicy = SqlCollatedReader<Pair>.Policy(second);
+            var policy = firstPolicy is null && secondPolicy is null ? null : SqlCollation.Resolve(firstPolicy, secondPolicy);
+            _partitions.Add((Read, symbol == "IS", policy));
             return;
         }
 
@@ -248,6 +255,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
             throw new FormatException("Only one ordering comparison is allowed.");
         }
 
+        Order = Comparer<object?>.Create(SqlCollatedReader<Pair>.Compare(first, second, SqlComparison.Values));
         Match = match;
         _order = Read;
     }

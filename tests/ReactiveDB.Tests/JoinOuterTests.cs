@@ -17,6 +17,8 @@ public sealed class JoinOuterTests
             + "FROM range(3) t(cutoff) ORDER BY cutoff";
         await GroupingAssertions.CheckAsync(sql, [[0L, 0L], [1L, 1L], [two, two]]);
         await GroupingAssertions.CheckAsync("SELECT (SELECT COUNT(*) FROM range(1) l(a) JOIN range(3) r(b) ON b=cutoff) FROM range(2) t(cutoff)", [[1L], [1L]]);
+        const string qualified = "SELECT (SELECT COUNT(*) FROM range(1) l(a) JOIN range(3) r(b) ON t.cutoff=r.b) FROM range(2) t(cutoff)";
+        await GroupingAssertions.CheckAsync(qualified, [[1L], [1L]]);
         const string left = "SELECT cutoff, (SELECT COUNT(*) FROM range(1) l(a) LEFT JOIN range(3) r(b) ON b < cutoff) AS n "
             + "FROM range(3) t(cutoff) ORDER BY cutoff";
         await GroupingAssertions.CheckAsync(left, [[0L, 1L], [1L, 1L], [two, two]]);

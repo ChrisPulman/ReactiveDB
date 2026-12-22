@@ -112,10 +112,10 @@ internal static class CatalogQuery
             return (SqlAsOfJoin.Bind(left, right.Rows, schema, (shared, condition, kind), queries?.Outer, token), schema);
         }
 
-        var collated = CollatedCondition(statement, schema, shared, previous, ref condition);
         var test = Predicate(statement, condition, schema, queries);
-        return JoinKeys(schema, shared, condition, collated) is { } names
-            ? (KeyJoin(left, right.Rows, names, shared, kind, token), schema)
+        var keys = JoinKeys(schema, shared, condition);
+        return keys is { } names
+            ? (KeyJoin(left, right.Rows, names, schema.Comparer(shared, names), kind, token), schema)
             : (SqlPredicateJoin.Execute(left, right.Rows, test, kind, token), schema);
     }
 
@@ -142,7 +142,7 @@ internal static class CatalogQuery
     /// <param name="left">Probe rows.</param>
     /// <param name="right">Indexed rows.</param>
     /// <param name="names">Key names and null comparison.</param>
-    /// <param name="shared">Shared keys.</param>
+    /// <param name="comparer">Resolved hash and equality policies.</param>
     /// <param name="kind">Join type.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Matched and preserved rows.</returns>
@@ -150,11 +150,10 @@ internal static class CatalogQuery
         IAsyncEnumerable<object> left,
         IAsyncEnumerable<Row> right,
         (string Left, string Right, bool NullSafe) names,
-        string[] shared,
+        SqlJoinKeys comparer,
         string kind,
         CancellationToken token)
     {
-        var comparer = new SqlJoinKeys(shared, names.NullSafe);
         object LeftKey(object row) => comparer.Read(row, names.Left);
         object RightKey(Row row) => comparer.Read(row, names.Right);
         if (kind is "SEMI" or "ANTI")
@@ -206,21 +205,13 @@ internal static class CatalogQuery
         return collated;
     }
 
-    /// <summary>Resolves direct equality keys for joins without collation policies.</summary>
-    /// <param name="schema">Joined readers.</param>
-    /// <param name="shared">Names shared by both sources.</param>
-    /// <param name="condition">Join condition.</param>
-    /// <param name="collated">Whether comparison needs the expression evaluator.</param>
-    /// <returns>Direct keys or null for predicate execution.</returns>
-    private static (string Left, string Right, bool NullSafe)? JoinKeys(SqlJoinSchema schema, string[] shared, string condition, bool collated)
-    {
-        if (collated)
-        {
-            return null;
-        }
-
-        return shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
-    }
+    /// <summary>Recognizes equality joins with directly addressable keys.</summary>
+    /// <param name="schema">Bound inputs.</param>
+    /// <param name="shared">USING or NATURAL keys.</param>
+    /// <param name="condition">Validated ON clause.</param>
+    /// <returns>Source keys and null semantics, or null for a general predicate.</returns>
+    private static (string Left, string Right, bool NullSafe)? JoinKeys(SqlJoinSchema schema, string[] shared, string condition) =>
+        shared.Length == 0 ? schema.Keys(condition) : (shared[0], shared[0], false);
 
     /// <summary>Validates every condition before enumerating either source.</summary>
     /// <param name="statement">Parsed join.</param>

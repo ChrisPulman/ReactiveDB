@@ -35,6 +35,12 @@ Each row names a case in `TypeFunctionConformanceTests`. The case ID is part of 
 
 Recovery cases verify the catalog declaration and SQL values after journal replay, then again after checkpoint publication and reopen. The inventory describes evidence, not full coverage of every specification overload and carrier.
 
+[Join collation policies](JoinCollations.md) cover direct equality, `USING`
+and `NATURAL` hash join keys, and ASOF ordered and partition keys. The separate
+`SqlCollatedCompositeTests`, `SqlAsOfCollatedPartitionTests` and
+`SqlAsOfTextOrderTests` exercise these policies. R15 remains open for the
+remaining release evidence below.
+
 Byte-size formatting selects the largest available unit that does not exceed the magnitude and truncates to one decimal place toward zero. It reports counts below the first unit in bytes. Binary formatting keeps the existing IEC suffixes; decimal formatting uses powers of 1000 (`kB` through `EB`).
 
 Extended temporal functions work on exact epoch nanoseconds, so they cover the whole stored DATE and TIMESTAMP range rather than the CLR calendar.
