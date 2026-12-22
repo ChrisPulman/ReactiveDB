@@ -132,6 +132,8 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 ## Recorded API evidence
 
+R19 [Avro interchange](AvroInterchange.md) resolves named record, enum and fixed references during streaming import and export. Tests cover independent wire data, namespace isolation, recursive values up to 64 levels and named fields in Iceberg manifests.
+
 R19 now includes named CSV reader options, configurable COPY null markers, redacted conversion errors, signed decimal round trips, full JSON schema discovery and bounded compressed stream reads. [CSV recovery](CsvRecovery.md) allows SQL `read_csv` and `read_csv_auto` with `ignore_errors=true` to skip row-width and conversion failures. `null_padding` fills missing trailing fields. `rejects_limit` caps redacted callback diagnostics only. Malformed quoting remains fatal and reject tables remain unavailable. The [interchange inventory](InterchangeInventory.md) tracks the remaining gaps, including multi-file binding, reject tables and remote upload. R19 remains open.
 
 **R13 ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)).** The

@@ -402,7 +402,7 @@ To send telemetry in standalone Arrow IPC streams of up to 1,024 rows and 1 MiB 
 
 ## Avro import and export
 
-The optional `ReactiveDB.Avro` package reads and writes Avro object container files with uncompressed and deflate blocks. See the [Avro interchange guide](docs/AvroInterchange.md) for examples and limitations.
+The optional `ReactiveDB.Avro` package reads and writes Avro object container files with uncompressed and deflate blocks. Both directions support reuse of named record, enum and fixed schemas and bounded recursive values. See the [Avro interchange guide](docs/AvroInterchange.md) for examples and limitations.
 
 ## Live databases
 
