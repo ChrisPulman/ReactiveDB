@@ -13,9 +13,15 @@ internal static class SqlUnnestSyntax
 {
     /// <summary>List expansion or positional enumeration.</summary>
     internal static readonly Regex Calls = new(
-        @"'(?:[^']|'')*'|\b(?:UNNEST|GENERATE_SUBSCRIPTS)\s*\(",
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|\b(?:UNNEST|GENERATE_SUBSCRIPTS)\s*\(""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Default list element label.</summary>
+    private const string ValuesFunction = "unnest";
+
+    /// <summary>Default subscript label.</summary>
+    private const string PositionFunction = "generate_subscripts";
 
     /// <summary>Group containing the order clause.</summary>
     private const string OrderClause = "order";
@@ -28,7 +34,7 @@ internal static class SqlUnnestSyntax
 
     /// <summary>Table calls outside string literals.</summary>
     private static readonly Regex Relations = new(
-        @"'(?:[^']|'')*'|\b(?:FROM|JOIN)\s+UNNEST\s*\(",
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|(?:\b(?:FROM|JOIN)\s+|,\s*)(?:LATERAL\s+)?(?:UNNEST|GENERATE_SUBSCRIPTS)\s*\(""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -37,7 +43,7 @@ internal static class SqlUnnestSyntax
     /// <returns>Statement with table aliases and column lists preserved.</returns>
     internal static string Tables(string sql)
     {
-        if (!sql.Contains("unnest", StringComparison.OrdinalIgnoreCase))
+        if (!sql.Contains(ValuesFunction, StringComparison.OrdinalIgnoreCase) && !sql.Contains(PositionFunction, StringComparison.OrdinalIgnoreCase))
         {
             return sql;
         }
@@ -46,16 +52,18 @@ internal static class SqlUnnestSyntax
         StringBuilder? result = null;
         foreach (var token in Relations.EnumerateMatches(sql))
         {
-            if (sql[token.Index] == '\'')
+            if (token.Index < offset || !IsRelation(sql, token.Index))
             {
                 continue;
             }
 
             var end = SqlNesting.Close(sql, token.Index + token.Length);
             var prefix = sql.AsSpan(token.Index, token.Length);
-            var call = token.Index + prefix.IndexOf("UNNEST", StringComparison.OrdinalIgnoreCase);
+            var unnest = prefix.IndexOf("UNNEST", StringComparison.OrdinalIgnoreCase);
+            var name = unnest >= 0 ? ValuesFunction : PositionFunction;
+            var call = token.Index + (unnest >= 0 ? unnest : prefix.IndexOf("GENERATE_SUBSCRIPTS", StringComparison.OrdinalIgnoreCase));
             result ??= new();
-            _ = result.Append(sql, offset, call - offset).Append("(SELECT ").Append(sql, call, end - call + 1).Append(" AS unnest)");
+            _ = result.Append(sql, offset, call - offset).Append("(SELECT ").Append(sql, call, end - call + 1).Append(" AS ").Append(name).Append(')');
             offset = end + 1;
         }
 
@@ -67,11 +75,11 @@ internal static class SqlUnnestSyntax
     /// <returns>Whether a call occurs outside a literal.</returns>
     internal static bool Required(string text)
     {
-        if (text.Contains("unnest", StringComparison.OrdinalIgnoreCase) || text.Contains("generate_subscripts", StringComparison.OrdinalIgnoreCase))
+        if (text.Contains(ValuesFunction, StringComparison.OrdinalIgnoreCase) || text.Contains(PositionFunction, StringComparison.OrdinalIgnoreCase))
         {
             foreach (var call in Calls.EnumerateMatches(text))
             {
-                if (text[call.Index] != '\'')
+                if (text[call.Index] is not ('\'' or '"'))
                 {
                     return true;
                 }
@@ -137,4 +145,11 @@ internal static class SqlUnnestSyntax
         var offset = groups[OffsetClause].Success ? $" OFFSET {groups[OffsetClause].Value}" : string.Empty;
         return SqlGrammar.Parse($"SELECT {modifier}* FROM expanded{order}{limit}{offset}");
     }
+
+    /// <summary>Distinguishes FROM-list commas from commas in expressions.</summary>
+    /// <param name="sql">SQL statement.</param>
+    /// <param name="index">Matched token start.</param>
+    /// <returns>Whether the match begins a relation.</returns>
+    private static bool IsRelation(string sql, int index) =>
+        sql[index] is not ('\'' or '"') && (sql[index] != ',' || SqlNesting.InSourceList(sql.AsSpan(0, index)));
 }

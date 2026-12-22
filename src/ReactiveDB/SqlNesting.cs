@@ -50,7 +50,7 @@ internal static class SqlNesting
 
     /// <summary>Skips literals while locating a derived table source.</summary>
     private static readonly Regex Source = new(
-        @"'(?:[^']|'')*'|(?:\bFROM|\bJOIN(?:\s+LATERAL)?|,\s*LATERAL)\s*\(",
+        @"'(?:[^']|'')*'|(?:(?:\bFROM|\bJOIN)(?:\s+LATERAL)?|,\s*LATERAL)\s*\(",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

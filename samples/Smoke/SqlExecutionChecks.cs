@@ -15,6 +15,7 @@ internal static class SqlExecutionChecks
     internal static async Task<bool> VerifyAsync(Database database) =>
         await WriteRetryChecks.VerifyAsync().ConfigureAwait(false)
         && await MacroScopeChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await ListUnnestChecks.VerifyAsync(database).ConfigureAwait(false)
         && await ExtendedMathChecks.VerifyAsync(database).ConfigureAwait(false)
         && await WindowOrdinalChecks.VerifyAsync(database).ConfigureAwait(false)
         && await VectorizedMembershipChecks.VerifyAsync(database).ConfigureAwait(false)

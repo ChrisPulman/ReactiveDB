@@ -9,15 +9,15 @@ namespace ReactiveDB;
 /// <summary>Connects dependent table functions to the ordinary lateral relation binder.</summary>
 internal static class SqlLateralSources
 {
-    /// <summary>Finds candidate join inputs outside quoted SQL values and identifiers.</summary>
-    private static readonly Regex Inputs = new(
-        """'(?:[^']|'')*'|"(?:[^"]|"")*"|(?:\bJOIN|,)\s*(?<lateral>LATERAL\s+)?(?<call>(?:(?<json>json_each|json_tree)|range|generate_series)\s*\()""",
+    /// <summary>Moves source ordinality into the generated relation.</summary>
+    internal static readonly Regex Ordinality = new(
+        @"\A\s+WITH\s+ORDINALITY\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
-    /// <summary>Moves source ordinality into the generated relation.</summary>
-    private static readonly Regex Ordinality = new(
-        @"\A\s+WITH\s+ORDINALITY\b",
+    /// <summary>Finds candidate join inputs outside quoted SQL values and identifiers.</summary>
+    private static readonly Regex Inputs = new(
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|(?:\bJOIN|,)\s*(?<lateral>LATERAL\s+)?(?<call>(?:(?<json>json_each|json_tree)|range|generate_series)\s*\()""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
