@@ -1,21 +1,27 @@
 # Iceberg snapshot history
 
-The `ReactiveDB.Iceberg` package selects snapshots from caller-owned Iceberg metadata JSON streams. Use `ReadReferenceAsync` for a branch or tag and `ReadSnapshotAtAsync` for the table history at a given instant. Both return `Task<IcebergSnapshot?>` and accept a `CancellationToken`. The examples assume a `cancellationToken` supplied by the caller and standard .NET implicit usings. Open a fresh metadata stream for each selection.
+The `ReactiveDB.Iceberg` package selects snapshots from caller-owned Iceberg metadata JSON streams. Use `ReadReferenceAsync` for a branch or tag and `ReadSnapshotAtAsync` for the table history at a given instant. Both return `Task<IcebergSnapshot?>` and accept a `CancellationToken`. The examples use standard .NET implicit usings. Open a fresh metadata stream for each selection.
 
 ## Select a branch or tag
 
 ```csharp
 using ReactiveDB;
 
-using var metadata = File.OpenRead("metadata.json");
-IcebergSnapshot? snapshot = await IcebergTable.ReadReferenceAsync(
-    metadata,
-    "release",
-    cancellationToken);
-
-if (snapshot is not null)
+public static class ReleaseReference
 {
-    Console.WriteLine($"Snapshot {snapshot.SnapshotId}");
+    public static async Task ReadAsync(CancellationToken cancellationToken)
+    {
+        using var metadata = File.OpenRead("metadata.json");
+        IcebergSnapshot? snapshot = await IcebergTable.ReadReferenceAsync(
+            metadata,
+            "release",
+            cancellationToken);
+
+        if (snapshot is not null)
+        {
+            Console.WriteLine($"Snapshot {snapshot.SnapshotId}");
+        }
+    }
 }
 ```
 
@@ -26,16 +32,22 @@ Reference names are case-sensitive. Both branch and tag references select the sn
 ```csharp
 using ReactiveDB;
 
-var instant = new DateTimeOffset(2025, 1, 15, 12, 0, 0, TimeSpan.Zero);
-using var metadata = File.OpenRead("metadata.json");
-IcebergSnapshot? snapshot = await IcebergTable.ReadSnapshotAtAsync(
-    metadata,
-    instant,
-    cancellationToken);
-
-if (snapshot is null)
+public static class HistoricalSnapshot
 {
-    Console.WriteLine("No retained log entry covers that instant.");
+    public static async Task ReadAsync(CancellationToken cancellationToken)
+    {
+        var instant = new DateTimeOffset(2025, 1, 15, 12, 0, 0, TimeSpan.Zero);
+        using var metadata = File.OpenRead("metadata.json");
+        IcebergSnapshot? snapshot = await IcebergTable.ReadSnapshotAtAsync(
+            metadata,
+            instant,
+            cancellationToken);
+
+        if (snapshot is null)
+        {
+            Console.WriteLine("No retained log entry covers that instant.");
+        }
+    }
 }
 ```
 
@@ -48,20 +60,26 @@ The selection methods read metadata only. Pass a non-null snapshot to `ReadDataF
 ```csharp
 using ReactiveDB;
 
-using var metadata = File.OpenRead("metadata.json");
-var snapshot = await IcebergTable.ReadReferenceAsync(metadata, "main", cancellationToken);
-
-if (snapshot is not null)
+public static class MainFiles
 {
-    static ValueTask<Stream> OpenPath(string path, CancellationToken token)
+    public static async Task ReadAsync(CancellationToken cancellationToken)
     {
-        token.ThrowIfCancellationRequested();
-        return ValueTask.FromResult<Stream>(File.OpenRead(path));
-    }
+        using var metadata = File.OpenRead("metadata.json");
+        var snapshot = await IcebergTable.ReadReferenceAsync(metadata, "main", cancellationToken);
 
-    await foreach (var file in IcebergTable.ReadDataFilesAsync(snapshot, OpenPath, cancellationToken))
-    {
-        Console.WriteLine(file.Path);
+        if (snapshot is not null)
+        {
+            static ValueTask<Stream> OpenPath(string path, CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                return ValueTask.FromResult<Stream>(File.OpenRead(path));
+            }
+
+            await foreach (var file in IcebergTable.ReadDataFilesAsync(snapshot, OpenPath, cancellationToken))
+            {
+                Console.WriteLine(file.Path);
+            }
+        }
     }
 }
 ```
