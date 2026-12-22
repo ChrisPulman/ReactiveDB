@@ -66,7 +66,7 @@ public sealed class ParquetPruningTests
     /// <summary>Fixture equality operand.</summary>
     private const int Wire42 = 42;
 
-    /// <summary>Compares optimized SQL with a deliberately unsupported equivalent form.</summary>
+    /// <summary>Compares optimized SQL with explicit full scanning.</summary>
     /// <returns>Verification task.</returns>
     [Test]
     public async Task SkipsOnlyExcludedData()
@@ -82,7 +82,7 @@ public sealed class ParquetPruningTests
         await Assert.That(selected[0]).IsEqualTo(Wire42);
         var optimizedBytes = stream.ReadBytes;
         selected.Clear();
-        await foreach (var row in stream.QueryParquetAsync("SELECT x FROM read_parquet('input') WHERE (x = 42)", default))
+        await foreach (var row in stream.QueryParquetAsync(EqualityQuery, null, new ParquetScanOptions { EnableRowGroupPruning = false }, default))
         {
             selected.Add(row["x"]);
         }
@@ -159,6 +159,27 @@ public sealed class ParquetPruningTests
         await Assert.That(count).IsEqualTo(1);
     }
 
+    /// <summary>Ignores misplaced statistics instead of excluding either data page.</summary>
+    /// <returns>Verification task.</returns>
+    [Test]
+    public async Task IgnoresStatisticsAtIndexOffsetField()
+    {
+        await using var stream = Fixture(mutate: static metadata =>
+        {
+            foreach (var item in (List<object>)metadata[Wire4])
+            {
+                var chunk = (Dictionary<int, object>)((List<object>)((Dictionary<int, object>)item)[1])[0];
+                var detail = (Dictionary<int, object>)chunk[Wire3];
+                detail[Wire10] = detail[Wire12];
+                _ = detail.Remove(Wire12);
+            }
+        });
+        await Assert.That(await CountQuery(stream, EqualityQuery)).IsEqualTo(1);
+        var enabledBytes = stream.ReadBytes;
+        await Assert.That(await CountQuery(stream, EqualityQuery, false)).IsEqualTo(1);
+        await Assert.That(stream.ReadBytes - enabledBytes).IsEqualTo(enabledBytes);
+    }
+
     /// <summary>Exercises fail-open metadata guards through the public SQL reader.</summary>
     /// <returns>Verification task.</returns>
     [Test]
@@ -174,14 +195,14 @@ public sealed class ParquetPruningTests
             static m => Field(m)[Wire6] = Wire17,
             static m => Field(m)[Wire10] = new Dictionary<int, object> { [Wire10] = new Dictionary<int, object> { [1] = Wire32, [Wire2] = true } },
             static m => Detail(m)[1] = 1L,
-            static m => ((Dictionary<int, object>)Detail(m)[Wire10])[Wire6] = Array.Empty<byte>(),
-            static m => ((Dictionary<int, object>)Detail(m)[Wire10])[Wire7] = 0,
-            static m => ((Dictionary<int, object>)Detail(m)[Wire10])[Wire8] = 0,
-            static m => ((Dictionary<int, object>)Detail(m)[Wire10])[Wire7] = false,
-            static m => ((Dictionary<int, object>)Detail(m)[Wire10])[Wire8] = false,
-            static m => Detail(m)[Wire10] = new Dictionary<int, object>(),
-            static m => Detail(m)[Wire10] = 0,
-            static m => Detail(m)[Wire10] = new Dictionary<int, object> { [Wire7] = true, [Wire8] = true },
+            static m => ((Dictionary<int, object>)Detail(m)[Wire12])[Wire6] = Array.Empty<byte>(),
+            static m => ((Dictionary<int, object>)Detail(m)[Wire12])[Wire7] = 0,
+            static m => ((Dictionary<int, object>)Detail(m)[Wire12])[Wire8] = 0,
+            static m => ((Dictionary<int, object>)Detail(m)[Wire12])[Wire7] = false,
+            static m => ((Dictionary<int, object>)Detail(m)[Wire12])[Wire8] = false,
+            static m => Detail(m)[Wire12] = new Dictionary<int, object>(),
+            static m => Detail(m)[Wire12] = 0,
+            static m => Detail(m)[Wire12] = new Dictionary<int, object> { [Wire7] = true, [Wire8] = true },
         ];
         foreach (var mutation in mutations)
         {
@@ -249,7 +270,7 @@ public sealed class ParquetPruningTests
                 detail[1] = Wire2;
                 var bytes = new byte[sizeof(long)];
                 BinaryPrimitives.WriteInt64LittleEndian(bytes, 1);
-                detail[Wire10] = new Dictionary<int, object> { [Wire5] = bytes, [Wire6] = bytes, [Wire7] = true, [Wire8] = true };
+                detail[Wire12] = new Dictionary<int, object> { [Wire5] = bytes, [Wire6] = bytes, [Wire7] = true, [Wire8] = true };
             }
         });
         await Assert.That(await CountQuery(stream, EqualityQuery)).IsEqualTo(0);
@@ -274,7 +295,7 @@ public sealed class ParquetPruningTests
             var predicate = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"x {operation} {value}");
             var optimized = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}");
             var bytes = stream.ReadBytes;
-            var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE ({predicate})");
+            var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}", false);
             await Assert.That(optimized).IsEqualTo(residual);
             if (optimized < Wire2)
             {
@@ -295,7 +316,7 @@ public sealed class ParquetPruningTests
                 await using var stream = Fixture(nullable: true);
                 var predicate = $"x {operation} {value}";
                 var optimized = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}");
-                var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE ({predicate})");
+                var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}", false);
                 await Assert.That(optimized).IsEqualTo(residual);
             }
         }
@@ -315,12 +336,12 @@ public sealed class ParquetPruningTests
             {
                 await using var stream = Fixture(scenario: scenario, mutate: static metadata =>
                 {
-                    var stats = (Dictionary<int, object>)Detail(metadata)[Wire10];
+                    var stats = (Dictionary<int, object>)Detail(metadata)[Wire12];
                     stats[Wire5] = BitConverter.GetBytes(Wire42);
                 });
                 var predicate = $"x {operation} {value}";
                 var optimized = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}");
-                var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE ({predicate})");
+                var residual = await CountQuery(stream, $"SELECT x FROM read_parquet('input') WHERE {predicate}", false);
                 await Assert.That(optimized).IsEqualTo(residual);
             }
         }
@@ -331,52 +352,13 @@ public sealed class ParquetPruningTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static Stream CreateExactFixture() => Fixture();
 
-    /// <summary>Gets first column chunk.</summary>
-    /// <param name="metadata">Footer.</param>
-    /// <returns>Chunk.</returns>
-    private static Dictionary<int, object> Chunk(Dictionary<int, object> metadata)
-    {
-        var group = (Dictionary<int, object>)((List<object>)metadata[Wire4])[0];
-        return (Dictionary<int, object>)((List<object>)group[1])[0];
-    }
-
-    /// <summary>Gets fixture leaf metadata.</summary>
-    /// <param name="metadata">Footer.</param>
-    /// <returns>Leaf.</returns>
-    private static Dictionary<int, object> Field(Dictionary<int, object> metadata) => (Dictionary<int, object>)((List<object>)metadata[Wire2])[1];
-
-    /// <summary>Gets first chunk metadata.</summary>
-    /// <param name="metadata">Footer.</param>
-    /// <returns>Chunk detail.</returns>
-    private static Dictionary<int, object> Detail(Dictionary<int, object> metadata)
-    {
-        var group = (Dictionary<int, object>)((List<object>)metadata[Wire4])[0];
-        var chunk = (Dictionary<int, object>)((List<object>)group[1])[0];
-        return (Dictionary<int, object>)chunk[Wire3];
-    }
-
-    /// <summary>Counts materialized query rows.</summary>
-    /// <param name="stream">File.</param>
-    /// <param name="sql">Query.</param>
-    /// <returns>Row count.</returns>
-    private static async Task<int> CountQuery(Stream stream, string sql)
-    {
-        var count = 0;
-        await foreach (var row in stream.QueryParquetAsync(sql, default))
-        {
-            count += row.Count;
-        }
-
-        return count;
-    }
-
     /// <summary>Creates two independent required integer pages and exact footer bounds.</summary>
     /// <param name="exact">Whether bounds are exact.</param>
     /// <param name="scenario">Statistics mutation.</param>
     /// <param name="mutate">Optional footer mutation.</param>
     /// <param name="nullable">Include optional values and an all-null row group.</param>
     /// <returns>Seekable file.</returns>
-    private static CountingStream Fixture(bool exact = true, int scenario = 0, Action<Dictionary<int, object>>? mutate = null, bool nullable = false)
+    internal static CountingStream Fixture(bool exact = true, int scenario = 0, Action<Dictionary<int, object>>? mutate = null, bool nullable = false)
     {
         var stream = new CountingStream();
         stream.Write("PAR1"u8);
@@ -405,7 +387,7 @@ public sealed class ParquetPruningTests
             var detail = new Dictionary<int, object>
             {
                 [1] = 1, [Wire3] = new List<object> { "x"u8.ToArray() }, [Wire4] = 0,
-                [Wire5] = 1L, [Wire7] = (long)page.Length, [Wire9] = offset, [Wire10] = stats,
+                [Wire5] = 1L, [Wire7] = (long)page.Length, [Wire9] = offset, [Wire12] = stats,
             };
             groups.Add(new Dictionary<int, object> { [1] = new List<object> { new Dictionary<int, object> { [Wire3] = detail } }, [Wire3] = 1L });
         }
@@ -425,6 +407,46 @@ public sealed class ParquetPruningTests
         stream.Write(length);
         stream.Write("PAR1"u8);
         return stream;
+    }
+
+    /// <summary>Gets first column chunk.</summary>
+    /// <param name="metadata">Footer.</param>
+    /// <returns>Chunk.</returns>
+    private static Dictionary<int, object> Chunk(Dictionary<int, object> metadata)
+    {
+        var group = (Dictionary<int, object>)((List<object>)metadata[Wire4])[0];
+        return (Dictionary<int, object>)((List<object>)group[1])[0];
+    }
+
+    /// <summary>Gets fixture leaf metadata.</summary>
+    /// <param name="metadata">Footer.</param>
+    /// <returns>Leaf.</returns>
+    private static Dictionary<int, object> Field(Dictionary<int, object> metadata) => (Dictionary<int, object>)((List<object>)metadata[Wire2])[1];
+
+    /// <summary>Gets first chunk metadata.</summary>
+    /// <param name="metadata">Footer.</param>
+    /// <returns>Chunk detail.</returns>
+    private static Dictionary<int, object> Detail(Dictionary<int, object> metadata)
+    {
+        var group = (Dictionary<int, object>)((List<object>)metadata[Wire4])[0];
+        var chunk = (Dictionary<int, object>)((List<object>)group[1])[0];
+        return (Dictionary<int, object>)chunk[Wire3];
+    }
+
+    /// <summary>Counts materialized query rows.</summary>
+    /// <param name="stream">File.</param>
+    /// <param name="sql">Query.</param>
+    /// <param name="pruning">Whether row group pruning is enabled.</param>
+    /// <returns>Row count.</returns>
+    private static async Task<int> CountQuery(Stream stream, string sql, bool pruning = true)
+    {
+        var count = 0;
+        await foreach (var row in stream.QueryParquetAsync(sql, null, new ParquetScanOptions { EnableRowGroupPruning = pruning }, default))
+        {
+            count += row.Count;
+        }
+
+        return count;
     }
 
     /// <summary>Encodes an independent optional integer page with one definition level.</summary>
@@ -589,7 +611,7 @@ public sealed class ParquetPruningTests
     }
 
     /// <summary>Counts physical reads for group exclusion verification.</summary>
-    private sealed class CountingStream : MemoryStream
+    internal sealed class CountingStream : MemoryStream
     {
         /// <summary>Gets bytes read through asynchronous reads.</summary>
         public long ReadBytes { get; private set; }

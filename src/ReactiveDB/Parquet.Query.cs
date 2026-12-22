@@ -35,7 +35,7 @@ public static partial class Parquet
     /// <exception cref="FormatException">The stream reference is missing.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryParquetAsync(Stream source, string sql, CancellationToken cancellationToken) =>
-        QueryParquetCore(source, sql, null, cancellationToken);
+        QueryParquetCore(source, sql, null, null, cancellationToken);
 
     /// <summary>Queries a Parquet stream with independent read limits for each enumeration.</summary>
     /// <param name="source">Readable seekable input that remains open.</param>
@@ -53,13 +53,35 @@ public static partial class Parquet
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(limits);
-        return QueryParquetCore(source, sql, limits, cancellationToken);
+        return QueryParquetCore(source, sql, limits, null, cancellationToken);
+    }
+
+    /// <summary>Queries a Parquet stream with optional read limits and scan controls.</summary>
+    /// <param name="source">Readable seekable input that remains open.</param>
+    /// <param name="sql">The SELECT query.</param>
+    /// <param name="limits">Optional file size and cumulative decode limits.</param>
+    /// <param name="options">Row group scan controls and observer.</param>
+    /// <param name="cancellationToken">Cancels reading and querying.</param>
+    /// <returns>The selected rows.</returns>
+    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+    /// <exception cref="FormatException">The stream reference is missing or invalid.</exception>
+    /// <exception cref="InvalidDataException">Enumeration exceeds a configured limit.</exception>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryParquetAsync(
+        Stream source,
+        string sql,
+        ParquetReadLimits? limits,
+        ParquetScanOptions options,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return QueryParquetCore(source, sql, limits, options, cancellationToken);
     }
 
     /// <summary>Validates the input and binds a data or metadata query.</summary>
     /// <param name="source">Readable seekable stream.</param>
     /// <param name="sql">The SELECT query.</param>
     /// <param name="limits">Optional read limits.</param>
+    /// <param name="options">Optional scan controls.</param>
     /// <param name="cancellationToken">Cancels reading and querying.</param>
     /// <returns>The selected rows.</returns>
     /// <exception cref="ArgumentNullException">SQL is null.</exception>
@@ -68,6 +90,7 @@ public static partial class Parquet
         Stream source,
         string sql,
         ParquetReadLimits? limits,
+        ParquetScanOptions? options,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sql);
@@ -79,7 +102,7 @@ public static partial class Parquet
             "PARQUET_FILE_METADATA" => QueryMetadataAsync(source, bound, true, limits, cancellationToken),
             "PARQUET_METADATA" => QueryMetadataAsync(source, bound, false, limits, cancellationToken),
             "PARQUET_SCHEMA" or "PARQUET_KV_METADATA" => throw new FormatException("Use the dedicated metadata query API."),
-            _ => ExecuteParquetQueryAsync(source, bound, limits, cancellationToken),
+            _ => ExecuteParquetQueryAsync(source, bound, limits, options, cancellationToken),
         };
     }
 
@@ -158,17 +181,19 @@ public static partial class Parquet
     /// <param name="source">The input stream.</param>
     /// <param name="sql">The bound query.</param>
     /// <param name="limits">Optional read limits.</param>
+    /// <param name="options">Optional scan controls.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The query rows.</returns>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ExecuteParquetQueryAsync(
         Stream source,
         string sql,
         ParquetReadLimits? limits,
+        ParquetScanOptions? options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var context = await PrepareReadAsync(source, limits, cancellationToken).ConfigureAwait(false);
         var (schema, schemaRows, plan) = context.Layout;
-        var exclude = plan is null ? PlanGroupExclusion(context.Footer.Metadata, schema, sql) : null;
+        var exclude = GroupFilter(context, sql, options, cancellationToken);
         var projection = plan is null ? null : PlanNestedProjection(schemaRows, plan, sql);
         var rows = ReadRowsAsync(source, cancellationToken, exclude, projection, context);
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);

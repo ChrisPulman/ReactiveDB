@@ -7,21 +7,54 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks SQL resource accounting after group and field selection.</summary>
 public sealed class ParquetSqlLimitTests
 {
-    /// <summary>Exact integer bounds exclude the first row group, while residual predicates require both.</summary>
+    /// <summary>Exact bounds exclude the first group, while disabled pruning and broad bounds require both.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
     public async Task ChargesRetainedGroupsBeforeResidualFiltering()
     {
         const int expected = 42;
         const string equality = "SELECT x FROM read_parquet('input') WHERE x = 42";
-        const string fallback = "SELECT x FROM read_parquet('input') WHERE (x = 42)";
         const string both = "SELECT x FROM read_parquet('input') WHERE x > 0";
         await using var input = ParquetPruningTests.CreateExactFixture();
         var limits = new ParquetReadLimits(input.Length, 1, 1, sizeof(int));
         var row = await input.QueryParquetAsync(equality, limits, default).SingleAsync();
         await Assert.That(row["x"]).IsEqualTo(expected);
         await Assert.That(async () => await input.QueryParquetAsync(both, limits, default).ToArrayAsync()).Throws<InvalidDataException>();
-        await Assert.That(async () => await Parquet.QueryParquetAsync(input, fallback, limits, default).ToArrayAsync()).Throws<InvalidDataException>();
+        var disabled = new ParquetScanOptions { EnableRowGroupPruning = false };
+        await Assert.That(async () => await input.QueryParquetAsync(equality, limits, disabled, CancellationToken.None).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Charges only retained row groups for supported compound and parenthesized predicates.</summary>
+    /// <param name="predicate">Predicate selecting only the second group.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("(x = 42)")]
+    [Arguments("x >= 40 AND x < 50")]
+    [Arguments("x = 42 OR x = 43")]
+    [Arguments("(x = 1 AND x > 10) OR x = 42")]
+    public async Task CompoundPruningRespectsLimits(string predicate)
+    {
+        const int expected = 42;
+        await using var input = ParquetPruningTests.CreateExactFixture();
+        var limits = new ParquetReadLimits(input.Length, 1, 1, sizeof(int));
+        var visits = new List<(int Index, bool Skipped)>();
+        var options = new ParquetScanOptions { RowGroupVisited = (index, skipped) => visits.Add((index, skipped)) };
+        var sql = $"SELECT x FROM read_parquet('input') WHERE {predicate}";
+        var row = await input.QueryParquetAsync(sql, limits, options, CancellationToken.None).SingleAsync();
+        await Assert.That(row["x"]).IsEqualTo(expected);
+        await Assert.That(visits.SequenceEqual([(0, true), (1, false)])).IsTrue();
+    }
+
+    /// <summary>Rejects a compound predicate that retains both groups under a one-group budget.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task CompoundWithBothGroupsExceedsLimit()
+    {
+        const string sql = "SELECT x FROM read_parquet('input') WHERE x = 1 OR x = 42";
+        await using var input = ParquetPruningTests.CreateExactFixture();
+        var limits = new ParquetReadLimits(input.Length, 1, 1, sizeof(int));
+        var options = new ParquetScanOptions { EnableRowGroupPruning = true };
+        await Assert.That(async () => await input.QueryParquetAsync(sql, limits, options, CancellationToken.None).ToArrayAsync()).Throws<InvalidDataException>();
     }
 
     /// <summary>Only selected leaves count against the physical value budget.</summary>
