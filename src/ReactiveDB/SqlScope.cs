@@ -38,24 +38,32 @@ internal sealed class SqlScope(
     /// <summary>Gets a value indicating whether this statement references a sequence function.</summary>
     internal bool HasSequences => sequences is not null;
 
-    /// <summary>Chooses the direct path or builds a scoped query.</summary>
+    /// <summary>Normalizes a standalone query before binding it to a stream.</summary>
     /// <param name="sql">Query text.</param>
     /// <param name="binder">Physical table binder.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <returns>Reusable result stream.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static SqlResult Execute(string sql, Func<Match, SqlResult> binder, CancellationToken token) =>
+        ExecuteNormalized(SqlComments.Normalize(sql), binder, null, null, null, token);
+
+    /// <summary>Chooses the direct path or builds a scoped query after comment and literal processing.</summary>
+    /// <param name="sql">Query text.</param>
+    /// <param name="binder">Physical table binder.</param>
     /// <param name="sequences">Optional sequence bindings.</param>
     /// <param name="started">Transaction start when available.</param>
     /// <param name="bindings">Captured extension services.</param>
+    /// <param name="token">Query cancellation.</param>
     /// <returns>Reusable result stream.</returns>
-    internal static SqlResult Execute(
+    internal static SqlResult ExecuteNormalized(
         string sql,
         Func<Match, SqlResult> binder,
-        CancellationToken token,
-        SqlSequenceBindings? sequences = null,
-        SqlTransactionContext? started = default,
-        SqlStatementBindings? bindings = null)
+        SqlSequenceBindings? sequences,
+        SqlTransactionContext? started,
+        SqlStatementBindings? bindings,
+        CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(sql);
-        sql = SqlComments.Normalize(sql);
         var time = SqlClock.Bind(sql, started);
         sql = SqlQueryTable.Rewrite(sql);
         sql = SqlLateralSources.Expand(SqlUnnestSyntax.Tables(SqlRegexRows.Rewrite(SqlRepeatRow.Rewrite(sql))));

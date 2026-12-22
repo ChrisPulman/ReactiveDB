@@ -69,7 +69,7 @@ internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedD
     /// <param name="fallback">Primary resolver.</param>
     /// <returns>Composite resolver.</returns>
     internal Func<string, ISqlSource> Wrap(Func<string, ISqlSource> fallback) =>
-        name => _sources.TryGetValue(name, out var source) ? source : fallback(name);
+        name => _sources.TryGetValue(name, out var source) ? source : ResolveMetadata(name, fallback);
 
     /// <summary>Resolves an explicit catalog while retaining access to the original primary snapshot.</summary>
     /// <param name="catalog">Catalog alias.</param>
@@ -82,5 +82,20 @@ internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedD
         }
 
         return bindings.TryGetValue(catalog, out var database) ? Capture(database) : null;
+    }
+
+    /// <summary>Attaches the statement route only to connection-scoped metadata sources.</summary>
+    /// <param name="name">Requested source name.</param>
+    /// <param name="fallback">Selected catalog resolver.</param>
+    /// <returns>The bound relation.</returns>
+    private ISqlSource ResolveMetadata(string name, Func<string, ISqlSource> fallback)
+    {
+        if (!name.StartsWith("information_schema.reactivedb_", StringComparison.OrdinalIgnoreCase))
+        {
+            return fallback(name);
+        }
+
+        var snapshot = Active;
+        return new SqlInformation(name, snapshot.Tables, snapshot.Sequences, snapshot.Definitions) { Discovery = this };
     }
 }

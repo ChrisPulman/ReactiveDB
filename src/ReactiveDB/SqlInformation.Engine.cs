@@ -9,6 +9,15 @@ namespace ReactiveDB;
 /// <summary>Binds engine metadata to the statement snapshot.</summary>
 internal sealed partial class SqlInformation
 {
+    /// <summary>Names exposed by the active schema.</summary>
+    private static readonly SqlMetadata TableListing = new("name");
+
+    /// <summary>All visible relations and their field descriptions.</summary>
+    private static readonly SqlMetadata ExpandedListing = new("database schema name column_names column_types temporary");
+
+    /// <summary>Runtime identity without version or source details.</summary>
+    private static readonly SqlMetadata PlatformMetadata = new("platform");
+
     /// <summary>Table metadata in publication order.</summary>
     private static readonly SqlMetadata NativeTables = new(
         "database_name database_oid schema_name schema_oid table_name table_oid comment tags internal temporary has_primary_key estimated_size "
@@ -21,6 +30,9 @@ internal sealed partial class SqlInformation
 
     /// <summary>Read-only catalog entry points using the current capture and connection.</summary>
     private static readonly Dictionary<string, Func<SqlInformation, SqlConnectionRandom?, Match, CancellationToken, SqlResult>> EngineSources = CreateEngineSources();
+
+    /// <summary>Gets the connection-local catalog bindings captured for a discovery query.</summary>
+    internal SqlAttachmentRoute? Discovery { get; init; }
 
     /// <summary>Creates deferred binders without evaluating source definitions during initialization.</summary>
     /// <returns>Catalog function registry.</returns>
@@ -41,7 +53,12 @@ internal sealed partial class SqlInformation
         ["REACTIVEDB_VERSION"] = static (_, _, statement, token) => VersionMetadata.Bind(VersionRows(token), statement, token),
         ["REACTIVEDB_KEYWORDS"] = static (_, _, statement, token) => KeywordsMetadata.Bind(KeywordsRows(token), statement, token),
         ["REACTIVEDB_TYPES"] = static (_, _, statement, token) => TypesMetadata.Bind(TypesRows(token), statement, token),
-        ["REACTIVEDB_DATABASES"] = static (_, _, statement, token) => DatabasesMetadata.Bind(DatabasesRows(token), statement, token),
+        ["REACTIVEDB_DATABASES"] = static (info, _, statement, token) => DatabasesMetadata.Bind(info.DatabasesRows(token), statement, token),
+        ["REACTIVEDB_PRAGMA_DATABASE_LIST"] = static (info, _, statement, token) => DatabaseListMetadata.Bind(info.DatabaseListRows(token), statement, token),
+        ["REACTIVEDB_PRAGMA_SHOW_TABLES"] = static (info, _, statement, token) => TableListing.Bind(info.TableNames(info.Discovery?.ListingSchema ?? Schema), statement, token),
+        ["REACTIVEDB_PRAGMA_SHOW_TABLES_EXPANDED"] = static (info, _, statement, token) => ExpandedListing.Bind(info.Discovery?.ExpandedTables(token) ?? info.AllTables(), statement, token),
+        ["REACTIVEDB_PRAGMA_VERSION"] = static (_, _, statement, token) => VersionMetadata.Bind(VersionRows(token), statement, token),
+        ["REACTIVEDB_PRAGMA_PLATFORM"] = static (_, _, statement, token) => PlatformMetadata.Bind([[System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier]], statement, token),
     };
 
     /// <summary>Binds a catalog query before scanning metadata, including empty relations.</summary>

@@ -73,3 +73,18 @@ See [Catalog functions](CatalogFunctions.md) and [Schemas](Schemas.md) for relat
 Use object identifiers to join metadata within one captured snapshot. Retain database, schema and object names for later queries because ordinal identifiers can change when objects are created or dropped. Column indexes start at zero. The standard `information_schema.columns.ordinal_position` starts at one.
 
 The catalog describes the embedded database. The reported counts and SQL text are useful for exploration. Use a database backup to preserve a complete schema and its data.
+
+## Database and PRAGMA discovery
+
+`reactivedb_databases()` includes the primary database and the connection's attached aliases, together with their read-only flags. Its `database_oid` corresponds to `seq` in `pragma_database_list()`: `reactivedb` is 0, followed by aliases in ordinal name order. These identifiers describe a snapshot and can change after attachments change. The `file` column of `pragma_database_list()` is always `NULL` to protect path privacy.
+
+```sql
+SELECT * FROM reactivedb_databases();
+SELECT seq, name, file FROM pragma_database_list();
+SELECT * FROM pragma_version();
+SELECT * FROM pragma_platform();
+SELECT * FROM pragma_show_tables();
+SELECT * FROM pragma_show_tables_expanded();
+```
+
+`pragma_version()` returns the same metadata as `reactivedb_version()`, while `pragma_platform()` returns only platform information. `pragma_show_tables()` lists relations in the connection's active schema; `pragma_show_tables_expanded()` captures relations across the primary and attached catalog snapshots. Their PRAGMA statement forms and snapshot behavior are described in [PRAGMA catalog discovery](pragma-table-discovery.md).

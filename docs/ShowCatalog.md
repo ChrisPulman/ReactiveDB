@@ -2,9 +2,9 @@
 
 Use `SHOW DATABASES` to list the primary database, `reactivedb`, and the connection's attached database aliases. The result has one column, `database_name`. The primary name appears first, followed by attached aliases in ordinal name order.
 
-Use `SHOW SCHEMAS` to list schemas in the primary database. `SHOW SCHEMAS FROM database` lists schemas in a named primary or attached database. The result has one `schema_name` column, ordered by name; it includes `main`, `information_schema` and user schemas. Unknown database names raise an error.
+Use `SHOW SCHEMAS` to list schemas in the active database. `SHOW SCHEMAS FROM database` lists schemas in a named primary or attached database. The result has one `schema_name` column, ordered by name; it includes `main`, `information_schema` and user schemas. Unknown database names raise an error.
 
-Use bare `SHOW` or `SHOW TABLES` for the names of tables and views in the primary database's `main` schema. `SHOW TABLES FROM scope` selects a database's `main` schema or a schema in the primary database. `SHOW TABLES FROM database.schema` selects a schema in the named database. The result has one `name` column, ordered by the stored names using ordinal comparison. `information_schema` contains no user tables for this listing; an unknown catalog or schema raises an error.
+Use bare `SHOW` or `SHOW TABLES` for the names of tables and views in the selected schema. Connections start in `reactivedb.main`. Use [queryable PRAGMA listings](pragma-table-discovery.md) to filter or join these results. `SHOW TABLES FROM scope` selects a database's `main` schema or a schema in the active database. `SHOW TABLES FROM database.schema` selects a schema in the named database. The result has one `name` column, ordered by the stored names using ordinal comparison. `information_schema` contains no user tables for this listing; an unknown catalog or schema raises an error.
 
 ```sql
 CREATE TABLE stock (id INTEGER PRIMARY KEY, sku TEXT);
