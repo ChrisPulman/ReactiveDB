@@ -71,24 +71,8 @@ internal sealed partial class SqlComputedBatch : IDisposable
             return null;
         }
 
-        var value = _values[(step * Capacity) + physical];
-        var kind = _steps[step].Kind!.Value;
-        if (kind == SqlVectorizedKind.Double)
-        {
-            return value;
-        }
-
-        var integer = BitConverter.DoubleToInt64Bits(value);
-        return kind switch
-        {
-            SqlVectorizedKind.Int8 => (object)(sbyte)integer,
-            SqlVectorizedKind.Int16 => (object)(short)integer,
-            SqlVectorizedKind.Int32 => (object)(int)integer,
-            SqlVectorizedKind.UInt8 => (object)(byte)integer,
-            SqlVectorizedKind.UInt16 => (object)(ushort)integer,
-            SqlVectorizedKind.UInt32 => (object)(uint)integer,
-            _ => integer,
-        };
+        var bits = BitConverter.DoubleToInt64Bits(_values[(step * Capacity) + physical]);
+        return SqlVectorizedPlan.Box(bits, _steps[step].Kind!.Value);
     }
 
     /// <summary>Reads an unboxed computed ordering key from the current batch.</summary>
