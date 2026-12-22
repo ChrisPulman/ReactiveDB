@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -16,6 +17,9 @@ namespace ReactiveDB;
 /// <param name="Delimiter">CSV field delimiter.</param>
 internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool HivePartitioning, bool UnionByName, bool Header, bool AllVarchar, char Delimiter)
 {
+    /// <summary>Default bounded CSV sample row count.</summary>
+    private const int DefaultSampleSize = 256;
+
     /// <summary>One SQL string literal with doubled-quote escapes.</summary>
     private static readonly Regex Literal = new(@"\A'(?:[^']|'')*'\z", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
 
@@ -24,6 +28,27 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
         @"\A\s*(?<name>'(?:[^']|'')*')\s*:\s*(?<type>'(?:[^']|'')*')\s*\z",
         RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Gets the CSV quote character.</summary>
+    internal char Quote { get; init; } = '"';
+
+    /// <summary>Gets the text representing SQL null.</summary>
+    internal string NullString { get; init; } = string.Empty;
+
+    /// <summary>Gets the number of initial CSV records to skip.</summary>
+    internal int Skip { get; init; }
+
+    /// <summary>Gets the inference sample size, or minus one for the entire file.</summary>
+    internal int SampleSize { get; init; } = DefaultSampleSize;
+
+    /// <summary>Gets whether missing trailing CSV fields are padded with null.</summary>
+    internal bool NullPadding { get; init; }
+
+    /// <summary>Gets whether malformed CSV records may be rejected instead of failing.</summary>
+    internal bool IgnoreErrors { get; init; }
+
+    /// <summary>Gets the allowed rejection count, with zero indicating no limit.</summary>
+    internal long RejectsLimit { get; init; }
 
     /// <summary>Gets explicit CSV column names and type declarations, if supplied.</summary>
     internal Dictionary<string, string>? Columns { get; init; }
@@ -56,7 +81,7 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
 
             var nameEnd = assignment > 0 && parts[index][assignment - 1] == ':' ? assignment - 1 : assignment;
             var key = parts[index][..nameEnd].Trim().ToUpperInvariant();
-            if (!seen.Add(key == "SEP" ? "DELIM" : key))
+            if (!seen.Add(key is "SEP" or "DELIMITER" ? "DELIM" : key))
             {
                 throw new FormatException("Duplicate file option.");
             }
@@ -112,9 +137,64 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
         "HEADER" => options with { Header = Boolean(value), HasCsvOptions = true },
         "ALL_VARCHAR" => options with { AllVarchar = Boolean(value), HasCsvOptions = true },
         "COLUMNS" => options with { Columns = ReadColumns(value), HasCsvOptions = true },
-        "DELIM" or "SEP" => options with { Delimiter = Character(value), HasCsvOptions = true },
+        "DELIM" or "SEP" or "DELIMITER" => options with { Delimiter = Character(value), HasCsvOptions = true },
+        _ => ApplyExtendedCsv(options, key, value),
+    };
+
+    /// <summary>Applies CSV dialect, sampling and rejection options.</summary>
+    /// <param name="options">Previously parsed settings.</param>
+    /// <param name="key">Normalized option name.</param>
+    /// <param name="value">Literal option value.</param>
+    /// <returns>Updated CSV reader settings.</returns>
+    /// <exception cref="FormatException">The option or value is invalid.</exception>
+    private static SqlFileOptions ApplyExtendedCsv(SqlFileOptions options, string key, string value) => key switch
+    {
+        "QUOTE" => options with { Quote = Character(value), HasCsvOptions = true },
+        "NULLSTR" => options with { NullString = Unquote(value), HasCsvOptions = true },
+        "SKIP" => options with { Skip = (int)Integer(value, 0, int.MaxValue), HasCsvOptions = true },
+        "SAMPLE_SIZE" => options with { SampleSize = Sample(value), HasCsvOptions = true },
+        _ => ApplyRecovery(options, key, value),
+    };
+
+    /// <summary>Applies CSV recovery settings.</summary>
+    /// <param name="options">Previously parsed settings.</param>
+    /// <param name="key">Normalized option name.</param>
+    /// <param name="value">Literal option value.</param>
+    /// <returns>Updated CSV settings.</returns>
+    /// <exception cref="FormatException">The option or value is invalid.</exception>
+    private static SqlFileOptions ApplyRecovery(SqlFileOptions options, string key, string value) => key switch
+    {
+        "NULL_PADDING" => options with { NullPadding = Boolean(value), HasCsvOptions = true },
+        "IGNORE_ERRORS" => options with { IgnoreErrors = Boolean(value), HasCsvOptions = true },
+        "REJECTS_LIMIT" => options with { RejectsLimit = Integer(value, 0, long.MaxValue), HasCsvOptions = true },
         _ => throw new FormatException("Unknown file reader option."),
     };
+
+    /// <summary>Reads a strictly integral, unquoted invariant option.</summary>
+    /// <param name="value">Literal option text.</param>
+    /// <param name="minimum">Inclusive minimum.</param>
+    /// <param name="maximum">Inclusive maximum.</param>
+    /// <returns>The validated integer.</returns>
+    /// <exception cref="FormatException">The integer syntax or range is invalid.</exception>
+    private static long Integer(string value, long minimum, long maximum)
+    {
+        if (!long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var result) || result < minimum || result > maximum)
+        {
+            throw new FormatException("Expected an integer file option within the supported range.");
+        }
+
+        return result;
+    }
+
+    /// <summary>Reads a positive sample size or minus one for full-file sampling.</summary>
+    /// <param name="value">Unquoted integer text.</param>
+    /// <returns>The validated sample size.</returns>
+    /// <exception cref="FormatException">The sample size is invalid.</exception>
+    private static int Sample(string value)
+    {
+        var sample = (int)Integer(value, -1, int.MaxValue);
+        return sample == 0 ? throw new FormatException("CSV sample size must be positive or minus one.") : sample;
+    }
 
     /// <summary>Reads a Boolean literal.</summary>
     /// <param name="value">Option value.</param>
