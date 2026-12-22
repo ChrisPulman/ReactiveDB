@@ -31,7 +31,7 @@ internal sealed class SqliteImportPlan
     internal string Declaration(SqliteStorageProfile[] profiles, Dictionary<string, SqliteImportPlan> selected)
     {
         var declaration = SqliteImportSchema.Declaration(Info.Columns, profiles);
-        if (_keys.Unique.Count == 0 && _keys.References.Count == 0)
+        if (_keys.Unique.Count == 0 && _keys.References.Count == 0 && _keys.Checks.IsEmpty)
         {
             return declaration;
         }
@@ -53,6 +53,7 @@ internal sealed class SqliteImportPlan
             }
         }
 
+        AppendChecks(profiles, parts);
         return string.Join(", ", parts);
     }
 
@@ -69,6 +70,20 @@ internal sealed class SqliteImportPlan
 
         var target = reference.Target.Length == 0 ? string.Empty : $" ({string.Join(", ", reference.Target)})";
         return $"FOREIGN KEY ({string.Join(", ", reference.Local)}) REFERENCES {parent}{target}";
+    }
+
+    /// <summary>Adds only checks that can be translated in full.</summary>
+    /// <param name="profiles">Observed column types.</param>
+    /// <param name="parts">Destination declarations.</param>
+    private void AppendChecks(SqliteStorageProfile[] profiles, List<string> parts)
+    {
+        foreach (var tokens in _keys.Checks)
+        {
+            if (new SqliteImportCheck(tokens, Info, profiles).Translate() is { } check)
+            {
+                parts.Add(check);
+            }
+        }
     }
 
     /// <summary>Checks explicit column names or the implicit primary key for portable equality.</summary>

@@ -72,6 +72,13 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
     /// <returns>Whether an import key constraint was consumed.</returns>
     private static bool ReadImportConstraint(string name, string[] keywords, ref int index, SqliteImportKeys keys)
     {
+        if (Is(keywords[index], "CHECK"))
+        {
+            index++;
+            keys.InlineCheck(keywords, ref index);
+            return true;
+        }
+
         if (Is(keywords[index], "REFERENCES"))
         {
             keys.Reference([name], keywords, ref index);

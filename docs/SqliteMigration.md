@@ -26,9 +26,15 @@ var result = await SqliteMigration.ImportTablesAsync(
     destination, source, [], batchRows: 4096, cancellationToken: token);
 ```
 
-The import preserves primary keys, NOT NULL constraints, supported UNIQUE and
-foreign key constraints, and compatible inert literal defaults. Generated
-columns become ordinary columns containing the imported values. Supported
+The import preserves primary keys, NOT NULL constraints, supported UNIQUE,
+foreign key and CHECK constraints, and compatible inert literal defaults. CHECK
+comparisons and `[NOT] BETWEEN` or `[NOT] IN` require an INTEGER or NUMERIC affinity source
+column imported as `BIGINT` and signed 64-bit integer literals; `IS [NOT] NULL`
+works on all columns. Predicates can use `NOT`, `AND`, `OR` and parentheses.
+Unsupported CHECK predicates are omitted in full, and CHECK constraint names are
+discarded. Retained checks are validated before all selected tables and batches
+publish atomically. Generated columns become ordinary columns containing the
+imported values. Supported
 explicit simple secondary indexes are rebuilt after loading. Detached tables
 and retained relationships are validated before atomic publication, including
 self-references and cycles among selected tables. Unsupported constraint,
