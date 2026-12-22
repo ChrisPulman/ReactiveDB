@@ -17,6 +17,7 @@ public sealed class SqlNativeSourceBindingTests
     [Arguments("SELECT * from\nreactivedb_columns(\n)", "SELECT * from information_schema.reactivedb_columns")]
     [Arguments("SELECT * FrOm ReAcTiVeDb_ScHeMaS()", "SELECT * FrOm information_schema.reactivedb_ScHeMaS")]
     [Arguments("FROM reactivedb_tables() JOIN reactivedb_columns()", "FROM information_schema.reactivedb_tables JOIN information_schema.reactivedb_columns")]
+    [Arguments("FROM PrAgMa_PlAtFoRm()", "FROM information_schema.reactivedb_PrAgMa_PlAtFoRm")]
     public async Task RewritesEmptySources(string sql, string expected)
     {
         var prepared = SqlInformation.PrepareNative(sql, static _ => throw new InvalidOperationException());
@@ -27,6 +28,7 @@ public sealed class SqlNativeSourceBindingTests
     /// <param name="sql">Statement to preserve.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments("SELECT struct_extract({item: MAP {'k': [3,4]}}, 'item')['k'][1] FROM sensor_readings")]
     [Arguments("SELECT 'FROM reactivedb_schemas()'")]
     [Arguments("SELECT 'a'' FROM reactivedb_schemas()'")]
     [Arguments("SELECT \"FROM reactivedb_schemas()\"")]
