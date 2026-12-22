@@ -46,8 +46,9 @@ internal static class RawSnappy
     /// <summary>Decodes a raw block within the supplied allocation bound.</summary>
     /// <param name="input">Raw compressed block.</param>
     /// <param name="maximumOutputLength">Maximum permitted allocation.</param>
+    /// <param name="token">Block cancellation.</param>
     /// <returns>Decoded bytes.</returns>
-    internal static byte[] Decompress(ReadOnlySpan<byte> input, int maximumOutputLength)
+    internal static byte[] Decompress(ReadOnlySpan<byte> input, int maximumOutputLength, CancellationToken token = default)
     {
         var cursor = 0;
         var size = ReadSize(input, ref cursor);
@@ -56,6 +57,7 @@ internal static class RawSnappy
         var written = 0;
         while (cursor < input.Length)
         {
+            token.ThrowIfCancellationRequested();
             var tag = input[cursor];
             cursor++;
             var kind = tag & TagMask;

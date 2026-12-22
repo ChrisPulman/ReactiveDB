@@ -178,11 +178,22 @@ public static partial class AvroFile
     /// <param name="token">Execution cancellation.</param>
     /// <returns>The decoded or validated result.</returns>
     /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
-    private static MemoryStream Decode(byte[] payload, string codec, CancellationToken token)
+    private static MemoryStream Decode(byte[] payload, AvroCodec codec, CancellationToken token)
     {
-        if (codec == "null")
+        if (codec == AvroCodec.None)
         {
             return new(payload, false);
+        }
+
+        token.ThrowIfCancellationRequested();
+        if (codec == AvroCodec.Snappy)
+        {
+            return DecodeSnappy(payload, token);
+        }
+
+        if (codec == AvroCodec.Zstandard)
+        {
+            return DecodeZstandard(payload, token);
         }
 
         using var encoded = new MemoryStream(payload, false);
@@ -485,12 +496,19 @@ public static partial class AvroFile
 
     /// <summary>Resolves the supported block codec.</summary>
     /// <param name="metadata">Container metadata.</param>
-    /// <returns>Validated codec name.</returns>
+    /// <returns>Validated block codec.</returns>
     /// <exception cref="InvalidDataException">The codec is unsupported.</exception>
-    private static string Codec(Dictionary<string, byte[]> metadata)
+    private static AvroCodec Codec(Dictionary<string, byte[]> metadata)
     {
         var codec = metadata.TryGetValue("avro.codec", out var bytes) ? Utf8.GetString(bytes) : "null";
-        return codec is "null" or "deflate" ? codec : throw new InvalidDataException("Unsupported Avro block codec.");
+        return codec switch
+        {
+            "null" => AvroCodec.None,
+            "deflate" => AvroCodec.Deflate,
+            "snappy" => AvroCodec.Snappy,
+            "zstandard" => AvroCodec.Zstandard,
+            _ => throw new InvalidDataException("Unsupported Avro block codec."),
+        };
     }
 
     /// <summary>Reads and validates the embedded record schema.</summary>

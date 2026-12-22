@@ -7,10 +7,17 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks named Avro types through built-in Iceberg manifest decoding.</summary>
 public sealed class IcebergNamedAvroTests
 {
-    /// <summary>Consumes manifest-list fields that reuse a previously declared named record.</summary>
+    /// <summary>Consumes named records from independently compressed manifest lists and manifests.</summary>
+    /// <param name="listCodec">Compression for the manifest list.</param>
+    /// <param name="manifestCodec">Compression for the manifest.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task ReadsManifestListWithReusedNamedRecord()
+    [Arguments(AvroCodec.None, AvroCodec.None)]
+    [Arguments(AvroCodec.Snappy, AvroCodec.Snappy)]
+    [Arguments(AvroCodec.Zstandard, AvroCodec.Zstandard)]
+    [Arguments(AvroCodec.Snappy, AvroCodec.Zstandard)]
+    [Arguments(AvroCodec.Zstandard, AvroCodec.Snappy)]
+    public async Task ReadsManifestListWithReusedNamedRecord(AvroCodec listCodec, AvroCodec manifestCodec)
     {
         const long SecondCount = 2L;
         const long RecordCount = 3L;
@@ -41,8 +48,8 @@ public sealed class IcebergNamedAvroTests
         }];
         await using var list = new MemoryStream();
         await using var manifest = new MemoryStream();
-        await AvroFile.WriteAsync(list, listSchema, listRows.ToAsyncEnumerable(), cancellationToken: CancellationToken.None);
-        await AvroFile.WriteAsync(manifest, manifestSchema, manifestRows.ToAsyncEnumerable(), cancellationToken: CancellationToken.None);
+        await AvroFile.WriteAsync(list, listSchema, listRows.ToAsyncEnumerable(), listCodec, CancellationToken.None);
+        await AvroFile.WriteAsync(manifest, manifestSchema, manifestRows.ToAsyncEnumerable(), manifestCodec, CancellationToken.None);
         var opened = new List<string>();
         ValueTask<Stream> Resolve(string path, CancellationToken token)
         {
@@ -55,6 +62,7 @@ public sealed class IcebergNamedAvroTests
         await Assert.That(files.Length).IsEqualTo(1);
         await Assert.That(files[0].Path).IsEqualTo("data.parquet");
         await Assert.That(files[0].RecordCount).IsEqualTo(RecordCount);
+        await Assert.That(files[0].FileSize).IsEqualTo(FileSize);
         await Assert.That(string.Join(",", opened)).IsEqualTo("list,manifest");
     }
 }
