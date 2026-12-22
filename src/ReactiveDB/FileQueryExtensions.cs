@@ -14,14 +14,27 @@ public static class FileQueryExtensions
     /// <param name="database">Source database with a configured file transfer root.</param>
     extension(Database database)
     {
-        /// <summary>Queries local CSV, JSON or Parquet files with a captured catalog snapshot.</summary>
+        /// <summary>Queries local files with a captured catalog snapshot and default limits.</summary>
         /// <param name="sql">SQL containing a file reader or glob table function.</param>
         /// <param name="cancellationToken">Discovery and scan cancellation.</param>
         /// <returns>Rows streamed from files rediscovered on each enumeration.</returns>
         public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(database);
-            return Query(database.Current, sql, database.FileTransferRoot, cancellationToken);
+            return Query(database.Current, sql, database.FileTransferRoot, FileQueryOptions.Default, cancellationToken);
+        }
+
+        /// <summary>Queries local files with explicit whole-file limits.</summary>
+        /// <param name="sql">SQL containing a file reader or glob table function.</param>
+        /// <param name="options">Limits for whole-file readers.</param>
+        /// <param name="cancellationToken">Discovery and scan cancellation.</param>
+        /// <returns>Rows streamed from files rediscovered on each enumeration.</returns>
+        /// <exception cref="ArgumentNullException">The database or options is null.</exception>
+        public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, FileQueryOptions options, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            ArgumentNullException.ThrowIfNull(options);
+            return Query(database.Current, sql, database.FileTransferRoot, options, cancellationToken);
         }
     }
 
@@ -29,14 +42,27 @@ public static class FileQueryExtensions
     /// <param name="database">Source database with a configured file transfer root.</param>
     extension(DatabaseFile database)
     {
-        /// <summary>Queries local CSV, JSON or Parquet files with a captured catalog snapshot.</summary>
+        /// <summary>Queries local files with a captured catalog snapshot and default limits.</summary>
         /// <param name="sql">SQL containing a file reader or glob table function.</param>
         /// <param name="cancellationToken">Discovery and scan cancellation.</param>
         /// <returns>Rows streamed from files rediscovered on each enumeration.</returns>
         public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(database);
-            return Query(database.Current, sql, database.FileTransferRoot, cancellationToken);
+            return Query(database.Current, sql, database.FileTransferRoot, FileQueryOptions.Default, cancellationToken);
+        }
+
+        /// <summary>Queries local files with explicit whole-file limits.</summary>
+        /// <param name="sql">SQL containing a file reader or glob table function.</param>
+        /// <param name="options">Limits for whole-file readers.</param>
+        /// <param name="cancellationToken">Discovery and scan cancellation.</param>
+        /// <returns>Rows streamed from files rediscovered on each enumeration.</returns>
+        /// <exception cref="ArgumentNullException">The database or options is null.</exception>
+        public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, FileQueryOptions options, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            ArgumentNullException.ThrowIfNull(options);
+            return Query(database.Current, sql, database.FileTransferRoot, options, cancellationToken);
         }
     }
 
@@ -44,7 +70,7 @@ public static class FileQueryExtensions
     /// <param name="database">Source snapshot.</param>
     extension(DatabaseSnapshot database)
     {
-        /// <summary>Queries local CSV, JSON or Parquet files with a captured catalog snapshot.</summary>
+        /// <summary>Queries local files with a captured catalog snapshot and default limits.</summary>
         /// <param name="sql">SQL containing a file reader or glob table function.</param>
         /// <param name="root">Existing trusted local directory granted by the application.</param>
         /// <param name="cancellationToken">Discovery and scan cancellation.</param>
@@ -52,7 +78,22 @@ public static class FileQueryExtensions
         public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, string root, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(database);
-            return Query(database, sql, root, cancellationToken);
+            return Query(database, sql, root, FileQueryOptions.Default, cancellationToken);
+        }
+
+        /// <summary>Queries local files with explicit whole-file limits.</summary>
+        /// <param name="sql">SQL containing a file reader or glob table function.</param>
+        /// <param name="root">Existing trusted local directory granted by the application.</param>
+        /// <param name="options">Limits for whole-file readers.</param>
+        /// <param name="cancellationToken">Discovery and scan cancellation.</param>
+        /// <returns>Rows streamed from files rediscovered on each enumeration.</returns>
+        /// <exception cref="ArgumentNullException">The database, root or options is null.</exception>
+        public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, string root, FileQueryOptions options, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            ArgumentNullException.ThrowIfNull(root);
+            ArgumentNullException.ThrowIfNull(options);
+            return Query(database, sql, root, options, cancellationToken);
         }
     }
 
@@ -60,24 +101,31 @@ public static class FileQueryExtensions
     /// <param name="snapshot">Bound catalog.</param>
     /// <param name="sql">Query text.</param>
     /// <param name="root">Granted local directory.</param>
+    /// <param name="options">Whole-file limits.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Replayable result.</returns>
     /// <exception cref="UnauthorizedAccessException">No grant is configured.</exception>
-    private static IAsyncEnumerable<Row> Query(DatabaseSnapshot snapshot, string sql, string? root, CancellationToken token)
+    private static IAsyncEnumerable<Row> Query(DatabaseSnapshot snapshot, string sql, string? root, FileQueryOptions options, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         var files = SqlFileAccess.Grant(string.IsNullOrWhiteSpace(root) ? null : root) ?? throw new UnauthorizedAccessException("File queries require a file transfer root.");
-        return Execute(snapshot, sql, files, token);
+        return Execute(snapshot, sql, files, options, token);
     }
 
     /// <summary>Discovers the statement's file sources without registering them in the catalog.</summary>
     /// <param name="snapshot">Bound catalog.</param>
     /// <param name="sql">Query text.</param>
     /// <param name="files">Captured grant.</param>
+    /// <param name="options">Whole-file limits.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Projected rows.</returns>
     /// <exception cref="FormatException">No file reader appears in the query.</exception>
-    private static async IAsyncEnumerable<Row> Execute(DatabaseSnapshot snapshot, string sql, SqlFileAccess files, [EnumeratorCancellation] CancellationToken token)
+    private static async IAsyncEnumerable<Row> Execute(
+        DatabaseSnapshot snapshot,
+        string sql,
+        SqlFileAccess files,
+        FileQueryOptions options,
+        [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -95,7 +143,7 @@ public static class FileQueryExtensions
         var sources = new Dictionary<string, ISqlSource>(calls.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (name, call) in calls)
         {
-            var scan = new SqlFileScan(files, call.Function, call.Options);
+            var scan = new SqlFileScan(files, call.Function, call.Options, options);
             sources.Add(name, await scan.BindAsync(token).ConfigureAwait(false));
         }
 

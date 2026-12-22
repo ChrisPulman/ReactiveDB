@@ -249,6 +249,15 @@ multi-file pushdown.
 
 [Application table extensions](application-table-extensions.md) expose fixed-schema asynchronous readers through SQL after a bundle is loaded. Readers receive typed literal arguments and optional projection, comparison and limit hints. SQL rechecks the full predicate. The EXT-06 fixture compares pushdown settings and covers cancellation during a pending read. Dynamic binding, partition-local scan state and planner use of row estimates remain open under 19.4.3.
 
+### Whole-file and JSON value queries (R19)
+
+[Local file readers](SqlFileQueries.md#complete-files-and-json-values) now expose
+`read_text`, `read_blob`, `read_json_objects` and `read_ndjson_objects` through
+the existing directory grant. Whole-file reads check a host-configured byte limit
+before allocation. Tests cover duplicate inputs, missing globs, invalid UTF-8,
+cancelled reads and persistence of copied content across journal and checkpoint
+recovery. Remote file providers remain open.
+
 ### Local SQL file queries (R19)
 
 [File queries](SqlFileQueries.md) expose local CSV, JSON, NDJSON and Parquet sources through an explicit directory grant. Queries support joins, ordered path lists, glob expansion, by-name unions and Hive partition columns. Schema discovery samples CSV and JSON inputs. File contents remain external to transaction snapshots. IO-10 remains open for broader scan options and optimizations.

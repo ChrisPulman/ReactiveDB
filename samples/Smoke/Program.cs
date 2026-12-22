@@ -125,6 +125,8 @@ if (output.ToString() != "a,\"b,c\"\n")
     return 1;
 }
 
+await Smoke.WholeFileChecks.VerifyAsync().ConfigureAwait(false);
+
 const string windowSql = "SELECT ROW_NUMBER() OVER w AS rn, LAG(i IGNORE NULLS) OVER w AS previous,"
     + " SUM(i) OVER (w ROWS 1 PRECEDING) AS rolling, SUM(i) OVER (w ROWS 1 PRECEDING EXCLUDE CURRENT ROW) AS prior_sum"
     + " FROM range(2) t(i) WINDOW w AS (ORDER BY i) QUALIFY rn = 2";

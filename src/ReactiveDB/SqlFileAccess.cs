@@ -171,7 +171,10 @@ internal sealed class SqlFileAccess
         {
             end = full.IndexOf(Path.DirectorySeparatorChar, end + 1);
             var part = end < 0 ? full : full[..end];
-            if (Path.Exists(part) && (File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0)
+
+            // One metadata lookup per component. Output paths may not exist yet.
+            var attributes = new FileInfo(part).Attributes;
+            if (attributes != (FileAttributes)(-1) && (attributes & FileAttributes.ReparsePoint) != 0)
             {
                 throw new UnauthorizedAccessException("Transfer paths cannot pass through links.");
             }
