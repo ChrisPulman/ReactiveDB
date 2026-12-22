@@ -45,9 +45,10 @@ internal static class SqlLike
     /// <param name="pattern">Pattern containing percent and underscore wildcards.</param>
     /// <param name="escape">One literal escape character or the empty string.</param>
     /// <param name="insensitive">Use invariant Unicode case folding.</param>
+    /// <param name="token">Execution cancellation.</param>
     /// <returns>Match result, or unknown when an operand is null.</returns>
     /// <exception cref="FormatException">Multiple escape characters.</exception>
-    internal static bool? Match(object? input, object? pattern, object? escape, bool insensitive)
+    internal static bool? Match(object? input, object? pattern, object? escape, bool insensitive, CancellationToken token = default)
     {
         if (input is null || pattern is null || escape is null)
         {
@@ -67,7 +68,7 @@ internal static class SqlLike
             code = rune.Value;
         }
 
-        return Matches(SqlMath.Text(input)!, SqlMath.Text(pattern)!, code, insensitive);
+        return Matches(SqlMath.Text(input)!, SqlMath.Text(pattern)!, code, insensitive, token);
     }
 
     /// <summary>Expands only the most recent percent wildcard on mismatches.</summary>
@@ -75,8 +76,9 @@ internal static class SqlLike
     /// <param name="pattern">SQL pattern.</param>
     /// <param name="escape">Escape code point or minus one.</param>
     /// <param name="insensitive">Whether to ignore case.</param>
+    /// <param name="token">Execution cancellation.</param>
     /// <returns>Whether the complete string is matched.</returns>
-    private static bool Matches(string text, string pattern, int escape, bool insensitive)
+    private static bool Matches(string text, string pattern, int escape, bool insensitive, CancellationToken token)
     {
         var index = 0;
         var position = 0;
@@ -84,6 +86,7 @@ internal static class SqlLike
         var consumed = 0;
         while (position < pattern.Length || index < text.Length)
         {
+            token.ThrowIfCancellationRequested();
             if (position < pattern.Length)
             {
                 var expected = Next(pattern, ref position, escape, out var wildcard);

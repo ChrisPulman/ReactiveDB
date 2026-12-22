@@ -14,5 +14,5 @@ internal static class SqlSimilar
     internal static bool? Match(object? input, object? pattern) =>
         input is null || pattern is null
             ? null
-            : new SqlNamePattern(SqlMath.Text(pattern)!, true, false).Match(SqlMath.Text(input)!) is not null;
+            : new SqlNamePattern(SqlMath.Text(pattern)!, true, false).MatchesWhole(SqlMath.Text(input)!);
 }

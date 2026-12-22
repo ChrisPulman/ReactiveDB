@@ -12,8 +12,9 @@ internal static class SqlGlob
     /// <summary>Matches with bounded memory and retries only the latest star.</summary>
     /// <param name="text">Input string.</param>
     /// <param name="pattern">Wildcard pattern.</param>
+    /// <param name="token">Execution cancellation.</param>
     /// <returns>Whether the complete input matches.</returns>
-    internal static bool Match(string text, string pattern)
+    internal static bool Match(string text, string pattern, CancellationToken token = default)
     {
         var input = 0;
         var position = 0;
@@ -21,6 +22,7 @@ internal static class SqlGlob
         var consumed = 0;
         while (input < text.Length)
         {
+            token.ThrowIfCancellationRequested();
             if (position < pattern.Length && pattern[position] == '*')
             {
                 position++;

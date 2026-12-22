@@ -40,8 +40,16 @@ internal sealed partial class SqlVectorizedPredicate
     /// <summary>Constant-set membership for an IN or NOT IN leaf.</summary>
     private readonly SqlVectorMembership? _membership;
 
+    /// <summary>Bound text pattern.</summary>
+    private readonly SqlPatternSelection? _pattern;
+
     /// <summary>Required validity for IS NULL or IS NOT NULL.</summary>
     private readonly bool? _valid;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for pattern matching.</summary>
+    /// <param name="slot">Text column slot.</param>
+    /// <param name="pattern">Bound text matcher.</param>
+    private SqlVectorizedPredicate(int slot, SqlPatternSelection pattern) => (_slot, _pattern) = (slot, pattern);
 
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for membership.</summary>
     /// <param name="slot">Compared column slot.</param>
@@ -105,6 +113,11 @@ internal sealed partial class SqlVectorizedPredicate
     {
         if (_left is null)
         {
+            if (_pattern is not null)
+            {
+                return _pattern.Filter(scan.Texts(_slot), input, destination, token);
+            }
+
             if (_membership is not null)
             {
                 return _membership.Filter(scan, _slot, input, destination, token);
@@ -276,6 +289,12 @@ internal sealed partial class SqlVectorizedPredicate
     private static int SymbolEnd(string text, char symbol, int start)
     {
         var next = start + 1;
+        const string glob = "~~~";
+        if (text.AsSpan(start).StartsWith(glob, StringComparison.Ordinal))
+        {
+            return start + glob.Length;
+        }
+
         if (symbol is '<' or '>' or '!')
         {
             return Next(text, next, static c => c is '=' or '>') ? next + 1 : next;
@@ -493,18 +512,15 @@ internal sealed partial class SqlVectorizedPredicate
         private SqlVectorizedPredicate Compare(bool negated)
         {
             var first = Literal();
-            var swapped = Number(first) is not null || first.StartsWith('\'');
+            var swapped = Number(first) is not null || first.StartsWith('\'') || first.Equals("NULL", StringComparison.OrdinalIgnoreCase);
+            if (Take("IS"))
+            {
+                return Identity(first, swapped, negated);
+            }
+
             if (swapped)
             {
                 return Binary(first, true, negated);
-            }
-
-            if (Take("IS"))
-            {
-                var column = resolve(first);
-                var valid = Take("NOT");
-                _failed |= !Take("NULL") || column < 0;
-                return new(column, valid ^ negated);
             }
 
             var postfix = Take("NOT");
@@ -519,8 +535,41 @@ internal sealed partial class SqlVectorizedPredicate
                 return Between(resolve(first), inverse);
             }
 
+            if (Pattern(first, inverse) is { } pattern)
+            {
+                return pattern;
+            }
+
             _failed |= postfix;
             return Binary(first, false, negated);
+        }
+
+        /// <summary>Combines validity and comparison selections for two-valued SQL identity tests.</summary>
+        /// <param name="first">First operand.</param>
+        /// <param name="swapped">Whether the literal came first.</param>
+        /// <param name="negated">Whether to complement this test.</param>
+        /// <returns>Identity predicate or a failed placeholder.</returns>
+        private SqlVectorizedPredicate Identity(string first, bool swapped, bool negated)
+        {
+            var inverse = Take("NOT") ^ negated;
+            if (!Take("DISTINCT"))
+            {
+                var column = resolve(first);
+                _failed |= !Take("NULL") || column < 0;
+                return new(column, inverse);
+            }
+
+            _failed |= !Take("FROM");
+            var slot = resolve(swapped ? Next() : first);
+            var literal = swapped ? first : Literal();
+            if (literal.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+            {
+                _failed |= slot < 0;
+                return new(slot, !inverse);
+            }
+
+            var comparison = Leaf(slot, inverse ? VectorComparison.Equal : VectorComparison.NotEqual, literal);
+            return inverse ? comparison : Combine(comparison, new(slot, false), true);
         }
 
         /// <summary>Reads a comparison in either operand order.</summary>

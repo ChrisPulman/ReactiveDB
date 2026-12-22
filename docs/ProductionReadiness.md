@@ -62,6 +62,10 @@ concatenation operator. Lateral `generate_series(t.a,t.b,t.s)` and
 `range(t.a,t.b,t.s)` can infer calendar arithmetic from three outer inputs without
 temporal keywords in the call. R14 remains open for the wider SQL inventory.
 
+### Pattern filters and null-safe comparisons
+
+R18 adds [batch pattern and identity filters](SqlVectorizedScans.md#pattern-and-null-safe-filters). Differential tests compare row execution with scalar and vector batches across nulls, quoted literals, Unicode, compound negation, aggregate filters, ordered pages and reopened files. `SqlPatternBenchmarks` and `SqlIdentityBenchmarks` measure the two execution paths. Dynamic patterns and compound regular expression predicates retain row execution. Joins, external sorting, windows and recursion remain open.
+
 ### Ordered calculations
 
 R18 can order typed batches by supported DOUBLE expressions or their output aliases, including hidden and secondary keys, and project arithmetic over the retained page. Full sorts, top-N pages and WITH TIES are supported. Projection and ordering calculations share a 64-step budget, and retained computed values use pooled storage. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
