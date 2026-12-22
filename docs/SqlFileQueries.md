@@ -108,6 +108,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+await CsvRejectExample.ReadAsync(args[0], CancellationToken.None);
+
 public static class CsvRejectExample
 {
     public static async Task ReadAsync(string root, CancellationToken token)
