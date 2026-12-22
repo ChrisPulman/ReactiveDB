@@ -331,7 +331,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <summary>Resolves a staged table or built-in metadata relation.</summary>
     /// <param name="name">SQL input identifier.</param>
     /// <returns>Staged source.</returns>
-    private ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, _originals.SetItems(_writes), Sequences, _definitions) : Resolve(name);
+    private ISqlSource ResolveSource(string name) => name.Contains('.')
+        ? new SqlInformation(name, _originals.SetItems(_writes), Sequences, _definitions) { StoragePath = Basis.Extensions?.Storage, StorageSearchPath = Basis.SearchPath }
+        : Resolve(name);
 
     /// <summary>Resolves the latest staged entry or the original snapshot.</summary>
     /// <param name="name">Catalog name.</param>

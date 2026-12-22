@@ -90,6 +90,7 @@ internal sealed partial class SqlInformation(
             ? BindEngine(name, statement, catalog, cancellationToken)
             : name switch
         {
+            "PRAGMA_DATABASE_SIZE" or "PRAGMA_METADATA_INFO" or "STORAGE_BYTES" => StorageReport(name, statement, cancellationToken),
             "TABLES" => SqlExtensions.Bind(Entries(statement).ToAsyncEnumerable(), statement, Tables, cancellationToken),
             "COLUMNS" => Columns.Bind(ColumnRows(statement), statement, cancellationToken),
             "VIEWS" => Views.Bind(ViewRows(statement), statement, cancellationToken),

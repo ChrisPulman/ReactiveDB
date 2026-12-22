@@ -114,7 +114,9 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     /// <summary>Resolves a built-in metadata relation or stored table.</summary>
     /// <param name="name">SQL source identifier.</param>
     /// <returns>Snapshot source.</returns>
-    internal ISqlSource ResolveSource(string name) => name.Contains('.') ? new SqlInformation(name, Tables, Sequences, Definitions) : Tables[name];
+    internal ISqlSource ResolveSource(string name) => name.Contains('.')
+        ? new SqlInformation(name, Tables, Sequences, Definitions) { StoragePath = Extensions?.Storage, StorageSearchPath = SearchPath }
+        : Tables[name];
 
     /// <summary>Captures a query over connection-local attachments.</summary>
     /// <param name="sql">Statement text.</param>
@@ -149,16 +151,25 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
             ? SqlSequenceQuery.Result(row).Rows
             : CatalogQuery.Execute(
                 sql,
-                new(route is null ? CaptureSource(capture) : route.Wrap(CaptureSource(capture)), 0, Random: RandomState, Bindings: capture?.Bindings),
+                new(route is null ? CaptureSource(capture) : route.Wrap(CaptureSource(capture, route)), 0, Random: RandomState, Bindings: capture?.Bindings),
                 cancellationToken,
                 SqlSequenceBindings.Bind(sql, Sequences, null, RandomState)).Rows;
     }
 
     /// <summary>Resolves virtual relations without adding them to the persisted catalog.</summary>
     /// <param name="capture">Atomic statement state.</param>
+    /// <param name="route">Captured connection catalog bindings.</param>
     /// <returns>Queryable source.</returns>
-    private Func<string, ISqlSource> CaptureSource(ExtensionStatementCapture? capture) =>
-        name => name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase)
-            ? capture?.Catalog ?? new SqlExtensionCatalog([])
-            : ResolveSource(name);
+    private Func<string, ISqlSource> CaptureSource(ExtensionStatementCapture? capture, SqlAttachmentRoute? route = null) =>
+        name =>
+        {
+            if (name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase))
+            {
+                return capture?.Catalog ?? new SqlExtensionCatalog([]);
+            }
+
+            return name.Contains('.')
+                ? new SqlInformation(name, Tables, Sequences, Definitions) { StoragePath = Extensions?.Storage, StorageRoute = route, StorageSearchPath = SearchPath }
+                : Tables[name];
+        };
 }

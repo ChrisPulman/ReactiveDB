@@ -39,6 +39,11 @@ internal static class CatalogQuery
             (sql, resolve) = SqlTableInfo.Prepare(sql, resolve);
         }
 
+        if (SqlStorageQuery.Applies(sql))
+        {
+            (sql, resolve) = SqlStorageQuery.Prepare(sql, resolve);
+        }
+
         (sql, resolve) = SqlTimezoneNames.Prepare(sql, resolve, instant.StatementStarted);
 
         var result = SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken, bindings)
