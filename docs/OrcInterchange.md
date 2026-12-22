@@ -8,23 +8,7 @@ Install `ReactiveDB.Orc` and import `ReactiveDB`. Use [the asynchronous example]
 
 The reader loads the tail and decodes one stripe at a time. It creates each top-level dictionary on demand. With no projection, fields are in file order. Stopping early avoids loading later stripes. A corrupt later stripe can fail after earlier rows have been delivered. Stage results before committing if an import must be atomic.
 
-Use `OrcReadOptions` to select columns and a window of rows.
-
-```csharp
-await foreach (var row in OrcFile.ReadAsync(
-    stream,
-    new OrcReadOptions
-    {
-        Columns = ["a", "b"],
-        Offset = 10,
-        Limit = 100,
-        MaximumDecodedStripeBytes = 32 * 1024 * 1024
-    },
-    CancellationToken.None))
-{
-    // Process row["a"] and row["b"].
-}
-```
+Use [`OrcReadOptions`](OptionalFileReaders.md#project-an-orc-page) to select columns and a window of rows.
 
 `Columns` defaults to null, which selects all top-level fields. An empty collection returns an empty dictionary for each row in the window. Names must be unique top-level field names and match exactly using ordinal comparison. Projected fields appear in the requested order. Selecting a top-level complex field retains all of its descendants.
 

@@ -35,6 +35,33 @@ public static class OrcExample
 }
 ```
 
+## Project an ORC page
+
+This example skips ten rows and reads at most one hundred, selecting two root fields and limiting decoded stripe data to 32 MiB.
+
+```csharp
+using ReactiveDB;
+
+public static class OrcPage
+{
+    public static async Task PrintAsync(Stream input, CancellationToken token)
+    {
+        var options = new OrcReadOptions
+        {
+            Columns = ["a", "b"],
+            Offset = 10,
+            Limit = 100,
+            MaximumDecodedStripeBytes = 32 * 1024 * 1024
+        };
+
+        await foreach (var row in OrcFile.ReadAsync(input, options, token))
+        {
+            Console.WriteLine($"{row["a"]} {row["b"]}");
+        }
+    }
+}
+```
+
 ## Read an XLSX worksheet
 
 ```csharp
