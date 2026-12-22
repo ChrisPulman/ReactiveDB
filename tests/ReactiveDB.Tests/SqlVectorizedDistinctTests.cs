@@ -10,6 +10,17 @@ public sealed class SqlVectorizedDistinctTests
     /// <summary>Zero distinct count.</summary>
     private const string EmptyCount = "c=Int64:0;";
 
+    /// <summary>Computed distinct inputs lower to the batch reduction path.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ComputedDistinctArgumentLowers()
+    {
+        const int sampleRows = 300;
+        var db = await SqlVectorizedFixture.CreateAsync(sampleRows);
+        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT COUNT(DISTINCT a + 1) AS c FROM t", "scan, computed input, aggregate");
+        await Assert.That(result.StartsWith('!')).IsFalse();
+    }
+
     /// <summary>Exercises empty inputs, batch boundaries, duplicates, filters and mixed reductions.</summary>
     /// <param name="rows">Number of generated records.</param>
     /// <returns>Test completion.</returns>
@@ -87,7 +98,6 @@ public sealed class SqlVectorizedDistinctTests
         var db = await SqlVectorizedFixture.CreateAsync(sampleRows);
         string[] queries =
         [
-            "SELECT COUNT(DISTINCT a + 1) AS c FROM t",
             "SELECT SUM(DISTINCT a) AS s FROM t",
             "SELECT AVG(DISTINCT b) AS a FROM t",
         ];

@@ -233,7 +233,28 @@ ANALYZE also reports the number of nonempty batches.
 
 ## Grouped aggregation
 
-Grouped aggregates can use direct integer, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Null key components group together. DOUBLE grouping uses the row engine comparison rules, including decimal normalization where applicable, so distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
+Grouped aggregates can use direct integer, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Supported computed integer and DOUBLE arithmetic expressions can also be grouping keys and arguments to `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` and `COUNT(DISTINCT ...)`. Null key components group together. DOUBLE grouping uses the row engine comparison rules, including decimal normalization where applicable, so distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
+
+For INTEGER `device_id`, `reading` and `active`, for example:
+
+```sql
+SELECT device_id // 10 AS device_group,
+       SUM(reading * 2) AS total,
+       COUNT(DISTINCT reading + 1) FILTER (WHERE active > 0) AS active_values
+FROM sensor_readings
+WHERE device_id > 0
+GROUP BY device_id // 10;
+```
+
+The computed inputs use the arithmetic types, nulls, errors and 64-step budget
+described for computed projections. The engine computes lanes in batches and records arithmetic errors in a bitmap.
+Only rows selected by WHERE contribute grouping keys and unfiltered values.
+A filtered aggregate reads lanes and reports arithmetic errors only for rows
+that also pass its local filter.
+Groups still form from all WHERE-selected rows. `EXPLAIN` reports
+`scan, filter, aggregate filter, computed input, grouped aggregate` for this
+lowered shape. Without grouping, `computed input` appears immediately before
+`aggregate` instead.
 
 For an IoT readings table with INTEGER `device_id`, TEXT `site` and DOUBLE `temperature`, a query can group by all three kinds of key.
 
@@ -274,7 +295,7 @@ FROM sensor_readings GROUP BY site;
 
 A false or unknown aggregate filter does not contribute to that aggregate. For an empty filtered group, `COUNT` returns zero and `SUM`, `AVG`, `MIN` and `MAX` return null. `EXPLAIN` reports `scan, filter, aggregate filter, grouped aggregate` for the example when it is lowered. Without a query-level `WHERE`, the label omits `filter`. Unsupported predicates, computed aggregate arguments and unsupported reductions fall back to the row engine for the query.
 
-Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Expression keys and grouping sets use the row engine. Unsupported aggregate arguments, aggregate filter predicates or unsupported distinct aggregates also fall back. `EXPLAIN` shows whether the grouped aggregate was lowered.
+Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Grouping sets and unsupported expression keys use the row engine. Unsupported aggregate arguments, aggregate filter predicates or unsupported distinct aggregates also fall back. Computed expressions in `WHERE` are not lowered. `EXPLAIN` shows whether the grouped aggregate was lowered.
 
 `SqlVectorizedScanBenchmarks` compares ordinary row execution with lowered scans,
 filtered projections and bounded pages using identical input and SQL.

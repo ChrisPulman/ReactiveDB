@@ -68,7 +68,7 @@ internal sealed partial class SqlVectorizedPlan
         {
             var operation = _key < 0 ? "aggregate" : "grouped aggregate";
             var prefix = _filter is null ? "scan, " : "scan, filter, ";
-            return prefix + LocalOperators + (_projection ? ProjectionOperators : operation);
+            return prefix + LocalOperators + (_projection ? ProjectionOperators : ReductionPrefix + operation);
         }
     }
 
@@ -77,6 +77,9 @@ internal sealed partial class SqlVectorizedPlan
 
     /// <summary>Gets the aggregate-local step, independent of the outer filter.</summary>
     private string LocalOperators => _localFilters is null ? string.Empty : "aggregate filter, ";
+
+    /// <summary>Gets the computed aggregate input stage when the plan evaluates arithmetic.</summary>
+    private string ReductionPrefix => _steps is null ? string.Empty : "computed input, ";
 
     /// <summary>Gets the ordered or direct projection label for EXPLAIN.</summary>
     private string ProjectionOperators => (_fullSort, _orderSlot >= 0 || _orderStep >= 0, Computed) switch
@@ -106,12 +109,12 @@ internal sealed partial class SqlVectorizedPlan
         { } number => number,
     };
 
-    /// <summary>Adds a direct numeric or ordinal text grouping column.</summary>
+    /// <summary>Adds a stored or computed grouping key.</summary>
     /// <param name="reader">Bound key reader.</param>
     /// <returns>Whether the key is a supported column.</returns>
     internal bool Group(object reader)
     {
-        var slot = Slot(reader, false, true);
+        var slot = ReductionSlot(reader, true, null);
         if (slot < 0)
         {
             return false;
@@ -163,12 +166,13 @@ internal sealed partial class SqlVectorizedPlan
         using var scan = new SqlVectorizedScan([.. _columns]);
         var stateSlots = _key >= 0 || _items.Exists(static item => item.Slot >= 0) ? _columns.Count : 0;
         using var run = new Run(stateSlots, _buffers + (_localFilters is null ? 0 : 1), _key >= 0, _filter is not null);
+        using var batch = CreateBatch();
         await using var cursor = source.GetAsyncEnumerator(token);
         bool more;
         do
         {
             more = await scan.FillAsync(cursor, token).ConfigureAwait(false);
-            Accumulate(scan, run, token);
+            Accumulate(scan, run, batch, token);
         }
         while (more);
 
@@ -368,8 +372,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Filters one batch and adds it to the aggregates.</summary>
     /// <param name="scan">Current batch.</param>
     /// <param name="run">Execution state.</param>
+    /// <param name="batch">Execution-local arithmetic scratch buffers.</param>
     /// <param name="token">Cancels between chunks.</param>
-    private void Accumulate(SqlVectorizedScan scan, Run run, CancellationToken token)
+    private void Accumulate(SqlVectorizedScan scan, Run run, SqlComputedBatch? batch, CancellationToken token)
     {
         _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
         ReadOnlyMemory<int>? selection = null;
@@ -378,9 +383,18 @@ internal sealed partial class SqlVectorizedPlan
             selection = run.Selection.AsMemory(0, _filter.Evaluate(scan, null, run.Selection, run.Scratch, _mode, token));
         }
 
+        batch?.Evaluate(scan, token);
+        if (_aggregateInputs is not null)
+        {
+            foreach (var (step, slot) in _aggregateInputs)
+            {
+                scan.Materialize(batch!, step, slot, selection, token);
+            }
+        }
+
         if (_localFilters is not null)
         {
-            ApplyFilters(scan, run, selection, token);
+            ApplyFilters(scan, run, selection, batch, token);
         }
 
         if (_tupleSlots is not null)

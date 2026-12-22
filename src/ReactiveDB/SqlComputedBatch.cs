@@ -31,6 +31,9 @@ internal sealed partial class SqlComputedBatch : IDisposable
     /// <summary>Non-null bits indexed by instruction and physical source position.</summary>
     private readonly ulong[] _valid;
 
+    /// <summary>Second widening buffer for operations with two integral operands.</summary>
+    private double[]? _widened;
+
     /// <summary>Deferred arithmetic failures, allocated only if an active lane overflows.</summary>
     private ulong[]? _errors;
 
@@ -50,6 +53,11 @@ internal sealed partial class SqlComputedBatch : IDisposable
     /// <summary>Clears all query-local data before returning the rented buffers.</summary>
     public void Dispose()
     {
+        if (_widened is not null)
+        {
+            ArrayPool<double>.Shared.Return(_widened, clearArray: true);
+        }
+
         ArrayPool<double>.Shared.Return(_values, clearArray: true);
         ArrayPool<ulong>.Shared.Return(_valid, clearArray: true);
     }
@@ -111,7 +119,9 @@ internal sealed partial class SqlComputedBatch : IDisposable
 
             if (step.Kind == SqlVectorizedKind.Double)
             {
-                SqlComputedKernel.Evaluate(Promote(step.Left, count), Promote(step.Right, count), values, step.Operation, _mode);
+                var left = Promote(step.Left, values, false);
+                var right = Promote(step.Right, values, left.Overlaps(values));
+                SqlComputedKernel.Evaluate(left, right, values, step.Operation, _mode);
             }
             else if (step.Operation is "//" or "%")
             {

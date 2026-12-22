@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
@@ -34,23 +35,27 @@ internal sealed partial class SqlComputedBatch
         }
     }
 
-    /// <summary>Widens a single-use child in place at its first floating point parent.</summary>
+    /// <summary>Widens integer lanes without overwriting inputs shared by other expressions.</summary>
     /// <param name="index">Child instruction.</param>
-    /// <param name="count">Physical batch size.</param>
+    /// <param name="output">Current result buffer, reusable until the kernel writes each lane.</param>
+    /// <param name="occupied">Whether the other operand already uses the output buffer.</param>
     /// <returns>Floating point operand.</returns>
-    private ReadOnlySpan<double> Promote(int index, int count)
+    private ReadOnlySpan<double> Promote(int index, Span<double> output, bool occupied)
     {
-        var values = _values.AsSpan(index * Capacity, count);
-        if (_steps[index].Kind is not null and not SqlVectorizedKind.Double)
+        var values = _values.AsSpan(index * Capacity, output.Length);
+        if (_steps[index].Kind is null or SqlVectorizedKind.Double)
         {
-            var integers = MemoryMarshal.Cast<double, long>(values);
-            for (var lane = 0; lane < count; lane++)
-            {
-                values[lane] = integers[lane];
-            }
+            return values;
         }
 
-        return values;
+        var target = occupied ? (_widened ??= ArrayPool<double>.Shared.Rent(Capacity)).AsSpan(0, output.Length) : output;
+        var integers = MemoryMarshal.Cast<double, long>(values);
+        for (var lane = 0; lane < integers.Length; lane++)
+        {
+            target[lane] = integers[lane];
+        }
+
+        return target;
     }
 
     /// <summary>Records failures without throwing for filtered rows or skipped output positions.</summary>

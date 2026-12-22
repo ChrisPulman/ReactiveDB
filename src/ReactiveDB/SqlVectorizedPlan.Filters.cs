@@ -45,7 +45,12 @@ internal sealed partial class SqlVectorizedPlan
     private int ReductionSlot(object reader, bool text, LocalFilter? filter)
     {
         var slot = Slot(reader, false, text);
-        return slot < 0 || filter is null ? slot : MaskSlot(filter, slot);
+        if (slot < 0)
+        {
+            return ComputedSlot(reader, filter);
+        }
+
+        return filter is null ? slot : MaskSlot(filter, slot);
     }
 
     /// <summary>Shares a masked vector across all reductions of the same input.</summary>
@@ -67,8 +72,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="scan">Current typed batch.</param>
     /// <param name="run">Per-execution scratch buffers.</param>
     /// <param name="selection">Outer selection.</param>
+    /// <param name="batch">Computed arithmetic lanes, when needed.</param>
     /// <param name="token">Cancellation token.</param>
-    private void ApplyFilters(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
+    private void ApplyFilters(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, SqlComputedBatch? batch, CancellationToken token)
     {
         var matches = run.Scratch[^1];
         foreach (var filter in _localFilters!.Values)
@@ -77,6 +83,14 @@ internal sealed partial class SqlVectorizedPlan
             foreach (var (source, destination) in filter.Masks)
             {
                 scan.Mask(source, destination, matches.AsSpan(0, count), token);
+            }
+
+            if (filter.Inputs is not null)
+            {
+                foreach (var (step, destination) in filter.Inputs)
+                {
+                    scan.Materialize(batch!, step, destination, matches.AsMemory(0, count), token);
+                }
             }
         }
     }
@@ -90,5 +104,13 @@ internal sealed partial class SqlVectorizedPlan
 
         /// <summary>Gets the masked destinations keyed by source slot.</summary>
         internal Dictionary<int, int> Masks { get; } = [];
+
+        /// <summary>Gets computed inputs materialized only for matching rows.</summary>
+        internal List<(int Step, int Slot)>? Inputs { get; private set; }
+
+        /// <summary>Allocates the computed input list on first use.</summary>
+        /// <returns>Computed destinations for this filter.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal List<(int Step, int Slot)> EnsureInputs() => Inputs ??= [];
     }
 }

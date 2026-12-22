@@ -100,6 +100,8 @@ await Smoke.SqlInferredSeriesChecks.VerifyAsync(database.Current).ConfigureAwait
 
 await Smoke.BitStringChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.ComputedReductionChecks.VerifyAsync().ConfigureAwait(false);
+
 var lag = await current.Lag(static _ => 0, static x => x).CountAsync().ConfigureAwait(false);
 
 const decimal expectedTotal = 2M;

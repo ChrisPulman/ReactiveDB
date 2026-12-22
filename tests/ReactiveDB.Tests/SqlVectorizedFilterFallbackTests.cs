@@ -14,11 +14,8 @@ public sealed class SqlVectorizedFilterFallbackTests
     /// <param name="sql">Aggregate query.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("SELECT SUM(a + 1) FILTER (WHERE k > 2) AS total FROM t")]
-    [Arguments("SELECT COUNT(a * 2) FILTER (WHERE k > 2) AS count FROM t")]
     [Arguments("SELECT SUM(DISTINCT a) FILTER (WHERE k > 2) AS total FROM t")]
     [Arguments("SELECT MEDIAN(a) FILTER (WHERE k > 2) AS middle FROM t")]
-    [Arguments("SELECT k, SUM(a + 1) FILTER (WHERE a > 0) AS total FROM t GROUP BY k ORDER BY k")]
     [Arguments("SELECT COUNT(*) AS all_rows, SUM(DISTINCT a) FILTER (WHERE a > 0) AS total FROM t")]
     [Arguments("SELECT COUNT(*) FILTER (WHERE a + 1 > k) AS count FROM t")]
     [Arguments("SELECT SUM(a) FILTER (WHERE a + 1 > 2) AS total FROM t")]
@@ -34,6 +31,22 @@ public sealed class SqlVectorizedFilterFallbackTests
     {
         var db = await SqlVectorizedFixture.CreateAsync(Rows);
         var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, SqlVectorizedFixture.None);
+        await Assert.That(result.StartsWith('!')).IsFalse();
+        await Assert.That(result.Length > 0).IsTrue();
+    }
+
+    /// <summary>Computes supported aggregate arguments only for rows selected by their local filter.</summary>
+    /// <param name="sql">Aggregate query.</param>
+    /// <param name="plan">Expected lowered plan.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("SELECT SUM(a + 1) FILTER (WHERE k > 2) AS total FROM t", "scan, aggregate filter, computed input, aggregate")]
+    [Arguments("SELECT COUNT(a * 2) FILTER (WHERE k > 2) AS count FROM t", "scan, aggregate filter, computed input, aggregate")]
+    [Arguments("SELECT k, SUM(a + 1) FILTER (WHERE a > 0) AS total FROM t GROUP BY k ORDER BY k", "scan, aggregate filter, computed input, grouped aggregate")]
+    public async Task ComputedArgumentsMatchRowEngine(string sql, string plan)
+    {
+        var db = await SqlVectorizedFixture.CreateAsync(Rows);
+        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, plan);
         await Assert.That(result.StartsWith('!')).IsFalse();
         await Assert.That(result.Length > 0).IsTrue();
     }
