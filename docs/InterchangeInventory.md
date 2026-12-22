@@ -153,7 +153,7 @@ Counts for chapter 19:
 These capabilities remain unavailable through the core SQL interface. Optional adapters have a separate API and validation scope.
 
 - External database connectors (PostgreSQL, MySQL, SQLite) and `ATTACH`/`DETACH` (`InterchangeUnsupported` / `ExtensionNotBundled`).
-- Avro, ORC, XLSX, Iceberg and Delta SQL sources (`ExtensionNotBundled`). The separate [Avro package](AvroInterchange.md) supports streaming container import and export through its managed API.
+- Avro, ORC, XLSX, Iceberg and Delta SQL sources (`ExtensionNotBundled`). The separate [Avro package](AvroInterchange.md) supports streaming container import and export through its managed API. The [ORC package](OrcInterchange.md) reads uncompressed, zlib, Snappy, LZ4 and Zstandard files.
 - Parquet decryption (encrypted files are rejected; see [ColumnarFormatInventory](ColumnarFormatInventory.md)).
 - The Arrow C Stream bridge.
 - A public function registration API (scalar, aggregate and table UDFs, EXT-04 to EXT-06).

@@ -25,6 +25,10 @@ within the wider R01–R24 review.
 | R19 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalars, structs, repeated elements and nested lists and maps. Guarded streams check that selecting keys or values alone skips the other chunks. [Bounded Parquet imports](parquet-atomic-import.md) charge selected row groups, physical values and expanded pages before publishing one table version. [Avro interchange](AvroInterchange.md) now covers asynchronous object container export, including maps, enums, fixed fields and nested records with raw DEFLATE or uncompressed blocks. | Complete the remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
 | R25 | [PR #607](https://github.com/ChrisPulman/ReactiveDB/pull/607) provides telemetry batching and committed snapshot caching. | Before starting release acceptance, verify R01–R24 in full. Include concurrent ingestion and recovery, SQLite access and migration, cache consistency, and secure multi-client links in the deployment review. |
 
+### Per-row window distances
+
+R14 now covers [row-dependent window frames](WindowExpressions.md#row-dependent-window-frames), including repeated ordering keys, fractional numeric distances and interval columns. SQL-62 through SQL-64 in the [executable inventory](SqlConformance.md) pair results with invalid queries. `WindowVariableDifferentialTests` compares sums and counts with an independent scan of 291 rows across three partitions. Reopen tests exercise a stored view. This leaves the broader SQL inventory and R18 window vectorization open.
+
 ### Timestamp parsing
 
 R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. Recording the zone data release in durable metadata remains open.
@@ -187,7 +191,7 @@ R14 [storage inspection](StorageInspection.md) adds queryable database size, che
 
 ### ORC row interchange (R19)
 
-The optional [ORC reader](OrcInterchange.md) now decodes uncompressed and zlib stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. R19 remains open for other codecs, writing, projection, SQL integration and broader cross-writer validation.
+The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. R19 remains open for LZO, writing, projection, SQL integration and broader cross-writer validation.
 
 ### Arrow temporal interchange
 

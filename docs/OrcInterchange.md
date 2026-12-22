@@ -30,8 +30,37 @@ The reader preserves timestamp components without converting them to the machine
 
 ## Encodings and limits
 
-The reader supports uncompressed and zlib stripes, direct and dictionary text, byte runs, bit-packed presence and Boolean streams, RLEv1 integers and all four RLEv2 modes. Index streams are skipped. Reads decode all fields. Predicate pushdown, column projection, encrypted data, Snappy, LZO, LZ4, Zstandard, SQL table scans and ORC output remain unsupported.
+The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard compression, direct and dictionary text, byte runs, bit-packed presence and Boolean streams, RLEv1 integers and all four RLEv2 modes. Zstandard decoding uses the managed `ZstdSharp.Port` dependency. Index streams are skipped. Reads decode all fields. Predicate pushdown, column projection, encrypted data, LZO, SQL table scans and ORC output remain unsupported.
 
-An encoded stripe and the combined expanded column streams in a stripe each have a 64 MiB limit. For a smaller device, pass a lower byte limit as the second argument of `OrcFile.ReadAsync(input, maximumDecodedStripeBytes, token)`. This limit resets at every stripe and excludes indexes and metadata. It applies to both uncompressed and zlib data.
+An encoded stripe and the combined expanded column streams in a stripe each have a 64 MiB limit. For a smaller device, pass a lower byte limit as the second argument of `OrcFile.ReadAsync(input, maximumDecodedStripeBytes, token)`. This limit resets at every stripe and excludes indexes and metadata. It applies to all supported compression codecs and uncompressed data.
 
 The reader permits up to 1,000,000 rows per stripe, 1,000,000 values per column, 16,000,000 decoded column positions per stripe and 64 nesting levels. These are format limits in this implementation. Memory use includes decoded columns, nested objects and any rows retained by the caller.
+
+## Independent files
+
+The optional verification script reads four files from the [Apache ORC example corpus](https://github.com/apache/orc/tree/b16842897e23167e63bd52f87b5297ca05739e69/examples). Use the linked revision and pass the local examples directory to the script. It reads files in place and requires no external ORC runtime.
+
+```sh
+dotnet run --file scripts/VerifyOrcExamples.cs -c Release -- /path/to/orc/examples
+```
+
+| File | Check |
+| --- | --- |
+| `TestOrcFile.testSnappy.orc` | 10,000 rows and no null cells |
+| `nulls-at-end-snappy.orc` | 70,000 rows and 220,000 null cells |
+| `TestVectorOrcFile.testLz4.orc` and `TestVectorOrcFile.testZstd.0.12.orc` | 10,000 rows per file with all three values compared in each row |
+
+The vector files have different stripe boundaries. Comparison follows logical row order across those boundaries. The Snappy checks count rows and null cells. The test suite separately checks individual decoded values, mixed chunks, truncated data and expansion limits.
+
+## Metadata benchmark
+
+`OrcCompressionBenchmarks` reads a footer containing sparse histogram counters. Fixture construction is outside the measurement. The benchmark checks the schema before measuring 16 reads per invocation, with 16 KiB compression blocks. These Windows x64 .NET 10 in-process results use three warmups and six measurement iterations.
+
+| Codec | 4 KiB counters | 64 KiB counters | Allocation at 64 KiB |
+| --- | ---: | ---: | ---: |
+| LZ4 | 1.31 µs | 59.54 µs | 308 KB |
+| Snappy | 1.67 µs | 65.40 µs | 372 KB |
+| zlib | 4.12 µs | 82.01 µs | 326 KB |
+| Zstandard | 1.79 µs | 68.10 µs | 308 KB |
+
+The LZ4 and Snappy readers expand repeated bytes with a span fill and longer patterns by copying the available prefix. The earlier byte loop took 156.47 µs for LZ4 and 108.68 µs for Snappy on the 64 KiB case. The workload emphasizes repeated data and excludes row materialization and disk I/O.

@@ -609,6 +609,9 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Cached result shared by peers.</summary>
         private object? _result;
 
+        /// <summary>Whether the cached result represents the current unsplit range.</summary>
+        private bool _hasResult;
+
         /// <summary>Initializes a new instance of the <see cref="Window"/> struct.</summary>
         /// <param name="name">Output label.</param>
         /// <param name="function">Aggregate name.</param>
@@ -656,6 +659,7 @@ internal sealed partial class SqlAggregate<T>
             var split = _item.Invertible ? frame.Gap.Start : frame.Upper;
             if (split != frame.Upper)
             {
+                _hasResult = false;
                 _left.Move(_item, frame, frame.Lower, split, token);
                 _right.Move(_item, frame, frame.Gap.End, frame.Upper, token);
                 var combined = _left.Value;
@@ -669,10 +673,11 @@ internal sealed partial class SqlAggregate<T>
                 return Finish(_item, combined);
             }
 
-            if (_left.Lower != frame.Lower || _left.Upper != frame.Upper)
+            if (!_hasResult || _left.Lower != frame.Lower || _left.Upper != frame.Upper)
             {
                 _left.Move(_item, frame, frame.Lower, frame.Upper, token);
                 _result = _left.Value.Selected is List<object?> list ? Array.AsReadOnly(list.ToArray()) : Finish(_item, _left.Value);
+                _hasResult = true;
             }
 
             return _result;
@@ -710,7 +715,7 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Gets or sets the exclusive upper bound.</summary>
         internal int Upper { get; set; }
 
-        /// <summary>Advances monotone bounds and evicts expired values.</summary>
+        /// <summary>Moves the bounds, rebuilding state when either edge retreats.</summary>
         /// <param name="item">Aggregate input.</param>
         /// <param name="frame">Sorted rows.</param>
         /// <param name="lower">Next first position.</param>
@@ -718,7 +723,7 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="token">Query cancellation.</param>
         internal void Move(in Projection item, in SqlWindowCall<T>.Frame frame, int lower, int upper, CancellationToken token)
         {
-            if (Lower != lower && (lower >= Upper || !item.Invertible))
+            if (lower < Lower || upper < Upper || (Lower != lower && (lower >= Upper || !item.Invertible)))
             {
                 _value = default;
                 Lower = lower;

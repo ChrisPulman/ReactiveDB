@@ -69,7 +69,7 @@ public static partial class OrcFile
             throw new NotSupportedException("ORC input must be seekable.");
         }
 
-        var (metadata, blockSize) = await DirectoryAsync(source, cancellationToken).ConfigureAwait(false);
+        var (metadata, compression) = await DirectoryAsync(source, cancellationToken).ConfigureAwait(false);
         foreach (var stripe in metadata.Stripes)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -80,7 +80,7 @@ public static partial class OrcFile
             }
 
             var bytes = await RangeAsync(source, (long)stripe.Offset, (int)size, cancellationToken).ConfigureAwait(false);
-            var columns = ParseStripe(bytes, (int)stripe.IndexLength, (int)stripe.DataLength, metadata.Types.Count, (blockSize, budget), cancellationToken);
+            var columns = ParseStripe(bytes, (int)stripe.IndexLength, (int)stripe.DataLength, metadata.Types.Count, (compression, budget), cancellationToken);
             var decoder = new StripeDecoder(metadata.Types, columns, cancellationToken);
             var root = metadata.Types[0];
             var count = (int)stripe.RowCount;
@@ -97,7 +97,7 @@ public static partial class OrcFile
     /// <param name="token">Cancellation signal.</param>
     /// <returns>Metadata and compression block size.</returns>
     /// <exception cref="FormatException">Invalid ORC framing.</exception>
-    private static async ValueTask<(OrcMetadata Metadata, int BlockSize)> DirectoryAsync(Stream source, CancellationToken token)
+    private static async ValueTask<(OrcMetadata Metadata, Compression Compression)> DirectoryAsync(Stream source, CancellationToken token)
     {
         var length = source.Length;
         if (length < FourthField || !(await RangeAsync(source, 0, ThirdField, token).ConfigureAwait(false)).AsSpan().SequenceEqual("ORC"u8))
@@ -115,7 +115,7 @@ public static partial class OrcFile
         var post = await RangeAsync(source, start, last[0], token).ConfigureAwait(false);
         var tail = Tail(post, start);
         var footer = await RangeAsync(source, start - tail.Size, tail.Size, token).ConfigureAwait(false);
-        return (Footer(footer, tail.End, tail.BlockSize, token), tail.BlockSize);
+        return (Footer(footer, tail.End, tail.Compression, token), tail.Compression);
     }
 
     /// <summary>Reads exactly one validated file range.</summary>
@@ -134,13 +134,13 @@ public static partial class OrcFile
 
     /// <summary>Returns the original data slice or its decoded bytes.</summary>
     /// <param name="input">Encoded payload.</param>
-    /// <param name="blockSize">Maximum chunk size or zero.</param>
+    /// <param name="compression">Codec and block size.</param>
     /// <param name="remaining">Available output bytes.</param>
     /// <param name="token">Cancellation signal.</param>
     /// <returns>Readable payload.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static ReadOnlyMemory<byte> Expand(ReadOnlyMemory<byte> input, int blockSize, int remaining, CancellationToken token) =>
-        blockSize == 0 ? input : InflateOrc(input.Span, blockSize, remaining, token);
+    private static ReadOnlyMemory<byte> Expand(ReadOnlyMemory<byte> input, Compression compression, int remaining, CancellationToken token) =>
+        compression.Size == 0 ? input : InflateOrc(input.Span, compression, remaining, token);
 
     /// <summary>Stripe-local stream slices and encoding metadata for a column.</summary>
     private sealed class ColumnStreams

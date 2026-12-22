@@ -77,7 +77,7 @@ public static partial class OrcFile
         }
 
         var tail = Tail(file.Slice(postStart, postLength), postStart);
-        return Footer(file.Slice(postStart - tail.Size, tail.Size), tail.End, tail.BlockSize, CancellationToken.None);
+        return Footer(file.Slice(postStart - tail.Size, tail.Size), tail.End, tail.Compression, CancellationToken.None);
     }
 
     /// <summary>Bounds the footer and metadata before reading or allocating them.</summary>
@@ -86,13 +86,13 @@ public static partial class OrcFile
     /// <returns>Encoded footer size, stripe area end and compression chunk size.</returns>
     /// <exception cref="FormatException">Invalid tail.</exception>
     /// <exception cref="NotSupportedException">Unknown codec.</exception>
-    private static (int Size, long End, int BlockSize) Tail(ReadOnlySpan<byte> bytes, long position)
+    private static (int Size, long End, Compression Compression) Tail(ReadOnlySpan<byte> bytes, long position)
     {
         var post = Parse(bytes);
         var codec = Number(post, SecondField);
-        if (codec > 1)
+        if (!SupportsCompression(codec))
         {
-            throw new NotSupportedException("Only uncompressed and zlib ORC streams are supported.");
+            throw new NotSupportedException("Unsupported ORC compression codec.");
         }
 
         if (HasInvalidMagic(post))
@@ -114,19 +114,24 @@ public static partial class OrcFile
             throw new FormatException("Invalid ORC compression block size.");
         }
 
-        return ((int)size, position - (long)size - (long)metadata, (int)chunk);
+        return ((int)size, position - (long)size - (long)metadata, new(codec, (int)chunk));
     }
+
+    /// <summary>Recognizes ORC compression kinds before interpreting stream data.</summary>
+    /// <param name="codec">Postscript codec identifier.</param>
+    /// <returns>Whether the reader can decode the selected kind.</returns>
+    private static bool SupportsCompression(ulong codec) => codec is 0 or ZlibCodec or SnappyCodec or Lz4Codec or ZstandardCodec;
 
     /// <summary>Parses a validated footer range.</summary>
     /// <param name="bytes">Encoded footer.</param>
     /// <param name="end">Stripe area end.</param>
-    /// <param name="blockSize">Compression chunk size.</param>
+    /// <param name="compression">Compression settings.</param>
     /// <param name="token">Cancellation signal.</param>
     /// <returns>Stripe directory and type graph.</returns>
     /// <exception cref="NotSupportedException">Encrypted file.</exception>
-    private static OrcMetadata Footer(ReadOnlySpan<byte> bytes, long end, int blockSize, CancellationToken token)
+    private static OrcMetadata Footer(ReadOnlySpan<byte> bytes, long end, Compression compression, CancellationToken token)
     {
-        var footer = Parse(blockSize == 0 ? bytes : InflateOrc(bytes, blockSize, MaxStreamBytes, token));
+        var footer = Parse(compression.Size == 0 ? bytes : InflateOrc(bytes, compression, MaxStreamBytes, token).Span);
         if (footer.ContainsKey(ListKind))
         {
             throw new NotSupportedException("Encrypted ORC metadata is unsupported.");

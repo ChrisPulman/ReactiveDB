@@ -16,9 +16,6 @@ internal static class ParquetLz4
     /// <summary>Minimum match length and nibble shift.</summary>
     private const int MinimumMatch = 4;
 
-    /// <summary>Offset byte width.</summary>
-    private const int OffsetBytes = 2;
-
     /// <summary>Required final literal bytes.</summary>
     private const int FinalLiterals = 5;
 
@@ -89,50 +86,9 @@ internal static class ParquetLz4
     /// <exception cref="FormatException">Invalid compressed block.</exception>
     internal static int DecompressBounded(ReadOnlySpan<byte> compressed, Span<byte> output, bool exact)
     {
-        var expectedLength = output.Length;
-        var input = 0;
-        var written = 0;
-        while (input < compressed.Length)
-        {
-            var token = compressed[input];
-            input++;
-            var literals = ReadLength(compressed, ref input, token >> MinimumMatch, expectedLength - written);
-            if (literals > compressed.Length - input)
-            {
-                throw new FormatException("Truncated LZ4 literals.");
-            }
-
-            compressed.Slice(input, literals).CopyTo(output[written..]);
-            input += literals;
-            written += literals;
-            if (input == compressed.Length)
-            {
-                ValidateLength(written, expectedLength, exact);
-
-                return written;
-            }
-
-            if (compressed.Length - input < OffsetBytes)
-            {
-                throw new FormatException("Truncated LZ4 offset.");
-            }
-
-            var distance = compressed[input] | (compressed[input + 1] << 8);
-            input += OffsetBytes;
-            if (distance == 0 || distance > written)
-            {
-                throw new FormatException("Invalid LZ4 offset.");
-            }
-
-            var match = ReadLength(compressed, ref input, token & LengthMask, expectedLength - written - MinimumMatch) + MinimumMatch;
-            for (var index = 0; index < match; index++)
-            {
-                output[written] = output[written - distance];
-                written++;
-            }
-        }
-
-        throw new FormatException("Missing LZ4 final sequence.");
+        var written = RawLz4.Decode(compressed, output);
+        ValidateLength(written, output.Length, exact);
+        return written;
     }
 
     /// <summary>Validates the decoded block size.</summary>
@@ -166,44 +122,5 @@ internal static class ParquetLz4
         }
 
         output.WriteByte((byte)remaining);
-    }
-
-    /// <summary>Reads an extended length without exceeding its bound.</summary>
-    /// <param name="data">Block bytes.</param>
-    /// <param name="position">Input cursor.</param>
-    /// <param name="length">Token length.</param>
-    /// <param name="bound">Maximum length.</param>
-    /// <returns>Length.</returns>
-    /// <exception cref="FormatException">Invalid length.</exception>
-    private static int ReadLength(ReadOnlySpan<byte> data, ref int position, int length, int bound)
-    {
-        if (length == LengthMask)
-        {
-            byte extension;
-            do
-            {
-                if (position == data.Length)
-                {
-                    throw new FormatException("Truncated LZ4 length.");
-                }
-
-                extension = data[position];
-                position++;
-                if (extension > bound - length)
-                {
-                    throw new FormatException("LZ4 length exceeds output bound.");
-                }
-
-                length += extension;
-            }
-            while (extension == ExtensionMaximum);
-        }
-
-        if (length > bound)
-        {
-            throw new FormatException("LZ4 length exceeds output bound.");
-        }
-
-        return length;
     }
 }

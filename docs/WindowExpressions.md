@@ -128,3 +128,45 @@ checks the selected ranks against independently sorted frames before timing.
 Building the rank index separately took about 0.95 ms and allocated 189 KB
 for this partition. These measurements exclude SQL binding, sort-key
 evaluation, initial partition sorting and result materialization.
+
+## Row-dependent window frames
+
+A device can report how many previous readings should contribute to its rolling total. The distance expression runs against the current source row, even when another reading has the same sort key. Each partition has its own boundaries.
+
+```sql
+SELECT id, sensor, reading,
+       SUM(reading) OVER (
+           PARTITION BY sensor ORDER BY id
+           ROWS BETWEEN lookback PRECEDING AND CURRENT ROW
+       ) AS rolling
+FROM (VALUES (1, 'a', 10, 0), (2, 'a', 20, 1), (3, 'a', 30, 0),
+             (4, 'a', 40, 3), (5, 'b', 100, 2)) t(id, sensor, reading, lookback)
+ORDER BY id;
+```
+
+The totals in ID order are 10, 30, 30, 100 and 100. The fourth frame reaches back to the first row. The fifth reading starts a new partition.
+
+| Unit | Meaning of an offset | Example |
+| --- | --- | --- |
+| ROWS | Physical positions in sorted order | `ROWS (id % 3) PRECEDING` |
+| GROUPS | Sets of rows tied on all ordering terms | `GROUPS BETWEEN back_count PRECEDING AND ahead FOLLOWING` |
+| RANGE | Inclusive distance on one ordering key | `RANGE BETWEEN distance PRECEDING AND 0.25 FOLLOWING` |
+
+A short frame ends at the current row or peer group. In descending order, preceding points toward higher key values. A null RANGE key uses its peer edge for finite offsets. A boundary outside the partition clips to its edge. If the start passes the end, the frame is empty. Exclusions apply after the bounds are resolved.
+
+Use nonnegative integral ROWS and GROUPS expressions within the signed 32-bit range. Larger constant GROUPS literals up to the signed 64-bit maximum clip to the partition. Numeric RANGE expressions accept fractional distances up to 2,147,483,647 and use decimal comparisons. For a DATE or TIMESTAMP key, use an INTERVAL column or literal. For example, `RANGE BETWEEN horizon PRECEDING AND INTERVAL 1 SECOND FOLLOWING` uses the current row's horizon and calendar-aware timestamp arithmetic. Null, negative and incompatible distances fail. Use `COALESCE(distance, 0)` when missing values should mean zero.
+
+Fixed frames retain the forward cursor. Variable ROWS frames use position arithmetic. Variable GROUPS frames allocate one integer per input row plus an end marker and search the populated peer boundaries. Variable RANGE frames use binary search within each partition. Sliding aggregates rebuild their state when either edge retreats. Wide, frequently reversing frames can therefore cost more than a fixed rolling window. Sorting and result materialization still use memory proportional to the input.
+
+### Window distance measurements
+
+`WindowDistanceBenchmarks` verifies the rolling sums for 4,096 readings before measuring each query. A Windows x64 .NET 10 in-process run with four warmups and ten measurement iterations gave these results.
+
+| Frame | Mean per query | Allocated per query |
+| --- | ---: | ---: |
+| Constant ROWS | 3.330 ms | 2.25 MB |
+| Variable ROWS | 3.139 ms | 2.25 MB |
+| Variable GROUPS | 3.370 ms | 2.27 MB |
+| Variable RANGE | 3.622 ms | 2.25 MB |
+
+The constant distance is 31 and the variable distances span 0 through 31, so the queries do different amounts of work. Reusing the peer boundary array reduced variable GROUPS allocation from 2.33 MB to 2.27 MB on this workload. These measurements cover the whole query, including materializing the results.

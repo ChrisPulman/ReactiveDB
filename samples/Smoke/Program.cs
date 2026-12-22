@@ -22,6 +22,8 @@ await Smoke.ComputedSecondaryChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.StorageInspectionChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.WindowDistanceChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.CsvRejectChecks.VerifyAsync().ConfigureAwait(false);
@@ -205,7 +207,7 @@ try
     await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
     var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
 #if FULL_RELEASE
-    if (!await Smoke.OrcChecks.VerifyAsync().ConfigureAwait(false))
+    if (!Smoke.OrcCompressionChecks.Verify() || !await Smoke.OrcChecks.VerifyAsync().ConfigureAwait(false))
     {
         return 1;
     }
