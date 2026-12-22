@@ -29,6 +29,12 @@ public sealed class Database : ISqlReturningExecutor
     public Database(IEnumerable<ApplicationScalarExtension> extensions) =>
         _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create(extensions) };
 
+    /// <summary>Initializes a new instance of the <see cref="Database"/> class with application scalar and table functions.</summary>
+    /// <param name="extensions">Statically rooted scalar bundles.</param>
+    /// <param name="tables">Table function bundles activated with SQL LOAD.</param>
+    public Database(IEnumerable<ApplicationScalarExtension> extensions, IEnumerable<ApplicationTableExtension> tables) =>
+        _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create(extensions, tables) };
+
     /// <summary>Gets a consistent catalog for repeatable reads.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
 

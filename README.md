@@ -428,6 +428,8 @@ Use [`SqliteMigration.ImportTablesAsync`](docs/SqliteCatalogMigration.md) to pro
 
 ## API guide
 
+To query an application-owned stream from SQL, see [Register an asynchronous table function](docs/application-table-extensions.md). The example registers a typed reader, loads its bundle and filters telemetry rows.
+
 See the [public API contracts](docs/api-review.md) for ownership, concurrency,
 nullability, exceptions and Native AOT serialization requirements.
 

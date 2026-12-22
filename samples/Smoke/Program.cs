@@ -8,6 +8,8 @@ using ReactiveUI.Primitives.Async;
 
 await Smoke.QuerySmokeChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.ApplicationTableChecks.VerifyAsync().ConfigureAwait(false);
+
 if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;
