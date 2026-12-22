@@ -86,7 +86,7 @@ public sealed class FileGrantTests
         var path = root.Combine(Input);
         await File.WriteAllTextAsync(path, "id\n1\n2\n");
         var options = SqlFileOptions.Parse(metadata ? "'input.csv', filename=true" : "'input.csv'");
-        var scan = new SqlFileScan(SqlFileAccess.Grant(root.Path)!, "read_csv", options);
+        var scan = new SqlFileScan(SqlFileAccess.Grant(root.Path)!, "read_csv", options, FileQueryOptions.Default);
         var data = await scan.BindAsync(statement.Token);
         foreach (var token in new[] { consumer.Token, statement.Token, CancellationToken.None })
         {
