@@ -14,7 +14,7 @@ internal static class SqlBigNumber
     internal const int MaximumDigits = 100_000;
 
     /// <summary>Bit length of ten raised to the maximum digit count.</summary>
-    private const int BoundaryBits = 332_193;
+    internal const int BoundaryBits = 332_193;
 
     /// <summary>Recognizes operands that require extended integral arithmetic.</summary>
     /// <param name="value">SQL value.</param>

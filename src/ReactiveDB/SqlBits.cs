@@ -2,10 +2,12 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Numerics;
+
 namespace ReactiveDB;
 
 /// <summary>Shared integer conversions, promotion and fixed-width scalar bit operations.</summary>
-internal static class SqlBits
+internal static partial class SqlBits
 {
     /// <summary>Short integer width.</summary>
     private const int ShortBits = 16;
@@ -26,6 +28,8 @@ internal static class SqlBits
     {
         null => null,
         BitString bits => bits.Invert(),
+        UInt128 wide => ~wide,
+        BigInteger integer => SqlBigNumber.Checked(~integer),
         _ => Box(~Integer(value), value),
     };
 
@@ -46,7 +50,7 @@ internal static class SqlBits
         {
             if (operation is "<<" or ">>")
             {
-                return bits.Shift(Integer(right), operation == "<<");
+                return bits.Shift(ShiftCount(right), operation == "<<");
             }
 
             return right is BitString other
@@ -59,7 +63,9 @@ internal static class SqlBits
             throw new FormatException("Bit string operations require matching bit string operands.");
         }
 
-        return BinaryInteger(left, right, operation);
+        return SqlBigNumber.IsExtended(left) || SqlBigNumber.IsExtended(right)
+            ? Extended(left, right, operation)
+            : BinaryInteger(left, right, operation);
     }
 
     /// <summary>Reads supported signed and unsigned integral values.</summary>

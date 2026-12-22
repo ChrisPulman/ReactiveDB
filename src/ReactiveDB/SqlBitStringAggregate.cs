@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Numerics;
 
 namespace ReactiveDB;
 
@@ -16,10 +17,13 @@ internal sealed class SqlBitStringAggregate
     private readonly HashSet<Int128> _positions = [];
 
     /// <summary>Optional fixed minimum.</summary>
-    private readonly Int128? _lower;
+    private readonly BigInteger? _lower;
 
     /// <summary>Optional fixed maximum.</summary>
-    private readonly Int128? _upper;
+    private readonly BigInteger? _upper;
+
+    /// <summary>Occupied positions after promotion beyond the fixed width.</summary>
+    private HashSet<BigInteger>? _widePositions;
 
     /// <summary>Initializes a new instance of the <see cref="SqlBitStringAggregate"/> class.</summary>
     /// <param name="bounds">Serialized bounds.</param>
@@ -31,8 +35,8 @@ internal sealed class SqlBitStringAggregate
         }
 
         var parts = bounds.Split(':');
-        _lower = Int128.Parse(parts[0], CultureInfo.InvariantCulture);
-        _upper = Int128.Parse(parts[1], CultureInfo.InvariantCulture);
+        _lower = BigInteger.Parse(parts[0], CultureInfo.InvariantCulture);
+        _upper = BigInteger.Parse(parts[1], CultureInfo.InvariantCulture);
     }
 
     /// <summary>Validates and binds optional constant bounds.</summary>
@@ -69,8 +73,8 @@ internal sealed class SqlBitStringAggregate
             throw new FormatException("BITSTRING_AGG bounds cannot be null.");
         }
 
-        var low = SqlBits.Integer(lower);
-        var high = SqlBits.Integer(upper);
+        var low = Integer(lower);
+        var high = Integer(upper);
         Validate(low, high);
         return $"{low.ToString(CultureInfo.InvariantCulture)}:{high.ToString(CultureInfo.InvariantCulture)}";
     }
@@ -80,50 +84,87 @@ internal sealed class SqlBitStringAggregate
     /// <exception cref="FormatException">Invalid position.</exception>
     internal void Add(object value)
     {
-        var position = SqlBits.Integer(value);
+        if (_widePositions is null && !_lower.HasValue && !SqlBigNumber.IsExtended(value))
+        {
+            _ = _positions.Add(SqlBits.Integer(value));
+            return;
+        }
+
+        var position = Integer(value);
         if (_lower.HasValue && (position < _lower.Value || position > _upper!.Value))
         {
             throw new FormatException("BITSTRING_AGG value is outside its bounds.");
         }
 
-        _ = _positions.Add(position);
+        if (_widePositions is null)
+        {
+            _widePositions = [];
+            foreach (var existing in _positions)
+            {
+                _ = _widePositions.Add(existing);
+            }
+
+            _positions.Clear();
+        }
+
+        _ = _widePositions.Add(position);
     }
 
-    /// <summary>Materializes the occupied positions.</summary>
+    /// <summary>Materializes occupied positions using the accumulator's native width.</summary>
     /// <returns>Packed occupied bits.</returns>
-    internal BitString Result()
-    {
-        var low = _lower ?? Int128.MaxValue;
-        var high = _upper ?? Int128.MinValue;
-        foreach (var position in _positions)
-        {
-            low = Int128.Min(low, position);
-            high = Int128.Max(high, position);
-        }
+    internal BitString Result() => _widePositions is null ? Pack(_positions) : Pack(_widePositions);
 
-        Validate(low, high);
-        const int bitsPerByte = 8;
-        const int highBit = 0x80;
-        var length = (int)(high - low + 1);
-        var result = new byte[((length - 1) / bitsPerByte) + 1];
-        foreach (var value in _positions)
-        {
-            var index = (int)(value - low);
-            result[index / bitsPerByte] |= (byte)(highBit >> (index % bitsPerByte));
-        }
-
-        return new(result, length);
-    }
+    /// <summary>Reads an integral position without narrowing.</summary>
+    /// <param name="value">Position or bound.</param>
+    /// <returns>The exact integer.</returns>
+    /// <exception cref="FormatException">Unsupported input type.</exception>
+    private static BigInteger Integer(object value) => SqlBigNumber.IsInteger(value)
+        ? SqlBigNumber.Integer(value)
+        : throw new FormatException("Bit operations require integer values.");
 
     /// <summary>Rejects reversed and unrepresentable ranges.</summary>
     /// <param name="low">Minimum.</param>
     /// <param name="high">Maximum.</param>
     /// <exception cref="FormatException">Invalid range.</exception>
-    private static void Validate(Int128 low, Int128 high)
+    private static void Validate(BigInteger low, BigInteger high)
     {
-        if (high < low || (System.Numerics.BigInteger)high - (System.Numerics.BigInteger)low >= int.MaxValue)
+        if (high < low || high - low >= int.MaxValue)
         {
             throw new FormatException("BITSTRING_AGG range is invalid or too large.");
         }
+    }
+
+    /// <summary>Computes relative indices only after validating the exact output span.</summary>
+    /// <typeparam name="T">Position carrier.</typeparam>
+    /// <param name="positions">Nonempty set of positions.</param>
+    /// <returns>Occupied bit string.</returns>
+    private BitString Pack<T>(HashSet<T> positions)
+        where T : IBinaryInteger<T>
+    {
+        using var items = positions.GetEnumerator();
+        _ = items.MoveNext();
+        var low = items.Current;
+        var high = low;
+        while (items.MoveNext())
+        {
+            low = T.Min(low, items.Current);
+            high = T.Max(high, items.Current);
+        }
+
+        var first = _lower ?? BigInteger.CreateChecked(low);
+        var last = _upper ?? BigInteger.CreateChecked(high);
+        Validate(first, last);
+        const int bitsPerByte = 8;
+        const int highBit = 0x80;
+        var length = (int)(last - first + 1);
+        var result = new byte[((length - 1) / bitsPerByte) + 1];
+        var origin = T.CreateChecked(first);
+        foreach (var value in positions)
+        {
+            var index = int.CreateChecked(value - origin);
+            result[index / bitsPerByte] |= (byte)(highBit >> (index % bitsPerByte));
+        }
+
+        return new(result, length);
     }
 }
