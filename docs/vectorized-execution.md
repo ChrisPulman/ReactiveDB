@@ -42,6 +42,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Filter: other predicates (unsupported expressions, linguistic text comparisons, dynamic patterns, compound regular expressions, subqueries) | None | Row engine | n/a | Row engine suites | Row engine suites | n/a |
 | Direct column projection | Typed scan with optional predicate and page | Row engine | Yes | `SqlVectorizedSelectTests` | `SqlVectorizedSelectTests` | `SqlVectorizedScanBenchmarks` |
 | Computed numeric projection | Direct-table scan with checked integer and DOUBLE arithmetic, including lane-specific `//` quotient and `%` remainder, optional predicate, ordering and page | Row engine | Yes, for supported expressions in every ordering-key position | `SqlComputedKernelTests`, `SqlComputedArithmeticTests` | Scan cancellation checks | `SqlComputedBenchmarks`, `SqlIntegerBatchBenchmarks` |
+| Computed numeric aggregate input and grouping key | Arithmetic batch steps feed reduction and grouping slots | Row engine | Supported arithmetic in `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT(DISTINCT ...)` and grouping keys | Computed reduction differential tests | Scan cancellation checks | n/a |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX` over `int` batches | SIMD, `IntegerBatchReductionExtensions`, `NullableIntegerBatchReductionExtensions` (public) | Scalar loops in tests | No | `IntegerBatchReductionTests`, `NullableIntegerBatchTests` | Same | `IntegerBatchReductionBenchmarks`, `NullableIntegerBatchBenchmarks` |
 | Aggregate: closed-form `SUM/COUNT/MIN/MAX/AVG` over a whole or `BETWEEN`-filtered series | Endpoint arithmetic, `SqlSeries.Reduction.cs` | Row aggregation | Yes | `SqlSeriesTests`, `SqlSeriesBetweenTests` | Same | `SeriesReductionBenchmarks` |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX/AVG` over nullable `long` | SIMD with exact 128-bit sums (signed high and unsigned low lane halves). Constant and unselected sequence columns use closed forms | `VectorExecution.Scalar` | Yes, integer columns, and `COUNT(*)` | `VectorAggregateTests` (also against an independent `Int128` reference), `VectorRepresentationTests` (OPTIMIZER-07) | `VectorCancellationTests` | `VectorAllocationTests`, `VectorAggregateBenchmarks` |
@@ -124,12 +125,19 @@ What this shows:
 
 - The source is a direct table scan, including multi-candidate index scans and sampling. Exact probes with at most one candidate avoid batch setup. Joins, derived tables, views, CTEs and other sources keep the row engine.
 - `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an integer column and an integer literal in either order, `column BETWEEN literal AND literal`, `NOT BETWEEN`, typed literal `IN` and `NOT IN`, `IS NULL`, `IS NOT NULL`, nested `NOT`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) accept supported numeric literals with fractional parts or exponents. [Direct text filters](SqlVectorizedScans.md) support binary equality, ordered comparisons, ranges and quoted-string membership. SQL unknown remains unknown under negation, and a null member makes an unmatched membership result unknown.
-- There is no `GROUP BY`, or every grouping key is a direct integer, DOUBLE, VARCHAR or TEXT column. Any number of these columns may be combined, including nullable keys. Expression keys and grouping sets keep the row engine.
-- Global and grouped plans accept `COUNT(*)` and plain `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` over integer and DOUBLE. Plain text columns support `COUNT`, `MIN` and `MAX`. [Distinct counts](vectorized-count-distinct.md) can share the scan with these reductions. Supported aggregate-level `FILTER` predicates lower for global and grouped reductions, including supported distinct counts. Unsupported predicates retain the row engine.
+- There is no `GROUP BY`, or grouping keys are direct integer, DOUBLE, VARCHAR or TEXT columns or supported computed numeric expressions. Any number of supported keys may be combined, including nullable keys. Grouping sets and unsupported expression keys keep the row engine.
+- Global and grouped plans accept `COUNT(*)` and `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` over integer and DOUBLE columns or supported computed numeric expressions. Plain text columns support `COUNT`, `MIN` and `MAX`. [Distinct counts](vectorized-count-distinct.md), including supported numeric expressions, can share the scan with these reductions. Supported aggregate-level `FILTER` predicates lower for global and grouped reductions, including supported distinct counts. Unsupported predicates retain the row engine.
 
 `HAVING`, expressions over aggregates, `ORDER BY`, `LIMIT`, `OFFSET` and `DISTINCT` on the output need no lowering: the plan returns the same key and aggregate slots as the row engine, and the existing output code projects them.
 
 Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the row engine would, 2048 records at a time, into flat column batches with validity bitsets (`SqlVectorizedScan`). The filter produces an ascending selection. `AND` filters the left selection again, and `OR` merges two selections. Aggregate `FILTER` predicates select from that WHERE selection. Identical aggregate predicates share a per-batch selection mask, while each reduction applies its own filter. Groups are formed from WHERE-selected rows even if an aggregate receives no rows. Aggregates operate using the supported reductions and grouped state. Results keep the row engine's types: `COUNT` is `long`, `SUM` and `AVG` are `decimal` (the exact 128-bit integer sum is converted at the end), and `MIN`, `MAX` and keys keep the column type (`int` for INTEGER). Null key components group together, and groups come out in first-appearance order, as on the row engine.
+
+Computed grouping keys and unfiltered aggregate inputs are evaluated for rows
+selected by `WHERE`. A filtered aggregate consumes lanes only for matching rows.
+The arithmetic kernels record deferred overflow bits during batch evaluation.
+A failure in a filtered-out argument is never raised. Supported repeated calculations can share batch steps.
+The supported arithmetic and its 64-step budget follow the computed projection
+rules. Computed predicates in `WHERE` are not lowered.
 
 ### Ordering projections
 
@@ -167,7 +175,7 @@ The lowered plan consumes the same table enumerator, so the R10 scan yields (one
 
 ### Observability
 
-`EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, projection`, `scan, filter, computed projection`, `scan, top n, projection`, `scan, filter, sort, computed projection`, `scan, aggregate`, `scan, filter, grouped aggregate`, `scan, filter, aggregate filter, grouped aggregate`, and related combinations) or `none`. Ordered computed projections report `top n` or `sort` with `computed projection`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
+`EXPLAIN` reports `vectorized` for every bound SELECT pipeline: the lowered operators (`scan, projection`, `scan, filter, computed projection`, `scan, top n, projection`, `scan, filter, sort, computed projection`, `scan, aggregate`, `scan, filter, grouped aggregate`, `scan, filter, aggregate filter, grouped aggregate`, and related combinations) or `none`. Aggregate plans with computed inputs insert `computed input` immediately before `aggregate` or `grouped aggregate`, for example `scan, filter, aggregate filter, computed input, grouped aggregate`. Ordered computed projections report `top n` or `sort` with `computed projection`. `EXPLAIN ANALYZE` also reports `vectorized_batches`, the number of non-empty batches the lowered plan processed.
 
 ### Evidence
 
@@ -221,13 +229,31 @@ group ID reduced this cost. Group keys and distinct values remain in memory
 until execution finishes. Workloads with more distinct groups require more
 memory. These measurements describe a shared development host.
 
+### Computed telemetry reductions
+
+`ComputedReductionBenchmarks` groups 8,192 records by sensor. The query sums
+twice the reading for active records and counts distinct reading remainders
+across all records. Setup verifies that the vector plan includes the
+aggregate filter and computed input stages. Both paths materialize the result.
+
+| Path | Mean per query | Allocated per query |
+| --- | ---: | ---: |
+| Row reference | 1,616.3 µs | 346.50 KB |
+| Vector batches | 967.6 µs | 65.23 KB |
+
+These local BenchmarkDotNet results used .NET 10.0.14 on Windows 11 x64
+with an Intel Core i7-12650H, three warmups and six measured iterations
+in process. Allocation includes query binding and returned rows. Rented
+buffers can be reused between iterations. The figures apply to this fixture
+and do not measure peak memory or disk I/O.
+
 ## Not lowered
 
 These are outside the lowered shapes. They run on the row engine, which remains the reference path:
 
 1. Unsupported computed projections, joins, unsupported SQL sort and top-N terms, distinct, windows, set operations and recursion.
 2. Dynamic text patterns, linguistic comparisons, compound regular expressions, predicates on decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
-3. Expression grouping keys, grouping sets, and aggregates with unsupported `FILTER` predicates, ordering or `DISTINCT` outside integral, DOUBLE and text `COUNT`.
+3. Unsupported expression grouping keys, grouping sets, and aggregates with unsupported `FILTER` predicates, ordering or `DISTINCT` outside integral, DOUBLE and text `COUNT`.
 4. CSV, JSON, Parquet, view, CTE and derived-table sources.
 
 ### Measurement limits

@@ -13,6 +13,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Operations in dependency order, absent for direct scans.</summary>
     private List<Calculation>? _steps;
 
+    /// <summary>Enables instruction reuse only while binding aggregate inputs.</summary>
+    private bool _reuseCalculations;
+
     /// <summary>Final calculation index plus one by projection position, zero for stored fields.</summary>
     private int[]? _outputs;
 
@@ -145,6 +148,12 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Result slot or minus one if the plan is too large.</returns>
     private int AddStep(in Calculation step)
     {
+        var existing = _reuseCalculations ? FindStep(step) : -1;
+        if (existing >= 0)
+        {
+            return existing;
+        }
+
         if (_steps!.Count >= MaximumSteps)
         {
             return -1;
@@ -152,6 +161,25 @@ internal sealed partial class SqlVectorizedPlan
 
         _steps.Add(step);
         return _steps.Count - 1;
+    }
+
+    /// <summary>Finds an identical instruction without rounding integer or floating literals.</summary>
+    /// <param name="step">Candidate instruction.</param>
+    /// <returns>The existing instruction index, or minus one.</returns>
+    private int FindStep(in Calculation step)
+    {
+        for (var index = 0; index < _steps!.Count; index++)
+        {
+            var candidate = _steps[index];
+            if (candidate.Operation == step.Operation && candidate.Left == step.Left && candidate.Right == step.Right
+                && candidate.Kind == step.Kind && candidate.Integer == step.Integer
+                && BitConverter.DoubleToInt64Bits(candidate.Literal) == BitConverter.DoubleToInt64Bits(step.Literal))
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>Describes an operand or one binary instruction.</summary>

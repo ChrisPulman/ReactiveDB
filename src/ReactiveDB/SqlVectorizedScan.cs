@@ -183,6 +183,44 @@ internal sealed class SqlVectorizedScan : IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal ReadOnlySpan<string?> Texts(int slot) => _texts[slot].AsSpan(0, Count);
 
+    /// <summary>Copies selected computed lanes into a nullable numeric aggregate slot.</summary>
+    /// <param name="batch">Evaluated computed expressions.</param>
+    /// <param name="step">Computed instruction index.</param>
+    /// <param name="destination">Dedicated destination slot.</param>
+    /// <param name="selection">Selected physical positions, or null for every row.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    /// <exception cref="OverflowException">A selected expression overflowed.</exception>
+    internal void Materialize(SqlComputedBatch batch, int step, int destination, ReadOnlyMemory<int>? selection, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var validity = _validity[destination];
+        Array.Clear(validity);
+        var selected = selection.GetValueOrDefault().Span;
+        var length = selection.HasValue ? selected.Length : Count;
+        var real = _columns[destination].Kind == SqlVectorizedKind.Double;
+        for (var index = 0; index < length; index++)
+        {
+            VectorOperators.CheckChunk(index, token);
+            var row = selection.HasValue ? selected[index] : index;
+            var (valid, bits) = batch.OrderKey(step, row);
+            if (!valid)
+            {
+                continue;
+            }
+
+            validity[row / VectorColumns.BitsPerWord] |= 1UL << (row % VectorColumns.BitsPerWord);
+            if (real)
+            {
+                _doubles[destination][row] = BitConverter.Int64BitsToDouble(bits);
+            }
+            else
+            {
+                _integers[destination][row] = bits;
+            }
+        }
+    }
+
     /// <summary>Copies selected source lanes into a separate nullable aggregate slot.</summary>
     /// <param name="source">Source slot, or minus one for a COUNT(*) constant.</param>
     /// <param name="destination">Dedicated destination slot with no stored record offset.</param>

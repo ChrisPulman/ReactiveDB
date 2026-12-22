@@ -117,6 +117,10 @@ R18 adds [batch pattern and identity filters](SqlVectorizedScans.md#pattern-and-
 
 [Recursive collation rules](RecursiveCollations.md) apply to working rows, keyed history, duplicate detection and downstream projections. The [type inventory](TypeFunctionConformanceInventory.md) also records evidence for existing set operations, joins over derived relations and dynamic views. Recursive type conversion and resource limits still require separate verification.
 
+### Computed aggregate inputs (R18)
+
+[Batch arithmetic](SqlVectorizedScans.md) now feeds grouping keys, numeric reductions and distinct counts. Repeated expressions share bounded instructions. Each aggregate filter retains its own selection. Parity fixtures cover mixed integer and DOUBLE consumers, overflow, cancellation, batch boundaries and durable reads. Unsupported operands and computed WHERE predicates continue to run through the row engine. Joins, external sorting, windows and recursion remain open.
+
 ### Ordered calculations
 
 R18 supports [checked integer projections](SqlVectorizedScans.md#computed-numeric-projections) and retains integer precision through nested arithmetic until a floating-point operation requires conversion. It can order typed batches by supported integer and DOUBLE expressions or their output aliases, including hidden and secondary keys, and project arithmetic over the retained page. Full sorts, top-N pages and WITH TIES are supported. Projection and ordering calculations share a 64-step budget, and retained computed values use pooled storage. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
