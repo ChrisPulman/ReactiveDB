@@ -92,6 +92,8 @@ var current = database.Current.Open(numbers).ReadAsync();
 
 var joined = current.InnerHashJoin(input.ReadAsync(), static x => x, static y => y, static (x, y) => x + y, null, CancellationToken.None);
 
+await Smoke.VectorTextChecks.VerifyAsync().ConfigureAwait(false);
+
 var filtered = joined.ExceptAll(new Table<int, int>(static id => id).ReadAsync());
 
 const string aggregateQuery = "SELECT SUM(id) AS total FROM numbers WHERE id BETWEEN 0 AND 2 AND id IN (0, 2) HAVING total = 2 AND COUNT(*) > 0 ORDER BY ALL DESC";

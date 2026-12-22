@@ -189,22 +189,8 @@ internal sealed partial class SqlExpression<T>(
         BitString bits => bits.Length,
         byte[] or Blob => throw new FormatException("Expected text or a list."),
         System.Collections.IList list => (long)list.Count,
-        _ => Length(SqlMath.Text(value)!),
+        _ => SqlText.Length(SqlMath.Text(value)!),
     };
-
-    /// <summary>Counts Unicode scalar values, including supplementary characters.</summary>
-    /// <param name="value">Text input.</param>
-    /// <returns>Number of code points.</returns>
-    private static long Length(string value)
-    {
-        long count = 0;
-        foreach (var rune in value.EnumerateRunes())
-        {
-            count++;
-        }
-
-        return count;
-    }
 
     /// <summary>Resolves function arguments and arity during binding.</summary>
     /// <param name="name">Normalized function name.</param>

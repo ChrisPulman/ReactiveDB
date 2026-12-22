@@ -127,34 +127,7 @@ internal sealed partial class SqlVectorizedPredicate
     {
         if (_left is null)
         {
-            if (_pair is not null)
-            {
-                return _pair.Filter(scan, input, destination, mode, token);
-            }
-
-            if (_pattern is not null)
-            {
-                return _pattern.Filter(scan.Texts(_slot), input, destination, token);
-            }
-
-            if (_membership is not null)
-            {
-                return _membership.Filter(scan, _slot, input, destination, token);
-            }
-
-            if (_valid.HasValue)
-            {
-                return scan.FilterValidity(_slot, _valid.Value, input, destination, token);
-            }
-
-            if (_text is not null)
-            {
-                return SqlOrdinalTextSelection.Filter(scan.Texts(_slot), _text, _comparison, input, destination, token);
-            }
-
-            return _double is not null
-                ? _double.Filter(new(scan.Doubles(_slot), input), _comparison, mode, destination, token)
-                : VectorOperators.Filter<long, Int64VectorKernel>(new(scan.Integers(_slot), input), _comparison, _constant, mode, destination, token);
+            return EvaluateLeaf(scan, input, destination, mode, token);
         }
 
         if (_buffer < 0)
@@ -344,6 +317,50 @@ internal sealed partial class SqlVectorizedPredicate
         return index;
     }
 
+    /// <summary>Selects matching rows for a single predicate leaf.</summary>
+    /// <param name="scan">Current batch.</param>
+    /// <param name="input">Candidate rows in ascending order, or null for every row.</param>
+    /// <param name="destination">Receives selected rows; distinct from <paramref name="input"/>.</param>
+    /// <param name="mode">Kernel implementation.</param>
+    /// <param name="token">Cancels between chunks.</param>
+    /// <returns>Number of selected rows.</returns>
+    private int EvaluateLeaf(SqlVectorizedScan scan, ReadOnlyMemory<int>? input, int[] destination, VectorExecution mode, CancellationToken token)
+    {
+        if (_function is not null)
+        {
+            return _function.Filter(scan, input, destination, token);
+        }
+
+        if (_pair is not null)
+        {
+            return _pair.Filter(scan, input, destination, mode, token);
+        }
+
+        if (_pattern is not null)
+        {
+            return _pattern.Filter(scan.Texts(_slot), input, destination, token);
+        }
+
+        if (_membership is not null)
+        {
+            return _membership.Filter(scan, _slot, input, destination, token);
+        }
+
+        if (_valid.HasValue)
+        {
+            return scan.FilterValidity(_slot, _valid.Value, input, destination, token);
+        }
+
+        if (_text is not null)
+        {
+            return SqlOrdinalTextSelection.Filter(scan.Texts(_slot), _text, _comparison, input, destination, token);
+        }
+
+        return _double is not null
+            ? _double.Filter(new(scan.Doubles(_slot), input), _comparison, mode, destination, token)
+            : VectorOperators.Filter<long, Int64VectorKernel>(new(scan.Integers(_slot), input), _comparison, _constant, mode, destination, token);
+    }
+
     /// <summary>Recursive descent over predicate tokens that records the first failure instead of throwing.</summary>
     /// <param name="tokens">Predicate tokens, or null when tokenizing failed.</param>
     /// <param name="resolve">Integer slot lookup.</param>
@@ -480,6 +497,12 @@ internal sealed partial class SqlVectorizedPredicate
             _ => VectorComparison.Less,
         };
 
+        /// <summary>Recognizes a literal in the left operand position.</summary>
+        /// <param name="first">First operand.</param>
+        /// <returns>Whether a reversed comparison is required.</returns>
+        private static bool IsConstant(string first) =>
+            Number(first) is not null || first.StartsWith('\'') || first.Equals("NULL", StringComparison.OrdinalIgnoreCase) || BooleanLiteral(first, out _);
+
         /// <summary>Parses conjunctions.</summary>
         /// <param name="negated">Whether to push logical negation through this expression.</param>
         /// <returns>Predicate.</returns>
@@ -541,7 +564,12 @@ internal sealed partial class SqlVectorizedPredicate
         private SqlVectorizedPredicate Compare(bool negated)
         {
             var first = Literal();
-            var swapped = Number(first) is not null || first.StartsWith('\'') || first.Equals("NULL", StringComparison.OrdinalIgnoreCase) || BooleanLiteral(first, out _);
+            if (Take("("))
+            {
+                return TextFunction(first, negated);
+            }
+
+            var swapped = IsConstant(first);
             if (Take("IS"))
             {
                 return Identity(first, swapped, negated);
@@ -625,9 +653,15 @@ internal sealed partial class SqlVectorizedPredicate
         private SqlVectorizedPredicate Binary(string first, bool swapped, bool negated)
         {
             var comparison = Comparison(Next(), swapped);
-            var slot = resolve(swapped ? Next() : first);
-            var literal = swapped ? first : Literal();
+            var name = swapped ? Next() : first;
             _failed |= comparison is null;
+            if (swapped && Take("("))
+            {
+                return TextFunction(name, negated, first, comparison.GetValueOrDefault());
+            }
+
+            var slot = resolve(name);
+            var literal = swapped ? first : Literal();
             var operation = comparison.GetValueOrDefault();
             return Leaf(slot, negated ? Opposite(operation) : operation, literal);
         }
