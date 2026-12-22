@@ -1534,6 +1534,8 @@ SELECT k,v FROM r
 
 **Target** streaming operators must release enumerators and temporary buffers on completion, error and cancellation. Blocking DISTINCT, ordering, percentage limits, materialization and recursive state must account for retained memory and use the storage subsystem's spill mechanisms when allowed. Errors must include a useful SQL span or clause location and distinguish parsing, binding, cardinality, conversion, resource exhaustion and cancellation.
 
+**SELECT-15** verifies [recursive work limits](docs/RecursiveLimits.md). Each enumeration captures the statement's session settings and starts fresh counters. The anchor is generation zero. Charge every candidate before deduplication, aggregate folding or replacement. Members of a mutually recursive group share counters and advance generations together. An empty final probe uses no budget. On excess, raise an error naming the setting before publishing the offending candidate. Earlier rows may already have streamed to the caller. A failed data modification must leave no partial writes from that statement.
+
 All numbered criteria are required TUnit scenarios using TUnit assertions. Tests must compare ordered sequences only when SQL guarantees order and compare multisets otherwise. Empty-result schema tests, prepared-parameter tests and Native AOT execution fixtures must exercise the same bound query operators as normal execution. Optimization tests must compare a simple reference plan against transformed plans for null-containing, duplicate-rich and correlated inputs. Documentation-only work does not constitute evidence that these targets have been implemented or tested.
 
 ## Chapter 09 Joins, sets and reshaping

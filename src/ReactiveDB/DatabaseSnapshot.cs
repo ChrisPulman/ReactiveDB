@@ -81,7 +81,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken)
     {
-        using var budget = new SqlBigNumberLimit.Scope(RandomState.BigNumberLimit);
+        using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
         return budget.Capture(SqlSession.IsExecute(sql) ? Session.Execute(sql, cancellationToken).Query(this, cancellationToken) : SqlQueryScope.Apply(
             sql,
             QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken),
@@ -128,7 +128,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryAttached(string sql, SqlAttachmentRoute route, CancellationToken token)
     {
-        using var budget = new SqlBigNumberLimit.Scope(RandomState.BigNumberLimit);
+        using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
         return budget.Capture(SqlQueryScope.Apply(sql, SqlPointProjection.BindQualified(route, sql, token) ?? QuerySqlCore(sql, token, route), Extensions, token));
     }
 

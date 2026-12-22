@@ -18,9 +18,20 @@ public sealed class SqlNativeSettingsTests
     [Test]
     public async Task Defaults()
     {
+        const string integer = "INTEGER";
+        const int bytes = 268_435_456;
+        const int iterations = 1_000_000;
+        const int rows = 10_000_000;
         await GroupingAssertions.CheckAsync(
             "SELECT name, value, input_type, scope, default_value FROM reactivedb_settings() ORDER BY name",
-            [["bignum_max_digits", DefaultDigits, "INTEGER", Scope, DefaultDigits], ["schema", "main", "VARCHAR", Scope, "main"], ["search_path", "main", "VARCHAR", Scope, "main"]]);
+            [
+                ["bignum_max_digits", DefaultDigits, integer, Scope, DefaultDigits],
+                ["recursive_max_bytes", bytes, integer, Scope, bytes],
+                ["recursive_max_iterations", iterations, integer, Scope, iterations],
+                ["recursive_max_rows", rows, integer, Scope, rows],
+                ["schema", "main", "VARCHAR", Scope, "main"],
+                ["search_path", "main", "VARCHAR", Scope, "main"],
+            ]);
         await GroupingAssertions.CheckAsync(
             "SELECT current_setting('schema'), current_setting('SEARCH_PATH'), current_setting('BIGNUM_MAX_DIGITS'), current_setting(NULL)",
             [["main", "main", DefaultDigits, null]]);

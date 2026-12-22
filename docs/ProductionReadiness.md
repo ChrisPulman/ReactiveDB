@@ -34,6 +34,8 @@ Invalid decimal declarations fail at binding. Broader type conformance remains o
 
 R15 [FILL](fill.md) supports temporal values, wide integers and exact decimals.
 The partition index keeps stable row offsets and skips sorting ascending anchors.
+R14 [recursive work limits](RecursiveLimits.md) cover ordinary, keyed and mutually recursive queries (SELECT-15). Candidate, generation and logical byte limits apply before duplicate elimination and replacement. Physical memory accounting and spill for retained recursive state remain open.
+
 R14 window predicates can use unprojected source columns alongside visible
 aliases in QUALIFY. Tests cover duplicate timestamps, precision, extrapolation,
 overflow, cancellation and ordering after filtering. These cases leave both

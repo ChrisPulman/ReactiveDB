@@ -72,6 +72,8 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     private async IAsyncEnumerable<Row> Enumerate(int index, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var members = Interlocked.Exchange(ref _first, null) ?? Create(plans, bind, token);
+        var budget = new SqlRecursionBudget();
+        var iteration = 0L;
         do
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -80,12 +82,15 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
                 var member = members[i];
                 await foreach (var row in member.Input.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
+                    budget.Charge(plans[i].Seed.Names, row, iteration, cancellationToken);
                     if (member.Accept(row) && i == index)
                     {
                         yield return row;
                     }
                 }
             }
+
+            iteration++;
         }
         while (AdvanceAll(members, cancellationToken));
 
