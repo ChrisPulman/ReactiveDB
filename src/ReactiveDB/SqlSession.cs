@@ -64,8 +64,8 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
             return false;
         }
 
-        using var budget = new SqlBigNumberLimit.Scope(BigNumberLimit);
-        return TryApplyBigNumber(sql) || TryApplyVariable(sql) || Apply(sql, definitions);
+        using var budget = new SqlStatementLimits.Scope(Limits);
+        return TryApplyLimit(sql) || TryApplyVariable(sql) || Apply(sql, definitions);
     }
 
     /// <summary>Resolves one optionally catalog-qualified schema.</summary>

@@ -22,8 +22,8 @@ internal sealed class SqlConnectionRandom
     /// <summary>Gets the connection's name resolution settings, created on first use.</summary>
     internal SqlSession Session => Volatile.Read(ref _session) ?? LazyInitializer.EnsureInitialized(ref _session, CreateSession);
 
-    /// <summary>Gets the optional integer limit without creating session settings.</summary>
-    internal SqlBigNumberLimit? BigNumberLimit => Volatile.Read(ref _session)?.BigNumberLimit;
+    /// <summary>Gets the statement limits without creating session settings.</summary>
+    internal SqlStatementLimits? Limits => Volatile.Read(ref _session)?.Limits;
 
     /// <summary>Gets the connection's search path without creating settings.</summary>
     internal string[] SearchPath => SqlSession.PathOf(Volatile.Read(ref _session));

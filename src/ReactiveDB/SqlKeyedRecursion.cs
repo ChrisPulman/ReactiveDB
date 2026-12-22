@@ -50,9 +50,11 @@ internal static class SqlKeyedRecursion
             first = default;
             var candidates = all ? new List<Row>() : null;
             var input = seed.Rows;
+            var budget = new SqlRecursionBudget();
+            var iteration = 0L;
             do
             {
-                await FoldAsync(input, index, candidates, cancellationToken).ConfigureAwait(false);
+                await FoldAsync(seed.Names, input, index, candidates, budget, iteration, cancellationToken).ConfigureAwait(false);
                 working.Clear();
                 if (!defer)
                 {
@@ -66,6 +68,7 @@ internal static class SqlKeyedRecursion
                 }
 
                 input = step;
+                iteration++;
             }
             while (working.Count != 0);
 
@@ -83,18 +86,29 @@ internal static class SqlKeyedRecursion
     }
 
     /// <summary>Consumes and disposes the entire generation before publishing its changes.</summary>
+    /// <param name="names">Bound column layout.</param>
     /// <param name="input">Seed or recursive step.</param>
     /// <param name="index">Accumulated key state.</param>
     /// <param name="candidates">Raw rows for UNION ALL.</param>
+    /// <param name="budget">Per-enumeration resource limits.</param>
+    /// <param name="iteration">Current recursive generation, with zero for the anchor.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Completion of this generation.</returns>
-    private static async ValueTask FoldAsync(IAsyncEnumerable<Row> input, SqlRecursiveIndex index, List<Row>? candidates, CancellationToken token)
+    private static async ValueTask FoldAsync(
+        string[] names,
+        IAsyncEnumerable<Row> input,
+        SqlRecursiveIndex index,
+        List<Row>? candidates,
+        SqlRecursionBudget budget,
+        long iteration,
+        CancellationToken token)
     {
         await using var cursor = input.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
             var row = cursor.Current;
+            budget.Charge(names, row, iteration, token);
             index.Add(row);
             candidates?.Add(row);
         }

@@ -133,7 +133,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken)
     {
-        using var budget = new SqlBigNumberLimit.Scope(Basis.RandomState.BigNumberLimit);
+        using var budget = new SqlStatementLimits.Scope(Basis.RandomState.Limits);
         return budget.Capture(SqlSession.IsExecute(sql)
             ? Basis.Session.Execute(sql, cancellationToken).Query(this, cancellationToken)
             : SqlQueryScope.Apply(sql, BindSql(sql, cancellationToken).Rows, Basis.Extensions, cancellationToken));

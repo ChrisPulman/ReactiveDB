@@ -46,11 +46,13 @@ internal static class SqlRecursion
             var seen = all ? null : new HashSet<Row>(new SqlSet.RowComparer(seed.Names));
             var next = new List<Row>();
             var input = seed.Rows;
+            var budget = new SqlRecursionBudget();
+            var iteration = 0L;
             do
             {
                 await foreach (var row in input.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
+                    budget.Charge(seed.Names, row, iteration, cancellationToken);
                     if (seen is not null && !seen.Add(row))
                     {
                         continue;
@@ -64,6 +66,7 @@ internal static class SqlRecursion
                 working.AddRange(next);
                 next.Clear();
                 input = step;
+                iteration++;
             }
             while (working.Count != 0);
         }

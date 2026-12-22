@@ -28,9 +28,13 @@ internal sealed partial class SqlInformation
             throw new FormatException("CURRENT_SETTING requires a string name.");
         }
 
+        var limits = session.Limits ?? SqlStatementLimits.Default;
         return key.ToUpperInvariant() switch
         {
-            "BIGNUM_MAX_DIGITS" => session.BigNumberLimit?.Digits ?? SqlBigNumber.MaximumDigits,
+            "BIGNUM_MAX_DIGITS" => limits.BigNumber?.Digits ?? SqlBigNumber.MaximumDigits,
+            "RECURSIVE_MAX_BYTES" => limits.Bytes,
+            "RECURSIVE_MAX_ITERATIONS" => limits.Iterations,
+            "RECURSIVE_MAX_ROWS" => limits.Rows,
             "SCHEMA" => session.Path[0],
             "SEARCH_PATH" => string.Join(", ", session.Path),
             _ => throw new KeyNotFoundException($"Unknown session setting '{key}'."),
@@ -44,11 +48,16 @@ internal sealed partial class SqlInformation
     private static object?[][] SettingsRows(SqlSession session, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        const string integer = "INTEGER";
         const string scope = "SESSION";
+        var limits = session.Limits ?? SqlStatementLimits.Default;
         var path = session.Path;
         return
         [
-            ["bignum_max_digits", session.BigNumberLimit?.Digits ?? SqlBigNumber.MaximumDigits, "Maximum digits allowed for BIGNUM values.", "INTEGER", scope, SqlBigNumber.MaximumDigits],
+            ["bignum_max_digits", limits.BigNumber?.Digits ?? SqlBigNumber.MaximumDigits, "Maximum digits allowed for BIGNUM values.", integer, scope, SqlBigNumber.MaximumDigits],
+            ["recursive_max_bytes", limits.Bytes, "Maximum cumulative logical bytes in a recursive query.", integer, scope, SqlStatementLimits.Default.Bytes],
+            ["recursive_max_iterations", limits.Iterations, "Maximum recursive generation after the anchor.", integer, scope, SqlStatementLimits.Default.Iterations],
+            ["recursive_max_rows", limits.Rows, "Maximum candidate rows in a recursive query.", integer, scope, SqlStatementLimits.Default.Rows],
             ["schema", path[0], "Schema used for unqualified creations.", "VARCHAR", scope, Schema],
             ["search_path", string.Join(", ", path), "Ordered schemas used for unqualified lookup.", "VARCHAR", scope, Schema],
         ];
