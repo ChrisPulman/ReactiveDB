@@ -134,9 +134,12 @@ jobs:
         env:
           VERIFIER: ${{ inputs.releaseVersion != '' && 'release-tools/scripts/VerifyAnalyzerVersions.cs' || 'scripts/VerifyAnalyzerVersions.cs' }}
         run: dotnet run --file "$VERIFIER" -- ReactiveDB.slnx "$TFM"
-      - name: Compile release version resolver
+      - name: Rehearse release catalog and version resolution
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
-        run: dotnet build scripts/ReleaseVersion.cs
+        env:
+          BUMP: patch
+          CHANNEL: rc
+        run: dotnet run --file scripts/ReleaseVersion.cs
       - name: Compile release signature verifiers
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest'
         run: |
