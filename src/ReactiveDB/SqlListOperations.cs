@@ -60,11 +60,28 @@ internal static class SqlListOperations
 
         if (sort)
         {
-            return row => Sort(args, row, reverse, grade);
+            return Declare(row => Sort(args, row, reverse, grade), args[0], grade, "BIGINT[]");
         }
 
         var countOnly = name.EndsWith("UNIQUE", StringComparison.Ordinal);
-        return row => args[0](row) is { } source ? Distinct(SqlList.List(source), countOnly) : null;
+        return Declare(
+            row => args[0](row) is { } source ? Distinct(SqlList.List(source), countOnly) : null,
+            args[0],
+            countOnly,
+            "INTEGER");
+    }
+
+    /// <summary>Retains collection metadata without observing a source row.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="read">Existing operation reader.</param>
+    /// <param name="source">Collection operand.</param>
+    /// <param name="replace">Whether the operation changes the result type.</param>
+    /// <param name="replacement">Declared result for a known collection operand.</param>
+    /// <returns>The reader carrying available result metadata.</returns>
+    private static Func<T, object?> Declare<T>(Func<T, object?> read, Func<T, object?> source, bool replace, string replacement)
+    {
+        var declaration = SqlCollectionDeclaration.List(source);
+        return SqlDeclaredReader<T>.Bind(read, replace && declaration is not null ? replacement : declaration);
     }
 
     /// <summary>Constructs a list with a common SQL element type.</summary>

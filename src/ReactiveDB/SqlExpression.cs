@@ -289,7 +289,7 @@ internal sealed partial class SqlExpression<T>(
         const int pair = 2;
         if (args.Count == 1 && Unary.TryGetValue(name, out var unary))
         {
-            return row => args[0](row) is { } value ? unary(value) : null;
+            return SqlDeclaredReader<T>.Bind(row => args[0](row) is { } value ? unary(value) : null, SqlCollectionDeclaration.UnaryType(name));
         }
 
         return name switch
@@ -950,17 +950,19 @@ internal sealed partial class SqlExpression<T>(
         }
 
         Require("]");
-        return row => input(row) is { } list ? SqlLambda.Apply(row, SqlList.List(list), filter ?? projection, filter is not null, projection) : null;
+        Func<T, object?> read = row => input(row) is { } list ? SqlLambda.Apply(row, SqlList.List(list), filter ?? projection, filter is not null, projection) : null;
+        return SqlLambda.BindList(read, input, projection, false);
     }
 
     /// <summary>Creates a nested lambda with the enclosing expression budget and correlation scope.</summary>
     /// <param name="start">First character of the body.</param>
     /// <param name="names">Local bindings.</param>
     /// <param name="reduce">Whether the first local is an accumulator.</param>
+    /// <param name="element">Known source element declaration.</param>
     /// <returns>Parser positioned at the first token.</returns>
-    private SqlExpression<SqlLambda> LambdaScope(int start, string[] names, bool reduce)
+    private SqlExpression<SqlLambda> LambdaScope(int start, string[] names, bool reduce, string? element = null)
     {
-        var scope = SqlLambda.Scope(columns, names, reduce);
+        var scope = SqlLambda.Scope(columns, names, reduce, element);
         SqlStatementBindings.Capture(columns)?.Map(scope);
         var parser = new SqlExpression<SqlLambda>(text, scope)
         {
@@ -1032,7 +1034,7 @@ internal sealed partial class SqlExpression<T>(
 
         var reduce = name.EndsWith("_REDUCE", StringComparison.Ordinal);
         var names = header.Groups["args"].Value.Split(',', StringSplitOptions.TrimEntries);
-        var parser = LambdaScope(start + header.Length, names, reduce);
+        var parser = LambdaScope(start + header.Length, names, reduce, SqlCollectionDeclaration.Element(input));
         var body = parser.Value();
         Resume(parser);
         Func<T, object?>? seed = null;
@@ -1046,10 +1048,12 @@ internal sealed partial class SqlExpression<T>(
         var filter = name.EndsWith("_FILTER", StringComparison.Ordinal);
         if (reduce)
         {
-            return row => input(row) is { } list ? SqlLambda.Reduce(row, SqlList.List(list), body, seed is not null, seed?.Invoke(row)) : null;
+            Func<T, object?> read = row => input(row) is { } list ? SqlLambda.Reduce(row, SqlList.List(list), body, seed is not null, seed?.Invoke(row)) : null;
+            return SqlLambda.BindReduce(read, input, body, seed);
         }
 
-        return row => input(row) is { } list ? SqlLambda.Apply(row, SqlList.List(list), body, filter) : null;
+        Func<T, object?> result = row => input(row) is { } list ? SqlLambda.Apply(row, SqlList.List(list), body, filter) : null;
+        return SqlLambda.BindList(result, input, body, filter);
     }
 
     /// <summary>Reads list elements or scalar function operands.</summary>

@@ -218,7 +218,7 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
             throw new FormatException("Switch requires a key, map and optional default.");
         }
 
-        return row =>
+        Func<T, object?> read = row =>
         {
             var key = args[0](row);
             var source = args[1](row);
@@ -236,6 +236,12 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
 
             return args.Count == defaultArity ? args[binaryArity](row) : null;
         };
+
+        var children = MapTypes(args[1]);
+        var fallback = args.Count == defaultArity ? SqlTypeInspection.Declaration(args[binaryArity]) : null;
+        return children is { } map && (args.Count == binaryArity || fallback == "NULL" || string.Equals(fallback, map.Value, StringComparison.OrdinalIgnoreCase))
+            ? SqlDeclaredReader<T>.Bind(read, map.Value)
+            : read;
     }
 
     /// <summary>Binds map entry conversions.</summary>
@@ -252,11 +258,17 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         }
 
         Func<T, object?> read = row => Entries(args[0](row), name);
-        var declaration = SqlCastReader<T>.TypeOf(args[0].Target);
-        if (name == "MAP_FROM_ENTRIES" && declaration is not null && declaration.StartsWith("STRUCT(", StringComparison.OrdinalIgnoreCase) && declaration.EndsWith(")[]", StringComparison.Ordinal))
+        if (name == "MAP_ENTRIES")
+        {
+            var map = MapTypes(args[0]);
+            return map is { } fields ? SqlDeclaredReader<T>.Bind(read, $"STRUCT(key {fields.Key}, value {fields.Value})[]") : read;
+        }
+
+        var declaration = SqlCollectionDeclaration.Element(args[0]);
+        if (declaration is not null && declaration.StartsWith("STRUCT(", StringComparison.OrdinalIgnoreCase) && declaration.EndsWith(')'))
         {
             const int prefixLength = 7;
-            const int suffixLength = 3;
+            const int suffixLength = 1;
             var fields = SqlGrammar.Split(declaration[prefixLength..^suffixLength]);
             if (fields.Length == 2)
             {
@@ -277,18 +289,47 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     /// <returns>Typed selector.</returns>
     private static Func<T, object?> DeclareMap<T>(string name, List<Func<T, object?>> args, Func<T, object?> read)
     {
-        const int suffixLength = 2;
         if (name == "MAP")
         {
-            var key = SqlCastReader<T>.TypeOf(args[0].Target);
-            var value = SqlCastReader<T>.TypeOf(args[1].Target);
-            if (key is not null && value is not null && key.EndsWith("[]", StringComparison.Ordinal) && value.EndsWith("[]", StringComparison.Ordinal))
-            {
-                return SqlDeclaredReader<T>.Bind(read, $"MAP({MapChild(key[..^suffixLength])}, {MapChild(value[..^suffixLength])})");
-            }
+            var key = SqlCollectionDeclaration.Element(args[0]);
+            var value = SqlCollectionDeclaration.Element(args[1]);
+            return key is not null && value is not null
+                ? SqlDeclaredReader<T>.Bind(read, $"MAP({MapChild(key)}, {MapChild(value)})")
+                : read;
         }
 
-        return read;
+        var children = MapTypes(args[0]);
+        return children is { } map
+            ? name switch
+            {
+                "MAP_EXTRACT_VALUE" => SqlDeclaredReader<T>.Bind(read, map.Value),
+                "MAP_CONTAINS" => SqlDeclaredReader<T>.Bind(read, "BOOLEAN"),
+                _ => SqlDeclaredReader<T>.Bind(read, $"{map.Value}[]"),
+            }
+            : read;
+    }
+
+    /// <summary>Reads the children of a scalar map declaration without evaluating the operand.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="read">Map operand.</param>
+    /// <returns>Key and value declarations, or null if unknown or not a scalar map.</returns>
+    private static (string Key, string Value)? MapTypes<T>(Func<T, object?> read)
+    {
+        var declaration = SqlTypeInspection.Declaration(read);
+        if (declaration is null || !declaration.StartsWith("MAP(", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        const int prefixLength = 4;
+        var end = SqlNesting.Close(declaration, prefixLength);
+        if (end != declaration.Length - 1)
+        {
+            return null;
+        }
+
+        var children = SqlGrammar.Split(declaration[prefixLength..end]);
+        return (children[0].Trim(), children[1].Trim());
     }
 
     /// <summary>Resolves untyped null map children.</summary>
@@ -314,7 +355,16 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
             throw new FormatException("Map operation requires one argument.");
         }
 
-        return row => args[0](row) is { } value ? Unary(Require(value), name) : null;
+        Func<T, object?> read = row => args[0](row) is { } value ? Unary(Require(value), name) : null;
+        var children = MapTypes(args[0]);
+        return children is { } map
+            ? SqlDeclaredReader<T>.Bind(read, name switch
+            {
+                "MAP_KEYS" => $"{map.Key}[]",
+                "MAP_VALUES" => $"{map.Value}[]",
+                _ => "BIGINT",
+            })
+            : read;
     }
 
     /// <summary>Converts between ordered maps and entry structs.</summary>

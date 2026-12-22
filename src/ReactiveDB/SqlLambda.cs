@@ -41,9 +41,10 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
     /// <param name="columns">Enclosing bindings.</param>
     /// <param name="names">Parameter names.</param>
     /// <param name="reduce">Whether to include an accumulator.</param>
+    /// <param name="element">Known source element declaration, if available.</param>
     /// <returns>Body bindings.</returns>
     /// <exception cref="FormatException">Invalid signature.</exception>
-    internal static Dictionary<string, Func<SqlLambda, object?>> Scope<T>(Dictionary<string, Func<T, object?>> columns, string[] names, bool reduce)
+    internal static Dictionary<string, Func<SqlLambda, object?>> Scope<T>(Dictionary<string, Func<T, object?>> columns, string[] names, bool reduce, string? element = null)
     {
         var required = reduce ? Pair : 1;
         if (names.Length < required || names.Length > required + 1 || new HashSet<string>(names, StringComparer.OrdinalIgnoreCase).Count != names.Length)
@@ -54,7 +55,7 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
         var scope = new Dictionary<string, Func<SqlLambda, object?>>(columns.Count + names.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var column in columns)
         {
-            scope[column.Key] = frame => column.Value((T)frame.Source!);
+            scope[column.Key] = SqlDeclaredReader<SqlLambda>.Bind(frame => column.Value((T)frame.Source!), SqlTypeInspection.Declaration(column.Value));
         }
 
         if (reduce)
@@ -62,13 +63,50 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
             scope[names[0]] = static frame => frame.Accumulator;
         }
 
-        scope[names[required - 1]] = static frame => frame.Item;
+        scope[names[required - 1]] = SqlDeclaredReader<SqlLambda>.Bind(SqlLambdaItemReader.Reader, element);
         if (names.Length > required)
         {
-            scope[names[required]] = static frame => frame.Index;
+            scope[names[required]] = SqlDeclaredReader<SqlLambda>.Bind(static frame => frame.Index, "INTEGER");
         }
 
         return scope;
+    }
+
+    /// <summary>Retains the list result declaration when the element type is known.</summary>
+    /// <typeparam name="T">Enclosing row type.</typeparam>
+    /// <param name="read">Bound result reader.</param>
+    /// <param name="input">Input list reader.</param>
+    /// <param name="body">Transformation reader.</param>
+    /// <param name="filter">Whether the original elements are retained.</param>
+    /// <returns>Reader with any provable result type.</returns>
+    internal static Func<T, object?> BindList<T>(Func<T, object?> read, Func<T, object?> input, Func<SqlLambda, object?> body, bool filter)
+    {
+        if (filter)
+        {
+            return SqlDeclaredReader<T>.Bind(read, SqlCollectionDeclaration.List(input));
+        }
+
+        var element = body == SqlLambdaItemReader.Reader ? SqlCollectionDeclaration.Element(input) : SqlTypeInspection.Declaration(body);
+        return SqlDeclaredReader<T>.Bind(read, element is null or "NULL" ? null : $"{element}[]");
+    }
+
+    /// <summary>Retains the fold declaration only when every possible result has the same type.</summary>
+    /// <typeparam name="T">Enclosing row type.</typeparam>
+    /// <param name="read">Bound result reader.</param>
+    /// <param name="input">Input list reader.</param>
+    /// <param name="body">Accumulator expression.</param>
+    /// <param name="seed">Optional initial value reader.</param>
+    /// <returns>Reader with any provable result type.</returns>
+    internal static Func<T, object?> BindReduce<T>(Func<T, object?> read, Func<T, object?> input, Func<SqlLambda, object?> body, Func<T, object?>? seed)
+    {
+        var element = SqlCollectionDeclaration.Element(input);
+        var result = SqlTypeInspection.Declaration(body);
+        var initial = seed is null ? element : SqlTypeInspection.Declaration(seed);
+        return element is not null && result is not null && initial is not null
+            && element.Equals(result, StringComparison.OrdinalIgnoreCase)
+            && (initial == "NULL" || element.Equals(initial, StringComparison.OrdinalIgnoreCase))
+            ? SqlDeclaredReader<T>.Bind(read, element)
+            : read;
     }
 
     /// <summary>Applies a transformation or predicate to a list in source order.</summary>

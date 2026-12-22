@@ -205,6 +205,8 @@ finally
     directory.Delete(recursive: true);
 }
 
+await Smoke.CollectionDeclarationChecks.VerifyAsync().ConfigureAwait(false);
+
 #if FULL_RELEASE
 if (!await Smoke.InterchangeChecks.VerifyAsync().ConfigureAwait(false))
 {

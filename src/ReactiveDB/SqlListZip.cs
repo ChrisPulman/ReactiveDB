@@ -23,7 +23,35 @@ internal static class SqlListZip
         }
 
         var knownFlag = args[^1].Target is SqlCastReader<T> cast && cast.Declaration.ToUpperInvariant() is "BOOLEAN" or "BOOL" or "LOGICAL";
-        return row => Zip(args, row, knownFlag);
+        var flag = knownFlag || args[^1].Target is SqlLiteralReader<T> { Value: bool };
+        return SqlDeclaredReader<T>.Bind(row => Zip(args, row, knownFlag), Declaration(args, flag));
+    }
+
+    /// <summary>Builds a tuple list declaration when every list element type is known.</summary>
+    /// <typeparam name="T">Input row.</typeparam>
+    /// <param name="args">Argument readers.</param>
+    /// <param name="flag">The final argument is definitely the Boolean flag.</param>
+    /// <returns>Tuple list declaration, or null for unknown operands.</returns>
+    private static string? Declaration<T>(List<Func<T, object?>> args, bool flag)
+    {
+        var count = args.Count - (flag ? 1 : 0);
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var elements = new string[count];
+        for (var index = 0; index < count; index++)
+        {
+            if (SqlCollectionDeclaration.Element(args[index]) is not { } element)
+            {
+                return null;
+            }
+
+            elements[index] = element;
+        }
+
+        return $"TUPLE({string.Join(", ", elements)})[]";
     }
 
     /// <summary>Copies one element from each list for every output position.</summary>
