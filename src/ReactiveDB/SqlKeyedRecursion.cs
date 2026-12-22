@@ -62,18 +62,7 @@ internal static class SqlKeyedRecursion
             do
             {
                 await FoldAsync(seed.Names, input, index, candidates, budget, iteration, cancellationToken).ConfigureAwait(false);
-                working.Clear();
-                if (!defer)
-                {
-                    index.Publish(all ? null : working, cancellationToken);
-                }
-
-                if (candidates is not null)
-                {
-                    working.AddRange(candidates);
-                    candidates.Clear();
-                }
-
+                Advance(index, working, candidates, defer, cancellationToken);
                 input = step;
                 iteration++;
             }
@@ -90,6 +79,29 @@ internal static class SqlKeyedRecursion
                 yield return row;
             }
         }
+    }
+
+    /// <summary>Replaces the working set with the next generation of recursive input.</summary>
+    /// <param name="index">Accumulated keys.</param>
+    /// <param name="working">Rows visible to the recursive step.</param>
+    /// <param name="candidates">Raw UNION ALL candidates, if requested.</param>
+    /// <param name="defer">Publish only after the last iteration.</param>
+    /// <param name="token">Statement cancellation.</param>
+    private static void Advance(SqlRecursiveIndex index, List<Row> working, List<Row>? candidates, bool defer, CancellationToken token)
+    {
+        working.Clear();
+        if (!defer)
+        {
+            index.Publish(candidates is null ? working : null, token);
+        }
+
+        if (candidates is null)
+        {
+            return;
+        }
+
+        working.AddRange(candidates);
+        candidates.Clear();
     }
 
     /// <summary>Consumes and disposes the entire generation before publishing its changes.</summary>

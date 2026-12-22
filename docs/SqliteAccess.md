@@ -71,6 +71,6 @@ public static class ReadSnapshotExample
 
 `ReadNamedRowAsync` and `ReadNamedRowRangeAsync` perform the same seeks and apply the logical mapping from `ReadNamedRowsAsync`. They restore integer primary key aliases, supported defaults and generated values. A missing named point returns null. Both methods reject `WITHOUT ROWID` storage.
 
-`ReadIndexAsync` accepts explicit and automatic secondary index names, matched without case sensitivity. It streams stored fields, including row locators, in physical storage order. It does not perform a predicate lookup or hydrate matching table rows. A missing index raises `ArgumentException`. Duplicate catalog matches raise `InvalidDataException`. A table tree at the index root raises `NotSupportedException`.
+`ReadIndexAsync` accepts explicit and automatic secondary index names, matched without case sensitivity. It streams stored fields, including row locators, in physical storage order. For prefix and range lookups, use [SQLite index seeks](SqliteIndexSeeks.md). Both APIs return physical index records without loading table rows. A missing index raises `ArgumentException`. Duplicate catalog matches raise `InvalidDataException`. A table tree at the index root raises `NotSupportedException`.
 
 Snapshot reads require a stable database image. A seek validates the pages and records it visits. It can skip corrupt pages outside the interval. Use a separate integrity check when validating an entire file.

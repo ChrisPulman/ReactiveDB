@@ -44,10 +44,23 @@ jobs:
             10.0.x
             11.0.x
       - name: Record environment and build both revisions with the same harness
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           mkdir -p performance-results
           git rev-parse HEAD > performance-results/candidate-commit.txt
           git -C performance-main rev-parse HEAD > performance-results/main-commit.txt
+          # PR 691 only. Its base combines two changes that put Bind over the SST1523 limit.
+          # Use the reviewed method extraction on that exact base and archive the resulting diff.
+          if [[ "$PR_NUMBER" == 691 && "$(cat performance-results/main-commit.txt)" == 1d3c7f8126487413c3e1f9cfaea125b658d38112 ]]; then
+            file=src/ReactiveDB/SqlKeyedRecursion.cs
+            blob=18e941743ada97fa6207162d75a54c24c9ddbae5
+            test "$(git rev-parse "HEAD:$file")" = "$blob" || exit 1
+            git cat-file blob "$blob" > "performance-main/$file"
+            git -C performance-main diff --binary -- "$file" > performance-results/main-extraction.patch
+            test -s performance-results/main-extraction.patch || exit 1
+            echo "Baseline includes the keyed recursion method extraction. See main-extraction.patch in the performance artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
           dotnet --info > performance-results/sdk.txt
           project=benchmarks/ReactiveDB.PerformanceGate/ReactiveDB.PerformanceGate.csproj
           dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-main \

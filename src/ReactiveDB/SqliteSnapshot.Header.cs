@@ -88,7 +88,7 @@ public sealed partial class SqliteSnapshot
     /// <returns>Strict text decoder.</returns>
     /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
     /// <exception cref="NotSupportedException">The storage layout is unsupported.</exception>
-    private static Encoding ReadEncoding(byte[] header)
+    private static (Encoding Text, bool Legacy) ReadEncoding(byte[] header)
     {
         var format = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(SchemaFormatOffset));
         if (format is < 1 or > LatestSchemaFormat)
@@ -96,12 +96,12 @@ public sealed partial class SqliteSnapshot
             throw new NotSupportedException("Unsupported SQLite schema format.");
         }
 
-        return BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(EncodingOffset)) switch
+        return (BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(EncodingOffset)) switch
         {
             Utf8Code => new UTF8Encoding(false, true),
             Utf16LeCode => new UnicodeEncoding(false, false, true),
             Utf16BeCode => new UnicodeEncoding(true, false, true),
             _ => throw new InvalidDataException("Invalid SQLite text encoding."),
-        };
+        }, format < LatestSchemaFormat);
     }
 }

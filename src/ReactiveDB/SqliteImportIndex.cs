@@ -62,6 +62,52 @@ internal static class SqliteImportIndex
         }
     }
 
+    /// <summary>Consumes one decoded identifier.</summary>
+    /// <param name="tokens">Definition tokens.</param>
+    /// <param name="position">Current position.</param>
+    /// <returns>Decoded identifier.</returns>
+    /// <exception cref="InvalidDataException">The identifier is missing or malformed.</exception>
+    internal static string Identifier(string[] tokens, ref int position)
+    {
+        if (position >= tokens.Length)
+        {
+            throw new InvalidDataException("Incomplete SQLite index definition.");
+        }
+
+        var name = SqliteDdlTokens.Identifier(tokens[position]);
+        position++;
+        return name;
+    }
+
+    /// <summary>Consumes a required keyword or delimiter.</summary>
+    /// <param name="tokens">Definition tokens.</param>
+    /// <param name="position">Current position.</param>
+    /// <param name="expected">Required token.</param>
+    /// <exception cref="InvalidDataException">The token is missing.</exception>
+    internal static void Require(string[] tokens, ref int position, string expected)
+    {
+        if (!Take(tokens, ref position, expected))
+        {
+            throw new InvalidDataException("Unsupported SQLite index definition.");
+        }
+    }
+
+    /// <summary>Consumes an optional exact keyword or delimiter.</summary>
+    /// <param name="tokens">Definition tokens.</param>
+    /// <param name="position">Current position.</param>
+    /// <param name="expected">Candidate token.</param>
+    /// <returns>Whether the token was consumed.</returns>
+    internal static bool Take(string[] tokens, ref int position, string expected)
+    {
+        if (position >= tokens.Length || !string.Equals(tokens[position], expected, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        position++;
+        return true;
+    }
+
     /// <summary>Reads a nonempty list of distinct column references with binary ordering.</summary>
     /// <param name="tokens">Definition tokens.</param>
     /// <param name="position">Current position.</param>
@@ -104,51 +150,5 @@ internal static class SqliteImportIndex
 
         Require(tokens, ref position, ")");
         return columns.ToArray();
-    }
-
-    /// <summary>Consumes one decoded identifier.</summary>
-    /// <param name="tokens">Definition tokens.</param>
-    /// <param name="position">Current position.</param>
-    /// <returns>Decoded identifier.</returns>
-    /// <exception cref="InvalidDataException">The identifier is missing or malformed.</exception>
-    private static string Identifier(string[] tokens, ref int position)
-    {
-        if (position >= tokens.Length)
-        {
-            throw new InvalidDataException("Incomplete SQLite index definition.");
-        }
-
-        var name = SqliteDdlTokens.Identifier(tokens[position]);
-        position++;
-        return name;
-    }
-
-    /// <summary>Consumes a required keyword or delimiter.</summary>
-    /// <param name="tokens">Definition tokens.</param>
-    /// <param name="position">Current position.</param>
-    /// <param name="expected">Required token.</param>
-    /// <exception cref="InvalidDataException">The token is missing.</exception>
-    private static void Require(string[] tokens, ref int position, string expected)
-    {
-        if (!Take(tokens, ref position, expected))
-        {
-            throw new InvalidDataException("Unsupported SQLite index definition.");
-        }
-    }
-
-    /// <summary>Consumes an optional exact keyword or delimiter.</summary>
-    /// <param name="tokens">Definition tokens.</param>
-    /// <param name="position">Current position.</param>
-    /// <param name="expected">Candidate token.</param>
-    /// <returns>Whether the token was consumed.</returns>
-    private static bool Take(string[] tokens, ref int position, string expected)
-    {
-        if (position >= tokens.Length || !string.Equals(tokens[position], expected, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        position++;
-        return true;
     }
 }

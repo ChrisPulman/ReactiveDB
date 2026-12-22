@@ -161,7 +161,7 @@ public sealed class SqliteTableInfo
             {
                 GeneratedSql = column.GeneratedSql,
                 IsStored = column.IsStored,
-                HasNonBinaryCollation = column.HasNonBinaryCollation,
+                Collation = column.Collation,
             };
         }
 

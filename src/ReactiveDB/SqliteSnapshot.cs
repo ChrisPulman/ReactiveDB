@@ -35,6 +35,9 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
     /// <summary>Usable bytes per page.</summary>
     private readonly int _usable;
 
+    /// <summary>Whether the schema predates descending index support.</summary>
+    private readonly bool _legacyIndexOrder;
+
     /// <summary>Atomic disposal latch.</summary>
     private int _disposed;
 
@@ -46,7 +49,7 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
     /// <param name="reserved">Reserved input.</param>
     /// <param name="encoding">Encoding input.</param>
     /// <param name="overlay">Optional immutable log and page offsets.</param>
-    private SqliteSnapshot(Stream stream, bool leaveOpen, int pageSize, uint pageCount, int reserved, Encoding encoding, (Stream Log, SqliteWalIndex Index)? overlay = null)
+    private SqliteSnapshot(Stream stream, bool leaveOpen, int pageSize, uint pageCount, int reserved, (Encoding Text, bool Legacy) encoding, (Stream Log, SqliteWalIndex Index)? overlay = null)
     {
         _stream = stream;
         _overlay = overlay;
@@ -54,7 +57,7 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
         PageSize = pageSize;
         PageCount = pageCount;
         _usable = pageSize - reserved;
-        _encoding = encoding;
+        (_encoding, _legacyIndexOrder) = encoding;
     }
 
     /// <summary>Gets the page size in bytes.</summary>

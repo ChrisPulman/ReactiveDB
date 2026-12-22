@@ -29,8 +29,8 @@ public sealed partial class SqliteSnapshot
     /// <exception cref="InvalidDataException">Matching index entries are duplicated or storage is invalid.</exception>
     private async IAsyncEnumerable<IReadOnlyList<object?>> ReadSecondaryIndexAsync(string indexName, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var root = await ResolveIndexAsync(indexName, cancellationToken).ConfigureAwait(false);
-        await foreach (var row in ReadIndexPagesAsync(root, cancellationToken).ConfigureAwait(false))
+        var index = await ResolveIndexAsync(indexName, cancellationToken).ConfigureAwait(false);
+        await foreach (var row in ReadIndexPagesAsync(index.RootPage, cancellationToken).ConfigureAwait(false))
         {
             yield return row;
         }
@@ -39,10 +39,10 @@ public sealed partial class SqliteSnapshot
     /// <summary>Resolves a unique secondary index before opening its storage cursor.</summary>
     /// <param name="indexName">Requested index name.</param>
     /// <param name="cancellationToken">Read cancellation.</param>
-    /// <returns>The root page number.</returns>
+    /// <returns>The matching catalog entry.</returns>
     /// <exception cref="ArgumentException">The index was not found.</exception>
     /// <exception cref="InvalidDataException">Matching index entries are duplicated.</exception>
-    private async ValueTask<uint> ResolveIndexAsync(string indexName, CancellationToken cancellationToken)
+    private async ValueTask<SqliteSchemaEntry> ResolveIndexAsync(string indexName, CancellationToken cancellationToken)
     {
         SqliteSchemaEntry? index = null;
         var cursor = ReadSchemaAsync(cancellationToken).GetAsyncEnumerator(cancellationToken);
@@ -69,11 +69,6 @@ public sealed partial class SqliteSnapshot
             await cursor.DisposeAsync().ConfigureAwait(false);
         }
 
-        if (index is null)
-        {
-            throw new ArgumentException("SQLite index was not found.", nameof(indexName));
-        }
-
-        return index.RootPage;
+        return index ?? throw new ArgumentException("SQLite index was not found.", nameof(indexName));
     }
 }
