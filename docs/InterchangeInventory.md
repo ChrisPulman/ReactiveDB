@@ -111,7 +111,7 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | EXT-01 | Implemented | `StaticExtensionLifecycleTests.LoadsOnceAndDisposesInReverseOrder`, `DatabaseExtensionCommandTests.MemoryActivation` (repeated INSTALL/LOAD/FORCE INSTALL, one activation, catalog version unchanged), `StaticExtensionCommandDispatcherTests.InstallationAndLoading` | — |
 | EXT-02 | Implemented | `InterchangeRejectionTests.RejectsUnbundledExtensions` (`ExtensionNotBundled` for httpfs, iceberg, delta, postgres and missing_extension, with no installation and no version change), `InterchangeRejectionTests.RejectsDynamicExtensions` (`DynamicExtensionUnsupported` for `'remote/plugin.dll'`, URLs and `plugin.dll`), `SqlExtensionCommandTests.Invalid` | — |
 | EXT-03 | Partial | `StaticExtensionLifecycleTests.FailureRollsBackStaging`, `StaticExtensionLifecycleTests.CancellationRollsBack`, `StaticExtensionCatalogSnapshotTests.FailedActivation` | Rollback is per descriptor. There is no per-function registration failure fixture. |
-| EXT-04 | Partial | `BoundScalarFunctionTests.Execution` (strict-null bypass and volatility) | `BoundScalarFunction` and `ScalarDispatchRegistry` are internal and not bound by SQL. There is no public UDF registration. |
+| EXT-04 | Partial | `ApplicationScalarVolatilityTests`, `ApplicationScalarOrderingTests`, `ApplicationScalarNullTests`, `ApplicationScalarCancellationTests` | [Application scalars](application-scalar-extensions.md) use the reserved `app_` prefix. The strict fixture uses `app_double_it`. Vector callbacks and nonprimitive types remain open. |
 | EXT-05 | Not supported | — | No aggregate UDF contract. Unreachable. |
 | EXT-06 | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` (unknown table sources are deterministic) | No table-function UDF contract. |
 | EXT-07 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`ATTACH`), `InterchangeRejectionTests.RejectsUnbundledSources` (`postgres_scan`, `mysql_scan`, `sqlite_scan`) | SQL connectors to external engines remain unavailable. [Connection-local attachments](Attachments.md) cover native databases. See [provider-backed C# adapters](LiveDatabases.md) for external databases. |
@@ -132,7 +132,7 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | 19.2.1 INSTALL/LOAD | Implemented | EXT-01 and EXT-02 tests, `DatabaseExtensionCommandTests.FileFailures` | — |
 | 19.2.2 catalog relation | Partial | `SqlExtensionCatalog.cs`. Tests: `SqlExtensionCatalogTests.QueriesCapturedMetadata`, `ExtensionCatalogVisibilityTests.CapturesBeforeEnumeration` | `failure_code` is never populated by the dispatcher. No persisted-object dependency error. |
 | 19.3 governance | Partial | `ExtensionHostPolicy.cs`, `ExtensionResourceBudget.cs`. Tests: `ExtensionHostPolicyTests.GrantsAndSnapshots`, `ExtensionHostAsyncTests.HeldLeaseAndRollback` | The policy is not wired into activation. No path, endpoint or secret services. |
-| 19.4.1 scalar UDF | Partial | EXT-04 | Internal only. |
+| 19.4.1 scalar UDF | Partial | EXT-04 | SQL registration on in-memory databases. Vector execution and additional types remain open. |
 | 19.4.2 aggregate UDF | Not supported | — | Unreachable. |
 | 19.4.3 table UDF | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` | — |
 | 19.5 connectors and languages | Not supported | EXT-07 | — |
@@ -158,7 +158,7 @@ These capabilities remain unavailable through the core SQL interface. Optional a
 - Avro, ORC, XLSX, Iceberg and Delta SQL sources (`ExtensionNotBundled`). The [Excel package](ExcelInterchange.md) reads named sheets and writes single-sheet XLSX workbooks through caller-owned streams. The separate [Avro package](AvroInterchange.md) supports streaming container import and export through its managed API. The [ORC package](OrcInterchange.md) reads uncompressed, zlib, Snappy, LZ4 and Zstandard files.
 - Parquet decryption (encrypted files are rejected; see [ColumnarFormatInventory](ColumnarFormatInventory.md)).
 - The Arrow C Stream bridge.
-- A public function registration API (scalar, aggregate and table UDFs, EXT-04 to EXT-06).
+- Extend public scalar registration to vectors and add aggregate and table functions (EXT-04 to EXT-06).
 - ICU locale data (EXT-11).
 - Remote paths for every reader and `COPY`; glob paths for SQL table readers and transfer operations other than `COPY FROM` (`InterchangeUnsupported`).
 

@@ -4,8 +4,8 @@
 
 namespace ReactiveDB;
 
-/// <summary>Describes whether repeated calls may produce different values.</summary>
-internal enum ScalarVolatility
+/// <summary>Describes callback result stability as metadata; execution does not cache results based on this value.</summary>
+public enum ScalarVolatility
 {
     /// <summary>Equal inputs have equal results.</summary>
     Immutable = 0,

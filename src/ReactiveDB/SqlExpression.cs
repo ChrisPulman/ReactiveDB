@@ -684,6 +684,18 @@ internal sealed partial class SqlExpression<T>(
         return SqlDateParts.Bind("DATE_PART", new List<Func<T, object?>> { _ => unit, source })!;
     }
 
+    /// <summary>Restricts constant-only calls to immutable functions.</summary>
+    /// <param name="upper">Normalized name.</param>
+    private void ValidateConstantFunction(string upper)
+    {
+        if (_constantDepth > 0)
+        {
+            EnsureConstant(VolatileFunctions.Contains(upper) || IsReduction(upper)
+                || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC" || SqlClock.Function(upper) is not null
+                || SqlStatementBindings.Volatility(upper, columns) is ScalarVolatility.Stable or ScalarVolatility.Volatile);
+        }
+    }
+
     /// <summary>Reads an ordinary function call.</summary>
     /// <param name="name">Function.</param>
     /// <returns>Reader.</returns>
@@ -692,11 +704,7 @@ internal sealed partial class SqlExpression<T>(
         var upper = name.ToUpperInvariant();
         ValidateTryFunction(upper);
 
-        if (_constantDepth > 0)
-        {
-            EnsureConstant(VolatileFunctions.Contains(upper) || IsReduction(upper)
-                || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC" || SqlClock.Function(upper) is not null);
-        }
+        ValidateConstantFunction(upper);
 
         var separator = name.IndexOf(SqlSchemaNames.Separator, StringComparison.Ordinal);
         if (separator >= 0 && SqlCatalogFunctions.UsesPath(upper[..separator]))
@@ -836,7 +844,7 @@ internal sealed partial class SqlExpression<T>(
     /// <exception cref="FormatException">Volatile child.</exception>
     private void ValidateTryFunction(string name)
     {
-        if (_tryDepth > 0 && VolatileFunctions.Contains(name))
+        if (_tryDepth > 0 && (VolatileFunctions.Contains(name) || SqlStatementBindings.Volatility(name, columns) == ScalarVolatility.Volatile))
         {
             throw new FormatException("TRY cannot contain a volatile function.");
         }
