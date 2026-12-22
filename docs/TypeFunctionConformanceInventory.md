@@ -157,7 +157,11 @@ checkpoint recovery. `JsonTransformDynamicSchemaTests` checks per-row targets.
 
 [Session digit limits](BigNumberLimits.md) apply to new BIGNUM conversions and checked results. Per-value bounds do not cap aggregate working memory.
 
+## Extended scalar and persistence evidence
+
+[Extended numeric math](ExtendedNumericMath.md) describes the precision rules for sections 11.2 and 11.3. The Numeric tests cover roots, logarithms, powers, trigonometry, hyperbolic functions, gamma, unit conversion, rounding and floor division. ``NumericRatioTests`` checks IEEE rounding boundaries with exact bit comparisons. ``NumericEmptySchemaTests`` and ``NumericUnaryDeclarationTests`` check the declared types without relying on non-null samples. ``NumericPersistenceTests`` and ``NumericNestedRecoveryTests`` cover computed and nested extended integers across journal and checkpoint recovery.
+
 ## Remaining release evidence
 
-- Verify extended integers across all numeric functions and persist extension values.
+- Complete the review of numeric overloads beyond the scalar cases above and verify persistence of extension-defined values.
 - Zone data: recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.

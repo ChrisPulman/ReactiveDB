@@ -73,7 +73,8 @@ internal static class SqlQuotient
 
         if (name is not (Divide or "MOD"))
         {
-            return row => Evaluate(name, args[0](row), args[1](row));
+            var type = FloatingType(SqlCast.ScalarDeclaration(args[0]), SqlCast.ScalarDeclaration(args[1]));
+            return SqlDeclaredReader<T>.Bind(row => Evaluate(name, args[0](row), args[1](row)), type);
         }
 
         var expression = new SqlBinaryReader<T>(args[0], args[1], name == Divide ? "//" : "%");
@@ -101,6 +102,18 @@ internal static class SqlQuotient
         return name is "//" or "%" ? SqlMath.Binary(left, right, name) : Floating(name, left, right);
     }
 
+    /// <summary>Resolves precision without evaluating either operand.</summary>
+    /// <param name="left">Dividend declaration.</param>
+    /// <param name="right">Divisor declaration.</param>
+    /// <returns>Floating declaration for statically typed inputs.</returns>
+    private static string? FloatingType(string? left, string? right) => (left, right) switch
+    {
+        (null, _) or (_, null) => null,
+        ("DOUBLE", _) or (_, "DOUBLE") => "DOUBLE",
+        ("REAL", _) or (_, "REAL") => "FLOAT",
+        _ => "DOUBLE",
+    };
+
     /// <summary>Applies floor division or a divisor-signed remainder.</summary>
     /// <param name="name">Function name.</param>
     /// <param name="left">Dividend.</param>
@@ -108,13 +121,15 @@ internal static class SqlQuotient
     /// <returns>Floating result.</returns>
     private static object Floating(string name, object left, object right)
     {
-        if (name == "FMOD" && left is float dividend && right is float divisor)
-        {
-            return Remainder(dividend, divisor);
-        }
-
         var a = SqlWideMath.ToDouble(left);
         var b = SqlWideMath.ToDouble(right);
+        if (left is not double && right is not double && (left is float || right is float))
+        {
+            var dividend = (float)a;
+            var divisor = (float)b;
+            return name == "FDIV" ? MathF.Floor(dividend / divisor) : Remainder(dividend, divisor);
+        }
+
         return name == "FDIV" ? Math.Floor(a / b) : Remainder(a, b);
     }
 

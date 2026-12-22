@@ -289,13 +289,15 @@ internal sealed partial class SqlExpression<T>(
         const int pair = 2;
         if (args.Count == 1 && Unary.TryGetValue(name, out var unary))
         {
-            return SqlDeclaredReader<T>.Bind(row => args[0](row) is { } value ? unary(value) : null, SqlCollectionDeclaration.UnaryType(name));
+            return SqlDeclaredReader<T>.Bind(row => args[0](row) is { } value ? unary(value) : null, SqlCollectionDeclaration.UnaryType(name, args[0]));
         }
 
         return name switch
         {
             "PI" when args.Count == 0 => static _ => Math.PI,
-            "ATAN2" when args.Count == pair => row => args[0](row) is { } y && args[1](row) is { } x ? Math.Atan2(SqlTrigonometry.Number(y), SqlTrigonometry.Number(x)) : null,
+            "ATAN2" when args.Count == pair => SqlDeclaredReader<T>.Bind(
+                row => args[0](row) is { } y && args[1](row) is { } x ? Math.Atan2(SqlTrigonometry.Number(y), SqlTrigonometry.Number(x)) : null,
+                "DOUBLE"),
             "STRFTIME" when args.Count == pair => row => SqlDateFormat.Format(args[0](row), args[1](row)),
             "CONCAT" when args.Count > 0 => row => Concatenate(args, row),
             "COALESCE" when args.Count > 0 => SqlConditional<T>.Bind(args, row => Coalesce(args, row)),

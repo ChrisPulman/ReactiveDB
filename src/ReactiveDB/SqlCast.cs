@@ -35,6 +35,16 @@ internal static class SqlCast
     /// <returns>Canonical scalar name if known.</returns>
     internal static string? ScalarName(string alias) => Conversions.TryGetValue(alias, out var converter) ? converter.Type.Name : null;
 
+    /// <summary>Normalizes scalar aliases and keeps parameterized declarations when binding numeric functions.</summary>
+    /// <typeparam name="T">Input row.</typeparam>
+    /// <param name="operand">Bound expression.</param>
+    /// <returns>Canonical declaration or null for an untyped expression.</returns>
+    internal static string? ScalarDeclaration<T>(Func<T, object?> operand)
+    {
+        var name = SqlTypeInspection.Declaration(operand);
+        return name is null ? null : ScalarName(name) ?? name;
+    }
+
     /// <summary>Gets the canonical type name shared by aliases.</summary>
     /// <param name="alias">Non-decimal type identifier.</param>
     /// <returns>Canonical SQL name.</returns>
@@ -286,7 +296,9 @@ internal static class SqlCast
 
         if (value is BigInteger arbitrary)
         {
-            return TNumber.CreateTruncating(arbitrary);
+            return typeof(TNumber) == typeof(double)
+                ? SqlIntegerRatio.ToDouble(arbitrary)
+                : TNumber.CreateTruncating(arbitrary);
         }
 
         if (value is UInt128 unsigned)

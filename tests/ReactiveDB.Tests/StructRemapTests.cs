@@ -48,7 +48,7 @@ public sealed class StructRemapTests
     {
         foreach (var sql in new[]
         {
-            "SELECT remap_struct(1, ABS(1), NULL, NULL)",
+            "SELECT remap_struct(1, ABS(1.5), NULL, NULL)",
             "SELECT remap_struct(struct_pack(a := 1), CAST(NULL AS STRUCT(a INTEGER)), NULL, 4)",
             "SELECT remap_struct(1, CAST(NULL AS INTEGER[]), NULL, NULL)",
             "SELECT remap_struct('x', CAST(NULL AS INTEGER[]), NULL, NULL)",

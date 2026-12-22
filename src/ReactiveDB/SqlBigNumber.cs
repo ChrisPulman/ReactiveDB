@@ -74,7 +74,12 @@ internal static class SqlBigNumber
     /// <exception cref="OverflowException">Result exceeds the supported size.</exception>
     internal static object? Binary(object left, object right, string operation)
     {
-        if (operation == "/" || Real(left) || Real(right))
+        if (operation == "/")
+        {
+            return Ratio(left, right);
+        }
+
+        if (Real(left) || Real(right))
         {
             return SqlMath.Binary(SqlWideMath.ToDouble(left), SqlWideMath.ToDouble(right), operation);
         }
@@ -87,6 +92,11 @@ internal static class SqlBigNumber
         return left is UInt128 first && right is UInt128 second
             ? Unsigned(first, second, operation)
             : Calculate(Integer(left), Integer(right), operation);
+
+        static double Ratio(object dividend, object divisor) =>
+            IsInteger(dividend) && IsInteger(divisor)
+                ? SqlIntegerRatio.Divide(Integer(dividend), Integer(divisor))
+                : SqlWideMath.ToDouble(dividend) / SqlWideMath.ToDouble(divisor);
 
         static bool Real(object value) => value is float or double;
 

@@ -62,7 +62,7 @@ internal static class SqlWideMath
     internal static double ToDouble(object? value) => value switch
     {
         UInt128 unsigned => (double)unsigned,
-        System.Numerics.BigInteger integer => (double)integer,
+        System.Numerics.BigInteger integer => SqlIntegerRatio.ToDouble(integer),
         Int128 wide => (double)wide,
         ExactDecimal exact => exact.ToDouble(),
         _ => Convert.ToDouble(value, CultureInfo.InvariantCulture),

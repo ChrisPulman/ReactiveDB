@@ -54,13 +54,15 @@ public sealed class CollectionNumericProjectionTests
         await Assert.That(SqlMath.Text(SqlMath.Binary(exact, right, "+"))).IsEqualTo("7");
     }
 
-    /// <summary>An untyped aggregate operand still produces list values.</summary>
+    /// <summary>Declared and runtime-inferred aggregate operands both produce list values.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
     public async Task UntypedAggregate()
     {
         var db = new Database();
-        var row = await db.Current.QuerySql("SELECT list_extract(list(sin(i)),1) AS first_value FROM range(1) t(i)", CancellationToken.None).SingleAsync();
+        const string query = "SELECT list_extract(list(sin(i)),1) AS first_value, list_extract(list(ceil(i)),1) AS second_value FROM range(1) t(i)";
+        var row = await db.Current.QuerySql(query, CancellationToken.None).SingleAsync();
         await Assert.That(row["first_value"]).IsEqualTo(0D);
+        await Assert.That(row["second_value"]).IsEqualTo(0D);
     }
 }

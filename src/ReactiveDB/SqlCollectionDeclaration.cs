@@ -22,6 +22,21 @@ internal static class SqlCollectionDeclaration
         ["LOWER"] = "VARCHAR",
         ["UCASE"] = "VARCHAR",
         ["LCASE"] = "VARCHAR",
+        ["SINH"] = "DOUBLE",
+        ["COSH"] = "DOUBLE",
+        ["TANH"] = "DOUBLE",
+        ["ASINH"] = "DOUBLE",
+        ["ACOSH"] = "DOUBLE",
+        ["ATANH"] = "DOUBLE",
+        ["SIN"] = "DOUBLE",
+        ["COS"] = "DOUBLE",
+        ["TAN"] = "DOUBLE",
+        ["COT"] = "DOUBLE",
+        ["ATAN"] = "DOUBLE",
+        ["ASIN"] = "DOUBLE",
+        ["ACOS"] = "DOUBLE",
+        ["DEGREES"] = "DOUBLE",
+        ["RADIANS"] = "DOUBLE",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Identifies fixed text and length results without sampling the input.</summary>
@@ -29,6 +44,19 @@ internal static class SqlCollectionDeclaration
     /// <returns>Result declaration or null for value inference.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static string? UnaryType(string name) => Unary.GetValueOrDefault(name);
+
+    /// <summary>Derives unary metadata only where the runtime result retains the input domain.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="name">Normalized unary function name.</param>
+    /// <param name="read">Bound operand.</param>
+    /// <returns>Result declaration, or null when runtime inference is required.</returns>
+    internal static string? UnaryType<T>(string name, Func<T, object?> read)
+    {
+        var fixedType = UnaryType(name);
+        return fixedType is not null || name is not ("ABS" or "CEIL" or "CEILING" or "FLOOR" or "EVEN")
+            ? fixedType
+            : PreservedType(name, SqlCast.ScalarDeclaration(read));
+    }
 
     /// <summary>Removes only the outer dimension, retaining nested element metadata.</summary>
     /// <typeparam name="T">Source row type.</typeparam>
@@ -55,4 +83,13 @@ internal static class SqlCollectionDeclaration
         const int suffixLength = 2;
         return type[^suffixLength] == '[' ? type : string.Concat(type.AsSpan(0, type.LastIndexOf('[')), "[]");
     }
+
+    /// <summary>Returns the declaration when the operation preserves the integer carrier.</summary>
+    /// <param name="name">Normalized operation.</param>
+    /// <param name="type">Declared input.</param>
+    /// <returns>Preserved declaration if known.</returns>
+    private static string? PreservedType(string name, string? type) =>
+        type is "UHUGEINT" or "BIGNUM" || (name == "ABS" && type is "HUGEINT" or "BIGINT" or "INTEGER")
+            ? type
+            : null;
 }
