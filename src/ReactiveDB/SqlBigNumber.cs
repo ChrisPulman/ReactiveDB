@@ -35,10 +35,10 @@ internal static class SqlBigNumber
     {
         BigInteger integer => Fits(integer) ? value : null,
         string text => Parse(text.AsSpan().Trim()),
-        ExactDecimal exact => SqlExactDecimal.Rescale(exact.Coefficient, exact.Scale, 0),
-        float or double => Round(Convert.ToDouble(value, CultureInfo.InvariantCulture)),
-        decimal number => new BigInteger(decimal.Round(number, MidpointRounding.AwayFromZero)),
-        _ => SqlComparison.IsNumber(value) || value is bool ? Integer(value) : null,
+        ExactDecimal exact => CheckedCast(SqlExactDecimal.Rescale(exact.Coefficient, exact.Scale, 0)),
+        float or double => CheckedCast(Round(Convert.ToDouble(value, CultureInfo.InvariantCulture))),
+        decimal number => CheckedCast(new BigInteger(decimal.Round(number, MidpointRounding.AwayFromZero))),
+        _ => SqlComparison.IsNumber(value) || value is bool ? CheckedCast(Integer(value)) : null,
     };
 
     /// <summary>Converts an integral scalar without narrowing.</summary>
@@ -100,6 +100,11 @@ internal static class SqlBigNumber
     internal static BigInteger Checked(BigInteger value) =>
         Fits(value) ? value : throw new OverflowException("BIGNUM result exceeds the decimal digit limit.");
 
+    /// <summary>Checks a converted numeric value while preserving conversion failure.</summary>
+    /// <param name="value">Converted value.</param>
+    /// <returns>The value when within the digit budget; otherwise null.</returns>
+    private static BigInteger? CheckedCast(BigInteger? value) => value is { } integer && Fits(integer) ? integer : null;
+
     /// <summary>Checks all decimal places before accepting an exact decimal.</summary>
     /// <param name="value">Fixed point operand.</param>
     /// <returns>Its integral value.</returns>
@@ -127,11 +132,27 @@ internal static class SqlBigNumber
         {
             "+" => a + b,
             "-" => a - b,
-            "*" => a * b,
+            "*" => Multiply(a, b),
             "%" => a % b,
             _ => a / b,
         };
         return Checked(result);
+    }
+
+    /// <summary>Rejects products whose minimum bit length already exceeds the budget.</summary>
+    /// <param name="a">Left operand.</param>
+    /// <param name="b">Right operand.</param>
+    /// <returns>The exact product.</returns>
+    /// <exception cref="OverflowException">The product cannot fit.</exception>
+    private static BigInteger Multiply(BigInteger a, BigInteger b)
+    {
+        if (!a.IsZero && !b.IsZero
+            && BigInteger.Abs(a).GetBitLength() + BigInteger.Abs(b).GetBitLength() - 1 > (SqlBigNumberLimit.Active?.Bits ?? BoundaryBits))
+        {
+            throw new OverflowException("BIGNUM result exceeds the decimal digit limit.");
+        }
+
+        return a * b;
     }
 
     /// <summary>Evaluates unsigned operands without arbitrary precision temporaries.</summary>
@@ -155,7 +176,8 @@ internal static class SqlBigNumber
     private static BigInteger? Parse(ReadOnlySpan<char> text)
     {
         var digits = !text.IsEmpty && text[0] is '+' or '-' ? text[1..] : text;
-        return digits.Length <= MaximumDigits && BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var result) ? result : null;
+        return digits.Length <= (SqlBigNumberLimit.Active?.Digits ?? MaximumDigits)
+            && BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var result) ? result : null;
     }
 
     /// <summary>Rounds finite floating values to nearest even.</summary>
@@ -168,6 +190,11 @@ internal static class SqlBigNumber
     /// <returns>Whether the magnitude fits.</returns>
     private static bool Fits(BigInteger value)
     {
+        if (SqlBigNumberLimit.Active is { } limit)
+        {
+            return limit.Fits(value);
+        }
+
         var magnitude = BigInteger.Abs(value);
         var bits = magnitude.GetBitLength();
         return bits < BoundaryBits || (bits == BoundaryBits && magnitude < Limit.Exclusive);

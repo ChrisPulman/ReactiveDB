@@ -70,6 +70,10 @@ concatenation operator. Lateral `generate_series(t.a,t.b,t.s)` and
 `range(t.a,t.b,t.s)` can infer calendar arithmetic from three outer inputs without
 temporal keywords in the call. R14 remains open for the wider SQL inventory.
 
+### BIGNUM precision budgets (R15)
+
+[Per-handle digit limits](BigNumberLimits.md) bound text parsing and checked BIGNUM results. The BigLimit tests cover concurrent handles, query capture, rollback, prepared statements and reopening files. Broader numeric function coverage remains open.
+
 ### Pattern filters and null-safe comparisons
 
 R18 adds [batch pattern and identity filters](SqlVectorizedScans.md#pattern-and-null-safe-filters). Differential tests compare row execution with scalar and vector batches across nulls, quoted literals, Unicode, compound negation, aggregate filters, ordered pages and reopened files. `SqlPatternBenchmarks` and `SqlIdentityBenchmarks` measure the two execution paths. Dynamic patterns and compound regular expression predicates retain row execution. Joins, external sorting, windows and recursion remain open.

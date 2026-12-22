@@ -7,6 +7,12 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks effective session settings and their scalar accessor.</summary>
 public sealed class SqlNativeSettingsTests
 {
+    /// <summary>Default digits.</summary>
+    private const int DefaultDigits = 100_000;
+
+    /// <summary>Session scope.</summary>
+    private const string Scope = "SESSION";
+
     /// <summary>Reports the default effective settings and setting metadata.</summary>
     /// <returns>Completion.</returns>
     [Test]
@@ -14,10 +20,10 @@ public sealed class SqlNativeSettingsTests
     {
         await GroupingAssertions.CheckAsync(
             "SELECT name, value, input_type, scope, default_value FROM reactivedb_settings() ORDER BY name",
-            [["schema", "main", "VARCHAR", "SESSION", "main"], ["search_path", "main", "VARCHAR", "SESSION", "main"]]);
+            [["bignum_max_digits", DefaultDigits, "INTEGER", Scope, DefaultDigits], ["schema", "main", "VARCHAR", Scope, "main"], ["search_path", "main", "VARCHAR", Scope, "main"]]);
         await GroupingAssertions.CheckAsync(
-            "SELECT current_setting('schema'), current_setting('SEARCH_PATH'), current_setting(NULL)",
-            [["main", "main", null]]);
+            "SELECT current_setting('schema'), current_setting('SEARCH_PATH'), current_setting('BIGNUM_MAX_DIGITS'), current_setting(NULL)",
+            [["main", "main", DefaultDigits, null]]);
     }
 
     /// <summary>Rejects missing and extra setting names.</summary>

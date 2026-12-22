@@ -131,10 +131,13 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Rows at the time this query was created.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken) =>
-        SqlSession.IsExecute(sql)
+    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken)
+    {
+        using var budget = new SqlBigNumberLimit.Scope(Basis.RandomState.BigNumberLimit);
+        return budget.Capture(SqlSession.IsExecute(sql)
             ? Basis.Session.Execute(sql, cancellationToken).Query(this, cancellationToken)
-            : SqlQueryScope.Apply(sql, BindSql(sql, cancellationToken).Rows, Basis.Extensions, cancellationToken);
+            : SqlQueryScope.Apply(sql, BindSql(sql, cancellationToken).Rows, Basis.Extensions, cancellationToken));
+    }
 
     /// <summary>Validates the requested result shape before applying a mutation.</summary>
     /// <param name="sql">Statement to execute.</param>

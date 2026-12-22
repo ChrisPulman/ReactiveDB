@@ -67,6 +67,7 @@ public sealed partial class DatabaseTransaction
     /// <returns>Affected rows.</returns>
     internal async ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
+        using var budget = new SqlBigNumberLimit.Scope(Basis.RandomState.BigNumberLimit);
         if (SqlSession.IsExecute(sql))
         {
             return await Basis.Session.Execute(sql, cancellationToken).ExecutePreparedAsync(this, output, cancellationToken).ConfigureAwait(false);

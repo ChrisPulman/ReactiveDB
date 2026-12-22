@@ -27,6 +27,18 @@ internal static class SqlExtendedFactorial
         }
 
         const int firstFactor = 2;
+        if (SqlBigNumberLimit.Active is { } limit)
+        {
+            // The upper half of the factors alone supplies a conservative lower bound.
+            var half = (int)value >> 1;
+            if (half * BitOperations.Log2((uint)half) >= limit.Bits)
+            {
+                throw new OverflowException("Factorial exceeds the configured BIGNUM digit limit.");
+            }
+
+            return SqlBigNumber.Checked(Product(firstFactor, (int)value));
+        }
+
         return Product(firstFactor, (int)value);
     }
 
