@@ -4,12 +4,12 @@
 
 namespace ReactiveDB;
 
-/// <summary>Controls whether a scalar delegate receives null arguments.</summary>
-internal enum ScalarNullHandling
+/// <summary>Controls whether a scalar callback is invoked when an argument is null.</summary>
+public enum ScalarNullHandling
 {
-    /// <summary>Return null without invoking the delegate if an argument is null.</summary>
+    /// <summary>Returns null without invoking the callback if any argument is null.</summary>
     Strict = 0,
 
-    /// <summary>Invoke the delegate with null arguments.</summary>
+    /// <summary>Invokes the callback with null arguments.</summary>
     CalledOnNull = 1,
 }

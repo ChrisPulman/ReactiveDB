@@ -54,6 +54,7 @@ internal static class CatalogQuery
 
         (sql, resolve) = SqlTimezoneNames.Prepare(sql, resolve, instant.StatementStarted);
 
+        bindings = bindings?.ForStatement(cancellationToken);
         var result = SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken, bindings)
             ?? SqlDescribe.Bind(sql, resolve, cancellationToken, bindings)
             ?? SqlScope.ExecuteNormalized(sql, statement => Bind(statement, new(resolve, depth, instant, random, bindings), cancellationToken), sequences, instant, bindings, cancellationToken));

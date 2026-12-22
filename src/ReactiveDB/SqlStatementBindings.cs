@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Immutable;
+using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
@@ -12,11 +13,20 @@ internal sealed class SqlStatementBindings
     /// <summary>Unspellable SQL identifier carrying the activated spatial capability after wildcard expansion.</summary>
     private const string Spatial = "\0spatial";
 
+    /// <summary>Application calls outside quoted SQL text and identifiers.</summary>
+    private static readonly Regex Calls = new(
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|\b(?<function>app_[a-z0-9_]+)\s*\(""",
+        RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Whether spatial exports were captured.</summary>
     private readonly bool _spatial;
 
     /// <summary>Captured application exports.</summary>
     private readonly ImmutableDictionary<string, BoundScalarFunction> _functions;
+
+    /// <summary>Execution token attached only to a query-local copy of the registrations.</summary>
+    private CancellationToken _token;
 
     /// <summary>Initializes a new instance of the <see cref="SqlStatementBindings"/> class.</summary>
     internal SqlStatementBindings()
@@ -47,6 +57,15 @@ internal sealed class SqlStatementBindings
         return combined;
     }
 
+    /// <summary>Resolves the declared policy for application functions in this scope.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="columns">Bound expression scope.</param>
+    /// <returns>Registered volatility, or null for a different function family.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static ScalarVolatility? Volatility<T>(string name, Dictionary<string, Func<T, object?>> columns) =>
+        Capture(columns)?._functions.GetValueOrDefault(name)?.Volatility;
+
     /// <summary>Authenticates the private capability without evaluating an arbitrary reader.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="columns">Private scalar scope.</param>
@@ -71,15 +90,41 @@ internal sealed class SqlStatementBindings
 
         if (service._functions.TryGetValue(name, out var function))
         {
-            if (args.Count != 1)
-            {
-                throw new FormatException("Application scalar functions require one argument.");
-            }
-
-            return row => function.Invoke([args[0](row)], CancellationToken.None);
+            return SqlApplicationScalar.Bind(function, args, service._token);
         }
 
         return service._spatial ? BindSpatial(name, args) : null;
+    }
+
+    /// <summary>Checks whether ordering must retain the generated projection.</summary>
+    /// <param name="expression">Unbound projection expression.</param>
+    /// <returns>Whether a registered volatile function is present.</returns>
+    internal bool ContainsVolatileApplication(string expression)
+    {
+        for (var match = Calls.Match(expression); match.Success; match = match.NextMatch())
+        {
+            if (_functions.TryGetValue(match.Groups["function"].Value, out var function) && function.Volatility == ScalarVolatility.Volatile)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Captures a cancellable query without mutating the shared registration.</summary>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>The statement-local view of application functions.</returns>
+    internal SqlStatementBindings ForStatement(CancellationToken token)
+    {
+        if (_functions.IsEmpty || token == _token)
+        {
+            return this;
+        }
+
+        var statement = (SqlStatementBindings)MemberwiseClone();
+        statement._token = token;
+        return statement;
     }
 
     /// <summary>Registers the captured capability in a private scalar binding scope.</summary>

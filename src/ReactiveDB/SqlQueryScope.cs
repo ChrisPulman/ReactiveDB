@@ -25,7 +25,7 @@ internal sealed record SqlQueryScope(string? Storage, CancellationToken Token)
     /// <param name="token">Query cancellation.</param>
     /// <returns>Rows produced inside the scope.</returns>
     internal static IAsyncEnumerable<Row> Apply(string sql, IAsyncEnumerable<Row> rows, DatabaseExtensions? extensions, CancellationToken token) =>
-        sql.Contains("sleep_ms", StringComparison.OrdinalIgnoreCase) || sql.Contains("get_block_size", StringComparison.OrdinalIgnoreCase)
+        sql.Contains("sleep_ms", StringComparison.OrdinalIgnoreCase) || sql.Contains("get_block_size", StringComparison.OrdinalIgnoreCase) || sql.Contains("app_", StringComparison.OrdinalIgnoreCase)
             ? new Scoped(rows, new(extensions?.Storage, token))
             : rows;
 
@@ -36,30 +36,81 @@ internal sealed record SqlQueryScope(string? Storage, CancellationToken Token)
     {
         /// <inheritdoc />
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
-            new Cursor(rows.GetAsyncEnumerator(cancellationToken), scope);
+        public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+        {
+            CancellationTokenSource? linked = null;
+            var effective = scope.Token;
+            if (cancellationToken.CanBeCanceled && cancellationToken != effective)
+            {
+                if (effective.CanBeCanceled)
+                {
+                    linked = CancellationTokenSource.CreateLinkedTokenSource(effective, cancellationToken);
+                    effective = linked.Token;
+                }
+                else
+                {
+                    effective = cancellationToken;
+                }
+            }
+
+            var previous = Ambient.Value;
+            var active = scope with { Token = effective };
+            Ambient.Value = active;
+            try
+            {
+                return new Cursor(rows.GetAsyncEnumerator(effective), active, linked);
+            }
+            catch
+            {
+                linked?.Dispose();
+                throw;
+            }
+            finally
+            {
+                Ambient.Value = previous;
+            }
+        }
     }
 
     /// <summary>Starts each inner step with the scope set, so continuations of that step keep it.</summary>
     /// <param name="inner">Unscoped cursor.</param>
     /// <param name="scope">Query scope.</param>
-    private sealed class Cursor(IAsyncEnumerator<Row> inner, SqlQueryScope scope) : IAsyncEnumerator<Row>
+    /// <param name="linked">Owned linked cancellation source.</param>
+    private sealed class Cursor(IAsyncEnumerator<Row> inner, SqlQueryScope scope, CancellationTokenSource? linked) : IAsyncEnumerator<Row>
     {
         /// <inheritdoc />
         public Row Current => inner.Current;
 
         /// <inheritdoc />
-        public ValueTask<bool> MoveNextAsync()
+        public async ValueTask<bool> MoveNextAsync()
         {
             var previous = Ambient.Value;
             Ambient.Value = scope;
-            var step = inner.MoveNextAsync();
-            Ambient.Value = previous;
-            return step;
+            try
+            {
+                scope.Token.ThrowIfCancellationRequested();
+                return await inner.MoveNextAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                Ambient.Value = previous;
+            }
         }
 
         /// <inheritdoc />
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ValueTask DisposeAsync() => inner.DisposeAsync();
+        public async ValueTask DisposeAsync()
+        {
+            var previous = Ambient.Value;
+            Ambient.Value = scope;
+            try
+            {
+                await inner.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                Ambient.Value = previous;
+                linked?.Dispose();
+            }
+        }
     }
 }
