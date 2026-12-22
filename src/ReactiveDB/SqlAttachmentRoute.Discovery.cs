@@ -7,6 +7,9 @@ namespace ReactiveDB;
 /// <summary>Routes discovery commands over statement-local attachment snapshots.</summary>
 internal sealed partial class SqlAttachmentRoute
 {
+    /// <summary>Gets the selected schema for unqualified table listings.</summary>
+    internal string ListingSchema => selection?.Schema ?? SqlInformation.Schema;
+
     /// <summary>Streams metadata from captured catalogs in alias order.</summary>
     /// <param name="catalogs">Statement snapshots.</param>
     /// <param name="token">Listing cancellation.</param>
@@ -22,6 +25,17 @@ internal sealed partial class SqlAttachmentRoute
                 row[0] = name;
                 yield return row;
             }
+        }
+    }
+
+    /// <summary>Enumerates the primary catalog followed by attachments in ordinal order.</summary>
+    /// <returns>Catalog names and immutable attachment access flags.</returns>
+    internal IEnumerable<(string Name, bool ReadOnly)> DatabaseEntries()
+    {
+        yield return (SqlInformation.Catalog, false);
+        foreach (var name in bindings.Keys.Order(StringComparer.Ordinal))
+        {
+            yield return (name, bindings[name].ReadOnly);
         }
     }
 
@@ -49,22 +63,22 @@ internal sealed partial class SqlAttachmentRoute
 
         if (match.Groups["databases"].Success)
         {
-            var rows = new List<object?[]>(bindings.Count + 1) { new[] { (object?)SqlInformation.Catalog } };
-            foreach (var name in bindings.Keys.Order(StringComparer.Ordinal))
+            var rows = new List<object?[]>(bindings.Count + 1);
+            foreach (var entry in DatabaseEntries())
             {
-                rows.Add([name]);
+                rows.Add([entry.Name]);
             }
 
             return SqlDescribe.CatalogListing(rows, false, token);
         }
 
-        return match.Groups["all"].Success ? AllTables(token) : Scoped(match, token);
+        return match.Groups["all"].Success ? SqlDescribe.CatalogListing(ExpandedTables(token), true, token) : Scoped(match, token);
     }
 
-    /// <summary>Captures all attached catalogs before exposing their relation metadata.</summary>
+    /// <summary>Captures every catalog before returning metadata rows.</summary>
     /// <param name="token">Query cancellation.</param>
-    /// <returns>Expanded table listing.</returns>
-    private SqlResult AllTables(CancellationToken token)
+    /// <returns>Expanded table metadata.</returns>
+    internal IEnumerable<object?[]> ExpandedTables(CancellationToken token)
     {
         var catalogs = new List<(string Name, DatabaseSnapshot Snapshot)> { (SqlInformation.Catalog, primary) };
         foreach (var name in bindings.Keys.Order(StringComparer.Ordinal))
@@ -73,7 +87,7 @@ internal sealed partial class SqlAttachmentRoute
             catalogs.Add((name, Capture(bindings[name])));
         }
 
-        return SqlDescribe.CatalogListing(TableRows(catalogs, token), true, token);
+        return TableRows(catalogs, token);
     }
 
     /// <summary>Routes explicit attachment scopes while preserving primary fallback.</summary>
@@ -116,8 +130,7 @@ internal sealed partial class SqlAttachmentRoute
 
         if (scope.Length == 0)
         {
-            var schema = selection?.Schema ?? SqlInformation.Schema;
-            return SqlDescribe.ListTables(SqlIdentifier.Quote(schema), string.Empty, Active.ResolveSource, token);
+            return SqlDescribe.ListTables(SqlIdentifier.Quote(ListingSchema), string.Empty, Active.ResolveSource, token);
         }
 
         var explicitCatalog = ExplicitSnapshot(SqlIdentifier.Decode(scope));

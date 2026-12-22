@@ -11,8 +11,8 @@ internal sealed partial class SqlInformation
 {
     /// <summary>Recognizes catalog function sources without rewriting quoted literals.</summary>
     private static readonly Regex NativeRelation = new(
-        """'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|(?<prefix>\b(?:FROM|JOIN))\s+reactivedb_"""
-        + @"(?<kind>tables|columns|schemas|views|constraints|indexes|dependencies|sequences|functions|prepared_statements|settings|variables|version|keywords|types|databases)\s*\(\s*\)",
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|(?<prefix>\b(?:FROM|JOIN))\s+(?:reactivedb_"""
+        + @"(?<kind>tables|columns|schemas|views|constraints|indexes|dependencies|sequences|functions|prepared_statements|settings|variables|version|keywords|types|databases)|(?<pragma>pragma_(?:show_tables_expanded|show_tables|database_list|version|platform)))\s*\(\s*\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -21,9 +21,14 @@ internal sealed partial class SqlInformation
     /// <param name="resolve">Captured resolver.</param>
     /// <returns>Query and resolver.</returns>
     internal static (string Sql, Func<string, ISqlSource> Resolve) PrepareNative(string sql, Func<string, ISqlSource> resolve) =>
-        (NativeRelation.Replace(sql, static match => match.Groups["kind"].Success
-            ? $"{match.Groups["prefix"].Value} information_schema.reactivedb_{match.Groups["kind"].Value}"
-            : match.Value), resolve);
+        !sql.Contains('_') ? (sql, resolve) : (NativeRelation.Replace(sql, ReplaceSource), resolve);
+
+    /// <summary>Rewrites only the source calls recognized outside quoted tokens.</summary>
+    /// <param name="match">Matched token or function.</param>
+    /// <returns>Original token or bound catalog relation.</returns>
+    private static string ReplaceSource(Match match) => match.Groups["prefix"].Success
+        ? $"{match.Groups["prefix"].Value} information_schema.reactivedb_{match.Groups["kind"].Value}{match.Groups["pragma"].Value}"
+        : match.Value;
 
     /// <summary>Builds table metadata and counts visible rows.</summary>
     /// <param name="name">Table name.</param>

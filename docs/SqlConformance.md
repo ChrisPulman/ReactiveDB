@@ -65,6 +65,14 @@ The unit of inventory is a grammar or binding feature, not every function overlo
 | SQL-53 | §08.9 Recursive UNION ALL multiplicity | `WITH RECURSIVE t(n) AS (VALUES (1),(1) UNION ALL SELECT n+1 FROM t WHERE n<3) SELECT n AS v FROM t ORDER BY n` | `1,1,2,2,3,3` | `WITH RECURSIVE t(n) AS (SELECT 1 EXCEPT SELECT n FROM t) SELECT n AS v FROM t` | `FormatException` |
 | SQL-54 | §08.9 Recursive state columns | `WITH RECURSIVE t(n,total) AS (SELECT 1,1 UNION ALL SELECT n+1,total+n+1 FROM t WHERE n<4) SELECT max(total) AS v FROM t` | `10` | `WITH RECURSIVE t(n) AS (SELECT 1 UNION SELECT n,n AS other FROM t) SELECT n AS v FROM t` | `FormatException` |
 
+| SQL-55 | §20.4 Queryable database sequence | `SELECT seq AS v FROM pragma_database_list()` | `0` | `SELECT missing AS v FROM pragma_database_list()` | `ArgumentException` |
+| SQL-56 | §20.4 Queryable primary database | `SELECT name AS v FROM pragma_database_list()` | `reactivedb` | `SELECT database_name AS v FROM pragma_database_list()` | `ArgumentException` |
+| SQL-57 | §20.4 In-memory database file | `SELECT file AS v FROM pragma_database_list()` | `NULL` | `SELECT path AS v FROM pragma_database_list()` | `ArgumentException` |
+| SQL-58 | §20.4 Queryable main tables | `SELECT name AS v FROM pragma_show_tables() ORDER BY name` | `items` | `SELECT table_name AS v FROM pragma_show_tables()` | `ArgumentException` |
+| SQL-59 | §20.4 Expanded table catalog | `SELECT database AS v FROM pragma_show_tables_expanded() WHERE name='items'` | `reactivedb` | `SELECT database_name AS v FROM pragma_show_tables_expanded()` | `ArgumentException` |
+| SQL-60 | §20.4 Expanded table schema | `SELECT schema AS v FROM pragma_show_tables_expanded() WHERE name='items'` | `main` | `SELECT table_schema AS v FROM pragma_show_tables_expanded()` | `ArgumentException` |
+| SQL-61 | §20.4 Expanded table name | `SELECT name AS v FROM pragma_show_tables_expanded() WHERE name='items'` | `items` | `SELECT table_name AS v FROM pragma_show_tables_expanded()` | `ArgumentException` |
+
 Focused scenarios complement the table. `SqlBatchTests` checks transaction framing, retained savepoints, nested release, error atomicity and reopened journal effects. `SqlLateralSeriesTests` checks dependent integral bounds and ordinalities, multiplicity, invalid types, forward references and left null extension. `SqlLiteralConcatenationTests` covers newline-separated quoted segments, comment boundaries and same-line rejection. `SqlTemporalLateralTests` covers per-row calendar series. `JsonLateralTests.CatalogDocuments` verifies per-row path evaluation, `ON` rejection, empty traversal, virtual fields and wildcard behavior when preceding inputs use the same names.
 
 `SqlAttachmentDatabaseListingTests`, `SqlAttachmentAllTablesTests` and

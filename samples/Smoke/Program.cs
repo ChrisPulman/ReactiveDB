@@ -21,6 +21,8 @@ await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.CsvRejectChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.CatalogDiscoveryChecks.RunAsync(CancellationToken.None).ConfigureAwait(false);
+
 if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;

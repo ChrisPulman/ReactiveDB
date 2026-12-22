@@ -73,6 +73,40 @@ public sealed class SqlConformanceTests
         await Assert.That((id, thrown?.GetType().Name)).IsEqualTo((id, error));
     }
 
+    /// <summary>Checks typed primary metadata and the complete expanded SHOW contract.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task QueryablePragmaMetadataMatchesShow()
+    {
+        var db = new Database();
+        var token = CancellationToken.None;
+        _ = await db.ExecuteSqlAsync("CREATE TABLE items (id INTEGER, qty INTEGER)", token);
+        var databases = await db.Current.QuerySql("SELECT * FROM pragma_database_list()", token).ToArrayAsync();
+        await Assert.That(databases.Length).IsEqualTo(1);
+        await Assert.That(databases[0]["seq"]).IsTypeOf<int>();
+        await Assert.That(databases[0]["seq"]).IsEqualTo(0);
+        await Assert.That(databases[0]["name"]).IsEqualTo("reactivedb");
+        await Assert.That(databases[0]["file"]).IsNull();
+        var expanded = await db.Current.QuerySql("SELECT * FROM pragma_show_tables_expanded()", token).ToArrayAsync();
+        var shown = await db.Current.QuerySql("SHOW ALL TABLES", token).ToArrayAsync();
+        await Assert.That(expanded.Length).IsEqualTo(shown.Length);
+        for (var index = 0; index < shown.Length; index++)
+        {
+            await Assert.That(expanded[index].Count).IsEqualTo(shown[index].Count);
+            foreach (var key in shown[index].Keys)
+            {
+                if (shown[index][key] is IReadOnlyList<string?> values)
+                {
+                    await Assert.That((IReadOnlyList<string?>)expanded[index][key]!).IsEquivalentTo(values);
+                }
+                else
+                {
+                    await Assert.That(expanded[index][key]).IsEqualTo(shown[index][key]);
+                }
+            }
+        }
+    }
+
     /// <summary>Validates the four executable cells of an inventory row.</summary>
     /// <param name="sql">Semantic SQL.</param>
     /// <param name="expected">Expected values.</param>

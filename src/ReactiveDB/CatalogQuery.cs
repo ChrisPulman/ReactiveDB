@@ -21,7 +21,7 @@ internal static class CatalogQuery
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static SqlResult Execute(string sql, in SqlCatalog catalog, CancellationToken cancellationToken, SqlSequenceBindings? sequences = null)
     {
-        sql = SqlPragmaShowTables.Normalize(sql);
+        sql = SqlPragmaShowTables.Normalize(SqlComments.Normalize(sql).TrimEnd());
         var (resolve, depth, started, random, bindings) = catalog;
         (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
         var instant = started ?? new SqlTransactionContext();
@@ -30,8 +30,16 @@ internal static class CatalogQuery
         {
             instant = instant.Statement(sql);
             var original = resolve;
-            var sources = new System.Collections.Concurrent.ConcurrentDictionary<string, ISqlSource>(StringComparer.OrdinalIgnoreCase);
-            resolve = name => sources.GetOrAdd(name, static (key, source) => source(key) is ITableState table ? table.Fork(false) : source(key), original);
+            System.Collections.Concurrent.ConcurrentDictionary<string, ISqlSource>? sources = null;
+            resolve = name => LazyInitializer.EnsureInitialized(ref sources, static () => new(StringComparer.OrdinalIgnoreCase))
+                .GetOrAdd(
+                    name,
+                    static (key, source) =>
+                    {
+                        var resolved = source(key);
+                        return resolved is ITableState table ? table.Fork(false) : resolved;
+                    },
+                    original);
         }
 
         if (sql.Contains("table_info", StringComparison.OrdinalIgnoreCase))
@@ -43,7 +51,7 @@ internal static class CatalogQuery
 
         var result = SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken, bindings)
             ?? SqlDescribe.Bind(sql, resolve, cancellationToken, bindings)
-            ?? SqlScope.Execute(sql, statement => Bind(statement, new(resolve, depth, instant, random, bindings), cancellationToken), cancellationToken, sequences, instant, bindings));
+            ?? SqlScope.ExecuteNormalized(sql, statement => Bind(statement, new(resolve, depth, instant, random, bindings), cancellationToken), sequences, instant, bindings, cancellationToken));
         return root
             ? SqlStatementRows.Bind(result, () => Execute(sql, new(resolve, depth, (started ?? instant).Statement(sql), random, bindings), cancellationToken, sequences), cancellationToken)
             : result;

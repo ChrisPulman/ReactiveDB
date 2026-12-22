@@ -11,7 +11,7 @@ internal static class SqlPragmaShowTables
 {
     /// <summary>Recognizes only supported no-argument table discovery commands.</summary>
     private static readonly Regex Command = new(
-        @"\A\s*PRAGMA\s+(?<name>show_tables(?:_expanded)?)\s*(?:\(\s*\))?\s*;?\s*\z",
+        @"\A\s*PRAGMA\s+(?<name>show_tables(?:_expanded)?|database_list|version|platform)\s*(?:\(\s*\))?\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -20,13 +20,24 @@ internal static class SqlPragmaShowTables
     /// <returns>The equivalent discovery command, or the original statement.</returns>
     internal static string Normalize(string sql)
     {
+        if (!sql.AsSpan().TrimStart().StartsWith("PRAGMA", StringComparison.OrdinalIgnoreCase))
+        {
+            return sql;
+        }
+
         var match = Command.Match(sql);
         if (!match.Success)
         {
             return sql;
         }
 
-        return match.Groups["name"].Value.EndsWith("_expanded", StringComparison.OrdinalIgnoreCase)
+        var name = match.Groups["name"].Value;
+        if (!name.StartsWith("show_tables", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"SELECT * FROM pragma_{name.ToLowerInvariant()}()";
+        }
+
+        return name.EndsWith("_expanded", StringComparison.OrdinalIgnoreCase)
             ? "SHOW ALL TABLES"
             : "SHOW TABLES";
     }
