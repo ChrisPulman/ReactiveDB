@@ -43,9 +43,6 @@ internal static class ParquetGzip
     /// <summary>Gzip format constant.</summary>
     private const int CrcBytes = 4;
 
-    /// <summary>Reflected CRC remainders.</summary>
-    private static readonly uint[] CrcTable = BuildTable();
-
     /// <summary>Compresses one page into a gzip member.</summary>
     /// <param name="data">Page bytes.</param>
     /// <returns>Gzip data.</returns>
@@ -114,16 +111,8 @@ internal static class ParquetGzip
     /// <summary>Computes the gzip CRC32.</summary>
     /// <param name="data">Bytes to checksum.</param>
     /// <returns>CRC32.</returns>
-    internal static uint Checksum(ReadOnlySpan<byte> data)
-    {
-        var crc = uint.MaxValue;
-        foreach (var value in data)
-        {
-            crc = (crc >> ByteBits) ^ CrcTable[(byte)(crc ^ value)];
-        }
-
-        return ~crc;
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static uint Checksum(ReadOnlySpan<byte> data) => RawCrc32.Checksum(data);
 
     /// <summary>Reads a gzip header and optional fields.</summary>
     /// <param name="input">Input stream.</param>
@@ -168,26 +157,6 @@ internal static class ParquetGzip
         var crc = Checksum(compressed.AsSpan(start, (int)input.Position - start));
         var headerCrc = ReadByte(input) | (ReadByte(input) << ByteBits);
         Require((ushort)crc == headerCrc);
-    }
-
-    /// <summary>Builds the reflected IEEE CRC lookup table.</summary>
-    /// <returns>One remainder per byte.</returns>
-    private static uint[] BuildTable()
-    {
-        const uint polynomial = 0xEDB88320U;
-        var table = new uint[byte.MaxValue + 1];
-        for (var i = 0; i < table.Length; i++)
-        {
-            var crc = (uint)i;
-            for (var bit = 0; bit < ByteBits; bit++)
-            {
-                crc = (crc >> 1) ^ (polynomial & (uint)-(int)(crc & 1));
-            }
-
-            table[i] = crc;
-        }
-
-        return table;
     }
 
     /// <summary>Reads one required byte.</summary>

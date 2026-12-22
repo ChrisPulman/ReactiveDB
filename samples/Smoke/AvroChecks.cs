@@ -10,7 +10,19 @@ namespace Smoke;
 /// <summary>Exercises Avro container writing in the native package consumer.</summary>
 internal static class AvroChecks
 {
-    /// <summary>Round trips maps, symbols, fixed bytes and recursive records through both codecs.</summary>
+    /// <summary>Expected map value.</summary>
+    private const long ExpectedCount = 42L;
+
+    /// <summary>Map column name.</summary>
+    private const string Labels = "labels";
+
+    /// <summary>Enum column name.</summary>
+    private const string State = "state";
+
+    /// <summary>Second enum symbol.</summary>
+    private const string Ready = "Ready";
+
+    /// <summary>Round trips maps, symbols, fixed bytes and recursive records through supported codecs.</summary>
     /// <returns>Whether all decoded records retain their values.</returns>
     internal static async Task<bool> VerifyAsync()
     {
@@ -20,16 +32,13 @@ internal static class AvroChecks
               {"name":"state","type":{"type":"enum","name":"State","symbols":["Ready","Done"]}},
               {"name":"key","type":{"type":"fixed","name":"Key","size":2}}]}
             """;
-        const long expectedCount = 42L;
-        const string labels = "labels";
-        const string state = "state";
         byte[] firstKey = [0, byte.MaxValue];
         byte[] secondKey = [1, 0];
-        var metadata = new Dictionary<string, object?> { ["count"] = expectedCount };
+        var metadata = new Dictionary<string, object?> { ["count"] = ExpectedCount };
         IReadOnlyDictionary<string, object?>[] rows =
         [
-            new Dictionary<string, object?> { [labels] = metadata, [state] = "Done", ["key"] = firstKey },
-            new Dictionary<string, object?> { [labels] = new Dictionary<string, object?>(), [state] = "Ready", ["key"] = secondKey },
+            new Dictionary<string, object?> { [Labels] = metadata, [State] = "Done", ["key"] = firstKey },
+            new Dictionary<string, object?> { [Labels] = new Dictionary<string, object?>(), [State] = Ready, ["key"] = secondKey },
         ];
         foreach (var deflate in new[] { false, true })
         {
@@ -37,22 +46,45 @@ internal static class AvroChecks
             await AvroFile.WriteAsync(stream, schema, rows.ToAsyncEnumerable(), deflate, recordsPerBlock: 1, CancellationToken.None).ConfigureAwait(false);
             stream.Position = 0;
             var decoded = await AvroFile.ReadAsync(stream, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
-            if (decoded.Length != rows.Length || decoded[0][state] is not "Done" || decoded[1][state] is not "Ready")
+            if (!CheckRecords(decoded, firstKey, secondKey))
             {
                 return false;
             }
+        }
 
-            var first = (IReadOnlyDictionary<string, object?>)decoded[0][labels]!;
-            var second = (IReadOnlyDictionary<string, object?>)decoded[1][labels]!;
-            if (first["count"] is not expectedCount || second.Count != 0
-                || !firstKey.AsSpan().SequenceEqual((byte[])decoded[0]["key"]!)
-                || !secondKey.AsSpan().SequenceEqual((byte[])decoded[1]["key"]!))
+        foreach (var codec in new[] { AvroCodec.Snappy, AvroCodec.Zstandard })
+        {
+            await using var stream = new MemoryStream();
+            await AvroFile.WriteAsync(stream, schema, rows.ToAsyncEnumerable(), codec, recordsPerBlock: 1, CancellationToken.None).ConfigureAwait(false);
+            stream.Position = 0;
+            var decoded = await AvroFile.ReadAsync(stream, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+            if (!CheckRecords(decoded, firstKey, secondKey))
             {
                 return false;
             }
         }
 
         return await VerifyRecursiveAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Checks decoded map, enum and fixed values.</summary>
+    /// <param name="decoded">Decoded records.</param>
+    /// <param name="firstKey">Expected first fixed value.</param>
+    /// <param name="secondKey">Expected second fixed value.</param>
+    /// <returns>Whether the records match the fixture.</returns>
+    private static bool CheckRecords(IReadOnlyDictionary<string, object?>[] decoded, byte[] firstKey, byte[] secondKey)
+    {
+        const int expectedRows = 2;
+        if (decoded.Length != expectedRows || decoded[0][State] is not "Done" || decoded[1][State] is not Ready)
+        {
+            return false;
+        }
+
+        var first = (IReadOnlyDictionary<string, object?>)decoded[0][Labels]!;
+        var second = (IReadOnlyDictionary<string, object?>)decoded[1][Labels]!;
+        return first["count"] is ExpectedCount && second.Count == 0
+            && firstKey.AsSpan().SequenceEqual((byte[])decoded[0]["key"]!)
+            && secondKey.AsSpan().SequenceEqual((byte[])decoded[1]["key"]!);
     }
 
     /// <summary>Checks recursive values across separate blocks.</summary>

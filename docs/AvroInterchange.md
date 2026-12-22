@@ -19,7 +19,7 @@ public static class AvroExample
             {"type":"record","name":"Reading","fields":[{"name":"id","type":"long"}]}
             """;
         await using var stream = new MemoryStream();
-        await AvroFile.WriteAsync(stream, schema, Records(), deflate: true, cancellationToken: token);
+        await AvroFile.WriteAsync(stream, schema, Records(), codec: AvroCodec.Snappy, cancellationToken: token);
         stream.Position = 0;
         await foreach (var record in AvroFile.ReadAsync(stream, token))
         {
@@ -35,7 +35,9 @@ public static class AvroExample
 }
 ```
 
-Pass a cancellation token to either API for cancellation of enumeration and I/O. `WriteAsync` defaults to uncompressed output and 1024 records per block. Set `deflate: true` for deflate compression. To specify a block size, call `WriteAsync(destination, schema, records, deflate, recordsPerBlock, cancellationToken)`. `recordsPerBlock` must be between 1 and 1,000,000.
+Pass a cancellation token to either API for cancellation of enumeration and I/O. `WriteAsync` defaults to uncompressed output and 1024 records per block. Choose `AvroCodec.None`, `AvroCodec.Deflate`, `AvroCodec.Snappy` or `AvroCodec.Zstandard` with the codec overload. To specify a block size, call `WriteAsync(destination, schema, records, codec, recordsPerBlock, cancellationToken)`. `recordsPerBlock` must be between 1 and 1,000,000. Existing Boolean `deflate` overloads remain available: `false` selects uncompressed output and `true` selects deflate.
+
+The container metadata identifies the block codec as `null`, `deflate`, `snappy` or `zstandard`. Snappy blocks carry the Avro CRC-32 checksum of the uncompressed data, which is validated when reading. Zstandard uses the managed `ZstdSharp.Port` dependency.
 
 ## Schema and values
 
@@ -112,8 +114,8 @@ schema layouts.
 
 ## Limitations and errors
 
-Only uncompressed (`null`) and `deflate` codecs are supported. General unions are unsupported. There is no separate reader schema, schema evolution resolution, generated record mapping, SQL file scanning or automatic table creation.
+Uncompressed (`null`), `deflate`, `snappy` and `zstandard` blocks are supported. Other codecs and general unions are unsupported. There is no separate reader schema, schema evolution resolution, generated record mapping, SQL file scanning or automatic table creation.
 
-Encoded and decoded blocks are limited to 64 MiB. Collections and records per block are limited to 1,000,000 entries. Schema JSON is limited to a depth of 64. On both reading and writing, record and collection values are limited to a depth of 64, with the root record at depth 1 and unions adding no depth. Reading buffers one bounded block and writing collects bounded blocks. A single large record can exceed the byte limit even with a small records-per-block setting.
+Encoded and decoded blocks are limited to 64 MiB. Zstandard decoding also limits the frame window to 64 MiB. Collections and records per block are limited to 1,000,000 entries. Schema JSON is limited to a depth of 64. On both reading and writing, record and collection values are limited to a depth of 64, with the root record at depth 1 and unions adding no depth. Reading buffers one bounded block and writing collects bounded blocks. A single large record can exceed the byte limit even with a small records-per-block setting.
 
-Writer type mismatches and unsupported types raise `InvalidDataException`. Truncated input may raise `EndOfStreamException` and invalid schema JSON may raise `JsonException`. Missing required arguments raise `ArgumentNullException`. Invalid block record counts raise `ArgumentOutOfRangeException`. A failed write may leave a partial container. Publish output only after successful completion.
+Writer type mismatches and unsupported types raise `InvalidDataException`. Unsupported codecs, malformed compressed blocks, invalid Snappy checksums and blocks exceeding the limits also fail. Truncated input may raise `EndOfStreamException` and invalid schema JSON may raise `JsonException`. Missing required arguments raise `ArgumentNullException`. Invalid block record counts raise `ArgumentOutOfRangeException`. A failed write may leave a partial container. Publish output only after successful completion.

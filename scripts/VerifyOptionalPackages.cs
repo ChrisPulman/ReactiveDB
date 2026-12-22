@@ -94,8 +94,8 @@ foreach (var path in projects)
                 && assets.GetString()!.Equals("all", StringComparison.OrdinalIgnoreCase)
                 && identity is "MinVer" or "StyleSharp.Analyzers" or "PerformanceSharp.Analyzers" or "SecuritySharp.Analyzers" or "Roslynator.Analyzers";
             var existingCore = name == CoreName && identity is "ZstdSharp.Port" or "ReactiveUI.Primitives" or "ReactiveUI.Primitives.Async";
-            var orcCompression = name == "ReactiveDB.Orc" && identity == "ZstdSharp.Port";
-            Check(developmentOnly || existingCore || orcCompression, $"{target}: new runtime package dependency {identity}");
+            var formatCompression = name is "ReactiveDB.Orc" or "ReactiveDB.Avro" && identity == "ZstdSharp.Port";
+            Check(developmentOnly || existingCore || formatCompression, $"{target}: new runtime package dependency {identity}");
         }
     }
 

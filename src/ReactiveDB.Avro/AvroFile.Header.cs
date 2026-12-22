@@ -11,10 +11,10 @@ public static partial class AvroFile
     /// <param name="destination">Destination stream, left open.</param>
     /// <param name="schemaBytes">Validated UTF-8 schema.</param>
     /// <param name="sync">Container synchronization marker.</param>
-    /// <param name="deflate">Whether blocks use the deflate codec.</param>
+    /// <param name="codec">Block compression codec.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>A task representing the asynchronous write.</returns>
-    private static async Task WriteHeaderAsync(Stream destination, byte[] schemaBytes, byte[] sync, bool deflate, CancellationToken token)
+    private static async Task WriteHeaderAsync(Stream destination, byte[] schemaBytes, byte[] sync, AvroCodec codec, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         await using var header = new MemoryStream();
@@ -24,7 +24,13 @@ public static partial class AvroFile
         WriteString(header, "avro.schema");
         WriteBytes(header, schemaBytes);
         WriteString(header, "avro.codec");
-        WriteBytes(header, deflate ? "deflate"u8 : "null"u8);
+        WriteBytes(header, codec switch
+        {
+            AvroCodec.None => "null"u8,
+            AvroCodec.Deflate => "deflate"u8,
+            AvroCodec.Snappy => "snappy"u8,
+            _ => "zstandard"u8,
+        });
         WriteLong(header, 0);
         header.Write(sync);
         await destination.WriteAsync(header.GetBuffer().AsMemory(0, (int)header.Length), token).ConfigureAwait(false);

@@ -52,6 +52,31 @@ public static partial class AvroFile
     public static Task WriteAsync(Stream destination, string schema, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> records, bool deflate, CancellationToken cancellationToken) =>
         WriteAsync(destination, schema, records, deflate, DefaultBlockRecords, cancellationToken);
 
+    /// <summary>Writes an Avro object container with up to 1024 records per block.</summary>
+    /// <param name="destination">Writable stream left open after writing.</param>
+    /// <param name="schema">Avro record schema as JSON.</param>
+    /// <param name="records">Rows in schema order by field name.</param>
+    /// <param name="codec">Block compression codec.</param>
+    /// <returns>Completion of the container writes.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The codec is undefined.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
+    public static Task WriteAsync(Stream destination, string schema, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> records, AvroCodec codec) =>
+        WriteAsync(destination, schema, records, codec, DefaultBlockRecords, CancellationToken.None);
+
+    /// <summary>Writes an Avro object container with up to 1024 records per block.</summary>
+    /// <param name="destination">Writable stream left open after writing.</param>
+    /// <param name="schema">Avro record schema as JSON.</param>
+    /// <param name="records">Rows in schema order by field name.</param>
+    /// <param name="codec">Block compression codec.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Completion of the container writes.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The codec is undefined.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
+    public static Task WriteAsync(Stream destination, string schema, IAsyncEnumerable<IReadOnlyDictionary<string, object?>> records, AvroCodec codec, CancellationToken cancellationToken) =>
+        WriteAsync(destination, schema, records, codec, DefaultBlockRecords, cancellationToken);
+
     /// <summary>Writes an Avro object container using the supplied record schema. Leaves the stream open.</summary>
     /// <param name="destination">Writable stream. Discard partial output on cancellation or failure.</param>
     /// <param name="schema">Avro record schema as JSON.</param>
@@ -63,17 +88,44 @@ public static partial class AvroFile
     /// <exception cref="ArgumentNullException">A required argument or record is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The block record count is out of range.</exception>
     /// <exception cref="InvalidDataException">An unsupported schema, invalid value or oversized block was supplied.</exception>
-    public static async Task WriteAsync(
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static Task WriteAsync(
         Stream destination,
         string schema,
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> records,
         bool deflate,
+        int recordsPerBlock,
+        CancellationToken cancellationToken) =>
+        WriteAsync(destination, schema, records, deflate ? AvroCodec.Deflate : AvroCodec.None, recordsPerBlock, cancellationToken);
+
+    /// <summary>Writes an Avro object container using the supplied record schema. Leaves the stream open.</summary>
+    /// <param name="destination">Writable stream. Discard partial output on cancellation or failure.</param>
+    /// <param name="schema">Avro record schema as JSON.</param>
+    /// <param name="records">Asynchronous sequence of field dictionaries.</param>
+    /// <param name="codec">Block compression codec.</param>
+    /// <param name="recordsPerBlock">Maximum records buffered per block, from one through one million.</param>
+    /// <param name="cancellationToken">Cancels enumeration, encoding and destination writes.</param>
+    /// <returns>Completion of all container writes.</returns>
+    /// <exception cref="ArgumentNullException">A required argument or record is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The codec is undefined or the block record count is out of range.</exception>
+    /// <exception cref="InvalidDataException">An unsupported schema, invalid value or oversized block was supplied.</exception>
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]
+    public static async Task WriteAsync(
+        Stream destination,
+        string schema,
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> records,
+        AvroCodec codec,
         int recordsPerBlock,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(records);
+        if (codec is not (AvroCodec.None or AvroCodec.Deflate or AvroCodec.Snappy or AvroCodec.Zstandard))
+        {
+            throw new ArgumentOutOfRangeException(nameof(codec));
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(recordsPerBlock);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(recordsPerBlock, MaximumEntries);
         cancellationToken.ThrowIfCancellationRequested();
@@ -81,7 +133,7 @@ public static partial class AvroFile
         var bytes = Utf8.GetBytes(schema);
         var document = ParseSchema(bytes);
         var sync = RandomNumberGenerator.GetBytes(SyncBytes);
-        await WriteHeaderAsync(destination, bytes, sync, deflate, cancellationToken).ConfigureAwait(false);
+        await WriteHeaderAsync(destination, bytes, sync, codec, cancellationToken).ConfigureAwait(false);
         await using var block = new BoundedBlock();
         var count = 0;
         await using var cursor = records.GetAsyncEnumerator(cancellationToken);
@@ -96,7 +148,7 @@ public static partial class AvroFile
                 continue;
             }
 
-            await WriteBlockAsync(destination, block, count, sync, deflate, cancellationToken).ConfigureAwait(false);
+            await WriteBlockAsync(destination, block, count, sync, codec, cancellationToken).ConfigureAwait(false);
             block.SetLength(0);
             count = 0;
         }
@@ -104,7 +156,7 @@ public static partial class AvroFile
         cancellationToken.ThrowIfCancellationRequested();
         if (count != 0)
         {
-            await WriteBlockAsync(destination, block, count, sync, deflate, cancellationToken).ConfigureAwait(false);
+            await WriteBlockAsync(destination, block, count, sync, codec, cancellationToken).ConfigureAwait(false);
         }
     }
 

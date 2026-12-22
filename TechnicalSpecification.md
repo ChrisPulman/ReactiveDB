@@ -3611,6 +3611,8 @@ The result is `true`. Locale-specific tests use pinned data versions and include
 
 ### 19.10 Format adapters and lakehouse catalogs
 
+**Avro object containers.** Read and write uncompressed, raw DEFLATE, Snappy and Zstandard blocks. Resolve the codec from the container metadata. Treat absent codec metadata as uncompressed data and reject unknown codec names. Encode Snappy as a raw block followed by the big-endian IEEE CRC32 of its uncompressed data. Validate the checksum before exposing any records. Bound encoded and decoded block sizes and the Zstandard decoder window to 64 MiB each. Respect cancellation, leave caller streams open and allow each Iceberg manifest and manifest list to choose its own codec. See [Avro interchange](docs/AvroInterchange.md).
+
 **Target** separates extension registration from individual format execution. An adapter declares reader and writer support, compression, schema evolution, partition discovery, streaming limits and external dependencies. Spreadsheet, Avro, ORC and geospatial adapters must each publish their own capability matrix. Unsupported workbook formulas, encrypted containers, schema unions or codec variants fail explicitly.
 
 Lakehouse capabilities include Iceberg-compatible metadata and manifests, Delta-compatible transaction logs and managed catalog-based table metadata. Each implementation declares supported protocol versions, table features, delete semantics, partition transforms, schema changes and read/write operations. Metadata parsing alone cannot advertise complete table support.
