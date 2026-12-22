@@ -2,6 +2,6 @@
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
-    <Description>Managed reader for Avro object container files.</Description>
+    <Description>Managed reader and writer for Avro object container files.</Description>
   </PropertyGroup>
 </Project>
