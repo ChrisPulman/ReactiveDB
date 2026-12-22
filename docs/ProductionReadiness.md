@@ -30,7 +30,10 @@ within the wider R01–R24 review.
 R15 [nested conversion diagnostics](TypeFunctionConformanceInventory.md#nested-conversion-diagnostics)
 identify failing structure fields, active union members, tuple positions and
 ordered map entries, including lists and fixed arrays inside those targets.
-Invalid decimal declarations fail at binding. Broader type conformance remains open.
+Shape failures also identify the target container for unknown union tags, extra
+or duplicate structure fields and incompatible inputs. Messages omit source
+names and values. Invalid decimal declarations fail at binding. Broader type
+conformance remains open.
 
 R15 [FILL](fill.md) supports temporal values, wide integers and exact decimals.
 The partition index keeps stable row offsets and skips sorting ascending anchors.

@@ -24,7 +24,7 @@ public sealed class NestedPolicyListsTests
     {
         const string sql = "SELECT CAST([[STRUCT_PACK(field := '1')], 42] AS STRUCT(field INTEGER)[][])";
         await Assert.That(static async () => await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync())
-            .Throws<FormatException>().WithMessage("Cannot convert nested value at $[2].");
+            .Throws<FormatException>().WithMessage("Cannot convert nested value at $[2]. Expected a list or array.");
     }
 
     /// <summary>Tolerant conversion returns null for a failed field or list shape.</summary>

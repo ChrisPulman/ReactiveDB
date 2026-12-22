@@ -9,6 +9,22 @@ namespace ReactiveDB;
 /// <summary>Builds a target path as a failed conversion unwinds, without retaining input values.</summary>
 internal static class SqlConversionPath
 {
+    /// <summary>Private key for a path assembled by this converter.</summary>
+    private static readonly object TargetPath = new();
+
+    /// <summary>Private key for a trusted shape description supplied by a converter.</summary>
+    private static readonly object ShapeReason = new();
+
+    /// <summary>Identifies a shape error at the target container without exposing source fields or values.</summary>
+    /// <param name="reason">Fixed diagnostic describing the expected shape.</param>
+    /// <returns>The exception at the current root.</returns>
+    internal static FormatException Shape(string reason)
+    {
+        var failure = new FormatException($"Cannot convert nested value at $. {reason}");
+        failure.Data[ShapeReason] = reason;
+        return failure;
+    }
+
     /// <summary>Prepends the canonical field or active member name.</summary>
     /// <param name="name">Declared name.</param>
     /// <param name="error">Child conversion failure.</param>
@@ -37,12 +53,24 @@ internal static class SqlConversionPath
     /// <summary>Appends only structured child paths, never arbitrary exception text.</summary>
     /// <param name="segment">Current target segment.</param>
     /// <param name="error">Child conversion failure.</param>
-    /// <returns>A strict conversion error preserving the original cause.</returns>
+    /// <returns>A conversion error containing only the target path and any trusted reason.</returns>
     private static FormatException Prepend(string segment, FormatException error)
     {
-        var path = segment + (string?)error.Data[typeof(SqlConversionPath)];
-        var result = new FormatException($"Cannot convert nested value at ${path}.", error);
-        result.Data[typeof(SqlConversionPath)] = path;
+        var path = segment + (string?)error.Data[TargetPath];
+
+        // A converter can include source data in its exception. Do not attach it to the public error.
+        FormatException result;
+        if (error.Data[ShapeReason] is string reason)
+        {
+            result = new($"Cannot convert nested value at ${path}. {reason}");
+            result.Data[ShapeReason] = reason;
+        }
+        else
+        {
+            result = new($"Cannot convert nested value at ${path}.");
+        }
+
+        result.Data[TargetPath] = path;
         return result;
     }
 }

@@ -110,9 +110,27 @@ This fails with `Cannot convert nested value at $.samples[2].` Changing
 in otherwise valid inputs stay null. Invalid target declarations, including
 oversized decimal precision and scale, still fail before reading rows.
 A standalone scalar list retains its existing `Cannot convert list element`
-message. Whole-value shape errors without a matching target member can
-still report a general conversion error. The remaining diagnostic work below
-covers those shape errors, including unknown union tags and extra fields.
+message.
+
+Shape failures use the path of the declared target, such as `$.Outer`, and
+do not include source field names or values. A missing structure field identifies the declared field.
+Duplicate source names identify the containing structure. Supply exactly one matching field. Extra
+structure fields report `Cannot convert nested value at $. Unexpected structure fields.`
+at the root, or the corresponding nested target path. Remove fields outside
+the target declaration before running this cast.
+
+```sql
+SELECT CAST(struct_pack(reading := 7, extra := 8) AS STRUCT(reading INTEGER));
+```
+
+An unknown union member reports `Cannot convert nested value at $. Unknown union member.`
+at the root, or the corresponding nested union path. Use a member declared by
+the target union. When the input has the wrong shape for a structure,
+union, tuple, map or nested collection, the path identifies that target value. Supply
+a value with the target's shape. For a malformed map entry envelope, the path
+identifies the entry by its one-based ordinal. Supply a key and value for that
+entry. Fixed-array length mismatches still identify the array itself, and tuple
+arity errors still identify the first missing or extra slot.
 
 ## Empty reduction schemas
 
@@ -137,5 +155,5 @@ checkpoint recovery. `JsonTransformDynamicSchemaTests` checks per-row targets.
 
 ## Remaining release evidence
 
-- Extended integer coverage across all numeric functions, durable extension values, and recursive conversion diagnostics beyond lists and arrays.
+- Verify extended integers across all numeric functions and persist extension values.
 - Zone data: recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.
