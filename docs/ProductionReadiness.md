@@ -29,6 +29,14 @@ within the wider R01–R24 review.
 
 R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. Recording the zone data release in durable metadata remains open.
 
+### Join collations
+
+R15 [join collation policies](JoinCollations.md) cover direct equality,
+`USING` and `NATURAL` hash join keys, plus ASOF ordered and partition keys.
+`SqlCollatedCompositeTests`, `SqlAsOfCollatedPartitionTests` and
+`SqlAsOfTextOrderTests` exercise these policies. R15 remains open for the
+remaining type, function and collation evidence in the inventory.
+
 ### SQL binding
 
 The [native catalog](NativeCatalog.md) adds metadata for schemas, constraints, dependencies, indexes, views, sequences, types, functions, keywords, databases, versions and handle-local state. The settings surface reports `schema` and `search_path`. Complete built-in overload discovery, operational settings and storage statistics remain open under R14 and R15.

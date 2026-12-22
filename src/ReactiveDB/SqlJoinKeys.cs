@@ -7,7 +7,8 @@ namespace ReactiveDB;
 /// <summary>Hashes SQL join keys without allocating composite tuples or boxed numeric conversions.</summary>
 /// <param name="shared">Shared names for a multi-column join.</param>
 /// <param name="nullSafe">Whether two null values are equal.</param>
-internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityComparer<object>
+/// <param name="policies">Optional comparison policy for each key in declaration order.</param>
+internal sealed class SqlJoinKeys(string[] shared, bool nullSafe, SqlCollation?[]? policies = null) : IEqualityComparer<object>
 {
     /// <summary>Represents an indexable SQL null for null-safe equality.</summary>
     private static readonly object NullKey = new();
@@ -20,11 +21,34 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
     internal static bool Equal(object? left, object? right) =>
         SqlKeyComparer.Equal(left, right, 0);
 
+    /// <summary>Compares text according to its bound policy and preserves ordinary key semantics otherwise.</summary>
+    /// <param name="left">First key.</param>
+    /// <param name="right">Second key.</param>
+    /// <param name="policy">Bound comparison policy.</param>
+    /// <returns>Whether the values match.</returns>
+    internal static bool Equal(object? left, object? right, SqlCollation? policy) =>
+        policy is not null && left is string first && right is string second ? policy.Equals(first, second) : Equal(left, right);
+
     /// <summary>Hashes list contents and normalizes numeric values.</summary>
     /// <param name="value">Key value.</param>
     /// <returns>Hash code.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static int Hash(object? value) => SqlKeyComparer.Hash(value, 0);
+
+    /// <summary>Hashes a key using the same policy as equality.</summary>
+    /// <param name="value">Key value.</param>
+    /// <param name="policy">Bound comparison policy.</param>
+    /// <returns>Hash code.</returns>
+    internal static int Hash(object? value, SqlCollation? policy) =>
+        policy is not null && value is string text ? policy.GetHashCode(text) : Hash(value);
+
+    /// <summary>Checks the type before a hash miss can bypass a collated comparison.</summary>
+    /// <param name="value">Physical key.</param>
+    /// <param name="policy">Key policy.</param>
+    /// <returns>Unmodified key.</returns>
+    /// <exception cref="FormatException">A collated key is neither text nor null.</exception>
+    internal static object? Validate(object? value, SqlCollation? policy) =>
+        policy is not null && value is not (null or string) ? throw new FormatException("COLLATE requires text operands.") : value;
 
     /// <summary>Reads a scalar key or reuses a source row as a composite key.</summary>
     /// <param name="row">Source row.</param>
@@ -34,12 +58,12 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
     {
         if (shared.Length <= 1)
         {
-            return Scalar(SqlJoinLink.Read(row, column))!;
+            return Scalar(Validate(SqlJoinLink.Read(row, column), policies?[0]))!;
         }
 
-        foreach (var name in shared)
+        for (var index = 0; index < shared.Length; index++)
         {
-            if (SqlJoinLink.Read(row, name) is null)
+            if (Validate(SqlJoinLink.Read(row, shared[index]), policies?[index]) is null)
             {
                 return null!;
             }
@@ -58,12 +82,13 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
     {
         if (shared.Length <= 1)
         {
-            return Equal(x!, y!);
+            return Equal(x, y, policies?[0]);
         }
 
-        foreach (var name in shared)
+        for (var index = 0; index < shared.Length; index++)
         {
-            if (!Equal(SqlJoinLink.Read(x, name)!, SqlJoinLink.Read(y, name)!))
+            var name = shared[index];
+            if (!Equal(SqlJoinLink.Read(x, name), SqlJoinLink.Read(y, name), policies?[index]))
             {
                 return false;
             }
@@ -77,13 +102,13 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe) : IEqualityCom
     {
         if (shared.Length <= 1)
         {
-            return Hash(obj);
+            return Hash(obj, policies?[0]);
         }
 
         var hash = default(HashCode);
-        foreach (var name in shared)
+        for (var index = 0; index < shared.Length; index++)
         {
-            hash.Add(Hash(SqlJoinLink.Read(obj, name)!));
+            hash.Add(Hash(SqlJoinLink.Read(obj, shared[index]), policies?[index]));
         }
 
         return hash.ToHashCode();

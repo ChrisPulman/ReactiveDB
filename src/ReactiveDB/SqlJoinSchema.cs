@@ -145,6 +145,50 @@ internal sealed class SqlJoinSchema
         return first.Equals(_right, StringComparison.OrdinalIgnoreCase) && IsLeft(second) ? (LeftKey(match.Groups["b"].Value, y), x, safe) : null;
     }
 
+    /// <summary>Resolves each indexed key independently of unrelated projected columns.</summary>
+    /// <param name="shared">Coalesced USING or NATURAL columns.</param>
+    /// <param name="names">Direct key names and SQL null policy.</param>
+    /// <returns>Hash and equality rules in key order.</returns>
+    internal SqlJoinKeys Comparer(string[] shared, (string Left, string Right, bool NullSafe) names)
+    {
+        SqlCollation?[]? policies = null;
+        if (shared.Length == 0)
+        {
+            var left = SqlCollatedReader<SqlJoinPair>.Policy(Scope[_chained ? names.Left : $"{_left}.{names.Left}"]);
+            var right = SqlCollatedReader<SqlJoinPair>.Policy(Scope[$"{_right}.{names.Right}"]);
+            if (left is not null || right is not null)
+            {
+                policies = [SqlCollation.Resolve(left, right)];
+            }
+        }
+        else
+        {
+            policies = SharedPolicies(shared);
+        }
+
+        return new(shared, names.NullSafe, policies);
+    }
+
+    /// <summary>Gets the resolved policies in USING or NATURAL key order.</summary>
+    /// <param name="shared">Shared column names.</param>
+    /// <returns>Policies by key position or null when all keys use default equality.</returns>
+    internal SqlCollation?[]? SharedPolicies(string[] shared)
+    {
+        SqlCollation?[]? policies = null;
+        for (var index = 0; index < shared.Length; index++)
+        {
+            if (SqlCollatedReader<SqlJoinPair>.Policy(Scope[shared[index]]) is not { } policy)
+            {
+                continue;
+            }
+
+            policies ??= new SqlCollation?[shared.Length];
+            policies[index] = policy;
+        }
+
+        return policies;
+    }
+
     /// <summary>Attaches source policies to their qualified and unqualified readers.</summary>
     /// <param name="columns">Join accessors.</param>
     /// <param name="names">Source labels.</param>
@@ -186,10 +230,11 @@ internal sealed class SqlJoinSchema
     /// <exception cref="ArgumentException">A key is missing or ambiguous.</exception>
     private void BindRight(string[] left, string[] right, string[] shared, Dictionary<string, Func<SqlJoinPair, object?>> columns, List<string> names, SqlCollation?[]? policies)
     {
-        foreach (var name in right)
+        for (var index = 0; index < right.Length; index++)
         {
+            var name = right[index];
             var qualified = $"{_right}.{name}";
-            var read = SqlCollatedReader<SqlJoinPair>.Attach(pair => pair.Right?[name], policies?[Array.IndexOf(right, name)]);
+            var read = SqlCollatedReader<SqlJoinPair>.Attach(pair => pair.Right?[name], policies?[index]);
             columns.Add(qualified, read);
             if (Array.Exists(shared, key => name.Equals(key, StringComparison.OrdinalIgnoreCase)))
             {
@@ -284,9 +329,15 @@ internal sealed class SqlJoinSchema
     /// <returns>Source name, or an empty string for a literal.</returns>
     private string Owner(string source, string name)
     {
-        if (source.Length != 0 || !Scope.ContainsKey(name))
+        if (source.Length != 0)
         {
-            return source;
+            // Leave correlated references to the predicate binder. Only local rows supply hash keys.
+            return Scope.ContainsKey($"{source}.{name}") ? source : string.Empty;
+        }
+
+        if (!Scope.ContainsKey(name))
+        {
+            return string.Empty;
         }
 
         return Scope.ContainsKey($"{_right}.{name}") ? _right : _left;

@@ -22,6 +22,18 @@ public sealed class SqlJoinRelationCollationTests
         await GroupingAssertions.CheckAsync(sql, [["É", "e"]]);
     }
 
+    /// <summary>Retains independent comparison policies for dependent multi-column joins.</summary>
+    /// <returns>The test task.</returns>
+    [Test]
+    public async Task LateralCompositePolicies()
+    {
+        const string sql = """
+            SELECT l.k, r.k, CAST(r.n AS BIGINT) AS matched_number FROM (SELECT 'É' COLLATE nocase.noaccent AS k, 1 AS n) l
+            JOIN LATERAL (SELECT k, n FROM (VALUES ('e', 1), ('E', 2), ('x', 1)) t(k, n) WHERE l.n > 0) r USING (n, k)
+            """;
+        await GroupingAssertions.CheckAsync(sql, [["É", "e", 1L]]);
+    }
+
     /// <summary>Uses outer policies when a correlated equality would otherwise use a raw-key lookup.</summary>
     /// <returns>The test task.</returns>
     [Test]

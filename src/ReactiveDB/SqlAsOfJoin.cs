@@ -10,9 +10,6 @@ namespace ReactiveDB;
 /// <summary>Adapts SQL columns and outer projections to the ordered join engine.</summary>
 internal static class SqlAsOfJoin
 {
-    /// <summary>SQL comparison across compatible input types.</summary>
-    private static readonly IComparer<object?> Order = Comparer<object?>.Create(SqlComparison.Values);
-
     /// <summary>Binds one nearest-match stage.</summary>
     /// <param name="left">Probe stream.</param>
     /// <param name="right">Indexed rows.</param>
@@ -39,7 +36,7 @@ internal static class SqlAsOfJoin
             row => condition.Key(new(null, row)),
             condition.Match,
             (static (x, y) => new Pair(x, y), leftOnly, rightOnly),
-            (condition, Order),
+            (condition, condition.Order),
             token);
         return options.Kind == "ANTI" ? rows.Where(static pair => pair.Right is null) : rows;
     }

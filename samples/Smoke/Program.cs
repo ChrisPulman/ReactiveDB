@@ -11,6 +11,8 @@ if (!await Smoke.VariantChecks.VerifyAsync().ConfigureAwait(false))
     throw new InvalidOperationException("VARIANT projection failed.");
 }
 
+await Smoke.JoinPolicyChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.ComputedSecondaryChecks.VerifyAsync().ConfigureAwait(false);
