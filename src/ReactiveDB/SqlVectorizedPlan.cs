@@ -165,6 +165,11 @@ internal sealed partial class SqlVectorizedPlan
     {
         null => null,
         { } number when kind == SqlVectorizedKind.Int32 => (int)number,
+        { } number when kind == SqlVectorizedKind.Int8 => (sbyte)number,
+        { } number when kind == SqlVectorizedKind.Int16 => (short)number,
+        { } number when kind == SqlVectorizedKind.UInt8 => (byte)number,
+        { } number when kind == SqlVectorizedKind.UInt16 => (ushort)number,
+        { } number when kind == SqlVectorizedKind.UInt32 => (uint)number,
         { } number when kind == SqlVectorizedKind.Double => BitConverter.Int64BitsToDouble(number),
         { } number => number,
     };
@@ -192,7 +197,7 @@ internal sealed partial class SqlVectorizedPlan
 
     /// <summary>Classifies a column's stored type.</summary>
     /// <param name="column">Table column.</param>
-    /// <param name="integer">Whether only INTEGER and BIGINT are accepted.</param>
+    /// <param name="integer">Whether only integral lanes are accepted.</param>
     /// <returns>Stored type, or null when unsupported.</returns>
     private static SqlVectorizedKind? Kind(SqlColumn column, bool integer)
     {
@@ -206,7 +211,32 @@ internal sealed partial class SqlVectorizedPlan
             return SqlVectorizedKind.Int64;
         }
 
-        return column.Stores("DOUBLE") && !integer ? SqlVectorizedKind.Double : null;
+        if (column.Stores("DOUBLE") && !integer)
+        {
+            return SqlVectorizedKind.Double;
+        }
+
+        if (column.Stores("TINYINT"))
+        {
+            return SqlVectorizedKind.Int8;
+        }
+
+        if (column.Stores("SMALLINT"))
+        {
+            return SqlVectorizedKind.Int16;
+        }
+
+        if (column.Stores("UTINYINT"))
+        {
+            return SqlVectorizedKind.UInt8;
+        }
+
+        if (column.Stores("USMALLINT"))
+        {
+            return SqlVectorizedKind.UInt16;
+        }
+
+        return column.Stores("UINTEGER") ? SqlVectorizedKind.UInt32 : null;
     }
 
     /// <summary>Binds a predicate and reserves its peak scratch requirement.</summary>

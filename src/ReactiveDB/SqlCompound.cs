@@ -163,6 +163,12 @@ internal static class SqlCompound
             : sql;
     }
 
+    /// <summary>Skips the table grammar for expressions without a source clause.</summary>
+    /// <param name="sql">Operand text.</param>
+    /// <returns>The table match or an empty match.</returns>
+    private static Match MatchTable(string sql) =>
+        sql.Contains("FROM", StringComparison.OrdinalIgnoreCase) ? SqlGrammar.Statement.Match(sql) : Match.Empty;
+
     /// <summary>Resolves physical sources, generated relations and literal operands.</summary>
     /// <param name="sql">Operand text.</param>
     /// <param name="bind">Physical source binder.</param>
@@ -183,7 +189,7 @@ internal static class SqlCompound
             return SqlJoinChain.Bind(sql, joins, bind, queries, cancellationToken);
         }
 
-        var statement = SqlGrammar.Statement.Match(sql);
+        var statement = MatchTable(sql);
         if (!statement.Success || SqlGrammar.IsDistinctPrefix(statement.Groups["select"].ValueSpan))
         {
             return SqlConstants.Parse(sql, queries, cancellationToken);

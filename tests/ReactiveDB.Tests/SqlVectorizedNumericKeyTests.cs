@@ -14,6 +14,11 @@ public sealed class SqlVectorizedNumericKeyTests
     {
         object?[] integers = [null, int.MinValue, -1, 0, 1, int.MaxValue];
         object?[] longs = [null, long.MinValue, -1L, 0L, 1L, long.MaxValue];
+        await CheckDomain(SqlVectorizedKind.Int8, [null, sbyte.MinValue, (sbyte)0, sbyte.MaxValue]);
+        await CheckDomain(SqlVectorizedKind.UInt8, [null, byte.MinValue, byte.MaxValue]);
+        await CheckDomain(SqlVectorizedKind.Int16, [null, short.MinValue, (short)0, short.MaxValue]);
+        await CheckDomain(SqlVectorizedKind.UInt16, [null, ushort.MinValue, ushort.MaxValue]);
+        await CheckDomain(SqlVectorizedKind.UInt32, [null, uint.MinValue, (uint)int.MaxValue, uint.MaxValue]);
         await CheckDomain(SqlVectorizedKind.Int32, integers);
         await CheckDomain(SqlVectorizedKind.Int64, longs);
     }
@@ -43,6 +48,16 @@ public sealed class SqlVectorizedNumericKeyTests
         var key = new SqlVectorizedSortKey(0, (SqlVectorizedKind)int.MaxValue, new SqlOrder("value", false, false));
         var row = new SqlRecord(1, [1]);
         await Assert.That(() => key.Compare(row, row)).Throws<InvalidOperationException>();
+    }
+
+    /// <summary>Unrecognized scan kinds cannot silently reinterpret integer values.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task LoadPage_UnknownKind_RejectsInvalidBinding()
+    {
+        using var scan = new SqlVectorizedScan([(0, (SqlVectorizedKind)int.MaxValue)]);
+        SqlRecord[] page = [new(1, [1U])];
+        await Assert.That(() => scan.LoadPage(page, 0)).Throws<InvalidOperationException>();
     }
 
     /// <summary>Compares every pair at a nonzero offset, including nulls and distinct record identities.</summary>
