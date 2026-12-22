@@ -363,6 +363,8 @@ Install `ReactiveDB.Excel` to stream XLSX rows with `ExcelWorkbook.ReadAsync` an
 
 Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFile.ReadAsync`. The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard files and preserves nested fields, decimal scales and nanosecond timestamps. See the [streaming example](docs/OptionalFileReaders.md#read-an-orc-file) and [type mappings and limits](docs/OrcInterchange.md).
 
+Use [OrcReadOptions](docs/OptionalFileReaders.md#project-an-orc-page) to select columns, skip rows and bound the decoded stripe size.
+
 ## CSV and snapshots
 
 `Csv.ReadAsync` reads data records from a caller-owned `TextReader` and returns `string?[]` rows. `Csv.WriteAsync` writes to a caller-owned `TextWriter`. Both use a comma delimiter, double quotes and doubled quote escapes. Unquoted empty fields are null and quoted empty fields are empty text. The reader treats the first record as data. Headers, schema inference and dialect detection are not automatic.

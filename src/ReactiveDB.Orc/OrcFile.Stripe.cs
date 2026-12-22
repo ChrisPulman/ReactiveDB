@@ -7,21 +7,63 @@ namespace ReactiveDB;
 /// <summary>Reads Apache ORC stripe streams.</summary>
 public static partial class OrcFile
 {
-    /// <summary>Parses a stripe footer and resolves its column streams.</summary>
-    /// <param name="stripe">Index, data, and footer bytes.</param>
-    /// <param name="indexBytes">Index region length.</param>
-    /// <param name="dataBytes">Data region length.</param>
+    /// <summary>Loads the stripe directory before fetching any selected column data.</summary>
+    /// <param name="source">Seekable file.</param>
+    /// <param name="stripe">Validated stripe location.</param>
     /// <param name="columns">Schema column count.</param>
-    /// <param name="limits">Compression settings and decoded data limit.</param>
-    /// <param name="token">Cancellation token.</param>
-    /// <returns>Streams and encodings for each column.</returns>
-    private static ColumnStreams[] ParseStripe(ReadOnlyMemory<byte> stripe, int indexBytes, int dataBytes, int columns, (Compression Compression, int Budget) limits, CancellationToken token)
+    /// <param name="included">Physical columns to read, or null for all.</param>
+    /// <param name="limits">Compression and expansion budget.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Available streams by column.</returns>
+    /// <exception cref="FormatException">The decoded data exceeds the budget.</exception>
+    private static async ValueTask<ColumnStreams[]> ReadStripeAsync(
+        Stream source,
+        OrcStripe stripe,
+        int columns,
+        bool[]? included,
+        (Compression Compression, int Budget) limits,
+        CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        var footer = Parse(Expand(stripe[(indexBytes + dataBytes)..], limits.Compression, MaxStreamBytes, token).Span);
+        var offset = (long)stripe.Offset;
+        var indexBytes = (int)stripe.IndexLength;
+        var dataBytes = (int)stripe.DataLength;
+        var tail = await RangeAsync(source, offset + indexBytes + dataBytes, (int)stripe.FooterLength, token).ConfigureAwait(false);
+        var footer = Parse(Expand(tail, limits.Compression, MaxStreamBytes, token).Span);
         var zone = footer.TryGetValue(ThirdField, out var encoded) ? DecodeString(Bytes(encoded[^1])) : null;
         var result = ParseStripeEncodings(Values(footer, SecondField), columns, zone, token);
-        ReadStripeStreams(stripe, indexBytes, dataBytes, limits, footer, result, token);
+        var segments = Descriptors(indexBytes, dataBytes, columns, included, footer, token);
+        var remaining = limits.Budget;
+        var next = 0;
+        while (next < segments.Count)
+        {
+            token.ThrowIfCancellationRequested();
+            var first = next;
+            var start = segments[first].Start;
+            var end = segments[first].End;
+            next++;
+            while (next < segments.Count && segments[next].Start == end)
+            {
+                end = segments[next].End;
+                next++;
+            }
+
+            var bytes = await RangeAsync(source, offset + start, end - start, token).ConfigureAwait(false);
+            for (var index = first; index < next; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                var segment = segments[index];
+                var input = bytes.AsMemory(segment.Start - start, segment.End - segment.Start);
+                var expanded = Expand(input, limits.Compression, remaining, token);
+                remaining -= expanded.Length;
+                if (remaining < 0)
+                {
+                    throw new FormatException("ORC column streams exceed the stripe byte limit.");
+                }
+
+                result[segment.Column].Streams.Add(segment.Kind, expanded);
+            }
+        }
+
         return result;
     }
 
@@ -60,31 +102,29 @@ public static partial class OrcFile
         return result;
     }
 
-    /// <summary>Resolves and validates stream regions.</summary>
-    /// <param name="stripe">Stripe bytes.</param>
-    /// <param name="indexBytes">Index length.</param>
-    /// <param name="dataBytes">Data length.</param>
-    /// <param name="limits">Compression settings and decoded data limit.</param>
-    /// <param name="footer">Footer fields.</param>
-    /// <param name="result">Destination columns.</param>
-    /// <param name="token">Cancellation token.</param>
-    /// <exception cref="FormatException">Malformed streams.</exception>
-    private static void ReadStripeStreams(
-        ReadOnlyMemory<byte> stripe,
+    /// <summary>Validates every descriptor and retains only required data ranges.</summary>
+    /// <param name="indexBytes">Index bytes.</param>
+    /// <param name="dataBytes">Data bytes.</param>
+    /// <param name="columns">Directory width.</param>
+    /// <param name="included">Optional physical column mask.</param>
+    /// <param name="footer">Stripe footer.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Selected streams in physical order.</returns>
+    /// <exception cref="FormatException">Invalid or incomplete stream directory.</exception>
+    private static List<(int Start, int End, int Column, int Kind)> Descriptors(
         int indexBytes,
         int dataBytes,
-        (Compression Compression, int Budget) limits,
+        int columns,
+        bool[]? included,
         Dictionary<int, List<object>> footer,
-        ColumnStreams[] result,
         CancellationToken token)
     {
         const int streamsField = 1;
         const int encodingsField = 2;
         const int lengthField = 3;
         const int bloomUtf8Kind = 8;
-        var columns = result.Length;
+        var segments = new List<(int, int, int, int)>();
         var position = 0;
-        var remaining = limits.Budget;
         var seen = new HashSet<(int Column, int Kind)>();
         foreach (var item in Values(footer, streamsField))
         {
@@ -104,16 +144,9 @@ public static partial class OrcFile
             }
 
             var end = position + (int)length;
-            if (DataRegion(kind, position, end, indexBytes))
+            if (DataRegion(kind, position, end, indexBytes) && (included is null || included[(int)column]))
             {
-                var expanded = Expand(stripe.Slice(position, (int)length), limits.Compression, remaining, token);
-                remaining -= expanded.Length;
-                if (remaining < 0)
-                {
-                    throw new FormatException("ORC column streams exceed the stripe byte limit.");
-                }
-
-                result[(int)column].Streams.Add((int)kind, expanded);
+                segments.Add((position, end, (int)column, (int)kind));
             }
 
             position = end;
@@ -123,6 +156,8 @@ public static partial class OrcFile
         {
             throw new FormatException("ORC streams do not cover the stripe regions.");
         }
+
+        return segments;
     }
 
     /// <summary>Validates each stream against its declared stripe region.</summary>

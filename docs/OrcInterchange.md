@@ -6,7 +6,26 @@ Install `ReactiveDB.Orc` and import `ReactiveDB`. Use [the asynchronous example]
 
 `OrcFile.ReadAsync(stream, cancellationToken)` returns an `IAsyncEnumerable<IReadOnlyDictionary<string, object?>>`. The reader seeks from file offset zero and leaves the stream open. Give the enumerator exclusive access to the stream position. For non-seekable input, first copy the file to a seekable store with an application-defined size limit.
 
-The reader loads the tail and decodes one stripe at a time. It creates each top-level dictionary on demand in file order. Stopping early avoids loading later stripes. A corrupt later stripe can fail after earlier rows have been delivered. Stage results before committing if an import must be atomic.
+The reader loads the tail and decodes one stripe at a time. It creates each top-level dictionary on demand. With no projection, fields are in file order. Stopping early avoids loading later stripes. A corrupt later stripe can fail after earlier rows have been delivered. Stage results before committing if an import must be atomic.
+
+Use [`OrcReadOptions`](OptionalFileReaders.md#project-an-orc-page) to select columns and a window of rows.
+
+`Columns` defaults to null, which selects all top-level fields. An empty collection returns an empty dictionary for each row in the window. Names must be unique top-level field names and match exactly using ordinal comparison. Projected fields appear in the requested order. Selecting a top-level complex field retains all of its descendants.
+
+`Offset` is a `long` row count to skip and defaults to zero. `Limit` is a nullable `long` maximum number of rows to return. A null value means no limit. Both values must be non-negative. The reader skips whole stripes outside the window and does not read unrequested column payloads. Adjacent selected payload ranges are coalesced. It validates stripe descriptors for touched stripes, but decodes selected columns fully for stripes at the edges of the window, even when only some of their rows are returned.
+
+Field names are copied when you call `ReadAsync`. A duplicate or null requested name raises `ArgumentException`. Unknown names raise `KeyNotFoundException` on enumeration, even for a zero limit. Dots in names are literal. A projected read cannot establish the integrity of skipped payloads.
+
+### Projection benchmark
+
+`OrcProjectionBenchmarks` compares the same 4,096 telemetry rows with 32 LONG fields in a seekable memory stream. It checks every field in the full scan and the identifier in the projected scan before measurement.
+
+| Selection | Mean time | Allocated per scan |
+| --- | ---: | ---: |
+| All 32 fields | 4.800 ms | 9.99 MB |
+| Identifier only | 0.239 ms | 1.08 MB |
+
+This Windows x64 .NET 10 in-process BenchmarkDotNet run used three warmups and six measured iterations. Disk latency, compression and the placement of selected streams can change these results.
 
 ## Values
 
@@ -30,9 +49,9 @@ The reader preserves timestamp components without converting them to the machine
 
 ## Encodings and limits
 
-The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard compression, direct and dictionary text, byte runs, bit-packed presence and Boolean streams, RLEv1 integers and all four RLEv2 modes. Zstandard decoding uses the managed `ZstdSharp.Port` dependency. Index streams are skipped. Reads decode all fields. Predicate pushdown, column projection, encrypted data, LZO, SQL table scans and ORC output remain unsupported.
+The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard compression, direct and dictionary text, byte runs, bit-packed presence and Boolean streams, RLEv1 integers and all four RLEv2 modes. Zstandard decoding uses the managed `ZstdSharp.Port` dependency. Index streams are skipped. Predicate pushdown, encrypted data, LZO, SQL table scans and ORC output remain unsupported.
 
-An encoded stripe and the combined expanded column streams in a stripe each have a 64 MiB limit. For a smaller device, pass a lower byte limit as the second argument of `OrcFile.ReadAsync(input, maximumDecodedStripeBytes, token)`. This limit resets at every stripe and excludes indexes and metadata. It applies to all supported compression codecs and uncompressed data.
+An encoded stripe and the combined expanded selected column streams in a stripe each have a 64 MiB limit. For a smaller device, set `MaximumDecodedStripeBytes` as above, or pass a lower byte limit as the second argument of `OrcFile.ReadAsync(input, maximumDecodedStripeBytes, token)`. The decoded byte limit resets at every selected stripe and excludes indexes and metadata. It applies to all supported compression codecs and uncompressed data, including the full selected columns decoded on window edge stripes.
 
 The reader permits up to 1,000,000 rows per stripe, 1,000,000 values per column, 16,000,000 decoded column positions per stripe and 64 nesting levels. These are format limits in this implementation. Memory use includes decoded columns, nested objects and any rows retained by the caller.
 
