@@ -81,6 +81,8 @@ const string combined = "WITH t AS (SELECT id FROM numbers) SELECT id FROM t SEM
 
 var matchCount = await database.Current.QuerySql(combined, CancellationToken.None).CountAsync().ConfigureAwait(false);
 
+await Smoke.StructuralMapChecks.VerifyAsync().ConfigureAwait(false);
+
 if (!await Smoke.SqlExecutionChecks.VerifyNumberQueriesAsync(database).ConfigureAwait(false))
 {
     return 1;

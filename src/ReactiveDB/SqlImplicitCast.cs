@@ -67,9 +67,22 @@ internal static class SqlImplicitCast
     {
         var sourceList = source.EndsWith(']');
         var targetList = target.EndsWith(']');
-        if (sourceList || targetList)
+        return sourceList || targetList
+            ? sourceList && targetList && Collection(source, target)
+            : Composite(source, target);
+    }
+
+    /// <summary>Checks recursive records and maps before scalar compatibility.</summary>
+    /// <param name="source">Source declaration without collection suffixes.</param>
+    /// <param name="target">Target declaration without collection suffixes.</param>
+    /// <returns>Whether conversion is implicit.</returns>
+    private static bool Composite(string source, string target)
+    {
+        var sourceMap = SqlSetMap.IsMap(source);
+        var targetMap = SqlSetMap.IsMap(target);
+        if (sourceMap || targetMap)
         {
-            return sourceList && targetList && Collection(source, target);
+            return sourceMap && targetMap && Map(source, target);
         }
 
         var sourceStruct = SqlSetStruct.IsStruct(source);
@@ -77,6 +90,17 @@ internal static class SqlImplicitCast
         return sourceStruct || targetStruct
             ? sourceStruct && targetStruct && Structure(source, target)
             : Scalar(source, target);
+    }
+
+    /// <summary>Checks both map child declarations recursively.</summary>
+    /// <param name="source">Validated source map.</param>
+    /// <param name="target">Validated target map.</param>
+    /// <returns>Whether both children allow implicit conversion.</returns>
+    private static bool Map(string source, string target)
+    {
+        var left = SqlGrammar.Split(source[(source.IndexOf('(') + 1)..^1]);
+        var right = SqlGrammar.Split(target[(target.IndexOf('(') + 1)..^1]);
+        return Allows(left[0], right[0]) && Allows(left[1], right[1]);
     }
 
     /// <summary>Checks scalar SQL types.</summary>

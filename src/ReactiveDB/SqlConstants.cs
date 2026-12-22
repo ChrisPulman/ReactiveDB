@@ -55,6 +55,9 @@ internal ref struct SqlConstants
     /// <summary>Whether any field must run at enumeration time.</summary>
     private bool _deferred;
 
+    /// <summary>Whether top-level VALUES cells can retain bound map readers.</summary>
+    private bool _projection;
+
     /// <summary>Unconsumed input starting at the next token.</summary>
     private ReadOnlySpan<char> _rest;
 
@@ -85,6 +88,7 @@ internal ref struct SqlConstants
             throw new FormatException("Expected SELECT or VALUES.");
         }
 
+        parser._projection = true;
         parser._outer = queries?.Outer;
         parser._queries = queries;
         var rows = parser.ReadRows(false, cancellationToken);
@@ -263,6 +267,55 @@ internal ref struct SqlConstants
         throw new FormatException("Invalid fixed-point numeric literal.");
     }
 
+    /// <summary>Promotes declared MAP expressions without evaluating deferred readers during binding.</summary>
+    /// <param name="rows">Private VALUES templates.</param>
+    /// <param name="index">Positional column ordinal.</param>
+    /// <returns>Common MAP declaration or null for an unsupported column.</returns>
+    private static string? MapColumn(List<object?[]> rows, int index)
+    {
+        var common = "NULL";
+        foreach (var row in rows)
+        {
+            if (row[index] is null)
+            {
+                continue;
+            }
+
+            if (row[index] is not Func<int, object?> read || SqlTypeInspection.Declaration(read) is not { } type || !SqlSetMap.IsMap(type))
+            {
+                return null;
+            }
+
+            common = SqlSetType.Common(common, type);
+            if (common is null)
+            {
+                return null;
+            }
+        }
+
+        PromoteMaps(rows, index, common);
+        return common;
+    }
+
+    /// <summary>Wraps only map readers requiring conversion.</summary>
+    /// <param name="rows">Private templates.</param>
+    /// <param name="index">Projected column.</param>
+    /// <param name="common">Target map declaration.</param>
+    private static void PromoteMaps(List<object?[]> rows, int index, string common)
+    {
+        Func<object, object?>? convert = null;
+        foreach (var row in rows)
+        {
+            if (row[index] is not Func<int, object?> read || SqlTypeInspection.Declaration(read) == common)
+            {
+                continue;
+            }
+
+            convert ??= SqlSetType.Converter(common);
+            row[index] = (Func<int, object?>)new SqlCastReader<int>(read, convert, common, false).Read;
+        }
+    }
+
     /// <summary>Preserves scalar column declarations from literal values without executing deferred readers.</summary>
     /// <param name="rows">Private literal rows.</param>
     /// <param name="index">Column position.</param>
@@ -282,7 +335,7 @@ internal ref struct SqlConstants
 
             if (!SqlInferredType.IsScalar(value))
             {
-                return null;
+                return value is Func<int, object?> ? MapColumn(rows, index) : null;
             }
 
             if (Unchanged(previous, value))
@@ -470,7 +523,8 @@ internal ref struct SqlConstants
         var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), columns, predicate: true) { Outer = _outer };
         var read = parser.Bind();
         _rest = start[length..].TrimStart();
-        if (_outer is null)
+        var declaration = SqlTypeInspection.Declaration(read);
+        if (_outer is null && (!_projection || depth != 0 || declaration is null || !SqlSetMap.IsMap(declaration)))
         {
             return read(0);
         }

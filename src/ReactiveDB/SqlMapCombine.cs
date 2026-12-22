@@ -26,16 +26,36 @@ internal static class SqlMapCombine
             throw new FormatException("Invalid map function argument count.");
         }
 
-        Func<T, object?> read = row => name == MapConcat ? Concat(args, row) : Contains(args, row, name == "MAP_CONTAINS_ENTRY");
-        return SqlDeclaredReader<T>.Bind(read, name == MapConcat ? Declaration(args) : "BOOLEAN");
+        if (name != MapConcat)
+        {
+            return SqlDeclaredReader<T>.Bind(row => Contains(args, row, name == "MAP_CONTAINS_ENTRY"), "BOOLEAN");
+        }
+
+        var declaration = Declaration(args, out var changed);
+        if (changed && declaration is not null)
+        {
+            var convert = SqlSetType.Converter(declaration);
+            for (var index = 0; index < args.Count; index++)
+            {
+                var read = args[index];
+                if (SqlTypeInspection.Declaration(read) != declaration)
+                {
+                    args[index] = new SqlCastReader<T>(read, convert, declaration, false).Read;
+                }
+            }
+        }
+
+        return SqlDeclaredReader<T>.Bind(row => Concat(args, row), declaration);
     }
 
-    /// <summary>Retains a common map declaration only when every non-null input agrees.</summary>
+    /// <summary>Finds a common map declaration when every non-null input is known.</summary>
     /// <typeparam name="T">Input row.</typeparam>
     /// <param name="args">Map readers.</param>
+    /// <param name="changed">Whether typed inputs differ and require conversion.</param>
     /// <returns>Common declaration, or null when a result type cannot be determined safely.</returns>
-    private static string? Declaration<T>(List<Func<T, object?>> args)
+    private static string? Declaration<T>(List<Func<T, object?>> args, out bool changed)
     {
+        changed = false;
         string? result = null;
         foreach (var read in args)
         {
@@ -45,13 +65,23 @@ internal static class SqlMapCombine
             }
 
             var declaration = SqlTypeInspection.Declaration(read);
-            if (declaration is null || !declaration.StartsWith("MAP(", StringComparison.OrdinalIgnoreCase)
-                || !declaration.EndsWith(')') || (result is not null && !result.Equals(declaration, StringComparison.OrdinalIgnoreCase)))
+            if (declaration is null || !SqlSetMap.IsMap(declaration) || declaration.EndsWith(']'))
             {
                 return null;
             }
 
-            result = declaration;
+            if (result is null)
+            {
+                result = declaration;
+                continue;
+            }
+
+            changed |= !result.Equals(declaration, StringComparison.OrdinalIgnoreCase);
+            result = SqlSetType.Common(result, declaration);
+            if (result is null)
+            {
+                return null;
+            }
         }
 
         return result;

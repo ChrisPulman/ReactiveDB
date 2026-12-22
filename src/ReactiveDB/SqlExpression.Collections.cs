@@ -44,7 +44,7 @@ internal sealed partial class SqlExpression<T>
             Require("]");
         }
 
-        var declaration = text[start..(_offset - _current.Length)];
+        var declaration = text.AsSpan(start, _offset - _current.Length - start).TrimEnd().ToString();
         var column = new SqlColumn($"result {declaration}", [], []);
         object? Read(T row)
         {

@@ -13,7 +13,10 @@ Issue counts measure tracking status, not the percentage of product functionalit
 
 The R14 [query conformance inventory](QueryConformanceInventory.md) now covers
 typed array subqueries, checked recursive conversions, binary keys, direct
-outer-join metadata and prepared reshaping. Physical spill and parallel
+outer-join metadata and prepared reshaping. R14 also covers recursive map
+key and value promotion across sets, conditional expressions, positional
+VALUES and map concatenation. Tests check keyed recursion, duplicate counts,
+grouping, window partitions and recovery. Physical spill and parallel
 execution, volatile recursive evaluation and diagnostic spans remain open.
 
 The transaction review adds [opt-in write retries](WriteRetries.md) for TXN-13.

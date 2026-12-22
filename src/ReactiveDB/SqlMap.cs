@@ -11,8 +11,8 @@ namespace ReactiveDB;
 /// <summary>Immutable ordered map with SQL key equality.</summary>
 /// <param name="keys">Ordered keys.</param>
 /// <param name="values">Ordered values.</param>
-/// <param name="positions">Owned key index.</param>
-internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollection<object?> values, Dictionary<object, int> positions) : IReadOnlyList<KeyValuePair<object, object?>>
+/// <param name="positions">Owned key index, omitted for a single entry.</param>
+internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollection<object?> values, Dictionary<object, int>? positions) : IReadOnlyList<KeyValuePair<object, object?>>
 {
     /// <summary>SQL scalar key comparer.</summary>
     private static readonly SqlJoinKeys Comparer = new([], false);
@@ -39,8 +39,8 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     /// <summary>Gets detached ordered values.</summary>
     private ReadOnlyCollection<object?> OrderedValues { get; } = values;
 
-    /// <summary>Gets key positions.</summary>
-    private Dictionary<object, int> Positions { get; } = positions;
+    /// <summary>Gets key positions, or null for a single entry.</summary>
+    private Dictionary<object, int>? Positions { get; } = positions;
 
     /// <summary>Gets an entry in insertion order.</summary>
     /// <param name="index">Zero-based position.</param>
@@ -139,16 +139,7 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     /// <param name="values">Values list.</param>
     /// <returns>Map or null.</returns>
     /// <exception cref="FormatException">Invalid keys or dimensions.</exception>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlMap? Create(object? keys, object? values) => Create(keys, values, false);
-
-    /// <summary>Constructs an ordered map, optionally reporting collisions after key conversion.</summary>
-    /// <param name="keys">Ordered keys.</param>
-    /// <param name="values">Ordered values.</param>
-    /// <param name="conversion">Whether to report the offending target position.</param>
-    /// <returns>The map or SQL null.</returns>
-    /// <exception cref="FormatException">Invalid keys or dimensions.</exception>
-    internal static SqlMap? Create(object? keys, object? values, bool conversion)
+    internal static SqlMap? Create(object? keys, object? values)
     {
         if (keys is null || values is null)
         {
@@ -162,23 +153,15 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
             throw new FormatException("Map key and value counts differ.");
         }
 
-        var seen = new Dictionary<object, int>(a.Count, Comparer);
-        var k = new object?[a.Count];
-        var v = new object?[a.Count];
-        for (var i = 0; i < k.Length; i++)
-        {
-            if (Snapshot(a[i], 0) is not { } key || !seen.TryAdd(key, i))
-            {
-                var error = new FormatException("Map keys must be non-null and unique.");
-                throw conversion ? SqlConversionPath.Entry(i, true, error) : error;
-            }
-
-            k[i] = key;
-            v[i] = Snapshot(b[i], 0);
-        }
-
-        return new(Array.AsReadOnly(k), Array.AsReadOnly(v), seen);
+        return Populate(a, b, new object?[a.Count], new object?[a.Count], false);
     }
+
+    /// <summary>Consumes private, equal-length arrays from a bound map conversion.</summary>
+    /// <param name="keys">Converted keys whose ownership transfers to the map.</param>
+    /// <param name="values">Converted values whose ownership transfers to the map.</param>
+    /// <returns>The converted map.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static SqlMap FromConverted(object?[] keys, object?[] values) => Populate(keys, values, keys, values, true);
 
     /// <summary>Compares ordered key and value pairs lexicographically.</summary>
     /// <param name="other">Right operand.</param>
@@ -202,6 +185,37 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         }
 
         return Count.CompareTo(other.Count);
+    }
+
+    /// <summary>Detaches nested components and indexes maps with multiple entries.</summary>
+    /// <param name="a">Source keys.</param>
+    /// <param name="b">Source values.</param>
+    /// <param name="k">Owned key buffer.</param>
+    /// <param name="v">Owned value buffer.</param>
+    /// <param name="conversion">Whether to include the entry path on error.</param>
+    /// <returns>Immutable map.</returns>
+    /// <exception cref="FormatException">A key is null or repeated.</exception>
+    private static SqlMap Populate(IList a, IList b, object?[] k, object?[] v, bool conversion)
+    {
+        if (k.Length == 0)
+        {
+            return Empty;
+        }
+
+        var seen = k.Length == 1 ? null : new Dictionary<object, int>(k.Length, Comparer);
+        for (var i = 0; i < k.Length; i++)
+        {
+            if (Snapshot(a[i], 0) is not { } key || (seen is not null && !seen.TryAdd(key, i)))
+            {
+                var error = new FormatException("Map keys must be non-null and unique.");
+                throw conversion ? SqlConversionPath.Entry(i, true, error) : error;
+            }
+
+            k[i] = key;
+            v[i] = Snapshot(b[i], 0);
+        }
+
+        return new(Array.AsReadOnly(k), Array.AsReadOnly(v), seen);
     }
 
     /// <summary>Binds a key-first map lookup with an optional missing-key default.</summary>
@@ -433,7 +447,14 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     /// <param name="key">Key.</param>
     /// <returns>Index or minus one.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static int Position(SqlMap map, object key) => map.Positions.GetValueOrDefault(key, -1);
+    private static int Position(SqlMap map, object key) =>
+        map.Positions is { } positions ? positions.GetValueOrDefault(key, -1) : SingletonPosition(map, key);
+
+    /// <summary>Locates a single key without building a hash index.</summary>
+    /// <param name="map">Single-entry map.</param>
+    /// <param name="key">Lookup key.</param>
+    /// <returns>Zero for a match, otherwise minus one.</returns>
+    private static int SingletonPosition(SqlMap map, object key) => SqlJoinKeys.Equal(map.OrderedKeys[0], key) ? 0 : -1;
 
     /// <summary>Detaches mutable nested lists and byte buffers from mapped inputs.</summary>
     /// <param name="value">Key or value.</param>

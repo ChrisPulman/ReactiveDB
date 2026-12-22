@@ -30,6 +30,7 @@ References use `Class.Method` in `tests/ReactiveDB.Tests/Class.cs`. A dash means
 | 09.5 RELATIONS-05 ASOF | SqlAsOfJoinTests.InequalitiesSelectNearestRightRow, SqlAsOfJoinTests.LeftJoinPreservesUnmatchedRows, SqlAsOfJoinTests.EqualityPartitionsNearestMatches, SqlAsOfJoinTests.UsingPartitionsAndMatchesEarlierTicks, SqlAsOfJoinTests.NullPartitionsRespectEqualitySemantics, SqlAsOfJoinTests.EqualTimesSelectFirstEncounteredRightRow, SqlAsOfJoinTests.OrderedRightInputBreaksTies, QueryNearestTests.OrderedRightTiesAcrossLargeInput | SqlAsOfBindingTests.InvalidConditionsAreRejected, SqlAsOfBindingTests.MissingConditionIsRejected | Parallel and spilled ASOF inputs still require physical verification. |
 | 09.6 RELATIONS-06/07 generation and ordinality | SqlSeriesTests.SeriesProducesExpectedValues, SqlSeriesTests.SeriesStopsAtIntegerLimits, SqlOrdinalityTests.PositionsPrecedeFilters, SqlOrdinalityTests.JoinPositionsAreIndependent, ListProjectionTests.DepthCap, QuerySeriesTests.CorrelatedOrdinalityRestartsAcrossSuspensionAndBatches | SqlSeriesTests.InvalidSeriesArgumentsThrowFormatException, SqlOrdinalityTests.RejectsUnsupportedForms, ListProjectionTests.Invalid, QuerySeriesTests.TemporalZeroEffectiveAdvancementIsRejected | Check ordinal restarts under parallel input scheduling. |
 | 09.7 RELATIONS-08/09 sets | SqlSetTests.SetOperationsRespectMultiplicity, SqlSetTests.SetOperationsMatchColumnsByPosition, SetPromotionTests.ChainedTypes, SqlByNameTests.EmptyInputStillContributesColumns, SetNameBindingTests.MissingColumns, SetNameBindingTests.LocalAndOuterPaging, QuerySetTests.NestedMultiplicity | SqlSetTests.SetOperationsRejectDifferentArities, SetNameBindingTests.DuplicateNames, QuerySetTests.InvalidNestedOperandReportsPath | Verify conversion paths through heterogeneous struct fields. |
+| 09.7 and structural map promotion | StructuralMapUnionTests.KeysAndDecimalValues, StructuralMapUnionTests.EmptyAndNullMaps, StructuralMapStructUnionTests.UnionAlignsMapValueFields, StructuralMapByNameTests.ReorderedAndMissingMaps_ArePromotedAndAligned, StructuralMapCoalesceTests.TypedNullsAndEmptyCtasRetainCommonMap, StructuralMapConcatTests.PromotesMultipleOperandsAndOverwrites | StructuralMapCoalesceTests.IncompatibleChildrenAreRejected, StructuralMapCollisionTests.LossyKeyPromotionCannotPublishDuplicateKeys | Recursive common types promote map keys and values in set operations and implicit choices. Map values containing structs align fields by name. `map_concat` promotes known compatible maps before applying later-map precedence. Unknown or incompatible concatenation declarations retain existing fallback. Broader nested comparison, extension values and heterogeneous struct conversion paths remain open. |
 | 09.8 RELATIONS-10 pivot | PivotFixedTests.ExplicitCategoriesSumByKey, PivotFixedTests.MissingCategoryCountIsZero, PivotFixedTests.CategoryAliasesNameColumns, PivotBindingTests.StandardAxes, PivotBindingTests.Collision, QueryPivotTests.PreparedSchemaTracksCommittedCategories, QueryPivotTests.DiscoveryAndValuesShareCapturedSnapshot | PivotBindingTests.Invalid, PivotBindingTests.UnknownGroup | Verify resource accounting during category discovery. |
 | 09.8 unpivot | UnpivotTests.SelectedColumnsBecomeRows, UnpivotTests.NullValuesAreSkipped, UnpivotTests.ColumnAliasesBecomeNames, UnpivotTests.CommonTableExpressionSource, UnpivotShapeTests.EmptySchema, UnpivotShapeTests.GroupedPromotion, UnpivotShapeTests.IncludeNulls, QueryUnpivotTests.PreparedRelationsRetainIncludedNulls, QueryUnpivotTests.PreparedNullRowsComposeWithOuterFilterAndAggregate | UnpivotBindingTests.Invalid, UnpivotBindingTests.UnknownExclusion | Verify complex nested source declarations. |
 | 09.9 physical verification | SqlOrdinalityTests.ConsumerCancellation, SqlOrdinalityTests.SourceFailurePropagates, RecursiveReplayTests.LinkedCancellation | — | Implement or verify reference-plan differential cases, operator resource accounting/spill, disposal after injected errors and Native AOT execution for both frameworks. Existing result tests do not establish physical complexity bounds. |
@@ -39,3 +40,30 @@ References use `Class.Method` in `tests/ReactiveDB.Tests/Class.cs`. A dash means
 | 15.4 ordered aggregates | OrderedSetTests.PercentilesAndEndpoints, OrderedSetTests.ModeTies, OrderedSetTests.GroupsFiltersAndExpressions | OrderedSetTests.Invalid | Audit the remaining aggregate overloads and type-specific error cases. |
 | 15.7–15.8 window null modifiers and frame exclusion | SqlWindowNullTests.OffsetsCountNonNullPositions, SqlWindowNullTests.OrdinalsApplyAfterExclusions, SqlWindowExclusionTests.ExclusionModesApplyToEachFrameUnit | SqlWindowNullTests.InvalidModifierThrows, SqlWindowExclusionTests.InvalidExclusionThrows | Audit the remaining window frame and navigation cases. |
 | 20.2.1 catalog discovery | SqlDescribeTests.ShowCatalog, SqlDescribeTests.ScopedTables, SqlDescribeTests.TableDescription, SqlDescribeTests.ProjectionDescription, SqlDescribeTests.BareShow, SqlDescribeTests.Schemas, SqlAttachmentDatabaseListingTests, SqlAttachmentAllTablesTests, SqlAttachmentScopedListingTests, SqlAttachmentDescribeViewTests | SqlDescribeTests.ShowCatalog, SqlDescribeTests.ScopedTables, SqlDescribeTests.ProjectionDescription, SqlDescribeTests.InvalidSchemaListing, SqlDescribeTests.UnknownSchemaDatabase | Bare `SHOW` lists visible tables and views. Attached-catalog discovery covers database and expanded relation listings, scoped table listings including quoted scopes, and qualified view descriptions. Metadata inference for chained views remains limited; see [attachments](Attachments.md#discover-attached-catalogs). |
+
+For example, these typed set operands bind a common
+`MAP(BIGINT, DECIMAL(10,4))`, including when the first map is empty or the
+second is null:
+
+```sql
+SELECT CAST(MAP() AS MAP(INTEGER, DECIMAL(8,2))) AS m
+UNION ALL
+SELECT CAST(NULL AS MAP(BIGINT, DECIMAL(10,4))) AS m;
+```
+
+For columns `a MAP(INTEGER, INTEGER)` and `b MAP(BIGINT, DOUBLE)`,
+`COALESCE(a, b)` and `map_concat(a, b)` can carry the common declaration
+`MAP(BIGINT, DOUBLE)` into an empty CTAS. Existing map conversion and
+duplicate-key checks still apply to actual rows.
+
+### Map promotion benchmark
+
+`StructuralMapBenchmarks` measures a distinct union of two 256-row tables of
+single-entry maps. The promoted case widens the first table's integer keys
+and values to BIGINT and DOUBLE. On Windows 11 x64, Core i7-12650H, .NET 10
+Release, BenchmarkDotNet in-process with three warmups and six 300 ms
+iterations, transferring private conversion buffers and skipping the hash
+index for singleton maps reduced allocations from 189.85 KB to 119.85 KB
+per union. Mean time went from 205.0 to 192.4 microseconds. The matching
+type control measured 114.2 microseconds and 57.34 KB in both runs.
+These figures describe this local workload only.

@@ -60,6 +60,7 @@ public sealed class CollectionMapCombineTests
     [Test]
     public async Task Combine_UnknownOrIncompatibleDeclarations_PreservesRuntimeFallback()
     {
+        const string concat = "MAP_CONCAT";
         var reads = 0;
         Func<int, object?> dynamicReader = _ =>
         {
@@ -67,9 +68,12 @@ public sealed class CollectionMapCombineTests
             return SqlMap.Create(Keys, Values);
         };
         var typed = SqlDeclaredReader<int>.Bind(dynamicReader, MapType);
-        var incompatible = SqlDeclaredReader<int>.Bind(dynamicReader, "MAP(INTEGER, INTEGER)");
-        var unknownResult = SqlMapCombine.Bind("MAP_CONCAT", [typed, dynamicReader]);
-        var mixedResult = SqlMapCombine.Bind("MAP_CONCAT", [typed, incompatible]);
+        var incompatible = SqlDeclaredReader<int>.Bind(dynamicReader, "MAP(INTEGER[], INTEGER)");
+        var unknownResult = SqlMapCombine.Bind(concat, [typed, dynamicReader]);
+        var collection = SqlDeclaredReader<int>.Bind(dynamicReader, "MAP(INTEGER, INTEGER)[]");
+        var arrayResult = SqlMapCombine.Bind(concat, [typed, collection]);
+        await Assert.That(SqlTypeInspection.Declaration(arrayResult)).IsNull();
+        var mixedResult = SqlMapCombine.Bind(concat, [typed, incompatible]);
 
         await Assert.That(SqlTypeInspection.Declaration(unknownResult)).IsNull();
         await Assert.That(SqlTypeInspection.Declaration(mixedResult)).IsNull();
