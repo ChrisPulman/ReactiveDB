@@ -19,7 +19,7 @@ internal static class SqlVirtualColumns
     /// <returns>Projected relation.</returns>
     internal static SqlResult Select(SqlResult relation, Match statement, SqlSubqueries? queries, CancellationToken cancellationToken)
     {
-        var columns = Columns(relation);
+        var columns = Columns(relation, relation.Names);
         if (relation.Origin?.Hidden is not { } hidden)
         {
             return SqlExtensions.Bind(relation.Rows, statement, columns, cancellationToken, queries: queries);
@@ -75,10 +75,11 @@ internal static class SqlVirtualColumns
 
     /// <summary>Creates typed readers for visible source columns.</summary>
     /// <param name="relation">Source relation.</param>
+    /// <param name="names">Public labels in projection order.</param>
     /// <returns>Visible readers.</returns>
-    private static Dictionary<string, Func<Row, object?>> Columns(SqlResult relation)
+    internal static Dictionary<string, Func<Row, object?>> Columns(SqlResult relation, string[] names)
     {
-        var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
+        var columns = new Dictionary<string, Func<Row, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < relation.Names.Length; i++)
         {
             var column = relation.Names[i];
@@ -86,7 +87,7 @@ internal static class SqlVirtualColumns
             var read = relation.Origin?.Structs?[i] is { } fields
                 ? fields.Rebind(Read)
                 : SqlDeclaredReader<Row>.Bind(Read, relation.Origin?.CastTypes?[i]);
-            columns.Add(column, SqlCollatedReader<Row>.Attach(read, relation.Origin?.Collations?[i]));
+            columns.Add(names[i], SqlCollatedReader<Row>.Attach(read, relation.Origin?.Collations?[i]));
         }
 
         return columns;

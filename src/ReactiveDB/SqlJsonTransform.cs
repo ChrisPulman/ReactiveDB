@@ -3,12 +3,16 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
 /// <summary>Converts JSON trees to SQL nested values.</summary>
 internal static class SqlJsonTransform
 {
+    /// <summary>Fields that can be represented by the SQL record grammar.</summary>
+    private static readonly Regex FieldName = new(@"\A\w+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+
     /// <summary>Recognizes transformation aliases.</summary>
     /// <param name="name">Function name.</param>
     /// <returns>Whether supported.</returns>
@@ -27,6 +31,19 @@ internal static class SqlJsonTransform
             throw new FormatException("JSON transformation requires two arguments.");
         }
 
+        var strict = name.EndsWith("_STRICT", StringComparison.Ordinal);
+        if (args[1].Target is SqlLiteralReader<T> { Value: string literal })
+        {
+            try
+            {
+                return BindLiteral(args[0], literal, strict);
+            }
+            catch (FormatException)
+            {
+                // Defer invalid schemas so null inputs and unselected cases still short-circuit.
+            }
+        }
+
         return row =>
         {
             var input = args[0](row);
@@ -43,8 +60,70 @@ internal static class SqlJsonTransform
 
             using var source = SqlJsonText.Parse(json);
             using var target = SqlJsonText.Parse(structure);
-            return Compile(target.RootElement, name.EndsWith("_STRICT", StringComparison.Ordinal))(source.RootElement);
+            return Compile(target.RootElement, strict)(source.RootElement);
         };
+    }
+
+    /// <summary>Compiles a literal target once for all rows in the projection.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="input">Source expression.</param>
+    /// <param name="literal">Schema text.</param>
+    /// <param name="strict">Whether failed conversions throw.</param>
+    /// <returns>Typed projection.</returns>
+    private static Func<T, object?> BindLiteral<T>(Func<T, object?> input, string literal, bool strict)
+    {
+        using var target = SqlJsonText.Parse(literal);
+        var convert = Compile(target.RootElement, strict);
+        var declaration = Declaration(target.RootElement);
+        object? Read(T row) => ConvertDocument(input(row), convert);
+        return declaration is not null && declaration.StartsWith("STRUCT(", StringComparison.Ordinal) && declaration.EndsWith(')')
+            ? new SqlColumn($"result {declaration}", [], []).Structure!.Bind<T>(Read)
+            : SqlDeclaredReader<T>.Bind(Read, declaration);
+    }
+
+    /// <summary>Reads one document with a converter bound to a constant schema.</summary>
+    /// <param name="input">Source value.</param>
+    /// <param name="convert">Compiled converter.</param>
+    /// <returns>Converted value or SQL null.</returns>
+    /// <exception cref="FormatException">The source is not JSON text.</exception>
+    private static object? ConvertDocument(object? input, Func<JsonElement, object?> convert)
+    {
+        if (input is null)
+        {
+            return null;
+        }
+
+        using var source = SqlJsonText.Parse(input as string ?? throw new FormatException("JSON transformation requires JSON text."));
+        return convert(source.RootElement);
+    }
+
+    /// <summary>Describes a validated literal schema without reading any input rows.</summary>
+    /// <param name="schema">Validated target node.</param>
+    /// <returns>Canonical SQL type when all fields are representable.</returns>
+    private static string? Declaration(JsonElement schema)
+    {
+        if (schema.ValueKind == JsonValueKind.String)
+        {
+            return SqlTypeInfo.Describe(schema.GetString()!.ToUpperInvariant()).Name;
+        }
+
+        if (schema.ValueKind == JsonValueKind.Array)
+        {
+            return Declaration(schema[0]) is { } element ? $"{element}[]" : null;
+        }
+
+        var fields = new List<string>();
+        foreach (var field in schema.EnumerateObject())
+        {
+            if (!FieldName.IsMatch(field.Name) || Declaration(field.Value) is not { } type)
+            {
+                return null;
+            }
+
+            fields.Add($"{field.Name} {type}");
+        }
+
+        return fields.Count == 0 ? null : $"STRUCT({string.Join(", ", fields)})";
     }
 
     /// <summary>Compiles and validates every target node.</summary>
@@ -69,7 +148,7 @@ internal static class SqlJsonTransform
                     return Failure(strict);
                 }
 
-                var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                var result = new Dictionary<string, object?>(fields.Count, StringComparer.OrdinalIgnoreCase);
                 foreach (var field in fields)
                 {
                     result.Add(field.Name, field.Convert(value.TryGetProperty(field.Name, out var item) ? item : default));
@@ -160,13 +239,15 @@ internal static class SqlJsonTransform
     /// <returns>Read-only list.</returns>
     private static System.Collections.ObjectModel.ReadOnlyCollection<object?> ConvertArray(JsonElement value, Func<JsonElement, object?> convert)
     {
-        var result = new List<object?>();
+        var result = new object?[value.GetArrayLength()];
+        var index = 0;
         foreach (var item in value.EnumerateArray())
         {
-            result.Add(convert(item));
+            result[index] = convert(item);
+            index++;
         }
 
-        return result.AsReadOnly();
+        return Array.AsReadOnly(result);
     }
 
     /// <summary>Handles a failed cast.</summary>

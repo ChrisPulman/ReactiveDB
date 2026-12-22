@@ -12,6 +12,9 @@ namespace ReactiveDB;
 /// <exception cref="FormatException">Invalid input.</exception>
 internal static class SqlJsonInspect
 {
+    /// <summary>Unsigned array length and positive integer type.</summary>
+    private const string UnsignedType = "UBIGINT";
+
     /// <summary>Malformed path diagnostic.</summary>
     private const string InvalidPath = "Invalid JSON path.";
 
@@ -52,7 +55,8 @@ internal static class SqlJsonInspect
             throw new FormatException("Invalid JSON inspection argument count.");
         }
 
-        return row => Inspect(name, args[0](row), args.Count == WithPath ? args[1](row) : "$", args.Count == WithPath);
+        var declaration = Declaration(name, args);
+        return SqlDeclaredReader<T>.Bind(row => Inspect(name, args[0](row), args.Count == WithPath ? args[1](row) : "$", args.Count == WithPath), declaration);
     }
 
     /// <summary>Processes a JSON inspection operation.</summary>
@@ -85,6 +89,28 @@ internal static class SqlJsonInspect
         }
 
         return Navigate(root, path);
+    }
+
+    /// <summary>Retains list dimensions for a list of paths.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="name">Inspection function.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Result type.</returns>
+    private static string Declaration<T>(string name, List<Func<T, object?>> args)
+    {
+        var declaration = name switch
+        {
+            ValidFunction => "BOOLEAN",
+            StructureFunction => "JSON",
+            "JSON_TYPE" => "VARCHAR",
+            _ => UnsignedType,
+        };
+        if (args.Count == WithPath && SqlCastReader<T>.TypeOf(args[1].Target) is { } pathType && pathType.EndsWith("[]", StringComparison.Ordinal))
+        {
+            declaration += "[]";
+        }
+
+        return declaration;
     }
 
     /// <summary>Processes a JSON inspection operation.</summary>
@@ -190,10 +216,10 @@ internal static class SqlJsonInspect
     {
         if (element.TryGetInt64(out var integer))
         {
-            return integer < 0 ? "BIGINT" : "UBIGINT";
+            return integer < 0 ? "BIGINT" : UnsignedType;
         }
 
-        return element.TryGetUInt64(out _) ? "UBIGINT" : "DOUBLE";
+        return element.TryGetUInt64(out _) ? UnsignedType : "DOUBLE";
     }
 
     /// <summary>Processes a JSON inspection operation.</summary>

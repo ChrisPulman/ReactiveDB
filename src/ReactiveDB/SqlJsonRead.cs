@@ -44,14 +44,18 @@ internal static class SqlJsonRead
             TextFunction or TextAlias => "VARCHAR",
             _ => "JSON",
         };
-        var pathType = SqlCastReader<T>.TypeOf(args[1].Target);
-        if ((pathType is not null && pathType.EndsWith("[]", StringComparison.Ordinal))
-            || (args[1].Target is SqlLiteralReader<T> { Value: string path } && SqlJsonWildcard.Resolve(JsonElement.Parse("{}"), path) is not null))
+        var path = args[1];
+        var declaration = type;
+        if (path.Target is SqlLiteralReader<T> or SqlDeclaredReader<T> { Constant: System.Collections.IList })
         {
-            type += "[]";
+            declaration = SqlJsonWildcard.Declaration(path, type);
+        }
+        else if (SqlCastReader<T>.TypeOf(path.Target)?.EndsWith("[]", StringComparison.Ordinal) == true)
+        {
+            declaration += "[]";
         }
 
-        return SqlDeclaredReader<T>.Bind(row => Read(name, args[0](row), args[1](row)), type);
+        return SqlDeclaredReader<T>.Bind(row => Read(name, args[0](row), path(row)), declaration);
     }
 
     /// <summary>Reads a document.</summary>

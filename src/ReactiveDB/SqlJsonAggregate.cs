@@ -58,6 +58,7 @@ internal static class SqlJsonAggregate
             selectors.Add(static values => values[1]);
         }
 
+        selectors[^1] = SqlDeclaredReader<object?[]>.Bind(selectors[^1], SqlCastReader<T>.TypeOf(readers[^1].Target));
         var json = SqlJsonWrite.Bind(array ? "TO_JSON" : "JSON_OBJECT", selectors)!;
         return row =>
         {

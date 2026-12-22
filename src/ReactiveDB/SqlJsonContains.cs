@@ -22,7 +22,7 @@ internal static class SqlJsonContains
             throw new FormatException("JSON_CONTAINS requires two arguments.");
         }
 
-        return row => args[0](row) is { } haystack && args[1](row) is { } needle ? Evaluate(haystack, needle) : null;
+        return SqlDeclaredReader<T>.Bind(row => args[0](row) is { } haystack && args[1](row) is { } needle ? Evaluate(haystack, needle) : null, "BOOLEAN");
     }
 
     /// <summary>Parses both JSON documents.</summary>

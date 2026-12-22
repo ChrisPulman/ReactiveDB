@@ -29,6 +29,14 @@ within the wider R01–R24 review.
 
 R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. Recording the zone data release in durable metadata remains open.
 
+### JSON projection types
+
+R15 [JSON result schemas](JsonResultSchemas.md) cover grouped and window
+documents, inspection functions, literal path shapes and typed transformations.
+Literal schemas are compiled once during binding. Row-dependent schemas and
+mixed path shapes retain runtime inference. The remaining type and collation
+work is tracked in the [R15 inventory](TypeFunctionConformanceInventory.md).
+
 ### Join collations
 
 R15 [join collation policies](JoinCollations.md) cover direct equality,

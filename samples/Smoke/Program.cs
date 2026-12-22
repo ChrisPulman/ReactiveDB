@@ -6,9 +6,10 @@ using ReactiveDB;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Async;
 
-if (!await Smoke.VariantChecks.VerifyAsync().ConfigureAwait(false))
+if (!await Smoke.VariantChecks.VerifyAsync().ConfigureAwait(false)
+    || !await Smoke.JsonSchemaChecks.VerifyAsync().ConfigureAwait(false))
 {
-    throw new InvalidOperationException("VARIANT projection failed.");
+    throw new InvalidOperationException("VARIANT or JSON projection failed.");
 }
 
 await Smoke.PatternChecks.VerifyAsync().ConfigureAwait(false);
