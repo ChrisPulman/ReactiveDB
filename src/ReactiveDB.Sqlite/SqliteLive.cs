@@ -8,7 +8,7 @@ using System.Data.Common;
 namespace ReactiveDB;
 
 /// <summary>Creates live SQLite connections and reads their catalog and table contents.</summary>
-public static class SqliteLive
+public static partial class SqliteLive
 {
     /// <summary>Creates a database that opens a provider connection for each operation.</summary>
     /// <param name="connectionFactory">Factory for new SQLite provider connections.</param>

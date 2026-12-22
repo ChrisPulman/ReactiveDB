@@ -34,9 +34,10 @@ public sealed partial class SqliteSnapshot
     /// <summary>Iteratively traverses table leaves in rowid order.</summary>
     /// <param name="root">Root input.</param>
     /// <param name="cancellationToken">CancellationToken input.</param>
+    /// <param name="range">Optional rowid interval.</param>
     /// <returns>Rows in signed rowid order.</returns>
     /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
-    private IAsyncEnumerable<SqliteRow> ReadTreeAsync(uint root, CancellationToken cancellationToken)
+    private IAsyncEnumerable<SqliteRow> ReadTreeAsync(uint root, CancellationToken cancellationToken, RowRange? range = null)
     {
         return Core();
 
@@ -60,11 +61,11 @@ public sealed partial class SqliteSnapshot
                 var count = ValidateTreePage(page, start);
                 if (page[start] == TableInterior)
                 {
-                    PushChildren(page, start, count, next.Depth, pending);
+                    PushChildren(page, start, count, next.Depth, pending, range);
                     continue;
                 }
 
-                await foreach (var row in ReadLeafAsync(page, start, count, visited, cancellationToken).ConfigureAwait(false))
+                await foreach (var row in ReadLeafAsync(page, start, count, visited, range, cancellationToken).ConfigureAwait(false))
                 {
                     if (previous.HasValue && row.RowId <= previous.Value)
                     {
@@ -115,11 +116,19 @@ public sealed partial class SqliteSnapshot
     /// <param name="count">Count input.</param>
     /// <param name="depth">Depth input.</param>
     /// <param name="pending">Pending input.</param>
-    private void PushChildren(byte[] page, int start, int count, int depth, Stack<(uint Page, int Depth)> pending)
+    /// <param name="range">Optional rowid interval.</param>
+    private void PushChildren(byte[] page, int start, int count, int depth, Stack<(uint Page, int Depth)> pending, RowRange? range)
     {
         var contentStart = CellContentStart(page, start);
-        pending.Push((BinaryPrimitives.ReadUInt32BigEndian(page.AsSpan(start + RightChildOffset)), depth + 1));
-        for (var i = count - 1; i >= 0; i--)
+        var first = range.HasValue ? LowerBound(page, start, count, range.Value.Minimum) : 0;
+        var last = range.HasValue ? LowerBound(page, start, count, range.Value.Maximum) : count;
+        if (last == count)
+        {
+            pending.Push((BinaryPrimitives.ReadUInt32BigEndian(page.AsSpan(start + RightChildOffset)), depth + 1));
+            last--;
+        }
+
+        for (var i = last; i >= first; i--)
         {
             var offset = CellOffset(page, start + InteriorHeaderBytes + (i * sizeof(ushort)), contentStart);
             Require(offset, sizeof(uint), _usable);
@@ -135,6 +144,7 @@ public sealed partial class SqliteSnapshot
     /// <param name="start">Start input.</param>
     /// <param name="count">Count input.</param>
     /// <param name="visited">Visited input.</param>
+    /// <param name="range">Optional rowid interval.</param>
     /// <param name="cancellationToken">CancellationToken input.</param>
     /// <returns>Leaf rows.</returns>
     /// <exception cref="InvalidDataException">Snapshot fields or record boundaries are invalid.</exception>
@@ -143,6 +153,7 @@ public sealed partial class SqliteSnapshot
         int start,
         int count,
         HashSet<uint> visited,
+        RowRange? range,
         CancellationToken cancellationToken)
     {
         return Core();
@@ -150,12 +161,18 @@ public sealed partial class SqliteSnapshot
         async IAsyncEnumerable<SqliteRow> Core()
         {
             var contentStart = CellContentStart(page, start);
-            for (var i = 0; i < count; i++)
+            var first = range.HasValue ? LowerBound(page, start, count, range.Value.Minimum) : 0;
+            for (var i = first; i < count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var offset = CellOffset(page, start + LeafHeaderBytes + (i * sizeof(ushort)), contentStart);
                 var length = ReadVarint(page, ref offset, _usable);
                 var rowid = unchecked((long)ReadVarint(page, ref offset, _usable));
+                if (range.HasValue && rowid > range.Value.Maximum)
+                {
+                    yield break;
+                }
+
                 if (length > MaximumRecordBytes)
                 {
                     throw new InvalidDataException("SQLite record exceeds the allocation limit.");
