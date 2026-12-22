@@ -55,14 +55,15 @@ internal sealed partial class SqlVectorizedPlan
     {
         token.ThrowIfCancellationRequested();
         var capacity = (long)limit + offset;
+        using var keys = _secondarySteps.Length == 0 ? null : new SqlRetainedKeys(_secondarySteps);
         List<OrderedEntry>? rows = _fullSort ? [] : null;
-        var heap = _fullSort ? null : new PriorityQueue<byte, OrderedEntry>(Comparer<OrderedEntry>.Create((first, second) => Compare(second, first)));
+        var heap = _fullSort ? null : new PriorityQueue<byte, OrderedEntry>(Comparer<OrderedEntry>.Create((first, second) => Compare(second, first, keys)));
         var cursor = source.GetAsyncEnumerator(token);
         var scan = new SqlVectorizedScan([.. _columns]);
         var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
         var selection = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
         var scratch = RentScratch();
-        using var computed = _orderStep >= 0 ? CreateBatch() : null;
+        using var computed = _orderStep >= 0 || keys is not null ? CreateBatch() : null;
         long position = 0;
         try
         {
@@ -71,7 +72,7 @@ internal sealed partial class SqlVectorizedPlan
             {
                 more = await scan.FillAsync(cursor, token, records).ConfigureAwait(false);
                 _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
-                position = RetainOrderedBatch(scan, records, (selection, scratch, computed), (heap, rows), capacity, position, token);
+                position = RetainOrderedBatch(scan, records, (selection, scratch, computed), (heap, rows, keys), capacity, position, token);
             }
         }
         finally
@@ -82,7 +83,7 @@ internal sealed partial class SqlVectorizedPlan
 
         return rows is null
             ? DrainOrderedPage(heap!, offset, token)
-            : await SortPageAsync(rows, limit, offset, token).ConfigureAwait(false);
+            : await SortPageAsync(rows, limit, offset, keys, token).ConfigureAwait(false);
     }
 
     /// <summary>Drains the retained page in final order.</summary>
@@ -118,7 +119,7 @@ internal sealed partial class SqlVectorizedPlan
         SqlVectorizedScan scan,
         SqlRecord[] records,
         (int[] Selection, int[][] Scratch, SqlComputedBatch? Computed) buffers,
-        (PriorityQueue<byte, OrderedEntry>? Heap, List<OrderedEntry>? Rows) output,
+        (PriorityQueue<byte, OrderedEntry>? Heap, List<OrderedEntry>? Rows, SqlRetainedKeys? Keys) output,
         long capacity,
         long position,
         CancellationToken token)
@@ -130,48 +131,67 @@ internal sealed partial class SqlVectorizedPlan
         {
             token.ThrowIfCancellationRequested();
             var physical = _filter is null ? index : selection[index];
-            var (valid, key) = computed is null ? scan.OrderKey(_orderSlot, physical) : computed.OrderKey(_orderStep, physical);
-            var item = new OrderedEntry(records[physical], key, valid, position);
+            var (valid, key) = _orderStep < 0 ? scan.OrderKey(_orderSlot, physical) : computed!.OrderKey(_orderStep, physical);
+            var slot = output.Keys?.Candidate ?? 0;
+            output.Keys?.Write(slot, computed!, physical);
+            var item = new OrderedEntry(records[physical], key, valid, slot, position);
             position++;
-            if (output.Rows is { } rows)
-            {
-                rows.Add(item);
-                continue;
-            }
-
-            var heap = output.Heap!;
-            if (heap.Count < capacity)
-            {
-                heap.Enqueue(0, item);
-            }
-            else
-            {
-                _ = heap.TryPeek(out _, out var worst);
-                if (Compare(item, worst) < 0)
-                {
-                    _ = heap.DequeueEnqueue(0, item);
-                }
-            }
+            RetainEntry(output, capacity, in item);
         }
 
         return position;
     }
 
+    /// <summary>Keeps a full-sort row or replaces the worst row of a bounded prefix.</summary>
+    /// <param name="output">Execution-local retained rows and keys.</param>
+    /// <param name="capacity">Maximum prefix length.</param>
+    /// <param name="item">Candidate with its own free key slot.</param>
+    private void RetainEntry(
+        (PriorityQueue<byte, OrderedEntry>? Heap, List<OrderedEntry>? Rows, SqlRetainedKeys? Keys) output,
+        long capacity,
+        in OrderedEntry item)
+    {
+        if (output.Rows is { } rows)
+        {
+            rows.Add(item);
+            output.Keys?.Advance(rows.Count);
+            return;
+        }
+
+        var heap = output.Heap!;
+        if (heap.Count < capacity)
+        {
+            heap.Enqueue(0, item);
+            output.Keys?.Advance(heap.Count);
+        }
+        else
+        {
+            _ = heap.TryPeek(out _, out var worst);
+            if (Compare(item, worst, output.Keys) < 0)
+            {
+                _ = heap.DequeueEnqueue(0, item);
+                output.Keys?.Advance(worst.Slot);
+            }
+        }
+    }
+
     /// <summary>Compares nullable typed keys and then stable positions.</summary>
     /// <param name="left">First retained row.</param>
     /// <param name="right">Second retained row.</param>
+    /// <param name="keys">Execution-local calculated secondary values.</param>
     /// <returns>Requested ordering comparison.</returns>
-    private int Compare(in OrderedEntry left, in OrderedEntry right)
+    private int Compare(in OrderedEntry left, in OrderedEntry right, SqlRetainedKeys? keys)
     {
-        var result = CompareKeys(left, right);
+        var result = CompareKeys(left, right, keys);
         return result == 0 ? left.Position.CompareTo(right.Position) : result;
     }
 
     /// <summary>Compares all terms without breaking ties by input position.</summary>
     /// <param name="left">First row.</param>
     /// <param name="right">Second row.</param>
+    /// <param name="keys">Execution-local calculated secondary values.</param>
     /// <returns>Zero for SQL peers.</returns>
-    private int CompareKeys(in OrderedEntry left, in OrderedEntry right)
+    private int CompareKeys(in OrderedEntry left, in OrderedEntry right, SqlRetainedKeys? keys)
     {
         if (left.Valid != right.Valid)
         {
@@ -194,25 +214,35 @@ internal sealed partial class SqlVectorizedPlan
             }
         }
 
-        if (result == 0)
+        return result == 0 ? CompareSecondary(in left, in right, keys) : result;
+    }
+
+    /// <summary>Resolves primary peers in the order of the remaining SQL terms.</summary>
+    /// <param name="left">First retained row.</param>
+    /// <param name="right">Second retained row.</param>
+    /// <param name="keys">Computed secondary values.</param>
+    /// <returns>Zero when all secondary terms are peers.</returns>
+    private int CompareSecondary(in OrderedEntry left, in OrderedEntry right, SqlRetainedKeys? keys)
+    {
+        foreach (var term in _secondary)
         {
-            foreach (var term in _secondary)
+            var result = term.Offset < 0
+                ? term.CompareComputed(keys!.Read(left.Slot, ~term.Offset), keys.Read(right.Slot, ~term.Offset))
+                : term.Compare(left.Row, right.Row);
+            if (result != 0)
             {
-                result = term.Compare(left.Row, right.Row);
-                if (result != 0)
-                {
-                    break;
-                }
+                return result;
             }
         }
 
-        return result;
+        return 0;
     }
 
     /// <summary>One retained row with its typed key and stable position.</summary>
     /// <param name="Row">Source row.</param>
     /// <param name="Key">Integer key or raw DOUBLE bits.</param>
     /// <param name="Valid">Key validity.</param>
+    /// <param name="Slot">Retained secondary key slot.</param>
     /// <param name="Position">Stable position.</param>
-    private readonly record struct OrderedEntry(SqlRecord Row, long Key, bool Valid, long Position);
+    private readonly record struct OrderedEntry(SqlRecord Row, long Key, bool Valid, int Slot, long Position);
 }

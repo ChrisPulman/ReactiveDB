@@ -131,10 +131,12 @@ Execution (`SqlVectorizedPlan.ExecuteAsync`) reads the same record stream the ro
 
 Supported direct projections can order by multiple direct INTEGER, BIGINT, DOUBLE, VARCHAR or TEXT columns, including mixed types. Each term retains its direction and null placement. Rows equal on every SQL ordering key are peers. Their input order is preserved, including when selecting a bounded page. Unsupported ordering terms fall back to the row engine.
 
-Supported computed DOUBLE projections can also be ordered. A computed DOUBLE
-expression or projection alias may be the primary ordering key, followed by optional direct
-stored-column keys. Computed secondary keys and unsupported expressions retain
-the row engine. The eligible arithmetic and detailed ordering limits are in
+Supported computed DOUBLE expressions and projection aliases can be primary or
+secondary ordering keys, including hidden expressions. They can be combined with
+direct stored-column keys in full sorts, bounded top-N pages and WITH TIES.
+Projected and ordering calculations share a 64-step budget. Unsupported expressions
+and plans exceeding the budget retain the row engine. Retained computed values
+use pooled storage. The eligible arithmetic and detailed ordering limits are in
 [vectorized scans](SqlVectorizedScans.md).
 
 A bounded, non-percent `LIMIT` or `FETCH` without `WITH TIES` uses a heap when `limit + offset` is less than `int.MaxValue`. EXPLAIN reports `top n`. Unbounded ordering, `WITH TIES`, and bounds where `limit + offset` is at least `int.MaxValue` use an in-memory sort, reported as `sort`. Ordered percentages strictly between 0% and 100% sort in memory before applying the percentage. A 0% limit exits without scanning and 100% uses the unbounded path. The full sort retains rows in memory and can therefore grow with the input.

@@ -13,6 +13,8 @@ if (!await Smoke.VariantChecks.VerifyAsync().ConfigureAwait(false))
 
 await Smoke.ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.ComputedSecondaryChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.ParquetCollectionIdChecks.VerifyAsync().ConfigureAwait(false);
 
 if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))

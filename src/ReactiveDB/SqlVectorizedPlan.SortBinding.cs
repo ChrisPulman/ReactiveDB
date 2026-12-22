@@ -13,6 +13,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Ordering keys following the primary scan key.</summary>
     private SqlVectorizedSortKey[] _secondary = [];
 
+    /// <summary>Calculation slots for computed secondary keys in term order.</summary>
+    private int[] _secondarySteps = [];
+
     /// <summary>Whether ordering retains the entire result.</summary>
     private bool _fullSort;
 
@@ -35,14 +38,31 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         var secondary = terms.Length == 1 ? [] : new SqlVectorizedSortKey[terms.Length - 1];
+        List<int>? secondarySteps = null;
         for (var index = 1; index < terms.Length; index++)
         {
-            if (!mapping.TryGetValue(terms[index].Name, out var reader) || !TrySortKey(terms[index], reader, out secondary[index - 1]))
+            if (!mapping.TryGetValue(terms[index].Name, out var reader))
             {
                 return false;
             }
+
+            if (TrySortKey(terms[index], reader, out secondary[index - 1]))
+            {
+                continue;
+            }
+
+            var step = BindComputedOrder(terms[index], reader, names);
+            if (step < 0)
+            {
+                return false;
+            }
+
+            secondarySteps ??= [];
+            secondary[index - 1] = new(~secondarySteps.Count, SqlVectorizedKind.Double, terms[index]);
+            secondarySteps.Add(step);
         }
 
+        _secondarySteps = secondarySteps is null ? [] : [.. secondarySteps];
         _secondary = secondary;
         _fullSort = fullSort;
         _withTies = withTies;
@@ -63,15 +83,21 @@ internal sealed partial class SqlVectorizedPlan
             return true;
         }
 
-        if (order.Collation is not null || reader.Target is not SqlBinaryReader<T> expression)
-        {
-            return false;
-        }
-
         _scanOrder = order;
-        _orderStep = BindOrderStep(order.Name, names, expression);
+        _orderStep = BindComputedOrder(order, reader, names);
         return _orderStep >= 0;
     }
+
+    /// <summary>Binds numeric arithmetic at any position in the ordering.</summary>
+    /// <typeparam name="T">Mapped row type.</typeparam>
+    /// <param name="order">Requested ordering term.</param>
+    /// <param name="reader">Resolved expression.</param>
+    /// <param name="names">Visible output labels.</param>
+    /// <returns>Computed slot or minus one for scalar fallback.</returns>
+    private int BindComputedOrder<T>(SqlOrder order, Func<T, object?> reader, ReadOnlySpan<string> names) =>
+        order.Collation is null && reader.Target is SqlBinaryReader<T> expression
+            ? BindOrderStep(order.Name, names, expression)
+            : -1;
 
     /// <summary>Reuses a projected calculation or compiles an unprojected order term.</summary>
     /// <typeparam name="T">Mapped row type.</typeparam>
