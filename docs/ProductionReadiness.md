@@ -106,7 +106,7 @@ R18 adds [batch pattern and identity filters](SqlVectorizedScans.md#pattern-and-
 
 ### Ordered calculations
 
-R18 can order typed batches by supported DOUBLE expressions or their output aliases, including hidden and secondary keys, and project arithmetic over the retained page. Full sorts, top-N pages and WITH TIES are supported. Projection and ordering calculations share a 64-step budget, and retained computed values use pooled storage. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
+R18 supports [checked integer projections](SqlVectorizedScans.md#computed-numeric-projections) and retains integer precision through nested arithmetic until a floating-point operation requires conversion. It can order typed batches by supported integer and DOUBLE expressions or their output aliases, including hidden and secondary keys, and project arithmetic over the retained page. Full sorts, top-N pages and WITH TIES are supported. Projection and ordering calculations share a 64-step budget, and retained computed values use pooled storage. [Ordered scans](SqlVectorizedScans.md) describe the supported expressions and key types. [Hidden-key tests](../tests/ReactiveDB.Tests/SqlComputedHiddenOrderTests.cs) compare results with the row engine. Full ordering still retains all matching rows in memory.
 
 Eligible scans also lower typed literal `IN` and `NOT IN`, `NOT BETWEEN` and
 nested `NOT` with SQL null semantics. Supported membership inputs are direct

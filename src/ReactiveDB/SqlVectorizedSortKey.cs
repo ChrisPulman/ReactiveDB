@@ -54,7 +54,7 @@ internal readonly record struct SqlVectorizedSortKey(int Offset, SqlVectorizedKi
         };
     }
 
-    /// <summary>Compares computed double keys represented by their raw bits.</summary>
+    /// <summary>Compares computed integer keys or DOUBLE keys represented by their raw bits.</summary>
     /// <param name="left">First computed value, or null.</param>
     /// <param name="right">Second computed value, or null.</param>
     /// <returns>Relative key ordering, with zero for equal keys.</returns>
@@ -80,6 +80,8 @@ internal readonly record struct SqlVectorizedSortKey(int Offset, SqlVectorizedKi
             (left, right) = (right, left);
         }
 
-        return SqlVectorizedPlan.CompareDouble(BitConverter.Int64BitsToDouble(left.Value), BitConverter.Int64BitsToDouble(right.Value));
+        return Kind == SqlVectorizedKind.Double
+            ? SqlVectorizedPlan.CompareDouble(BitConverter.Int64BitsToDouble(left.Value), BitConverter.Int64BitsToDouble(right.Value))
+            : left.Value.CompareTo(right.Value);
     }
 }

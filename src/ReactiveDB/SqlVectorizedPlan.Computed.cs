@@ -4,7 +4,7 @@
 
 namespace ReactiveDB;
 
-/// <summary>Compiles arithmetic only when every intermediate has the same DOUBLE semantics as the row engine.</summary>
+/// <summary>Compiles arithmetic with the same numeric promotion semantics as the row engine.</summary>
 internal sealed partial class SqlVectorizedPlan
 {
     /// <summary>Bounds recursion and rented storage for expression trees.</summary>
@@ -18,6 +18,37 @@ internal sealed partial class SqlVectorizedPlan
 
     /// <summary>Gets a value indicating whether computed output buffers are needed.</summary>
     internal bool Computed => _outputs is not null;
+
+    /// <summary>Preserves literal precision until an operator selects floating point arithmetic.</summary>
+    /// <param name="value">Validated numeric literal.</param>
+    /// <returns>Constant instruction.</returns>
+    private static Calculation Constant(object value) => value switch
+    {
+        int number => new(null, -1, -1, SqlVectorizedKind.Int32, 0, number),
+        long number => new(null, -1, -1, SqlVectorizedKind.Int64, 0, number),
+        double number => new(null, -1, -1, SqlVectorizedKind.Double, number),
+        _ => new(null, -1, -1, null, SqlWideMath.ToDouble(value)),
+    };
+
+    /// <summary>Leaves fixed-point arithmetic to the row engine unless promoted to DOUBLE.</summary>
+    /// <param name="left">Left calculation kind.</param>
+    /// <param name="right">Right calculation kind.</param>
+    /// <param name="operation">Binary operator.</param>
+    /// <returns>The promoted type, or null for a scalar fallback.</returns>
+    private static SqlVectorizedKind? Promote(SqlVectorizedKind? left, SqlVectorizedKind? right, string operation)
+    {
+        if (operation == "/" || left == SqlVectorizedKind.Double || right == SqlVectorizedKind.Double)
+        {
+            return SqlVectorizedKind.Double;
+        }
+
+        if (left is null || right is null)
+        {
+            return null;
+        }
+
+        return left == SqlVectorizedKind.Int64 || right == SqlVectorizedKind.Int64 ? SqlVectorizedKind.Int64 : SqlVectorizedKind.Int32;
+    }
 
     /// <summary>Creates independent storage for each enumeration.</summary>
     /// <returns>Temporary storage or null for direct projections.</returns>
@@ -48,7 +79,7 @@ internal sealed partial class SqlVectorizedPlan
         return result >= 0;
     }
 
-    /// <summary>Requires floating point promotion at this node before accepting the operation.</summary>
+    /// <summary>Determines the numeric result kind before accepting the operation.</summary>
     /// <typeparam name="T">Source row.</typeparam>
     /// <param name="expression">Bound arithmetic expression.</param>
     /// <param name="depth">Current tree depth.</param>
@@ -67,17 +98,14 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         var right = BindInput(expression.Right, depth);
-        return right < 0 || !Promotes(left, right, expression.Operation)
-            ? -1
-            : AddStep(new(expression.Operation, left, right, true, 0));
-    }
+        if (right < 0)
+        {
+            return -1;
+        }
 
-    /// <summary>Checks promotion without changing checked integer subexpressions.</summary>
-    /// <param name="left">First instruction.</param>
-    /// <param name="right">Second instruction.</param>
-    /// <param name="operation">Operator.</param>
-    /// <returns>Whether SQL computes the result in double precision.</returns>
-    private bool Promotes(int left, int right, string operation) => operation == "/" || _steps![left].Floating || _steps[right].Floating;
+        var kind = Promote(_steps![left].Kind, _steps[right].Kind, expression.Operation);
+        return kind is null ? -1 : AddStep(new(expression.Operation, left, right, kind, 0));
+    }
 
     /// <summary>Resolves a child expression, a numeric literal or a verified stored selector.</summary>
     /// <typeparam name="T">Source row.</typeparam>
@@ -93,11 +121,22 @@ internal sealed partial class SqlVectorizedPlan
 
         if (reader.Target is SqlLiteralReader<T> { Value: int or long or double or decimal or ExactDecimal } literal)
         {
-            return AddStep(new(null, -1, -1, literal.Value is double, SqlWideMath.ToDouble(literal.Value)));
+            return AddStep(Constant(literal.Value));
         }
 
         var slot = Slot(reader, false);
-        return slot < 0 ? -1 : AddStep(new(null, slot, -1, _columns[slot].Kind == SqlVectorizedKind.Double, 0));
+        if (slot < 0)
+        {
+            return -1;
+        }
+
+        var sourceKind = _columns[slot].Kind switch
+        {
+            SqlVectorizedKind.Int64 or SqlVectorizedKind.UInt32 => SqlVectorizedKind.Int64,
+            SqlVectorizedKind.Double => SqlVectorizedKind.Double,
+            _ => SqlVectorizedKind.Int32,
+        };
+        return AddStep(new(null, slot, -1, sourceKind, 0));
     }
 
     /// <summary>Appends a bounded instruction.</summary>
@@ -118,7 +157,8 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="Operation">Operator or null for an input.</param>
     /// <param name="Left">Left operand or source slot, negative for literals.</param>
     /// <param name="Right">Right operand.</param>
-    /// <param name="Floating">Whether this value promotes arithmetic to DOUBLE.</param>
+    /// <param name="Kind">Normalized numeric kind, or null for a decimal literal requiring DOUBLE promotion.</param>
     /// <param name="Literal">Numeric constant converted once at bind time.</param>
-    internal readonly record struct Calculation(string? Operation, int Left, int Right, bool Floating, double Literal);
+    /// <param name="Integer">Exact integer literal value.</param>
+    internal readonly record struct Calculation(string? Operation, int Left, int Right, SqlVectorizedKind? Kind, double Literal, long Integer = 0);
 }
