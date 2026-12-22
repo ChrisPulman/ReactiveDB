@@ -17,6 +17,15 @@ internal static class SqlFillCoordinate
         DateTime date => date.Ticks,
         DateTimeOffset date => date.UtcTicks,
         DateOnly date => date.DayNumber,
+        TimeOnly time => time.Ticks,
+        TimeSpan duration => duration.Ticks,
+        NanosecondTimestamp nano => (decimal)nano.NanosecondsSinceUnixEpoch,
+        Interval interval => SqlFillInterval.Coordinate(interval),
+        TimeWithOffset clock => SqlFillOffset.Coordinate(clock),
+        Int128 signed => (decimal)signed,
+        UInt128 unsigned => (decimal)unsigned,
+        System.Numerics.BigInteger integer => (decimal)integer,
+        ExactDecimal number => number.ToDecimal(),
         _ => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
     };
 }
