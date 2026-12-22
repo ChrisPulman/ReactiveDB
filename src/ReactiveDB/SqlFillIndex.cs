@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-
 namespace ReactiveDB;
 
 /// <summary>Execution-local cached samples and sorted partition anchors.</summary>
@@ -23,7 +21,10 @@ internal sealed class SqlFillIndex<T>(Func<T, object?> value, Func<T, object?> o
     private decimal?[] _coordinates = [];
 
     /// <summary>Distinct ordered anchors.</summary>
-    private KeyValuePair<decimal, object>[] _anchors = [];
+    private int[] _anchors = [];
+
+    /// <summary>Count of distinct coordinates in the reusable prefix.</summary>
+    private int _count;
 
     /// <summary>Evaluates one position with binary anchor lookup.</summary>
     /// <param name="frame">Current frame.</param>
@@ -42,17 +43,17 @@ internal sealed class SqlFillIndex<T>(Func<T, object?> value, Func<T, object?> o
             return original;
         }
 
-        if (_coordinates[position] is not { } x || _anchors.Length <= 1)
+        if (_coordinates[position] is not { } x || _count <= 1)
         {
             return null;
         }
 
         var lower = 0;
-        var upper = _anchors.Length;
+        var upper = _count;
         while (lower < upper)
         {
             var middle = lower + ((upper - lower) >> 1);
-            if (_anchors[middle].Key <= x)
+            if (_coordinates[_anchors[middle]] <= x)
             {
                 lower = middle + 1;
             }
@@ -62,12 +63,17 @@ internal sealed class SqlFillIndex<T>(Func<T, object?> value, Func<T, object?> o
             }
         }
 
-        var right = Math.Clamp(lower, 1, _anchors.Length - 1);
+        var right = Math.Clamp(lower, 1, _count - 1);
         var a = _anchors[right - 1];
         var b = _anchors[right];
-        var y = Convert.ToDecimal(a.Value, CultureInfo.InvariantCulture);
-        var result = y + ((Convert.ToDecimal(b.Value, CultureInfo.InvariantCulture) - y) * ((x - a.Key) / (b.Key - a.Key)));
-        return Convert.ChangeType(result, a.Value.GetType(), CultureInfo.InvariantCulture);
+        if (_coordinates[a] == x)
+        {
+            return _values[a];
+        }
+
+        return _coordinates[b] == x
+            ? _values[b]
+            : new SqlFillValue(x, _coordinates[a]!.Value, _coordinates[b]!.Value).Interpolate(_values[a]!, _values[b]!);
     }
 
     /// <summary>Evaluates each input expression once and sorts distinct anchors.</summary>
@@ -77,7 +83,10 @@ internal sealed class SqlFillIndex<T>(Func<T, object?> value, Func<T, object?> o
         var length = frame.End - frame.Start;
         _values = new object?[length];
         _coordinates = new decimal?[length];
-        var anchors = new SortedDictionary<decimal, object>();
+        var anchors = new int[length];
+        var count = 0;
+        var ascending = true;
+        decimal? previous = null;
         for (var i = 0; i < length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -91,14 +100,52 @@ internal sealed class SqlFillIndex<T>(Func<T, object?> value, Func<T, object?> o
 
             var coordinate = SqlFillCoordinate.Read(key);
             _coordinates[i] = coordinate;
-            if (sample is not null)
+            if (sample is null)
             {
-                _ = anchors.TryAdd(coordinate, sample);
+                continue;
             }
+
+            if (previous > coordinate)
+            {
+                ascending = false;
+            }
+
+            previous = coordinate;
+            anchors[count] = i;
+            count++;
         }
 
-        _anchors = new KeyValuePair<decimal, object>[anchors.Count];
-        anchors.CopyTo(_anchors, 0);
+        if (!ascending)
+        {
+            Array.Resize(ref anchors, count);
+            AsyncWork.Sort(anchors, Compare, token);
+        }
+
+        var distinct = 0;
+        for (var i = 0; i < count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (distinct != 0 && _coordinates[anchors[i]] == _coordinates[anchors[distinct - 1]])
+            {
+                continue;
+            }
+
+            anchors[distinct] = anchors[i];
+            distinct++;
+        }
+
+        _count = distinct;
+        _anchors = anchors;
         _start = frame.Start;
+    }
+
+    /// <summary>Breaks coordinate ties by partition position to retain the first sample.</summary>
+    /// <param name="left">First position.</param>
+    /// <param name="right">Second position.</param>
+    /// <returns>Stable anchor order.</returns>
+    private int Compare(int left, int right)
+    {
+        var comparison = _coordinates[left]!.Value.CompareTo(_coordinates[right]!.Value);
+        return comparison != 0 ? comparison : left.CompareTo(right);
     }
 }

@@ -29,7 +29,7 @@ internal sealed class SqlWindowProjection<T>
     private readonly SqlWindowSort<T>? _sort;
 
     /// <summary>Optional post-window predicate.</summary>
-    private readonly Func<Dictionary<string, object?>, bool?>? _qualify;
+    private readonly Func<(T Source, Dictionary<string, object?> Result), bool?>? _qualify;
 
     /// <summary>Initializes a new instance of the <see cref="SqlWindowProjection{T}"/> class.</summary>
     /// <param name="names">Column expressions replaced by output labels.</param>
@@ -84,9 +84,15 @@ internal sealed class SqlWindowProjection<T>
             return;
         }
 
-        queries?.Map(outputs);
-        _qualify = new SqlPredicate<Dictionary<string, object?>>(
-            new SqlExpression<Dictionary<string, object?>>(qualify, outputs, true) { Outer = outer },
+        var bindings = SourceBindings(columns);
+        foreach (var output in outputs)
+        {
+            bindings[output.Key] = row => output.Value(row.Result);
+        }
+
+        queries?.Map(bindings);
+        _qualify = new SqlPredicate<(T Source, Dictionary<string, object?> Result)>(
+            new SqlExpression<(T Source, Dictionary<string, object?> Result)>(qualify, bindings, true) { Outer = outer },
             SqlComparison.Values,
             false).Bind();
     }
@@ -149,36 +155,41 @@ internal sealed class SqlWindowProjection<T>
 
         Project(rows, results, token);
 
-        results = _sort?.Apply(rows, results, token) ?? results;
-
         if (_qualify is not null)
         {
-            Qualify(results, _qualify, token);
+            Qualify(rows, results, _qualify, token);
         }
 
-        return results;
+        return _sort?.Apply(rows, results, token) ?? results;
     }
 
     /// <summary>Retains qualifying outputs in order, observing cancellation before each predicate.</summary>
+    /// <param name="rows">Source rows kept in step with the outputs.</param>
     /// <param name="results">Mutable outputs.</param>
     /// <param name="qualify">Post-window predicate.</param>
     /// <param name="token">Query cancellation.</param>
-    private static void Qualify(List<Dictionary<string, object?>> results, Func<Dictionary<string, object?>, bool?> qualify, CancellationToken token)
+    private static void Qualify(
+        List<T> rows,
+        List<Dictionary<string, object?>> results,
+        Func<(T Source, Dictionary<string, object?> Result), bool?> qualify,
+        CancellationToken token)
     {
         var kept = 0;
         for (var index = 0; index < results.Count; index++)
         {
             token.ThrowIfCancellationRequested();
             var row = results[index];
-            if (qualify(row) != true)
+            if (qualify((rows[index], row)) != true)
             {
                 continue;
             }
 
+            rows[kept] = rows[index];
             results[kept] = row;
             kept++;
         }
 
+        rows.RemoveRange(kept, rows.Count - kept);
         results.RemoveRange(kept, results.Count - kept);
     }
 
