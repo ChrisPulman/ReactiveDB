@@ -8,6 +8,15 @@ namespace ReactiveDB;
 /// <typeparam name="T">Window input row.</typeparam>
 internal sealed class SqlOrderedRank<T>
 {
+    /// <summary>Bucket distribution function.</summary>
+    private const string Tile = "NTILE";
+
+    /// <summary>Cumulative distribution function.</summary>
+    private const string Cumulative = "CUME_DIST";
+
+    /// <summary>Percent rank function.</summary>
+    private const string Percent = "PERCENT_RANK";
+
     /// <summary>First sorted position of the current partition.</summary>
     private int _start = -1;
 
@@ -36,16 +45,16 @@ internal sealed class SqlOrderedRank<T>
         SqlCorrelation? outer,
         out string declaration)
     {
-        var tile = kind == "NTILE";
-        if (kind is "DENSE_RANK" or "RANK_DENSE" || ordering.Length == 0 || tile == string.IsNullOrWhiteSpace(arguments))
+        var tile = kind == Tile;
+        if (!Supported(kind) || ordering.Length == 0 || tile == string.IsNullOrWhiteSpace(arguments))
         {
             throw new FormatException("Invalid ordered ranking arguments.");
         }
 
         var buckets = tile ? SqlWindowOrdinal.Bind(arguments, columns, outer) : null;
         var terms = SqlOrderedValues<T>.Bind(ordering, columns, string.Empty, false, outer: outer);
-        var peers = kind is not ("ROW_NUMBER" or "NTILE");
-        declaration = kind is "PERCENT_RANK" or "CUME_DIST" ? "DOUBLE" : "BIGINT";
+        var peers = kind is not ("ROW_NUMBER" or Tile);
+        declaration = kind is Percent or Cumulative ? "DOUBLE" : "BIGINT";
         return token =>
         {
             var state = new SqlOrderedRank<T>();
@@ -59,6 +68,8 @@ internal sealed class SqlOrderedRank<T>
                 return state.Evaluate(frame, kind, buckets);
             });
         };
+
+        static bool Supported(string name) => name is "ROW_NUMBER" or "RANK" or Percent or Cumulative or Tile;
     }
 
     /// <summary>Indexes the partition once using either peer ranks or stable row positions.</summary>
@@ -96,7 +107,7 @@ internal sealed class SqlOrderedRank<T>
             return null;
         }
 
-        var threshold = _positions[frame.Position - _start] + (kind == "CUME_DIST" ? 1 : 0);
+        var threshold = _positions[frame.Position - _start] + (kind == Cumulative ? 1 : 0);
         var count = _index.Less(frame.Lower - _start, frame.Upper - _start, threshold);
         var gap = frame.Gap;
         if (gap.Start < gap.End)
@@ -110,9 +121,9 @@ internal sealed class SqlOrderedRank<T>
 
         return kind switch
         {
-            "PERCENT_RANK" => length == 1 ? 0D : (double)count / (length - 1),
-            "CUME_DIST" => (double)count / length,
-            "NTILE" => (object)SqlWindowCall<T>.Frame.Tile(buckets!(frame.At(frame.Position)), length, Math.Min(count, length - 1)),
+            Percent => length == 1 ? 0D : (double)count / (length - 1),
+            Cumulative => (double)count / length,
+            Tile => (object)SqlWindowCall<T>.Frame.Tile(buckets!(frame.At(frame.Position)), length, Math.Min(count, length - 1)),
             _ => count + 1L,
         };
     }
