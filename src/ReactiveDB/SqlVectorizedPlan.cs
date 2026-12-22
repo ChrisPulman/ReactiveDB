@@ -144,7 +144,8 @@ internal sealed partial class SqlVectorizedPlan
     {
         token.ThrowIfCancellationRequested();
         using var scan = new SqlVectorizedScan([.. _columns]);
-        using var run = new Run(_columns.Count, _buffers + (_localFilters is null ? 0 : 1), _key >= 0, _filter is not null);
+        var stateSlots = _key >= 0 || _items.Exists(static item => item.Slot >= 0) ? _columns.Count : 0;
+        using var run = new Run(stateSlots, _buffers + (_localFilters is null ? 0 : 1), _key >= 0, _filter is not null);
         await using var cursor = source.GetAsyncEnumerator(token);
         bool more;
         do
@@ -600,12 +601,24 @@ internal sealed partial class SqlVectorizedPlan
         internal Run(int slots, int buffers, bool grouped, bool filtered)
         {
             Selection = filtered ? ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity) : [];
-            Integers = grouped ? [] : new Int64Aggregate[slots];
-            Reals = grouped ? [] : new DoubleAggregate[slots];
-            Extrema = grouped ? [] : new SqlDoubleExtrema[slots];
-            Sums = grouped ? [] : new decimal[slots];
-            Counts = grouped ? [] : new long[slots];
-            Scratch = new int[buffers][];
+            if (!grouped && slots != 0)
+            {
+                Integers = new Int64Aggregate[slots];
+                Reals = new DoubleAggregate[slots];
+                Extrema = new SqlDoubleExtrema[slots];
+                Sums = new decimal[slots];
+                Counts = new long[slots];
+            }
+            else
+            {
+                Integers = [];
+                Reals = [];
+                Extrema = [];
+                Sums = [];
+                Counts = [];
+            }
+
+            Scratch = buffers == 0 ? [] : new int[buffers][];
             for (var index = 0; index < buffers; index++)
             {
                 Scratch[index] = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);

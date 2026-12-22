@@ -65,6 +65,23 @@ SQL three-valued logic applies. A null input yields unknown for membership or a 
 
 DOUBLE membership follows SQL numeric equality. Values representable in the decimal comparison domain are normalized using the target runtime, while non-finite and out-of-domain floating values use the applicable floating comparison rules. Text membership is ordinal and case-sensitive. Unsupported input types, literal conversions, expressions, collations or subqueries retain the row engine. Use `EXPLAIN` to check whether a particular predicate was lowered.
 
+## Comparisons between columns
+
+Supported unquoted column names from the same table can be compared with `=`, `<>`, `!=`, `<`, `<=`, `>` or `>=`. INTEGER and BIGINT pairs use integer lanes. Dense integer comparisons can use SIMD. DOUBLE pairs and mixed supported numeric pairs use typed numeric lanes and retain the row engine's numeric comparison rules. VARCHAR and TEXT pairs use ordinal, case-sensitive text lanes with SQL binary ordering. Null in either operand makes an ordinary comparison unknown, so that row is not selected by the comparison alone. Unsupported types, expressions or collations use the row engine.
+
+```sql
+SELECT device_id, temperature, minimum, maximum FROM sensor_readings
+WHERE temperature >= minimum AND temperature <= maximum;
+```
+
+`IS DISTINCT FROM` and `IS NOT DISTINCT FROM` also accept supported column pairs. Two nulls are not distinct, and exactly one null is distinct. `BETWEEN` and `NOT BETWEEN` can use supported column bounds, including a column on one side and a compatible literal on the other. Bounds are inclusive. A range is evaluated as the conjunction of its lower and upper comparisons under SQL three-valued logic. A false comparison can make the conjunction false even when the other comparison is unknown. Negation preserves unknown.
+
+```sql
+SELECT device_id FROM sensor_readings
+WHERE temperature BETWEEN minimum AND maximum
+  AND site IS DISTINCT FROM previous_site;
+```
+
 ## Pattern and null-safe filters
 
 A direct binary text column can use a quoted constant with `LIKE`, `ILIKE`, `GLOB` (also spelled `~~~`) or `SIMILAR TO`. Negation excludes null inputs. For `LIKE` and `ILIKE`, a quoted `ESCAPE` can be empty or contain one Unicode scalar. A percent sign matches zero or more scalars, and an underscore consumes exactly one.
@@ -207,6 +224,13 @@ SELECT site,
 FROM sensor_readings
 WHERE device_id > 0
 GROUP BY site;
+```
+
+Column comparisons, null-safe comparisons and dynamic `BETWEEN` bounds also work inside supported aggregate filters.
+
+```sql
+SELECT site, COUNT(*) FILTER (WHERE temperature BETWEEN minimum AND maximum)
+FROM sensor_readings GROUP BY site;
 ```
 
 A false or unknown aggregate filter does not contribute to that aggregate. For an empty filtered group, `COUNT` returns zero and `SUM`, `AVG`, `MIN` and `MAX` return null. `EXPLAIN` reports `scan, filter, aggregate filter, grouped aggregate` for the example when it is lowered. Without a query-level `WHERE`, the label omits `filter`. Unsupported predicates, computed aggregate arguments and unsupported reductions fall back to the row engine for the query.

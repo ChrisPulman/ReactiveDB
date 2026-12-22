@@ -6,7 +6,7 @@ using System.Globalization;
 
 namespace ReactiveDB;
 
-/// <summary>Numeric column-versus-constant comparisons joined by conjunctions and disjunctions, evaluated as batch selections.</summary>
+/// <summary>Column and literal comparisons joined by conjunctions and disjunctions, evaluated as batch selections.</summary>
 /// <remarks>Selections stay in ascending physical order without repeats, so a disjunction merges two selections.</remarks>
 internal sealed partial class SqlVectorizedPredicate
 {
@@ -40,11 +40,18 @@ internal sealed partial class SqlVectorizedPredicate
     /// <summary>Constant-set membership for an IN or NOT IN leaf.</summary>
     private readonly SqlVectorMembership? _membership;
 
+    /// <summary>Bound comparison between two stored columns.</summary>
+    private readonly SqlPairSelection? _pair;
+
     /// <summary>Bound text pattern.</summary>
     private readonly SqlPatternSelection? _pattern;
 
     /// <summary>Required validity for IS NULL or IS NOT NULL.</summary>
     private readonly bool? _valid;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for column pairs.</summary>
+    /// <param name="pair">Bound columns and comparison.</param>
+    private SqlVectorizedPredicate(SqlPairSelection pair) => _pair = pair;
 
     /// <summary>Initializes a new instance of the <see cref="SqlVectorizedPredicate"/> class for pattern matching.</summary>
     /// <param name="slot">Text column slot.</param>
@@ -113,6 +120,11 @@ internal sealed partial class SqlVectorizedPredicate
     {
         if (_left is null)
         {
+            if (_pair is not null)
+            {
+                return _pair.Filter(scan, input, destination, mode, token);
+            }
+
             if (_pattern is not null)
             {
                 return _pattern.Filter(scan.Texts(_slot), input, destination, token);
@@ -382,6 +394,15 @@ internal sealed partial class SqlVectorizedPredicate
             return left;
         }
 
+        /// <summary>Checks whether a token can name a column instead of a literal constant.</summary>
+        /// <param name="operand">Right operand.</param>
+        /// <returns>Whether to attempt column binding.</returns>
+        private static bool IsColumnCandidate(string operand) =>
+            operand.Length != 0 && (char.IsAsciiLetter(operand[0]) || operand[0] == '_')
+            && !operand.Equals("NULL", StringComparison.OrdinalIgnoreCase)
+            && !operand.Equals("TRUE", StringComparison.OrdinalIgnoreCase)
+            && !operand.Equals("FALSE", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>Reads an integer constant token.</summary>
         /// <param name="token">Identifier, integer or symbol token.</param>
         /// <param name="value">Parsed value.</param>
@@ -506,7 +527,7 @@ internal sealed partial class SqlVectorizedPredicate
             return new(left, right, false, fused ? -1 : Reserve(1));
         }
 
-        /// <summary>Parses a column compared with a number in either order, or a column BETWEEN two numbers.</summary>
+        /// <summary>Parses comparisons and range tests with column or literal operands.</summary>
         /// <param name="negated">Whether to complement the leaf operation.</param>
         /// <returns>Predicate.</returns>
         private SqlVectorizedPredicate Compare(bool negated)
@@ -568,7 +589,13 @@ internal sealed partial class SqlVectorizedPredicate
                 return new(slot, !inverse);
             }
 
-            var comparison = Leaf(slot, inverse ? VectorComparison.Equal : VectorComparison.NotEqual, literal);
+            var operation = inverse ? VectorComparison.Equal : VectorComparison.NotEqual;
+            if (Pair(slot, operation, literal, true) is { } pair)
+            {
+                return pair;
+            }
+
+            var comparison = Leaf(slot, operation, literal);
             return inverse ? comparison : Combine(comparison, new(slot, false), true);
         }
 
@@ -610,6 +637,11 @@ internal sealed partial class SqlVectorizedPredicate
         private SqlVectorizedPredicate Leaf(int slot, VectorComparison comparison, string literal)
         {
             _failed |= slot < 0;
+            if (Pair(slot, comparison, literal, false) is { } pair)
+            {
+                return pair;
+            }
+
             if (slot >= 0 && textColumn?.Invoke(slot) == true)
             {
                 return TextLeaf(slot, comparison, literal);
@@ -635,6 +667,30 @@ internal sealed partial class SqlVectorizedPredicate
             var quoted = literal.Length >= 2 && literal[0] == '\'' && literal[^1] == '\'';
             _failed |= !quoted;
             return new(slot, comparison, quoted ? SqlStringLiteral.Read(literal) : string.Empty);
+        }
+
+        /// <summary>Resolves the right identifier through the same verified selector map as the left.</summary>
+        /// <param name="slot">Left column.</param>
+        /// <param name="comparison">Normalized comparison.</param>
+        /// <param name="operand">Candidate identifier.</param>
+        /// <param name="identity">Compare nulls as values.</param>
+        /// <returns>A pair comparison or null for literal binding.</returns>
+        private SqlVectorizedPredicate? Pair(int slot, VectorComparison comparison, string operand, bool identity)
+        {
+            if (slot < 0 || !IsColumnCandidate(operand))
+            {
+                return null;
+            }
+
+            var other = resolve(operand);
+            if (other < 0)
+            {
+                return null;
+            }
+
+            var text = textColumn?.Invoke(slot) == true;
+            _failed |= text != (textColumn?.Invoke(other) == true);
+            return new(new SqlPairSelection(slot, other, comparison, identity, text, real?.Invoke(slot) == true, real?.Invoke(other) == true));
         }
 
         /// <summary>Reads a numeric token or an explicit DOUBLE string cast.</summary>
