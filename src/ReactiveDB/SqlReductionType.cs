@@ -40,6 +40,12 @@ internal static class SqlReductionType
         "AVG", "VAR_POP", "VARIANCE_POP", "VAR_SAMP", "VAR_SAMPLE", "VARIANCE", "STDDEV_POP", "STDDEV_SAMP", "STDDEV", "SEM",
     }.ToFrozenSet(StringComparer.Ordinal);
 
+    /// <summary>Declared inputs preserved by bitwise reductions.</summary>
+    private static readonly FrozenSet<string> BitInputs = new[]
+    {
+        "TINYINT", "SMALLINT", "INTEGER", "BIGINT", Wide, "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "UHUGEINT", "BIGNUM", "BIT",
+    }.ToFrozenSet(StringComparer.Ordinal);
+
     /// <summary>Sum result carriers for scalar numeric declarations.</summary>
     private static readonly FrozenDictionary<string, string> Sums = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -68,6 +74,11 @@ internal static class SqlReductionType
         if (Fixed.TryGetValue(operation, out var result))
         {
             return result;
+        }
+
+        if (input is not null && SqlBitAggregate.Supports(operation))
+        {
+            return BitInputs.Contains(SqlCast.ScalarName(input)!) ? input : null;
         }
 
         if (input is null || (operation != "SUM" && !Floating.Contains(operation)))

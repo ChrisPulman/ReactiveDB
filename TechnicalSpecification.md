@@ -2018,6 +2018,12 @@ For an integral shift count `k`, the bit at output index `i` comes from index `i
 
 `bit_count(I)` counts set bits in fixed-width operands, including sign bits. Thus `bit_count(-1::TINYINT)` is 8 and `bit_count(-1::BIGINT)` is 64. For UHUGEINT it counts the 128-bit unsigned value and returns a SMALLINT (`short`); for BIGNUM it counts bits in the absolute magnitude and returns an INTEGER (`int`). BIT overloads belong to the bit-string type contract and share the name through normal overload resolution. A null input to a binary bit operator yields null.
 
+For binary `&`, `|` and `xor`, UHUGEINT combined with an unsigned integral operand uses UInt128 and returns UHUGEINT. UHUGEINT combined with a signed integral operand, or any operation with a BIGNUM operand, uses BigInteger and returns BIGNUM. BIGNUM results are subject to the 100,000-decimal-digit limit.
+
+When either operand of an integer shift is UHUGEINT or BIGNUM, preserve the left operand's carrier as the result type. A left shift with a negative left operand or negative count overflows. An oversized left shift of a nonzero value overflows, while shifting zero yields zero. A right shift with a negative count yields zero. A fixed-width right shift by at least the carrier width yields zero. BIGNUM right shifts sign-extend. Check counts at their full width before conversion and enforce the 100,000-decimal-digit BIGNUM result limit. Packed BIT shifts continue to reject negative counts as specified in §11.4.1.
+
+For `bitstring_agg`, compare integral values and explicit bounds at their full width, including UHUGEINT and BIGNUM, before deriving positions or checking the output allocation. Reject out-of-range values and ranges that cannot be represented or allocated without narrowing or wrapping their positions.
+
 ### 11.5 Comparisons, logic and conditional expressions
 
 **Target.** `=`, `==`, `<>`, `!=`, `<`, `<=`, `>` and `>=` yield nullable BOOLEAN after common-type comparison. Ordinary comparisons involving null yield null. `IS NULL`, `IS NOT NULL`, `IS DISTINCT FROM` and `IS NOT DISTINCT FROM` yield nonnull BOOLEAN. Distinctness considers two nulls equal. Numeric comparisons preserve exact integer and decimal values without converting all keys to DOUBLE. NaNs compare equal to each other and sort above all finite values and infinities. Positive and negative zero compare equal.
@@ -2091,6 +2097,7 @@ Session setting accessors, variables, dynamic query execution and environment id
 
 - **MATH-15** Exercise extended `abs`, rounding, `even`, `sign` and finite predicates on values above 2^53, negative BIGNUM values and UHUGEINT boundaries. Check exact results, preserved types, null propagation and checked UHUGEINT overflow.
 - **MATH-16** Verify `bit_count` for the UHUGEINT maximum and positive and negative BIGNUM magnitudes, including result types. Check UHUGEINT GCD/LCM result types and LCM overflow, mixed integral promotion to BIGNUM, and exact extended binomial and factorial results. Test factorial 25,205 and 25,206, postfix `!`, and the 100,000-digit BIGNUM ceiling.
+- **MATH-17** Check extended bitwise promotion for UHUGEINT with unsigned and signed operands and for BIGNUM. Verify shift result carriers, negative and oversized counts, left-shift overflow, sign-extending BIGNUM right shifts, packed BIT negative-count rejection and the BIGNUM digit limit. Exercise `bitstring_agg` with full-width values and bounds, including ranges and positions that cannot be allocated.
 
 ## Chapter 12 Text, binary, regex and path functions
 

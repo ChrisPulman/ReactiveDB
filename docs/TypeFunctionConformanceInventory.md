@@ -70,6 +70,10 @@ Extended integer numeric functions preserve `UInt128` or `BigInteger` for `ABS`,
 
 ## Bit sequences
 
+### Wide integer bit operations (R15)
+
+[Wide integer bit operations](WideIntegerBits.md) cover unsigned 128-bit and arbitrary precision operators, shifts, grouped, list and window reductions, and packed position ranges. The WideBit tests check mixed signedness, oversized counts, decimal limits, empty result schemas and durable round trips. This closes the extended bit operations case in MATH-17. The broader R15 conformance review remains open.
+
 [Bit sequence functions](bit-sequence-functions.md) document the packed `BIT`/`BITSTRING` type, conversions, typed C# results, durable SQL cell representation, bitwise operators and grouped, list and windowed bitwise reductions. `BITSTRING`, `SET_BIT`, `BITSTRING_AGG`, and `LIST_BITSTRING_AGG` return `BitString` instead of legacy strings. BIT bitwise operations preserve logical length and require equal lengths for binary operations and reductions; NULL values propagate in scalar operations and are ignored by reductions. The existing `TimezoneNamesTests` cover [zone catalog inspection](TimezoneNames.md).
 
 [Tuple and union columns](tuple-union-columns.md) support recursive declarations, conversion, metadata, ordering and structural key comparison. `SqlTaggedRecoveryTests` covers journal and checkpoint replay, including deletion and reinsertion of equal composite keys. `SqlTaggedStorageTests` covers invalid stored shapes and union tags.
