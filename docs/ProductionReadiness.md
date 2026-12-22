@@ -214,6 +214,10 @@ with R18. Known limits are listed in the optimization guide.
 | --- | --- | --- |
 | R25 | Complete release acceptance ([#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)) | Review all remaining tasks and recorded evidence against the requested scope. Resolve release-blocking defects, verify a clean checkout and package, and publish accurate support, compatibility and known-limit documentation before declaring production readiness. |
 
+### Paired sensor thresholds
+
+R18 [column comparisons](SqlVectorizedScans.md#comparisons-between-columns) now evaluate a reading against thresholds stored in the same row. Batch filters support nullable numeric and binary text pairs, inclusive range bounds and null-safe equality. Dense integer pairs can use SIMD. Unsupported expressions retain row execution. R18 remains open for the other execution paths.
+
 ### Computed SQL projections
 
 R18 now evaluates eligible [DOUBLE arithmetic](SqlVectorizedScans.md#computed-numeric-projections)

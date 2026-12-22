@@ -57,7 +57,7 @@ public sealed class SqlVectorizedPredicateTests
     [Arguments("a IS NOT")]
     [Arguments("z IS NULL")]
     [Arguments("a >")]
-    [Arguments("a > b")]
+    [Arguments("a + 1 > b")]
     [Arguments("1 > 2")]
     [Arguments("1 > z")]
     [Arguments("z > 1")]
