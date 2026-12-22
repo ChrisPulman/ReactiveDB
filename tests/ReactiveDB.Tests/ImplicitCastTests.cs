@@ -109,7 +109,7 @@ public sealed class ImplicitCastTests
     public async Task Errors()
     {
         string[] queries = ["SELECT can_cast_implicitly()", "SELECT can_cast_implicitly(1)", "SELECT can_cast_implicitly(1,2,3)",
-            "SELECT can_cast_implicitly(abs(1),2)", "SELECT can_cast_implicitly(1,abs(2))"];
+            "SELECT can_cast_implicitly(abs(1.5),2)", "SELECT can_cast_implicitly(1,abs(2.5))"];
         foreach (var sql in queries)
         {
             await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();

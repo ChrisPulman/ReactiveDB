@@ -10,6 +10,24 @@ namespace ReactiveDB;
 /// <summary>Checked integral arithmetic functions.</summary>
 internal static class SqlIntegerMath
 {
+    /// <summary>Factorial operation name.</summary>
+    private const string FactorialName = "FACTORIAL";
+
+    /// <summary>Binomial operation name.</summary>
+    private const string BinomialName = "BINOM";
+
+    /// <summary>Extended integer declaration.</summary>
+    private const string BigNumberType = "BIGNUM";
+
+    /// <summary>Unsigned wide integer declaration.</summary>
+    private const string UnsignedWideType = "UHUGEINT";
+
+    /// <summary>Signed wide integer declaration.</summary>
+    private const string WideType = "HUGEINT";
+
+    /// <summary>Integer declarations with stable runtime representations.</summary>
+    private static readonly HashSet<string> IntegerTypes = ["TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", WideType, UnsignedWideType, BigNumberType];
+
     /// <summary>All factorials representable by the signed 128-bit result type.</summary>
     private static readonly object[] Factorials = CreateFactorials();
 
@@ -21,7 +39,7 @@ internal static class SqlIntegerMath
     /// <exception cref="FormatException">Invalid arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
-        var factorial = name == "FACTORIAL";
+        var factorial = name == FactorialName;
         if (!IsIntegerFunction(name))
         {
             return SqlBitStrings.Bind(name, args);
@@ -35,13 +53,14 @@ internal static class SqlIntegerMath
 
         if (factorial)
         {
-            return row => Factorial(args[0](row));
+            return SqlDeclaredReader<T>.Bind(row => Factorial(args[0](row)), ResultType(name, args));
         }
 
         var lcm = name is "LCM" or "LEAST_COMMON_MULTIPLE";
-        return name == "BINOM"
+        Func<T, object?> read = name == BinomialName
             ? row => SqlBinomial.Calculate(args[0](row), args[1](row))
             : row => Binary(args[0](row), args[1](row), lcm);
+        return SqlDeclaredReader<T>.Bind(read, ResultType(name, args));
     }
 
     /// <summary>Computes factorial within signed 128-bit range.</summary>
@@ -69,10 +88,62 @@ internal static class SqlIntegerMath
         return Factorials[(int)number];
     }
 
+    /// <summary>Determines stable result widths from known integer operand declarations.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Integer operation.</param>
+    /// <param name="args">Operand readers.</param>
+    /// <returns>A proven result declaration, or null for dynamic operands.</returns>
+    private static string? ResultType<T>(string name, List<Func<T, object?>> args)
+    {
+        var first = SqlCast.ScalarDeclaration(args[0]);
+        var second = args.Count == 1 ? first : SqlCast.ScalarDeclaration(args[1]);
+        if (!KnownInteger(first) || !KnownInteger(second))
+        {
+            return null;
+        }
+
+        if (name == FactorialName)
+        {
+            return Extended(first) ? BigNumberType : WideType;
+        }
+
+        return BinaryType(name, first!, second!);
+    }
+
+    /// <summary>Determines a result declaration for two known integer operands.</summary>
+    /// <param name="name">Operation name.</param>
+    /// <param name="first">First declaration.</param>
+    /// <param name="second">Second declaration.</param>
+    /// <returns>The runtime result declaration.</returns>
+    private static string BinaryType(string name, string first, string second)
+    {
+        if (name != BinomialName && first == UnsignedWideType && second == UnsignedWideType)
+        {
+            return UnsignedWideType;
+        }
+
+        if (Extended(first) || Extended(second))
+        {
+            return BigNumberType;
+        }
+
+        return name == BinomialName || first == WideType || second == WideType ? WideType : "BIGINT";
+    }
+
+    /// <summary>Recognizes exact integer declarations with predictable runtime representations.</summary>
+    /// <param name="declaration">Operand SQL declaration.</param>
+    /// <returns>Whether the declaration is a supported integer type.</returns>
+    private static bool KnownInteger(string? declaration) => declaration is not null && IntegerTypes.Contains(declaration);
+
+    /// <summary>Recognizes declarations using extended arithmetic.</summary>
+    /// <param name="declaration">Known integer declaration.</param>
+    /// <returns>Whether runtime dispatch uses extended integers.</returns>
+    private static bool Extended(string? declaration) => declaration is BigNumberType or UnsignedWideType;
+
     /// <summary>Identifies integral arithmetic names.</summary>
     /// <param name="name">Function name.</param>
     /// <returns>Whether the name is handled here.</returns>
-    private static bool IsIntegerFunction(string name) => name is "FACTORIAL" or "BINOM" or "GCD" or "LCM" or "GREATEST_COMMON_DIVISOR" or "LEAST_COMMON_MULTIPLE";
+    private static bool IsIntegerFunction(string name) => name is FactorialName or BinomialName or "GCD" or "LCM" or "GREATEST_COMMON_DIVISOR" or "LEAST_COMMON_MULTIPLE";
 
     /// <summary>Boxes each immutable factorial once for reuse across rows.</summary>
     /// <returns>Values from zero factorial through 33 factorial.</returns>

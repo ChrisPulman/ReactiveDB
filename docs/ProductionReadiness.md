@@ -212,6 +212,8 @@ Applications
 expecting text from bit constructors and aggregates must explicitly cast to
 `VARCHAR` or call `ToString()`. The R13 counts above predate this addition.
 
+[Extended numeric math](ExtendedNumericMath.md) covers wide integer functions, mixed floating-point quotients and output declarations on empty and all-null inputs. Division of two exact integers involving BIGNUM or UHUGEINT rounds the ratio once, including subnormal results. Recovery fixtures cover both scalar calculations and nested values. R15 remains open for the wider release evidence in the [type inventory](TypeFunctionConformanceInventory.md).
+
 [VARIANT columns](Variant.md) now retain mixed scalar types, objects, arrays
 and embedded nulls through journal replay and checkpoints. Tests exercise
 direct extraction, path lists, recursive containment and corrupt payloads.

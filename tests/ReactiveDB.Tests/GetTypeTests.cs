@@ -127,7 +127,7 @@ public sealed class GetTypeTests
     {
         foreach (var sql in new[]
         {
-            "SELECT get_type()", "SELECT get_type(1,2)", "SELECT get_type(sin(0))",
+            "SELECT get_type()", "SELECT get_type(1,2)", "SELECT get_type(abs(1.5))",
             "SELECT get_type([1] + 1)", "SELECT get_type('a' + 'b')", "SELECT get_type(-'text')",
         })
         {

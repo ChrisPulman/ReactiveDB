@@ -222,4 +222,6 @@ if (!await Smoke.InterchangeChecks.VerifyAsync().ConfigureAwait(false))
 }
 #endif
 
+await Smoke.NumericChecks.VerifyAsync().ConfigureAwait(false);
+
 return catalog["n"] is long count && count == lag && matchCount == lag && rows.Length == 1 && rows[0]["id"] is 1 && group["total"] is expectedTotal && lag == table.Current.Rows.Count ? 0 : 1;

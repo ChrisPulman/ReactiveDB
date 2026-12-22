@@ -68,7 +68,7 @@ internal static class SqlLogarithms
         var key = name == "LOG" && !binary ? "LOG10" : name;
         var operation = Operations[key];
         var domain = Domains[key];
-        return row => Evaluate(operation, domain, args[0](row), binary ? args[1](row) : One);
+        return SqlDeclaredReader<T>.Bind(row => Evaluate(operation, domain, args[0](row), binary ? args[1](row) : One), "DOUBLE");
     }
 
     /// <summary>Evaluates with null propagation and numeric conversion.</summary>
