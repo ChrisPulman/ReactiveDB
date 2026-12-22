@@ -49,6 +49,13 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
         return BindValue(name, kind, args, columns, outer);
     }
 
+    /// <summary>Retains a result declaration only when its optional default agrees.</summary>
+    /// <param name="declaration">Value reader declaration.</param>
+    /// <param name="fallback">Optional default reader.</param>
+    /// <returns>The safe declaration, or null for inference.</returns>
+    internal static string? CompatibleDeclaration(string? declaration, Func<T, object?>? fallback) =>
+        fallback is null || string.Equals(declaration, SqlCastReader<T>.TypeOf(fallback.Target), StringComparison.OrdinalIgnoreCase) ? declaration : null;
+
     /// <summary>Resolves value and offset expressions.</summary>
     /// <param name="name">Alias.</param>
     /// <param name="kind">Normalized identifier.</param>
@@ -93,13 +100,6 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
         }) { Declaration = declaration };
     }
 
-    /// <summary>Retains a result declaration only when its optional default agrees.</summary>
-    /// <param name="declaration">Value reader declaration.</param>
-    /// <param name="fallback">Optional default reader.</param>
-    /// <returns>The safe declaration, or null for inference.</returns>
-    private static string? CompatibleDeclaration(string? declaration, Func<T, object?>? fallback) =>
-        fallback is null || string.Equals(declaration, SqlCastReader<T>.TypeOf(fallback.Target), StringComparison.OrdinalIgnoreCase) ? declaration : null;
-
     /// <summary>Position, partition bounds and peer bounds with exclusive ends.</summary>
     /// <param name="Rows">Filtered source.</param>
     /// <param name="Indices">Sorted row indices.</param>
@@ -117,6 +117,17 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
         /// <summary>Gets the number of remaining positions.</summary>
         internal int Length => Upper - Lower - Gap.Count;
 
+        /// <summary>Distributes ordered positions among buckets of nearly equal size.</summary>
+        /// <param name="count">Bucket count.</param>
+        /// <param name="length">Number of rows in scope.</param>
+        /// <param name="index">Zero-based position in scope.</param>
+        /// <returns>One-based bucket number.</returns>
+        internal static long Tile(int count, int length, int index)
+        {
+            var size = length / count;
+            return index < (length % count) * (size + 1L) ? 1 + (index / (size + 1L)) : 1 + ((index - (length % count)) / size);
+        }
+
         /// <summary>Reads a source row by sorted index.</summary>
         /// <param name="index">Sorted position.</param>
         /// <returns>Original row.</returns>
@@ -126,12 +137,7 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
         /// <summary>Distributes the remainder among the first buckets.</summary>
         /// <param name="count">Requested bucket count.</param>
         /// <returns>Bucket number.</returns>
-        internal long Tile(int count)
-        {
-            var size = (End - Start) / count;
-            var larger = ((End - Start) % count) * (size + 1L);
-            var index = Position - Start;
-            return index < larger ? 1 + (index / (size + 1L)) : 1 + ((index - ((End - Start) % count)) / size);
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal long Tile(int count) => Tile(count, End - Start, Position - Start);
     }
 }

@@ -23,13 +23,22 @@ internal sealed class SqlWindowRanks
     /// <param name="ranks">A permutation of the partition ranks in partition order.</param>
     /// <param name="token">The cancellation token.</param>
     internal SqlWindowRanks(int[] ranks, CancellationToken token)
+        : this(ranks, null, token)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="SqlWindowRanks"/> class using available sort storage.</summary>
+    /// <param name="ranks">Zero-based row or peer ranks in partition order.</param>
+    /// <param name="scratch">Consumed permutation with the same length as the rank array, or null to allocate one.</param>
+    /// <param name="token">Query cancellation.</param>
+    internal SqlWindowRanks(int[] ranks, int[]? scratch, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var levels = 1 + BitOperations.Log2((uint)Math.Max(0, ranks.Length - 1));
         _blocks = new (int Count, uint Mask)[levels][];
         _offsets = new int[levels];
         var current = (int[])ranks.Clone();
-        var next = new int[ranks.Length];
+        var next = scratch ?? new int[ranks.Length];
         for (var level = 0; level < levels; level++)
         {
             token.ThrowIfCancellationRequested();
@@ -74,6 +83,46 @@ internal sealed class SqlWindowRanks
 
             (current, next) = (next, current);
         }
+    }
+
+    /// <summary>Counts ranks strictly below a threshold within a contiguous frame.</summary>
+    /// <param name="lower">The inclusive frame start.</param>
+    /// <param name="upper">The exclusive frame end.</param>
+    /// <param name="threshold">The rank threshold from zero through the partition length.</param>
+    /// <returns>The number of frame ranks below the threshold.</returns>
+    internal int Less(int lower, int upper, int threshold)
+    {
+        if (threshold == 0)
+        {
+            return 0;
+        }
+
+        if ((uint)threshold >= (1U << _blocks.Length))
+        {
+            return upper - lower;
+        }
+
+        var count = 0;
+        for (var level = 0; level < _blocks.Length; level++)
+        {
+            var prefix = _blocks[level];
+            var start = Before(prefix, lower);
+            var end = Before(prefix, upper);
+            if (((threshold >> (_blocks.Length - level - 1)) & 1) == 0)
+            {
+                lower = start;
+                upper = end;
+            }
+            else
+            {
+                count += end - start;
+                var offset = _offsets[level];
+                lower = offset + (lower - start);
+                upper = offset + (upper - end);
+            }
+        }
+
+        return count;
     }
 
     /// <summary>Selects the rank at a one-based ordinal within a frame.</summary>

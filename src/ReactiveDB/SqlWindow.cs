@@ -226,9 +226,15 @@ internal sealed class SqlWindow<T>
             arguments = arguments[..treatment];
         }
 
-        if (kind is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" && SqlGrammar.SplitOrdering(ref arguments) is { } ordering)
+        if (SqlGrammar.SplitOrdering(ref arguments) is { } ordering)
         {
-            _factories.Add(SqlOrderedWindow<T>.Bind(name, kind, arguments, (ordering, ignore), columns, _outer, out var declaration));
+            if (SupportsTreatment(kind))
+            {
+                _factories.Add(SqlOrderedWindow<T>.Bind(name, kind, arguments, (ordering, ignore), columns, _outer, out var valueType));
+                return valueType;
+            }
+
+            _factories.Add(SqlOrderedRank<T>.Bind(name, kind, arguments, ordering, columns, _outer, out var declaration));
             return declaration;
         }
 

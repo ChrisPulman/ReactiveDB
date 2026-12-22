@@ -6,7 +6,7 @@ namespace ReactiveDB;
 
 /// <summary>Selects ordered frame values without sorting the frame for every row.</summary>
 /// <typeparam name="T">Window input.</typeparam>
-internal sealed class SqlOrderedWindow<T>
+internal sealed partial class SqlOrderedWindow<T>
 {
     /// <summary>First source position of the indexed partition.</summary>
     private int _start = -1;
@@ -39,6 +39,11 @@ internal sealed class SqlOrderedWindow<T>
         SqlCorrelation? outer,
         out string? declaration)
     {
+        if (kind is "LAG" or "LEAD")
+        {
+            return BindOffset(name, kind, arguments, options, columns, outer, out declaration);
+        }
+
         const int nthArity = 2;
         var args = SqlGrammar.Split(arguments);
         if (options.Ordering.Length == 0 || args.Length != (kind == "NTH_VALUE" ? nthArity : 1))
@@ -79,12 +84,22 @@ internal sealed class SqlOrderedWindow<T>
         _values = new object?[order.Length];
         _counts = new int[order.Length + 1];
         var ranks = new int[order.Length];
+        if (_before is not null)
+        {
+            _before = new int[order.Length];
+        }
+
         var next = 0;
         var tail = order.Length;
         foreach (var position in order)
         {
             token.ThrowIfCancellationRequested();
             var value = read(frame.At(_start + position));
+            if (_before is not null)
+            {
+                _before[position] = next;
+            }
+
             if (ignore && value is null)
             {
                 tail--;
@@ -103,7 +118,7 @@ internal sealed class SqlOrderedWindow<T>
             _counts[i] += _counts[i - 1];
         }
 
-        _ranks = new(ranks, token);
+        _ranks = new(ranks, order, token);
     }
 
     /// <summary>Applies clipped exclusions before selecting a value.</summary>
@@ -112,6 +127,15 @@ internal sealed class SqlOrderedWindow<T>
     /// <param name="last">Select the final eligible value.</param>
     /// <returns>Selected field or SQL null.</returns>
     private object? Select(in SqlWindowCall<T>.Frame frame, int ordinal, bool last)
+    {
+        var (lower, upper, gap, count) = Bounds(frame);
+        return ordinal > count ? null : _values[_ranks.Select(lower, upper, gap, last ? count : ordinal)];
+    }
+
+    /// <summary>Clips the visible rows and translates physical positions to the partition.</summary>
+    /// <param name="frame">Current frame.</param>
+    /// <returns>Relative bounds, exclusion and eligible row count.</returns>
+    private (int Lower, int Upper, SqlFrameGap Gap, int Count) Bounds(in SqlWindowCall<T>.Frame frame)
     {
         var lower = frame.Lower - _start;
         var upper = frame.Upper - _start;
@@ -127,6 +151,6 @@ internal sealed class SqlOrderedWindow<T>
             }
         }
 
-        return ordinal > count ? null : _values[_ranks.Select(lower, upper, gap, last ? count : ordinal)];
+        return (lower, upper, gap, count);
     }
 }
