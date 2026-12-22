@@ -2,6 +2,6 @@
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
-    <Description>Managed Apache ORC file metadata reader.</Description>
+    <Description>Managed Apache ORC metadata and asynchronous row reader for uncompressed and zlib files.</Description>
   </PropertyGroup>
 </Project>

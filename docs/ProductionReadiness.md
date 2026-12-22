@@ -173,6 +173,10 @@ R14 [storage inspection](StorageInspection.md) adds queryable database size, che
 | R18 | Complete vectorized execution ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)) | Implement the execution operators needed for the full query scope. Demonstrate result equivalence, cancellation and allocation behavior for scalar and vectorized paths. |
 | R19 | Complete interchange and extension capabilities ([#336](https://github.com/ChrisPulman/ReactiveDB/issues/336)) | Inventory required import, export and extension features, including Parquet. Implement pure C# Native AOT-compatible paths and test schema fidelity, invalid input, round trips and platform support. |
 
+### ORC row interchange (R19)
+
+The optional [ORC reader](OrcInterchange.md) now decodes uncompressed and zlib stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. R19 remains open for other codecs, writing, projection, SQL integration and broader cross-writer validation.
+
 ### Arrow temporal interchange
 
 R19 includes [temporal IPC fields](ArrowTemporal.md) in Arrow streams and files.

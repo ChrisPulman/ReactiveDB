@@ -6,9 +6,34 @@ These development projects target .NET 10 and .NET 11. Reference the project for
 | --- | --- | --- |
 | ReactiveDB.Excel | `ExcelWorkbook.ReadAsync` | XLSX worksheet rows, including sparse cells and stored values. This reader does not evaluate formulas or load legacy XLS files. |
 | ReactiveDB.Avro | `AvroFile.ReadAsync` | Object container records with null or deflate compression. The maximum block size is 64 MiB. |
-| ReactiveDB.Orc | `OrcFile.ReadMetadata` | Uncompressed, unencrypted ORC metadata only. Row decoding is still outstanding. |
+| ReactiveDB.Orc | [`OrcFile.ReadMetadata` and `OrcFile.ReadAsync`](OrcInterchange.md) | Metadata and row reads for uncompressed or zlib stripes. |
 | ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests and Parquet data. Delete manifests are unsupported. |
 | ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `ReadAsync` | Replay JSON commits from version zero for unpartitioned Parquet tables. Checkpoint-only histories, deletion vectors and advanced protocol features are unsupported. |
+
+## Read an ORC file
+
+Pass a seekable file stream. The caller retains ownership. This example counts non-null readings without collecting an entire result set.
+
+```csharp
+using ReactiveDB;
+
+public static class OrcExample
+{
+    public static async Task<long> CountReadingsAsync(Stream input, CancellationToken token)
+    {
+        long count = 0;
+        await foreach (var row in OrcFile.ReadAsync(input, token))
+        {
+            if (row.TryGetValue("reading", out var value) && value is not null)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+}
+```
 
 ## Read an XLSX worksheet
 
