@@ -77,6 +77,7 @@ public sealed class WindowVariableValidationTests
     /// <param name="frame">Invalid frame clause.</param>
     /// <returns>The test task.</returns>
     [Test]
+    [Arguments("RANGE BETWEEN CURRENT ROW AND INTERVAL")]
     [Arguments("ROWS delta SIDEWAYS")]
     [Arguments("ROWS BETWEEN delta FOLLOWING AND delta PRECEDING")]
     [Arguments("GROUPS BETWEEN delta FOLLOWING AND CURRENT ROW")]

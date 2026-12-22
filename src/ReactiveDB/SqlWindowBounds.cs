@@ -119,6 +119,7 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
     {
         const string keyword = "INTERVAL";
         return text.StartsWith(keyword, StringComparison.OrdinalIgnoreCase)
+            && text.Length > keyword.Length
             && char.IsWhiteSpace(text[keyword.Length]);
     }
 
