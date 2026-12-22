@@ -13,6 +13,7 @@
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteWalBuilder.cs" Link="SqliteWalBuilder.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteIndexFixtures.cs" Link="SqliteIndexFixtures.cs" />
     <EmbeddedResource Include="../../tests/ReactiveDB.Tests/Fixtures/ArrowIpc/dictionary.arrows" LogicalName="dictionary.arrows" />
+    <Compile Include="../../tests/ReactiveDB.Tests/SqliteSeekFixture.cs" Link="SqliteSeekFixture.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteFixtureData.cs" Link="SqliteFixtureData.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/OrcFixture.cs" Link="OrcFixture.cs" />
     <ProjectReference Include="../../src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />

@@ -13,9 +13,10 @@ public sealed partial class SqliteSnapshot
     /// <summary>Walks index pages in primary key order.</summary>
     /// <param name="root">Index root page.</param>
     /// <param name="token">Read cancellation.</param>
+    /// <param name="bounds">Optional initial seek and ordering.</param>
     /// <returns>Physical index records.</returns>
     /// <exception cref="InvalidDataException">A page reference or tree depth is invalid.</exception>
-    internal async IAsyncEnumerable<IReadOnlyList<object?>> ReadIndexPagesAsync(uint root, [EnumeratorCancellation] CancellationToken token)
+    internal async IAsyncEnumerable<IReadOnlyList<object?>> ReadIndexPagesAsync(uint root, [EnumeratorCancellation] CancellationToken token, SqliteSeekBounds? bounds = null)
     {
         var occupied = new uint[(_usable + IndexWordBits - 1) / IndexWordBits];
         var parents = new Stack<(byte[] Page, int Count, int Slot, int Depth)>();
@@ -33,15 +34,16 @@ public sealed partial class SqliteSnapshot
             Visit(visited, next);
             var page = await ReadPageAsync(next, token).ConfigureAwait(false);
             var count = ValidateIndexPage(page, depth == 0, occupied);
+            var start = bounds is null ? 0 : await SeekSlotAsync(page, count, bounds, token).ConfigureAwait(false);
             if (page[0] == IndexInterior)
             {
-                parents.Push((page, count, 0, depth));
-                next = IndexChild(page, 0);
+                next = Descend(page, count, start, depth);
                 depth++;
                 continue;
             }
 
-            for (var i = 0; i < count; i++)
+            bounds = null;
+            for (var i = start; i < count; i++)
             {
                 var offset = IndexOffset(page, LeafHeaderBytes, i);
                 yield return await ReadIndexCellAsync(page, offset, visited, token).ConfigureAwait(false);
@@ -55,24 +57,29 @@ public sealed partial class SqliteSnapshot
             var cell = IndexOffset(parent.Page, InteriorHeaderBytes, parent.Slot);
             yield return await ReadIndexCellAsync(parent.Page, cell + sizeof(uint), visited, token).ConfigureAwait(false);
             depth = parent.Depth + 1;
-            var slot = parent.Slot + 1;
-            if (slot == parent.Count)
-            {
-                next = BinaryPrimitives.ReadUInt32BigEndian(parent.Page.AsSpan(RightChildOffset));
-            }
-            else
-            {
-                parents.Push((parent.Page, parent.Count, slot, parent.Depth));
-                next = IndexChild(parent.Page, slot);
-            }
+            next = Descend(parent.Page, parent.Count, parent.Slot + 1, parent.Depth);
         }
 
-        static int IndexOffset(byte[] bytes, int header, int slot) =>
-            BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(header + (slot * sizeof(ushort))));
+        uint Descend(byte[] bytes, int total, int slot, int level)
+        {
+            if (slot == total)
+            {
+                return BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(RightChildOffset));
+            }
 
-        static uint IndexChild(byte[] bytes, int slot) =>
-            BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(IndexOffset(bytes, InteriorHeaderBytes, slot)));
+            parents.Push((bytes, total, slot, level));
+            return BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(IndexOffset(bytes, InteriorHeaderBytes, slot)));
+        }
     }
+
+    /// <summary>Reads a validated cell pointer.</summary>
+    /// <param name="bytes">Index page.</param>
+    /// <param name="header">Header size.</param>
+    /// <param name="slot">Cell position.</param>
+    /// <returns>Byte offset.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int IndexOffset(byte[] bytes, int header, int slot) =>
+        BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(header + (slot * sizeof(ushort))));
 
     /// <summary>Walks each left subtree before its parent record, then visits the rightmost subtree.</summary>
     /// <param name="tableName">Source table name.</param>

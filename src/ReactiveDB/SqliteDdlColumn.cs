@@ -25,8 +25,8 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
     /// <summary>Gets a value indicating whether the generated column uses stored persistence.</summary>
     internal bool IsStored { get; init; }
 
-    /// <summary>Gets whether the effective declared collation differs from BINARY.</summary>
-    internal bool HasNonBinaryCollation { get; init; }
+    /// <summary>Gets the effective declared column collation.</summary>
+    internal string Collation { get; init; } = "BINARY";
 
     /// <summary>Parses one tokenized column definition.</summary>
     /// <param name="keywords">The column keywords.</param>
@@ -130,7 +130,7 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
         {
             Take(keywords, ref index);
             var collation = SqliteDdlTokens.Identifier(keywords[index - 1]);
-            return column with { HasNonBinaryCollation = !collation.Equals("BINARY", StringComparison.OrdinalIgnoreCase) };
+            return column with { Collation = collation };
         }
 
         SkipConstraint(keyword, keywords, ref index);

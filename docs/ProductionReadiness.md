@@ -211,6 +211,10 @@ and branch coverage on both .NET 10 and .NET 11.
 
 The R14 [conformance inventory](SqlConformance.md) now records prepared common table expressions, decimal and composite declarations, quoted projection aliases and scalar subquery assignments. R14 and R15 remain open for the outstanding grammar, type and function cases.
 
+### SQLite index seeks (R19)
+
+[Snapshot index seeks](SqliteIndexSeeks.md) support leading keys and inclusive ranges on explicit column indexes. Tests cover interior records, skipped branches, overflow payloads, cancellation and mixed storage classes. Automatic indexes, expression terms and custom collations remain outside this seek API. R19 remains open.
+
 ### Delta Lake partition reads (R19)
 
 The [Delta Lake reader](DeltaLakePartitions.md) restores typed columns from active log entries and filters files before opening Parquet data. Coverage includes replay across versions, malformed values, nulls and name collisions. Checkpoint recovery, deletion vectors, binary partitions and advanced protocols remain open.

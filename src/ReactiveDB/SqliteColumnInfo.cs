@@ -40,5 +40,8 @@ public sealed record SqliteColumnInfo(
     public bool IsVirtual => GeneratedSql is not null && !IsStored;
 
     /// <summary>Gets whether the effective source collation differs from BINARY.</summary>
-    internal bool HasNonBinaryCollation { get; init; }
+    internal bool HasNonBinaryCollation => !Collation.Equals("BINARY", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gets the effective declared column collation.</summary>
+    internal string Collation { get; init; } = "BINARY";
 }

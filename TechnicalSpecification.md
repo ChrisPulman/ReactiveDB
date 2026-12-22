@@ -3523,6 +3523,8 @@ The caller must capture a consistent database and WAL pair and keep both immutab
 
 Conformance covers an empty WAL, committed page updates, multiple commits, an invalid header, invalid frame checksums and salts, partial frames and uncommitted tails. Tests verify the last valid commit boundary for rowid and WITHOUT ROWID reads and migration, path sidecar requirements, stream ownership and cancellation. Existing standalone safeguards remain covered.
 
+**Physical index lookup.** [SQLite index seeks](docs/SqliteIndexSeeks.md) expose `SqliteSnapshot.SeekIndexAsync` and `ReadIndexRangeAsync` for explicit column indexes. Copy the caller's leading key components before deferred execution. Resolve inherited and explicit collations and schema-dependent sort directions. Binary search each page on the initial descent, retaining equal interior separators for in-order emission. Stream physical records until the first key beyond the inclusive upper prefix. Treat an empty range endpoint as unbounded. Reject ambiguous definitions, invalid bounds and unsupported ordering before returning records. Partial indexes expose only materialized entries.
+
 #### 19.5.3 Caller-owned SQLite logical reads
 
 `SqliteSnapshot.DescribeTableAsync(string tableName, CancellationToken cancellationToken)` returns `SqliteTableInfo` with `Name`, `WithoutRowId`, `Strict`, and `Columns`. Each `SqliteColumnInfo` exposes `Name`, `DeclaredType`, `Affinity`, `Ordinal`, `StorageOrdinal`, `PrimaryKeyOrdinal`, `IsRowIdAlias`, `IsNotNull`, and `DefaultSql`. The ordinals describe logical declaration order, physical storage order and primary-key position.
