@@ -3,9 +3,11 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <PublishAot>true</PublishAot>
+    <DefineConstants>$(DefineConstants);FULL_RELEASE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Sqlite/ReactiveDB.Sqlite.csproj" />
   </ItemGroup>
 </Project>

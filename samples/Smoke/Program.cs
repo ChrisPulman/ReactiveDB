@@ -210,4 +210,11 @@ finally
     directory.Delete(recursive: true);
 }
 
+#if FULL_RELEASE
+if (!await Smoke.AvroChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+#endif
+
 return catalog["n"] is long count && count == lag && matchCount == lag && rows.Length == 1 && rows[0]["id"] is 1 && group["total"] is expectedTotal && lag == table.Current.Rows.Count ? 0 : 1;
