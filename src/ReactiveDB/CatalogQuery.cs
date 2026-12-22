@@ -30,8 +30,16 @@ internal static class CatalogQuery
         {
             instant = instant.Statement(sql);
             var original = resolve;
-            var sources = new System.Collections.Concurrent.ConcurrentDictionary<string, ISqlSource>(StringComparer.OrdinalIgnoreCase);
-            resolve = name => sources.GetOrAdd(name, static (key, source) => source(key) is ITableState table ? table.Fork(false) : source(key), original);
+            System.Collections.Concurrent.ConcurrentDictionary<string, ISqlSource>? sources = null;
+            resolve = name => LazyInitializer.EnsureInitialized(ref sources, static () => new(StringComparer.OrdinalIgnoreCase))
+                .GetOrAdd(
+                    name,
+                    static (key, source) =>
+                    {
+                        var resolved = source(key);
+                        return resolved is ITableState table ? table.Fork(false) : resolved;
+                    },
+                    original);
         }
 
         if (sql.Contains("table_info", StringComparison.OrdinalIgnoreCase))

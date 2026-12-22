@@ -21,9 +21,14 @@ internal sealed partial class SqlInformation
     /// <param name="resolve">Captured resolver.</param>
     /// <returns>Query and resolver.</returns>
     internal static (string Sql, Func<string, ISqlSource> Resolve) PrepareNative(string sql, Func<string, ISqlSource> resolve) =>
-        (NativeRelation.Replace(sql, static match => match.Groups["kind"].Success || match.Groups["pragma"].Success
-            ? $"{match.Groups["prefix"].Value} information_schema.reactivedb_{match.Groups["kind"].Value}{match.Groups["pragma"].Value}"
-            : match.Value), resolve);
+        !sql.Contains('_') ? (sql, resolve) : (NativeRelation.Replace(sql, ReplaceSource), resolve);
+
+    /// <summary>Rewrites only the source calls recognized outside quoted tokens.</summary>
+    /// <param name="match">Matched token or function.</param>
+    /// <returns>Original token or bound catalog relation.</returns>
+    private static string ReplaceSource(Match match) => match.Groups["prefix"].Success
+        ? $"{match.Groups["prefix"].Value} information_schema.reactivedb_{match.Groups["kind"].Value}{match.Groups["pragma"].Value}"
+        : match.Value;
 
     /// <summary>Builds table metadata and counts visible rows.</summary>
     /// <param name="name">Table name.</param>

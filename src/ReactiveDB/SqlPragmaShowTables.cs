@@ -20,6 +20,11 @@ internal static class SqlPragmaShowTables
     /// <returns>The equivalent discovery command, or the original statement.</returns>
     internal static string Normalize(string sql)
     {
+        if (!sql.AsSpan().TrimStart().StartsWith("PRAGMA", StringComparison.OrdinalIgnoreCase))
+        {
+            return sql;
+        }
+
         var match = Command.Match(sql);
         if (!match.Success)
         {
