@@ -57,6 +57,33 @@ Self-references and cycles among selected tables are supported. The importer val
 
 Unsupported constraint forms are omitted. These include nonbinary UNIQUE semantics or other conflict policies, and foreign keys with cascading or `SET` actions, deferred enforcement or unsupported matching rules. References outside the selected set are not recreated. Inspect the imported schema and add any required behavior explicitly. Source SQL is parsed as data and is never executed as a migration script.
 
+## CHECK constraints
+
+The catalog importer retains supported inline and table-level `CHECK` constraints.
+Comparisons require a column on the left and a signed 64-bit integer literal on
+the right. The column must have SQLite INTEGER or NUMERIC affinity and be imported as
+`BIGINT`. The same restriction applies to the column and literal operands of
+`[NOT] BETWEEN` and `[NOT] IN`. `IS NULL` and `IS NOT NULL` are supported on
+all imported columns. These predicates can be combined with `NOT`, `AND`, `OR`
+and parentheses. The importer accepts up to 256 tokens per predicate, excluding
+the outer parentheses. It omits table checks with trailing conflict clauses.
+
+For example, this schema combines a sensor range with a rule for labeled rows.
+
+```sql
+CREATE TABLE measurements (
+    value INTEGER CHECK (value BETWEEN -10 AND 10),
+    label TEXT,
+    CONSTRAINT valid_measurement CHECK (label IS NULL OR value IN (0, 1, 2))
+);
+```
+
+Constraint names are discarded. If any part of a CHECK predicate is unsupported,
+the whole predicate is omitted. Supported parts of that predicate are not retained
+separately. Review the destination schema and supply any required omitted behavior.
+Retained checks are validated against the imported rows before publication. A
+violation rolls back the import across all selected tables and batches.
+
 ## Defaults and indexes
 
 Compatible inert literal defaults are preserved when their value, after source affinity, can be represented exactly by the inferred destination type. Supported literals include null, numeric, quoted text and blob values. Integer defaults promoted to DOUBLE must be exactly representable, and real defaults must be finite. Unsupported expressions and incompatible or lossy defaults are omitted. This affects future inserts, so inspect the destination schema and supply any required replacement behavior explicitly.

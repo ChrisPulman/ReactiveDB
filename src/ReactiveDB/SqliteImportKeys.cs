@@ -2,11 +2,20 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
 namespace ReactiveDB;
 
 /// <summary>Collects supported SQLite key constraints for import.</summary>
 internal sealed partial class SqliteImportKeys
 {
+    /// <summary>Allocated only for tables with checks.</summary>
+    private List<string[]>? _checks;
+
+    /// <summary>Gets CHECK expression tokens without their outer parentheses.</summary>
+    internal ReadOnlySpan<string[]> Checks => CollectionsMarshal.AsSpan(_checks);
+
     /// <summary>Gets supported unique column groups.</summary>
     internal List<string[]> Unique { get; } = [];
 
@@ -51,6 +60,14 @@ internal sealed partial class SqliteImportKeys
                 Unique.Add(columns);
             }
         }
+        else if (KeyTake(definition, ref index, "CHECK"))
+        {
+            var expression = ReadCheck(definition, ref index);
+            if (index == definition.Length)
+            {
+                (_checks ??= []).Add(expression);
+            }
+        }
         else if (KeyTake(definition, ref index, "FOREIGN"))
         {
             KeyRequire(definition, ref index, "KEY");
@@ -61,6 +78,51 @@ internal sealed partial class SqliteImportKeys
                 throw new InvalidDataException("Invalid SQLite foreign key constraint.");
             }
         }
+    }
+
+    /// <summary>Reads an inline CHECK expression.</summary>
+    /// <param name="tokens">Column declaration tokens.</param>
+    /// <param name="index">Position after CHECK.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void InlineCheck(string[] tokens, ref int index) => (_checks ??= []).Add(ReadCheck(tokens, ref index));
+
+    /// <summary>Reads balanced CHECK tokens without the enclosing parentheses.</summary>
+    /// <param name="tokens">Constraint tokens.</param>
+    /// <param name="index">Position after CHECK, advanced past its expression.</param>
+    /// <returns>The inner expression tokens.</returns>
+    /// <exception cref="InvalidDataException">The expression is empty or unbalanced.</exception>
+    private static string[] ReadCheck(string[] tokens, ref int index)
+    {
+        KeyRequire(tokens, ref index, "(");
+        var start = index;
+        var depth = 1;
+        while (index < tokens.Length)
+        {
+            var token = tokens[index];
+            index++;
+            if (token == "(")
+            {
+                depth++;
+            }
+            else if (token == ")")
+            {
+                depth--;
+            }
+
+            if (depth != 0)
+            {
+                continue;
+            }
+
+            if (index - 1 == start)
+            {
+                throw new InvalidDataException("Empty SQLite CHECK expression.");
+            }
+
+            return tokens[start..(index - 1)];
+        }
+
+        throw new InvalidDataException("Unterminated SQLite CHECK expression.");
     }
 
     /// <summary>Reads a nonempty simple column list and optional index ordering modifiers.</summary>
