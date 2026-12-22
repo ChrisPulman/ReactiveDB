@@ -167,6 +167,13 @@ internal static class SqlSortKey
                 return [Nonfinite(real)];
             }
 
+            if (SqlNumericKeys.Tiny(real))
+            {
+                var (mantissa, exponent) = SqlFloatingTail.Components(Math.Abs(real));
+                var units = (mantissa * Scale) >> -exponent;
+                return Magnitude(real < 0 ? -units : units, real);
+            }
+
             integer = real <= (double)decimal.MinValue || real >= (double)decimal.MaxValue
                 ? new BigInteger(real) * Scale
                 : DecimalInteger(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
@@ -182,19 +189,29 @@ internal static class SqlSortKey
 
     /// <summary>Frames scaled integers with sign and ordered byte length.</summary>
     /// <param name="integer">Exact scaled number.</param>
+    /// <param name="tiny">Original floating value below the decimal quantum, otherwise zero.</param>
     /// <returns>Self delimiting ordered scalar.</returns>
-    private static byte[] Magnitude(BigInteger integer)
+    private static byte[] Magnitude(BigInteger integer, double tiny = 0)
     {
+        const long quantum = 10_000_000_000;
         const byte zero = 2;
         const byte positive = 3;
-        if (integer.IsZero)
+        if (integer.IsZero && tiny == 0)
         {
             return [zero];
         }
 
-        var negative = integer.Sign < 0;
-        var magnitude = BigInteger.Abs(integer).ToByteArray(true, true);
-        var bytes = new byte[magnitude.Length + Pair];
+        var negative = integer.Sign < 0 || tiny < 0;
+        var absolute = BigInteger.Abs(integer);
+        var magnitude = absolute.ToByteArray(true, true);
+
+        // Reserve the same suffix on exact values in this range so tuple boundaries are unambiguous.
+        var bytes = new byte[magnitude.Length + Pair + (absolute < quantum ? sizeof(double) : 0)];
+        if (tiny != 0)
+        {
+            System.Buffers.Binary.BinaryPrimitives.WriteDoubleBigEndian(bytes.AsSpan(magnitude.Length + Pair), Math.Abs(tiny));
+        }
+
         bytes[0] = negative ? (byte)1 : positive;
         bytes[1] = (byte)magnitude.Length;
         magnitude.CopyTo(bytes, Pair);

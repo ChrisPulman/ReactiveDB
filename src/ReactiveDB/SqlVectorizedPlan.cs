@@ -185,7 +185,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="run">Execution state.</param>
     /// <param name="slot">Accumulated slot.</param>
     /// <param name="token">Cancels between chunks.</param>
-    /// <exception cref="OverflowException">A value is NaN or infinite, or the sum exceeds the decimal range.</exception>
+    /// <exception cref="OverflowException">The ordinary sum exceeds the decimal range.</exception>
     private static void SumDecimal(in VectorBatch<double> batch, Run run, int slot, CancellationToken token)
     {
         for (var row = 0; row < batch.Count; row++)
@@ -196,7 +196,7 @@ internal sealed partial class SqlVectorizedPlan
                 continue;
             }
 
-            run.Sums[slot] += (decimal)value;
+            run.Sums[slot].Add(value);
             run.Counts[slot]++;
         }
     }
@@ -596,8 +596,8 @@ internal sealed partial class SqlVectorizedPlan
             {
                 CountOperation => count,
                 _ when count == 0 => null,
-                SumOperation => sum,
-                AverageOperation => sum / count,
+                SumOperation => sum.Value,
+                AverageOperation => sum.Average(count),
                 "MIN" => run.Extrema[slot].Minimum,
                 _ => run.Extrema[slot].Maximum,
             };
@@ -630,7 +630,7 @@ internal sealed partial class SqlVectorizedPlan
                 Integers = new Int64Aggregate[slots];
                 Reals = new DoubleAggregate[slots];
                 Extrema = new SqlDoubleExtrema[slots];
-                Sums = new decimal[slots];
+                Sums = new SqlFloatingSum[slots];
                 Counts = new long[slots];
             }
             else
@@ -670,8 +670,8 @@ internal sealed partial class SqlVectorizedPlan
         /// <summary>Gets SQL DOUBLE extrema by slot.</summary>
         internal SqlDoubleExtrema[] Extrema { get; }
 
-        /// <summary>Gets DOUBLE decimal sums by slot.</summary>
-        internal decimal[] Sums { get; }
+        /// <summary>Gets DOUBLE sums with exceptional floating tails by slot.</summary>
+        internal SqlFloatingSum[] Sums { get; }
 
         /// <summary>Gets DOUBLE non-null counts by slot.</summary>
         internal long[] Counts { get; }

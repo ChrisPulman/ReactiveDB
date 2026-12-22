@@ -421,6 +421,10 @@ internal sealed partial class SqlExpression<T>(
             {
                 result = SqlMath.Concatenation(left, right, result);
             }
+            else if (operation is "<->" or "<=>")
+            {
+                result = SqlDeclaredReader<T>.Bind(result, "DOUBLE");
+            }
             else if (precedence >= SqlGrammar.Bitwise)
             {
                 result = SqlGetTypeMetadata.Binary(left, right, operation, result, _typeDepth > 0);

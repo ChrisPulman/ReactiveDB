@@ -79,6 +79,8 @@ if (!await Smoke.NumberChecks.VerifyAsync(database, numbers, table).ConfigureAwa
 
 var catalog = await database.Current.QuerySql("SELECT COUNT(DISTINCT id) AS n FROM numbers WHERE id IS NOT NULL", CancellationToken.None).SingleAsync().ConfigureAwait(false);
 
+await Smoke.VectorMetricChecks.VerifyAsync().ConfigureAwait(false);
+
 const string combined = "WITH t AS (SELECT id FROM numbers) SELECT id FROM t SEMI JOIN numbers USING (id) UNION BY NAME SELECT id FROM (SELECT id FROM t) AS nested";
 
 var matchCount = await database.Current.QuerySql(combined, CancellationToken.None).CountAsync().ConfigureAwait(false);

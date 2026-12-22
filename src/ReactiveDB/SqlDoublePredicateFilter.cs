@@ -36,7 +36,7 @@ internal sealed class SqlDoublePredicateFilter
     {
         _target = Convert.ToDouble(constant, CultureInfo.InvariantCulture);
         _exact = constant is decimal;
-        _outside = constant is double && Outside(_target);
+        _outside = constant is double && (Outside(_target) || SqlNumericKeys.Tiny(_target));
         _decimal = _outside || double.IsNaN(_target) ? 0 : Convert.ToDecimal(constant, CultureInfo.InvariantCulture);
 
         // Cover the coarser .NET 10 conversion and underflow at the smallest decimal scale on both runtimes.
@@ -120,7 +120,7 @@ internal sealed class SqlDoublePredicateFilter
             return order;
         }
 
-        if (Outside(value) || _outside)
+        if (Outside(value) || _outside || SqlNumericKeys.Tiny(value))
         {
             return order == 0 && _exact ? Math.Sign(value) : order;
         }

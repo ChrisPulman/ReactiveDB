@@ -40,7 +40,7 @@ internal sealed class SqlDoubleMembership
 
             case double real:
             {
-                if (Outside(real) || double.IsNaN(real))
+                if (Outside(real) || double.IsNaN(real) || SqlNumericKeys.Tiny(real))
                 {
                     _ = _floating.Add(real);
                 }
@@ -60,7 +60,7 @@ internal sealed class SqlDoubleMembership
     /// <summary>Tests a nonnull DOUBLE lane without boxing or allocating.</summary>
     /// <param name="value">Stored DOUBLE value.</param>
     /// <returns>Whether a numeric literal compares equal in SQL.</returns>
-    internal bool Contains(double value) => Outside(value) || double.IsNaN(value)
+    internal bool Contains(double value) => Outside(value) || double.IsNaN(value) || SqlNumericKeys.Tiny(value)
         ? _floating.Contains(value)
         : _decimal.Contains((decimal)value);
 

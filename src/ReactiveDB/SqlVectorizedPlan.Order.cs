@@ -22,6 +22,7 @@ internal sealed partial class SqlVectorizedPlan
     internal static int CompareDouble(double left, double right) =>
         left > (double)decimal.MinValue && left < (double)decimal.MaxValue
         && right > (double)decimal.MinValue && right < (double)decimal.MaxValue
+        && !SqlNumericKeys.Tiny(left) && !SqlNumericKeys.Tiny(right)
             ? ((decimal)left).CompareTo((decimal)right)
             : DoubleVectorKernel.Order(left, right);
 

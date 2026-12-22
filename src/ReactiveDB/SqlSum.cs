@@ -13,6 +13,9 @@ internal record struct SqlSum
     /// <summary>Exact SQL decimal contributions.</summary>
     private SqlExactSum _exact;
 
+    /// <summary>Floating contributions outside decimal range.</summary>
+    private SqlFloatingTail _tail;
+
     /// <summary>Ordinary numeric total.</summary>
     private decimal _ordinary;
 
@@ -26,7 +29,10 @@ internal record struct SqlSum
     private long _extendedCount;
 
     /// <summary>Gets the completed sum.</summary>
-    internal readonly object Value => _exact.Count > 0 ? _exact.Value(_ordinary, (BigInteger)_wide) : NonDecimalValue;
+    internal readonly object Value => _tail.HasValue ? _tail.Total(SqlWideMath.ToDouble(Subtotal)) : Subtotal;
+
+    /// <summary>Gets the sum before floating contributions outside decimal range.</summary>
+    private readonly object Subtotal => _exact.Count > 0 ? _exact.Value(_ordinary, (BigInteger)_wide) : NonDecimalValue;
 
     /// <summary>Gets the total without exact decimal contributions.</summary>
     private readonly object NonDecimalValue => _extendedCount == 0 ? FixedValue : ExtendedValue();
@@ -52,6 +58,11 @@ internal record struct SqlSum
     /// <returns>Average.</returns>
     internal readonly object Average(long count)
     {
+        if (_tail.HasValue)
+        {
+            return _tail.Total(SqlWideMath.ToDouble(Subtotal), count);
+        }
+
         if (_exact.Count > 0)
         {
             return _exact.Average(_ordinary, (BigInteger)_wide, count);
@@ -102,6 +113,7 @@ internal record struct SqlSum
             _exact.Merge(other._exact);
         }
 
+        _tail.Merge(other._tail);
         AddOrdinary(other._ordinary);
         _wide = checked(_wide + other._wide);
         _wideCount += other._wideCount;
@@ -113,6 +125,11 @@ internal record struct SqlSum
     /// <param name="remove">Subtract the contribution.</param>
     private void AddConvertible(object value, bool remove)
     {
+        if (value is double or float && _tail.TryAdd(SqlWideMath.ToDouble(value), remove))
+        {
+            return;
+        }
+
         var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
         var contribution = remove ? -number : number;
         if (value is double or float)

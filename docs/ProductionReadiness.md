@@ -61,6 +61,14 @@ R14 [list relations](ListRelations.md) support dependent list expansion and root
 
 R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. Recording the zone data release in durable metadata remains open.
 
+### Numeric vector operations (R15)
+
+[Vector metrics](VectorMetrics.md) accept extended numeric components and
+preserve representable distances across extreme magnitudes. Tests cover
+nearest-neighbour ordering, cancellation in products, type declarations and
+recovery. Metrics convert each component to binary64, so differences below
+that precision can still disappear before arithmetic.
+
 ### Collection result types (R15)
 
 [Collection declarations](CollectionDeclarations.md) carry typed list, array, map and lambda results through empty and all-null projections. The fixtures check CTAS schemas and stored values after journal replay and checkpoint recovery. Dynamic expressions and list sums and averages still depend on value inference. R15 remains open.

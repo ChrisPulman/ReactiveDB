@@ -44,8 +44,8 @@ internal sealed partial class SqlVectorizedPlan
         /// <summary>First extrema in SQL comparison order.</summary>
         private SqlDoubleExtrema _extrema;
 
-        /// <summary>Sum in the SQL decimal domain.</summary>
-        private decimal _sum;
+        /// <summary>Sum in the SQL decimal domain with an exceptional floating tail.</summary>
+        private SqlFloatingSum _sum;
 
         /// <summary>Number of non-null values.</summary>
         private long _count;
@@ -59,7 +59,7 @@ internal sealed partial class SqlVectorizedPlan
             _count++;
             if (sum)
             {
-                _sum += (decimal)value;
+                _sum.Add(value);
             }
 
             if (extrema)
@@ -75,8 +75,8 @@ internal sealed partial class SqlVectorizedPlan
         {
             CountOperation => _count,
             _ when _count == 0 => null,
-            SumOperation => _sum,
-            AverageOperation => _sum / _count,
+            SumOperation => _sum.Value,
+            AverageOperation => _sum.Average(_count),
             "MIN" => _extrema.Minimum,
             _ => _extrema.Maximum,
         };
