@@ -7,11 +7,30 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks database size metadata against immutable snapshots.</summary>
 public sealed class SqlDatabaseSizeTests
 {
+    /// <summary>Size Column.</summary>
+    private const string SizeColumn = "database_size";
+
     /// <summary>Estimated cell slots.</summary>
     private const long Slots = 5L;
 
     /// <summary>Field Count.</summary>
     private const int FieldCount = 9;
+
+    /// <summary>Detached snapshots and transactions have no checkpoint to measure.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DetachedCatalogs()
+    {
+        const string sql = "SELECT database_size FROM reactivedb_database_size()";
+        var snapshot = new DatabaseSnapshot(0, System.Collections.Immutable.ImmutableDictionary<string, ITableState>.Empty);
+        var transaction = new DatabaseTransaction(snapshot, false);
+        var before = await snapshot.QuerySql(sql, CancellationToken.None).ToArrayAsync();
+        var during = await transaction.BindSql(sql, CancellationToken.None).Rows.ToArrayAsync();
+        await Assert.That(before.Length).IsEqualTo(1);
+        await Assert.That(during.Length).IsEqualTo(1);
+        await Assert.That(before[0][SizeColumn]).IsEqualTo(0L);
+        await Assert.That(during[0][SizeColumn]).IsEqualTo(0L);
+    }
 
     /// <summary>Display and native forms report the snapshot's table contents, excluding views.</summary>
     /// <returns>Test completion.</returns>
@@ -51,7 +70,7 @@ public sealed class SqlDatabaseSizeTests
         var row = rows[0];
         await Assert.That(row.Count).IsEqualTo(FieldCount);
         await Assert.That(row["database_name"]).IsEqualTo(SqlInformation.Catalog);
-        await Assert.That(row["database_size"]).IsEqualTo(display ? (object)"0 bytes" : 0L);
+        await Assert.That(row[SizeColumn]).IsEqualTo(display ? (object)"0 bytes" : 0L);
         await Assert.That(row["block_size"]).IsEqualTo(0L);
         await Assert.That(row["total_blocks"]).IsEqualTo(0L);
         await Assert.That(row["used_blocks"]).IsEqualTo(0L);
