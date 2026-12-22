@@ -12,13 +12,13 @@ public static partial class OrcFile
     /// <param name="indexBytes">Index region length.</param>
     /// <param name="dataBytes">Data region length.</param>
     /// <param name="columns">Schema column count.</param>
-    /// <param name="limits">Compression chunk size and decoded data limit.</param>
+    /// <param name="limits">Compression settings and decoded data limit.</param>
     /// <param name="token">Cancellation token.</param>
     /// <returns>Streams and encodings for each column.</returns>
-    private static ColumnStreams[] ParseStripe(ReadOnlyMemory<byte> stripe, int indexBytes, int dataBytes, int columns, (int BlockSize, int Budget) limits, CancellationToken token)
+    private static ColumnStreams[] ParseStripe(ReadOnlyMemory<byte> stripe, int indexBytes, int dataBytes, int columns, (Compression Compression, int Budget) limits, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var footer = Parse(Expand(stripe[(indexBytes + dataBytes)..], limits.BlockSize, MaxStreamBytes, token).Span);
+        var footer = Parse(Expand(stripe[(indexBytes + dataBytes)..], limits.Compression, MaxStreamBytes, token).Span);
         var zone = footer.TryGetValue(ThirdField, out var encoded) ? DecodeString(Bytes(encoded[^1])) : null;
         var result = ParseStripeEncodings(Values(footer, SecondField), columns, zone, token);
         ReadStripeStreams(stripe, indexBytes, dataBytes, limits, footer, result, token);
@@ -64,7 +64,7 @@ public static partial class OrcFile
     /// <param name="stripe">Stripe bytes.</param>
     /// <param name="indexBytes">Index length.</param>
     /// <param name="dataBytes">Data length.</param>
-    /// <param name="limits">Compression chunk size and decoded data limit.</param>
+    /// <param name="limits">Compression settings and decoded data limit.</param>
     /// <param name="footer">Footer fields.</param>
     /// <param name="result">Destination columns.</param>
     /// <param name="token">Cancellation token.</param>
@@ -73,7 +73,7 @@ public static partial class OrcFile
         ReadOnlyMemory<byte> stripe,
         int indexBytes,
         int dataBytes,
-        (int BlockSize, int Budget) limits,
+        (Compression Compression, int Budget) limits,
         Dictionary<int, List<object>> footer,
         ColumnStreams[] result,
         CancellationToken token)
@@ -106,7 +106,7 @@ public static partial class OrcFile
             var end = position + (int)length;
             if (DataRegion(kind, position, end, indexBytes))
             {
-                var expanded = Expand(stripe.Slice(position, (int)length), limits.BlockSize, remaining, token);
+                var expanded = Expand(stripe.Slice(position, (int)length), limits.Compression, remaining, token);
                 remaining -= expanded.Length;
                 if (remaining < 0)
                 {

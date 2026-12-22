@@ -39,7 +39,7 @@ public sealed class OrcStripeTests
     {
         const int integerKind = 3;
         const int expectedValue = 1;
-        await using var stream = OrcFixture.Single(integerKind, 1, [0xff, 0x02], compressed: true);
+        await using var stream = OrcFixture.Single(integerKind, 1, [0xff, 0x02], codec: 1);
         var rows = await OrcFile.ReadAsync(stream, CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(1);
         await Assert.That(rows[0]["v"]).IsEqualTo((object)expectedValue);

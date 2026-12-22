@@ -47,6 +47,16 @@ public sealed class ParquetLz4Tests
         await Assert.That(ParquetLz4.Decompress(Convert.FromHexString("13610100506263646566"), Fixture13)).IsEquivalentTo("aaaaaaaabcdef"u8.ToArray());
     }
 
+    /// <summary>Copies an overlapping pattern with a final partial repeat.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task RepeatedPattern()
+    {
+        var block = Convert.FromHexString("336162630300503132333435");
+        var expected = "abcabcabca12345"u8.ToArray();
+        await Assert.That(ParquetLz4.Decompress(block, expected.Length).AsSpan().SequenceEqual(expected)).IsTrue();
+    }
+
     /// <summary>Checks malformed blocks.</summary>
     /// <returns>Completion.</returns>
     [Test]

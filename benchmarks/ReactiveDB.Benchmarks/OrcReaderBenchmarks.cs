@@ -49,7 +49,7 @@ public class OrcReaderBenchmarks
         }
 
         await using var plain = OrcFixture.Single(IntegerKind, RunCount * RunLength, data);
-        await using var zipped = OrcFixture.Single(IntegerKind, RunCount * RunLength, data, compressed: true);
+        await using var zipped = OrcFixture.Single(IntegerKind, RunCount * RunLength, data, codec: 1);
         _uncompressed = plain.ToArray();
         _compressed = zipped.ToArray();
         await ValidateAsync(_uncompressed);
