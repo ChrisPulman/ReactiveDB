@@ -10,6 +10,21 @@ namespace ReactiveDB;
 /// <summary>Numeric ordering and cross-width key hashing.</summary>
 internal static class SqlNumericKeys
 {
+    /// <summary>Recognizes nonzero floating values below the minimum CLR decimal quantum.</summary>
+    /// <param name="value">Floating operand.</param>
+    /// <returns>Whether decimal normalization would discard significant magnitude.</returns>
+    internal static bool Tiny(double value)
+    {
+        const double quantum = 1e-28;
+        return Math.Abs(value) is > 0 and < quantum;
+    }
+
+    /// <summary>Checks whether either operand needs comparison below the decimal quantum.</summary>
+    /// <param name="left">Left operand.</param>
+    /// <param name="right">Right operand.</param>
+    /// <returns>Whether to compare in binary64.</returns>
+    internal static bool EitherTiny(double left, double right) => Tiny(left) || Tiny(right);
+
     /// <summary>Orders NaN above infinities and compares finite numbers.</summary>
     /// <param name="left">First number.</param>
     /// <param name="right">Second number.</param>
@@ -108,6 +123,11 @@ internal static class SqlNumericKeys
         if (right is float or double)
         {
             var real = SqlWideMath.ToDouble(right);
+            if (Tiny(real))
+            {
+                return CompareTiny(left.Coefficient, left.Scale, real);
+            }
+
             if (!double.IsFinite(real))
             {
                 return double.IsNegativeInfinity(real) ? 1 : -1;
@@ -147,6 +167,11 @@ internal static class SqlNumericKeys
     private static int FloatingHash(object value)
     {
         var number = SqlWideMath.ToDouble(value);
+        if (Tiny(number))
+        {
+            return number.GetHashCode();
+        }
+
         if (OutsideDecimal(number) || double.IsNaN(number))
         {
             return number >= (double)Int128.MinValue && number < (double)Int128.MaxValue
@@ -174,6 +199,11 @@ internal static class SqlNumericKeys
         if (double.IsNaN(a) || double.IsNaN(b))
         {
             return double.IsNaN(a).CompareTo(double.IsNaN(b));
+        }
+
+        if (EitherTiny(a, b))
+        {
+            return a.CompareTo(b);
         }
 
         if (FloatingOutside(left, a) || FloatingOutside(right, b))
@@ -252,6 +282,11 @@ internal static class SqlNumericKeys
         if (other is float or double)
         {
             var real = SqlWideMath.ToDouble(other);
+            if (Tiny(real))
+            {
+                return CompareTiny(integer, 0, real);
+            }
+
             if (!double.IsFinite(real))
             {
                 return double.IsNegativeInfinity(real) ? 1 : -1;
@@ -325,6 +360,11 @@ internal static class SqlNumericKeys
         if (value is float or double)
         {
             var real = SqlWideMath.ToDouble(value);
+            if (Tiny(real))
+            {
+                return BitConverter.DoubleToUInt64Bits(real);
+            }
+
             if (OutsideDecimal(real) || double.IsNaN(real))
             {
                 return real >= (double)Int128.MinValue && real < (double)Int128.MaxValue
@@ -333,7 +373,24 @@ internal static class SqlNumericKeys
             }
         }
 
-        var exact = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-        return decimal.IsInteger(exact) ? Fold((Int128)exact) : BitConverter.DoubleToUInt64Bits((double)exact) ^ unchecked((uint)exact.GetHashCode());
+        return DecimalFingerprint(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Generates a fingerprint in the ordinary decimal domain.</summary>
+    /// <param name="exact">Normalized value.</param>
+    /// <returns>Fingerprint.</returns>
+    private static ulong DecimalFingerprint(decimal exact) =>
+        decimal.IsInteger(exact) ? Fold((Int128)exact) : BitConverter.DoubleToUInt64Bits((double)exact) ^ unchecked((uint)exact.GetHashCode());
+
+    /// <summary>Compares an exact decimal coefficient to a tiny binary floating value without underflow.</summary>
+    /// <param name="coefficient">Signed exact coefficient.</param>
+    /// <param name="scale">Exact decimal scale.</param>
+    /// <param name="value">Nonzero tiny floating value.</param>
+    /// <returns>Exact relative order.</returns>
+    private static int CompareTiny(BigInteger coefficient, int scale, double value)
+    {
+        const int radix = 10;
+        var (mantissa, exponent) = SqlFloatingTail.Components(value);
+        return (coefficient << -exponent).CompareTo(mantissa * BigInteger.Pow(radix, scale));
     }
 }

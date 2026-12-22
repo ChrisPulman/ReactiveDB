@@ -98,8 +98,8 @@ public sealed class SqlDoubleMembershipTests
         var zeros = new SqlDoubleMembership();
         zeros.Add(0M);
         await Assert.That(zeros.Contains(-0D)).IsTrue();
-        await Assert.That(zeros.Contains(double.Epsilon)).IsTrue();
-        await Assert.That(zeros.Contains(-double.Epsilon)).IsTrue();
+        await Assert.That(zeros.Contains(double.Epsilon)).IsFalse();
+        await Assert.That(zeros.Contains(-double.Epsilon)).IsFalse();
 
         var nan = new SqlDoubleMembership();
         nan.Add(double.NaN);

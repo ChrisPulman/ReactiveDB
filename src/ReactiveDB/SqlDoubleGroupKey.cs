@@ -30,7 +30,7 @@ internal static class SqlDoubleGroupKey
             return double.IsNaN(left) && double.IsNaN(right);
         }
 
-        return OutsideDecimal(left) || OutsideDecimal(right)
+        return OutsideDecimal(left) || OutsideDecimal(right) || SqlNumericKeys.EitherTiny(left, right)
             ? left.CompareTo(right) == 0
             : (decimal)left == (decimal)right;
     }
@@ -46,6 +46,11 @@ internal static class SqlDoubleGroupKey
         }
 
         var value = BitConverter.Int64BitsToDouble(bits.Value);
+        if (SqlNumericKeys.Tiny(value))
+        {
+            return value.GetHashCode();
+        }
+
         if (OutsideDecimal(value) || double.IsNaN(value))
         {
             return value >= (double)Int128.MinValue && value < (double)Int128.MaxValue

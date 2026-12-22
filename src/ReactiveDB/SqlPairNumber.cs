@@ -48,5 +48,5 @@ internal static class SqlPairNumber
     /// <summary>Detects floating endpoints requiring the floating comparison domain.</summary>
     /// <param name="value">Floating operand.</param>
     /// <returns>Whether decimal conversion is unavailable.</returns>
-    private static bool OutsideDecimal(double value) => value <= (double)decimal.MinValue || value >= (double)decimal.MaxValue;
+    private static bool OutsideDecimal(double value) => value <= (double)decimal.MinValue || value >= (double)decimal.MaxValue || SqlNumericKeys.Tiny(value);
 }

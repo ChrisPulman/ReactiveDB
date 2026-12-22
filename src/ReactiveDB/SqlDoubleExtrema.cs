@@ -64,7 +64,7 @@ internal record struct SqlDoubleExtrema
     /// <summary>Detects values in SQL's decimal comparison domain.</summary>
     /// <param name="value">Input.</param>
     /// <returns>Whether decimal normalization is valid.</returns>
-    private static bool InRange(double value) => value > (double)decimal.MinValue && value < (double)decimal.MaxValue;
+    private static bool InRange(double value) => value > (double)decimal.MinValue && value < (double)decimal.MaxValue && !SqlNumericKeys.Tiny(value);
 
     /// <summary>Compares normalized finite keys or extended floating values.</summary>
     /// <param name="value">New input.</param>

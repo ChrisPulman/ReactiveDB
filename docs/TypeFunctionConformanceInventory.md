@@ -161,6 +161,8 @@ checkpoint recovery. `JsonTransformDynamicSchemaTests` checks per-row targets.
 
 [Extended numeric math](ExtendedNumericMath.md) describes the precision rules for sections 11.2 and 11.3. The Numeric tests cover roots, logarithms, powers, trigonometry, hyperbolic functions, gamma, unit conversion, rounding and floor division. ``NumericRatioTests`` checks IEEE rounding boundaries with exact bit comparisons. ``NumericEmptySchemaTests`` and ``NumericUnaryDeclarationTests`` check the declared types without relying on non-null samples. ``NumericPersistenceTests`` and ``NumericNestedRecoveryTests`` cover computed and nested extended integers across journal and checkpoint recovery.
 
+[Numeric vector metrics](VectorMetrics.md) describe DOUBLE conversion, scaled distance and cosine, compensated dot products and scaled cross products. The `VectorMetric` tests cover aliases, extreme magnitudes, cancellation, declared schemas and recovery. This evidence does not close the remaining numeric review below.
+
 ## Remaining release evidence
 
 - Complete the review of numeric overloads beyond the scalar cases above and verify persistence of extension-defined values.

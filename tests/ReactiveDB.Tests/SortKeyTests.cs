@@ -17,11 +17,14 @@ public sealed class SortKeyTests
         const decimal tiny = 0.00001M;
         const double negativeFraction = -1.5D;
         const float singleFraction = 1.5F;
+        const int exactScale = 38;
+        const double subdecimal = 1e-35;
         object?[][] domains =
         [
             [null, string.Empty, "a", "aa", "ab", "a\0", "é", "😀"],
             [null, decimal.MinValue, negativeTen, -fraction, 0, tiny, 1, fraction, ulong.MaxValue, decimal.MaxValue, Int128.MaxValue],
             [double.NegativeInfinity, -double.MaxValue, negativeFraction, -0D, double.Epsilon, singleFraction, double.MaxValue, double.PositiveInfinity, double.NaN],
+            [-subdecimal, -double.Epsilon, 0D, double.Epsilon, new ExactDecimal(1, exactScale), subdecimal, Math.BitIncrement(subdecimal)],
             [false, true],
             [BitString.Parse(string.Empty), BitString.Parse("0"), BitString.Parse("1"), BitString.Parse("10")],
             [DateOnly.MinValue, DateTime.MinValue, DateTime.MaxValue],
