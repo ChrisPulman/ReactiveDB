@@ -86,6 +86,8 @@ if (!await Smoke.SqlExecutionChecks.VerifyNumberQueriesAsync(database).Configure
     return 1;
 }
 
+await Smoke.SqlCompatibilityChecks.VerifyAsync().ConfigureAwait(false);
+
 var current = database.Current.Open(numbers).ReadAsync();
 
 var joined = current.InnerHashJoin(input.ReadAsync(), static x => x, static y => y, static (x, y) => x + y, null, CancellationToken.None);

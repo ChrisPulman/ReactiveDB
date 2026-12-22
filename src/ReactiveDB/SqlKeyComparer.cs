@@ -67,27 +67,13 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
     /// <returns>Whether both values belong to the same group.</returns>
     internal static bool Equal(object? left, object? right, int depth)
     {
-        if (Tagged(left) || Tagged(right))
+        if (SqlComparison.TryBinary(left, out var bytes))
         {
-            return EqualComposite(left, right, depth);
+            return SqlComparison.TryBinary(right, out var other) && bytes.SequenceEqual(other);
         }
 
-        if (left is not IList first || left is byte[] || right is not IList second || right is byte[])
-        {
-            return EqualScalar(left, right);
-        }
-
-        CheckDepth(depth);
-        var common = Math.Min(first.Count, second.Count);
-        for (var i = 0; i < common; i++)
-        {
-            if (!Equal(first[i], second[i], depth + 1))
-            {
-                return false;
-            }
-        }
-
-        return first.Count == second.Count;
+        return !SqlComparison.TryBinary(right, out _)
+            && (Tagged(left) || Tagged(right) ? EqualComposite(left, right, depth) : EqualSequence(left, right, depth));
     }
 
     /// <summary>Hashes nested list contents using the same scalar domain as joins.</summary>
@@ -96,6 +82,13 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
     /// <returns>Content hash.</returns>
     internal static int Hash(object? value, int depth)
     {
+        if (SqlComparison.TryBinary(value, out var bytes))
+        {
+            HashCode binaryHash = default;
+            binaryHash.AddBytes(bytes);
+            return binaryHash.ToHashCode();
+        }
+
         if (value is SqlTuple tuple)
         {
             CheckDepth(depth);
@@ -127,6 +120,31 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
         }
 
         return hash.ToHashCode();
+    }
+
+    /// <summary>Compares remaining scalar values or recursively compares lists.</summary>
+    /// <param name="left">First value.</param>
+    /// <param name="right">Second value.</param>
+    /// <param name="depth">Current nesting depth.</param>
+    /// <returns>Whether the values belong to the same group.</returns>
+    private static bool EqualSequence(object? left, object? right, int depth)
+    {
+        if (left is not IList first || left is byte[] || right is not IList second || right is byte[])
+        {
+            return EqualScalar(left, right);
+        }
+
+        CheckDepth(depth);
+        var common = Math.Min(first.Count, second.Count);
+        for (var i = 0; i < common; i++)
+        {
+            if (!Equal(first[i], second[i], depth + 1))
+            {
+                return false;
+            }
+        }
+
+        return first.Count == second.Count;
     }
 
     /// <summary>Recognizes positional and tagged keys.</summary>

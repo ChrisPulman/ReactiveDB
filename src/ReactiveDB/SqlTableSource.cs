@@ -82,6 +82,24 @@ internal static class SqlTableSource
         return result;
     }
 
+    /// <summary>Combines direct field declarations with explicit expression types.</summary>
+    /// <param name="width">Output column count.</param>
+    /// <param name="source">Bound output metadata.</param>
+    /// <returns>Declarations in output order.</returns>
+    internal static string?[] OutputTypes(int width, SqlOrigin? source)
+    {
+        var types = DeclaredTypes(width, source);
+        if (source?.CastTypes is { } casts)
+        {
+            for (var index = 0; index < types.Length; index++)
+            {
+                types[index] = casts[index] ?? types[index];
+            }
+        }
+
+        return types;
+    }
+
     /// <summary>Converts inferred types into a persisted, independently bindable declaration.</summary>
     /// <param name="source">Bound query.</param>
     /// <param name="types">Inferred element types, dimensions and scales.</param>

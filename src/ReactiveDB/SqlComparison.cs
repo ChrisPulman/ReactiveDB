@@ -43,6 +43,34 @@ internal static class SqlComparison
     /// <returns>The normalized scalar.</returns>
     internal static object? PromoteDate(object? value) => value is DateOnly date ? date.ToDateTime(TimeOnly.MinValue) : value;
 
+    /// <summary>Recognizes both stored BLOB values and mapped byte arrays.</summary>
+    /// <param name="value">Candidate value.</param>
+    /// <param name="bytes">Binary payload when recognized.</param>
+    /// <returns>Whether the value is binary.</returns>
+    internal static bool TryBinary(object? value, out ReadOnlySpan<byte> bytes)
+    {
+        switch (value)
+        {
+            case Blob blob:
+            {
+                bytes = blob.Bytes;
+                return true;
+            }
+
+            case byte[] array:
+            {
+                bytes = array;
+                return true;
+            }
+
+            default:
+            {
+                bytes = default;
+                return false;
+            }
+        }
+    }
+
     /// <summary>Compares text in binary UTF-8 order without allocating encoded buffers.</summary>
     /// <param name="text">Left value.</param>
     /// <param name="other">Right value.</param>
@@ -82,7 +110,9 @@ internal static class SqlComparison
             return bits.CompareTo(otherBits);
         }
 
-        return left is Blob binary && right is Blob payload ? binary.Bytes.SequenceCompareTo(payload.Bytes) : CompareNumeric(left, right, depth);
+        return TryBinary(left, out var binary) && TryBinary(right, out var payload)
+            ? binary.SequenceCompareTo(payload)
+            : CompareNumeric(left, right, depth);
     }
 
     /// <summary>Routes numeric or structured ordering.</summary>

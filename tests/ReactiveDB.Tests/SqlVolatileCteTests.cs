@@ -7,13 +7,13 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks volatile ordinary definitions through SQL execution.</summary>
 public sealed class SqlVolatileCteTests
 {
-    /// <summary>Explicit replay shares evaluated values while streaming reevaluates each reference.</summary>
+    /// <summary>Both modifiers share an observable sequence evaluation across references.</summary>
     /// <param name="mode">Materialization modifier.</param>
     /// <param name="last">Expected final sequence value.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("MATERIALIZED", 1L)]
-    [Arguments("NOT MATERIALIZED", 2L)]
+    [Arguments("NOT MATERIALIZED", 1L)]
     public async Task ExplicitReplay(string mode, long last)
     {
         var db = new Database();

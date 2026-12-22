@@ -16,18 +16,25 @@ internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? 
     /// <summary>Rarely set metadata, shared in one slot so common origins stay small.</summary>
     private readonly Annotations? _annotations;
 
+    /// <summary>Gets known output nullability by projection position, when available.</summary>
+    internal bool?[]? Nullable
+    {
+        get => _annotations?.Nullable;
+        init => _annotations = Annotate(Collations, Hidden, value);
+    }
+
     /// <summary>Gets explicit collations indexed by projection position, inherited by derived queries.</summary>
     internal SqlCollation?[]? Collations
     {
         get => _annotations?.Collations;
-        init => _annotations = Annotate(value, Hidden);
+        init => _annotations = Annotate(value, Hidden, Nullable);
     }
 
     /// <summary>Gets virtual fields excluded from wildcard output.</summary>
     internal Dictionary<string, string>? Hidden
     {
         get => _annotations?.Hidden;
-        init => _annotations = Annotate(Collations, value);
+        init => _annotations = Annotate(Collations, value, Nullable);
     }
 
     /// <summary>Applies the default integer type to untyped null elements.</summary>
@@ -55,12 +62,14 @@ internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? 
     /// <summary>Stores optional metadata only when some is present.</summary>
     /// <param name="collations">Explicit collations by projection position.</param>
     /// <param name="hidden">Virtual fields excluded from wildcard output.</param>
-    /// <returns>The shared metadata, or null when both are absent.</returns>
-    private static Annotations? Annotate(SqlCollation?[]? collations, Dictionary<string, string>? hidden) =>
-        collations is null && hidden is null ? null : new(collations, hidden);
+    /// <param name="nullable">Joined output nullability.</param>
+    /// <returns>Shared metadata when any annotation is present.</returns>
+    private static Annotations? Annotate(SqlCollation?[]? collations, Dictionary<string, string>? hidden, bool?[]? nullable) =>
+        collations is null && hidden is null && nullable is null ? null : new(collations, hidden, nullable);
 
     /// <summary>Optional origin metadata.</summary>
     /// <param name="Collations">Explicit collations by projection position.</param>
     /// <param name="Hidden">Virtual fields excluded from wildcard output.</param>
-    private sealed record Annotations(SqlCollation?[]? Collations, Dictionary<string, string>? Hidden);
+    /// <param name="Nullable">Joined output nullability.</param>
+    private sealed record Annotations(SqlCollation?[]? Collations, Dictionary<string, string>? Hidden, bool?[]? Nullable);
 }

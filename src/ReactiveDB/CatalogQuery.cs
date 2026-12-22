@@ -80,8 +80,8 @@ internal static class CatalogQuery
     /// <exception cref="ArgumentException">A shared key is unavailable.</exception>
     internal static SqlResult BindJoin(Match statement, SqlResult left, SqlResult right, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
-        var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Collations), right, null, queries, cancellationToken);
-        return SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible, queries);
+        var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Collations, left.Origin), right, null, queries, cancellationToken);
+        return SqlJoinNullability.Bind(SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible, queries), statement, schema, left, right);
     }
 
     /// <summary>Joins an input or prior chain without applying final SELECT clauses.</summary>
@@ -96,15 +96,17 @@ internal static class CatalogQuery
     internal static (IAsyncEnumerable<Pair> Rows, SqlJoinSchema Schema) Stage(
         Match statement,
         IAsyncEnumerable<object> left,
-        (string[] Labels, SqlCollation?[]? Policies) metadata,
+        (string[] Labels, SqlCollation?[]? Policies, SqlOrigin? Origin) metadata,
         SqlResult right,
         SqlJoinSchema? previous,
         SqlSubqueries? queries,
         CancellationToken token)
     {
-        var (labels, leftPolicies) = metadata;
+        var (labels, leftPolicies, leftOrigin) = metadata;
+        string?[] leftTypes = [];
         if (previous is null)
         {
+            leftTypes = SqlTableSource.OutputTypes(labels.Length, leftOrigin);
             left = SqlSampling.Apply(left, statement.Groups["leftSample"], token);
         }
 
@@ -114,6 +116,7 @@ internal static class CatalogQuery
         var condition = statement.Groups["condition"].Value;
         var lateral = queries?.Lateral(statement);
         var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral, (leftPolicies, right.Origin?.Collations));
+        schema.Declare(labels, leftTypes, right.Names, SqlTableSource.OutputTypes(right.Names.Length, right.Origin), shared, previous);
         SqlVirtualColumns.Join(right, statement, schema);
 
         queries?.Map(schema.Scope);

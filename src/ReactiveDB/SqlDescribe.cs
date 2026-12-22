@@ -174,7 +174,7 @@ internal static class SqlDescribe
         for (var index = 0; index < types.Length; index++)
         {
             var type = (input.Origin?.Declaration(index) ?? types[index]) is { } declaration ? SqlTypeInfo.Describe(declaration).Name : null;
-            yield return [input.Names[index], type, SqlInformation.Yes, null, null, null];
+            yield return [input.Names[index], type, input.Origin?.Nullable?[index] == false ? SqlInformation.No : SqlInformation.Yes, null, null, null];
         }
     }
 

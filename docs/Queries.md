@@ -302,7 +302,23 @@ WITH retired(id) AS (VALUES (3))
 DELETE FROM items WHERE id IN (SELECT id FROM retired) RETURNING id, qty;
 ```
 
-A nonrecursive definition is materialized on first use by default. `AS MATERIALIZED` explicitly shares that result across references. `AS NOT MATERIALIZED` lets each reference read the input again. This matters for sequence calls such as `nextval`, which can generate a different number on each read.
+A nonrecursive definition is materialized on first use by default. `AS MATERIALIZED` explicitly shares that result across references. `AS NOT MATERIALIZED` allows independent reads of a pure input. ReactiveDB shares an ordinary definition when it detects a volatile operation such as `nextval` or a volatile application function. References within the same query then see the same generated values. The first read buffers the entire shared result, even with an outer `LIMIT`.
+
+### Collecting a subquery into an array
+
+Use `ARRAY` with a single-column query. Each matching row contributes one
+element, including nulls. Use an inner `ORDER BY` for a defined element order.
+An empty input returns an empty list. When the column has a known SQL type,
+the list retains that element type even when no rows match.
+
+```sql
+SELECT a.i, ARRAY(SELECT b.j FROM range(3) b(j)
+                  WHERE b.j < a.i ORDER BY b.j) AS earlier
+FROM range(3) a(i) ORDER BY a.i
+```
+
+The three arrays are `[]`, `[0]` and `[0, 1]`. Each array is held in memory.
+Limit the inner result when working with long device histories.
 
 ### Joining a write to another source
 
@@ -731,7 +747,7 @@ var byPosition = await pairs.ToArrayAsync(token); // [3, 2]
 - Fluent `InnerHashJoin` and `OuterHashJoin` buffer right rows. Each non-null key stores the first row directly and adds a list only if another right row has the same key. Repeated matches for a left row follow right input order. The outer projection tuple specifies the matched projection and optional left-only and right-only projections. Supply both for full outer joins. `SemiJoin` and `AntiJoin` index right keys and preserve left multiplicity. Null keys never match.
 - `IntersectAll` and `ExceptAll` preserve multiplicities using row equality. Supply a structural comparer for reference types without value equality.
 - Use a nonrecursive `WITH` clause to define local tables in dependency order. For example, `WITH totals(region, revenue) AS (SELECT region, SUM(amount) FROM sales GROUP BY region) SELECT region FROM totals WHERE revenue > 100`. The optional column list must name every output. Names are case-insensitive and local names take precedence over catalog entries.
-- By default, each nonrecursive common table expression buffers its rows on first use within an enumeration. `AS MATERIALIZED` makes that behavior explicit. `AS NOT MATERIALIZED` streams the definition for each reference. Repeated references to a streamed definition need a reusable input. Concurrent enumerations have separate caches and share the captured catalog view.
+- By default, each nonrecursive common table expression buffers its rows on first use within an enumeration. `AS MATERIALIZED` makes that behavior explicit. `AS NOT MATERIALIZED` allows streaming for pure definitions. Repeated references to a streamed definition need a reusable input. Concurrent enumerations have separate caches and share the captured catalog view.
 - A parenthesized query can supply either side of a `JOIN` or the source of a `SELECT`. For example, `SELECT recent.id FROM (SELECT id FROM sales ORDER BY id DESC LIMIT 10) AS recent ORDER BY recent.id` returns the ten highest identifiers in ascending order. Source nesting is limited to 64 scopes.
 - Compound queries support `UNION`, `INTERSECT` and `EXCEPT`, each with optional `ALL`. Without `ALL`, duplicates are removed and nulls compare equal. Ordinary set operators align columns by position using the first projection’s names. Wildcards on catalog tables follow `WithColumn` declaration order. Use `AS` to rename a column. `UNION [ALL] BY NAME` matches names case-insensitively, appends new columns in encounter order and fills absent fields with nulls.
 - `INTERSECT` binds more tightly than `UNION` and `EXCEPT`. Parenthesize an operand to give it its own ordering or page. A trailing `ORDER BY`, `LIMIT` or `OFFSET` applies to the combined result. For example, `SELECT id, amount AS total FROM sales UNION ALL BY NAME SELECT id FROM pending ORDER BY id LIMIT 20` gives pending rows a null total.

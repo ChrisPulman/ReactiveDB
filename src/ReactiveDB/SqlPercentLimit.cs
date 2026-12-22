@@ -18,11 +18,11 @@ internal static class SqlPercentLimit
     /// <summary>Separates fixed pages from those needing the result cardinality.</summary>
     /// <param name="statement">Bound SELECT.</param>
     /// <returns>Fixed page and optional percentage page.</returns>
-    /// <exception cref="FormatException">The requested percentage exceeds 100.</exception>
+    /// <exception cref="FormatException">A count or percentage is outside the supported range.</exception>
     internal static (int Limit, int Offset, decimal Percent, int PercentOffset) Resolve(Match statement)
     {
         var offset = statement.Groups["offset"];
-        var skip = offset.Success ? int.Parse(offset.ValueSpan, CultureInfo.InvariantCulture) : 0;
+        var skip = offset.Success ? Count(offset) : 0;
         var limit = statement.Groups["limit"];
         var fetch = statement.Groups["fetch"];
         if (fetch.Success)
@@ -32,7 +32,7 @@ internal static class SqlPercentLimit
                 throw new FormatException("FETCH cannot be combined with LIMIT.");
             }
 
-            return (int.Parse(fetch.ValueSpan, CultureInfo.InvariantCulture), skip, 0, 0);
+            return (Count(fetch), skip, 0, 0);
         }
 
         if (!limit.Success || limit.ValueSpan.Equals("ALL", StringComparison.OrdinalIgnoreCase))
@@ -42,14 +42,21 @@ internal static class SqlPercentLimit
 
         if (!limit.ValueSpan.EndsWith("%", StringComparison.Ordinal))
         {
-            return (int.Parse(limit.ValueSpan, CultureInfo.InvariantCulture), skip, 0, 0);
+            return (Count(limit), skip, 0, 0);
         }
 
-        var percent = decimal.Parse(limit.ValueSpan[..^1].Trim(), CultureInfo.InvariantCulture);
+        var text = limit.ValueSpan[..^1].Trim();
+        if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var percent))
+        {
+            throw new FormatException("Invalid LIMIT percentage.");
+        }
+
         return percent switch
         {
             > Whole => throw new FormatException("LIMIT percentage must be between zero and 100."),
-            Whole => (int.MaxValue, skip, 0, 0),
+            Whole when text.TrimStart('0').TrimEnd('0').TrimEnd('.').SequenceEqual("100") => (int.MaxValue, skip, 0, 0),
+            Whole when text.TrimStart('0').SequenceEqual("100") => (int.MaxValue, skip, 0, 0),
+            Whole => throw new FormatException("LIMIT percentage is outside the supported precision."),
             0 => (0, skip, 0, 0),
             _ => (int.MaxValue, 0, percent, skip),
         };
@@ -76,4 +83,13 @@ internal static class SqlPercentLimit
             yield return rows[index];
         }
     }
+
+    /// <summary>Reads a nonnegative row count within the supported range.</summary>
+    /// <param name="group">Matched count.</param>
+    /// <returns>Bounded count.</returns>
+    /// <exception cref="FormatException">The count is outside the supported range.</exception>
+    private static int Count(Group group) =>
+        int.TryParse(group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+            ? count
+            : throw new FormatException("Row count exceeds the supported range.");
 }
