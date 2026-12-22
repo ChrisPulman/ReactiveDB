@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
 using System.Text;
 
 namespace ReactiveDB;
@@ -13,6 +12,9 @@ namespace ReactiveDB;
 /// <param name="profiles">Observed storage classes.</param>
 internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, SqliteStorageProfile[] profiles)
 {
+    /// <summary>Binary64 destination type.</summary>
+    private const string RealType = "DOUBLE";
+
     /// <summary>Bounds recursion and keeps the predicate within the destination term budget.</summary>
     private const int MaximumTokens = 256;
 
@@ -71,47 +73,124 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
             return Expression() && Emit(")");
         }
 
+        if (Resolve() is not { } column)
+        {
+            return Reversed();
+        }
+
+        WriteColumn(column);
+        var type = NumericType(column);
+        if (Take("IS"))
+        {
+            return Identity(type);
+        }
+
+        if (Take("ISNULL"))
+        {
+            _ = _sql.Append(" IS NULL");
+            return true;
+        }
+
+        var negate = Take("NOT");
+        if (negate ? Take("NULL") : Take("NOTNULL"))
+        {
+            _ = _sql.Append(" IS NOT NULL");
+            return true;
+        }
+
+        return type is not null && Predicate(type, negate);
+    }
+
+    /// <summary>Resolves a name against validated metadata without evaluating source text.</summary>
+    /// <returns>The bound column or null for a literal or unknown identifier.</returns>
+    private readonly SqliteColumnInfo? Resolve()
+    {
         var name = Current.AsSpan();
         if (name.Length >= 2 && name[0] is '"' or '`' or '[')
         {
             name = name[1..^1];
         }
 
-        return Column(name);
-    }
-
-    /// <summary>Resolves the source name before emitting a quoted binding.</summary>
-    /// <param name="name">Unquoted identifier.</param>
-    /// <returns>Whether the column and comparison are portable.</returns>
-    private bool Column(ReadOnlySpan<char> name)
-    {
         foreach (var column in table.Columns)
         {
-            if (!name.Equals(column.Name, StringComparison.OrdinalIgnoreCase))
+            if (name.Equals(column.Name, StringComparison.OrdinalIgnoreCase))
             {
-                continue;
+                return column;
             }
-
-            _index++;
-            _ = _sql.Append('"').Append(column.Name).Append('"');
-            if (Take("IS"))
-            {
-                _ = _sql.Append(Take("NOT") ? " IS NOT " : " IS ");
-                return Emit("NULL");
-            }
-
-            return column.Affinity is SqliteAffinity.Integer or SqliteAffinity.Numeric
-                && profiles[column.Ordinal].Declaration(column.Affinity) == "BIGINT" && IntegerPredicate();
         }
 
-        return false;
+        return null;
     }
 
-    /// <summary>Parses integer comparisons, inclusive ranges and nonempty membership lists.</summary>
-    /// <returns>Whether the entire comparison was translated.</returns>
-    private bool IntegerPredicate()
+    /// <summary>Consumes a validated source column.</summary>
+    /// <param name="column">Resolved field.</param>
+    private void WriteColumn(SqliteColumnInfo column)
+    {
+        _index++;
+        _ = _sql.Append('"').Append(column.Name).Append('"');
+    }
+
+    /// <summary>Requires matching source affinity and observed destination representation.</summary>
+    /// <param name="column">Source metadata.</param>
+    /// <returns>Numeric destination domain or null for incompatible storage.</returns>
+    private readonly string? NumericType(SqliteColumnInfo column) =>
+        (column.Affinity, profiles[column.Ordinal].Declaration(column.Affinity)) switch
+        {
+            (SqliteAffinity.Integer or SqliteAffinity.Numeric, "BIGINT") => "BIGINT",
+            (SqliteAffinity.Real, RealType) => RealType,
+            _ => null,
+        };
+
+    /// <summary>Reads a signed literal on the left of a comparison.</summary>
+    /// <returns>Whether the right side binds to a compatible column.</returns>
+    private bool Reversed()
+    {
+        var negative = Sign();
+        var literal = Current;
+        _index++;
+        if (Comparison() is not { } op || Resolve() is not { } column || NumericType(column) is not { } type
+            || !SqliteCheckNumber.Append(_sql, literal, negative, type == RealType))
+        {
+            return false;
+        }
+
+        _ = _sql.Append(' ').Append(op).Append(' ');
+        WriteColumn(column);
+        return true;
+    }
+
+    /// <summary>Normalizes null tests and SQLite null-safe comparisons.</summary>
+    /// <param name="type">Numeric domain when available.</param>
+    /// <returns>Whether both sides have compatible semantics.</returns>
+    private bool Identity(string? type)
     {
         var negate = Take("NOT");
+        if (Take("DISTINCT"))
+        {
+            if (!Take("FROM"))
+            {
+                return false;
+            }
+
+            negate = !negate;
+        }
+
+        if (Take("NULL"))
+        {
+            _ = _sql.Append(negate ? " IS NOT NULL" : " IS NULL");
+            return true;
+        }
+
+        _ = _sql.Append(negate ? " IS DISTINCT FROM " : " IS NOT DISTINCT FROM ");
+        return type is not null && Operand(type);
+    }
+
+    /// <summary>Parses comparisons, inclusive ranges and nonempty membership lists.</summary>
+    /// <param name="type">Left numeric domain.</param>
+    /// <param name="negate">Whether NOT precedes the operator.</param>
+    /// <returns>Whether all operands bind safely.</returns>
+    private bool Predicate(string type, bool negate)
+    {
         if (negate)
         {
             _ = _sql.Append(" NOT");
@@ -120,31 +199,30 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
         if (Take("BETWEEN"))
         {
             _ = _sql.Append(" BETWEEN ");
-            return Integer() && Take("AND") && SecondBound();
+            return Operand(type) && Emit(" AND ") && Operand(type);
         }
 
         if (Take("IN"))
         {
             _ = _sql.Append(" IN (");
-            return Take("(") && Members();
+            return Take("(") && Members(type);
         }
 
-        return !negate && Comparison() && Integer();
+        if (negate || Comparison() is not { } op)
+        {
+            return false;
+        }
+
+        _ = _sql.Append(' ').Append(op).Append(' ');
+        return Operand(type);
     }
 
-    /// <summary>Reads the upper endpoint.</summary>
-    /// <returns>Whether the endpoint is a signed integer.</returns>
-    private bool SecondBound()
+    /// <summary>Reads a comma-separated list of numeric operands.</summary>
+    /// <param name="type">Left numeric domain.</param>
+    /// <returns>Whether the list is nonempty and complete.</returns>
+    private bool Members(string type)
     {
-        _ = _sql.Append(" AND ");
-        return Integer();
-    }
-
-    /// <summary>Reads a comma-separated list of constants.</summary>
-    /// <returns>Whether the list is complete and portable.</returns>
-    private bool Members()
-    {
-        while (Integer())
+        while (Operand(type))
         {
             if (!Take(","))
             {
@@ -158,8 +236,8 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
     }
 
     /// <summary>Normalizes SQLite equality spellings to destination operators.</summary>
-    /// <returns>Whether the operator is supported.</returns>
-    private bool Comparison()
+    /// <returns>Canonical comparison or null for an unsupported operator.</returns>
+    private string? Comparison()
     {
         var first = Current;
         _index++;
@@ -177,34 +255,43 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
             _ = Take("=");
         }
 
-        _ = _sql.Append(' ').Append(comparison).Append(' ');
-        return comparison is not null;
+        return comparison;
     }
 
-    /// <summary>Accepts decimal magnitudes up to the asymmetric signed limits.</summary>
-    /// <returns>Whether a canonical integer was emitted.</returns>
-    private bool Integer()
+    /// <summary>Accepts a compatible column or an exactly representable constant.</summary>
+    /// <param name="type">Left numeric domain.</param>
+    /// <returns>Whether the operand can be preserved.</returns>
+    private bool Operand(string type)
     {
-        var negative = Take("-");
-        if (!negative)
+        if (Take("NULL"))
         {
-            _ = Take("+");
+            _ = _sql.Append("NULL");
+            return true;
         }
 
-        if (!ulong.TryParse(Current, NumberStyles.None, CultureInfo.InvariantCulture, out var magnitude)
-            || magnitude > (negative ? (ulong)long.MaxValue + 1 : long.MaxValue))
+        if (Resolve() is { } column)
         {
-            return false;
+            WriteColumn(column);
+            return NumericType(column) == type;
         }
 
+        var negative = Sign();
+        var literal = Current;
         _index++;
-        if (negative)
+        return SqliteCheckNumber.Append(_sql, literal, negative, type == RealType);
+    }
+
+    /// <summary>Consumes at most one unary sign.</summary>
+    /// <returns>Whether the literal is negative.</returns>
+    private bool Sign()
+    {
+        if (Take("-"))
         {
-            _ = _sql.Append('-');
+            return true;
         }
 
-        _ = _sql.Append(CultureInfo.InvariantCulture, $"{magnitude}");
-        return true;
+        _ = Take("+");
+        return false;
     }
 
     /// <summary>Consumes and emits a required canonical symbol.</summary>
@@ -213,7 +300,7 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
     private bool Emit(string symbol)
     {
         _ = _sql.Append(symbol);
-        return Take(symbol);
+        return Take(symbol.Trim());
     }
 
     /// <summary>Consumes a matching symbol.</summary>

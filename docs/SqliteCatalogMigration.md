@@ -60,21 +60,35 @@ Unsupported constraint forms are omitted. These include nonbinary UNIQUE semanti
 ## CHECK constraints
 
 The catalog importer retains supported inline and table-level `CHECK` constraints.
-Comparisons require a column on the left and a signed 64-bit integer literal on
-the right. The column must have SQLite INTEGER or NUMERIC affinity and be imported as
-`BIGINT`. The same restriction applies to the column and literal operands of
-`[NOT] BETWEEN` and `[NOT] IN`. `IS NULL` and `IS NOT NULL` are supported on
-all imported columns. These predicates can be combined with `NOT`, `AND`, `OR`
-and parentheses. The importer accepts up to 256 tokens per predicate, excluding
+Numeric comparisons can compare two columns in the same supported domain or
+a column and a signed constant in either order. The importer supports two domains.
+
+- SQLite INTEGER and NUMERIC columns imported as `BIGINT` accept signed
+  64-bit integer literals.
+- SQLite REAL columns imported as `DOUBLE` accept exactly representable
+  signed 64-bit integer literals and ordinary decimal fractions with up to
+  28 digits that are exact in binary64. For example, `0.125` is retained
+  and `0.1` is omitted. Exponent notation is unsupported.
+
+A numeric column can also use `[NOT] BETWEEN` and `[NOT] IN` with any mix of
+compatible columns, literals and SQL nulls. With a numeric column on the left,
+`IS` and `IS NOT` translate to `IS NOT DISTINCT FROM` and `IS DISTINCT FROM`.
+The long spellings are also accepted. All imported column types support
+`IS NULL`, `IS NOT NULL`, `ISNULL`, `NOTNULL` and `NOT NULL` within checks.
+Combine predicates with `NOT`, `AND`, `OR` and parentheses.
+
+The importer accepts up to 256 tokens per predicate, excluding
 the outer parentheses. It omits table checks with trailing conflict clauses.
 
-For example, this schema combines a sensor range with a rule for labeled rows.
+This schema checks each sensor reading against its own limits and applies a fractional calibration threshold.
 
 ```sql
 CREATE TABLE measurements (
-    value INTEGER CHECK (value BETWEEN -10 AND 10),
-    label TEXT,
-    CONSTRAINT valid_measurement CHECK (label IS NULL OR value IN (0, 1, 2))
+    low INTEGER,
+    high INTEGER,
+    reading INTEGER,
+    calibration REAL CHECK (calibration BETWEEN -0.5 AND 1.25),
+    CHECK (low <= high AND reading BETWEEN low AND high)
 );
 ```
 
