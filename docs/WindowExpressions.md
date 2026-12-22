@@ -107,6 +107,52 @@ WINDOW w AS (ORDER BY k ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
 The `(k, first_v, last_v, second_v)` results are `(1, 20, 40, 40)`,
 `(2, 10, 40, 40)`, `(3, 20, 40, 10)` and `(4, 20, 10, 10)`.
 
+## Navigating a frame in a different order
+
+Use `LAG` and `LEAD` with an argument ordering to find a neighbor by value
+inside a time window. In this example the last sample has value 20. Its
+previous and next values in ascending order are 10 and 30.
+
+```sql
+SELECT id, v,
+       lag(v ORDER BY v) OVER w AS lower_reading,
+       lead(v ORDER BY v) OVER w AS higher_reading
+FROM (VALUES (1, 30), (2, 10), (3, 20)) t(id, v)
+WINDOW w AS (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)
+ORDER BY id;
+```
+
+The window determines which rows are visible. The inner ordering determines
+which visible values precede or follow the current row. Ties retain window
+order. Write `lag(v, distance, fallback ORDER BY k IGNORE NULLS)` to skip
+null values while counting neighbors. A skipped null still has a position
+among the ordered keys. A distance of zero returns the current value.
+The default applies only when the requested neighbor is missing.
+
+## Ordering ranks within a frame
+
+`row_number`, `rank`, `percent_rank`, `cume_dist` and `ntile` accept an
+`ORDER BY` inside their arguments. The `OVER` ordering and frame select the
+rows, then the argument ordering ranks those rows within that frame. The
+argument ordering also defines peers for `rank`, `percent_rank` and
+`cume_dist`. Equal keys retain frame order for `row_number` and `ntile`.
+`dense_rank` does not accept an argument `ORDER BY`.
+
+```sql
+SELECT k,
+       row_number(ORDER BY score DESC) OVER w AS position,
+       rank(ORDER BY score DESC) OVER w AS score_rank,
+       ntile(2 ORDER BY score DESC) OVER w AS bucket
+FROM (VALUES (1, 10), (2, 20), (3, 20)) t(k, score)
+WINDOW w AS (ORDER BY k ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+ORDER BY k;
+```
+
+The `(k, position, score_rank, bucket)` results are `(1, 3, 3, 2)`,
+`(2, 1, 1, 1)` and `(3, 2, 1, 1)`. The two scores of 20 are peers for
+`rank`, while their positions follow frame order. A shorter frame changes the
+rows used for these calculations for each current row.
+
 ## Secondary ordering costs
 
 Each ordered value function sorts its partition once and indexes the resulting

@@ -226,9 +226,15 @@ internal sealed class SqlWindow<T>
             arguments = arguments[..treatment];
         }
 
-        if (kind is "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE" && SqlGrammar.SplitOrdering(ref arguments) is { } ordering)
+        if (SupportsTreatment(kind) && SqlGrammar.SplitOrdering(ref arguments) is { } ordering)
         {
             _factories.Add(SqlOrderedWindow<T>.Bind(name, kind, arguments, (ordering, ignore), columns, _outer, out var declaration));
+            return declaration;
+        }
+
+        if (SupportsRanking(kind) && SqlGrammar.SplitOrdering(ref arguments) is { } rankOrdering)
+        {
+            _factories.Add(SqlOrderedRank<T>.Bind(name, kind, arguments, rankOrdering, columns, _outer, out var declaration));
             return declaration;
         }
 
@@ -242,6 +248,8 @@ internal sealed class SqlWindow<T>
         var call = SqlWindowCall<T>.Bind(name, function, arguments, columns, _outer);
         _calls.Add(call);
         return call.Declaration;
+
+        static bool SupportsRanking(string kind) => kind is "ROW_NUMBER" or "RANK" or "PERCENT_RANK" or "CUME_DIST" or "NTILE" or "DENSE_RANK" or "RANK_DENSE";
 
         static bool SupportsTreatment(string functionName) => functionName is "LAG" or "LEAD" or "FIRST_VALUE" or "LAST_VALUE" or "NTH_VALUE";
     }

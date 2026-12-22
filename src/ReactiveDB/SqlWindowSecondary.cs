@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 namespace ReactiveDB;
 
 /// <summary>Orders partition positions by cached argument ordering keys.</summary>
@@ -14,7 +16,18 @@ internal static class SqlWindowSecondary<T>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Partition-relative positions in argument order.</returns>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
-    internal static int[] Sort(in SqlWindowCall<T>.Frame frame, SqlOrderedValues<T>.Term[] terms, CancellationToken token)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int[] Sort(in SqlWindowCall<T>.Frame frame, SqlOrderedValues<T>.Term[] terms, CancellationToken token) =>
+        Sort(frame, terms, null, token);
+
+    /// <summary>Builds a stable permutation and optionally records the first rank of each peer group.</summary>
+    /// <param name="frame">Partition rows and window positions.</param>
+    /// <param name="terms">Ordering terms with bound key readers.</param>
+    /// <param name="peers">Optional output indexed by original partition-relative position.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Partition-relative positions in argument order.</returns>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    internal static int[] Sort(in SqlWindowCall<T>.Frame frame, SqlOrderedValues<T>.Term[] terms, int[]? peers, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var count = frame.End - frame.Start;
@@ -38,10 +51,32 @@ internal static class SqlWindowSecondary<T>
             indices[position] = position;
         }
 
-        AsyncWork.Sort(indices, Compare, token);
+        AsyncWork.Sort(
+            indices,
+            (left, right) =>
+            {
+                var result = CompareKeys(left, right);
+                return result == 0 ? left.CompareTo(right) : result;
+            },
+            token);
+        if (peers is not null)
+        {
+            var first = 0;
+            for (var rank = 0; rank < count; rank++)
+            {
+                token.ThrowIfCancellationRequested();
+                if (rank > 0 && CompareKeys(indices[rank - 1], indices[rank]) != 0)
+                {
+                    first = rank;
+                }
+
+                peers[indices[rank]] = first;
+            }
+        }
+
         return indices;
 
-        int Compare(int left, int right)
+        int CompareKeys(int left, int right)
         {
             for (var term = 0; term < terms.Length; term++)
             {
@@ -52,7 +87,7 @@ internal static class SqlWindowSecondary<T>
                 }
             }
 
-            return left.CompareTo(right);
+            return 0;
         }
     }
 }
