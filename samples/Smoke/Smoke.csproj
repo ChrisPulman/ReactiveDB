@@ -9,5 +9,6 @@
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Sqlite/ReactiveDB.Sqlite.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
   </ItemGroup>
 </Project>

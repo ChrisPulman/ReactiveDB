@@ -3,12 +3,11 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace ReactiveDB;
 
-/// <summary>Reads bounded, uncompressed Apache ORC file metadata.</summary>
-public static class OrcFile
+/// <summary>Reads Apache ORC file metadata and rows.</summary>
+public static partial class OrcFile
 {
     /// <summary>ORC or protobuf format constant.</summary>
     private const int ListKind = 10;
@@ -77,10 +76,23 @@ public static class OrcFile
             throw new FormatException("Invalid ORC postscript length.");
         }
 
-        var post = Parse(file.Slice(postStart, postLength));
-        if (Number(post, SecondField) != 0)
+        var tail = Tail(file.Slice(postStart, postLength), postStart);
+        return Footer(file.Slice(postStart - tail.Size, tail.Size), tail.End, tail.BlockSize, CancellationToken.None);
+    }
+
+    /// <summary>Bounds the footer and metadata before reading or allocating them.</summary>
+    /// <param name="bytes">Postscript payload.</param>
+    /// <param name="position">Postscript file offset.</param>
+    /// <returns>Encoded footer size, stripe area end and compression chunk size.</returns>
+    /// <exception cref="FormatException">Invalid tail.</exception>
+    /// <exception cref="NotSupportedException">Unknown codec.</exception>
+    private static (int Size, long End, int BlockSize) Tail(ReadOnlySpan<byte> bytes, long position)
+    {
+        var post = Parse(bytes);
+        var codec = Number(post, SecondField);
+        if (codec > 1)
         {
-            throw new NotSupportedException("Only uncompressed ORC files are supported.");
+            throw new NotSupportedException("Only uncompressed and zlib ORC streams are supported.");
         }
 
         if (HasInvalidMagic(post))
@@ -88,21 +100,39 @@ public static class OrcFile
             throw new FormatException("Invalid ORC postscript magic.");
         }
 
-        var footerLength = Number(post, 1);
-        var metadataLength = Number(post, FifthField);
-        if (footerLength > (ulong)(postStart - ThirdField) || metadataLength > (ulong)(postStart - ThirdField) - footerLength)
+        var size = Number(post, 1);
+        var metadata = Number(post, FifthField);
+        var available = (ulong)(position - ThirdField);
+        if (size > available || metadata > available - size || size > MaxStreamBytes)
         {
             throw new FormatException("ORC tail exceeds file bounds.");
         }
 
-        var footerStart = postStart - (int)footerLength;
-        var footer = Parse(file.Slice(footerStart, (int)footerLength));
+        var chunk = codec == 0 ? 0 : Number(post, ThirdField);
+        if (chunk > MaxStreamBytes || (codec != 0 && chunk == 0))
+        {
+            throw new FormatException("Invalid ORC compression block size.");
+        }
+
+        return ((int)size, position - (long)size - (long)metadata, (int)chunk);
+    }
+
+    /// <summary>Parses a validated footer range.</summary>
+    /// <param name="bytes">Encoded footer.</param>
+    /// <param name="end">Stripe area end.</param>
+    /// <param name="blockSize">Compression chunk size.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Stripe directory and type graph.</returns>
+    /// <exception cref="NotSupportedException">Encrypted file.</exception>
+    private static OrcMetadata Footer(ReadOnlySpan<byte> bytes, long end, int blockSize, CancellationToken token)
+    {
+        var footer = Parse(blockSize == 0 ? bytes : InflateOrc(bytes, blockSize, MaxStreamBytes, token));
         if (footer.ContainsKey(ListKind))
         {
             throw new NotSupportedException("Encrypted ORC metadata is unsupported.");
         }
 
-        var stripes = ReadStripes(footer, footerStart - (int)metadataLength);
+        var stripes = ReadStripes(footer, end);
         var types = ReadTypes(footer);
         ValidateTypes(types, stripes, Number(footer, SixthField));
         return new(Number(footer, SixthField), stripes.AsReadOnly(), types.AsReadOnly());
@@ -119,7 +149,7 @@ public static class OrcFile
     /// <param name="limitPosition">Body end.</param>
     /// <returns>Stripes.</returns>
     /// <exception cref="FormatException">Invalid bounds.</exception>
-    private static List<OrcStripe> ReadStripes(Dictionary<int, List<object>> footer, int limitPosition)
+    private static List<OrcStripe> ReadStripes(Dictionary<int, List<object>> footer, long limitPosition)
     {
         var stripes = new List<OrcStripe>();
         ulong totalRows = 0;
@@ -166,14 +196,7 @@ public static class OrcFile
             var names = new List<string>();
             foreach (var name in Values(type, ThirdField))
             {
-                try
-                {
-                    names.Add(new UTF8Encoding(false, true).GetString(Bytes(name)));
-                }
-                catch (DecoderFallbackException exception)
-                {
-                    throw new FormatException("Invalid ORC field name.", exception);
-                }
+                names.Add(DecodeString(Bytes(name)));
             }
 
             types.Add(new((int)Number(type, 1), children.AsReadOnly(), names.AsReadOnly()));

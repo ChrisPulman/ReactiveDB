@@ -355,6 +355,10 @@ Use the [query guide](docs/Queries.md) for expressions, joins, grouping, sorting
 
 Use `table.InsertParquetAsync` for full records or `table.InsertParquetByFieldIdAsync` for selected fields. Both accept a seekable stream, a `ParquetReadLimits` instance and a typed row projector. A failed read or projection leaves the table unchanged. The [telemetry example](docs/parquet-atomic-import.md) shows how to skip unused payloads, preserve aliases across schema renames and set independent limits for file bytes, rows, physical values and decoded bytes.
 
+## ORC files
+
+Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFile.ReadAsync`. The reader supports uncompressed and zlib files and preserves nested fields, decimal scales and nanosecond timestamps. See the [streaming example](docs/OptionalFileReaders.md#read-an-orc-file) and [type mappings and limits](docs/OrcInterchange.md).
+
 ## CSV and snapshots
 
 `Csv.ReadAsync` reads data records from a caller-owned `TextReader` and returns `string?[]` rows. `Csv.WriteAsync` writes to a caller-owned `TextWriter`. Both use a comma delimiter, double quotes and doubled quote escapes. Unquoted empty fields are null and quoted empty fields are empty text. The reader treats the first record as data. Headers, schema inference and dialect detection are not automatic.

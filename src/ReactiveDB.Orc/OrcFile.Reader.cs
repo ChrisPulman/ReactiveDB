@@ -1,0 +1,172 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+
+namespace ReactiveDB;
+
+/// <summary>Streams ORC rows from a seekable file.</summary>
+public static partial class OrcFile
+{
+    /// <summary>Maximum size of any one encoded stripe or decoded stream.</summary>
+    private const int MaxStreamBytes = 64 * 1024 * 1024;
+
+    /// <summary>Maximum entries per column per stripe.</summary>
+    private const int MaxValues = 1_000_000;
+
+    /// <summary>Reads rows from a caller-owned seekable stream starting at file offset zero.</summary>
+    /// <param name="source">ORC input, left open.</param>
+    /// <returns>Rows in file order.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source) =>
+        ReadAsync(source, CancellationToken.None);
+
+    /// <summary>Reads rows asynchronously, buffering one bounded stripe at a time.</summary>
+    /// <param name="source">Seekable ORC input, left open.</param>
+    /// <param name="cancellationToken">Cancels reads and column decoding.</param>
+    /// <returns>Rows in file order.</returns>
+    /// <exception cref="ArgumentNullException">The stream is null.</exception>
+    /// <exception cref="NotSupportedException">The input is not seekable or uses an unsupported feature.</exception>
+    /// <exception cref="FormatException">Malformed ORC framing, schema or column.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
+        Stream source,
+        CancellationToken cancellationToken) =>
+        ReadAsync(source, MaxStreamBytes, cancellationToken);
+
+    /// <summary>Reads records with an explicit limit on the combined column bytes in each stripe.</summary>
+    /// <param name="source">Caller-owned seekable ORC file.</param>
+    /// <param name="maximumDecodedStripeBytes">Maximum expanded column stream bytes per stripe, from 1 through 64 MiB.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Records in file order.</returns>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
+        Stream source,
+        int maximumDecodedStripeBytes,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumDecodedStripeBytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumDecodedStripeBytes, MaxStreamBytes);
+        return ReadRowsAsync(source, maximumDecodedStripeBytes, cancellationToken);
+    }
+
+    /// <summary>Enumerates bounded stripe batches.</summary>
+    /// <param name="source">Container stream.</param>
+    /// <param name="budget">Decoded column byte limit per stripe.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Rows.</returns>
+    /// <exception cref="NotSupportedException">Non-seekable stream.</exception>
+    /// <exception cref="FormatException">Oversized stripe.</exception>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
+        Stream source,
+        int budget,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!source.CanSeek)
+        {
+            throw new NotSupportedException("ORC input must be seekable.");
+        }
+
+        var (metadata, blockSize) = await DirectoryAsync(source, cancellationToken).ConfigureAwait(false);
+        foreach (var stripe in metadata.Stripes)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var size = stripe.IndexLength + stripe.DataLength + stripe.FooterLength;
+            if (size > MaxStreamBytes || stripe.RowCount > MaxValues)
+            {
+                throw new FormatException("ORC stripe exceeds the configured decoding limits.");
+            }
+
+            var bytes = await RangeAsync(source, (long)stripe.Offset, (int)size, cancellationToken).ConfigureAwait(false);
+            var columns = ParseStripe(bytes, (int)stripe.IndexLength, (int)stripe.DataLength, metadata.Types.Count, (blockSize, budget), cancellationToken);
+            var decoder = new StripeDecoder(metadata.Types, columns, cancellationToken);
+            var root = metadata.Types[0];
+            var count = (int)stripe.RowCount;
+            var fields = decoder.Fields(root, count, 0);
+            for (var index = 0; index < count; index++)
+            {
+                yield return decoder.Row(root, fields, index);
+            }
+        }
+    }
+
+    /// <summary>Loads the postscript and footer without reading column payloads.</summary>
+    /// <param name="source">Seekable file.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Metadata and compression block size.</returns>
+    /// <exception cref="FormatException">Invalid ORC framing.</exception>
+    private static async ValueTask<(OrcMetadata Metadata, int BlockSize)> DirectoryAsync(Stream source, CancellationToken token)
+    {
+        var length = source.Length;
+        if (length < FourthField || !(await RangeAsync(source, 0, ThirdField, token).ConfigureAwait(false)).AsSpan().SequenceEqual("ORC"u8))
+        {
+            throw new FormatException("Invalid ORC file header.");
+        }
+
+        var last = await RangeAsync(source, length - 1, 1, token).ConfigureAwait(false);
+        var start = length - 1 - last[0];
+        if (last[0] == 0 || start < ThirdField)
+        {
+            throw new FormatException("Invalid ORC postscript length.");
+        }
+
+        var post = await RangeAsync(source, start, last[0], token).ConfigureAwait(false);
+        var tail = Tail(post, start);
+        var footer = await RangeAsync(source, start - tail.Size, tail.Size, token).ConfigureAwait(false);
+        return (Footer(footer, tail.End, tail.BlockSize, token), tail.BlockSize);
+    }
+
+    /// <summary>Reads exactly one validated file range.</summary>
+    /// <param name="source">Caller stream.</param>
+    /// <param name="offset">Absolute byte offset.</param>
+    /// <param name="size">Number of bytes.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Owned bytes.</returns>
+    private static async ValueTask<byte[]> RangeAsync(Stream source, long offset, int size, CancellationToken token)
+    {
+        source.Position = offset;
+        var result = GC.AllocateUninitializedArray<byte>(size);
+        await source.ReadExactlyAsync(result, token).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>Returns the original data slice or its decoded bytes.</summary>
+    /// <param name="input">Encoded payload.</param>
+    /// <param name="blockSize">Maximum chunk size or zero.</param>
+    /// <param name="remaining">Available output bytes.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Readable payload.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ReadOnlyMemory<byte> Expand(ReadOnlyMemory<byte> input, int blockSize, int remaining, CancellationToken token) =>
+        blockSize == 0 ? input : InflateOrc(input.Span, blockSize, remaining, token);
+
+    /// <summary>Stripe-local stream slices and encoding metadata for a column.</summary>
+    private sealed class ColumnStreams
+    {
+        /// <summary>Gets the time zone declared by the writer for this stripe.</summary>
+        internal string? WriterTimeZone { get; init; }
+
+        /// <summary>Gets the encoding identifier.</summary>
+        internal int Encoding { get; init; }
+
+        /// <summary>Gets the number of dictionary entries.</summary>
+        internal int DictionarySize { get; init; }
+
+        /// <summary>Gets a value indicating whether integer streams use RLEv2.</summary>
+        internal bool V2 => Encoding >= SecondField;
+
+        /// <summary>Gets a value indicating whether the column uses a dictionary.</summary>
+        internal bool DictionaryEncoded => (Encoding & 1) != 0;
+
+        /// <summary>Gets decoded streams by kind.</summary>
+        internal Dictionary<int, ReadOnlyMemory<byte>> Streams { get; } = [];
+
+        /// <summary>Gets a stream or an empty slice for omitted data.</summary>
+        /// <param name="kind">Stream kind.</param>
+        /// <returns>Column bytes.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ReadOnlySpan<byte> Get(int kind) => Streams.GetValueOrDefault(kind).Span;
+    }
+}

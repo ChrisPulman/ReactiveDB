@@ -36,12 +36,12 @@ public sealed class OrcFileTests
         await Assert.That(metadata.Stripes[0].FooterLength).IsEqualTo(1UL);
     }
 
-    /// <summary>Rejects compression explicitly rather than parsing compressed protobuf.</summary>
+    /// <summary>Rejects unsupported compression explicitly rather than parsing compressed protobuf.</summary>
     /// <returns>Completion.</returns>
     [Test]
-    public async Task RejectsCompression()
+    public async Task RejectsUnknownCompression()
     {
-        var file = Convert.FromHexString("4F52432202080C30000806100104");
+        var file = Convert.FromHexString("4F52432202080C30000806100304");
         await Assert.That(() => OrcFile.ReadMetadata(file)).Throws<NotSupportedException>();
     }
 
