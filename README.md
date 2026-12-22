@@ -715,6 +715,22 @@ LEFT JOIN LATERAL (
 ORDER BY tick;
 ```
 
+Quoted string literals separated by a newline concatenate after comments are
+removed and escape strings are expanded. The following expression returns `ab`.
+
+```sql
+SELECT 'a' -- first part
+       E'b' AS value
+```
+
+Same-line adjacent quoted strings and dollar strings adjacent to another literal
+require `||`.
+For calendar series, lateral `generate_series(t.a,t.b,t.s)` and
+`range(t.a,t.b,t.s)` can use three outer inputs without temporal keywords in the
+call. The inclusive and exclusive stop rules respectively still apply. See
+[extended literals and calendar series](docs/SqlExtendedLiterals.md) for string
+escaping and per-row series details.
+
 ## Security
 
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), which also lists the supported versions. The [security review](docs/security-review.md) documents trust boundaries, input bounds and the responsibilities of host applications.

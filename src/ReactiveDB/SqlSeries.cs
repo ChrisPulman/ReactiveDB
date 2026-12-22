@@ -17,6 +17,9 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
     /// <summary>Diagnostic for invalid integral series arguments.</summary>
     private const string InvalidBounds = "Expected one to three signed integers.";
 
+    /// <summary>Inclusive series function.</summary>
+    private const string GenerateSeriesName = "generate_series";
+
     /// <inheritdoc/>
     public async IAsyncEnumerator<long> GetAsyncEnumerator(CancellationToken cancellationToken = default)
     {
@@ -71,20 +74,9 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
         var alias = groups[right ? "rightColumn" : "column"].Value;
         var ordinality = groups[right ? "rightOrdinality" : "ordinality"].Success;
         SqlOrdinality.Validate(alias, ordinality);
-        if (SqlTemporalSeries.Applies(arguments))
-        {
-            return SqlTemporalSeries.Bind(arguments, name, alias, projection, queries, ordinality, cancellationToken);
-        }
-
-        var column = alias.Length == 0 ? name : alias;
-        var values = Progression(arguments, name, column, queries);
-        if (ordinality)
-        {
-            return SqlOrdinality.Bind(values, name, alias, projection, queries, "BIGINT", cancellationToken);
-        }
-
-        var columns = new Dictionary<string, Func<long, object?>> { [column] = SqlDeclaredReader<long>.Bind(static value => value, "BIGINT") };
-        return SqlExtensions.Bind(values, projection, columns, cancellationToken, queries: queries);
+        return SqlTemporalSeries.Applies(arguments)
+            ? SqlTemporalSeries.Bind(arguments, name, alias, projection, queries, ordinality, cancellationToken)
+            : BindProgression(arguments, name, alias, projection, queries, ordinality, cancellationToken);
     }
 
     /// <summary>Looks up an integer by testing the bounds and stride without enumerating the series.</summary>
@@ -163,16 +155,35 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
         return operation == "PRODUCT" ? SqlProduct.Series(start, step, count) : ReduceEndpoints(operation, count);
     }
 
-    /// <summary>Chooses a static or dependent progression.</summary>
-    /// <param name="arguments">Source argument list.</param>
+    /// <summary>Chooses a dependent scan when expressions require a preceding input.</summary>
+    /// <param name="arguments">Source arguments.</param>
     /// <param name="name">Function name.</param>
-    /// <param name="column">Generated column.</param>
-    /// <param name="queries">Query context with preceding inputs.</param>
-    /// <returns>The unprojected progression.</returns>
-    private static IAsyncEnumerable<long> Progression(string arguments, string name, string column, SqlSubqueries? queries) =>
-        queries?.Outer is { } outer && UsesScalarArguments(arguments)
-            ? ScalarSeries(arguments, name, column, outer)
-            : Create(Bounds(arguments), name, column);
+    /// <param name="alias">Column aliases.</param>
+    /// <param name="projection">Result projection.</param>
+    /// <param name="queries">Correlated input context.</param>
+    /// <param name="ordinality">Whether positions should be emitted.</param>
+    /// <param name="cancellationToken">Query cancellation.</param>
+    /// <returns>Projected progression.</returns>
+    private static SqlResult BindProgression(string arguments, string name, string alias, Match projection, SqlSubqueries? queries, bool ordinality, CancellationToken cancellationToken)
+    {
+        const int explicitStride = 3;
+        var column = alias.Length == 0 ? name : alias;
+        var readers = queries?.Outer is { } outer && UsesScalarArguments(arguments) ? BindReaders(arguments, outer) : null;
+        if (readers is { Length: explicitStride })
+        {
+            var inferred = new InferredSeries(readers, name == GenerateSeriesName, cancellationToken);
+            return BindInferred(inferred, name, alias, projection, queries, ordinality, cancellationToken);
+        }
+
+        IAsyncEnumerable<long> values = readers is null ? Create(Bounds(arguments), name, column) : new DependentSeries(readers, name, column);
+        if (ordinality)
+        {
+            return SqlOrdinality.Bind(values, name, alias, projection, queries, "BIGINT", cancellationToken);
+        }
+
+        var columns = new Dictionary<string, Func<long, object?>> { [column] = SqlDeclaredReader<long>.Bind(static value => value, "BIGINT") };
+        return SqlExtensions.Bind(values, projection, columns, cancellationToken, queries: queries);
+    }
 
     /// <summary>Creates an integral progression from normalized bounds.</summary>
     /// <param name="bounds">Source bounds.</param>
@@ -182,7 +193,7 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
     private static SqlSeries Create((long Start, long Stop, long Step, bool IsNull) bounds, string name, string column)
     {
         var exclusive = (Int128)bounds.Stop;
-        if (name == "generate_series" && !bounds.IsNull)
+        if (name == GenerateSeriesName && !bounds.IsNull)
         {
             exclusive += Math.Sign(bounds.Step);
         }
@@ -190,14 +201,12 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
         return new(bounds.Start, bounds.Step, exclusive, column);
     }
 
-    /// <summary>Binds lateral arguments once and reads them again for each scan.</summary>
+    /// <summary>Binds correlated scalar arguments once per query.</summary>
     /// <param name="arguments">Scalar argument list.</param>
-    /// <param name="name">Function name.</param>
-    /// <param name="column">Generated column.</param>
     /// <param name="outer">Preceding inputs.</param>
-    /// <returns>Reusable lazy progression.</returns>
+    /// <returns>Readers for the current outer row.</returns>
     /// <exception cref="FormatException">Malformed argument count.</exception>
-    private static DependentSeries ScalarSeries(string arguments, string name, string column, SqlCorrelation outer)
+    private static Func<int, object?>[] BindReaders(string arguments, SqlCorrelation outer)
     {
         var terms = SqlGrammar.Split(arguments);
         const int maximum = 3;
@@ -206,8 +215,7 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
             throw new FormatException(InvalidBounds);
         }
 
-        var readers = Array.ConvertAll(terms, text => new SqlExpression<int>(text, [], predicate: true) { Outer = outer }.Bind());
-        return new(readers, name, column);
+        return Array.ConvertAll(terms, text => new SqlExpression<int>(text, [], predicate: true) { Outer = outer }.Bind());
     }
 
     /// <summary>Validates SQL integral values before opening a dependent progression.</summary>
@@ -223,13 +231,7 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
         {
             var value = readers[index](0);
             isNull |= value is null;
-            values[index] = value switch
-            {
-                null => 0,
-                sbyte or byte or short or ushort or int or uint or long => Convert.ToInt64(value, CultureInfo.InvariantCulture),
-                ulong number when number <= long.MaxValue => (long)number,
-                _ => throw new FormatException(InvalidBounds),
-            };
+            values[index] = IntegerBound(value);
         }
 
         return NormalizeBounds(values[..readers.Length], isNull);
@@ -293,7 +295,7 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
     /// <summary>Recognizes the integral series source names.</summary>
     /// <param name="name">Normalized function name.</param>
     /// <returns>Whether the name represents a series.</returns>
-    private static bool IsSeries(string name) => name is "range" or "generate_series";
+    private static bool IsSeries(string name) => name is "range" or GenerateSeriesName;
 
     /// <summary>Checks an extended-precision position against the exclusive endpoint.</summary>
     /// <param name="current">Current position.</param>

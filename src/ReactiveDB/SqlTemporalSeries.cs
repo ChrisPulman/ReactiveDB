@@ -53,7 +53,7 @@ internal static class SqlTemporalSeries
         else
         {
             var values = Array.ConvertAll(parts, static part => new SqlExpression<int>(part, []).Bind()(0));
-            source = Open(values, name == "generate_series", token, out declaration);
+            source = Open(values[0], values[1], values[2], name == "generate_series", token, out declaration);
         }
 
         if (ordinality)
@@ -77,7 +77,7 @@ internal static class SqlTemporalSeries
             throw new FormatException("Temporal series require start, stop and interval step.");
         }
 
-        var (current, stop, step, positive) = Validate(values);
+        var (current, stop, step, positive) = Validate(values[0], values[1], values[2]);
         var result = new List<object?>();
         while (Within(current, stop, positive, inclusive))
         {
@@ -94,33 +94,37 @@ internal static class SqlTemporalSeries
     }
 
     /// <summary>Opens one progression after evaluating its current bounds.</summary>
-    /// <param name="values">Start, stop and interval.</param>
+    /// <param name="first">Start endpoint.</param>
+    /// <param name="last">Stop endpoint.</param>
+    /// <param name="stride">Interval step.</param>
     /// <param name="inclusive">Include a reachable upper bound.</param>
     /// <param name="token">Scan cancellation.</param>
     /// <param name="declaration">Promoted type when known.</param>
     /// <returns>A lazy progression or an empty source if any input is null.</returns>
-    private static IAsyncEnumerable<object> Open(object?[] values, bool inclusive, CancellationToken token, out string declaration)
+    internal static IAsyncEnumerable<object> Open(object? first, object? last, object? stride, bool inclusive, CancellationToken token, out string declaration)
     {
-        if (values.Contains(null))
+        if (first is null || last is null || stride is null)
         {
             declaration = DefaultType;
             return AsyncEnumerable.Empty<object>();
         }
 
-        var (start, stop, step, positive) = Validate(values);
+        var (start, stop, step, positive) = Validate(first, last, stride);
         declaration = Declaration(start);
         return Enumerate(start, stop, step, positive, inclusive, token);
     }
 
     /// <summary>Validates finite endpoints on one timeline and a progressing step.</summary>
-    /// <param name="values">Start, stop and step.</param>
+    /// <param name="first">Start endpoint.</param>
+    /// <param name="last">Stop endpoint.</param>
+    /// <param name="stride">Interval step.</param>
     /// <returns>Promoted endpoints, step and direction.</returns>
     /// <exception cref="FormatException">Invalid arguments.</exception>
-    private static (object Start, object Stop, Interval Step, bool Positive) Validate(object?[] values)
+    private static (object Start, object Stop, Interval Step, bool Positive) Validate(object? first, object? last, object? stride)
     {
-        var start = Timestamp(values[0]!);
-        var stop = Timestamp(values[1]!);
-        if (values[2] is not Interval step)
+        var start = Timestamp(first!);
+        var stop = Timestamp(last!);
+        if (stride is not Interval step)
         {
             throw new FormatException("Temporal series require an interval step.");
         }
@@ -254,8 +258,7 @@ internal static class SqlTemporalSeries
         {
             token.ThrowIfCancellationRequested();
             cancellationToken.ThrowIfCancellationRequested();
-            var values = Array.ConvertAll(readers, static reader => reader(0));
-            return Open(values, inclusive, token, out _).GetAsyncEnumerator(cancellationToken);
+            return Open(readers[0](0), readers[1](0), readers[2](0), inclusive, token, out _).GetAsyncEnumerator(cancellationToken);
         }
     }
 }

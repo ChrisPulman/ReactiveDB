@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace ReactiveDB;
 
 /// <summary>Recognizes and decodes newline-separated SQL string segments.</summary>
@@ -20,46 +18,50 @@ internal static class SqlStringLiteral
     /// <returns>Unescaped concatenated text.</returns>
     internal static string Read(ReadOnlySpan<char> token)
     {
-        var end = End(token);
-        if (end == token.Length)
+        var body = token[1..^1];
+        var quote = body.IndexOf('\'');
+        if (quote < 0)
         {
-            return token[1..^1].ToString().Replace("''", "'", StringComparison.Ordinal);
+            return body.ToString();
         }
 
-        var result = new StringBuilder(token.Length);
-        while (true)
+        var length = body.Length;
+        var remaining = body;
+        do
         {
-            _ = result.Append(token[1..(end - 1)].ToString().Replace("''", "'", StringComparison.Ordinal));
-            token = token[end..].TrimStart();
-            if (token.IsEmpty)
+            remaining = remaining[quote..];
+            var consumed = Separator(remaining);
+            length -= consumed == EscapeWidth ? 1 : consumed;
+            remaining = remaining[consumed..];
+            quote = remaining.IndexOf('\'');
+        }
+        while (quote >= 0);
+
+        return string.Create(length, body, static (destination, source) =>
+        {
+            var index = source.IndexOf('\'');
+            while (index >= 0)
             {
-                return result.ToString();
+                source[..index].CopyTo(destination);
+                destination = destination[index..];
+                source = source[index..];
+                var consumed = Separator(source);
+                if (consumed == EscapeWidth)
+                {
+                    destination[0] = '\'';
+                    destination = destination[1..];
+                }
+
+                source = source[consumed..];
+                index = source.IndexOf('\'');
             }
 
-            end = End(token);
-        }
+            source.CopyTo(destination);
+        });
     }
 
-    /// <summary>Finds the end of one validated segment, respecting doubled quotes.</summary>
-    /// <param name="token">Input beginning with a single quote.</param>
-    /// <returns>Position following the closing quote.</returns>
-    private static int End(ReadOnlySpan<char> token)
-    {
-        var index = 1;
-        while (true)
-        {
-            if (token[index] != '\'')
-            {
-                index++;
-                continue;
-            }
-
-            if (index + 1 == token.Length || token[index + 1] != '\'')
-            {
-                return index + 1;
-            }
-
-            index += EscapeWidth;
-        }
-    }
+    /// <summary>Measures a doubled apostrophe or a closing quote, separator and opening quote.</summary>
+    /// <param name="source">Validated body starting at the first quote.</param>
+    /// <returns>Number of source characters to consume.</returns>
+    private static int Separator(ReadOnlySpan<char> source) => source[1..].IndexOf('\'') + EscapeWidth;
 }
