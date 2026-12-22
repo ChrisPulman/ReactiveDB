@@ -317,6 +317,15 @@ check the first representative and distinguish decimal group equality from
 the exact distinct count. Cancellation, snapshot reuse and warmed span
 lookups have dedicated tests. These cases do not close the operator matrix.
 
+### Boolean batches (R18)
+
+Direct [Boolean columns](SqlVectorizedScans.md#boolean-columns) now support
+batch projections, nullable truth tests, comparisons, membership, ranges,
+grouping, ordering and reductions. [Differential tests](../tests/ReactiveDB.Tests/BooleanReductionTests.cs)
+compare row, scalar batch and vector execution across batch boundaries and
+empty inputs. Mixed Boolean and numeric comparisons and unsupported arithmetic
+retain the row path. R18 remains open for the remaining operator matrix.
+
 ### Filtered aggregate batches
 
 Eligible global and grouped batch plans support aggregate-local `FILTER` for

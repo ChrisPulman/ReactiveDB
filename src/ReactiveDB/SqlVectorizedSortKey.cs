@@ -48,6 +48,7 @@ internal readonly record struct SqlVectorizedSortKey(int Offset, SqlVectorizedKi
             SqlVectorizedKind.UInt8 => ((byte)first).CompareTo((byte)second),
             SqlVectorizedKind.UInt16 => ((ushort)first).CompareTo((ushort)second),
             SqlVectorizedKind.UInt32 => ((uint)first).CompareTo((uint)second),
+            SqlVectorizedKind.Boolean => ((bool)first).CompareTo((bool)second),
             SqlVectorizedKind.Double => SqlVectorizedPlan.CompareDouble((double)first, (double)second),
             SqlVectorizedKind.Text => SqlComparison.CompareText((string)first, (string)second),
             _ => throw new InvalidOperationException("Unsupported vectorized ordering type."),

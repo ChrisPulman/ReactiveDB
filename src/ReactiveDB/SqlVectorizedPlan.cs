@@ -99,6 +99,7 @@ internal sealed partial class SqlVectorizedPlan
     internal static object? Box(long? value, SqlVectorizedKind kind) => value switch
     {
         null => null,
+        { } number when kind == SqlVectorizedKind.Boolean => SqlComparison.Box(number != 0),
         { } number when kind == SqlVectorizedKind.Int32 => (int)number,
         { } number when kind == SqlVectorizedKind.Int8 => (sbyte)number,
         { } number when kind == SqlVectorizedKind.Int16 => (short)number,
@@ -221,6 +222,14 @@ internal sealed partial class SqlVectorizedPlan
             return SqlVectorizedKind.Double;
         }
 
+        return column.Stores("BOOLEAN") ? SqlVectorizedKind.Boolean : NarrowKind(column);
+    }
+
+    /// <summary>Classifies smaller signed and unsigned columns widened into integer lanes.</summary>
+    /// <param name="column">Stored source column.</param>
+    /// <returns>Lane kind when supported.</returns>
+    private static SqlVectorizedKind? NarrowKind(SqlColumn column)
+    {
         if (column.Stores("TINYINT"))
         {
             return SqlVectorizedKind.Int8;
@@ -255,7 +264,8 @@ internal sealed partial class SqlVectorizedPlan
             name => lookup(name) is { } reader ? Slot(reader, false, true) : -1,
             out var buffers,
             slot => _columns[slot].Kind == SqlVectorizedKind.Double,
-            slot => _columns[slot].Kind == SqlVectorizedKind.Text);
+            slot => _columns[slot].Kind == SqlVectorizedKind.Text,
+            slot => _columns[slot].Kind == SqlVectorizedKind.Boolean);
         _buffers = Math.Max(_buffers, buffers);
         return predicate;
     }
