@@ -503,10 +503,19 @@ internal sealed class SqlScope(
         }
 
         var input = recursive ? Recursive(text, header, tables, depth) : Rename(Build(text, tables, depth), header[Labels].Value);
-        var mode = header["mode"];
-        var stream = mode.Success ? mode.ValueSpan.StartsWith("NOT", StringComparison.OrdinalIgnoreCase) : recursive && !keyed;
-        return stream ? input : Materialize(input);
+        return StreamDefinition(header["mode"], text, recursive, keyed) ? input : Materialize(input);
     }
+
+    /// <summary>Selects streaming only when the directive and evaluation safety permit it.</summary>
+    /// <param name="mode">Optional materialization directive.</param>
+    /// <param name="text">Definition body.</param>
+    /// <param name="recursive">Whether the definition is recursive.</param>
+    /// <param name="keyed">Whether recursion uses keys.</param>
+    /// <returns>Whether to stream the definition.</returns>
+    private bool StreamDefinition(Group mode, string text, bool recursive, bool keyed) =>
+        mode.Success
+            ? mode.ValueSpan.StartsWith("NOT", StringComparison.OrdinalIgnoreCase) && (recursive || !SqlCteSafety.RequiresMaterialization(text, bindings))
+            : recursive && !keyed;
 
     /// <summary>Binds the seed outside the recursive scope and the step against each working table.</summary>
     /// <param name="text">Definition body.</param>

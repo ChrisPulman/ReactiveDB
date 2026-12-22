@@ -21,42 +21,24 @@ internal static class SqlKeyedRecursion
     /// <exception cref="FormatException">Step and seed widths differ.</exception>
     internal static SqlResult Bind(SqlResult seed, string specification, bool all, bool history, Func<SqlResult, SqlResult?, SqlResult> bind, CancellationToken token)
     {
-        seed = SqlRecursivePolicy.Anchor(seed);
-        var plan = new SqlRecursiveKey(seed, specification);
-        var first = Create();
+        var anchor = seed;
+        seed = seed with { Origin = new SqlSetPlan(seed, seed, seed.Names, false, token).Origin };
+        var first = Create(anchor, seed, specification, bind, token);
         var claimed = 0;
         var defer = all && !history;
-        return seed with { Rows = Enumerate(token) };
-
-        (SqlRecursiveIndex Index, List<Row> Working, IAsyncEnumerable<Row> Step) Create()
-        {
-            var working = new List<Row>();
-            var index = new SqlRecursiveIndex(plan);
-            var step = BindRows(index);
-            while (SqlRecursivePolicy.Merge(ref seed, step))
-            {
-                plan = new(seed, specification);
-                index = new(plan);
-                step = BindRows(index);
-            }
-
-            SqlResult BindRows(SqlRecursiveIndex state) =>
-                bind(seed with { Rows = new SqlRecursiveRows(working) }, seed with { Rows = new SqlRecursiveRows(state.Rows) });
-
-            return (index, working, SqlSet.Align(step, seed.Names, false, token));
-        }
+        return seed with { Rows = Enumerate(token), Origin = first.Origin };
 
         async IAsyncEnumerable<Row> Enumerate([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var ownsFirst = Interlocked.Exchange(ref claimed, 1) == 0;
-            var (index, working, step) = ownsFirst ? first : Create();
+            var (index, working, initial, step, _) = ownsFirst ? first : Create(anchor, seed, specification, bind, token);
             if (ownsFirst)
             {
                 first = default;
             }
 
             var candidates = all ? new List<Row>() : null;
-            var input = seed.Rows;
+            var input = initial;
             var budget = new SqlRecursionBudget();
             var iteration = 0L;
             do
@@ -78,6 +60,47 @@ internal static class SqlKeyedRecursion
                 cancellationToken.ThrowIfCancellationRequested();
                 yield return row;
             }
+        }
+    }
+
+    /// <summary>Rebinds the step to a stable schema before constructing an independent execution.</summary>
+    /// <param name="anchor">Unconverted seed.</param>
+    /// <param name="seed">Current declarations.</param>
+    /// <param name="specification">Key and aggregate list.</param>
+    /// <param name="bind">Recursive step binder.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Key state, converted operands and resolved declarations.</returns>
+    /// <exception cref="FormatException">Step and seed widths differ.</exception>
+    private static (SqlRecursiveIndex Index, List<Row> Working, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin) Create(
+        SqlResult anchor,
+        SqlResult seed,
+        string specification,
+        Func<SqlResult, SqlResult?, SqlResult> bind,
+        CancellationToken token)
+    {
+        var attempt = 0;
+        var working = new List<Row>();
+        while (true)
+        {
+            SqlRecursiveResolution.CheckAttempt(attempt);
+            attempt++;
+            var index = new SqlRecursiveIndex(new SqlRecursiveKey(seed, specification));
+            var step = bind(seed with { Rows = new SqlRecursiveRows(working) }, seed with { Rows = new SqlRecursiveRows(index.Rows) });
+            if (step.Names.Length != seed.Names.Length)
+            {
+                throw new FormatException("Recursive operands must project the same number of columns.");
+            }
+
+            var combined = new SqlSetPlan(seed, step, seed.Names, false, token);
+            var stable = SqlRecursiveResolution.Same(seed.Origin!, combined.Origin, seed.Names.Length);
+            seed = seed with { Origin = combined.Origin };
+            if (!stable)
+            {
+                continue;
+            }
+
+            var initial = new SqlSetPlan(anchor, seed, seed.Names, false, token);
+            return (index, working, initial.First, combined.Second, combined.Origin);
         }
     }
 

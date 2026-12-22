@@ -20,8 +20,8 @@ internal sealed class SqlSetPlan
     /// <param name="token">Enumeration cancellation.</param>
     internal SqlSetPlan(SqlResult left, SqlResult right, string[] names, bool byName, CancellationToken token)
     {
-        var first = Types(left);
-        var second = Types(right);
+        var first = SqlTableSource.OutputTypes(left.Names.Length, left.Origin);
+        var second = SqlTableSource.OutputTypes(right.Names.Length, right.Origin);
         var types = new string?[names.Length];
         ISqlStruct?[]? structs = null;
         Func<object, object?>?[]? a = null;
@@ -125,23 +125,6 @@ internal sealed class SqlSetPlan
 
         slots ??= new Func<object, object?>?[width];
         slots[index] = record is null ? SqlSetType.Converter(target) : record.ConvertValue;
-    }
-
-    /// <summary>Collects declarations from explicit casts and table projections.</summary>
-    /// <param name="source">Bound operand.</param>
-    /// <returns>Input declarations.</returns>
-    private static string?[] Types(SqlResult source)
-    {
-        var types = SqlTableSource.DeclaredTypes(source.Names.Length, source.Origin);
-        if (source.Origin?.CastTypes is { } casts)
-        {
-            for (var index = 0; index < types.Length; index++)
-            {
-                types[index] = casts[index] ?? types[index];
-            }
-        }
-
-        return types;
     }
 
     /// <summary>Finds the declaration for a named column, including null padding.</summary>

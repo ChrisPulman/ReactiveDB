@@ -27,10 +27,19 @@ internal static class SqlTypeInspection
     internal static string? Declaration<T>(Func<T, object?> argument) =>
         argument.Target switch
         {
-            SqlLiteralReader<T> { Value: decimal number } => DecimalLiteral(number),
-            SqlLiteralReader<T> { Value: ExactDecimal number } => number.Declaration,
+            SqlLiteralReader<T> literal => LiteralDeclaration(literal.Value),
             _ => SqlCastReader<T>.TypeOf(argument.Target),
         };
+
+    /// <summary>Infers a literal declaration without allocating a reader or delegate.</summary>
+    /// <param name="value">Parsed literal.</param>
+    /// <returns>SQL type including exact precision or the null marker.</returns>
+    internal static string LiteralDeclaration(object? value) => value switch
+    {
+        decimal number => DecimalLiteral(number),
+        ExactDecimal number => number.Declaration,
+        _ => Infer(value),
+    };
 
     /// <summary>Binds a metadata or textual inspection reader.</summary>
     /// <typeparam name="T">Source row.</typeparam>

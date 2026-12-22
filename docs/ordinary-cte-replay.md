@@ -1,6 +1,6 @@
 # Ordinary CTE execution evidence
 
-Ordinary definitions already pass through SqlScope.Definition and Materialize. Default and MATERIALIZED definitions share their evaluated rows within one execution; NOT MATERIALIZED exposes the input stream for each reference. No production change was required.
+Default and `MATERIALIZED` definitions share their rows within one execution. With `NOT MATERIALIZED`, pure inputs may stream independently. The binder shares an ordinary definition when it recognizes a volatile call or an application table source. A shared result buffers the full input on first use, so an outer `LIMIT` may still evaluate every input row.
 
 SqlVolatileCteTests exercises explicit hints with nextval and UNION ALL, nested lexical shadowing, and rejection of an alias heading wider than its projection. Existing SqlSequenceExpressionTests.CommonTableExpression covers default volatile reuse through a join. SqlMaterializationTests covers replay lifetime, streaming limits, cancellation and independent consumers.
 

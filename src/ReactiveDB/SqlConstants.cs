@@ -155,6 +155,7 @@ internal ref struct SqlConstants
         var parser = new SqlConstants { _rest = input[select.Length..].TrimStart() };
         var labels = names.Split(',', StringSplitOptions.TrimEntries);
         var values = new object?[labels.Length];
+        var types = new string?[labels.Length];
         var positions = new Dictionary<string, int>(labels.Length, StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < labels.Length; index++)
         {
@@ -174,9 +175,12 @@ internal ref struct SqlConstants
             }
 
             values[index] = ConvertLiteral(parser.Read(Literal));
+            types[index] = SqlTypeInspection.LiteralDeclaration(values[index]);
         }
 
-        return parser._rest.IsEmpty ? new(labels, new[] { new SqlOutputRow(positions, values) }.ToAsyncEnumerable()) : null;
+        return parser._rest.IsEmpty
+            ? new(labels, new[] { new SqlOutputRow(positions, values) }.ToAsyncEnumerable(), new(null, Match.Empty, types))
+            : null;
     }
 
     /// <summary>Reads a list default and leaves any trailing constraints for the column parser.</summary>

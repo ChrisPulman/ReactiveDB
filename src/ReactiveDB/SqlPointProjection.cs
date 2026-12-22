@@ -55,28 +55,79 @@ internal static partial class SqlPointProjection
             binding = statement.Bindings.GetValue(table.Layout, statement.CreateBinding);
         }
 
-        return binding.Key is { } key ? Project(table.Data.Current.Rows, key, binding.Projector, token) : null;
+        return binding.Key is { } key ? new Projection(table.Data.Current.Rows, key, binding.Projector, token) : null;
     }
 
-    /// <summary>Performs one lookup on the pinned table version at enumeration time.</summary>
+    /// <summary>Retains the pinned index and creates independent deferred lookup cursors.</summary>
     /// <param name="rows">Captured primary index.</param>
     /// <param name="key">Typed primary key.</param>
     /// <param name="projector">Bound readers.</param>
-    /// <param name="token">Combined cancellation signal.</param>
-    /// <returns>Zero or one projected row.</returns>
-    private static async IAsyncEnumerable<Row> Project(
+    /// <param name="token">Statement cancellation signal.</param>
+    private sealed class Projection(
         System.Collections.Immutable.ImmutableDictionary<object, SqlRecord> rows,
         object key,
         SqlRowProjector<SqlRecord> projector,
-        [EnumeratorCancellation] CancellationToken token)
+        CancellationToken token) : IAsyncEnumerable<Row>
     {
-        token.ThrowIfCancellationRequested();
-        if (rows.TryGetValue(key, out var row))
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
+            new Cursor(rows, key, projector, token, cancellationToken);
+    }
+
+    /// <summary>Advances once synchronously without sharing enumeration state.</summary>
+    /// <param name="rows">Pinned primary index.</param>
+    /// <param name="key">Typed lookup key.</param>
+    /// <param name="projector">Bound projection.</param>
+    /// <param name="statementToken">Statement cancellation signal.</param>
+    /// <param name="enumerationToken">Consumer cancellation signal.</param>
+    private sealed class Cursor(
+        System.Collections.Immutable.ImmutableDictionary<object, SqlRecord> rows,
+        object key,
+        SqlRowProjector<SqlRecord> projector,
+        CancellationToken statementToken,
+        CancellationToken enumerationToken) : IAsyncEnumerator<Row>
+    {
+        /// <summary>Whether the lookup has completed or the cursor was disposed.</summary>
+        private int _finished;
+
+        /// <inheritdoc/>
+        public Row Current { get; private set; } = null!;
+
+        /// <inheritdoc/>
+        public ValueTask<bool> MoveNextAsync()
         {
-            yield return projector.ProjectScan(row, null);
+            if (Interlocked.Exchange(ref _finished, 1) != 0)
+            {
+                return new(false);
+            }
+
+            if (statementToken.IsCancellationRequested)
+            {
+                return ValueTask.FromCanceled<bool>(statementToken);
+            }
+
+            if (enumerationToken.IsCancellationRequested)
+            {
+                return ValueTask.FromCanceled<bool>(enumerationToken);
+            }
+
+            if (!rows.TryGetValue(key, out var row))
+            {
+                return new(false);
+            }
+
+            Current = projector.ProjectScan(row, null);
+            return new(true);
         }
 
-        await Task.CompletedTask.ConfigureAwait(false);
+        /// <inheritdoc/>
+        public ValueTask DisposeAsync()
+        {
+            _ = Interlocked.Exchange(ref _finished, 1);
+            Current = null!;
+            return default;
+        }
     }
 
     /// <summary>Parsed point syntax independent of any catalog or table version.</summary>

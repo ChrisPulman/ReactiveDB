@@ -112,6 +112,46 @@ internal sealed class SqlJoinSchema
         return names;
     }
 
+    /// <summary>Propagates source declarations and validates shared key compatibility.</summary>
+    /// <param name="left">Left labels.</param>
+    /// <param name="leftTypes">Left declarations.</param>
+    /// <param name="right">Right labels.</param>
+    /// <param name="rightTypes">Right declarations.</param>
+    /// <param name="shared">Shared key names.</param>
+    /// <param name="previous">Previous join scope.</param>
+    /// <exception cref="ArgumentException">Shared key declarations are incompatible.</exception>
+    internal void Declare(string[] left, string?[] leftTypes, string[] right, string?[] rightTypes, string[] shared, SqlJoinSchema? previous)
+    {
+        for (var index = 0; index < left.Length; index++)
+        {
+            var name = previous is null ? $"{_left}.{left[index]}" : previous.Visible[index];
+            var type = previous is null ? leftTypes[index] : SqlTypeInspection.Declaration(previous.Columns[name]);
+            DeclarePair(name, left[index], type);
+        }
+
+        for (var index = 0; index < right.Length; index++)
+        {
+            var name = right[index];
+            var type = rightTypes[index];
+            if (SharedContains(shared, name))
+            {
+                DeclareColumn($"{_right}.{name}", type);
+                var first = SqlTypeInspection.Declaration(Scope[name]);
+                var common = SqlSetType.Common(first, type);
+                if (first is not null && type is not null && common is null)
+                {
+                    throw new ArgumentException("USING requires compatible column types.", nameof(shared));
+                }
+
+                DeclareColumn(name, common);
+            }
+            else
+            {
+                DeclarePair($"{_right}.{name}", name, type);
+            }
+        }
+    }
+
     /// <summary>Resolves a validated scalar column to its input side.</summary>
     /// <param name="symbol">Qualified or unambiguous column.</param>
     /// <returns>Whether the right input owns the column.</returns>
@@ -204,8 +244,9 @@ internal sealed class SqlJoinSchema
             }
 
             var name = names[index];
-            columns[$"{alias}.{name}"] = SqlCollatedReader<SqlJoinPair>.Attach(columns[$"{alias}.{name}"], policy);
-            columns[name] = SqlCollatedReader<SqlJoinPair>.Attach(columns[name], policy);
+            var reader = SqlCollatedReader<SqlJoinPair>.Attach(columns[name], policy);
+            columns[$"{alias}.{name}"] = reader;
+            columns[name] = reader;
         }
     }
 
@@ -218,6 +259,79 @@ internal sealed class SqlJoinSchema
         var kind = statement.Groups["kind"].Value.ToUpperInvariant();
         var cross = kind is "CROSS" or "POSITIONAL";
         return cross && statement.Groups["asof"].Success ? throw new FormatException("ASOF requires an ordered comparison.") : cross;
+    }
+
+    /// <summary>Finds a shared key without allocating a predicate closure.</summary>
+    /// <param name="shared">Shared keys.</param>
+    /// <param name="name">Candidate key.</param>
+    /// <returns>Whether the key is shared.</returns>
+    private static bool SharedContains(string[] shared, string name)
+    {
+        foreach (var key in shared)
+        {
+            if (key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Annotates a visible reader while retaining its comparison policy.</summary>
+    /// <param name="name">Bound column name.</param>
+    /// <param name="type">Optional declaration.</param>
+    private void DeclareColumn(string name, string? type)
+    {
+        if (type is null || !Scope.TryGetValue(name, out var reader))
+        {
+            return;
+        }
+
+        if ((reader.Target is SqlDeclaredReader<SqlJoinPair> declaredReader && declaredReader.Declaration == type)
+            || (reader.Target is SqlCollatedReader<SqlJoinPair> && type == "VARCHAR"))
+        {
+            return;
+        }
+
+        var declared = SqlCollatedReader<SqlJoinPair>.Attach(SqlDeclaredReader<SqlJoinPair>.Bind(reader, type), SqlCollatedReader<SqlJoinPair>.Policy(reader));
+        SetReader(name, declared);
+    }
+
+    /// <summary>Reuses an annotated accessor when qualified and bare names refer to the same input.</summary>
+    /// <param name="qualified">Qualified source name.</param>
+    /// <param name="bare">Unqualified source name.</param>
+    /// <param name="type">Optional declaration.</param>
+    private void DeclarePair(string qualified, string bare, string? type)
+    {
+        if (type is null)
+        {
+            return;
+        }
+
+        var same = Scope.TryGetValue(qualified, out var first)
+            && Scope.TryGetValue(bare, out var second) && ReferenceEquals(first, second);
+        DeclareColumn(qualified, type);
+        if (same)
+        {
+            SetReader(bare, Scope[qualified]);
+        }
+        else
+        {
+            DeclareColumn(bare, type);
+        }
+    }
+
+    /// <summary>Updates the condition scope and any separately retained output scope.</summary>
+    /// <param name="name">Bound name.</param>
+    /// <param name="reader">Annotated accessor.</param>
+    private void SetReader(string name, Func<SqlJoinPair, object?> reader)
+    {
+        Scope[name] = reader;
+        if (!ReferenceEquals(Columns, Scope) && Columns.ContainsKey(name))
+        {
+            Columns[name] = reader;
+        }
     }
 
     /// <summary>Adds right-hand columns and coalesces shared keys.</summary>
@@ -236,7 +350,7 @@ internal sealed class SqlJoinSchema
             var qualified = $"{_right}.{name}";
             var read = SqlCollatedReader<SqlJoinPair>.Attach(pair => pair.Right?[name], policies?[index]);
             columns.Add(qualified, read);
-            if (Array.Exists(shared, key => name.Equals(key, StringComparison.OrdinalIgnoreCase)))
+            if (SharedContains(shared, name))
             {
                 continue;
             }
@@ -306,7 +420,7 @@ internal sealed class SqlJoinSchema
         {
             var name = left[index];
             var qualified = previous is null ? $"{_left}.{name}" : previous.Visible[index];
-            names.Add(Array.Exists(shared, key => name.Equals(key, StringComparison.OrdinalIgnoreCase)) ? name : qualified);
+            names.Add(SharedContains(shared, name) ? name : qualified);
         }
 
         return names;

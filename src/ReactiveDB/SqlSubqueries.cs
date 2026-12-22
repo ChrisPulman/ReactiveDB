@@ -19,10 +19,13 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Existence predicate.</summary>
     private const string Exists = "EXISTS";
 
+    /// <summary>Array constructor.</summary>
+    private const string ArrayMode = "ARRAY";
+
     /// <summary>Skips quoted text and set operands while locating query expressions.</summary>
     private static readonly Regex Expressions = new(
         @"'(?:[^']|'')*'|\b(?:UNION|INTERSECT|EXCEPT)(?:\s+ALL)?(?:\s+BY\s+NAME)?\s*\(|"
-        + @"(?:(?:(?<op><>|!=|>=|<=|[<>=])\s*(?<mode>ANY|ALL|SOME)|(?<mode>\b(?:IN|EXISTS)))\s*)?(?<open>\()\s*(?:SELECT|VALUES|WITH|FROM)\b",
+        + @"(?:(?:(?<op><>|!=|>=|<=|[<>=])\s*(?<mode>ANY|ALL|SOME)|(?<mode>\b(?:IN|EXISTS|ARRAY)))\s*)?(?<open>\()\s*(?:SELECT|VALUES|WITH|FROM)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -104,7 +107,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             slot.Correlation.Bind(statement, schema.Scope, inputs.Assignments, parameters);
             inputs.Slots.Add(slot);
             slot.InJoin = true;
-            schema.Scope.Add(slot.Name, _ => slot.Value);
+            schema.Scope.Add(slot.Name, SqlDeclaredReader<Pair>.Bind(_ => slot.Value, slot.Declaration));
         }
 
         return (left is null ? null : left.PrepareAsync, pairs is null ? null : pairs.PrepareAsync);
@@ -142,7 +145,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             throw new FormatException("A subquery operand must project one column.");
         }
 
-        var single = mode is "" or Exists;
+        var single = mode is "" or Exists or ArrayMode;
         var index = _slots.Count;
         var prefix = single ? '$' : '@';
         var name = $"{prefix}{index}$";
@@ -209,7 +212,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         {
             if (slot.Correlation is null)
             {
-                columns[slot.Name] = _ => slot.Value;
+                columns[slot.Name] = SqlDeclaredReader<T>.Bind(_ => slot.Value, slot.Declaration);
             }
         }
     }
@@ -254,7 +257,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
 
             slot.Correlation.Bind(statement, columns, assignments, parameters);
             var index = bindings.Bindings.Count;
-            bindings.Bindings.Add(slot.Name, row => row[index]);
+            bindings.Bindings.Add(slot.Name, SqlDeclaredReader<SqlApplied<T>>.Bind(row => row[index], slot.Declaration));
             var phase = filter.Contains(slot.Name, StringComparison.Ordinal) ? tests : projections;
             phase.Add((slot, index));
         }
@@ -319,7 +322,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             text = Add(text, expression, close, result, correlation);
             var slot = _slots[^1];
             slot.Correlation?.Bind(command, bindings, assignments);
-            bindings.Add(slot.Name, _ => slot.Value);
+            bindings.Add(slot.Name, SqlDeclaredReader<T>.Bind(_ => slot.Value, slot.Declaration));
         }
 
         var end = _slots.Count;
@@ -452,6 +455,9 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         /// <summary>Gets the hidden operand.</summary>
         internal string Name => name;
 
+        /// <summary>Gets the collection declaration for an array subquery when its element type is known.</summary>
+        internal string? Declaration => mode == ArrayMode && SqlTableSource.OutputTypes(1, input.Origin)[0] is { } type ? $"{type}[]" : null;
+
         /// <summary>Gets or sets the result.</summary>
         internal object? Value { get; set; }
 
@@ -463,6 +469,13 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             if (mode == Exists)
             {
                 return SqlComparison.Box(await input.Rows.AnyAsync(token).ConfigureAwait(false));
+            }
+
+            if (mode == ArrayMode)
+            {
+                var column = input.Names[0];
+                var values = await input.Rows.Select(row => row[column]).ToListAsync(token).ConfigureAwait(false);
+                return values.AsReadOnly();
             }
 
             var key = input.Names[0];

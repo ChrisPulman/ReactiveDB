@@ -43,6 +43,34 @@ internal static class SqlComparison
     /// <returns>The normalized scalar.</returns>
     internal static object? PromoteDate(object? value) => value is DateOnly date ? date.ToDateTime(TimeOnly.MinValue) : value;
 
+    /// <summary>Recognizes both stored BLOB values and mapped byte arrays.</summary>
+    /// <param name="value">Candidate value.</param>
+    /// <param name="bytes">Binary payload when recognized.</param>
+    /// <returns>Whether the value is binary.</returns>
+    internal static bool TryBinary(object? value, out ReadOnlySpan<byte> bytes)
+    {
+        switch (value)
+        {
+            case Blob blob:
+            {
+                bytes = blob.Bytes;
+                return true;
+            }
+
+            case byte[] array:
+            {
+                bytes = array;
+                return true;
+            }
+
+            default:
+            {
+                bytes = default;
+                return false;
+            }
+        }
+    }
+
     /// <summary>Compares text in binary UTF-8 order without allocating encoded buffers.</summary>
     /// <param name="text">Left value.</param>
     /// <param name="other">Right value.</param>
@@ -82,16 +110,16 @@ internal static class SqlComparison
             return bits.CompareTo(otherBits);
         }
 
-        return left is Blob binary && right is Blob payload ? binary.Bytes.SequenceCompareTo(payload.Bytes) : CompareNumeric(left, right, depth);
+        return IsNumber(left) && IsNumber(right) ? SqlNumericKeys.Compare(left, right) : CompareOther(left, right, depth);
     }
 
-    /// <summary>Routes numeric or structured ordering.</summary>
-    /// <param name="left">Left operand.</param>
-    /// <param name="right">Right operand.</param>
-    /// <param name="depth">Nesting depth.</param>
+    /// <summary>Handles binary and structured values after scalar dispatch.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <param name="depth">Active list depth.</param>
     /// <returns>Relative order.</returns>
-    private static int CompareNumeric(object left, object right, int depth) =>
-        IsNumber(left) && IsNumber(right) ? SqlNumericKeys.Compare(left, right) : CompareStructured(left, right, depth);
+    private static int CompareOther(object left, object right, int depth) =>
+        TryBinary(left, out var binary) && TryBinary(right, out var payload) ? binary.SequenceCompareTo(payload) : CompareStructured(left, right, depth);
 
     /// <summary>Compares list elements lexicographically, with shorter prefixes first.</summary>
     /// <param name="left">Left operand.</param>

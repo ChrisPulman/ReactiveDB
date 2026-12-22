@@ -92,7 +92,7 @@ internal static class SqlJoinChain
             }
 
             var right = Resolve(statement, true, all, bind, token);
-            var (pairs, schema) = CatalogQuery.Stage(statement, rows, (labels, previous is null ? source.Origin?.Collations : null), right, previous, queries, token);
+            var (pairs, schema) = CatalogQuery.Stage(statement, rows, (labels, previous is null ? source.Origin?.Collations : null, source.Origin), right, previous, queries, token);
             if (last)
             {
                 return SqlExtensions.Bind(pairs, statement, schema.Columns, token, schema.Visible, queries);

@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
@@ -12,6 +13,11 @@ namespace ReactiveDB;
 /// <param name="Token">Query cancellation.</param>
 internal sealed record SqlQueryScope(string? Storage, CancellationToken Token)
 {
+    /// <summary>Case-insensitive substrings identifying queries that need an ambient scope.</summary>
+    private static readonly SearchValues<string> Candidates = SearchValues.Create(
+        ["sleep_ms", "get_block_size", "app_"],
+        StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Scope of the query whose rows are being produced on this asynchronous flow.</summary>
     private static readonly AsyncLocal<SqlQueryScope?> Ambient = new();
 
@@ -25,7 +31,7 @@ internal sealed record SqlQueryScope(string? Storage, CancellationToken Token)
     /// <param name="token">Query cancellation.</param>
     /// <returns>Rows produced inside the scope.</returns>
     internal static IAsyncEnumerable<Row> Apply(string sql, IAsyncEnumerable<Row> rows, DatabaseExtensions? extensions, CancellationToken token) =>
-        sql.Contains("sleep_ms", StringComparison.OrdinalIgnoreCase) || sql.Contains("get_block_size", StringComparison.OrdinalIgnoreCase) || sql.Contains("app_", StringComparison.OrdinalIgnoreCase)
+        sql.Contains('_') && sql.AsSpan().ContainsAny(Candidates)
             ? new Scoped(rows, new(extensions?.Storage, token))
             : rows;
 

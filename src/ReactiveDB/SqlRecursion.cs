@@ -19,36 +19,25 @@ internal static class SqlRecursion
     /// <exception cref="FormatException">Seed and step widths differ.</exception>
     internal static SqlResult Bind(SqlResult seed, bool all, Func<SqlResult, SqlResult> bind, CancellationToken token)
     {
-        seed = SqlRecursivePolicy.Anchor(seed);
-        var first = Create();
+        var anchor = seed;
+        var initial = new SqlSetPlan(anchor, anchor, anchor.Names, false, token);
+        seed = seed with { Origin = initial.Origin };
+        var first = Create(anchor, seed, bind, token);
+        seed = seed with { Origin = first.Origin };
         var claimed = 0;
         return seed with { Rows = Enumerate(token) };
-
-        (List<Row> Working, IAsyncEnumerable<Row> Step) Create()
-        {
-            var working = new List<Row>();
-            SqlResult step;
-            do
-            {
-                step = bind(seed with { Rows = new SqlRecursiveRows(working) });
-            }
-            while (SqlRecursivePolicy.Merge(ref seed, step));
-
-            return (working, SqlSet.Align(step, seed.Names, false, token));
-        }
 
         async IAsyncEnumerable<Row> Enumerate([EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var ownsFirst = Interlocked.Exchange(ref claimed, 1) == 0;
-            var (working, step) = ownsFirst ? first : Create();
+            var (working, input, step, _) = ownsFirst ? first : Create(anchor, seed, bind, token);
             if (ownsFirst)
             {
                 first = default;
             }
 
-            var seen = all ? null : new HashSet<Row>(new SqlSet.RowComparer(seed.Names, seed.Origin?.Collations));
+            var seen = all ? null : new HashSet<Row>(new SqlSet.RowComparer(seed.Names, seed.Origin!.Collations));
             var next = new List<Row>();
-            var input = seed.Rows;
             var budget = new SqlRecursionBudget();
             var iteration = 0L;
             do
@@ -72,6 +61,42 @@ internal static class SqlRecursion
                 iteration++;
             }
             while (working.Count != 0);
+        }
+    }
+
+    /// <summary>Rebinds a recursive step until its common schema reaches a fixed point.</summary>
+    /// <param name="anchor">Original anchor input.</param>
+    /// <param name="current">Current recursive schema.</param>
+    /// <param name="bind">Binds the step against a working relation.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Working rows, converted inputs and resolved metadata.</returns>
+    /// <exception cref="FormatException">The step width is invalid or type resolution does not converge.</exception>
+    private static (List<Row> Working, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin) Create(
+        SqlResult anchor,
+        SqlResult current,
+        Func<SqlResult, SqlResult> bind,
+        CancellationToken token)
+    {
+        var working = new List<Row>();
+        var attempt = 0;
+        while (true)
+        {
+            SqlRecursiveResolution.CheckAttempt(attempt);
+            attempt++;
+            var step = bind(current with { Rows = new SqlRecursiveRows(working) });
+            if (step.Names.Length != current.Names.Length)
+            {
+                throw new FormatException("Recursive operands must project the same number of columns.");
+            }
+
+            var plan = new SqlSetPlan(current, step, current.Names, false, token);
+            if (SqlRecursiveResolution.Same(current.Origin!, plan.Origin, current.Names.Length))
+            {
+                var convertedAnchor = new SqlSetPlan(anchor, current, current.Names, false, token).First;
+                return (working, convertedAnchor, plan.Second, plan.Origin);
+            }
+
+            current = current with { Origin = plan.Origin };
         }
     }
 }

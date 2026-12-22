@@ -11,6 +11,11 @@ work. R25 is deferred. The other 20 requirements have closed tracking issues,
 but the integrated release candidate still needs a fresh review of R01–R24.
 Issue counts measure tracking status, not the percentage of product functionality delivered.
 
+The R14 [query conformance inventory](QueryConformanceInventory.md) now covers
+typed array subqueries, checked recursive conversions, binary keys, direct
+outer-join metadata and prepared reshaping. Physical spill and parallel
+execution, volatile recursive evaluation and diagnostic spans remain open.
+
 The transaction review adds [opt-in write retries](WriteRetries.md) for TXN-13.
 Tests exercise concurrent publication, cancellation, retry exhaustion, durable
 reopen and failure after rename. The callback runs again only when its own

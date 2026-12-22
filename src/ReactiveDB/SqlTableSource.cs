@@ -64,8 +64,19 @@ internal static class SqlTableSource
             return result;
         }
 
+        var selected = SqlGrammar.Projection(statement, out _);
+        if (selected == "*")
+        {
+            for (var index = 0; index < Math.Min(layout.Columns.Length, width); index++)
+            {
+                result[index] = layout.Columns[index].TypeName;
+            }
+
+            return result;
+        }
+
         var mapping = new Dictionary<string, Func<SqlRecord, object?>>(layout.Selectors, StringComparer.OrdinalIgnoreCase);
-        var expressions = SqlProjection.Bind(statement, SqlGrammar.Projection(statement, out _), layout.Selectors, mapping, null);
+        var expressions = SqlProjection.Bind(statement, selected, layout.Selectors, mapping, null);
         for (var index = 0; index < Math.Min(expressions.Length, width); index++)
         {
             var alias = SqlGrammar.ColumnAlias.Match(expressions[index]);
@@ -80,6 +91,24 @@ internal static class SqlTableSource
         }
 
         return result;
+    }
+
+    /// <summary>Combines direct field declarations with explicit expression types.</summary>
+    /// <param name="width">Output column count.</param>
+    /// <param name="source">Bound output metadata.</param>
+    /// <returns>Declarations in output order.</returns>
+    internal static string?[] OutputTypes(int width, SqlOrigin? source)
+    {
+        var types = DeclaredTypes(width, source);
+        if (source?.CastTypes is { } casts)
+        {
+            for (var index = 0; index < types.Length; index++)
+            {
+                types[index] = casts[index] ?? types[index];
+            }
+        }
+
+        return types;
     }
 
     /// <summary>Converts inferred types into a persisted, independently bindable declaration.</summary>
