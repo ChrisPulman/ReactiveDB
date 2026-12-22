@@ -88,19 +88,28 @@ public sealed partial class SqliteSnapshot
     private async ValueTask<SqliteSchemaEntry> FindSeekIndexAsync(string name, CancellationToken token)
     {
         SqliteSchemaEntry? match = null;
-        await foreach (var entry in ReadSchemaAsync(token).ConfigureAwait(false))
+        var cursor = ReadSchemaAsync(token).GetAsyncEnumerator(token);
+        try
         {
-            if (entry.Type != "index" || !string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
-                continue;
-            }
+                var entry = cursor.Current;
+                if (entry.Type != "index" || !string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
-            if (match is not null)
-            {
-                throw new InvalidDataException("Duplicate SQLite index name.");
-            }
+                if (match is not null)
+                {
+                    throw new InvalidDataException("Duplicate SQLite index name.");
+                }
 
-            match = entry;
+                match = entry;
+            }
+        }
+        finally
+        {
+            await cursor.DisposeAsync().ConfigureAwait(false);
         }
 
         return match ?? throw new ArgumentException("SQLite index was not found.", nameof(name));
