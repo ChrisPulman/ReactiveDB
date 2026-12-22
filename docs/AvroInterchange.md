@@ -8,23 +8,30 @@ The optional `ReactiveDB.Avro` package provides managed, Native AOT compatible r
 using ReactiveDB;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
-const string schema = """
-{"type":"record","name":"Reading","fields":[{"name":"id","type":"long"}]}
-""";
-using var stream = new MemoryStream();
-await AvroFile.WriteAsync(stream, schema, Records(), deflate: true);
-stream.Position = 0;
-await foreach (var record in AvroFile.ReadAsync(stream))
+public static class AvroExample
 {
-    System.Console.WriteLine(record["id"]);
-}
+    public static async Task RoundTripAsync(CancellationToken token)
+    {
+        const string schema = """
+            {"type":"record","name":"Reading","fields":[{"name":"id","type":"long"}]}
+            """;
+        await using var stream = new MemoryStream();
+        await AvroFile.WriteAsync(stream, schema, Records(), deflate: true, cancellationToken: token);
+        stream.Position = 0;
+        await foreach (var record in AvroFile.ReadAsync(stream, token))
+        {
+            System.Console.WriteLine(record["id"]);
+        }
+    }
 
-static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Records()
-{
-    await Task.CompletedTask;
-    yield return new Dictionary<string, object?> { ["id"] = 1L };
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Records()
+    {
+        await Task.CompletedTask;
+        yield return new Dictionary<string, object?> { ["id"] = 1L };
+    }
 }
 ```
 
