@@ -15,6 +15,8 @@ if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
     return 1;
 }
 
+await Smoke.ParquetScanChecks.VerifyAsync().ConfigureAwait(false);
+
 var table = new Table<int, int>(static value => value);
 
 var input = new Table<int, int>(static value => value);
@@ -124,6 +126,8 @@ if (output.ToString() != "a,\"b,c\"\n")
 {
     return 1;
 }
+
+await Smoke.WholeFileChecks.VerifyAsync().ConfigureAwait(false);
 
 const string windowSql = "SELECT ROW_NUMBER() OVER w AS rn, LAG(i IGNORE NULLS) OVER w AS previous,"
     + " SUM(i) OVER (w ROWS 1 PRECEDING) AS rolling, SUM(i) OVER (w ROWS 1 PRECEDING EXCLUDE CURRENT ROW) AS prior_sum"

@@ -13,7 +13,7 @@ internal static class SqlFileCalls
     /// <summary>Finds supported source calls outside quoted tokens.</summary>
     private static readonly Regex Source = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[(?:[^\\]]|\\]\\])*\\]|"
-        + "\\b(?:FROM|JOIN)\\s+(?<name>read_csv(?:_auto)?|read_json(?:_auto)?|read_ndjson(?:_auto)?|read_parquet|parquet_scan|glob)\\s*\\(",
+        + "\\b(?:FROM|JOIN)\\s+(?<name>read_csv(?:_auto)?|read_json(?:_auto|_objects)?|read_ndjson(?:_auto|_objects)?|read_parquet|parquet_scan|read_text|read_blob|glob)\\s*\\(",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -47,7 +47,9 @@ internal static class SqlFileCalls
 
             var open = match.Index + match.Length - 1;
             var close = SqlNesting.Close(input.AsSpan(), open + 1);
-            var options = SqlFileOptions.Parse(input[(open + 1)..close]);
+            var wholeFile = name.ValueSpan.Equals("read_text", StringComparison.OrdinalIgnoreCase)
+                || name.ValueSpan.Equals("read_blob", StringComparison.OrdinalIgnoreCase);
+            var options = SqlFileOptions.Parse(input[(open + 1)..close], !wholeFile);
             var key = NextKey(input, sources, reserved);
             sources.Add(key, (name.Value.ToLowerInvariant(), options));
             output ??= new(input.Length);

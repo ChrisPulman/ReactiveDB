@@ -66,7 +66,7 @@ public sealed class FileGrantTests
         using var consumer = new CancellationTokenSource();
         await File.WriteAllTextAsync(root.Combine(Input), Initial);
         var options = SqlFileOptions.Parse("'input.csv', filename=true");
-        var scan = new SqlFileScan(SqlFileAccess.Grant(root.Path)!, "read_csv", options);
+        var scan = new SqlFileScan(SqlFileAccess.Grant(root.Path)!, "read_csv", options, FileQueryOptions.Default);
         var data = await scan.BindAsync(statement.Token);
         var row = await data.Rows.SingleAsync(consumer.Token);
         await Assert.That(row[1]).IsEqualTo(Input);

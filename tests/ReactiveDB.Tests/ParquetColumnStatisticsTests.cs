@@ -33,6 +33,9 @@ public sealed class ParquetColumnStatisticsTests
     /// <summary>Fixture wire constant 9.</summary>
     private const int Wire9 = 9;
 
+    /// <summary>Column metadata index-page offset field, unrelated to statistics.</summary>
+    private const int IndexPageOffsetField = 10;
+
     /// <summary>Fixture wire constant 12.</summary>
     private const int Wire12 = 12;
 
@@ -152,6 +155,16 @@ public sealed class ParquetColumnStatisticsTests
         await Assert.That(columns[0].Statistics).IsNotNull();
     }
 
+    /// <summary>Column metadata field ten is an index-page offset, not statistics.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IndexPageOffsetDoesNotReplaceStatistics()
+    {
+        await using var stream = Fixture(new() { [Wire3] = 1L });
+        var columns = await Parquet.ReadColumnMetadataAsync(stream, default);
+        await Assert.That(columns[0].Statistics!.NullCount).IsEqualTo((long?)1L);
+    }
+
     /// <summary>Builds an independent compact footer with opaque page bytes.</summary>
     /// <param name="statistics">Optional statistics fields.</param>
     /// <returns>The fixture stream.</returns>
@@ -166,6 +179,7 @@ public sealed class ParquetColumnStatisticsTests
             [Wire6] = 1L,
             [Wire7] = 1L,
             [Wire9] = Wire4L,
+            [IndexPageOffsetField] = Wire4L,
         };
         if (statistics is not null)
         {

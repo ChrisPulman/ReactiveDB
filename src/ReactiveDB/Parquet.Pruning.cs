@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
-using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -11,11 +10,42 @@ namespace ReactiveDB;
 /// <summary>Conservative integer row group elimination.</summary>
 public static partial class Parquet
 {
-    /// <summary>Accepts only a single unqualified integer comparison and a simple projection.</summary>
+    /// <summary>Accepts a simple projection and captures the complete predicate.</summary>
     private static readonly Regex PruningQuery = new(
-        @"\ASELECT\s+(?:\*|[A-Za-z_][A-Za-z_0-9]*)\s+FROM\s+input\s+WHERE\s+([A-Za-z_][A-Za-z_0-9]*)\s*(=|!=|<>|<=|>=|<|>)\s*(-?[0-9]+)\s*\z",
+        @"\ASELECT\s+(?:\*|COUNT\(\*\)|[A-Za-z_][A-Za-z_0-9]*(?:\s*,\s*[A-Za-z_][A-Za-z_0-9]*)*)\s+FROM\s+input\s+WHERE\s+([\s\S]+?)(?:\s+ORDER\s+BY\s+[A-Za-z_][A-Za-z_0-9]*(?:\s+(?:ASC|DESC))?)?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Builds an independent group filter for one enumeration.</summary>
+    /// <param name="context">Prepared footer and layout.</param>
+    /// <param name="sql">Bound query.</param>
+    /// <param name="options">Scan controls.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>Filter with optional diagnostics.</returns>
+    private static Func<Dictionary<int, object>, bool>? GroupFilter(in PreparedRead context, string sql, ParquetScanOptions? options, CancellationToken token)
+    {
+        var (schema, _, plan) = context.Layout;
+        var filter = plan is null && options?.EnableRowGroupPruning != false ? PlanGroupExclusion(context.Footer.Metadata, schema, sql) : null;
+        return options?.RowGroupVisited is { } observer ? ObserveGroups(filter, observer, token) : filter;
+    }
+
+    /// <summary>Reports each group decision before consuming its pages.</summary>
+    /// <param name="filter">Optional exclusion proof.</param>
+    /// <param name="observer">Scan callback.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>Observed filter.</returns>
+    private static Func<Dictionary<int, object>, bool> ObserveGroups(Func<Dictionary<int, object>, bool>? filter, Action<int, bool> observer, CancellationToken token)
+    {
+        var index = 0;
+        return group =>
+        {
+            var excluded = filter?.Invoke(group) == true;
+            observer(index, excluded);
+            index++;
+            token.ThrowIfCancellationRequested();
+            return excluded;
+        };
+    }
 
     /// <summary>Plans a conservative exclusion predicate from the bound query and footer.</summary>
     /// <param name="metadata">Footer metadata.</param>
@@ -25,21 +55,7 @@ public static partial class Parquet
     private static Func<Dictionary<int, object>, bool>? PlanGroupExclusion(Dictionary<int, object> metadata, List<object> schema, string sql)
     {
         var match = PruningQuery.Match(sql);
-        if (!match.Success || !long.TryParse(match.Groups[ReadValue3].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
-        {
-            return null;
-        }
-
-        var column = PruningColumn(schema, match.Groups[1].Value);
-        if (column < 0 || !PruningOrder(metadata, column, schema.Count - 1))
-        {
-            return null;
-        }
-
-        var physical = ReadNumber(ReadStruct(schema[column + 1]), 1);
-        var name = match.Groups[1].Value;
-        var comparison = match.Groups[ReadValue2].Value;
-        return group => PruningExcludes(group, column, physical, name, value, comparison);
+        return match.Success ? PruningParser.Bind(metadata, schema, match.Groups[1].Value) : null;
     }
 
     /// <summary>Finds one unambiguous signed primitive column.</summary>
@@ -93,10 +109,10 @@ public static partial class Parquet
     /// <param name="value">Comparison operand.</param>
     /// <param name="operation">Comparison operator.</param>
     /// <returns>Whether no row can match.</returns>
-    private static bool PruningExcludes(Dictionary<int, object> group, int column, long physical, string name, long value, string operation)
+    private static bool PruningExcludes(Dictionary<int, object> group, int column, long physical, byte[] name, long value, string operation)
     {
         var detail = PruningDetail(ReadList(group, 1)[column], physical, name);
-        if (detail?.GetValueOrDefault(ReadLogicalTypeField) is not Dictionary<int, object> statistics || !PruningExact(statistics))
+        if (detail?.GetValueOrDefault(ColumnStatisticsField) is not Dictionary<int, object> statistics || !PruningExact(statistics))
         {
             return false;
         }
@@ -157,7 +173,7 @@ public static partial class Parquet
     /// <param name="physical">Storage type.</param>
     /// <param name="name">Column name.</param>
     /// <returns>Matching metadata or null.</returns>
-    private static Dictionary<int, object>? PruningDetail(object value, long physical, string name)
+    private static Dictionary<int, object>? PruningDetail(object value, long physical, byte[] name)
     {
         if (value is not Dictionary<int, object> chunk || chunk.ContainsKey(1)
             || chunk.GetValueOrDefault(ReadValue3) is not Dictionary<int, object> detail)
@@ -173,8 +189,8 @@ public static partial class Parquet
     /// <param name="physical">Storage.</param>
     /// <param name="name">Name.</param>
     /// <returns>Whether the path matches exactly.</returns>
-    private static bool PruningPath(Dictionary<int, object> detail, long physical, string name) =>
+    private static bool PruningPath(Dictionary<int, object> detail, long physical, byte[] name) =>
         detail.GetValueOrDefault(1) is int type && type == physical
         && detail.GetValueOrDefault(ReadValue3) is List<object> { Count: 1 } path
-        && path[0] is byte[] pathName && pathName.AsSpan().SequenceEqual(System.Text.Encoding.UTF8.GetBytes(name));
+        && path[0] is byte[] pathName && pathName.AsSpan().SequenceEqual(name);
 }

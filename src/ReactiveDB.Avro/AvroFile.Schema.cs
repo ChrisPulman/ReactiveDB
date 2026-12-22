@@ -37,12 +37,16 @@ public static partial class AvroFile
         /// <summary>Gets or sets fixed byte length.</summary>
         internal int Size { get; set; }
 
+        /// <summary>Gets or sets the logical conversion for this definition.</summary>
+        internal Logical? Conversion { get; set; }
+
         /// <summary>Gets the primitive reader.</summary>
         internal Func<Stream, CancellationToken, object?>? Reader { get; init; }
     }
 
     /// <summary>Resolves references in definition order without expanding recursive records.</summary>
-    private sealed class Binder
+    /// <param name="logical">Whether logical annotations are enabled.</param>
+    private sealed class Binder(bool logical)
     {
         /// <summary>Definitions encountered in this container.</summary>
         private readonly Dictionary<string, Node> _names = [];
@@ -62,7 +66,7 @@ public static partial class AvroFile
             var simple = schema.ValueKind == JsonValueKind.String;
             var kind = simple ? schema.GetString()! : Text(schema, "type");
             return Decoders.TryGetValue(kind, out var reader)
-                ? new(kind) { Reader = reader }
+                ? new(kind) { Reader = reader, Conversion = logical ? BindLogical(schema, kind, 0) : null }
                 : BindComplex(schema, scope, kind, simple);
         }
 
@@ -140,6 +144,10 @@ public static partial class AvroFile
             else
             {
                 node.Size = ValidateFixed(schema);
+                if (logical)
+                {
+                    node.Conversion = BindLogical(schema, kind, node.Size);
+                }
             }
 
             return node;

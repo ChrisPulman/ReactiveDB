@@ -7,6 +7,9 @@ namespace ReactiveDB;
 /// <summary>Reads Parquet column metadata.</summary>
 public static partial class Parquet
 {
+    /// <summary>ColumnMetaData field containing optional column statistics.</summary>
+    private const int ColumnStatisticsField = 12;
+
     /// <summary>Reads column chunk metadata without decoding data pages, leaving the source open.</summary>
     /// <param name="source">Readable seekable source stream.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -102,7 +105,7 @@ public static partial class Parquet
         return new(groupIndex, Array.AsReadOnly(path), ReadNumber(detail, ReadValue4), compressed, uncompressed, values, dataOffset, dictionaryOffset, Array.AsReadOnly(encodings))
         {
             PhysicalType = detail.ContainsKey(1) ? ReadNumber(detail, 1) : null,
-            Statistics = detail.TryGetValue(ReadMinimumFileBytes, out var statistics) ? ParquetColumnStatistics.Parse(ReadStruct(statistics), values) : null,
+            Statistics = detail.TryGetValue(ColumnStatisticsField, out var statistics) ? ParquetColumnStatistics.Parse(ReadStruct(statistics), values) : null,
         };
     }
 

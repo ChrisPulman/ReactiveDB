@@ -10,8 +10,12 @@ namespace ReactiveDB;
 /// <param name="files">Captured directory grant.</param>
 /// <param name="function">Normalized reader name.</param>
 /// <param name="options">Bound reader arguments.</param>
-internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileOptions options)
+/// <param name="limits">Host-controlled materialization limits.</param>
+internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileOptions options, FileQueryOptions limits)
 {
+    /// <summary>Text output declaration.</summary>
+    private const string TextType = "VARCHAR";
+
     /// <summary>Sequential input buffer size.</summary>
     private const int BufferSize = 4096;
 
@@ -20,6 +24,26 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     /// <returns>A replayable table source.</returns>
     /// <exception cref="FormatException">A reader option does not apply to this source.</exception>
     internal async ValueTask<SqlFileData> BindAsync(CancellationToken token)
+    {
+        ValidateOptions();
+        var paths = SqlFilePatterns.Resolve(files, options.Paths, token);
+        if (function == "glob")
+        {
+            return new(["file"], [TextType], ListFiles(paths).ToAsyncEnumerable());
+        }
+
+        if (function is "read_blob" or "read_text")
+        {
+            var text = function == "read_text";
+            return new(["filename", "content", "size", "last_modified"], [TextType, text ? TextType : "BLOB", "BIGINT", "TIMESTAMPTZ"], WholeRows(paths, text, token));
+        }
+
+        return await BindTablesAsync(paths, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Rejects settings incompatible with the selected reader.</summary>
+    /// <exception cref="FormatException">An option does not apply.</exception>
+    private void ValidateOptions()
     {
         if (options.HasCsvOptions && function is not ("read_csv" or "read_csv_auto"))
         {
@@ -30,25 +54,60 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
         {
             throw new FormatException("GLOB only lists file names.");
         }
+    }
 
-        var paths = SqlFilePatterns.Resolve(files, options.Paths, token);
-        if (function == "glob")
+    /// <summary>Closes each handle before transferring the owned row to the consumer.</summary>
+    /// <param name="paths">Authorized input paths.</param>
+    /// <param name="text">Whether to decode strict UTF-8.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>One row for each selected file.</returns>
+    private async IAsyncEnumerable<object?[]> WholeRows(string[] paths, bool text, [EnumeratorCancellation] CancellationToken token)
+    {
+        foreach (var path in paths)
         {
-            return new(["file"], ["VARCHAR"], ListFiles(paths).ToAsyncEnumerable());
-        }
+            token.ThrowIfCancellationRequested();
+            object?[] row;
+            await using (var stream = Open(path))
+            {
+                row = await SqlWholeFile.ReadAsync(stream, Relative(path), text, limits.MaxWholeFileBytes, token).ConfigureAwait(false);
+            }
 
+            yield return row;
+        }
+    }
+
+    /// <summary>Combines table sources with optional partition columns.</summary>
+    /// <param name="paths">Resolved input paths.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Unified table layout and row sequence.</returns>
+    private async ValueTask<SqlFileData> BindTablesAsync(string[] paths, CancellationToken token)
+    {
         var inputs = new SqlFileData[paths.Length];
         for (var index = 0; index < paths.Length; index++)
         {
             token.ThrowIfCancellationRequested();
             var path = paths[index];
-            await using var stream = Open(path);
-            var schema = await DecodeAsync(stream, true, token).ConfigureAwait(false);
+            var schema = await SchemaAsync(path, token).ConfigureAwait(false);
             var data = schema with { Rows = Read(path, schema, token) };
             inputs[index] = SqlFileMetadata.Append(data, Relative(path), options, token);
         }
 
         return SqlFileUnion.Combine(inputs, options.UnionByName, token);
+    }
+
+    /// <summary>Uses the fixed JSON value layout or discovers a structured file layout.</summary>
+    /// <param name="path">Resolved input path.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Input layout without open handles.</returns>
+    private async ValueTask<SqlFileData> SchemaAsync(string path, CancellationToken token)
+    {
+        if (function is "read_json_objects" or "read_ndjson_objects")
+        {
+            return new(["json"], ["JSON"], AsyncEnumerable.Empty<object?[]>());
+        }
+
+        await using var stream = Open(path);
+        return await DecodeAsync(stream, true, token).ConfigureAwait(false);
     }
 
     /// <summary>Formats a root-relative portable file name.</summary>
@@ -83,6 +142,7 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     {
         "read_csv" or "read_csv_auto" => SqlFileCsv.ReadAsync(stream, options, token, schemaOnly),
         "read_parquet" or "parquet_scan" => SqlFileParquet.ReadAsync(stream, token),
+        "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, function == "read_ndjson_objects", token)),
         _ => SqlFileJson.ReadAsync(stream, token, schemaOnly, function.StartsWith("read_ndjson", StringComparison.Ordinal)),
     };
 

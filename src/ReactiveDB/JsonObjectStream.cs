@@ -48,6 +48,9 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     /// <summary>Whether the scanner is inside a quoted string.</summary>
     private bool _quoted;
 
+    /// <summary>Possible first byte of a CRLF delimiter, excluded from the payload limit.</summary>
+    private bool _pendingReturn;
+
     /// <summary>Whether the next string byte is escaped.</summary>
     private bool _escaped;
 
@@ -78,6 +81,7 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
             count = await stream.ReadAsync(input, cancellationToken).ConfigureAwait(false);
         }
 
+        FlushReturn();
         var final = Parse();
         if (final is not null)
         {
@@ -133,11 +137,33 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     {
         if (value == '\n')
         {
+            _pendingReturn = false;
             return Parse() ?? throw new JsonException("Empty JSON line.");
         }
 
-        Append(value);
+        FlushReturn();
+        if (value == '\r')
+        {
+            _pendingReturn = true;
+        }
+        else
+        {
+            Append(value);
+        }
+
         return null;
+    }
+
+    /// <summary>Preserves a carriage return that was not followed by a line feed.</summary>
+    private void FlushReturn()
+    {
+        if (!_pendingReturn)
+        {
+            return;
+        }
+
+        _pendingReturn = false;
+        Append((byte)'\r');
     }
 
     /// <summary>Appends a byte within the record limit.</summary>

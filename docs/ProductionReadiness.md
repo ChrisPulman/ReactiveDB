@@ -193,7 +193,7 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 ## Recorded API evidence
 
-R19 [Avro interchange](AvroInterchange.md) resolves named record, enum and fixed references during streaming import and export. Tests cover independent wire data, namespace isolation, recursive values up to 64 levels and named fields in Iceberg manifests. Compressed manifest tests use both matching and mixed Snappy and Zstandard codecs. Readers verify Snappy checksums and cap Zstandard windows and decoded blocks at 64 MiB.
+R19 [Avro interchange](AvroInterchange.md) resolves named record, enum and fixed references during streaming import and export. Opt-in logical readers and writers preserve dates, times, local and UTC timestamps through nanoseconds, UUIDs, durations, exact decimals and per-value scales. Existing APIs still expose the physical representation. Reader-schema evolution and general unions remain open. Tests cover independent wire data, namespace isolation, recursive values up to 64 levels and named fields in Iceberg manifests. Compressed manifest tests use both matching and mixed Snappy and Zstandard codecs. Readers verify Snappy checksums and cap Zstandard windows and decoded blocks at 64 MiB.
 
 R19 now includes named CSV reader options, configurable COPY null markers, redacted conversion errors, signed decimal round trips, full JSON schema discovery and bounded compressed stream reads. [CSV recovery](CsvRecovery.md) allows SQL `read_csv` and `read_csv_auto` with `ignore_errors=true` to skip row-width and conversion failures. `null_padding` fills missing trailing fields. `rejects_limit` caps redacted callback diagnostics only. Malformed quoting remains fatal and reject tables remain unavailable. The [interchange inventory](InterchangeInventory.md) tracks the remaining gaps, including multi-file binding, reject tables and remote upload. R19 remains open.
 
@@ -235,6 +235,14 @@ The R14 [conformance inventory](SqlConformance.md) now records prepared common t
 
 R19 [application scalar extensions](application-scalar-extensions.md) accept typed callbacks with zero through three arguments and span callbacks with declared signatures. Tests exercise null handling, ordering, cancellation and concurrent queries. Vector callbacks, aggregate and table functions remain open.
 
+### Parquet row-group filtering (R19)
+
+[Stream scans](ParquetPruning.md) support explicit pruning controls and
+per-group diagnostics. Signed integer statistics use column metadata field
+12. Compound comparisons, ranges and membership retain SQL residual filtering.
+R19 remains open for further type coverage, Bloom filter integration and
+multi-file pushdown.
+
 ### SQLite index seeks (R19)
 
 [Snapshot index seeks](SqliteIndexSeeks.md) support leading keys and inclusive ranges on explicit column indexes. Tests cover interior records, skipped branches, overflow payloads, cancellation and mixed storage classes. Automatic indexes, expression terms and custom collations remain outside this seek API. R19 remains open.
@@ -242,6 +250,15 @@ R19 [application scalar extensions](application-scalar-extensions.md) accept typ
 ### Application table functions (R19)
 
 [Application table extensions](application-table-extensions.md) expose fixed-schema asynchronous readers through SQL after a bundle is loaded. Readers receive typed literal arguments and optional projection, comparison and limit hints. SQL rechecks the full predicate. The EXT-06 fixture compares pushdown settings and covers cancellation during a pending read. Dynamic binding, partition-local scan state and planner use of row estimates remain open under 19.4.3.
+
+### Whole-file and JSON value queries (R19)
+
+[Local file readers](SqlFileQueries.md#complete-files-and-json-values) now expose
+`read_text`, `read_blob`, `read_json_objects` and `read_ndjson_objects` through
+the existing directory grant. Whole-file reads check a host-configured byte limit
+before allocation. Tests cover duplicate inputs, missing globs, invalid UTF-8,
+cancelled reads and persistence of copied content across journal and checkpoint
+recovery. Remote file providers remain open.
 
 ### Local SQL file queries (R19)
 
