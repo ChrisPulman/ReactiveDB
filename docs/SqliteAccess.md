@@ -7,19 +7,27 @@ Use `SqliteLive` from `ReactiveDB.Sqlite` to inspect a connected database throug
 Pass an existing `RelationalDatabase`, a literal object name, an explicit schema such as `main`, and a cancellation token.
 
 ```csharp
-await foreach (var index in SqliteLive.IndexesAsync(database, "Orders", "main", cancellationToken))
-{
-    Console.WriteLine(index["name"]);
-}
+using ReactiveDB;
 
-await foreach (var column in SqliteLive.IndexColumnsAsync(database, "IX_Orders_CustomerId", "main", cancellationToken))
+public static class PrintMetadataExample
 {
-    Console.WriteLine(column["name"]);
-}
+    public static async Task PrintMetadataAsync(RelationalDatabase database, CancellationToken cancellationToken)
+    {
+        await foreach (var index in SqliteLive.IndexesAsync(database, "Orders", "main", cancellationToken))
+        {
+            Console.WriteLine(index["name"]);
+        }
 
-await foreach (var foreignKey in SqliteLive.ForeignKeysAsync(database, "Orders", "main", cancellationToken))
-{
-    Console.WriteLine(foreignKey["table"]);
+        await foreach (var column in SqliteLive.IndexColumnsAsync(database, "IX_Orders_CustomerId", "main", cancellationToken))
+        {
+            Console.WriteLine(column["name"]);
+        }
+
+        await foreach (var foreignKey in SqliteLive.ForeignKeysAsync(database, "Orders", "main", cancellationToken))
+        {
+            Console.WriteLine(foreignKey["table"]);
+        }
+    }
 }
 ```
 
@@ -36,18 +44,26 @@ Index column metadata includes auxiliary columns. Interpret `cid` and `key` alon
 ## Physical snapshot reads
 
 ```csharp
-await using var snapshot = await SqliteSnapshot.OpenAsync("archive.sqlite", cancellationToken);
-var row = await snapshot.ReadRowAsync("Orders", 42L, cancellationToken);
-var named = await snapshot.ReadNamedRowAsync("Orders", 42L, cancellationToken);
+using ReactiveDB;
 
-await foreach (var item in snapshot.ReadRowRangeAsync("Orders", -10L, 100L, cancellationToken))
+public static class ReadSnapshotExample
 {
-    Console.WriteLine(item);
-}
+    public static async Task ReadSnapshotAsync(CancellationToken cancellationToken)
+    {
+        await using var snapshot = await SqliteSnapshot.OpenAsync("archive.sqlite", cancellationToken);
+        var row = await snapshot.ReadRowAsync("Orders", 42L, cancellationToken);
+        var named = await snapshot.ReadNamedRowAsync("Orders", 42L, cancellationToken);
 
-await foreach (var fields in snapshot.ReadIndexAsync("IX_Orders_CustomerId", cancellationToken))
-{
-    Console.WriteLine(fields.Count);
+        await foreach (var item in snapshot.ReadRowRangeAsync("Orders", -10L, 100L, cancellationToken))
+        {
+            Console.WriteLine(item);
+        }
+
+        await foreach (var fields in snapshot.ReadIndexAsync("IX_Orders_CustomerId", cancellationToken))
+        {
+            Console.WriteLine(fields.Count);
+        }
+    }
 }
 ```
 
