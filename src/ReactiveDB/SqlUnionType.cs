@@ -8,6 +8,9 @@ namespace ReactiveDB;
 /// <param name="fields">Declared union members.</param>
 internal sealed class SqlUnionType(SqlColumn[] fields)
 {
+    /// <summary>Error reported when a row does not contain exactly one member.</summary>
+    private const string ExpectedOneMember = "Expected one union member.";
+
     /// <summary>Validated member lookup preserving declared names.</summary>
     private readonly Dictionary<string, SqlColumn> _fields = Index(fields);
 
@@ -29,24 +32,24 @@ internal sealed class SqlUnionType(SqlColumn[] fields)
             using var entries = row.GetEnumerator();
             if (!entries.MoveNext())
             {
-                throw new FormatException("Expected one union member.");
+                throw SqlConversionPath.Shape(ExpectedOneMember);
             }
 
             label = entries.Current.Key;
             member = entries.Current.Value;
             if (entries.MoveNext())
             {
-                throw new FormatException("Expected one union member.");
+                throw SqlConversionPath.Shape(ExpectedOneMember);
             }
         }
         else
         {
-            throw new FormatException("Expected a union value.");
+            throw SqlConversionPath.Shape("Expected a union value.");
         }
 
         if (!_fields.TryGetValue(label, out var field))
         {
-            throw new FormatException("Unknown union member.");
+            throw SqlConversionPath.Shape("Unknown union member.");
         }
 
         try

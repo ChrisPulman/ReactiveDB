@@ -85,7 +85,12 @@ internal static class SqlListType
         bool compositePath,
         ref string? path)
     {
-        if (value is not IList list || value is byte[] || (shape[^1] != 0 && list.Count != shape[^1]))
+        if (value is not IList list || value is byte[])
+        {
+            return InvalidContainer(compositePath);
+        }
+
+        if (shape[^1] != 0 && list.Count != shape[^1])
         {
             return null;
         }
@@ -117,6 +122,9 @@ internal static class SqlListType
         }
 
         return Wrap(result, shape[^1]);
+
+        static System.Collections.ObjectModel.ReadOnlyCollection<object?>? InvalidContainer(bool nested) =>
+            nested ? throw SqlConversionPath.Shape("Expected a list or array.") : null;
 
         static System.Collections.ObjectModel.ReadOnlyCollection<object?> Wrap(object?[] items, int width) =>
             width == 0 ? Array.AsReadOnly(items) : new SqlFixedArray(items);

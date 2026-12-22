@@ -76,7 +76,7 @@ internal static class SqlMapType
 
             if (input is not SqlMap map)
             {
-                throw new FormatException("Expected a map.");
+                throw SqlConversionPath.Shape("Expected a map.");
             }
 
             var keys = new object?[map.Count];
@@ -123,7 +123,7 @@ internal static class SqlMapType
             {
                 if (pairs[i] is not object?[] { Length: PairWidth } pair)
                 {
-                    throw new FormatException("Invalid stored map entry.");
+                    throw SqlConversionPath.Index(i, SqlConversionPath.Shape("Invalid stored map entry."));
                 }
 
                 rawKeys[i] = pair[0];

@@ -151,6 +151,12 @@ internal sealed class SqlColumn
     /// <returns>Storage key or null for a scan, including approximate numeric types.</returns>
     internal object? Probe(object literal)
     {
+        // A scalar literal cannot serve as an equality key for a structured column.
+        if (Structure is not null)
+        {
+            return null;
+        }
+
         var converted = _convert(literal);
         if (converted is null or float or double)
         {

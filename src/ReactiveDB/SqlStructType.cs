@@ -135,12 +135,18 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
 
     /// <summary>Copies exactly the declared fields in their schema order.</summary>
     /// <param name="value">Input record.</param>
-    /// <returns>Owned record or null when the shape is incompatible.</returns>
-    private SqlStructValue? Convert(object value)
+    /// <returns>Owned record.</returns>
+    /// <exception cref="FormatException">The input has an incompatible structure shape.</exception>
+    private SqlStructValue Convert(object value)
     {
-        if (value is not IReadOnlyDictionary<string, object?> source || (!align && source.Count > columns.Length))
+        if (value is not IReadOnlyDictionary<string, object?> source)
         {
-            return null;
+            throw SqlConversionPath.Shape("Expected a structure.");
+        }
+
+        if (!align && source.Count > columns.Length)
+        {
+            throw SqlConversionPath.Shape("Unexpected structure fields.");
         }
 
         if (source is SqlStructValue)
@@ -153,7 +159,7 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
         {
             if (!lookup.TryAdd(field.Key, field.Value))
             {
-                return null;
+                throw SqlConversionPath.Shape("Duplicate structure field.");
             }
         }
 

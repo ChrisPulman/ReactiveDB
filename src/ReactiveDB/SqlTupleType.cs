@@ -16,7 +16,7 @@ internal sealed class SqlTupleType(SqlColumn[] fields)
     {
         if (value is not IReadOnlyList<object?> source)
         {
-            throw new FormatException("Tuple value must be an ordered sequence.");
+            throw SqlConversionPath.Shape("Tuple value must be an ordered sequence.");
         }
 
         if (source.Count != fields.Length)

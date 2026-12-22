@@ -1849,6 +1849,8 @@ Extension descriptors cover spatial geometry, geographic coordinates, arbitrary 
 
 ### 10.4 Conversion and type resolution
 
+**Composite diagnostics.** A strict conversion failure identifies its declared target relative to `$`. Use canonical field names, active declared union members, one-based collection positions and map entry positions with `.key` or `.value`. When the source has no matching declared member, retain the containing target path and a fixed shape description. Never copy an unknown source label, map key, payload or arbitrary child exception text into the diagnostic. Reject extra structure fields in explicit casts while preserving name alignment for set operations. `TRY_CAST` returns SQL null for the entire failed conversion. See the [type and function inventory](docs/TypeFunctionConformanceInventory.md#nested-conversion-diagnostics).
+
 **Target** separates explicit conversion, ordinary implicit conversion, assignment conversion and combination conversion. The binder records which rule selected a conversion, making diagnostics independent of row values.
 
 Ordinary implicit conversion admits identity, untyped null to a contextual nullable target, signed integer widening, unsigned integer widening, unsigned to sufficiently wide signed integer, FLOAT to DOUBLE and compatible recursive widening. Integer or decimal conversion to floating point can lose precision and must be recorded as an allowed numeric promotion. Floating-to-integral conversion and arbitrary value-to-VARCHAR conversion require explicit syntax during ordinary function overload binding. A string literal can acquire a contextual type after validated parsing, while a VARCHAR column does not inherit literal privileges.
