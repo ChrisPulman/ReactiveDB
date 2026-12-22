@@ -15,6 +15,8 @@ if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
     return 1;
 }
 
+await Smoke.ParquetScanChecks.VerifyAsync().ConfigureAwait(false);
+
 var table = new Table<int, int>(static value => value);
 
 var input = new Table<int, int>(static value => value);

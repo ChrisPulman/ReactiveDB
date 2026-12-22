@@ -546,6 +546,7 @@ public static partial class Parquet
                 meta.Int(DictionaryPageOffsetField, dictionaryOffset, true);
             }
 
+            WriteSignedStatistics(meta, leaf);
             var chunk = new WriteCompact();
             chunk.Int(WriteValue2, offset, true);
             chunk.Struct(WriteValue3, meta.Finish());
@@ -599,6 +600,7 @@ public static partial class Parquet
                 footer.List(WriteValue5, WriteValue12, metadata);
             }
 
+            WriteSignedColumnOrders(footer, leaves);
             var bytes = footer.Finish();
             await Emit(bytes);
             var trailer = new byte[WriteValue8];

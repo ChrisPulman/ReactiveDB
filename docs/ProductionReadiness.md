@@ -226,6 +226,14 @@ The R14 [conformance inventory](SqlConformance.md) now records prepared common t
 
 R19 [application scalar extensions](application-scalar-extensions.md) accept typed callbacks with zero through three arguments and span callbacks with declared signatures. Tests exercise null handling, ordering, cancellation and concurrent queries. Vector callbacks, aggregate and table functions remain open.
 
+### Parquet row-group filtering (R19)
+
+[Stream scans](ParquetPruning.md) support explicit pruning controls and
+per-group diagnostics. Signed integer statistics use column metadata field
+12. Compound comparisons, ranges and membership retain SQL residual filtering.
+R19 remains open for further type coverage, Bloom filter integration and
+multi-file pushdown.
+
 ### SQLite index seeks (R19)
 
 [Snapshot index seeks](SqliteIndexSeeks.md) support leading keys and inclusive ranges on explicit column indexes. Tests cover interior records, skipped branches, overflow payloads, cancellation and mixed storage classes. Automatic indexes, expression terms and custom collations remain outside this seek API. R19 remains open.
