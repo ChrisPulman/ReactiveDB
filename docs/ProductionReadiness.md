@@ -263,7 +263,7 @@ tables and remote file access remain open.
 
 ## Release acceptance evidence
 
-R19 [SQL full-text search](SqlFullText.md) covers create, replace and drop, scoped BM25 scoring, transactional updates and versioned analyzer recovery. Indexed writes rebuild postings for the changed table. Optional English Porter stemming and custom stopword sets apply to both documents and queries. Incremental posting updates remain open.
+R19 [SQL full-text search](SqlFullText.md) covers create, replace and drop, scoped BM25 scoring, transactional updates and versioned analyzer recovery. Optional English Porter stemming and custom stopword sets apply to both documents and queries. [Incremental updates](FullTextUpdates.md) maintain postings for changed documents during writes and journal replay. Full checkpoints and replacement definitions rebuild the index on recovery.
 
 Keep R25 open until every earlier requirement has evidence for the intended deployment scope. The [R01–R08 audit](readiness-audit/R01-R08.md), [R09–R16 audit](readiness-audit/R09-R16.md) and [R17–R24 audit](readiness-audit/R17-R24.md) distinguish historical results from checks that must run again on the integrated candidate. The [IoT deployment requirements](readiness-audit/IoT.md) cover the additional interoperability, concurrency and transport scenarios.
 

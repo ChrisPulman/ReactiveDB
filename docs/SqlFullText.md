@@ -83,10 +83,13 @@ provide fuzzy, substring or language-detection search.
 
 ## Persistence and compatibility
 
-The index definition and analyzer version are persisted. The search index is
-rebuilt from table rows to remain current as the table changes and after
-recovery. Each indexed write statement rebuilds the complete posting index for the table. Batch related writes where possible. Older builds that lack full-text metadata support cannot reopen a file containing an index definition. Indexed columns are analyzed as one document, so a phrase can span
-column boundaries.
+The database persists the index definition and analyzer version.
+[Incremental updates](FullTextUpdates.md) maintain postings for changed
+documents on writes and during journal replay. Loading a full checkpoint
+or replacing the definition rebuilds the index from the table rows.
+Older builds without full-text metadata support cannot reopen a file
+containing an index definition. Indexed columns form one document, so
+a phrase can span column boundaries.
 
 Definitions using the default stemming and stopword settings retain the
 existing six-property `"$fts": 1` storage representation. Definitions with

@@ -85,15 +85,12 @@ durable ranking or pagination position across writes.
 
 ## Recovery and limits
 
-Initial index creation and definition replacement can build the whole index.
-Recovery can rebuild postings from persisted table rows and the stored index
-definition. Incremental maintenance describes ordinary writes to an existing
-in-memory index, not a promise that checkpoint recovery or every schema change
-avoids a rebuild.
+The initial build analyzes all rows. A write that only changes unindexed
+columns retains the prior postings. When the journal contains row changes
+and the definition is unchanged, replay applies those changes to the prior
+index. Loading a full checkpoint or replacing the index definition rebuilds
+postings from the stored rows.
 
-This change does not introduce new analyzer options or change file access
-permissions. Existing full-text persistence compatibility rules still apply.
-It does not add background indexing, asynchronous eventual consistency or
-ranked-query pagination. It also makes no measured speedup guarantee. The
-cost of a write still includes its table work, text analysis for affected rows
-and updates to shared index structures.
+The index stores positional information in memory. Readers can keep old
+versions alive by retaining their database snapshots. Release references to
+snapshots once the corresponding queries finish.

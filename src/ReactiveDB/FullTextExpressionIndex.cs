@@ -23,14 +23,7 @@ internal sealed class FullTextExpressionIndex
         ArgumentNullException.ThrowIfNull(tokenizer);
         cancellationToken.ThrowIfCancellationRequested();
         _tokenizer = tokenizer;
-        var analyzed = new List<KeyValuePair<object, IReadOnlyList<(string Text, int Position)>>>();
-        foreach (var document in documents)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            analyzed.Add(new(document.Key, Analyze(document.Value, cancellationToken)));
-        }
-
-        _index = new(analyzed, cancellationToken);
+        _index = new(AnalyzeDocuments(documents, cancellationToken), cancellationToken);
     }
 
     /// <summary>Initializes a new instance of the <see cref="FullTextExpressionIndex"/> class from an updated posting index.</summary>

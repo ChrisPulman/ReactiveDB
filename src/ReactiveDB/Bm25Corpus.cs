@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
 
@@ -109,14 +110,50 @@ internal sealed class Bm25Corpus
                 nextOrdinal = checked(nextOrdinal + 1);
             }
 
-            AddPostings(postings, document, ordinal, token);
+            if (!Documents.IsEmpty)
+            {
+                AddPostings(postings, document, ordinal, token);
+            }
+
             ordinals.Add(item.Key, ordinal);
             documents.Add(ordinal, document);
             length = checked(length + document.Length);
         }
 
         token.ThrowIfCancellationRequested();
-        return new(documents.ToImmutable(), ordinals.ToImmutable(), postings.ToImmutable(), length, nextOrdinal);
+        var snapshot = documents.ToImmutable();
+        var positions = Documents.IsEmpty ? BuildPostings(snapshot, token) : postings.ToImmutable();
+        return new(snapshot, ordinals.ToImmutable(), positions, length, nextOrdinal);
+    }
+
+    /// <summary>Freezes each posting list once when building a corpus from scratch.</summary>
+    /// <param name="documents">Newly indexed documents.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Posting lists by normalized term.</returns>
+    private static ImmutableDictionary<string, ImmutableDictionary<long, HashSet<int>>> BuildPostings(
+        ImmutableSortedDictionary<long, Bm25Document> documents,
+        CancellationToken token)
+    {
+        var builders = new Dictionary<string, ImmutableDictionary<long, HashSet<int>>.Builder>();
+        foreach (var document in documents)
+        {
+            foreach (var term in document.Value.Terms)
+            {
+                token.ThrowIfCancellationRequested();
+                ref var builder = ref CollectionsMarshal.GetValueRefOrAddDefault(builders, term.Key, out _);
+                builder ??= ImmutableDictionary.CreateBuilder<long, HashSet<int>>();
+                builder.Add(document.Key, term.Value);
+            }
+        }
+
+        var result = ImmutableDictionary.CreateBuilder<string, ImmutableDictionary<long, HashSet<int>>>(StringComparer.Ordinal);
+        foreach (var pair in builders)
+        {
+            token.ThrowIfCancellationRequested();
+            result.Add(pair.Key, pair.Value.ToImmutable());
+        }
+
+        return result.ToImmutable();
     }
 
     /// <summary>Removes one document from each of its term posting lists.</summary>
