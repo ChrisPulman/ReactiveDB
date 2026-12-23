@@ -52,6 +52,13 @@ aliases in QUALIFY. Tests cover duplicate timestamps, precision, extrapolation,
 overflow, cancellation and ordering after filtering. These cases leave both
 broader conformance reviews open.
 
+### Compressed text transfers (R19)
+
+[Compressed COPY](TextCompression.md) handles gzip and Zstandard for CSV and
+JSON. Tests cover per-file decoded byte ceilings, concatenated members,
+cancellation, damaged trailers and atomic publication. IO-09 and IO-13 remain
+open for remote uploads and broader corruption testing across codecs.
+
 ### Ranked minimum and maximum
 
 R14 [ranked extrema](RankedExtrema.md) add list-valued MIN and MAX for

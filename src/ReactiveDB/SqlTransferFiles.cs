@@ -54,7 +54,9 @@ internal static class SqlTransferFiles
         foreach (var path in paths)
         {
             token.ThrowIfCancellationRequested();
-            await using var stream = new FileStream(files.Resolve(path), FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using var file = new FileStream(files.Resolve(path), FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using var decoder = SqlTextCompression.Decode(file, path, SqlTextCompression.Resolve(path, options), options.MaxDecodedBytes);
+            var stream = decoder ?? file;
             await using var source = options.Format switch
             {
                 SqlTransferFormat.Csv => ReadCsvAsync(stream, targets, options, token),
@@ -101,15 +103,26 @@ internal static class SqlTransferFiles
         try
         {
             long count;
-            await using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous))
+            await using (var file = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous))
             {
-                count = options.Format switch
+                await using (var encoder = SqlTextCompression.Encode(file, destination, options))
                 {
-                    SqlTransferFormat.Csv => await WriteCsvAsync(source, stream, options, token).ConfigureAwait(false),
-                    SqlTransferFormat.Json => await WriteJsonAsync(source, stream, options.Array, token).ConfigureAwait(false),
-                    _ => await Parquet.WriteAsync(source.Rows, schema!, stream, options.Compression, token).ConfigureAwait(false),
-                };
-                await stream.FlushAsync(token).ConfigureAwait(false);
+                    var stream = encoder ?? file;
+                    count = options.Format switch
+                    {
+                        SqlTransferFormat.Csv => await WriteCsvAsync(source, stream, options, token).ConfigureAwait(false),
+                        SqlTransferFormat.Json => await WriteJsonAsync(source, stream, options.Array, token).ConfigureAwait(false),
+                        _ => await Parquet.WriteAsync(source.Rows, schema!, stream, options.Compression, token).ConfigureAwait(false),
+                    };
+                }
+
+                if (count == 0 && SqlTextCompression.EmptyGzip(options, destination))
+                {
+                    file.SetLength(0);
+                    await file.WriteAsync(ParquetGzip.Compress([]), token).ConfigureAwait(false);
+                }
+
+                await file.FlushAsync(token).ConfigureAwait(false);
             }
 
             token.ThrowIfCancellationRequested();

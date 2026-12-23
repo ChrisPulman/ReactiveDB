@@ -192,7 +192,7 @@ public sealed class SqlCopyTests
     [Arguments("COPY t TO 'x.txt'")]
     [Arguments("COPY t TO 'x.json' (HEADER true)")]
     [Arguments("COPY t TO 'x.csv' (ARRAY true)")]
-    [Arguments("COPY t TO 'x.csv' (COMPRESSION gzip)")]
+    [Arguments("COPY t TO 'x.csv' (COMPRESSION snappy)")]
     [Arguments("COPY t TO 'x.csv' (QUOTE '\"', SEP ';;')")]
     [Arguments("COPY t TO 'x.csv' (DELIM ';', HEADER maybe)")]
     [Arguments("COPY t TO 'x.parquet' (COMPRESSION lzo)")]

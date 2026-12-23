@@ -70,16 +70,20 @@ None of these messages echo paths or credentials. Proof is in `InterchangeReject
 | IO-06 | Implemented | `JsonAutoFullSampleTests`, `JsonAutoQueryTests.ReplaysRows`, `JsonInterchangeTests.DistinguishesMissingFromNullInRawMode` | Full sampling discovers late keys. Positive sample sizes intentionally freeze the schema after the prefix. |
 | IO-07 | Implemented | `JsonInterchangeTests.PreservesExactNumbers`, `JsonInterchangeTests.RejectsInvalidEncoding`, `SqlCopyExactDecimalTests` | Signed DECIMAL(19,9) and DECIMAL(38,18) round trips through typed COPY for CSV, JSON lines and arrays. Wide exact decimals use JSON string encoding to preserve digits. |
 | IO-08 | Implemented | `CsvNullMarkerTests`, `SqlCopyTests.ExportsSpecificationExamples` | COPY CSV accepts a custom NULL spelling. A quoted marker remains text. |
-| IO-09 | Partial | `CompressedQueryTests`, `CsvCancellationTests.LargeFields`, `JsonObjectStreamTests.LinkedCancellation`, `ParquetExportTests.ExportPreservesDestination`, `SqlCopyTests.CancellationLeavesNoTrace` | Bounded GZip, Brotli and ZLib streams for CSV and JSON queries. Remote upload remains open. |
+| IO-09 | Partial | `CompressedQueryTests`, `CsvCancellationTests.LargeFields`, `JsonObjectStreamTests.LinkedCancellation`, `ParquetExportTests.ExportPreservesDestination`, `SqlCopyTests.CancellationLeavesNoTrace` | Bounded GZip, Zstandard, Brotli and ZLib streams for CSV and JSON queries. [Text COPY](TextCompression.md) supports gzip and Zstandard in both directions. Remote upload remains open. |
 | IO-10 | Partial | `SqlCopyGlobTests`, `SqlCopyTests`, `FileCsvTests`, `FileJsonTests`, `FileParquetTests`, `FilePartitionTests`, `FileUnionTests` | [File queries](SqlFileQueries.md) support rooted paths, lists, recursive globs, filename and Hive partition columns, union by name, and JSON object sources. `COPY FROM` retains its separate leaf-glob surface. Remote sources and broader file-reader options remain open. |
 | IO-11 | Partial | `SqlDatabaseTransferTests.ExportImportRoundTrip` (foreign key, sequence, indexes, views and labeled view; identical `schema.sql` and rows after import, for CSV, JSON and Parquet), `SqlDatabaseTransferTests.ImportValidatesFilesFirst` (missing data file, nothing restored), `SqlDatabaseTransferTests.ImportConflictsRollBack`, `SqlDatabaseTransferTests.RejectsInvalidManifests` | Quoted identifiers are not supported by the DDL grammar, so the quoted-table-name case cannot be expressed. |
 | IO-12 | Implemented | `WholeBlobTests.EmptyFile_ReturnsEmptyBlob`, `WholeBlobTests.ReadBlob_PreservesBytesAndMetadata`, `WholeFilePatternTests.RejectsMissingAndForbiddenPaths`, `WholeFileMetadataTests`, `WholeFileLimitsTests` | Rooted `read_text` and `read_blob` queries accept paths, lists and globs, return file metadata, and apply a configurable per-file byte limit. Empty files, embedded NUL and unmatched globs have separate assertions. Remote access remains open under IO-14. |
-| IO-13 | Partial | `CompressedQueryTests` | Corrupt GZip headers and checksums and decoded byte limits are checked. Exhaustive corruption and truncation across codecs remain open. Parquet corruption is covered in chapter 18. |
+| IO-13 | Partial | `CompressedQueryTests` | GZip and Zstandard tests cover corrupt checksums, truncated trailers, empty files and decoded byte limits. Exhaustive corruption and truncation across codecs remain open. Parquet corruption is covered in chapter 18. |
 | IO-14 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` (URL arguments) | No remote adapters. |
 
 ### Section contracts
 
 `COPY FROM` accepts local lists and leaf-name globs under the transfer root. It streams rows across inputs as one atomic INSERT, with CSV headers applied per file. The details and limits are in [sql-copy.md](sql-copy.md).
+
+Section 17.4 describes the CSV formatter itself. The enclosing [COPY transport](TextCompression.md)
+adds gzip and Zstandard compression independently of the formatter for both
+CSV and JSON. The same transport handles rooted text table functions.
 
 | Section | Status | Evidence | Gap |
 | --- | --- | --- | --- |
@@ -88,7 +92,7 @@ None of these messages echo paths or credentials. Proof is in `InterchangeReject
 | 17.4 CSV writing | Partial | `Csv.cs`, `SqlTransferFiles.cs`. Tests: `CsvTests.RoundTrip`, `CsvDialectTests.RoundTrip`, `CsvDictionariesTests.RoundTrip`, `CsvRoundtripGeneratedTests.GeneratedRecordsRoundtrip`, `SqlCopyTests.RoundTripsEveryFormat` | COPY TO supports `HEADER`, `DELIMITER`, `NULL` and `QUOTE`, and writes canonical `CAST … AS VARCHAR` text. The default null spelling is an empty unquoted field. No forced quoting, newline, temporal format, encoding or compression options. |
 | 17.5 JSON | Partial | `JsonObjectStream.cs` accepts one leading UTF-8 BOM and rejects invalid UTF-8. The parser depth bound of 64 applies to raw objects and inference alike. COPY TO writes JSON Lines or one array (`SqlCopyTests.WritesJsonValues`, NaN and infinity as text). Tests: `JsonInterchangeTests.AcceptsLeadingByteOrderMark`, `JsonInterchangeTests.RejectsInvalidEncoding`, `JsonInterchangeTests.BoundsDepth`, `JsonObjectStreamTests.Rejects` (size bound), `JsonLinesTests.BoundedGrowth` | Nested list, struct and map values cannot be written. Depth is not configurable. Duplicate keys resolve as case-insensitive last-wins, which is untested. |
 | 17.6 COPY and database transfer | Partial | `SqlCopyTests` and `SqlDatabaseTransferTests` (all tests), `samples/Smoke/TransferChecks.cs` (Native AOT) | No file-return mode, error skipping, append or partitioned writes. EXPORT covers SQL tables, indexes, sequences and views; host-registered typed tables are rejected. |
-| 17.7 remote, compression, whole file | Partial | `BlobReadQueryExtensions.cs`, `BlobReadQueryTests.TextMetadata` (strict UTF-8, byte limit) | Compressed CSV and JSON input is available through `CompressedQueryExtensions.cs`. Remote access and compressed output remain open. |
+| 17.7 remote, compression, whole file | Partial | `BlobReadQueryExtensions.cs`, `BlobReadQueryTests.TextMetadata` (strict UTF-8, byte limit) | Compressed CSV and JSON input is available through `CompressedQueryExtensions.cs`. Local CSV and JSON COPY supports gzip and Zstandard. Remote access remains open. |
 | 17.8 rejects and diagnostics | Partial | `CsvReadBoundaryTests.MalformedDataHasContext` (record and field), JSON path in `JsonAutoColumn.cs`, column-named CSV inference errors, `CsvWidthRejectTests`, `CsvConversionRejectTests`, `CsvInferenceRejectTests`, `FileDialectRejectTests`, `FileDialectRejectLimitTests` | Rooted CSV queries report execution rejects with relative file path and per-file logical record and field numbers, subject to a per-file `rejects_limit`. No reject tables or stable error-code catalog. Invalid headers and quote errors remain fatal. |
 
 Counts for chapter 17:
@@ -124,6 +128,10 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | EXT-14 | Not supported | — | No per-application extension AOT publish matrix. The packaged Native AOT consumer covers bundled spatial only. |
 
 ### Section contracts
+
+Section 17.4 describes the CSV formatter itself. The enclosing [COPY transport](TextCompression.md)
+adds gzip and Zstandard compression independently of the formatter for both
+CSV and JSON. The same transport handles rooted text table functions.
 
 | Section | Status | Evidence | Gap |
 | --- | --- | --- | --- |

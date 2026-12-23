@@ -71,11 +71,12 @@ public static class CompressedQueryExtensions
         ArgumentNullException.ThrowIfNull(sql);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximum);
         token.ThrowIfCancellationRequested();
-        Stream decoder = compression switch
+        var decoder = compression switch
         {
-            QueryCompression.GZip => new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true),
+            QueryCompression.GZip => new GZipStream(new GzipFrameSource(stream), CompressionMode.Decompress),
             QueryCompression.Brotli => new BrotliStream(stream, CompressionMode.Decompress, leaveOpen: true),
             QueryCompression.ZLib => new ZLibStream(stream, CompressionMode.Decompress, leaveOpen: true),
+            QueryCompression.Zstandard => TextCodec.ZstandardDecoder(stream),
             _ => throw new ArgumentOutOfRangeException(nameof(compression)),
         };
         return new(decoder, maximum);
