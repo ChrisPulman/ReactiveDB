@@ -260,6 +260,8 @@ tables and remote file access remain open.
   All four adapters support typed query streams and atomic prepared batches.
   [Returning batches](ReturningBatches.md) correlate each provider result with
   its input command before commit and reject unexpected extra result sets.
+  [Scalar commands](RelationalScalars.md) distinguish no row from SQL NULL
+  and deliver one provisional result per prepared batch input.
   Applications can request transaction isolation and scope work to nested
   savepoints when the supplied provider supports them. The recording-provider
   suite checks rollback after a failed restore, callback lifetime and cleanup.

@@ -314,7 +314,7 @@ ReactiveDB generates savepoint names and passes them to the provider's savepoint
 
 ## Prepared transaction writes
 
-Use [returning batches](ReturningBatches.md) when you need generated keys or updated values from each input. Choose `ExecuteBatchAsync` when the number of executed commands is enough.
+Use [scalar commands](RelationalScalars.md) for a single value per query or per prepared input. Use [returning batches](ReturningBatches.md) when you need generated keys or updated values from each input. Choose `ExecuteBatchAsync` when the number of executed commands is enough.
 
 `RelationalSession.ExecuteBatchAsync<T>` prepares one command and executes it once for each row from an asynchronous sequence. Configure the SQL and reusable parameters once, then bind every row using the callback. Parameter values are reset to database null before each bind. The return value counts successfully executed commands, not affected rows. Preparation and type support depend on the selected provider.
 

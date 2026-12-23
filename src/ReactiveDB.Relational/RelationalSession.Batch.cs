@@ -25,7 +25,7 @@ public sealed partial class RelationalSession
         IAsyncEnumerable<T> rows,
         Action<DbParameterCollection, T> bind,
         CancellationToken cancellationToken) =>
-        RunBatchAsync(configure, rows, bind, null, cancellationToken);
+        RunBatchAsync(configure, rows, bind, null, null, cancellationToken);
 
     /// <summary>Executes a prepared command per input and delivers zero or more records from each execution.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
@@ -45,7 +45,7 @@ public sealed partial class RelationalSession
         CancellationToken cancellationToken) =>
         receive is null
             ? Task.FromException<long>(new ArgumentNullException(nameof(receive)))
-            : RunBatchAsync(configure, rows, bind, receive, cancellationToken);
+            : RunBatchAsync(configure, rows, bind, receive, null, cancellationToken);
 
     /// <summary>Clears old values and maps CLR null to database null after binding.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
@@ -71,7 +71,8 @@ public sealed partial class RelationalSession
     /// <param name="configure">Initializes the command.</param>
     /// <param name="rows">Input sequence.</param>
     /// <param name="bind">Binds one input.</param>
-    /// <param name="receive">Record callback, or null for non-query execution.</param>
+    /// <param name="receive">Optional callback for every returned record.</param>
+    /// <param name="scalar">Optional callback for one scalar per execution.</param>
     /// <param name="cancellationToken">Operation cancellation.</param>
     /// <returns>Commands executed.</returns>
     private async Task<long> RunBatchAsync<T>(
@@ -79,6 +80,7 @@ public sealed partial class RelationalSession
         IAsyncEnumerable<T> rows,
         Action<DbParameterCollection, T> bind,
         Action<T, IDataRecord>? receive,
+        Action<T, RelationalScalar>? scalar,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(configure);
@@ -110,7 +112,12 @@ public sealed partial class RelationalSession
                 BindRow(command.Parameters, row, bind);
                 cancellationToken.ThrowIfCancellationRequested();
                 EnsureValid(false);
-                if (receive is null)
+                if (scalar is not null)
+                {
+                    var result = await ReadScalarAsync(command, cancellationToken).ConfigureAwait(false);
+                    scalar(row, result);
+                }
+                else if (receive is null)
                 {
                     _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 }
