@@ -82,7 +82,7 @@ The [managed LZO1X reader](OrcInterchange.md#lzo-compression) validates each chu
 
 ### Avro indexed scans (R19)
 
-[Seekable Avro block indexes](AvroIndex.md) expose schema, codec, record counts and physical offsets. Physical and logical readers can select blocks or record ranges across all four supported codecs. Indexing skips payloads and requires an unchanged file. SQL file scans and automatic table creation remain open.
+[Seekable Avro block indexes](AvroIndex.md) expose schema, codec, record counts and physical offsets. Physical and logical readers can select blocks, record ranges and ordered top-level fields across all four supported codecs. Skipped record prefixes and omitted fields are validated without constructing their record dictionaries. Indexing skips payloads and requires an unchanged file. SQL file scans and automatic table creation remain open.
 
 ### Ranked minimum and maximum
 

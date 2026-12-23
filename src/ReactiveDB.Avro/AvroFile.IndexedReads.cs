@@ -34,7 +34,7 @@ public static partial class AvroFile
         CancellationToken cancellationToken)
     {
         var block = ValidateBlock(source, index, blockIndex);
-        return ScanIndexAsync(source, index, block.FirstRecord, block.RecordCount, false, cancellationToken);
+        return ScanIndexAsync(source, index, block.FirstRecord, block.RecordCount, false, null, cancellationToken);
     }
 
     /// <summary>Reads one indexed block as logical records.</summary>
@@ -50,7 +50,7 @@ public static partial class AvroFile
         CancellationToken cancellationToken)
     {
         var block = ValidateBlock(source, index, blockIndex);
-        return ScanIndexAsync(source, index, block.FirstRecord, block.RecordCount, true, cancellationToken);
+        return ScanIndexAsync(source, index, block.FirstRecord, block.RecordCount, true, null, cancellationToken);
     }
 
     /// <summary>Reads a contiguous indexed range as physical records.</summary>
@@ -82,7 +82,7 @@ public static partial class AvroFile
         CancellationToken cancellationToken)
     {
         ValidateRange(source, index, firstRecord, recordCount);
-        return ScanIndexAsync(source, index, firstRecord, recordCount, false, cancellationToken);
+        return ScanIndexAsync(source, index, firstRecord, recordCount, false, null, cancellationToken);
     }
 
     /// <summary>Reads a contiguous indexed range as logical records.</summary>
@@ -100,6 +100,6 @@ public static partial class AvroFile
         CancellationToken cancellationToken)
     {
         ValidateRange(source, index, firstRecord, recordCount);
-        return ScanIndexAsync(source, index, firstRecord, recordCount, true, cancellationToken);
+        return ScanIndexAsync(source, index, firstRecord, recordCount, true, null, cancellationToken);
     }
 }

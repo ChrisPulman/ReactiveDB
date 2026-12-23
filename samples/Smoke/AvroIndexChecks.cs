@@ -37,7 +37,7 @@ internal static class AvroIndexChecks
             }
         }
 
-        return true;
+        return await AvroColumnChecks.VerifyAsync().ConfigureAwait(false);
     }
 
     /// <summary>Writes one container and checks its index, final block and cross-block ranges.</summary>

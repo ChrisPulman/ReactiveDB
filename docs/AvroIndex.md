@@ -8,6 +8,13 @@
 
 Use `ReadBlockAsync(source, index, blockIndex[, cancellationToken])` to enumerate a single block, or `ReadRangeAsync(source, index, firstRecord, recordCount[, cancellationToken])` to enumerate a contiguous range. Both return `IAsyncEnumerable<IReadOnlyDictionary<string, object?>>`. A range can start within a block and span blocks. A zero-length range at the end of the file is valid. Only relevant blocks are sought. `ReadBlockLogicalAsync(source, index, blockIndex, cancellationToken)` and `ReadRangeLogicalAsync(source, index, firstRecord, recordCount, cancellationToken)` apply the opt-in logical mappings described in [Avro interchange](AvroInterchange.md#opt-in-logical-types).
 
+## Projecting columns
+
+`ReadColumnsAsync(source, index, columns[, cancellationToken])` reads all records with only the requested top-level fields in each returned dictionary. `ReadRangeColumnsAsync(source, index, firstRecord, recordCount, columns[, cancellationToken])` applies the same projection to a contiguous range. `ReadColumnsLogicalAsync(source, index, columns, cancellationToken)` and `ReadRangeColumnsLogicalAsync(source, index, firstRecord, recordCount, columns, cancellationToken)` use the opt-in logical mappings. These APIs return the same asynchronous dictionary sequence as the other indexed readers.
+
+Names are exact, ordinal and case-sensitive. Dictionary keys follow the requested order. The column list is copied at the call, so later changes to the caller's list do not change a scan. The list must contain at least one nonblank, unique name. A null list or name raises `ArgumentNullException` synchronously, and an empty list, blank name or duplicate raises `ArgumentException` synchronously. A name absent from the writer schema raises `ArgumentException` during enumeration, including for an empty range.
+
+Projection omits unrequested fields from the result, but still validates their encoded values and the prefix records traversed to reach a range. Logical scans also validate the corresponding logical conversions. Relevant blocks are still decoded and buffered, and records after the requested range are not scanned. Existing block, schema, nesting and collection limits continue to apply.
     using System;
     using System.IO;
     using System.Threading;
@@ -30,10 +37,15 @@ Use `ReadBlockAsync(source, index, blockIndex[, cancellationToken])` to enumerat
                     Console.WriteLine($"{field.Key}: {field.Value}");
                 }
             }
+
+            await foreach (var record in AvroFile.ReadRangeColumnsAsync(source, index, 0, count, ["id", "text"], cancellationToken))
+            {
+                Console.WriteLine($"{record["id"]}: {record["text"]}");
+            }
         }
     }
 
-The example seeks on the same stream after building the index. For concurrent reads, use a separate seekable stream for each reader and ensure that each stream observes the same immutable file snapshot. Do not replace or modify the file while an index is in use.
+The example expects top-level `id` and `text` fields and returns them in that order. It seeks on the same stream after building the index. For concurrent reads, use a separate seekable stream for each reader and ensure that each stream observes the same immutable file snapshot. Do not replace or modify the file while an index is in use.
 
 ## Validation and limits
 
