@@ -46,7 +46,7 @@ Aliases and provider values differ. The tables below list result keys by provide
 | `IndexColumnsAsync` | `seqno`, `cid`, `name`, `desc`, `coll`, `key` |
 | `ForeignKeysAsync` | `id`, `seq`, `table`, `from`, `to`, `on_update`, `on_delete`, `match` |
 
-`CheckForeignKeysAsync` reports existing violations. Enforcement and repair are separate operations. SQLite catalog results can include attached database paths, so treat `file_path` appropriately. Table options include `WITHOUT ROWID` and `STRICT` flags and require SQLite 3.37.0 or newer. User objects named after SQLite pragma functions such as `pragma_table_list` can interfere with metadata discovery. Attachments are connection-local, so the factory must configure them on each connection. See [SQLite access](SqliteAccess.md) for the existing index and foreign-key helpers.
+`CheckForeignKeysAsync` reports existing violations. Enforcement and repair are separate operations. SQLite catalog results can include attached database paths, so treat `file_path` appropriately. Table options include `WITHOUT ROWID` and `STRICT` flags and require SQLite 3.37.0 or newer. The adapter qualifies pragma functions through `temp` so tables in the main or attached databases can share names such as `pragma_table_list`. Avoid creating temporary tables or views with those names on the discovery connection. A temporary object can still hide the corresponding function. Attachments are connection-local, so the factory must configure them on each connection. See [SQLite access](SqliteAccess.md) for the existing index and foreign-key helpers.
 
 ### PostgreSQL
 

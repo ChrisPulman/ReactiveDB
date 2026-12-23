@@ -53,7 +53,7 @@ public static partial class SqliteLive
         Validate(tableName);
         Validate(schema);
         return database.ReadCatalogAsync(
-            "SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(@table, @schema) ORDER BY cid",
+            "SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden FROM temp.pragma_table_xinfo(@table, @schema) ORDER BY cid",
             new Dictionary<string, object?> { ["@table"] = tableName, ["@schema"] = schema },
             cancellationToken);
     }

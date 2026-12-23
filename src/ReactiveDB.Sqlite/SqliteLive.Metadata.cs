@@ -23,7 +23,7 @@ public static partial class SqliteLive
     {
         ArgumentNullException.ThrowIfNull(database);
         return database.ReadCatalogAsync(
-            "SELECT seq AS sequence, name AS schema_name, file AS file_path FROM pragma_database_list() ORDER BY seq",
+            "SELECT seq AS sequence, name AS schema_name, file AS file_path FROM temp.pragma_database_list() ORDER BY seq",
             null,
             cancellationToken);
     }
@@ -82,7 +82,7 @@ public static partial class SqliteLive
         RelationalCatalog.Validate(schema);
         return database.ReadCatalogAsync(
             "SELECT \"schema\" AS schema_name, name AS table_name, type AS table_type, ncol AS column_count, wr AS without_rowid, strict AS is_strict "
-            + "FROM pragma_table_list() WHERE \"schema\" = @schema COLLATE NOCASE ORDER BY name COLLATE BINARY",
+            + "FROM temp.pragma_table_list() WHERE \"schema\" = @schema COLLATE NOCASE ORDER BY name COLLATE BINARY",
             new Dictionary<string, object?> { [CatalogSchema] = schema },
             cancellationToken);
     }
@@ -104,7 +104,7 @@ public static partial class SqliteLive
         RelationalCatalog.Validate(schema);
         return database.ReadCatalogAsync(
             "SELECT \"table\" AS table_name, \"rowid\" AS row_id, parent AS parent_table, fkid AS foreign_key_id "
-            + "FROM pragma_foreign_key_check(@table, @schema) ORDER BY \"table\" COLLATE BINARY, \"rowid\", fkid",
+            + "FROM temp.pragma_foreign_key_check(@table, @schema) ORDER BY \"table\" COLLATE BINARY, \"rowid\", fkid",
             new Dictionary<string, object?> { [CatalogTable] = tableName, [CatalogSchema] = schema },
             cancellationToken);
     }

@@ -23,7 +23,7 @@ public static partial class SqliteLive
         Validate(tableName);
         Validate(schema);
         return database.ReadCatalogAsync(
-            "SELECT id, seq, \"table\", \"from\", \"to\", on_update, on_delete, \"match\" FROM pragma_foreign_key_list(@table, @schema) ORDER BY id, seq",
+            "SELECT id, seq, \"table\", \"from\", \"to\", on_update, on_delete, \"match\" FROM temp.pragma_foreign_key_list(@table, @schema) ORDER BY id, seq",
             new Dictionary<string, object?> { ["@table"] = tableName, ["@schema"] = schema },
             cancellationToken);
     }

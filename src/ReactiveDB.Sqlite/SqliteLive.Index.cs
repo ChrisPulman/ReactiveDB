@@ -23,7 +23,7 @@ public static partial class SqliteLive
         Validate(tableName);
         Validate(schema);
         return database.ReadCatalogAsync(
-            "SELECT seq, name, \"unique\", origin, partial FROM pragma_index_list(@table, @schema) ORDER BY seq",
+            "SELECT seq, name, \"unique\", origin, partial FROM temp.pragma_index_list(@table, @schema) ORDER BY seq",
             new Dictionary<string, object?> { ["@table"] = tableName, ["@schema"] = schema },
             cancellationToken);
     }
@@ -44,7 +44,7 @@ public static partial class SqliteLive
         Validate(indexName);
         Validate(schema);
         return database.ReadCatalogAsync(
-            "SELECT seqno, cid, name, \"desc\", coll, \"key\" FROM pragma_index_xinfo(@index, @schema) ORDER BY seqno",
+            "SELECT seqno, cid, name, \"desc\", coll, \"key\" FROM temp.pragma_index_xinfo(@index, @schema) ORDER BY seqno",
             new Dictionary<string, object?> { ["@index"] = indexName, ["@schema"] = schema },
             cancellationToken);
     }

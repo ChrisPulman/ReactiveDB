@@ -93,13 +93,13 @@ public sealed class LiveMetadataSqliteTests
     /// <returns>Provider SQL text.</returns>
     private static string ExpectedSql(string operation) => operation switch
     {
-        Schemas => "SELECT seq AS sequence, name AS schema_name, file AS file_path FROM pragma_database_list() ORDER BY seq",
+        Schemas => "SELECT seq AS sequence, name AS schema_name, file AS file_path FROM temp.pragma_database_list() ORDER BY seq",
         Views => $"SELECT name AS view_name, sql AS definition FROM {QuotedSchema}.sqlite_schema WHERE type = 'view' ORDER BY name COLLATE BINARY",
         Triggers => $"SELECT name AS trigger_name, tbl_name AS table_name, sql AS definition FROM {QuotedSchema}.sqlite_schema WHERE type = 'trigger' AND tbl_name = @table COLLATE NOCASE {NameOrder}",
         Options => "SELECT \"schema\" AS schema_name, name AS table_name, type AS table_type, ncol AS column_count, wr AS without_rowid, strict AS is_strict "
-            + "FROM pragma_table_list() WHERE \"schema\" = @schema COLLATE NOCASE ORDER BY name COLLATE BINARY",
+            + "FROM temp.pragma_table_list() WHERE \"schema\" = @schema COLLATE NOCASE ORDER BY name COLLATE BINARY",
         _ => "SELECT \"table\" AS table_name, \"rowid\" AS row_id, parent AS parent_table, fkid AS foreign_key_id "
-            + "FROM pragma_foreign_key_check(@table, @schema) ORDER BY \"table\" COLLATE BINARY, \"rowid\", fkid",
+            + "FROM temp.pragma_foreign_key_check(@table, @schema) ORDER BY \"table\" COLLATE BINARY, \"rowid\", fkid",
     };
 
     /// <summary>Checks exact parameter names and literal values.</summary>
