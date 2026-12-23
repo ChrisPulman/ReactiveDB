@@ -32,14 +32,17 @@ internal sealed class CsvReaderBinding
     /// <summary>Gets the maximum number of reported rejects, or zero for no limit.</summary>
     internal long RejectsLimit { get; private set; }
 
-    /// <summary>Gets or sets the optional field separator.</summary>
-    private char? Separator { get; set; }
+    /// <summary>Gets the optional field separator.</summary>
+    internal char? Separator { get; private set; }
 
-    /// <summary>Gets or sets the optional quotation mark.</summary>
-    private char? Quote { get; set; }
+    /// <summary>Gets the optional quotation mark.</summary>
+    internal char? Quote { get; private set; }
 
-    /// <summary>Gets or sets the unquoted null spelling.</summary>
-    private string NullText { get; set; } = string.Empty;
+    /// <summary>Gets the optional escape character.</summary>
+    internal char? Escape { get; private set; }
+
+    /// <summary>Gets the unquoted null spelling.</summary>
+    internal string NullText { get; private set; } = string.Empty;
 
     /// <summary>Replaces the reader with the only authorized stream and binds named arguments.</summary>
     /// <param name="sql">Query text.</param>
@@ -83,11 +86,6 @@ internal sealed class CsvReaderBinding
 
         return result;
     }
-
-    /// <summary>Applies explicit settings over inferred defaults.</summary>
-    /// <param name="defaults">Detected dialect.</param>
-    /// <returns>Effective dialect.</returns>
-    internal CsvOptions Dialect(CsvOptions defaults) => new(Separator ?? defaults.Delimiter, Quote ?? defaults.Quote, NullText);
 
     /// <summary>Decodes a SQL literal.</summary>
     /// <param name="text">Argument.</param>
@@ -148,6 +146,12 @@ internal sealed class CsvReaderBinding
             case "QUOTE":
             {
                 Quote = Character(value);
+                break;
+            }
+
+            case "ESCAPE":
+            {
+                Escape = Character(value);
                 break;
             }
 

@@ -40,6 +40,7 @@ Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entrie
 | --- | --- | --- |
 | `FORMAT` | all | from the extension |
 | `HEADER` | CSV | `true` |
+| [`ESCAPE`](CsvEscape.md) | CSV | Same as the configured quote |
 | `NULL` | CSV | Unquoted empty field |
 | `DELIMITER` (`DELIM`, `SEP`), `QUOTE` | CSV | `,` and `"` |
 | `ARRAY` | JSON, `TO` only | `false` (JSON Lines) |

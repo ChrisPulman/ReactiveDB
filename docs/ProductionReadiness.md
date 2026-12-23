@@ -33,6 +33,12 @@ within the wider R01–R24 review.
 | R19 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalars, structs, repeated elements and nested lists and maps. Guarded streams check that selecting keys or values alone skips the other chunks. [Bounded Parquet imports](parquet-atomic-import.md) charge selected row groups, physical values and expanded pages before publishing one table version. [Avro interchange](AvroInterchange.md) now covers asynchronous object container export, including maps, enums, fixed fields and nested records with uncompressed, raw DEFLATE, Snappy or Zstandard blocks. | Complete the remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
 | R25 | [PR #607](https://github.com/ChrisPulman/ReactiveDB/pull/607) provides telemetry batching and committed snapshot caching. | Before starting release acceptance, verify R01–R24 in full. Include concurrent ingestion and recovery, SQLite access and migration, cache consistency, and secure multi-client links in the deployment review. |
 
+### CSV dialects (R19)
+
+[CSV escaping](CsvEscape.md) supports a distinct escape character in typed
+streams, SQL stream queries, rooted files and both directions of COPY. IO-03
+remains open for broader CSV options and IO-09 for remote uploads.
+
 ### Telemetry interpolation
 
 R15 [nested conversion diagnostics](TypeFunctionConformanceInventory.md#nested-conversion-diagnostics)

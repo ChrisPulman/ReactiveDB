@@ -25,6 +25,19 @@ public sealed class CsvOptions
     /// <exception cref="ArgumentNullException">The marker is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A syntax character is invalid.</exception>
     public CsvOptions(char delimiter, char quote, string nullString)
+        : this(delimiter, quote, nullString, quote)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="CsvOptions"/> class with explicit escaping.</summary>
+    /// <param name="delimiter">Field separator.</param>
+    /// <param name="quote">Quoting character.</param>
+    /// <param name="nullString">Unquoted text representing null; may include a distinct escape character.</param>
+    /// <param name="escape">Escape character within quoted fields, or the quote character for doubled quoting.</param>
+    /// <exception cref="ArgumentException">The marker contains delimiter, quote or line break characters.</exception>
+    /// <exception cref="ArgumentNullException">The marker is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A syntax character is invalid.</exception>
+    public CsvOptions(char delimiter, char quote, string nullString, char escape)
     {
         ArgumentNullException.ThrowIfNull(nullString);
         if ((char.IsControl(delimiter) && delimiter != '\t') || char.IsSurrogate(delimiter))
@@ -32,9 +45,14 @@ public sealed class CsvOptions
             throw new ArgumentOutOfRangeException(nameof(delimiter));
         }
 
-        if (char.IsControl(quote) || char.IsSurrogate(quote) || quote == delimiter)
+        if (Invalid(quote, delimiter))
         {
             throw new ArgumentOutOfRangeException(nameof(quote));
+        }
+
+        if (Invalid(escape, delimiter))
+        {
+            throw new ArgumentOutOfRangeException(nameof(escape));
         }
 
         if (nullString.AsSpan().ContainsAny([delimiter, quote, '\r', '\n']))
@@ -45,6 +63,7 @@ public sealed class CsvOptions
         NullString = nullString;
         Delimiter = delimiter;
         Quote = quote;
+        Escape = escape;
     }
 
     /// <summary>Gets the standard comma and double quote dialect.</summary>
@@ -56,6 +75,35 @@ public sealed class CsvOptions
     /// <summary>Gets the field separator.</summary>
     public char Delimiter { get; }
 
-    /// <summary>Gets the quoting character, doubled when escaped.</summary>
+    /// <summary>Gets the quoting character.</summary>
     public char Quote { get; }
+
+    /// <summary>Gets the escape character used inside quoted fields.</summary>
+    public char Escape { get; }
+
+    /// <summary>Validates SQL syntax using the same dialect rules as the managed API.</summary>
+    /// <param name="delimiter">Field separator.</param>
+    /// <param name="quote">Quoting character.</param>
+    /// <param name="nullString">Unquoted null marker.</param>
+    /// <param name="escape">Escape inside quoted fields.</param>
+    /// <returns>Validated SQL options.</returns>
+    /// <exception cref="FormatException">Conflicting dialect options.</exception>
+    internal static CsvOptions FromSql(char delimiter, char quote, string nullString, char escape)
+    {
+        try
+        {
+            return new(delimiter, quote, nullString, escape);
+        }
+        catch (ArgumentException error)
+        {
+            throw new FormatException("Invalid CSV delimiter, quote, escape or null marker.", error);
+        }
+    }
+
+    /// <summary>Checks whether a quote or escape conflicts with the dialect.</summary>
+    /// <param name="value">Candidate character.</param>
+    /// <param name="delimiter">Field separator.</param>
+    /// <returns>Whether the candidate is invalid.</returns>
+    private static bool Invalid(char value, char delimiter) =>
+        char.IsControl(value) || char.IsSurrogate(value) || value == delimiter;
 }

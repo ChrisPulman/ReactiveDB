@@ -64,7 +64,9 @@ SELECT json FROM read_ndjson_objects('events/*.ndjson', filename=true);
 CSV defaults to a header and a comma delimiter. `header=false` reads rows
 without a header, `all_varchar=true` retains fields as text, and `delim`, `sep`
 or `delimiter` chooses a single-character separator. `quote` selects a
-single-character quote and `nullstr` selects the null marker. A quoted marker
+single-character quote. [`escape`](CsvEscape.md) defaults to the quote. Set it
+to a distinct character to prefix embedded quotes and escapes in quoted fields.
+The `nullstr` option selects the null marker. A quoted marker
 remains text. `skip` skips that many logical records before the header, once
 per file, including records containing quoted newlines. These options apply
 only to CSV.

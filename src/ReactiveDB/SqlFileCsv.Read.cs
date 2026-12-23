@@ -25,7 +25,7 @@ internal static partial class SqlFileCsv
         Action<string, CsvReject>? observer = null,
         string? path = null)
     {
-        var dialect = Dialect(options);
+        var dialect = CsvOptions.FromSql(options.Delimiter, options.Quote, options.NullString, options.Escape ?? options.Quote);
         var scan = new Scan(options, dialect, observer, path);
         if (schemaOnly || !NeedsReplay(options))
         {
@@ -44,22 +44,6 @@ internal static partial class SqlFileCsv
     /// <returns>Whether a bounded prefix would be insufficient.</returns>
     private static bool NeedsReplay(SqlFileOptions options) =>
         options.Columns is null && !options.AllVarchar && (options.IgnoreErrors || options.SampleSize is < 0 or > SampleRows);
-
-    /// <summary>Validates delimiter, quote and unquoted null syntax as one dialect.</summary>
-    /// <param name="options">Bound file options.</param>
-    /// <returns>Parser settings.</returns>
-    /// <exception cref="FormatException">Conflicting CSV syntax.</exception>
-    private static CsvOptions Dialect(SqlFileOptions options)
-    {
-        try
-        {
-            return new(options.Delimiter, options.Quote, options.NullString);
-        }
-        catch (ArgumentException error)
-        {
-            throw new FormatException("Invalid CSV delimiter, quote or null marker.", error);
-        }
-    }
 
     /// <summary>Owns the immutable settings for one file.</summary>
     /// <param name="options">Reader options.</param>
