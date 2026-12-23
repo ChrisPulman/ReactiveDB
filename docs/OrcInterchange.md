@@ -1,6 +1,6 @@
 # Reading ORC data
 
-Install `ReactiveDB.Orc` and import `ReactiveDB`. Use [the asynchronous example](OptionalFileReaders.md#read-an-orc-file) to scan records, or call `OrcFile.ReadMetadata(ReadOnlySpan<byte>)` on a complete file already in memory to inspect its schema, stripe directory and row count. Metadata inspection does not validate column payloads.
+Install `ReactiveDB.Orc` and import `ReactiveDB`. Use [the asynchronous example](OptionalFileReaders.md#read-an-orc-file) to scan records. To inspect a schema, stripe directory and row count, call `OrcFile.ReadMetadata(ReadOnlySpan<byte>)` on a complete in-memory file or await `OrcFile.ReadMetadataAsync(stream[, cancellationToken])` on a seekable stream. Both return `OrcMetadata`. Metadata inspection does not validate column payloads.
 
 ## Reading a stream
 
@@ -15,6 +15,46 @@ Use [`OrcReadOptions`](OptionalFileReaders.md#project-an-orc-page) to select col
 `Offset` is a `long` row count to skip and defaults to zero. `Limit` is a nullable `long` maximum number of rows to return. A null value means no limit. Both values must be non-negative. The reader skips whole stripes outside the window and does not read unrequested column payloads. Adjacent selected payload ranges are coalesced. It validates stripe descriptors for touched stripes, but decodes selected columns fully for stripes at the edges of the window, even when only some of their rows are returned.
 
 Field names are copied when you call `ReadAsync`. A duplicate or null requested name raises `ArgumentException`. Unknown names raise `KeyNotFoundException` on enumeration, even for a zero limit. Dots in names are literal. A projected read cannot establish the integrity of skipped payloads.
+
+## Reading column batches
+
+`OrcFile.ReadBatchesAsync(stream[, cancellationToken])` returns an asynchronous sequence of `OrcBatch` values. Use `ReadBatchesAsync(stream, options, cancellationToken)` to apply the same `OrcReadOptions` projection, row window and decoded-stripe limit as the row reader. The input must be seekable and remains caller-owned. As with row enumeration, give the operation exclusive access to the stream position.
+
+Each nonempty stripe intersection with the requested row window produces one batch. `RowCount` is the number of rows in the batch, and `Offset` is the absolute, zero-based row position in the file. `FieldNames` contains the selected top-level field names in projection order. `GetColumn(ordinal)` returns a `ReadOnlyMemory<object?>` containing the corresponding values for just those rows, with the same value mappings and nulls as the row reader. Ordinals are zero-based and out-of-range ordinals throw. An empty column projection still produces batches with row counts and offsets but no columns. A zero limit or a window outside the file produces no batches.
+
+```csharp
+using ReactiveDB;
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+
+public static class OrcBatchExample
+{
+    public static async Task PrintAsync(Stream input, CancellationToken token)
+    {
+        OrcMetadata metadata = await OrcFile.ReadMetadataAsync(input, token);
+        Console.WriteLine($"Rows: {metadata.RowCount}, stripes: {metadata.Stripes.Count}");
+
+        var options = new OrcReadOptions
+        {
+            Columns = ["device_id", "reading"],
+            Offset = 10,
+            Limit = 100
+        };
+        await foreach (OrcBatch batch in OrcFile.ReadBatchesAsync(input, options, token))
+        {
+            Console.WriteLine($"First column: {batch.FieldNames[0]}");
+            for (var row = 0; row < batch.RowCount; row++)
+            {
+                Console.WriteLine($"{batch.Offset + (ulong)row}: {batch.GetColumn(0).Span[row]}, {batch.GetColumn(1).Span[row]}");
+            }
+        }
+    }
+}
+```
+
+The example expects those two fields in the file. Each returned memory slice retains its full decoded stripe column array, even when the row window includes only part of that stripe. Retaining a batch or column slice can therefore keep more memory alive than its visible row count suggests. Selected columns on window-edge stripes are decoded fully, and the existing stripe limits still apply. Later stripe errors may occur after earlier batches have been delivered; stop early to avoid loading later stripes, or stage results if the operation must be atomic.
 
 ### Projection benchmark
 
