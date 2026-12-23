@@ -29,6 +29,9 @@ internal sealed class RecordingCommand(RecordingConnection owner) : DbCommand
     /// <summary>Gets whether the command was disposed.</summary>
     internal new bool Disposed { get; private set; }
 
+    /// <summary>Gets or sets the exception thrown on the first disposal.</summary>
+    internal Exception? DisposeFailure { get; set; }
+
     /// <summary>Gets the last reader.</summary>
     internal DbDataReader? Reader { get; private set; }
 
@@ -99,6 +102,10 @@ internal sealed class RecordingCommand(RecordingConnection owner) : DbCommand
         {
             Disposed = true;
             owner.Events.Add("DisposeCommand");
+            if (DisposeFailure is { } failure)
+            {
+                throw failure;
+            }
         }
 
         base.Dispose(disposing);
