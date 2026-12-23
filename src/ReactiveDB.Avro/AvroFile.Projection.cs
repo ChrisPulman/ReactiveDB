@@ -97,7 +97,7 @@ public static partial class AvroFile
             int depth,
             Node reader,
             JsonElement[] defaults,
-            (string? Name, Node Type)[] actions,
+            (string Name, Node Type)[] actions,
             CancellationToken token)
         {
             var row = new Dictionary<string, object?>(reader.Fields.Length, StringComparer.Ordinal);
@@ -110,20 +110,42 @@ public static partial class AvroFile
 
             foreach (var (name, type) in actions)
             {
-                if (name is null && type.Kind == "string")
+                if (name.Length == 0 && type.Kind == "string")
                 {
                     SkipString((MemoryStream)source, token);
                     continue;
                 }
 
                 var result = Value(source, type, depth, token);
-                if (name is not null)
+                if (name.Length != 0)
                 {
                     row[name] = result;
                 }
             }
 
             return row;
+        }
+
+        /// <summary>Reuses the ordinary record decoder when no fields need inserting, discarding or moving.</summary>
+        /// <param name="reader">Requested field layout.</param>
+        /// <param name="actions">Resolved fields in wire order, using the empty name for discarded fields.</param>
+        /// <returns>Whether each action directly produces the next reader field.</returns>
+        private static bool InReaderOrder(Node reader, (string Name, Node Type)[] actions)
+        {
+            if (actions.Length != reader.Fields.Length)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < actions.Length; i++)
+            {
+                if (actions[i].Name != reader.Fields[i].Name)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>Compiles a record in wire order with a reader-ordered result.</summary>
@@ -146,7 +168,7 @@ public static partial class AvroFile
             var plan = new Node(RecordKind);
             _records.Add((writer, reader), plan);
             var fields = FieldLookup(reader);
-            var actions = new (string? Name, Node Type)[writer.Fields.Length];
+            var actions = new (string Name, Node Type)[writer.Fields.Length];
             var assigned = new bool[reader.Fields.Length];
             for (var i = 0; i < actions.Length; i++)
             {
@@ -164,8 +186,14 @@ public static partial class AvroFile
                 }
                 else
                 {
-                    actions[i] = (null, type);
+                    actions[i] = (string.Empty, type);
                 }
+            }
+
+            if (InReaderOrder(reader, actions))
+            {
+                plan.Fields = actions;
+                return plan;
             }
 
             var defaults = Defaults(reader, assigned);

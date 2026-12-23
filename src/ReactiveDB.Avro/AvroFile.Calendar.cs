@@ -19,12 +19,14 @@ public static partial class AvroFile
     /// <returns>The logical conversion, or null for an unknown or invalid annotation.</returns>
     private static Logical? CalendarLogical(string name, string kind) => (name, kind) switch
     {
-        ("date", "int") => new(static (source, token) => DecodeCalendarDate(Integer(source, token)), static value => EncodeCalendarDate(value)),
-        ("time-millis", "int") => new(
-            static (source, token) => DecodeCalendarTime(Integer(source, token), TimeSpan.TicksPerMillisecond),
+        ("date", "int") => CodecFor(ReadInt32, static value => DecodeCalendarDate(value), static value => EncodeCalendarDate(value)),
+        ("time-millis", "int") => CodecFor(
+            ReadInt32,
+            static value => DecodeCalendarTime(value, TimeSpan.TicksPerMillisecond),
             static value => checked((int)EncodeCalendarTime(value, TimeSpan.TicksPerMillisecond))),
-        ("time-micros", "long") => new(
-            static (source, token) => DecodeCalendarTime(Long(source, token), CalendarMicrosecondTicks),
+        ("time-micros", "long") => CodecFor(
+            ReadInt64,
+            static value => DecodeCalendarTime(value, CalendarMicrosecondTicks),
             static value => EncodeCalendarTime(value, CalendarMicrosecondTicks)),
         _ => null,
     };

@@ -34,15 +34,41 @@ public static partial class AvroFile
         return ReadCoreAsync(source, false, readerSchema, cancellationToken);
     }
 
+    /// <summary>Resolves physical records and applies the reader logical annotations.</summary>
+    /// <param name="source">Caller-owned object container stream.</param>
+    /// <param name="readerSchema">JSON reader record schema.</param>
+    /// <returns>Logically converted records in file order.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadResolvedLogicalAsync(Stream source, string readerSchema) =>
+        ReadResolvedLogicalAsync(source, readerSchema, CancellationToken.None);
+
+    /// <summary>Applies reader logical annotations after schema resolution, including to reader defaults.</summary>
+    /// <param name="source">Caller-owned object container stream.</param>
+    /// <param name="readerSchema">JSON reader record schema.</param>
+    /// <param name="cancellationToken">Cancellation for reading and decoding.</param>
+    /// <returns>Logically converted records in file order.</returns>
+    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+    /// <exception cref="InvalidDataException">Schemas or logical values are incompatible.</exception>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadResolvedLogicalAsync(
+        Stream source,
+        string readerSchema,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(readerSchema);
+        return ReadCoreAsync(source, true, readerSchema, cancellationToken);
+    }
+
     /// <summary>Binds an independent reader graph, retaining metadata for deferred union resolution.</summary>
     /// <param name="writer">Physical writer schema.</param>
     /// <param name="schema">Requested schema.</param>
+    /// <param name="logical">Whether to convert reader logical types.</param>
     /// <returns>Root record decoder.</returns>
     /// <exception cref="InvalidDataException">The reader must describe a record.</exception>
-    private static Node ResolveSchema(Node writer, string schema)
+    private static Node ResolveSchema(Node writer, string schema, bool logical)
     {
         using var document = JsonDocument.Parse(schema, new JsonDocumentOptions { MaxDepth = MaximumDepth });
-        var reader = new Binder(false, true).Bind(document.RootElement.Clone(), string.Empty);
+        var reader = new Binder(logical, true).Bind(document.RootElement.Clone(), string.Empty);
         return reader.Kind == RecordKind
             ? new Resolver().Bind(writer, reader, 0)
             : throw new InvalidDataException("An Avro reader requires a record schema.");
@@ -90,13 +116,18 @@ public static partial class AvroFile
                 return Promotion(writer, reader) ?? throw Mismatch();
             }
 
+            if (!CompatibleDecimals(writer, reader))
+            {
+                throw Mismatch();
+            }
+
             return writer.Kind switch
             {
                 "array" or "map" => new(writer.Kind) { Element = Bind(writer.Element!, reader.Element!, Enter(depth)) },
                 RecordKind => BindRecord(writer, reader, depth),
                 "enum" => BindEnum(writer, reader),
-                "fixed" => Named(writer, reader) && writer.Size == reader.Size ? writer : throw Mismatch(),
-                _ => writer,
+                "fixed" => Named(writer, reader) && writer.Size == reader.Size ? reader : throw Mismatch(),
+                _ => reader,
             };
         }
 

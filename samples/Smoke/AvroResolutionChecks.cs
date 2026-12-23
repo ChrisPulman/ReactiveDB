@@ -21,7 +21,7 @@ internal static class AvroResolutionChecks
     private const string ReaderSchema = """
         {"type":"record","name":"After","aliases":["Before"],"fields":[
           {"name":"status","type":"string","default":"ready"},
-          {"name":"identifier","aliases":["id"],"type":"long"}]}
+          {"name":"identifier","aliases":["id"],"type":{"type":"long","logicalType":"timestamp-millis"}}]}
         """;
 
     /// <summary>Second fixture identifier.</summary>
@@ -51,7 +51,12 @@ internal static class AvroResolutionChecks
             return false;
         }
 
-        return CheckRows(resolved);
+        if (!CheckRows(resolved))
+        {
+            return false;
+        }
+
+        return await CheckLogicalAsync(stream).ConfigureAwait(false);
     }
 
     /// <summary>Verifies promoted values, field aliases and missing defaults.</summary>
@@ -72,6 +77,33 @@ internal static class AvroResolutionChecks
         }
 
         return true;
+    }
+
+    /// <summary>Checks reader timestamp annotations after integer promotion and record resolution.</summary>
+    /// <param name="stream">Reusable physical object-container stream.</param>
+    /// <returns>Whether logical values retain UTC instants and reader defaults.</returns>
+    private static async Task<bool> CheckLogicalAsync(MemoryStream stream)
+    {
+        stream.Position = 0;
+        var logical = await AvroFile.ReadResolvedLogicalAsync(stream, ReaderSchema, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        if (logical.Length != RecordCount)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < logical.Length; index++)
+        {
+            var expected = DateTime.UnixEpoch.AddMilliseconds(index == 0 ? 1L : SecondId);
+            if (!logical[index].TryGetValue("identifier", out var value) || value is not DateTime { Kind: DateTimeKind.Utc } timestamp
+                || timestamp != expected
+                || !logical[index].TryGetValue("status", out var status) || status is not "ready"
+                || logical[index].ContainsKey(DiscardedField))
+            {
+                return false;
+            }
+        }
+
+        return stream.CanRead;
     }
 }
 #endif

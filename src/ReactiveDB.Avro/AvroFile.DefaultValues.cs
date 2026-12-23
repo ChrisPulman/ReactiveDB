@@ -55,7 +55,7 @@ public static partial class AvroFile
             budget.Bytes(text.Length);
         }
 
-        return result;
+        return schema.Conversion is { } conversion ? conversion.ConvertValue(result!) : result;
     }
 
     /// <summary>Tries compatible union branches in declaration order.</summary>

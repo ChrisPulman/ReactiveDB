@@ -28,7 +28,14 @@ public static partial class AvroFile
             ("bytes", "string") => static (source, token) => PromotedText(source, true, token),
             _ => null,
         };
-        return decode is null ? null : new Node(reader.Kind) { Reader = decode };
+        if (decode is null)
+        {
+            return null;
+        }
+
+        return reader.Conversion is { } conversion
+            ? new(reader.Kind) { Reader = (source, token) => conversion.ConvertValue(decode(source, token)!) }
+            : new(reader.Kind) { Reader = decode };
     }
 
     /// <summary>Reads a string or bytes promotion with strict UTF-8 validation.</summary>

@@ -93,7 +93,7 @@ public static partial class AvroFile
     /// <summary>Streams decoded records from a validated source.</summary>
     /// <param name="source">Readable container stream.</param>
     /// <param name="logical">Whether to bind logical type annotations.</param>
-    /// <param name="readerSchema">Optional physical reader schema.</param>
+    /// <param name="readerSchema">Optional reader schema.</param>
     /// <param name="cancellationToken">Execution cancellation.</param>
     /// <returns>Decoded records.</returns>
     /// <exception cref="InvalidDataException">The container is malformed.</exception>
@@ -113,10 +113,10 @@ public static partial class AvroFile
         var first = new byte[1];
         var metadata = await ReadMetadataAsync(source, first, cancellationToken).ConfigureAwait(false);
         var codec = Codec(metadata);
-        var schema = Schema(metadata, logical);
+        var schema = Schema(metadata, logical && readerSchema is null);
         if (readerSchema is not null)
         {
-            schema = ResolveSchema(schema, readerSchema);
+            schema = ResolveSchema(schema, readerSchema, logical);
         }
 
         var sync = new byte[SyncBytes];

@@ -193,7 +193,41 @@ The result contains `id` as a `long` and `label` as `"unknown"`. Writer-only fie
 
 Supported numeric promotions are `int` to `long`, `float` or `double`, `long` to `float` or `double`, and `float` to `double`. String and bytes can resolve to each other using UTF-8. Narrowing or otherwise incompatible types fail. For a reader union, the first compatible branch is selected. General unions use `AvroUnion` with the reader branch index; nullable pairs retain their unwrapped representation. A selected writer branch with no compatible reader branch fails even if another writer branch would have matched.
 
-Invalid defaults, incompatible schemas or selected values raise `InvalidDataException`. Resolution and decoding occur during enumeration, so an error can follow earlier returned records. The writer still requires all writer fields and does not substitute writer defaults. Logical-type conversion and schema resolution are separate APIs; there is no combined logical-resolution overload.
+Invalid defaults, incompatible schemas or selected values raise `InvalidDataException`. Resolution and decoding occur during enumeration, so an error can follow earlier returned records. The writer still requires all writer fields and does not substitute writer defaults.
+
+### Logical values with a reader schema
+
+`AvroFile.ReadResolvedLogicalAsync(source, readerSchema, cancellationToken)` combines reader-schema resolution with logical conversion. An overload omits the token. It returns the same asynchronous record sequence and leaves the source stream open. Physical types resolve first, including supported promotions and reader defaults. The reader schema's recognized logical annotations then determine the CLR values, including within nested values and union payloads.
+
+For example, this reader expects a record named `Reading`. Its `day` field resolves from a compatible physical `int` and is returned as `DateOnly`. If the writer has no `day` field, the reader's physical default of zero resolves to 1970-01-01.
+
+```csharp
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class AvroResolvedLogicalExample
+{
+    public static async Task PrintAsync(Stream input, CancellationToken token)
+    {
+        const string readerSchema = """
+            {"type":"record","name":"Reading","fields":[
+              {"name":"day","type":{"type":"int","logicalType":"date"},"default":0}
+            ]}
+            """;
+
+        await foreach (var record in AvroFile.ReadResolvedLogicalAsync(input, readerSchema, token))
+        {
+            var day = (DateOnly)record["day"]!;
+            Console.WriteLine(day);
+        }
+    }
+}
+```
+
+Writer logical annotations do not choose the returned CLR type. A missing, unknown or invalid reader annotation falls back to its physical representation under the logical-type rules below. One compatibility check applies to **both** `ReadResolvedAsync` and `ReadResolvedLogicalAsync`: when writer and reader both have recognized decimal annotations, their precision and scale must match. Normal physical compatibility rules, including fixed name and size checks, also apply. Invalid logical payloads or values outside the reader logical type's supported range fail rather than being silently adjusted.
 
 ## Opt-in logical types
 
@@ -315,7 +349,7 @@ schema layouts.
 
 ## Limitations and errors
 
-Uncompressed (`null`), `deflate`, `snappy` and `zstandard` blocks are supported. Other codecs are unsupported. Reader-schema resolution is available in physical mode. Generated record mapping, SQL file scanning and automatic table creation are not supported.
+Uncompressed (`null`), `deflate`, `snappy` and `zstandard` blocks are supported. Other codecs are unsupported. Reader-schema resolution is available in physical and reader-logical modes. Generated record mapping, SQL file scanning and automatic table creation are not supported.
 
 Encoded and decoded blocks are limited to 64 MiB. Zstandard decoding also limits the frame window to 64 MiB. Collections and records per block are limited to 1,000,000 entries. Schema JSON is limited to a depth of 64. On both reading and writing, record and collection values are limited to a depth of 64, with the root record at depth 1 and unions adding no depth. Reading buffers one bounded block and writing collects bounded blocks. A single large record can exceed the byte limit even with a small records-per-block setting.
 

@@ -12,6 +12,13 @@ public static partial class AvroFile
     /// <summary>Schema matching for reader branches.</summary>
     private sealed partial class Resolver
     {
+        /// <summary>Requires equal precision and scale when both types are decimals.</summary>
+        /// <param name="writer">Physical writer schema.</param>
+        /// <param name="reader">Requested reader schema.</param>
+        /// <returns>Whether the two annotations permit resolution.</returns>
+        private static bool CompatibleDecimals(Node writer, Node reader) =>
+            writer.DecimalShape is not { } left || reader.DecimalShape is not { } right || left.Equals(right);
+
         /// <summary>Determines structural compatibility without consuming any writer data.</summary>
         /// <param name="writer">Physical writer schema.</param>
         /// <param name="reader">Requested reader schema.</param>
@@ -23,7 +30,7 @@ public static partial class AvroFile
                 return true;
             }
 
-            return writer.Kind != reader.Kind ? Promotion(writer, reader) is not null : reader.Kind switch
+            return writer.Kind != reader.Kind ? Promotion(writer, reader) is not null : CompatibleDecimals(writer, reader) && reader.Kind switch
             {
                 "array" or "map" => Matches(writer.Element!, reader.Element!),
                 RecordKind or "enum" => Named(writer, reader),

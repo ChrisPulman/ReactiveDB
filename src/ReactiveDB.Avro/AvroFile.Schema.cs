@@ -55,6 +55,9 @@ public static partial class AvroFile
         /// <summary>Gets or sets fixed byte length.</summary>
         internal int Size { get; set; }
 
+        /// <summary>Gets or sets the decimal parameters used when matching two decimal schemas.</summary>
+        internal (int Precision, int Scale)? DecimalShape { get; set; }
+
         /// <summary>Gets or sets the logical conversion for this definition.</summary>
         internal Logical? Conversion { get; set; }
 
@@ -85,7 +88,7 @@ public static partial class AvroFile
             var simple = schema.ValueKind == JsonValueKind.String;
             var kind = simple ? schema.GetString()! : Text(schema, "type");
             return Decoders.TryGetValue(kind, out var reader)
-                ? new(kind) { Reader = reader, Conversion = logical ? BindLogical(schema, kind, 0) : null }
+                ? Annotate(new(kind) { Reader = reader }, schema)
                 : BindComplex(schema, scope, kind, simple);
         }
 
@@ -135,6 +138,17 @@ public static partial class AvroFile
             Property(owner, name) is { ValueKind: JsonValueKind.String } text
                 ? text.GetString()!
                 : throw new InvalidDataException($"Invalid Avro string property '{name}'.");
+
+        /// <summary>Binds optional conversion and resolution metadata.</summary>
+        /// <param name="node">Scalar schema node.</param>
+        /// <param name="schema">Schema declaration.</param>
+        /// <returns>The annotated node.</returns>
+        private Node Annotate(Node node, JsonElement schema)
+        {
+            node.DecimalShape = DecimalShape(node, schema);
+            node.Conversion = logical ? BindLogical(schema, node.Kind, node.Size) : null;
+            return node;
+        }
 
         /// <summary>Resolves named and collection schemas.</summary>
         /// <param name="schema">JSON declaration or reference.</param>
@@ -190,10 +204,7 @@ public static partial class AvroFile
             else
             {
                 node.Size = ValidateFixed(schema);
-                if (logical)
-                {
-                    node.Conversion = BindLogical(schema, kind, node.Size);
-                }
+                _ = Annotate(node, schema);
             }
 
             return node;
