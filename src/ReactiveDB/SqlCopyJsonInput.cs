@@ -16,7 +16,7 @@ internal sealed class SqlCopyJsonInput
     private static readonly Func<JsonElement, object?> ValueReader = ReadValue;
 
     /// <summary>Target names matched independently of input order.</summary>
-    private readonly Dictionary<string, int> _positions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _positions;
 
     /// <summary>Reusable element slots owned by a single file scan cursor.</summary>
     private readonly JsonElement[] _values;
@@ -29,6 +29,11 @@ internal sealed class SqlCopyJsonInput
     /// <param name="columns">Destination schema.</param>
     internal SqlCopyJsonInput(string[] targets, SqlColumn[] columns)
     {
+#if NET11_0_OR_GREATER
+        _positions = [with(targets.Length, StringComparer.OrdinalIgnoreCase)];
+#else
+        _positions = new(targets.Length, StringComparer.OrdinalIgnoreCase);
+#endif
         _values = new JsonElement[targets.Length];
         _readers = new Func<JsonElement, object?>[targets.Length];
         for (var index = 0; index < targets.Length; index++)
