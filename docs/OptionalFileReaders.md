@@ -10,6 +10,8 @@ These development projects target .NET 10 and .NET 11. Reference the project for
 | ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests and Parquet data. Delete manifests are unsupported. |
 | ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `GetPartitionValues`, `ReadAsync`, `ReadPartitionsAsync` | Replay JSON commits from version zero for protocol 1 Parquet tables. Filter files by typed partition values before opening them. Checkpoint-only histories, deletion vectors and advanced protocol features are unsupported. |
 
+Iceberg also supports [mixed Avro, ORC and Parquet snapshots](IcebergHistory.md).
+
 ## Read an ORC file
 
 Pass a seekable file stream. The caller retains ownership. This example counts non-null readings without collecting an entire result set.
@@ -97,6 +99,16 @@ public static class PrintReadingsExample
 ```
 
 ## Resolve table resources
+
+Iceberg snapshots can mix Parquet, Avro and ORC data. The manifest selects the
+reader for each file, even when the path has a misleading extension. Avro uses
+`AvroFile.ReadLogicalAsync` and ORC uses `OrcFile.ReadAsync`. Each reader keeps
+its own compression support, validation limits and CLR representations.
+`IcebergDataFile.Format` identifies the declared encoding. Descriptors created
+with the original three arguments default to Parquet.
+
+See [Iceberg history and data files](IcebergHistory.md) for resolver ownership,
+schema evolution limits and unsupported delete files.
 
 The application controls access to manifests, logs and data files. Supply a resolver returning a fresh readable stream for each requested location. Restrict access to trusted table roots and approved storage accounts. Validate resolved paths, including encoded components, symbolic links and redirects, before opening a resource. Enforce cancellation and size limits in the resolver.
 

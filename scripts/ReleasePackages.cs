@@ -33,7 +33,7 @@ internal static class ReleasePackages
         Core or Relational or Avro or "ReactiveDB.Excel" or "ReactiveDB.Orc" => [],
         "ReactiveDB.Sqlite" => [Core, Relational],
         "ReactiveDB.PostgreSql" or "ReactiveDB.MySql" or "ReactiveDB.SqlServer" => [Relational],
-        "ReactiveDB.Iceberg" => [Core, Avro],
+        "ReactiveDB.Iceberg" => [Core, Avro, "ReactiveDB.Orc"],
         "ReactiveDB.DeltaLake" => [Core],
         _ => throw new InvalidDataException($"Unclassified release package '{id}'."),
     };

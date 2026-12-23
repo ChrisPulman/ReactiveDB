@@ -77,11 +77,19 @@ public static class MainFiles
 
             await foreach (var file in IcebergTable.ReadDataFilesAsync(snapshot, OpenPath, cancellationToken))
             {
-                Console.WriteLine(file.Path);
+                Console.WriteLine($"{file.Format}: {file.Path}");
             }
         }
     }
 }
 ```
 
-This example opens local paths from trusted metadata. Applications using remote storage or other path schemes can supply their own resolver and enforce their own access policy. The built-in traversal supports Iceberg metadata format versions 1 and 2, Avro manifests, and Parquet data files. The reader checks the full manifest list before opening a data manifest. It buffers manifest paths and rejects a list with delete manifests before returning any descriptors or rows. Row deletes remain unsupported. Unsupported metadata versions, delete content, or non-Parquet data raise `NotSupportedException`. Removed manifest entries are ignored and duplicate live paths raise `FormatException`.
+This example opens local paths from trusted metadata. Applications using remote storage or other path schemes can supply their own resolver and enforce their own access policy. Each resolver call must provide a stream suitable for the file being read. The traversal disposes each returned stream, including data streams, so do not reuse a shared stream. ORC data requires a readable, seekable stream. The resolver owns the choice of storage and controls access to the opaque paths supplied by the metadata.
+
+## Mixed data formats
+
+The built-in traversal supports Iceberg metadata format versions 1 and 2, Avro manifests, and Parquet, Avro and ORC data files, including a mixture within one snapshot. `IcebergDataFile.Format` reports `IcebergFileFormat.Parquet`, `.Avro` or `.Orc`. A manually constructed descriptor defaults to `Parquet`. The manifest's `file_format` selects the data reader independently of the file extension. Matching ignores case. The resolver must return contents matching the declared format. Unsupported data formats raise `NotSupportedException`.
+
+`IcebergTable.ReadAsync` yields dictionaries from the selected format's reader. Parquet values use its CLR mappings, Avro values use `AvroFile.ReadLogicalAsync` and its recognized logical mappings, and ORC values use `OrcFile.ReadAsync` and its ORC mappings. Check the CLR type of each value when reading mixed files. For example, Avro and ORC use different decimal wrappers. See [Avro interchange](AvroInterchange.md) and [ORC reading](OrcInterchange.md) for their respective values and limits.
+
+The reader checks the full manifest list before opening a data manifest. It buffers manifest paths and rejects a list with delete manifests before returning any descriptors or rows. Row deletes remain unsupported, and unsupported metadata versions or delete content raise `NotSupportedException`. Removed manifest entries are ignored and duplicate live paths raise `FormatException`. Data files are read as traversal progresses, so a later file failure can follow rows already returned. Stage rows if an application requires all-or-nothing publication.
