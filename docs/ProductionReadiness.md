@@ -46,6 +46,10 @@ within the wider R01–R24 review.
 streams, SQL stream queries, rooted files and both directions of COPY. IO-03
 remains open for broader CSV options and IO-09 for remote uploads.
 
+### Workbook definitions and adapter capabilities (R19)
+
+[Defined-name discovery](ExcelCapabilities.md#reading-a-defined-range) preserves workbook and local scopes, visibility and expressions. Static references can stream a single sheet-qualified absolute rectangle. Computed names and external references remain metadata only. The [interchange inventory](InterchangeInventory.md) links capability matrices for Excel, Avro, ORC and geospatial data. R19 remains open for SQL file scans, protocol coverage and the other listed gaps.
+
 ### Worksheet ranges (R19)
 
 [Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Typed scans decode temporal number formats and explicit ISO dates. General style rendering, formula evaluation and SQL workbook scans remain open.
