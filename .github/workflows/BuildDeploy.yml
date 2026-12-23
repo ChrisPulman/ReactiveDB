@@ -39,7 +39,7 @@ jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.next.outputs.version }}
+      version: ${{ steps.minver.outputs.version }}
       sha: ${{ steps.next.outputs.sha }}
       packages: ${{ steps.next.outputs.packages }}
     steps:
@@ -62,6 +62,25 @@ jobs:
           BUMP: ${{ inputs.bump }}
           CHANNEL: ${{ inputs.channel }}
         run: dotnet run --file release-tools/scripts/ReleaseVersion.cs
+      - name: Resolve the release version with the repository-pinned MinVer
+        id: minver
+        shell: bash
+        env:
+          CANDIDATE: ${{ steps.next.outputs.version }}
+          SOURCE_SHA: ${{ steps.next.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # Stage the proposed tag only in this runner. The release job creates the public tag after publication.
+          git tag "v$CANDIDATE" "$SOURCE_SHA"
+          project=src/ReactiveDB/ReactiveDB.csproj
+          dotnet restore "$project"
+          version=$(dotnet msbuild "$project" -nologo -verbosity:quiet -target:MinVer \
+            -property:TargetFramework=net11.0 -property:MinVerTagPrefix=v -getProperty:MinVerVersion)
+          if [[ "$version" != "$CANDIDATE" ]]; then
+            echo "::error::MinVer resolved '$version' but the release candidate was '$CANDIDATE'."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
