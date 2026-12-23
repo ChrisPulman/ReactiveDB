@@ -52,6 +52,16 @@ aliases in QUALIFY. Tests cover duplicate timestamps, precision, extrapolation,
 overflow, cancellation and ordering after filtering. These cases leave both
 broader conformance reviews open.
 
+### Ranked minimum and maximum
+
+R14 [ranked extrema](RankedExtrema.md) add list-valued MIN and MAX for
+groups and window frames. Selection retains the best candidates in stable
+order, with a separate set of seen keys for DISTINCT. The count accepts
+positive integer literals and bounded constant integer expressions.
+Regression cases cover empty and all-null schemas, frame exclusions,
+journal replay and checkpoint recovery. R14 remains open for the outstanding
+query conformance work.
+
 ### Per-row window distances
 
 R19 adds [streaming XLSX export](ExcelInterchange.md) with literal text, typed numeric and Boolean cells, cancellation and worksheet bounds. Tests exercise XML relationships, escape sequences, reused input buffers and malformed values. Multi-sheet export, styles, formula evaluation and SQL workbook scans remain outside this implementation.
@@ -152,6 +162,14 @@ describe the supported literal forms and comparison rules.
 ### Point reads
 
 R18 now reuses validated integer primary-key bindings for repeated SQL text on the same table layout. The cache uses weak references to SQL and layout identities. Each query captures its own immutable row index. [Point-cache tests](../tests/ReactiveDB.Tests/SqlPointCacheTests.cs) cover concurrent readers, schema changes and snapshot isolation. Performance evidence is limited to the measured workloads and does not close the vectorized operator matrix.
+
+### Local CSV input (R19)
+
+[Rooted file scans](SqlFileQueries.md) support custom quotes, null markers,
+logical preambles, explicit sampling limits and full-file inference.
+Callers can observe skipped width and conversion failures per file without
+receiving field contents. Malformed quoting remains fatal. Persistent reject
+tables and remote file access remain open.
 
 ### Interoperability boundary
 

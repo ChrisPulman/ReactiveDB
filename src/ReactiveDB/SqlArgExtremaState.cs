@@ -21,8 +21,20 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     /// <summary>Whether null comparison keys rank last.</summary>
     private readonly bool _nullsLast = operation.EndsWith("_NULLS_LAST", StringComparison.Ordinal);
 
-    /// <summary>Best candidates in ascending selection order.</summary>
-    private readonly List<Entry> _best = [];
+    /// <summary>Worst-first circular run, reused as a binary heap after an inversion.</summary>
+    private List<Entry>? _entries;
+
+    /// <summary>Index of the oldest winner in an improving run.</summary>
+    private int _head;
+
+    /// <summary>Whether input has broken the strictly improving order.</summary>
+    private bool _heap;
+
+    /// <summary>Scalar winner or last candidate in the improving run.</summary>
+    private Entry? _scalar;
+
+    /// <summary>Accepted input ordinal for stable ties.</summary>
+    private long _ordinal;
 
     /// <summary>Accepted argument and comparison pairs.</summary>
     private HashSet<object?[]>? _seen;
@@ -38,60 +50,165 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
             return;
         }
 
-        var candidate = new Entry(argument, value!, ReadKeys(row, argument));
-        var capacity = Math.Max(limit, 1);
-        if (_best.Count == capacity)
+        var candidate = new Entry(argument, value!, ReadKeys(row, argument), _ordinal);
+        _ordinal++;
+        if (limit == 0)
         {
-            if (Compare(_best[^1], candidate) <= 0)
+            if (_scalar is not { } current || Compare(candidate, current) < 0)
             {
-                return;
+                _scalar = candidate;
             }
 
-            _best.RemoveAt(capacity - 1);
+            return;
         }
 
-        _best.Insert(Position(candidate), candidate);
+        const int initialSize = 8;
+#if NET11_0_OR_GREATER
+        _entries ??= [with(Math.Min(limit, initialSize))];
+#else
+        _entries ??= new(Math.Min(limit, initialSize));
+#endif
+        if (!_heap && (_scalar is not { } last || Compare(candidate, last) < 0))
+        {
+            Append(candidate);
+            return;
+        }
+
+        Offer(candidate);
     }
 
     /// <summary>Returns a scalar or a detached list in extreme-first order.</summary>
     /// <returns>Selected value, list or null for no qualifying rows.</returns>
     internal object? Result()
     {
-        if (_best.Count == 0)
+        if (_entries is null)
         {
-            return null;
+            return _scalar?.Argument;
         }
 
-        return limit == 0 ? _best[0].Argument : _best.ConvertAll(static entry => entry.Argument).AsReadOnly();
+        // Worst-first sorted order also satisfies the heap invariant for subsequent additions.
+        if (_heap)
+        {
+            _entries.Sort((first, next) => Compare(next, first));
+        }
+
+        var result = new object?[_entries.Count];
+        var index = _head;
+        for (var position = result.Length - 1; position >= 0; position--)
+        {
+            result[position] = _entries[index].Argument;
+            index = Next(index);
+        }
+
+        return Array.AsReadOnly(result);
     }
 
-    /// <summary>Finds the first strictly worse candidate so ties retain input order.</summary>
-    /// <param name="candidate">New input.</param>
-    /// <returns>Stable insertion position.</returns>
-    private int Position(Entry candidate)
+    /// <summary>Returns the next position in the circular run.</summary>
+    /// <param name="index">Current position.</param>
+    /// <returns>Wrapped successor.</returns>
+    private int Next(int index) => index + 1 == _entries!.Count ? 0 : index + 1;
+
+    /// <summary>Appends a strictly better winner without shifting existing entries.</summary>
+    /// <param name="candidate">New leading candidate.</param>
+    private void Append(in Entry candidate)
     {
-        const int halves = 2;
-        if (_best.Count == 0 || Compare(_best[0], candidate) > 0)
+        if (_entries!.Count == limit)
         {
-            return 0;
+            _entries[_head] = candidate;
+            _head = Next(_head);
+        }
+        else
+        {
+            Grow(candidate);
         }
 
-        var lower = 1;
-        var upper = _best.Count;
-        while (lower < upper)
+        _scalar = candidate;
+    }
+
+    /// <summary>Skips an intermediate resize once the budget is within four times the populated size.</summary>
+    /// <param name="candidate">Entry appended to the backing store.</param>
+    private void Grow(in Entry candidate)
+    {
+        const int growth = 4;
+        if (_entries!.Count == _entries.Capacity && limit <= (long)_entries.Count * growth)
         {
-            var middle = lower + ((upper - lower) / halves);
-            if (Compare(_best[middle], candidate) <= 0)
-            {
-                lower = middle + 1;
-            }
-            else
-            {
-                upper = middle;
-            }
+            _entries.Capacity = limit;
         }
 
-        return lower;
+        _entries.Add(candidate);
+    }
+
+    /// <summary>Reuses the improving run as a worst-first heap and offers a new candidate.</summary>
+    /// <param name="candidate">Candidate to rank.</param>
+    private void Offer(in Entry candidate)
+    {
+        if (_head != 0)
+        {
+            _entries!.Reverse(0, _head);
+            _entries.Reverse(_head, _entries.Count - _head);
+            _entries.Reverse();
+            _head = 0;
+        }
+
+        _heap = true;
+        _scalar = null;
+        if (_entries!.Count < limit)
+        {
+            Insert(candidate);
+        }
+        else if (Compare(candidate, _entries[0]) < 0)
+        {
+            ReplaceWorst(candidate);
+        }
+    }
+
+    /// <summary>Moves a new candidate up until its parent ranks no better.</summary>
+    /// <param name="candidate">Entry to insert.</param>
+    private void Insert(in Entry candidate)
+    {
+        const int fanout = 2;
+        var index = _entries!.Count;
+        Grow(candidate);
+        while (index > 0)
+        {
+            var parent = (index - 1) / fanout;
+            if (Compare(_entries[parent], candidate) >= 0)
+            {
+                break;
+            }
+
+            _entries[index] = _entries[parent];
+            index = parent;
+        }
+
+        _entries[index] = candidate;
+    }
+
+    /// <summary>Restores heap order after discarding the worst winner.</summary>
+    /// <param name="candidate">New winner.</param>
+    private void ReplaceWorst(in Entry candidate)
+    {
+        const int fanout = 2;
+        var index = 0;
+        var count = _entries!.Count;
+        while (index < count / fanout)
+        {
+            var child = (index * fanout) + 1;
+            if (child + 1 < count && Compare(_entries[child], _entries[child + 1]) < 0)
+            {
+                child++;
+            }
+
+            if (Compare(candidate, _entries[child]) >= 0)
+            {
+                break;
+            }
+
+            _entries[index] = _entries[child];
+            index = child;
+        }
+
+        _entries[index] = candidate;
     }
 
     /// <summary>Evaluates local sort keys only when an ordering was requested.</summary>
@@ -126,12 +243,12 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     /// <param name="left">Existing candidate.</param>
     /// <param name="right">New candidate.</param>
     /// <returns>Relative selection order.</returns>
-    private int Compare(Entry left, Entry right)
+    private int Compare(in Entry left, in Entry right)
     {
         var result = CompareValues(left.Value, right.Value);
         if (result != 0 || terms is null)
         {
-            return result;
+            return result != 0 ? result : left.Ordinal.CompareTo(right.Ordinal);
         }
 
         for (var index = 0; index < terms.Length; index++)
@@ -143,7 +260,7 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
             }
         }
 
-        return 0;
+        return left.Ordinal.CompareTo(right.Ordinal);
     }
 
     /// <summary>Compares keys with optional null placement.</summary>
@@ -151,6 +268,25 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     /// <param name="candidate">Candidate key.</param>
     /// <returns>Selection order.</returns>
     private int CompareValues(object? existing, object? candidate)
+    {
+        if (existing is int x && candidate is int y)
+        {
+            return _descending ? y.CompareTo(x) : x.CompareTo(y);
+        }
+
+        if (existing is long a && candidate is long b)
+        {
+            return _descending ? b.CompareTo(a) : a.CompareTo(b);
+        }
+
+        return CompareOther(existing, candidate);
+    }
+
+    /// <summary>Handles mixed types and optional null placement.</summary>
+    /// <param name="existing">Existing key.</param>
+    /// <param name="candidate">Candidate key.</param>
+    /// <returns>Selection order.</returns>
+    private int CompareOther(object? existing, object? candidate)
     {
         if (_nullsLast && (existing is null || candidate is null))
         {
@@ -164,5 +300,6 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     /// <param name="Argument">Returned value.</param>
     /// <param name="Value">Comparison value.</param>
     /// <param name="Keys">Cached tie ordering keys.</param>
-    private readonly record struct Entry(object? Argument, object? Value, object?[]? Keys);
+    /// <param name="Ordinal">Stable accepted input position.</param>
+    private readonly record struct Entry(object? Argument, object? Value, object?[]? Keys, long Ordinal);
 }

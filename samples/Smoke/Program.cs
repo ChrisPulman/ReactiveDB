@@ -110,6 +110,8 @@ await Smoke.SeriesChecks.VerifyAsync(database.Current).ConfigureAwait(false);
 
 await Smoke.SqlInferredSeriesChecks.VerifyAsync(database.Current).ConfigureAwait(false);
 
+await Smoke.RankedExtremaChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.BitStringChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.ComputedReductionChecks.VerifyAsync().ConfigureAwait(false);
@@ -121,6 +123,8 @@ await Smoke.FileQueryChecks.VerifyAsync().ConfigureAwait(false);
 const decimal expectedTotal = 2M;
 
 using var csv = new StringReader("a,\"b,c\"\n");
+
+await Smoke.FileDialectChecks.VerifyAsync().ConfigureAwait(false);
 
 await using var output = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
 

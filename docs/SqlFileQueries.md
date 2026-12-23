@@ -62,8 +62,12 @@ SELECT json FROM read_ndjson_objects('events/*.ndjson', filename=true);
 ```
 
 CSV defaults to a header and a comma delimiter. `header=false` reads rows
-without a header, `all_varchar=true` retains fields as text, and `delim` (or
-`sep`) chooses a single-character separator. These options apply only to CSV.
+without a header, `all_varchar=true` retains fields as text, and `delim`, `sep`
+or `delimiter` chooses a single-character separator. `quote` selects a
+single-character quote and `nullstr` selects the null marker. A quoted marker
+remains text. `skip` skips that many logical records before the header, once
+per file, including records containing quoted newlines. These options apply
+only to CSV.
 To declare names and types explicitly, use a map of quoted SQL strings:
 
 ```sql
@@ -72,9 +76,66 @@ SELECT id, name FROM read_csv('people.csv', header=true,
 ```
 
 Declarations map fields by position and set their output names, even when a
-header is present. The header is skipped when `header=true`. Record widths
-must match the declaration, and invalid conversions fail. `columns` takes
+header is present. The header is skipped when `header=true`. By default, record
+widths must match the declaration and invalid conversions fail. `columns` takes
 precedence over inferred types and `all_varchar`.
+
+CSV `sample_size` defaults to 256 accepted data records per file. A positive
+integer chooses a bounded sample, while `-1` discovers the full file
+incrementally without retaining all sampled rows. An explicit `columns` map
+avoids type inference. `null_padding=true` fills missing trailing fields with
+SQL NULL. With `ignore_errors=true`, records with width or conversion errors
+are skipped. Invalid headers and malformed quoting remain fatal.
+
+Full sampling reads every record during discovery. Execution checks the
+schema again and rewinds the granted file to stream data. Inferred columns
+with `ignore_errors=true` also use a second pass at execution to avoid
+buffering an unbounded number of invalid rows. Declaring columns avoids
+sampling. The sample count limits records, not bytes in one field.
+
+In a Windows x64 .NET 10 in-process BenchmarkDotNet run, `FileDialectBenchmarks`
+counted and summed 8,192 telemetry records per query. After six warmups and
+ten measurement iterations, the default sample averaged 4.78 ms and allocated
+1.57 MB per query. Explicit columns averaged 5.07 ms and 1.53 MB. Full sampling
+averaged 12.27 ms and 4.17 MB. Allocations include parsing across passes and
+do not measure peak retained memory.
+
+Use `FileQueryOptions.CsvRejected` to observe skipped records.
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+await CsvRejectExample.ReadAsync(args[0], CancellationToken.None);
+
+public static class CsvRejectExample
+{
+    public static async Task ReadAsync(string root, CancellationToken token)
+    {
+        var database = new Database { FileTransferRoot = root };
+        var options = new FileQueryOptions(16 * 1024 * 1024)
+        {
+            CsvRejected = static (path, reject) =>
+                Console.WriteLine($"{path}: record {reject.RecordNumber}, field {reject.FieldNumber}, {reject.Reason}")
+        };
+        const string sql = "SELECT * FROM read_csv('data/*.csv', header=true, "
+            + "columns={'id':'INTEGER','name':'VARCHAR'}, ignore_errors=true, rejects_limit=10)";
+        await foreach (var row in database.QueryFilesSqlAsync(sql, options, token))
+        {
+            Console.WriteLine(row["id"]);
+        }
+    }
+}
+```
+
+The callback receives a root-relative path and a `CsvReject`. Record numbers
+are one-based logical records within each file, including skipped records and
+the header. Field numbers are one-based. Reports are emitted during execution,
+not schema discovery. `rejects_limit` caps reports per file, with zero meaning
+unlimited. Reaching the cap does not stop recovery. Reject tables are not
+available.
 
 `union_by_name=true` aligns columns case-insensitively across files, appending
 newly encountered columns and filling missing fields with NULL. Without it,
@@ -95,10 +156,9 @@ SELECT region, filename, amount
 FROM read_parquet('sales/**/*.parquet', hive_partitioning=true, filename=true);
 ```
 
-Discovery is bounded and files are reopened for streaming. CSV schema sampling
-uses up to 256 rows and inferred-column JSON sampling up to 128 records. Values after the
-sample must fit the inferred schema. An explicit CSV `columns` declaration
-avoids type inference. File contents are not snapshot isolated: the host must
+Discovery is bounded and files are reopened for streaming. Inferred-column JSON
+sampling uses up to 128 records. Values after a bounded sample must fit the
+inferred schema, unless CSV recovery skips an invalid record. File contents are not snapshot isolated: the host must
 coordinate changes to files while a query is running. If the schema observed
 on reopening differs from the discovered schema, the scan raises
 `InvalidDataException`.

@@ -24,6 +24,13 @@ public sealed class FileQueryOptions
     /// <summary>Gets the maximum number of bytes materialized per whole-file input.</summary>
     public int MaxWholeFileBytes { get; }
 
+    /// <summary>Gets or initializes an observer of ignored CSV data errors during query execution.</summary>
+    /// <remarks>
+    /// The file name is relative to the granted root, using forward slashes. Record numbers restart for each file and include
+    /// header and skipped records. Schema discovery does not invoke the observer.
+    /// </remarks>
+    public Action<string, CsvReject>? CsvRejected { get; init; }
+
     /// <summary>Gets the shared immutable default options.</summary>
     internal static FileQueryOptions Default { get; } = new(DefaultMaximumBytes);
 }

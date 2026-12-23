@@ -12,9 +12,15 @@ internal sealed partial class SqlExpression<T>
     private Func<T, object?> Factor()
     {
         var value = Primary();
-        while (_current is "::" or "[" or "!" || Is("AT") || Is("COLLATE"))
+        while (HasPostfix())
         {
             ConsumeTerm();
+
+            if (_current == ".")
+            {
+                value = FieldAccess(value);
+                continue;
+            }
 
             if (Is("COLLATE"))
             {
@@ -54,6 +60,28 @@ internal sealed partial class SqlExpression<T>
         }
 
         return value;
+    }
+
+    /// <summary>Checks whether another postfix operator follows the current scalar.</summary>
+    /// <returns>Whether to keep binding postfix operations.</returns>
+    private bool HasPostfix() => _current is "::" or "[" or "!" or "." || Is("AT") || Is("COLLATE");
+
+    /// <summary>Extracts one named field, preserving subsequent path segments for the next postfix step.</summary>
+    /// <param name="source">Structure reader.</param>
+    /// <returns>Field reader.</returns>
+    private Func<T, object?> FieldAccess(Func<T, object?> source)
+    {
+        Advance();
+        var separator = _current.IndexOf('.');
+        if (!_current.StartsWith('"') && separator > 0)
+        {
+            _offset -= _current.Length - separator;
+            _current = _current[..separator];
+        }
+
+        var field = _current.StartsWith('"') ? LiteralField() : SqlStruct.Name(_current);
+        Advance();
+        return row => SqlStruct.Extract(source(row), field);
     }
 
     /// <summary>Binds an explicit comparison policy to a raw text accessor.</summary>
