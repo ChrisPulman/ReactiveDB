@@ -52,6 +52,11 @@ internal sealed partial class SqlAggregate<T>
             }
 
             var input = SqlCastReader<T>.TypeOf(Read.Target);
+            if (SqlArgExtrema.Supports(Operation))
+            {
+                return input is not null && ArgLimit > 0 ? $"{input}[]" : input;
+            }
+
             if (ValueOperations.Contains(Operation))
             {
                 return input;
