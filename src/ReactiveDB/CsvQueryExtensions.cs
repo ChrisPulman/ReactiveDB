@@ -117,8 +117,8 @@ public static partial class CsvQueryExtensions
         [EnumeratorCancellation] CancellationToken token)
     {
         var prefix = await Sample(reader, token).ConfigureAwait(false);
-        var first = FirstRecord(prefix);
-        var options = Dialect(first, prefix);
+        var options = DetectDialect(prefix, out var length);
+        var first = prefix[..length];
         using var headerReader = new StringReader(first);
         var records = await Csv.ReadAsync(headerReader, options, token).ToArrayAsync(token).ConfigureAwait(false);
         var names = new List<string?>(schema.Keys).ToArray();
@@ -166,60 +166,6 @@ public static partial class CsvQueryExtensions
         }
     }
 
-    /// <summary>Extracts the first complete logical record.</summary>
-    /// <param name="sample">Bounded text.</param>
-    /// <returns>First record.</returns>
-    /// <exception cref="NotSupportedException">Record exceeds sample.</exception>
-    private static string FirstRecord(string sample)
-    {
-        const int sampleLimit = 65_536;
-        var quote = '\0';
-        for (var index = 0; index < sample.Length; index++)
-        {
-            var character = sample[index];
-            if (character == quote)
-            {
-                CloseQuote(sample, ref index, ref quote);
-            }
-            else if (quote == '\0')
-            {
-                if (StartsQuote(sample, index))
-                {
-                    quote = character;
-                }
-                else if (character == '\n')
-                {
-                    return sample[..index];
-                }
-            }
-        }
-
-        return sample.Length == sampleLimit ? throw new NotSupportedException("CSV first record exceeds detection sample.") : sample;
-    }
-
-    /// <summary>Detects supported delimiter and quote characters.</summary>
-    /// <param name="first">First logical record.</param>
-    /// <param name="sample">Sampled records.</param>
-    /// <returns>Detected dialect.</returns>
-    private static CsvOptions Dialect(string first, string sample)
-    {
-        var delimiter = ',';
-        var maximum = 0;
-        foreach (var candidate in new[] { ',', ';', '\t', '|' })
-        {
-            var fields = CountSeparators(first, candidate);
-            if (fields <= maximum)
-            {
-                continue;
-            }
-
-            maximum = fields;
-            delimiter = candidate;
-        }
-
-        return new(delimiter, FindQuote(sample, delimiter));
-    }
-
     /// <summary>Finds quoting at field boundaries.</summary>
     /// <param name="sample">Sampled input.</param>
     /// <param name="delimiter">Detected separator.</param>
@@ -238,63 +184,6 @@ public static partial class CsvQueryExtensions
         }
 
         return '"';
-    }
-
-    /// <summary>Consumes a doubled escape or closes the current quoted field.</summary>
-    /// <param name="text">Input.</param>
-    /// <param name="index">Current position, advanced over an escaped quote.</param>
-    /// <param name="quote">Active quoting character.</param>
-    private static void CloseQuote(string text, ref int index, ref char quote)
-    {
-        if (index + 1 < text.Length && text[index + 1] == quote)
-        {
-            index++;
-            return;
-        }
-
-        quote = '\0';
-    }
-
-    /// <summary>Recognizes quotes only at supported field boundaries.</summary>
-    /// <param name="text">Record text.</param>
-    /// <param name="index">Character position.</param>
-    /// <returns>Whether a quoted field begins here.</returns>
-    private static bool StartsQuote(string text, int index) =>
-        text[index] is '"' or '\'' && (index == 0 || ",;\t|".AsSpan().Contains(text[index - 1]));
-
-    /// <summary>Counts separators outside quotes.</summary>
-    /// <param name="text">Record.</param>
-    /// <param name="separator">Candidate.</param>
-    /// <returns>Separator count.</returns>
-    private static int CountSeparators(string text, char separator)
-    {
-        var count = 0;
-        var quote = '\0';
-        for (var index = 0; index < text.Length; index++)
-        {
-            var character = text[index];
-            if (character == quote)
-            {
-                CloseQuote(text, ref index, ref quote);
-                continue;
-            }
-
-            if (quote != '\0')
-            {
-                continue;
-            }
-
-            if (StartsQuote(text, index))
-            {
-                quote = character;
-            }
-            else if (character == separator)
-            {
-                count++;
-            }
-        }
-
-        return count;
     }
 
     /// <summary>Yields a synthetic header.</summary>

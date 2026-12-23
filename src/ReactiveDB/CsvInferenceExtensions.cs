@@ -55,7 +55,7 @@ public static partial class CsvQueryExtensions
         var auto = AutoSource.Match(masked);
         var binding = CsvReaderBinding.Parse(sql, auto.Success ? auto : Source.Match(masked));
         var prefix = await Sample(reader, token).ConfigureAwait(false);
-        var options = binding.Dialect(Dialect(FirstRecord(prefix), prefix));
+        var options = DetectDialect(prefix, out _, binding);
         var schema = binding.Columns;
         var header = binding.Header;
         if (schema is null || header is null)
@@ -253,6 +253,108 @@ public static partial class CsvQueryExtensions
             : typeof(string);
     }
 
+    /// <summary>Counts separators in one pass over the first logical record.</summary>
+    /// <param name="sample">Bounded sample.</param>
+    /// <param name="length">First record length without the terminator.</param>
+    /// <param name="binding">Optional SQL dialect overrides.</param>
+    /// <returns>Effective dialect.</returns>
+    /// <exception cref="NotSupportedException">The first record exceeds the sample limit.</exception>
+    private static CsvOptions DetectDialect(string sample, out int length, CsvReaderBinding? binding = null)
+    {
+        const int sampleLimit = 65_536;
+        const string candidates = ",;\t|";
+        const int candidateCount = 4;
+        Span<int> counts = stackalloc int[candidateCount];
+        counts.Clear();
+        length = ScanRecord(sample, binding, candidates, counts);
+        if (length == sampleLimit)
+        {
+            throw new NotSupportedException("CSV first record exceeds detection sample.");
+        }
+
+        var delimiter = binding?.Separator ?? candidates[MostFrequent(counts)];
+        var mark = binding?.Quote ?? FindQuote(sample, delimiter);
+        return CsvOptions.FromSql(delimiter, mark, binding?.NullText ?? string.Empty, binding?.Escape ?? mark);
+    }
+
+    /// <summary>Scans a logical record without copying its contents.</summary>
+    /// <param name="sample">Sample text.</param>
+    /// <param name="binding">Optional SQL reader settings.</param>
+    /// <param name="candidates">Possible separators.</param>
+    /// <param name="counts">Separator frequencies.</param>
+    /// <returns>Record length.</returns>
+    private static int ScanRecord(string sample, CsvReaderBinding? binding, ReadOnlySpan<char> candidates, Span<int> counts)
+    {
+        var quote = '\0';
+        int length;
+        for (length = 0; length < sample.Length; length++)
+        {
+            var character = sample[length];
+            if (quote != '\0')
+            {
+                AdvanceCsvQuote(sample, ref length, ref quote, binding?.Escape ?? quote);
+            }
+            else if (StartsCsvQuote(sample, length, binding))
+            {
+                quote = character;
+            }
+            else if (character is '\n' or '\r')
+            {
+                break;
+            }
+            else if (candidates.IndexOf(character) is >= 0 and var index)
+            {
+                counts[index]++;
+            }
+        }
+
+        return length;
+    }
+
+    /// <summary>Returns the earliest most frequent delimiter candidate.</summary>
+    /// <param name="counts">Counts in preference order.</param>
+    /// <returns>Winning index.</returns>
+    private static int MostFrequent(ReadOnlySpan<int> counts)
+    {
+        var best = 0;
+        for (var index = 1; index < counts.Length; index++)
+        {
+            if (counts[index] > counts[best])
+            {
+                best = index;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>Recognizes a quote at a possible field boundary during detection.</summary>
+    /// <param name="text">Sample text.</param>
+    /// <param name="index">Character position.</param>
+    /// <param name="binding">Explicit reader settings.</param>
+    /// <returns>Whether this character can open a quoted field.</returns>
+    private static bool StartsCsvQuote(string text, int index, CsvReaderBinding? binding) =>
+        (binding?.Quote is { } quote ? text[index] == quote : text[index] is '"' or '\'')
+        && (index == 0 || (binding?.Separator is { } separator ? text[index - 1] == separator : ",;\t|".AsSpan().Contains(text[index - 1])));
+
+    /// <summary>Consumes an escaped character or closes the active quoted field.</summary>
+    /// <param name="text">Sample text.</param>
+    /// <param name="index">Character position, advanced over escapes.</param>
+    /// <param name="quote">Active quote, cleared when closed.</param>
+    /// <param name="escape">Configured escape.</param>
+    private static void AdvanceCsvQuote(string text, ref int index, ref char quote, char escape)
+    {
+        var character = text[index];
+        if (character == escape && index + 1 < text.Length && (text[index + 1] == quote || (escape != quote && text[index + 1] == escape)))
+        {
+            index++;
+        }
+        else if (character == quote)
+        {
+            quote = '\0';
+        }
+    }
+
     /// <summary>Retains only complete logical records from a full sample.</summary>
     /// <param name="prefix">Sample text.</param>
     /// <param name="options">Bound dialect.</param>
@@ -263,20 +365,17 @@ public static partial class CsvQueryExtensions
         var end = 0;
         for (var index = 0; index < prefix.Length; index++)
         {
-            if (prefix[index] == quote)
+            if (quote != '\0')
             {
-                CloseQuote(prefix, ref index, ref quote);
+                AdvanceCsvQuote(prefix, ref index, ref quote, options.Escape);
             }
-            else if (quote == '\0')
+            else if (prefix[index] == options.Quote && (index == 0 || prefix.AsSpan(index - 1, 1).ContainsAny(options.Delimiter, '\r', '\n')))
             {
-                if (prefix[index] == options.Quote && (index == 0 || prefix.AsSpan(index - 1, 1).ContainsAny(options.Delimiter, '\r', '\n')))
-                {
-                    quote = prefix[index];
-                }
-                else if (prefix[index] == '\n')
-                {
-                    end = index + 1;
-                }
+                quote = prefix[index];
+            }
+            else if (prefix[index] is '\n' or '\r')
+            {
+                end = index + 1;
             }
         }
 

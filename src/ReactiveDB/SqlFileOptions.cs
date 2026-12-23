@@ -32,6 +32,9 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
     /// <summary>Gets the CSV quote character.</summary>
     internal char Quote { get; init; } = '"';
 
+    /// <summary>Gets the CSV escape character, defaulting to the configured quote.</summary>
+    internal char? Escape { get; init; }
+
     /// <summary>Gets the text representing SQL null.</summary>
     internal string NullString { get; init; } = string.Empty;
 
@@ -150,6 +153,7 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
     private static SqlFileOptions ApplyExtendedCsv(SqlFileOptions options, string key, string value) => key switch
     {
         "QUOTE" => options with { Quote = Character(value), HasCsvOptions = true },
+        "ESCAPE" => options with { Escape = Character(value), HasCsvOptions = true },
         "NULLSTR" => options with { NullString = Unquote(value), HasCsvOptions = true },
         "SKIP" => options with { Skip = (int)Integer(value, 0, int.MaxValue), HasCsvOptions = true },
         "SAMPLE_SIZE" => options with { SampleSize = Sample(value), HasCsvOptions = true },

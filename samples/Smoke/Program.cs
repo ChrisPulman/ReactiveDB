@@ -136,6 +136,8 @@ using var csv = new StringReader("a,\"b,c\"\n");
 
 await Smoke.FileDialectChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.CsvEscapeChecks.VerifyAsync().ConfigureAwait(false);
+
 await using var output = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
 
 _ = await Csv.WriteAsync(Csv.ReadAsync(csv, CancellationToken.None), output, CancellationToken.None).ConfigureAwait(false);

@@ -27,7 +27,7 @@ public static class Csv
 
     /// <summary>Reads records using the supplied dialect.</summary>
     /// <param name="reader">CSV input.</param>
-    /// <param name="options">Delimiter and quote configuration.</param>
+    /// <param name="options">Delimiter, quote and escape configuration.</param>
     /// <param name="cancellationToken">Cancels parsing.</param>
     /// <returns>Records in input order.</returns>
     /// <exception cref="FormatException">Malformed quoting detected during enumeration.</exception>
@@ -50,7 +50,7 @@ public static class Csv
     /// <summary>Writes records using the supplied dialect.</summary>
     /// <param name="rows">Input records.</param>
     /// <param name="writer">Destination stream.</param>
-    /// <param name="options">Delimiter and quote configuration.</param>
+    /// <param name="options">Delimiter, quote and escape configuration.</param>
     /// <param name="cancellationToken">Cancels writing.</param>
     /// <returns>Number of records written.</returns>
     public static async ValueTask<long> WriteAsync(IAsyncEnumerable<string?[]> rows, TextWriter writer, CsvOptions options, CancellationToken cancellationToken)
@@ -112,7 +112,7 @@ public static class Csv
         }
     }
 
-    /// <summary>Encodes a record with escaped quotes and a portable line terminator.</summary>
+    /// <summary>Encodes a record with escaped syntax characters and a portable line terminator.</summary>
     /// <param name="row">Values to encode.</param>
     /// <param name="buffer">Reused line buffer.</param>
     /// <param name="options">Delimiter and quote configuration.</param>
@@ -170,9 +170,9 @@ public static class Csv
         foreach (var character in value)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (character == options.Quote)
+            if (character == options.Quote || character == options.Escape)
             {
-                _ = buffer.Append(options.Quote);
+                _ = buffer.Append(options.Escape);
             }
 
             _ = buffer.Append(character);
@@ -213,6 +213,9 @@ public static class Csv
         /// <summary>Whether a quoted field is open.</summary>
         private bool _quoted;
 
+        /// <summary>Whether a distinct escape is awaiting its quoted character.</summary>
+        private bool _escaped;
+
         /// <summary>Whether the previous quote could have closed a field.</summary>
         private bool _closed;
 
@@ -238,7 +241,21 @@ public static class Csv
 
             if (_quoted)
             {
-                if (character == options.Quote)
+                if (_escaped)
+                {
+                    if (character != options.Quote && character != options.Escape)
+                    {
+                        throw Malformed("Invalid CSV escape");
+                    }
+
+                    _ = _text.Append(character);
+                    _escaped = false;
+                }
+                else if (character == options.Escape && options.Escape != options.Quote)
+                {
+                    _escaped = true;
+                }
+                else if (character == options.Quote)
                 {
                     _quoted = false;
                     _closed = true;
@@ -291,6 +308,11 @@ public static class Csv
                 {
                         if (_closed)
                         {
+                            if (options.Escape != options.Quote)
+                            {
+                                throw Malformed("Unexpected quote after a quoted CSV field");
+                            }
+
                             _ = _text.Append(options.Quote);
                             _closed = false;
                         }

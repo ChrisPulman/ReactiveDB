@@ -11,10 +11,10 @@ namespace ReactiveDB;
 internal sealed class SqlTransferOptions
 {
     /// <summary>Options accepted by COPY TO.</summary>
-    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE NULL ARRAY COMPRESSION OVERWRITE";
+    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ARRAY COMPRESSION OVERWRITE";
 
     /// <summary>Options accepted by COPY FROM.</summary>
-    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE NULL";
+    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL";
 
     /// <summary>Options accepted by EXPORT DATABASE.</summary>
     internal const string Export = "FORMAT";
@@ -134,11 +134,23 @@ internal sealed class SqlTransferOptions
         {
             Format = format,
             Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
-            Csv = new(Character(values, "DELIMITER", format, ','), Character(values, "QUOTE", format, '"'), NullMarker(values, format)),
+            Csv = CreateCsv(values, format),
             Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
             Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
             Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
         };
+
+    /// <summary>Constructs the CSV dialect after resolving the final quote and escape characters.</summary>
+    /// <param name="values">Remaining options.</param>
+    /// <param name="format">Selected data format.</param>
+    /// <returns>Validated CSV dialect.</returns>
+    private static CsvOptions CreateCsv(Dictionary<string, string> values, SqlTransferFormat format)
+    {
+        var delimiter = Character(values, "DELIMITER", format, ',');
+        var quote = Character(values, "QUOTE", format, '"');
+        var escape = Character(values, "ESCAPE", format, quote);
+        return CsvOptions.FromSql(delimiter, quote, NullMarker(values, format), escape);
+    }
 
     /// <summary>Reads option names and values, rejecting unknown and repeated names.</summary>
     /// <param name="text">Option list.</param>
