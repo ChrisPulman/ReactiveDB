@@ -15,7 +15,8 @@ internal static class SqliteChecks
         await SqliteLiveProjectionChecks.VerifyAsync().ConfigureAwait(false);
 #endif
 #if FULL_RELEASE
-        if (!await LiveScanChecks.VerifyAsync().ConfigureAwait(false))
+        if (!await LiveScanChecks.VerifyAsync().ConfigureAwait(false)
+            || !await RelationalResultsChecks.VerifyAsync().ConfigureAwait(false))
         {
             return false;
         }

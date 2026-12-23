@@ -33,7 +33,7 @@ public sealed partial class RelationalSession
         try
         {
             var command = _connection.CreateCommand();
-            _batch = command;
+            _pendingCommand = command;
             Bind(command, configure, null);
             await command.PrepareAsync(cancellationToken).ConfigureAwait(false);
             await using var input = rows.GetAsyncEnumerator(cancellationToken);
@@ -70,7 +70,7 @@ public sealed partial class RelationalSession
         }
         finally
         {
-            await ReleaseBatchAsync().ConfigureAwait(false);
+            await ReleasePendingAsync().ConfigureAwait(false);
         }
 
         return executed;
@@ -78,13 +78,16 @@ public sealed partial class RelationalSession
 
     /// <summary>Releases the prepared command unless scope closure claimed it during enumeration.</summary>
     /// <returns>Completion after relinquishing the session slot.</returns>
-    private async ValueTask ReleaseBatchAsync()
+    private async ValueTask ReleasePendingAsync()
     {
         DbCommand? pending;
+        DbDataReader? reader;
         lock (_gate)
         {
-            pending = _batch;
-            _batch = null;
+            pending = _pendingCommand;
+            _pendingCommand = null;
+            reader = _pendingReader;
+            _pendingReader = null;
             _yielded = false;
         }
 
@@ -92,7 +95,7 @@ public sealed partial class RelationalSession
         {
             if (pending is not null)
             {
-                await pending.DisposeAsync().ConfigureAwait(false);
+                _ = await DisposePendingAsync(pending, reader).ConfigureAwait(false);
             }
         }
         finally

@@ -77,6 +77,63 @@ public static class PrintQueryExample
 
 Cancellation is passed to connection opening, commands, and row reads. Actual interruption depends on the provider. A cancellation request is not proof that a remote write never happened; reconcile application state before retrying writes.
 
+## Stream multiple result sets
+
+`RelationalDatabase.QueryMultipleAsync` executes one configured command and streams its result sets as `RelationalResult<IReadOnlyDictionary<string, object?>>` values. Each result has a zero-based `ResultIndex`, a zero-based `RowIndex` within that result set, and a `Value`. Empty result sets yield no rows but still count toward later result indexes. There is no separate event for an empty set.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class MultipleResultsExample
+{
+    public static async Task PrintAsync(RelationalDatabase database,
+        Action<DbCommand> configure, IReadOnlyDictionary<string, object?>? parameters,
+        CancellationToken token)
+    {
+        await foreach (var result in database.QueryMultipleAsync(configure, parameters, token))
+        {
+            Console.WriteLine($"Set {result.ResultIndex}, row {result.RowIndex}");
+            foreach (var field in result.Value)
+            {
+                Console.WriteLine($"{field.Key}: {field.Value}");
+            }
+        }
+    }
+}
+```
+
+Dictionary names are case-insensitive and must be unique within each set, even an empty one. Database null becomes C# null. The generic overload takes a projector receiving the result-set index and current `IDataRecord`, allowing different mapping by set and ordinal access even when column names repeat. Copy values before the callback returns and handle provider types and database nulls explicitly. For example, if each nonempty set has a first column:
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class MultipleProjectedExample
+{
+    public static async Task PrintAsync(RelationalDatabase database,
+        Action<DbCommand> configure, IReadOnlyDictionary<string, object?>? parameters,
+        CancellationToken token)
+    {
+        await foreach (var result in database.QueryMultipleAsync<object?>(configure, parameters,
+            static (set, row) => row.IsDBNull(0) ? null : row.GetValue(0), token))
+        {
+            Console.WriteLine($"{result.ResultIndex}/{result.RowIndex}: {result.Value}");
+        }
+    }
+}
+```
+
+Both `RelationalDatabase` and `RelationalSession` expose these overloads. Enumeration advances to the next set through the provider's `NextResultAsync` without prefetching later sets. A provider and command must support the intended multiple-result behavior; SQL syntax and cancellation behavior are provider-specific. The reader, command and connection remain in use until enumeration completes or the enumerator is disposed. Within a transaction, enumerate and dispose the result before the session callback returns, and do not overlap another session operation. Cancellation and failures can occur after earlier rows were yielded.
+
 ## Project typed rows
 
 `QueryAsync<T>` calls a caller-supplied projector for each current `IDataRecord`. Read the required values and create an independent result in the callback. Do not retain the record because the reader advances after the callback. Handle database nulls and provider-specific CLR types explicitly. This approach uses ordinary delegates and does not require reflection-based mapping.
