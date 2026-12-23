@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace ReactiveDB;
 
 /// <summary>Describes a full-text index over the text columns of a table.</summary>
@@ -58,53 +56,10 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
                 throw new FormatException("Full-text document keys must be non-null and unique.");
             }
 
-            documents.Add(new(id, Text(row, fields)));
+            documents.Add(new(id, SqlFtsUpdates.Text(row, fields)));
         }
 
         return new(documents, tokenizer, token);
-    }
-
-    /// <summary>Adds every scalar text column except the document key.</summary>
-    /// <param name="layout">Source layout.</param>
-    /// <param name="key">Document key position.</param>
-    /// <param name="fields">Resolved positions.</param>
-    private static void AddWildcard(SqlLayout layout, int key, List<int> fields)
-    {
-        for (var index = 0; index < layout.Columns.Length; index++)
-        {
-            if (index != key && IsText(layout.Columns[index]))
-            {
-                fields.Add(index);
-            }
-        }
-    }
-
-    /// <summary>Joins non-null text cells, reusing the original string for a single cell.</summary>
-    /// <param name="row">Source document.</param>
-    /// <param name="fields">Text positions.</param>
-    /// <returns>Combined document text.</returns>
-    private static string Text(SqlRecord row, List<int> fields)
-    {
-        string? first = null;
-        StringBuilder? result = null;
-        foreach (var field in fields)
-        {
-            if (row.Values[field] is not string value)
-            {
-                continue;
-            }
-
-            if (first is null)
-            {
-                first = value;
-                continue;
-            }
-
-            result ??= new StringBuilder(first);
-            _ = result.Append(' ').Append(value);
-        }
-
-        return result?.ToString() ?? first ?? string.Empty;
     }
 
     /// <summary>Resolves requested text columns in declaration or requested order.</summary>
@@ -112,7 +67,7 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
     /// <param name="key">Document key position.</param>
     /// <returns>Text column positions.</returns>
     /// <exception cref="FormatException">A field is invalid or no fields were selected.</exception>
-    private List<int> ResolveFields(SqlLayout layout, int key)
+    internal List<int> ResolveFields(SqlLayout layout, int key)
     {
         var fields = new List<int>();
         if (Fields.Length == 1 && Fields[0] == "*")
@@ -139,5 +94,20 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
         }
 
         return fields;
+    }
+
+    /// <summary>Adds every scalar text column except the document key.</summary>
+    /// <param name="layout">Source layout.</param>
+    /// <param name="key">Document key position.</param>
+    /// <param name="fields">Resolved positions.</param>
+    private static void AddWildcard(SqlLayout layout, int key, List<int> fields)
+    {
+        for (var index = 0; index < layout.Columns.Length; index++)
+        {
+            if (index != key && IsText(layout.Columns[index]))
+            {
+                fields.Add(index);
+            }
+        }
     }
 }

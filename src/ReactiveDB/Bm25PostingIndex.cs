@@ -12,14 +12,8 @@ internal sealed class Bm25PostingIndex
     /// <summary>Number of sorted runs combined by each merge.</summary>
     private const int MergeFanIn = 2;
 
-    /// <summary>Document keys in stable source order.</summary>
-    private readonly object[] _keys;
-
-    /// <summary>Document token counts.</summary>
-    private readonly int[] _lengths;
-
-    /// <summary>Token positions indexed by term and document ordinal.</summary>
-    private readonly Dictionary<string, Dictionary<int, HashSet<int>>> _postings = [];
+    /// <summary>Persistent documents and their positional posting lists.</summary>
+    private readonly Bm25Corpus _corpus;
 
     /// <summary>Initializes a new instance of the <see cref="Bm25PostingIndex"/> class.</summary>
     /// <param name="documents">Normalized contiguous document tokens.</param>
@@ -33,50 +27,40 @@ internal sealed class Bm25PostingIndex
     /// <param name="documents">Unique keys and ordered normalized tokens.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <exception cref="ArgumentException">Keys must be unique.</exception>
-    internal Bm25PostingIndex(IEnumerable<KeyValuePair<object, IReadOnlyList<(string Text, int Position)>>> documents, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(documents);
-        var keys = new List<object>();
-        var lengths = new List<int>();
-        var unique = new HashSet<object>();
-        foreach (var document in documents)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            ArgumentNullException.ThrowIfNull(document.Key);
-            ArgumentNullException.ThrowIfNull(document.Value);
-            if (!unique.Add(document.Key))
-            {
-                throw new ArgumentException("Document keys must be unique.", nameof(documents));
-            }
+    internal Bm25PostingIndex(IEnumerable<KeyValuePair<object, IReadOnlyList<(string Text, int Position)>>> documents, CancellationToken cancellationToken) =>
+        _corpus = Bm25Corpus.Empty.Apply([], documents, cancellationToken);
 
-            var ordinal = keys.Count;
-            keys.Add(document.Key);
-            lengths.Add(document.Value.Count);
-            for (var position = 0; position < document.Value.Count; position++)
+    /// <summary>Initializes a new instance of the <see cref="Bm25PostingIndex"/> class.</summary>
+    /// <param name="corpus">Validated corpus snapshot.</param>
+    private Bm25PostingIndex(Bm25Corpus corpus) => _corpus = corpus;
+
+    /// <summary>Gets the document keys in stable ordinal order without copying the snapshot.</summary>
+    internal IEnumerable<object> Keys
+    {
+        get
+        {
+            foreach (var entry in _corpus.Documents)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var term = document.Value[position].Text;
-                ArgumentException.ThrowIfNullOrEmpty(term);
-                ref var posting = ref CollectionsMarshal.GetValueRefOrAddDefault(_postings, term, out _);
-                posting ??= [];
-                ref var positions = ref CollectionsMarshal.GetValueRefOrAddDefault(posting, ordinal, out _);
-                positions ??= [];
-                _ = positions.Add(document.Value[position].Position);
+                yield return entry.Value.Key;
             }
         }
-
-        _keys = keys.ToArray();
-        _lengths = lengths.ToArray();
     }
 
-    /// <summary>Gets the document keys in source order without copying the snapshot.</summary>
-    internal ReadOnlySpan<object> Keys => _keys;
-
     /// <summary>Gets the corpus document count, including empty documents.</summary>
-    internal int DocumentCount => _keys.Length;
+    internal int DocumentCount => _corpus.Documents.Count;
 
     /// <summary>Gets average token count, including empty documents.</summary>
-    internal double AverageLength => _lengths.Length == 0 ? 0 : _lengths.Average();
+    internal double AverageLength => DocumentCount == 0 ? 0 : (double)_corpus.Length / DocumentCount;
+
+    /// <summary>Removes old postings and inserts newly analyzed documents atomically.</summary>
+    /// <param name="removed">Keys to retire before adding documents.</param>
+    /// <param name="added">Replacement and newly inserted documents.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Independent posting snapshot.</returns>
+    internal Bm25PostingIndex Apply(
+        IEnumerable<object> removed,
+        IEnumerable<KeyValuePair<object, IReadOnlyList<(string Text, int Position)>>> added,
+        CancellationToken token) => new(_corpus.Apply(removed, added, token));
 
     /// <summary>Searches contiguous normalized phrases.</summary>
     /// <param name="phrases">Phrase tokens.</param>
@@ -126,7 +110,7 @@ internal sealed class Bm25PostingIndex
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var frequencies = new List<Dictionary<int, int>>(phrases.Count);
+        var frequencies = new List<Dictionary<long, int>>(phrases.Count);
         foreach (var phrase in phrases)
         {
             ArgumentNullException.ThrowIfNull(phrase);
@@ -260,31 +244,31 @@ internal sealed class Bm25PostingIndex
     /// <param name="b">The b value.</param>
     /// <param name="cancellationToken">The cancellationToken value.</param>
     /// <returns>The computed result.</returns>
-    private List<KeyValuePair<object, double>> Rank(List<Dictionary<int, int>> frequencies, bool conjunctive, double k1, double b, CancellationToken cancellationToken)
+    private List<KeyValuePair<object, double>> Rank(List<Dictionary<long, int>> frequencies, bool conjunctive, double k1, double b, CancellationToken cancellationToken)
     {
         var results = new List<KeyValuePair<object, double>>();
         var average = AverageLength;
-        for (var ordinal = 0; ordinal < _keys.Length; ordinal++)
+        foreach (var entry in _corpus.Documents)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var matched = 0;
             var score = 0.0;
             foreach (var hits in frequencies)
             {
-                if (!hits.TryGetValue(ordinal, out var frequency))
+                if (!hits.TryGetValue(entry.Key, out var frequency))
                 {
                     continue;
                 }
 
                 matched++;
                 const double smoothing = 0.5;
-                var idf = Math.Log10(1 + ((_keys.Length - hits.Count + smoothing) / (hits.Count + smoothing)));
-                score += idf * frequency * (k1 + 1) / (frequency + (k1 * (1 - b + (b * _lengths[ordinal] / average))));
+                var idf = Math.Log10(1 + ((DocumentCount - hits.Count + smoothing) / (hits.Count + smoothing)));
+                score += idf * frequency * (k1 + 1) / (frequency + (k1 * (1 - b + (b * entry.Value.Length / average))));
             }
 
             if (matched > 0 && (!conjunctive || matched == frequencies.Count))
             {
-                results.Add(new(_keys[ordinal], score));
+                results.Add(new(entry.Value.Key, score));
             }
         }
 
@@ -295,10 +279,10 @@ internal sealed class Bm25PostingIndex
     /// <param name="phrase">The phrase value.</param>
     /// <param name="cancellationToken">The cancellationToken value.</param>
     /// <returns>The computed result.</returns>
-    private Dictionary<int, int> FindPhrase(IReadOnlyList<(string Text, int Position)> phrase, CancellationToken cancellationToken)
+    private Dictionary<long, int> FindPhrase(IReadOnlyList<(string Text, int Position)> phrase, CancellationToken cancellationToken)
     {
-        Dictionary<int, int> hits = [];
-        if (!_postings.TryGetValue(phrase[0].Text, out var starts))
+        Dictionary<long, int> hits = [];
+        if (!_corpus.Postings.TryGetValue(phrase[0].Text, out var starts))
         {
             return hits;
         }
@@ -326,11 +310,11 @@ internal sealed class Bm25PostingIndex
     /// <param name="document">The document value.</param>
     /// <param name="start">The start value.</param>
     /// <returns>The computed result.</returns>
-    private bool Matches(IReadOnlyList<(string Text, int Position)> phrase, int document, int start)
+    private bool Matches(IReadOnlyList<(string Text, int Position)> phrase, long document, int start)
     {
         for (var offset = 1; offset < phrase.Count; offset++)
         {
-            if (!_postings.TryGetValue(phrase[offset].Text, out var posting)
+            if (!_corpus.Postings.TryGetValue(phrase[offset].Text, out var posting)
                 || !posting.TryGetValue(document, out var positions)
                 || !positions.Contains(start + phrase[offset].Position - phrase[0].Position))
             {

@@ -117,7 +117,7 @@ internal static class SqlTableStorage
     {
         var rows = previous.Data.Current.Rows.ToBuilder();
         var rebuild = entry.GetArrayLength() > Deletes + 1;
-        var keys = rebuild || (previous.Indexes.Length == 0 && previous.Lookups.Length == 0) ? null : new HashSet<object>();
+        var keys = rebuild || !HasIndexes(previous) ? null : new HashSet<object>();
         foreach (var item in entry[Deletes].EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
@@ -145,23 +145,13 @@ internal static class SqlTableStorage
             result.RecoverIndexes(previous, keys, token);
         }
 
-        RestoreFullText(rebuild, previous, result, token);
-
         return result;
     }
 
-    /// <summary>Restores an unchanged full-text declaration after replaying row changes.</summary>
-    /// <param name="rebuild">Whether declarations were supplied by the delta.</param>
-    /// <param name="previous">Prior table.</param>
-    /// <param name="result">Recovered table.</param>
-    /// <param name="token">Recovery cancellation.</param>
-    private static void RestoreFullText(bool rebuild, SqlTable previous, SqlTable result, CancellationToken token)
-    {
-        if (!rebuild && previous.FullText is not null)
-        {
-            result.SetFullText(previous.FullText, token);
-        }
-    }
+    /// <summary>Checks whether replay must track the touched row identities.</summary>
+    /// <param name="table">Prior snapshot.</param>
+    /// <returns>Whether any indexes require incremental maintenance.</returns>
+    private static bool HasIndexes(SqlTable table) => table.Indexes.Length != 0 || table.Lookups.Length != 0 || table.FullText is not null;
 
     /// <summary>Appends the current standalone definitions without serializing index nodes.</summary>
     /// <param name="writer">Destination.</param>
