@@ -45,8 +45,14 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     /// <summary>Gets whether dictionary indices are signed.</summary>
     internal bool IndexSigned { get; init; }
 
+    /// <summary>Gets the nested layout, or null for a scalar field.</summary>
+    internal ArrowChildLayout? Nested { get; init; }
+
+    /// <summary>Gets the number of field nodes consumed by the field.</summary>
+    internal int NodeCount => Nested?.Nodes ?? 1;
+
     /// <summary>Gets the number of body buffers the field consumes.</summary>
-    internal int BufferCount => DictionaryId.HasValue ? FixedBuffers : ValueBufferCount;
+    internal int BufferCount => Nested?.Buffers ?? (DictionaryId.HasValue ? FixedBuffers : ValueBufferCount);
 
     /// <summary>Gets the decimal precision, scale and storage width.</summary>
     internal ArrowDecimalType? DecimalType { get; init; }

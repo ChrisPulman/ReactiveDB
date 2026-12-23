@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
-using System.Numerics;
 
 namespace ReactiveDB;
 
@@ -143,39 +142,7 @@ public static partial class ArrowIpc
         var schemaFields = new SortedDictionary<int, object>[columns.Length];
         for (var index = 0; index < schemaFields.Length; index++)
         {
-            var (kind, width, signed) = WriteTypes[columns[index].Value];
-            var field = fields is null ? default : fields[index];
-            if (field.FixedBinaryWidth.HasValue)
-            {
-                kind = FixedSizeBinaryType;
-            }
-            else if (field.LargeOffsets)
-            {
-                kind = kind == BinaryType ? LargeBinaryType : LargeUtf8Type;
-            }
-
-            var type = kind switch
-            {
-                DecimalType => new SortedDictionary<int, object> { [0] = field.DecimalType!.Precision, [1] = field.DecimalType.Scale, [DecimalWidthSlot] = field.DecimalType.BitWidth },
-                IntervalType => new SortedDictionary<int, object> { [0] = IntervalCode(width) },
-                FixedSizeBinaryType => new SortedDictionary<int, object> { [0] = field.FixedBinaryWidth!.Value },
-                IntType => new SortedDictionary<int, object> { [IntBitWidthField] = width * BitsPerByte, [IntSignedField] = signed },
-                FloatingPointType => new SortedDictionary<int, object> { [FloatingPointPrecisionField] = (short)(BitOperations.Log2((uint)width) - 1) },
-                _ => TemporalMetadata(kind),
-            };
-            if (columns[index].Value == typeof(DateTimeOffset))
-            {
-                type.Add(1, "UTC");
-            }
-
-            schemaFields[index] = new()
-            {
-                [FieldNameField] = columns[index].Key,
-                [FieldNullableField] = field.Name is null || field.Nullable || field.DictionaryId.HasValue,
-                [FieldTypeTypeField] = kind,
-                [FieldTypeField] = type,
-                [FieldChildrenField] = Array.Empty<SortedDictionary<int, object>>(),
-            };
+            schemaFields[index] = WriteSchemaField(columns[index].Key, columns[index].Value, fields is null ? default : fields[index], false);
         }
 
         SetDictionaryTypes(schemaFields, dictionaries);
@@ -409,7 +376,10 @@ public static partial class ArrowIpc
         ArrowDictionaryEncoding? encoding = null)
     {
         /// <summary>Per-export dictionary state, absent on the plain path.</summary>
-        private readonly DictionaryColumn?[]? _dictionaries = BindDictionaries(columns, encoding);
+        private readonly DictionaryColumn?[]? _dictionaries = BindDictionaries(columns, encoding, descriptors);
+
+        /// <summary>Total number of field nodes including descendants.</summary>
+        private readonly int _nodeCount = CountNodes(descriptors, columns.Length);
 
         /// <summary>Buffered rows of the current batch.</summary>
         private readonly List<object?[]> _batch = [];
@@ -475,8 +445,7 @@ public static partial class ArrowIpc
             for (var index = 0; index < values.Length; index++)
             {
                 _ = row.TryGetValue(columns[index].Key, out var value);
-                var snapshot = value is null || (value != DBNull.Value && value.GetType() == columns[index].Value) ? value : throw new ArgumentException("Value does not match schema.", nameof(row));
-                values[index] = snapshot is byte[] binary ? binary.AsSpan().ToArray() : snapshot;
+                values[index] = SnapshotValue(value, columns[index].Value, descriptors is null ? default : descriptors[index]);
             }
 
             return values;
@@ -489,7 +458,8 @@ public static partial class ArrowIpc
         private async ValueTask Flush(ZstdSharp.Compressor? encoder, MemoryStream? packed)
         {
             await using var body = new MemoryStream();
-            var nodes = new long[columns.Length * PairWords];
+            var nodes = new long[_nodeCount * PairWords];
+            var node = 0;
             var buffers = new List<long>();
             for (var index = 0; index < columns.Length; index++)
             {
@@ -499,8 +469,7 @@ public static partial class ArrowIpc
                     values[row] = _batch[row][index];
                 }
 
-                nodes[index * PairWords] = values.Length;
-                nodes[(index * PairWords) + 1] = AppendColumn(index, values, body, buffers);
+                AppendNode(index, values, body, buffers, nodes, ref node);
             }
 
             await WriteRecord(_batch.Count, body, nodes, buffers, encoder, packed);

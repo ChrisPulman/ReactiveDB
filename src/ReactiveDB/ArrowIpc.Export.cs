@@ -85,25 +85,31 @@ public static partial class ArrowIpc
         for (var index = 0; index < columns.Length; index++)
         {
             var field = batch.Fields[index];
-            var type = field switch
-            {
-                { IsNullType: true } => typeof(DBNull),
-                { DecimalType: not null } => typeof(ArrowDecimalValue),
-                { IntervalUnit: 0 } => typeof(ArrowYearMonthInterval),
-                { IntervalUnit: 1 } => typeof(ArrowDayTimeInterval),
-                { IntervalUnit: MonthDayNanosecondUnit } => typeof(ArrowMonthDayNanosecondInterval),
-                { TemporalKind: DateType } => typeof(DateOnly),
-                { TemporalKind: TimeType } => typeof(TimeOnly),
-                { TemporalKind: TimestampType } when string.IsNullOrEmpty(field.TimeZone) => typeof(DateTime),
-                { TemporalKind: TimestampType } => typeof(DateTimeOffset),
-                { TemporalKind: DurationType } => typeof(TimeSpan),
-                _ => ExportTypes.Mapping[(field.ByteWidth, field.Signed, field.Floating)],
-            };
-            columns[index] = new(field.Name, type);
+            columns[index] = new(field.Name, ExportType(field));
         }
 
         return columns;
     }
+
+    /// <summary>Resolves the CLR representation of a logical field.</summary>
+    /// <param name="field">Field descriptor.</param>
+    /// <returns>Managed value type.</returns>
+    private static Type ExportType(in ArrowIpcField field) => field switch
+    {
+        { Nested.Kind: StructType } => typeof(Dictionary<string, object?>),
+        { Nested: not null } => typeof(object[]),
+        { IsNullType: true } => typeof(DBNull),
+        { DecimalType: not null } => typeof(ArrowDecimalValue),
+        { IntervalUnit: 0 } => typeof(ArrowYearMonthInterval),
+        { IntervalUnit: 1 } => typeof(ArrowDayTimeInterval),
+        { IntervalUnit: MonthDayNanosecondUnit } => typeof(ArrowMonthDayNanosecondInterval),
+        { TemporalKind: DateType } => typeof(DateOnly),
+        { TemporalKind: TimeType } => typeof(TimeOnly),
+        { TemporalKind: TimestampType } when string.IsNullOrEmpty(field.TimeZone) => typeof(DateTime),
+        { TemporalKind: TimestampType } => typeof(DateTimeOffset),
+        { TemporalKind: DurationType } => typeof(TimeSpan),
+        _ => ExportTypes.Mapping[(field.ByteWidth, field.Signed, field.Floating)],
+    };
 
     /// <summary>Builds the inverse of the writer type table only for managed exports.</summary>
     private static class ExportTypes
@@ -155,13 +161,13 @@ public static partial class ArrowIpc
             {
                 var count = Math.Min(WriteBatchRows, source.Length - start);
                 await using var body = new MemoryStream();
-                var nodes = new long[columns.Length * PairWords];
+                var nodes = new long[_nodeCount * PairWords];
+                var node = 0;
                 var buffers = new List<long>();
                 for (var index = 0; index < columns.Length; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    nodes[index * PairWords] = count;
-                    nodes[(index * PairWords) + 1] = AppendColumn(index, source.Window(index, start, count), body, buffers);
+                    AppendNode(index, source.Window(index, start, count), body, buffers, nodes, ref node);
                 }
 
                 await WriteRecord(count, body, nodes, buffers, encoder, packed);

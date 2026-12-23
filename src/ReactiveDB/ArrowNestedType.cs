@@ -1,0 +1,134 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+
+namespace ReactiveDB;
+
+/// <summary>Describes an immutable scalar, list, or struct Arrow schema type.</summary>
+[DebuggerDisplay("Field = {Field}")]
+public sealed class ArrowNestedType
+{
+    /// <summary>The number of bits in a byte.</summary>
+    private const int BitsPerByte = 8;
+
+    /// <summary>Initializes a new instance of the <see cref="ArrowNestedType"/> class.</summary>
+    /// <param name="field">The validated field descriptor.</param>
+    private ArrowNestedType(in ArrowIpcField field) => Field = field;
+
+    /// <summary>Gets the internal immutable schema descriptor.</summary>
+    internal ArrowIpcField Field { get; }
+
+    /// <summary>Creates a supported scalar type.</summary>
+    /// <param name="type">The exact CLR scalar type.</param>
+    /// <returns>The scalar descriptor.</returns>
+    /// <exception cref="ArgumentNullException">The type is null.</exception>
+    /// <exception cref="ArgumentException">The type is unsupported or requires decimal metadata.</exception>
+    public static ArrowNestedType Scalar(Type type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        return new(ArrowIpc.NestedLeaf(type));
+    }
+
+    /// <summary>Creates a decimal type with explicit precision, scale, and storage width.</summary>
+    /// <param name="type">The decimal metadata.</param>
+    /// <returns>The decimal descriptor.</returns>
+    public static ArrowNestedType Decimal(ArrowDecimalType type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        return new(new(string.Empty, true, type.BitWidth / BitsPerByte, true, false) { DecimalType = type });
+    }
+
+    /// <summary>Creates a list with 32-bit offsets and nullable elements.</summary>
+    /// <param name="element">The element type.</param>
+    /// <returns>The list descriptor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ArrowNestedType List(ArrowNestedType element) => CreateList(element, ArrowIpc.ListType, 0);
+
+    /// <summary>Creates a list with 64-bit offsets and nullable elements.</summary>
+    /// <param name="element">The element type.</param>
+    /// <returns>The list descriptor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ArrowNestedType LargeList(ArrowNestedType element) => CreateList(element, ArrowIpc.LargeListType, 0);
+
+    /// <summary>Creates a list with a fixed number of nullable elements per row.</summary>
+    /// <param name="element">The element type.</param>
+    /// <param name="size">The nonnegative number of elements per row.</param>
+    /// <returns>The list descriptor.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The size is negative.</exception>
+    public static ArrowNestedType FixedSizeList(ArrowNestedType element, int size)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(size);
+        return CreateList(element, ArrowIpc.FixedSizeListType, size);
+    }
+
+    /// <summary>Creates a struct whose named children are nullable and preserve enumeration order.</summary>
+    /// <param name="fields">The child names and types.</param>
+    /// <returns>The struct descriptor.</returns>
+    /// <exception cref="ArgumentException">A child name or type is null, or schema bounds are exceeded.</exception>
+    public static ArrowNestedType Struct(IReadOnlyDictionary<string, ArrowNestedType> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        if (fields.Count >= ArrowIpc.MaximumFields)
+        {
+            throw new ArgumentException("The nested schema exceeds the field limit.", nameof(fields));
+        }
+
+        var children = new ArrowIpcField[fields.Count];
+        var index = 0;
+        foreach (var (name, type) in fields)
+        {
+            if (name is null || type is null)
+            {
+                throw new ArgumentException("Struct child names and types cannot be null.", nameof(fields));
+            }
+
+            children[index] = type.Field with { Name = name, Nullable = true };
+            index++;
+        }
+
+        return Create(ArrowIpc.StructType, 0, children);
+    }
+
+    /// <summary>Creates a list descriptor after validating the element.</summary>
+    /// <param name="element">The element descriptor.</param>
+    /// <param name="kind">The Arrow list type tag.</param>
+    /// <param name="size">The fixed list size.</param>
+    /// <returns>The bounded list descriptor.</returns>
+    private static ArrowNestedType CreateList(ArrowNestedType element, byte kind, int size)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        return Create(kind, size, [element.Field with { Name = "item", Nullable = true }]);
+    }
+
+    /// <summary>Creates a nested field within the supported depth and node bounds.</summary>
+    /// <param name="kind">The Arrow type tag.</param>
+    /// <param name="size">The fixed list size.</param>
+    /// <param name="children">Owned child descriptors.</param>
+    /// <returns>The bounded nested descriptor.</returns>
+    /// <exception cref="ArgumentException">The schema exceeds a supported bound.</exception>
+    private static ArrowNestedType Create(byte kind, int size, ArrowIpcField[] children)
+    {
+        var nodes = 1;
+        foreach (var child in children)
+        {
+            var childNodes = child.Nested?.Nodes ?? 1;
+            if (childNodes > ArrowIpc.MaximumFields - nodes)
+            {
+                throw new ArgumentException("The nested schema exceeds the field limit.", nameof(children));
+            }
+
+            nodes += childNodes;
+        }
+
+        var field = new ArrowIpcField(string.Empty, true, 0, false, false) { Nested = new(kind, size, children) };
+        if (field.Nested.Depth > ArrowIpc.MaximumNesting)
+        {
+            throw new ArgumentException("The nested schema exceeds the supported depth or field limit.", nameof(children));
+        }
+
+        return new(field);
+    }
+}

@@ -26,6 +26,8 @@ The stream writer emits a V5 schema message, one record batch per 4096 rows and 
 
 Use `ArrowIpc.WriteDictionaryStreamAsync` or `ArrowIpc.WriteDictionaryFileAsync` for explicit [dictionary encoding](ArrowDictionaryWriting.md). The row overloads take `(rows, schema, encoding, destination, token)`. Overloads with decimal metadata place `decimalTypes` before `encoding`. Managed batch overloads take `(batch, encoding, destination, token)`. Select columns with `ArrowDictionaryEncoding(columns, maxEntriesPerColumn, compression)`. Each selected column gets a dictionary rebuilt in first-occurrence order, with later additions emitted as deltas.
 
+For [nested values](ArrowNested.md), `ArrowIpc.WriteNestedStreamAsync` and `WriteNestedFileAsync` accept `(rows, schema, destination, cancellationToken)`, where `schema` is an `IReadOnlyDictionary<string, ArrowNestedType>`. Overloads place `ArrowIpcCompression` before `destination`. Build descriptors with `Scalar(Type)`, `Decimal(ArrowDecimalType)`, `List(element)`, `LargeList(element)`, `FixedSizeList(element, size)` and `Struct(fields)`. Lists materialize as `object?[]` and structs as `Dictionary<string, object?>`. Nested dictionary encoding is unsupported.
+
 Tests round trip every type, extreme values, nulls, empty strings, empty results and multiple batches through both readers. The independent primitive stream is rewritten and compared value for value, and the independent `primitives.arrow` file fixture is read. Apache Arrow C# 23 also reads both formats.
 
 ## Supported subset
@@ -43,6 +45,7 @@ Tests round trip every type, extreme values, nulls, empty strings, empty results
 | `Binary` | 32-bit offsets map to `byte[]`. |
 | `LargeUtf8`, `LargeBinary`, `FixedSizeBinary` | Read as strings or byte arrays. Direct managed batch export preserves the physical layout. |
 | `Decimal`, `Interval`, `Null` | [Exact scalar mappings](ArrowScalars.md) cover all four decimal widths, three interval units and columns containing only nulls. |
+| `List`, `LargeList`, `FixedSizeList`, `Struct` | [Nested values](ArrowNested.md) read and write through stream and file IPC. Lists map to `object?[]`; structs map to `Dictionary<string, object?>`. |
 | Body compression | [Zstandard and LZ4 frame](ArrowCompression.md) apply per buffer. The reader detects the codec from the batch. |
 | `Date`, `Time`, `Timestamp`, `Duration` | [Exact temporal conversions](ArrowTemporal.md) preserve whole days, ticks and UTC instants within the CLR range. |
 
@@ -59,8 +62,10 @@ All metadata comes from FlatBuffers, and every offset, vtable, vector, string an
 | Values per dictionary, including deltas | 16,777,216 |
 | Rows per record batch | 16,777,216 |
 | Top-level fields | 65,536 |
+| Nested schema depth | 32 |
+| Schema nodes | 65,536 |
 
-Record batches must contain one field node per field and the exact number of buffers for each field layout. Node lengths must equal the batch length. Null counts must be within range and must match the counted validity bitmap. A non-nullable field cannot declare nulls. Buffer offsets must be 8-byte aligned and lie within the message body. For layouts with a validity buffer, an empty bitmap requires a zero null count. A Null array has no buffers and every row must be null. A FloatingPoint type table must be present with precision HALF, SINGLE or DOUBLE. Value buffers must cover every row at the declared width. String offsets must be nonnegative, monotonic and within the value buffer. Nonzero first offsets are allowed.
+Record batches must contain one field node per field and the exact number of buffers for each field layout. Top-level node lengths must equal the batch length; nested child lengths follow their parent layouts. Null counts must be within range and must match the counted validity bitmap. A non-nullable field cannot declare nulls. Buffer offsets must be 8-byte aligned and lie within the message body. For layouts with a validity buffer, an empty bitmap requires a zero null count. A Null array has no buffers and every row must be null. A FloatingPoint type table must be present with precision HALF, SINGLE or DOUBLE. Value buffers must cover every row at the declared width. String offsets must be nonnegative, monotonic and within the value buffer. Nonzero first offsets are allowed.
 
 Malformed framing, metadata and buffers raise `FormatException`, including streams that end inside a message or before the schema. Valid Arrow features outside the subset raise `NotSupportedException` with a message naming the feature.
 
@@ -68,7 +73,7 @@ Malformed framing, metadata and buffers raise `FormatException`, including strea
 
 The following limitations apply to the IPC APIs.
 
-- Nested arrays, unions, maps, view layouts and run-end encoded types are unsupported.
+- Nested dictionary encoding, unions, maps, view layouts and run-end encoded types are unsupported.
 - Big-endian streams and metadata versions before V4 or after V5.
 - Duplicate top-level field names, which cannot be represented in a row dictionary.
 

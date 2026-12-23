@@ -144,9 +144,18 @@ public static partial class ArrowIpc
 
         /// <summary>Initializes a new instance of the <see cref="WindowEncoder"/> class.</summary>
         /// <param name="source">Input window.</param>
+        /// <exception cref="NotSupportedException">The batch contains nested fields.</exception>
         internal WindowEncoder(ArrowManagedBatch source)
         {
             _source = source;
+            foreach (var field in source.Fields)
+            {
+                if (field.Nested is not null)
+                {
+                    throw new NotSupportedException("Nested fields require the managed batch stream or file writer.");
+                }
+            }
+
             _columns = ExportColumns(source);
             _schema = WriteMessage(SchemaHeader, WriteSchema(_columns, source.Fields), 0);
             _sizes = new ColumnSize[source.ColumnCount];

@@ -7,8 +7,8 @@ namespace ReactiveDB;
 /// <summary>Arrow IPC schema decoding.</summary>
 public static partial class ArrowIpc
 {
-    /// <summary>Maximum number of top-level fields.</summary>
-    private const int MaximumFields = 65_536;
+    /// <summary>Maximum number of fields across the complete schema.</summary>
+    internal const int MaximumFields = 65_536;
 
     /// <summary>Schema table endianness field.</summary>
     private const int SchemaEndiannessField = 0;
@@ -129,11 +129,12 @@ public static partial class ArrowIpc
             throw new FormatException("The Arrow schema has too many fields.");
         }
 
+        var remainingFields = MaximumFields - count;
         var fields = new ArrowIpcField[count];
         var names = new HashSet<string>(count, StringComparer.Ordinal);
         for (var index = 0; index < count; index++)
         {
-            fields[index] = ReadField(schema.ReadVectorTable(start, index));
+            fields[index] = ReadField(schema.ReadVectorTable(start, index), 0, false, ref remainingFields);
             if (!names.Add(fields[index].Name))
             {
                 throw new NotSupportedException($"Duplicate Arrow field name '{fields[index].Name}' is not supported.");
@@ -145,13 +146,26 @@ public static partial class ArrowIpc
 
     /// <summary>Reads one supported field description.</summary>
     /// <param name="field">The field table.</param>
+    /// <param name="depth">Number of containing nested fields.</param>
+    /// <param name="insideNested">Whether dictionary encodings are prohibited by a parent.</param>
+    /// <param name="remainingFields">Remaining schema field budget.</param>
     /// <returns>The field description.</returns>
     /// <exception cref="FormatException">The field is malformed.</exception>
     /// <exception cref="NotSupportedException">The field type or encoding is unsupported.</exception>
-    private static ArrowIpcField ReadField(ArrowFlatTable field)
+    private static ArrowIpcField ReadField(ArrowFlatTable field, int depth, bool insideNested, ref int remainingFields)
     {
         var name = field.ReadString(FieldNameField) ?? string.Empty;
         var typeType = field.ReadByte(FieldTypeTypeField);
+        if (IsNestedType(typeType))
+        {
+            return ReadNestedField(field, name, typeType, depth, ref remainingFields);
+        }
+
+        if (insideNested && field.ReadTable(FieldDictionaryField) is not null)
+        {
+            throw new NotSupportedException($"Dictionary encoding within nested Arrow field '{name}' is not supported.");
+        }
+
         var result = ReadPrimitive(field, name, typeType);
         if (field.ReadVector(FieldChildrenField, ArrowFlatTable.OffsetSize).Count != 0)
         {

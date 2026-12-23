@@ -67,7 +67,7 @@ public sealed class ArrowManagedBatch
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, ColumnCount);
         var value = Columns[column][_offset + row];
-        return value is byte[] bytes ? bytes.AsSpan().ToArray() : value;
+        return ArrowIpc.CopyNested(value);
     }
 
     /// <summary>Creates a zero-copy row window, retaining the decoded storage.</summary>

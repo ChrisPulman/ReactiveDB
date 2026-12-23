@@ -37,9 +37,6 @@ public static partial class ArrowIpc
     /// <summary>Byte width of 32-bit value offsets.</summary>
     private const int OffsetWidth = 4;
 
-    /// <summary>Relative index of UTF-8 value bytes after the validity and offsets buffers.</summary>
-    private const int Utf8ValueBuffer = 2;
-
     /// <summary>Byte width of 16-bit integers.</summary>
     private const int ShortWidth = 2;
 
@@ -73,32 +70,10 @@ public static partial class ArrowIpc
         var codec = ReadCodec(batch);
         using var decoder = codec == ZstdCodec ? new ZstdSharp.Decompressor() : null;
         var dataBuffers = new BatchBuffers(batch, buffers, body, codec.HasValue, decoder, budget);
-        var buffer = 0;
+        var reader = new BatchReader(batch, nodes, dataBuffers, dictionaries, ordinal, budget);
         for (var column = 0; column < fields.Length; column++)
         {
-            var field = fields[column];
-            var node = nodes + (column * StructSize);
-            var nullCount = batch.ReadInlineInt64(node + SecondMember);
-            ValidateFieldNode(batch.ReadInlineInt64(node), rows, nullCount, field);
-
-            if (field.IsNullType && !field.DictionaryId.HasValue)
-            {
-                columns[column] = ReadNulls(rows, nullCount, field.Name);
-                continue;
-            }
-
-            var validity = ReadValidity(dataBuffers.Read(buffer), rows, nullCount, field.Name);
-            var data = dataBuffers.Read(buffer + 1);
-            columns[column] = field.ByteWidth switch
-            {
-                _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),
-                ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
-                _ when field.FixedBinaryWidth is { } width => ReadFixedBinary(validity, data, rows, width, field.Name),
-                ArrowIpcField.Utf8Width => ReadVariable(validity, data, dataBuffers.Read(buffer + Utf8ValueBuffer), rows, field.Name, field.LargeOffsets, true),
-                ArrowIpcField.BinaryWidth => ReadVariable(validity, data, dataBuffers.Read(buffer + Utf8ValueBuffer), rows, field.Name, field.LargeOffsets, false),
-                _ => ReadFixedValues(validity, data, rows, field),
-            };
-            buffer += field.BufferCount;
+            columns[column] = reader.Read(fields[column], rows);
         }
 
         return (rows, columns);
@@ -174,14 +149,16 @@ public static partial class ArrowIpc
         var length = batch.ReadInt64(BatchLengthField);
         var (nodes, nodeCount) = batch.ReadVector(BatchNodesField, StructSize);
         var (buffers, bufferCount) = batch.ReadVector(BatchBuffersField, StructSize);
-        var expectedBuffers = 0;
+        var expectedBuffers = 0L;
+        var expectedNodes = 0L;
         foreach (var field in fields)
         {
             expectedBuffers += field.BufferCount;
+            expectedNodes += field.NodeCount;
         }
 
         if (length is < 0 or > MaximumBatchRows
-            || nodeCount != fields.Length
+            || nodeCount != expectedNodes
             || bufferCount != expectedBuffers
             || batch.ReadVector(BatchVariadicField, sizeof(long)).Count != 0)
         {

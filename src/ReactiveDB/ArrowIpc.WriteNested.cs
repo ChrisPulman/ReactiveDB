@@ -1,0 +1,196 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers.Binary;
+
+namespace ReactiveDB;
+
+/// <summary>Writes nested Arrow field buffers in schema order.</summary>
+public static partial class ArrowIpc
+{
+    /// <summary>Writes a nested field and all its descendants in preorder.</summary>
+    /// <param name="values">Snapshotted field values.</param>
+    /// <param name="field">Field layout.</param>
+    /// <param name="body">Record body.</param>
+    /// <param name="buffers">Buffer offset and length pairs.</param>
+    /// <param name="nodes">Node length and null count pairs.</param>
+    /// <param name="node">Next node ordinal.</param>
+    private static void WriteNested(ReadOnlySpan<object?> values, in ArrowIpcField field, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+    {
+        var ordinal = node;
+        node++;
+        nodes[ordinal * PairWords] = values.Length;
+        nodes[(ordinal * PairWords) + 1] = WriteValidity(values, body, buffers, out _);
+        var layout = field.Nested!;
+        if (layout.Kind == StructType)
+        {
+            WriteStructChildren(values, layout.Children, body, buffers, nodes, ref node);
+            return;
+        }
+
+        var flattened = FlattenNestedList(values, layout, body, buffers);
+        WriteNestedChild(flattened, layout.Children[0], body, buffers, nodes, ref node);
+    }
+
+    /// <summary>Flattens list values and writes their offsets.</summary>
+    /// <param name="values">List values.</param>
+    /// <param name="layout">List layout.</param>
+    /// <param name="body">Record body.</param>
+    /// <param name="buffers">Buffer descriptors.</param>
+    /// <returns>Flattened child values.</returns>
+    /// <exception cref="InvalidDataException">The child length exceeds the batch limit.</exception>
+    private static object?[] FlattenNestedList(ReadOnlySpan<object?> values, ArrowChildLayout layout, MemoryStream body, List<long> buffers)
+    {
+        var count = CountListItems(values, layout);
+        var fixedSize = layout.Kind == FixedSizeListType;
+        var flattened = new object?[count];
+        var position = 0;
+        if (fixedSize)
+        {
+            foreach (var value in values)
+            {
+                if (value is object?[] items)
+                {
+                    items.AsSpan().CopyTo(flattened.AsSpan(position, layout.Size));
+                }
+
+                position += layout.Size;
+            }
+
+            return flattened;
+        }
+
+        var offsetWidth = layout.Kind == LargeListType ? sizeof(long) : sizeof(int);
+        var offsets = ReserveBuffer(body, buffers, checked((values.Length + 1) * offsetWidth));
+        for (var row = 0; row < values.Length; row++)
+        {
+            if (values[row] is object?[] items)
+            {
+                items.AsSpan().CopyTo(flattened.AsSpan(position));
+                position += items.Length;
+            }
+
+            var offset = offsets.Slice((row + 1) * offsetWidth, offsetWidth);
+            if (offsetWidth == sizeof(long))
+            {
+                BinaryPrimitives.WriteInt64LittleEndian(offset, position);
+            }
+            else
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(offset, position);
+            }
+        }
+
+        return flattened;
+    }
+
+    /// <summary>Writes all struct child columns.</summary>
+    /// <param name="values">Struct values.</param>
+    /// <param name="children">Child fields.</param>
+    /// <param name="body">Record body.</param>
+    /// <param name="buffers">Buffer descriptors.</param>
+    /// <param name="nodes">Node descriptors.</param>
+    /// <param name="node">Next node ordinal.</param>
+    private static void WriteStructChildren(ReadOnlySpan<object?> values, ArrowIpcField[] children, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+    {
+            foreach (var child in children)
+            {
+                var column = new object?[values.Length];
+                for (var row = 0; row < values.Length; row++)
+                {
+                    if (values[row] is Dictionary<string, object?> record)
+                    {
+                        _ = record.TryGetValue(child.Name, out column[row]);
+                    }
+                }
+
+                WriteNestedChild(column, child, body, buffers, nodes, ref node);
+            }
+    }
+
+    /// <summary>Writes a child field and advances the node ordinal.</summary>
+    /// <param name="values">Flattened child values.</param>
+    /// <param name="field">Child field layout.</param>
+    /// <param name="body">Record body.</param>
+    /// <param name="buffers">Buffer offset and length pairs.</param>
+    /// <param name="nodes">Node length and null count pairs.</param>
+    /// <param name="node">Next node ordinal.</param>
+    private static void WriteNestedChild(ReadOnlySpan<object?> values, in ArrowIpcField field, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+    {
+        if (field.Nested is not null)
+        {
+            WriteNested(values, field, body, buffers, nodes, ref node);
+            return;
+        }
+
+        var ordinal = node;
+        node++;
+        nodes[ordinal * PairWords] = values.Length;
+        nodes[(ordinal * PairWords) + 1] = WriteColumn(values, ExportType(field), body, buffers, field);
+    }
+
+    /// <summary>Checks the flattened length before allocating the child column.</summary>
+    /// <param name="values">List slots.</param>
+    /// <param name="layout">Parent layout.</param>
+    /// <returns>Number of child values.</returns>
+    /// <exception cref="InvalidDataException">The child exceeds the batch limit.</exception>
+    private static int CountListItems(ReadOnlySpan<object?> values, ArrowChildLayout layout)
+    {
+        var count = (long)values.Length * layout.Size;
+        if (layout.Kind != FixedSizeListType)
+        {
+            foreach (var value in values)
+            {
+                if (value is object?[] items)
+                {
+                    count += items.Length;
+                }
+            }
+        }
+
+        return count <= MaximumBatchRows ? (int)count : throw new InvalidDataException("Nested child length exceeds the supported record batch limit.");
+    }
+
+    /// <summary>Shared column writer for row batches and managed windows.</summary>
+    private sealed partial class WriteOutput
+    {
+        /// <summary>Counts the physical nodes needed by a record batch.</summary>
+        /// <param name="fields">Optional logical schema.</param>
+        /// <param name="count">Top-level column count.</param>
+        /// <returns>Total schema nodes.</returns>
+        private static int CountNodes(ArrowIpcField[]? fields, int count)
+        {
+            if (fields is not null)
+            {
+                foreach (var field in fields)
+                {
+                    count += field.NodeCount - 1;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>Appends a column and its descendants in schema order.</summary>
+        /// <param name="index">Root column ordinal.</param>
+        /// <param name="values">Visible values.</param>
+        /// <param name="body">Payload.</param>
+        /// <param name="buffers">Buffer descriptors.</param>
+        /// <param name="nodes">Node descriptors.</param>
+        /// <param name="node">Next free node ordinal.</param>
+        private void AppendNode(int index, ReadOnlySpan<object?> values, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+        {
+            if (descriptors?[index].Nested is not null)
+            {
+                WriteNested(values, descriptors[index], body, buffers, nodes, ref node);
+                return;
+            }
+
+            var offset = node * PairWords;
+            node++;
+            nodes[offset] = values.Length;
+            nodes[offset + 1] = AppendColumn(index, values, body, buffers);
+        }
+    }
+}

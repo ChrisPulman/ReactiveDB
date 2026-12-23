@@ -12,9 +12,11 @@ public static partial class ArrowIpc
     /// <summary>Resolves selected columns before writing the first byte.</summary>
     /// <param name="columns">Output schema.</param>
     /// <param name="encoding">Optional dictionary policy.</param>
+    /// <param name="fields">Optional field descriptors.</param>
     /// <returns>Per-column encoders for this export only.</returns>
     /// <exception cref="ArgumentException">A selected column is absent.</exception>
-    private static DictionaryColumn?[]? BindDictionaries(KeyValuePair<string, Type>[] columns, ArrowDictionaryEncoding? encoding)
+    /// <exception cref="NotSupportedException">A nested field was selected for dictionary encoding.</exception>
+    private static DictionaryColumn?[]? BindDictionaries(KeyValuePair<string, Type>[] columns, ArrowDictionaryEncoding? encoding, ArrowIpcField[]? fields)
     {
         if (encoding is null)
         {
@@ -25,10 +27,17 @@ public static partial class ArrowIpc
         var result = new DictionaryColumn?[columns.Length];
         for (var index = 0; index < columns.Length; index++)
         {
-            if (names.Remove(columns[index].Key))
+            if (!names.Remove(columns[index].Key))
             {
-                result[index] = new(encoding.MaxEntriesPerColumn, encoding.IndexWidth);
+                continue;
             }
+
+            if (fields?[index].Nested is not null)
+            {
+                throw new NotSupportedException("Dictionary encoding is unavailable for nested fields.");
+            }
+
+            result[index] = new(encoding.MaxEntriesPerColumn, encoding.IndexWidth);
         }
 
         if (names.Count != 0)
