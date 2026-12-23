@@ -24,6 +24,12 @@ internal static class OrcFooterWriter
     /// <summary>Sixth protobuf field.</summary>
     private const int Sixth = 6;
 
+    /// <summary>Footer field identifying the calendar used by date and timestamp values.</summary>
+    private const int CalendarField = 11;
+
+    /// <summary>ORC proleptic Gregorian calendar matching the .NET date representation.</summary>
+    private const ulong ProlepticGregorian = 2;
+
     /// <summary>Root struct kind.</summary>
     private const ulong StructKind = 12;
 
@@ -59,6 +65,7 @@ internal static class OrcFooterWriter
         }
 
         OrcWire.Integer(footer, Sixth, rows);
+        OrcWire.Integer(footer, CalendarField, ProlepticGregorian);
         return footer.WrittenMemory;
     }
 

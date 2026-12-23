@@ -72,4 +72,16 @@ The writer encodes rows as they arrive. It reduces the requested stripe size whe
 
 Null required arguments raise `ArgumentNullException`. Invalid schema and destination arguments raise `ArgumentException` or a subtype, and numeric bounds raise `ArgumentOutOfRangeException`. A null row, incorrect width, wrong CLR type or invalid scalar value raises `InvalidDataException`. Cancellation is passed to enumeration and output. A token canceled before the operation starts writes nothing. Later cancellation, invalid input or an output failure can leave a partial destination. Discard it unless the write completes successfully. The writer does not roll back bytes already written.
 
+## Calendar and interoperability
+
+The footer explicitly declares the proleptic Gregorian calendar used by .NET. This matters for dates before the Gregorian reform. Without that marker, a reader assuming a Julian/Gregorian cutover can display a different date.
+
+Apache ORC Java 2.3.1 read files written with every supported compression setting. The check used two stripes, a null row, a UTF-8 string spanning several blocks, binary values, a negative decimal, an encoded fractional timestamp and dates in 1500 and 1501. With the Java process set to UTC, the first date was `1500-01-01` in each file. To inspect another export, run the following command with the Apache ORC tools JAR.
+
+```sh
+java -Duser.timezone=UTC -jar orc-tools-2.3.1-uber.jar data export.orc
+```
+
+For the reverse direction, `OrcApacheInteropTests` embeds an Apache ORC Java 2.3.1 file with zlib compression, row indexes and the schema `struct<sensor:bigint,site:string,active:boolean,samples:array<int>,day:date>`. It exercises a list with a null child, an empty list, a null list and a historical date. The test runs without a Java installation.
+
 The output uses ORC 0.12, DIRECT encoding, and no indexes. Export supports the flat kinds in the table, not nested ORC types. Validate interoperability with the readers and features required by your application. For supported reading, projection, value mappings and reader limits, see [Reading ORC data](OrcInterchange.md).
