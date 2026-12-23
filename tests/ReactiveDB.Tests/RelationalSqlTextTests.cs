@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Data;
+using System.Data.Common;
 
 namespace ReactiveDB.Tests;
 
@@ -34,6 +35,41 @@ public sealed class RelationalSqlTextTests
         await Assert.That(connection.Commands[0].CommandText).IsEqualTo(Sql);
         await Assert.That(connection.Commands[0].Parameters[Parameter].Value).IsEqualTo(Value);
         await Assert.That(connection.Disposed).IsTrue();
+    }
+
+    /// <summary>An abandoned query is canceled before its reader closes, and a completed query is not.</summary>
+    /// <param name="abandon">Whether to stop after the first row.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task CancelsAbandonedQueries(bool abandon)
+    {
+        var table = new DataTable();
+        _ = table.Columns.Add(nameof(Value), typeof(int));
+        _ = table.Rows.Add(Value);
+        var projected = new RecordingConnection { Results = table };
+        await foreach (var value in new RelationalDatabase(() => projected).QuerySqlAsync(Sql, null, static record => record.GetInt32(0), CancellationToken.None))
+        {
+            await Assert.That(value).IsEqualTo(Value);
+            if (abandon)
+            {
+                break;
+            }
+        }
+
+        var detached = new RecordingConnection { Results = table };
+        await foreach (var row in new RelationalDatabase(() => detached).QueryAsync(static command => command.CommandText = Sql, null, CancellationToken.None))
+        {
+            await Assert.That(row.Count).IsEqualTo(1);
+            if (abandon)
+            {
+                break;
+            }
+        }
+
+        await Assert.That(projected.Events.Contains(nameof(DbCommand.Cancel))).IsEqualTo(abandon);
+        await Assert.That(detached.Events.Contains(nameof(DbCommand.Cancel))).IsEqualTo(abandon);
     }
 
     /// <summary>Commands bind values, return the provider count and release their connection.</summary>

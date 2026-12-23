@@ -144,21 +144,30 @@ public sealed partial class RelationalSession
     {
         cancellationToken.ThrowIfCancellationRequested();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (true)
+        var completed = false;
+        try
         {
-            session?.EnsureValid(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            while (true)
             {
-                yield break;
-            }
+                session?.EnsureValid(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    completed = true;
+                    yield break;
+                }
 
-            session?.EnsureValid(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            var row = project(reader);
-            cancellationToken.ThrowIfCancellationRequested();
-            session?.EnsureValid(true);
-            yield return row;
+                session?.EnsureValid(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                var row = project(reader);
+                cancellationToken.ThrowIfCancellationRequested();
+                session?.EnsureValid(true);
+                yield return row;
+            }
+        }
+        finally
+        {
+            CancelAbandoned(command, session, completed);
         }
     }
 
@@ -176,19 +185,29 @@ public sealed partial class RelationalSession
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         var names = ResultNames(reader);
 
-        while (true)
+        var completed = false;
+        try
         {
-            session?.EnsureValid(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            while (true)
             {
-                yield break;
-            }
+                session?.EnsureValid(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    completed = true;
+                    yield break;
+                }
 
-            session?.EnsureValid(false);
-            var row = await ReadValuesAsync(reader, names, cancellationToken).ConfigureAwait(false);
-            session?.EnsureValid(true);
-            yield return row;
+                session?.EnsureValid(false);
+                var row = await ReadValuesAsync(reader, names, cancellationToken).ConfigureAwait(false);
+
+                session?.EnsureValid(true);
+                yield return row;
+            }
+        }
+        finally
+        {
+            CancelAbandoned(command, session, completed);
         }
     }
 
@@ -267,6 +286,20 @@ public sealed partial class RelationalSession
         }
 
         return row;
+    }
+
+    /// <summary>Cancels a query whose rows are not all needed, because closing its reader would otherwise receive the rest.</summary>
+    /// <param name="command">Executed query.</param>
+    /// <param name="session">Owning session. A query in a transaction continues, because a cancellation can invalidate the transaction.</param>
+    /// <param name="completed">Whether every row was read.</param>
+    private static void CancelAbandoned(DbCommand command, RelationalSession? session, bool completed)
+    {
+        if (completed || session?._transaction is not null)
+        {
+            return;
+        }
+
+        command.Cancel();
     }
 
     /// <summary>Releases a suspended batch command before the transaction rolls back.</summary>

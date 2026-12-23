@@ -73,7 +73,7 @@ public static class PrintQueryExample
 }
 ```
 
-`ExecuteAsync(configure, parameters, cancellationToken)` returns the provider's affected-row count. Query enumeration holds the reader, command, and connection until completion or disposal. `await foreach` disposes the enumerator on `break` or exceptions; manually obtained enumerators must also be disposed. Queries execute when enumerated. For example, a caller can pass `static command => command.CommandText = "SELECT 1 AS value"` as the configure argument and null parameters.
+`ExecuteAsync(configure, parameters, cancellationToken)` returns the provider's affected-row count. Query enumeration holds the reader, command, and connection until completion or disposal. `await foreach` disposes the enumerator on `break` or exceptions, and stopping early outside a transaction cancels the command so that the provider does not receive the remaining rows; manually obtained enumerators must also be disposed. Queries execute when enumerated. For example, a caller can pass `static command => command.CommandText = "SELECT 1 AS value"` as the configure argument and null parameters.
 
 Applications that run statements written by their own users, such as query editors, can use `ExecuteSqlAsync(sql, parameters, cancellationToken)` and `QuerySqlAsync<T>(sql, parameters, project, cancellationToken)`. These methods run the text exactly as supplied, with the connection's permissions. Never build that text from other input; bind values as parameters.
 
