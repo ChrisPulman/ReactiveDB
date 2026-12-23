@@ -153,6 +153,14 @@ describe the supported literal forms and comparison rules.
 
 R18 now reuses validated integer primary-key bindings for repeated SQL text on the same table layout. The cache uses weak references to SQL and layout identities. Each query captures its own immutable row index. [Point-cache tests](../tests/ReactiveDB.Tests/SqlPointCacheTests.cs) cover concurrent readers, schema changes and snapshot isolation. Performance evidence is limited to the measured workloads and does not close the vectorized operator matrix.
 
+### Local CSV input (R19)
+
+[Rooted file scans](SqlFileQueries.md) support custom quotes, null markers,
+logical preambles, explicit sampling limits and full-file inference.
+Callers can observe skipped width and conversion failures per file without
+receiving field contents. Malformed quoting remains fatal. Persistent reject
+tables and remote file access remain open.
+
 ### Interoperability boundary
 
 - [SQLite access](SqliteAccess.md) adds signed rowid seeks, inclusive ranges and physical secondary index scans. Live connections expose ordered index, index-column and foreign-key metadata. [Index seeks](SqliteIndexSeeks.md) support prefixes and ranges on explicit column indexes.

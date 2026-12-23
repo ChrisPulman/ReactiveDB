@@ -107,7 +107,7 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
         }
 
         await using var stream = Open(path);
-        return await DecodeAsync(stream, true, token).ConfigureAwait(false);
+        return await DecodeAsync(stream, true, path, token).ConfigureAwait(false);
     }
 
     /// <summary>Formats a root-relative portable file name.</summary>
@@ -136,11 +136,18 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     /// <summary>Opens the matching managed decoder.</summary>
     /// <param name="stream">Local input.</param>
     /// <param name="schemaOnly">Whether the caller only needs the schema.</param>
+    /// <param name="path">Canonical input path.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Ordered fields and an optional data stream.</returns>
-    private ValueTask<SqlFileData> DecodeAsync(Stream stream, bool schemaOnly, CancellationToken token) => function switch
+    private ValueTask<SqlFileData> DecodeAsync(Stream stream, bool schemaOnly, string path, CancellationToken token) => function switch
     {
-        "read_csv" or "read_csv_auto" => SqlFileCsv.ReadAsync(stream, options, token, schemaOnly),
+        "read_csv" or "read_csv_auto" => SqlFileCsv.ReadAsync(
+            stream,
+            options,
+            token,
+            schemaOnly,
+            schemaOnly ? null : limits.CsvRejected,
+            !schemaOnly && limits.CsvRejected is not null ? Relative(path) : null),
         "read_parquet" or "parquet_scan" => SqlFileParquet.ReadAsync(stream, token),
         "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, function == "read_ndjson_objects", token)),
         _ => SqlFileJson.ReadAsync(stream, token, schemaOnly, function.StartsWith("read_ndjson", StringComparison.Ordinal)),
@@ -155,7 +162,7 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     private async IAsyncEnumerable<object?[]> Read(string path, SqlFileData schema, [EnumeratorCancellation] CancellationToken token)
     {
         await using var stream = Open(path);
-        var data = await DecodeAsync(stream, false, token).ConfigureAwait(false);
+        var data = await DecodeAsync(stream, false, path, token).ConfigureAwait(false);
         await using var rows = data.Rows.GetAsyncEnumerator(token);
         if (!schema.Names.AsSpan().SequenceEqual(data.Names) || !schema.Types.AsSpan().SequenceEqual(data.Types))
         {
