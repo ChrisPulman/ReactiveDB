@@ -87,7 +87,7 @@ internal static class SqlMapType
                 values[i] = ConvertComponent(value, map[i].Value, i, false);
             }
 
-            return SqlMap.Create(keys, values, true);
+            return SqlMap.FromConverted(keys, values);
         }
     }
 

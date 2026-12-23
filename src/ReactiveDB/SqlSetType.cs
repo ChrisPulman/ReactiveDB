@@ -69,9 +69,9 @@ internal static class SqlSetType
     /// <returns>Conversion to the shared representation.</returns>
     internal static Func<object, object?> Converter(string target)
     {
-        if (target.EndsWith(']'))
+        if (target.EndsWith(']') || SqlSetMap.IsMap(target))
         {
-            return new SqlColumn($"item {SqlOrigin.Resolve(target)}", [], []).ConvertValue;
+            return new SqlColumn($"item {SqlOrigin.Resolve(target)}", [], [], 0, true).ConvertValue;
         }
 
         var type = SqlTypeInfo.Describe(target);
@@ -121,7 +121,7 @@ internal static class SqlSetType
     /// <returns>Whether implicit promotion is permitted.</returns>
     private static bool Compatible(string left, string right)
     {
-        if (left.EndsWith(']') || SqlSetStruct.IsStruct(left))
+        if (left.EndsWith(']') || SqlSetStruct.IsStruct(left) || SqlSetMap.IsMap(left))
         {
             return true;
         }
@@ -144,6 +144,11 @@ internal static class SqlSetType
         if (SqlSetStruct.IsStruct(left) && SqlSetStruct.IsStruct(right))
         {
             return SqlSetStruct.Common(left, right);
+        }
+
+        if (SqlSetMap.IsMap(left) && SqlSetMap.IsMap(right))
+        {
+            return SqlSetMap.Common(left, right);
         }
 
         var a = SqlTypeInfo.Describe(SqlOrigin.Resolve(left));
