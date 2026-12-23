@@ -16,7 +16,7 @@ public static partial class IcebergTable
     /// <param name="snapshot">Selected snapshot.</param>
     /// <param name="resolver">Caller-controlled stream resolver.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
-    /// <returns>Live Parquet descriptors.</returns>
+    /// <returns>Live data descriptors.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static IAsyncEnumerable<IcebergDataFile> ReadDataFilesAsync(
         IcebergSnapshot snapshot,
@@ -43,7 +43,7 @@ public static partial class IcebergTable
         return ReadDataFilesCoreAsync(snapshot, resolver, readRecords, cancellationToken);
     }
 
-    /// <summary>Reads Parquet rows from a selected snapshot through caller-controlled streams.</summary>
+    /// <summary>Reads Parquet, Avro and ORC rows from a selected snapshot through caller-controlled streams.</summary>
     /// <param name="snapshot">Selected snapshot.</param>
     /// <param name="resolver">Resolver for manifest and data streams, disposed after use.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
@@ -55,21 +55,29 @@ public static partial class IcebergTable
     {
         await foreach (var file in ReadDataFilesAsync(snapshot, resolver, cancellationToken).ConfigureAwait(false))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             await using var stream = await resolver(file.Path, cancellationToken).ConfigureAwait(false);
-            await foreach (var row in Parquet.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
+            var rows = file.Format switch
+            {
+                IcebergFileFormat.Avro => AvroFile.ReadLogicalAsync(stream, cancellationToken),
+                IcebergFileFormat.Orc => OrcFile.ReadAsync(stream, cancellationToken),
+                _ => Parquet.ReadAsync(stream, cancellationToken),
+            };
+
+            await foreach (var row in rows.ConfigureAwait(false))
             {
                 yield return row;
             }
         }
     }
 
-    /// <summary>Enumerates live Parquet files, rejecting delete manifests and unsupported formats.</summary>
+    /// <summary>Enumerates live data files, rejecting delete manifests and unsupported formats.</summary>
     /// <param name="snapshot">Selected snapshot.</param>
     /// <param name="resolver">Opens opaque metadata paths; returned streams are disposed after use.</param>
     /// <param name="readRecords">Avro object container record decoder.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>Live data file descriptors.</returns>
-    /// <exception cref="NotSupportedException">Deletes or non-Parquet files are present.</exception>
+    /// <exception cref="NotSupportedException">Deletes or unknown formats are present.</exception>
     /// <exception cref="FormatException">A manifest field is invalid or a live path repeats.</exception>
     private static async IAsyncEnumerable<IcebergDataFile> ReadDataFilesCoreAsync(
         IcebergSnapshot snapshot,
@@ -77,6 +85,7 @@ public static partial class IcebergTable
         Func<Stream, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> readRecords,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var manifests = new List<string>();
         await using (var list = await resolver(snapshot.ManifestList, cancellationToken).ConfigureAwait(false))
         {
@@ -128,7 +137,7 @@ public static partial class IcebergTable
     /// <param name="entry">Manifest entry.</param>
     /// <returns>Live data descriptor or null.</returns>
     /// <exception cref="FormatException">The entry is malformed.</exception>
-    /// <exception cref="NotSupportedException">Deletes or a non-Parquet format are present.</exception>
+    /// <exception cref="NotSupportedException">Deletes or an unsupported format are present.</exception>
     private static IcebergDataFile? LiveFile(IReadOnlyDictionary<string, object?> entry)
     {
         var status = ManifestInteger(entry, "status");
@@ -143,12 +152,29 @@ public static partial class IcebergTable
         }
 
         ValidateManifestContent(file);
-        if (!ManifestText(file, "file_format").Equals("PARQUET", StringComparison.OrdinalIgnoreCase))
+        var format = DataFormat(ManifestText(file, "file_format"));
+        return new(ManifestText(file, "file_path"), ManifestInteger(file, "record_count"), ManifestInteger(file, "file_size_in_bytes")) { Format = format };
+    }
+
+    /// <summary>Uses only the manifest encoding, independently of the resolver key.</summary>
+    /// <param name="value">Manifest file format.</param>
+    /// <returns>Supported row decoder format.</returns>
+    /// <exception cref="NotSupportedException">The data file format is unsupported.</exception>
+    private static IcebergFileFormat DataFormat(string value)
+    {
+        if (value.Equals("PARQUET", StringComparison.OrdinalIgnoreCase))
         {
-            throw new NotSupportedException("Only Parquet Iceberg data files are supported.");
+            return IcebergFileFormat.Parquet;
         }
 
-        return new(ManifestText(file, "file_path"), ManifestInteger(file, "record_count"), ManifestInteger(file, "file_size_in_bytes"));
+        if (value.Equals("AVRO", StringComparison.OrdinalIgnoreCase))
+        {
+            return IcebergFileFormat.Avro;
+        }
+
+        return value.Equals("ORC", StringComparison.OrdinalIgnoreCase)
+            ? IcebergFileFormat.Orc
+            : throw new NotSupportedException("Unsupported Iceberg data file format.");
     }
 
     /// <summary>Reads a nonnegative manifest integer.</summary>

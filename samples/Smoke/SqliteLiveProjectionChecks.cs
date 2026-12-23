@@ -72,6 +72,9 @@ internal static class SqliteLiveProjectionChecks
         /// <inheritdoc />
         public override ConnectionState State => _state;
 
+        /// <summary>Gets the optional result reader factory for multi-result checks.</summary>
+        internal Func<CommandBehavior, DbDataReader>? ReaderFactory { get; init; }
+
         /// <summary>Gets or sets the executed command text.</summary>
         internal string? LastCommand { get; set; }
 
@@ -139,6 +142,11 @@ internal static class SqliteLiveProjectionChecks
         protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
         {
             owner.LastCommand = CommandText;
+            if (owner.ReaderFactory is { } factory)
+            {
+                return factory(behavior);
+            }
+
             var table = new DataTable();
             _ = table.Columns.Add("id", typeof(long));
             _ = table.Columns.Add("status", typeof(string));
