@@ -134,7 +134,7 @@ public static partial class OrcFile
             const int date = 15;
             return type.Kind switch
             {
-                <= doubleKind or date => NumericValues(type.Kind, streams.Get(1), count, streams.V2, token),
+                <= doubleKind or date => NumericValues(type, streams, count, token),
                 timestamp or MaximumKind => TimestampValues(type.Kind, streams, count, token),
                 decimalKind => DecimalValues(streams, count, token),
                 StructKind => Structure(type, count, depth),
