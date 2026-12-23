@@ -141,7 +141,7 @@ internal sealed class NativeSession : IDataSession
     }
 
     /// <inheritdoc/>
-    public string SelectSql(CatalogItem relation, int limit) => $"SELECT * FROM {QualifiedName(relation)} LIMIT {limit};";
+    public string SelectSql(CatalogItem relation) => $"SELECT * FROM {QualifiedName(relation)};";
 
     /// <inheritdoc/>
     public async ValueTask<long> ImportAsync(string table, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken)

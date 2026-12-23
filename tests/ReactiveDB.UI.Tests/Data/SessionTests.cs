@@ -13,6 +13,9 @@ public sealed class SessionTests
     private const string Setup =
         "CREATE TABLE items(id INTEGER, name VARCHAR(20)); INSERT INTO items VALUES (1, 'one'), (2, NULL);";
 
+    /// <summary>Rows of the table as compact text.</summary>
+    private const string Rows = "1|one;2|NULL";
+
     /// <summary>Table created by the script.</summary>
     private const string Table = "items";
 
@@ -37,7 +40,7 @@ public sealed class SessionTests
 
         await Assert.That(() => SourceFactory.OpenDatabaseAsync(path, true, CancellationToken.None)).Throws<IOException>();
         await using var reopened = await SourceFactory.OpenPathAsync(path, CancellationToken.None);
-        await Assert.That(await SessionReader.TextAsync(reopened, "SELECT * FROM items ORDER BY id")).IsEqualTo("1|one;2|NULL");
+        await Assert.That(await SessionReader.TextAsync(reopened, "SELECT * FROM items ORDER BY id")).IsEqualTo(Rows);
         await Assert.That(await SessionReader.TextAsync(reopened, "CREATE VIEW named AS SELECT name FROM items")).StartsWith("affected");
         var schema = (await SessionReader.ItemsAsync(reopened, null))["main"];
         var relations = await SessionReader.ItemsAsync(reopened, schema);
@@ -45,7 +48,7 @@ public sealed class SessionTests
         await Assert.That(relations["named"].Kind).IsEqualTo(CatalogKind.View);
         var table = relations[Table];
         await Assert.That(string.Join(',', (await SessionReader.ItemsAsync(reopened, table)).Keys)).IsEqualTo("id,name");
-        await Assert.That(await SessionReader.TextAsync(reopened, reopened.SelectSql(table, 1))).IsEqualTo("1|one");
+        await Assert.That(await SessionReader.TextAsync(reopened, reopened.SelectSql(table))).IsEqualTo(Rows);
     }
 
     /// <summary>Missing databases are reported instead of being created.</summary>
@@ -94,13 +97,13 @@ public sealed class SessionTests
 
         await using var reopened = await SourceFactory.OpenPathAsync(path, CancellationToken.None);
         await Assert.That(reopened.Adapter).IsEqualTo("SQLite");
-        await Assert.That(await SessionReader.TextAsync(reopened, "SELECT * FROM items ORDER BY id")).IsEqualTo("1|one;2|NULL");
+        await Assert.That(await SessionReader.TextAsync(reopened, "SELECT * FROM items ORDER BY id")).IsEqualTo(Rows);
         var schema = (await SessionReader.ItemsAsync(reopened, null)).GetAt(0).Value;
         var relations = await SessionReader.ItemsAsync(reopened, schema);
         await Assert.That(relations["v"].Kind).IsEqualTo(CatalogKind.View);
         var table = relations[Table];
         await Assert.That((await SessionReader.ItemsAsync(reopened, table)).Keys).Contains("name");
-        await Assert.That(await SessionReader.TextAsync(reopened, reopened.SelectSql(table, 1))).IsEqualTo("1|one");
+        await Assert.That(await SessionReader.TextAsync(reopened, reopened.SelectSql(table))).IsEqualTo(Rows);
     }
 
     /// <summary>Imports keep every portable type in ReactiveDB and SQLite.</summary>

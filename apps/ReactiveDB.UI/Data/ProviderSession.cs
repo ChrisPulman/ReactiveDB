@@ -65,11 +65,9 @@ internal sealed class ProviderSession(ProviderDialect dialect, string connection
     }
 
     /// <inheritdoc/>
-    public string SelectSql(CatalogItem relation, int limit)
-    {
-        var target = relation.Schema is { } schema ? $"{dialect.Quote(schema)}.{dialect.Quote(relation.Name)}" : dialect.Quote(relation.Name);
-        return dialect.UsesTop ? $"SELECT TOP ({limit}) * FROM {target};" : $"SELECT * FROM {target} LIMIT {limit};";
-    }
+    public string SelectSql(CatalogItem relation) => relation.Schema is { } schema
+        ? $"SELECT * FROM {dialect.Quote(schema)}.{dialect.Quote(relation.Name)};"
+        : $"SELECT * FROM {dialect.Quote(relation.Name)};";
 
     /// <inheritdoc/>
     public async ValueTask<long> ImportAsync(string table, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken)

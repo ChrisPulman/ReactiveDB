@@ -108,6 +108,6 @@ public sealed class TableTests
         await using var session = await SourceFactory.OpenPathAsync(path, CancellationToken.None);
         var items = await SessionReader.ItemsAsync(session, null);
         await Assert.That(items.Count).IsEqualTo(1);
-        return await SessionReader.TextAsync(session, session.SelectSql(items.GetAt(0).Value, int.MaxValue));
+        return await SessionReader.TextAsync(session, session.SelectSql(items.GetAt(0).Value));
     }
 }

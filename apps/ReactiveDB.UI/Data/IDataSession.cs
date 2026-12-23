@@ -37,13 +37,12 @@ internal interface IDataSession : IAsyncDisposable
     /// <returns>The final result.</returns>
     ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken);
 
-    /// <summary>Creates a query that reads a bounded page from a relation.</summary>
+    /// <summary>Creates a query that reads a relation.</summary>
     /// <param name="relation">Table or view.</param>
-    /// <param name="limit">Maximum rows.</param>
     /// <returns>SQL in the dialect of the source.</returns>
-    string SelectSql(CatalogItem relation, int limit);
+    string SelectSql(CatalogItem relation);
 
-    /// <summary>Creates a table and stores every row in one transaction.</summary>
+    /// <summary>Creates a table and stores every row. A failed import leaves no table.</summary>
     /// <param name="table">Requested table name.</param>
     /// <param name="rows">Typed rows.</param>
     /// <param name="progress">Receives the number of rows staged so far.</param>

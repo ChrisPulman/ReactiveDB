@@ -31,7 +31,7 @@ public sealed class FileTests
         await using var session = await SourceFactory.OpenPathAsync(path, CancellationToken.None);
         var table = (await SessionReader.ItemsAsync(session, null)).GetAt(0).Value;
         await Assert.That(string.Join(',', (await SessionReader.ItemsAsync(session, table)).Keys)).IsEqualTo("id,name,price");
-        await Assert.That(await SessionReader.TextAsync(session, session.SelectSql(table, 1))).IsEqualTo("1|one|1.5");
+        await Assert.That(await SessionReader.TextAsync(session, session.SelectSql(table))).IsEqualTo("1|one|1.5;2|NULL|2.5;3|three, \"3\"|3.5");
         var source = FileFormats.SqlSource(table.Name) ?? table.Name;
         await Assert.That(await SessionReader.TextAsync(session, $"SELECT name FROM {source} WHERE id = 3 LIMIT 5")).IsEqualTo("three, \"3\"");
     }

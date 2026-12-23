@@ -25,7 +25,7 @@ internal static class ImportRows
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
-        var result = await source.ExecuteAsync(source.SelectSql(relation, int.MaxValue), cancellationToken).ConfigureAwait(false);
+        var result = await source.ExecuteAsync(source.SelectSql(relation), cancellationToken).ConfigureAwait(false);
         var shape = await RowShape.InferAsync(result.Rows!, cancellationToken).ConfigureAwait(false);
         return shape.Names.Length == 0
             ? throw new InvalidDataException($"'{relation.Name}' contains no rows, so its columns are unknown.")

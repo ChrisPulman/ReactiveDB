@@ -90,7 +90,7 @@ internal sealed class FileSession : IDataSession
     }
 
     /// <inheritdoc/>
-    public string SelectSql(CatalogItem relation, int limit) => $"SELECT * FROM {FileFormats.SqlSource(relation.Name) ?? relation.Name} LIMIT {limit};";
+    public string SelectSql(CatalogItem relation) => $"SELECT * FROM {FileFormats.SqlSource(relation.Name) ?? relation.Name};";
 
     /// <inheritdoc/>
     public ValueTask<long> ImportAsync(string table, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken) =>

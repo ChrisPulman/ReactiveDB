@@ -18,9 +18,6 @@ namespace ReactiveDB.UI.Views;
 /// <param name="dialogs">Dialog host.</param>
 internal sealed class SourceActions(SettingsStore settings, WorkTracker work, ExplorerView explorer, QueryTabs tabs, DialogHost dialogs)
 {
-    /// <summary>Rows selected when a relation is opened.</summary>
-    private const int RelationRows = 1000;
-
     /// <summary>Height of the value viewer.</summary>
     private const double InspectorHeight = 260;
 
@@ -164,7 +161,7 @@ internal sealed class SourceActions(SettingsStore settings, WorkTracker work, Ex
             return;
         }
 
-        AddQuery(node.Session, node.Session.SelectSql(relation, RelationRows), relation.Name).Run();
+        AddQuery(node.Session, node.Session.SelectSql(relation), relation.Name).Run();
     }
 
     /// <summary>Opens files supplied by the command line, a drop or the operating system.</summary>

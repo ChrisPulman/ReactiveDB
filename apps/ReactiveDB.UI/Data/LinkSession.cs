@@ -79,7 +79,7 @@ internal sealed class LinkSession : IDataSession
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public string SelectSql(CatalogItem relation, int limit) => StarterSql;
+    public string SelectSql(CatalogItem relation) => StarterSql;
 
     /// <inheritdoc/>
     public ValueTask<long> ImportAsync(string table, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken) =>

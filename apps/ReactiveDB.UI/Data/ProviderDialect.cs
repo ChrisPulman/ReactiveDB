@@ -19,7 +19,7 @@ namespace ReactiveDB.UI.Data;
 /// <param name="Quote">Quotes one identifier.</param>
 /// <param name="Types">Column types for imported tables.</param>
 /// <param name="DefaultPort">Server port, or zero for a local file.</param>
-/// <param name="UsesTop">Whether row limits follow SELECT.</param>
+/// <param name="KeepsOffsets">Whether timestamps keep their offset instead of being converted to UTC.</param>
 internal sealed record ProviderDialect(
     string Name,
     Func<string, RelationalDatabase> Connect,
@@ -30,7 +30,7 @@ internal sealed record ProviderDialect(
     Func<string, string> Quote,
     SqlTypeNames Types,
     int DefaultPort,
-    bool UsesTop)
+    bool KeepsOffsets)
 {
     /// <summary>Standard PostgreSQL port.</summary>
     private const int PostgreSqlPort = 5432;
@@ -107,9 +107,9 @@ internal sealed record ProviderDialect(
     /// <returns>The value to bind.</returns>
     internal object Convert(object value) => value switch
     {
-        DateTime time when UsesTop => CellText.Format(time),
+        DateTime time when KeepsOffsets => CellText.Format(time),
         DateTime time => DateTime.SpecifyKind(time, DateTimeKind.Unspecified),
-        DateTimeOffset time when !UsesTop => time.ToUniversalTime(),
+        DateTimeOffset time when !KeepsOffsets => time.ToUniversalTime(),
         _ => value,
     };
 }
