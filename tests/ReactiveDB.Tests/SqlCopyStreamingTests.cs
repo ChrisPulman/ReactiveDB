@@ -21,7 +21,7 @@ public sealed class SqlCopyStreamingTests
         using var statement = new CancellationTokenSource();
         using var cancellation = new CancellationTokenSource();
         var options = SqlTransferOptions.For(json ? SqlTransferFormat.Json : SqlTransferFormat.Csv);
-        await using (var reader = SqlTransferFiles.ReadAsync(SqlFileAccess.Grant(root.Path)!, [path], ["id"], options, statement.Token)
+        await using (var reader = SqlTransferFiles.ReadAsync(SqlFileAccess.Grant(root.Path)!, [path], ["id"], [], options, statement.Token)
             .GetAsyncEnumerator(cancellation.Token))
         {
             await Assert.That(await reader.MoveNextAsync()).IsTrue();
@@ -46,7 +46,7 @@ public sealed class SqlCopyStreamingTests
         await File.WriteAllTextAsync(first, "id\n11\n");
         await File.WriteAllTextAsync(second, "id\n12\n");
         var options = SqlTransferOptions.ParseInputs("HEADER true", [first, second]);
-        var source = SqlTransferFiles.ReadAsync(SqlFileAccess.Grant(root.Path)!, [first, second], ["id"], options, statement.Token);
+        var source = SqlTransferFiles.ReadAsync(SqlFileAccess.Grant(root.Path)!, [first, second], ["id"], [], options, statement.Token);
         var rows = await source.ToArrayAsync(enumeration.Token);
         await Assert.That(rows[0]["id"]).IsEqualTo("11");
         await Assert.That(rows[1]["id"]).IsEqualTo("12");
@@ -66,7 +66,7 @@ public sealed class SqlCopyStreamingTests
         var path = root.Combine(json ? "input.json" : "input.csv");
         await File.WriteAllTextAsync(path, json ? "{\"id\":1}\n{\"id\":2}\n" : "id\n1\n2\n");
         var options = SqlTransferOptions.For(json ? SqlTransferFormat.Json : SqlTransferFormat.Csv);
-        await using (var reader = SqlTransferFiles.ReadAsync(SqlFileAccess.Grant(root.Path)!, [path], ["id"], options, CancellationToken.None).GetAsyncEnumerator())
+        await using (var reader = SqlTransferFiles.ReadAsync(SqlFileAccess.Grant(root.Path)!, [path], ["id"], [], options, CancellationToken.None).GetAsyncEnumerator())
         {
             await Assert.That(await reader.MoveNextAsync()).IsTrue();
         }

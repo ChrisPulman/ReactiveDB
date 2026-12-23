@@ -395,13 +395,29 @@ public sealed class SqlCopyTests
     /// <returns>Verification completion.</returns>
     [Test]
     [Arguments("COPY (SELECT [1, 2] AS l) TO 'x.csv'")]
-    [Arguments("COPY (SELECT {'a': 1} AS s) TO 'x.json'")]
     [Arguments("COPY (SELECT 1.5::DECIMAL(4,2) AS m) TO 'x.parquet'")]
     public async Task RejectsUnsupportedValues(string sql)
     {
         using var root = new TransferRoot();
         await Assert.That(async () => await root.ExecuteAsync(sql)).Throws<NotSupportedException>();
         await Assert.That(Directory.GetFileSystemEntries(root.Path)).IsEmpty();
+    }
+
+    /// <summary>Writes SQL structs as JSON objects in line and array output.</summary>
+    /// <param name="options">JSON framing options.</param>
+    /// <param name="expected">Exact nested JSON output.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("", "{\"s\":{\"a\":1}}\n")]
+    [Arguments("(ARRAY true)", "[{\"s\":{\"a\":1}}]")]
+    public async Task WritesJsonStructValues(string options, string expected)
+    {
+        using var root = new TransferRoot();
+        var version = root.Database.Current.Version;
+        await Assert.That(await root.ExecuteAsync($"COPY (SELECT {{'a': 1}} AS s) TO 'x.json' {options}")).IsEqualTo(1L);
+        await Assert.That(await File.ReadAllTextAsync(root.Combine("x.json"))).IsEqualTo(expected);
+        await Assert.That(root.Database.Current.Version).IsEqualTo(version);
+        await Assert.That(Directory.GetFiles(root.Path)).IsEquivalentTo([root.Combine("x.json")]);
     }
 
     /// <summary>A file database transfers through the same grant without committing a version for COPY TO.</summary>

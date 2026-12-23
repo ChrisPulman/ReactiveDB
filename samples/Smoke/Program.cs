@@ -126,6 +126,8 @@ var lag = await current.Lag(static _ => 0, static x => x).CountAsync().Configure
 
 await Smoke.FileQueryChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.NestedJsonCopyChecks.VerifyAsync().ConfigureAwait(false);
+
 const decimal expectedTotal = 2M;
 
 using var csv = new StringReader("a,\"b,c\"\n");

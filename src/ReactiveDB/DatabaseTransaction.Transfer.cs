@@ -63,7 +63,7 @@ public sealed partial class DatabaseTransaction
         var table = Resolve(name) as SqlTable ?? throw new FormatException("COPY FROM requires an SQL table.");
         var targets = columns ?? Array.ConvertAll(table.Layout.Columns, static column => column.Name);
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
-        var input = new SqlWriteInput(new(targets, SqlTransferFiles.ReadAsync(Files!, paths, targets, options, token)), options, paths.Length > 1);
+        var input = new SqlWriteInput(new(targets, SqlTransferFiles.ReadAsync(Files!, paths, targets, table.Layout.Columns, options, token)), options, paths.Length > 1);
         return await Writable(name).ExecuteAsync(command, new(this, null, input), null, token).ConfigureAwait(false);
     }
 

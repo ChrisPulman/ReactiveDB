@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -11,7 +12,7 @@ using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 namespace ReactiveDB;
 
 /// <summary>Reads and writes COPY data files through the managed CSV, JSON and Parquet codecs.</summary>
-internal static class SqlTransferFiles
+internal static partial class SqlTransferFiles
 {
     /// <summary>Largest JSON record accepted by COPY FROM.</summary>
     private const int MaxJsonRecordBytes = 16 * 1024 * 1024;
@@ -39,6 +40,7 @@ internal static class SqlTransferFiles
     /// <param name="files">Host file grant for validation immediately before opening each file.</param>
     /// <param name="paths">Ordered local inputs.</param>
     /// <param name="targets">Target columns in source order.</param>
+    /// <param name="columns">Destination schema.</param>
     /// <param name="options">Format options.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>Raw values for INSERT conversion.</returns>
@@ -48,9 +50,11 @@ internal static class SqlTransferFiles
         SqlFileAccess files,
         string[] paths,
         string[] targets,
+        SqlColumn[] columns,
         SqlTransferOptions options,
         [EnumeratorCancellation] CancellationToken token)
     {
+        var json = options.Format == SqlTransferFormat.Json ? new SqlCopyJsonInput(targets, columns) : null;
         foreach (var path in paths)
         {
             token.ThrowIfCancellationRequested();
@@ -58,8 +62,8 @@ internal static class SqlTransferFiles
             await using var source = options.Format switch
             {
                 SqlTransferFormat.Csv => ReadCsvAsync(stream, targets, options, token),
-                SqlTransferFormat.Json => ReadRecordsAsync(new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token), JsonRecord.Parse, targets, token),
-                _ => ReadRecordsAsync(Parquet.ReadAsync(stream, token), static record => record, targets, token),
+                SqlTransferFormat.Json => ReadRecordsAsync(new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token), json!.Read, token),
+                _ => ReadRecordsAsync(Parquet.ReadAsync(stream, token), record => Project(record, targets), token),
             };
 
             while (await source.MoveNextAsync().ConfigureAwait(false))
@@ -162,25 +166,23 @@ internal static class SqlTransferFiles
     /// <summary>Decodes named records and keeps the target fields.</summary>
     /// <typeparam name="T">Source record type.</typeparam>
     /// <param name="source">Source records.</param>
-    /// <param name="decode">Converts a record to named fields.</param>
-    /// <param name="targets">Target columns.</param>
+    /// <param name="decode">Converts a record to projected fields.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>Rows in input order.</returns>
     private static async IAsyncEnumerator<Row> ReadRecordsAsync<T>(
         IAsyncEnumerable<T> source,
         Func<T, IReadOnlyDictionary<string, object?>> decode,
-        string[] targets,
         CancellationToken token)
     {
         await using var cursor = source.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
-            yield return Project(decode(cursor.Current), targets);
+            yield return decode(cursor.Current);
         }
     }
 
-    /// <summary>Selects target fields by name, with nested JSON values as JSON text.</summary>
+    /// <summary>Selects Parquet target fields by name.</summary>
     /// <param name="record">Decoded record.</param>
     /// <param name="targets">Target columns.</param>
     /// <returns>Row keyed by target name; a missing field is SQL null.</returns>
@@ -189,8 +191,7 @@ internal static class SqlTransferFiles
         var row = new Dictionary<string, object?>(targets.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var target in targets)
         {
-            var value = record.GetValueOrDefault(target);
-            row[target] = value is JsonElement nested ? nested.GetRawText() : value;
+            row[target] = record.GetValueOrDefault(target);
         }
 
         return row;
@@ -238,7 +239,9 @@ internal static class SqlTransferFiles
     private static async ValueTask<long> WriteJsonAsync(SqlResult source, Stream stream, bool array, CancellationToken token)
     {
         var count = 0L;
-        await using var writer = new Utf8JsonWriter(stream);
+        var buffer = new ArrayBufferWriter<byte>(BufferSize);
+        await using var writer = new Utf8JsonWriter(buffer);
+        var names = Array.ConvertAll(source.Names, static name => JsonEncodedText.Encode(name));
         if (array)
         {
             writer.WriteStartArray();
@@ -249,25 +252,30 @@ internal static class SqlTransferFiles
         {
             var row = cursor.Current;
             writer.WriteStartObject();
-            foreach (var name in source.Names)
+            for (var index = 0; index < names.Length; index++)
             {
-                writer.WritePropertyName(name);
-                WriteJsonValue(writer, row[name], name);
+                var name = source.Names[index];
+                writer.WritePropertyName(names[index]);
+                WriteJsonCell(writer, row[name], name, token);
             }
 
             writer.WriteEndObject();
+            count++;
             if (!array)
             {
                 await writer.FlushAsync(token).ConfigureAwait(false);
-                stream.WriteByte((byte)'\n');
                 writer.Reset();
+                buffer.Write("\n"u8);
             }
 
-            count++;
-            if (writer.BytesPending > JsonFlushBytes)
+            if (buffer.WrittenCount + writer.BytesPending < JsonFlushBytes)
             {
-                await writer.FlushAsync(token).ConfigureAwait(false);
+                continue;
             }
+
+            await writer.FlushAsync(token).ConfigureAwait(false);
+            await stream.WriteAsync(buffer.WrittenMemory, token).ConfigureAwait(false);
+            buffer.ResetWrittenCount();
         }
 
         if (array)
@@ -276,6 +284,7 @@ internal static class SqlTransferFiles
         }
 
         await writer.FlushAsync(token).ConfigureAwait(false);
+        await stream.WriteAsync(buffer.WrittenMemory, token).ConfigureAwait(false);
         return count;
     }
 
@@ -317,6 +326,19 @@ internal static class SqlTransferFiles
                 break;
             }
 
+            case long integer:
+            {
+                writer.WriteNumberValue(integer);
+                break;
+            }
+
+            case int integer:
+            {
+                writer.WriteNumberValue(integer);
+                break;
+            }
+
+            case Int128 or UInt128 or System.Numerics.BigInteger or ExactDecimal:
             case IConvertible when Type.GetTypeCode(value.GetType()) is (>= TypeCode.SByte and <= TypeCode.UInt64) or TypeCode.Decimal:
             {
                 writer.WriteRawValue(Convert.ToString(value, CultureInfo.InvariantCulture)!);
