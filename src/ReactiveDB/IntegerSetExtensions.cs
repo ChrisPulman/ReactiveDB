@@ -16,6 +16,16 @@ public static class IntegerSetExtensions
     /// <param name="left">First batch sequence.</param>
     extension(IAsyncEnumerable<IntegerBatch> left)
     {
+        /// <summary>Returns each value once, preserving the first occurrence of each integer and null.</summary>
+        /// <param name="cancellationToken">Enumeration cancellation.</param>
+        /// <returns>Compact, independently owned output batches.</returns>
+        /// <exception cref="ArgumentNullException">The source is null.</exception>
+        public IAsyncEnumerable<IntegerBatch> DistinctBatchesAsync(CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(left);
+            return Execute(left, AsyncEnumerable.Empty<IntegerBatch>(), IntegerSetOperation.Union, cancellationToken);
+        }
+
         /// <summary>Combines two inputs, treating nulls as equal and honoring selection order.</summary>
         /// <param name="right">Second batch sequence.</param>
         /// <param name="operation">Combination and duplicate policy.</param>

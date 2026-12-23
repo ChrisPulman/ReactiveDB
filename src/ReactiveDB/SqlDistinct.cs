@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
@@ -46,7 +45,7 @@ internal sealed class SqlDistinct<T>(
             yield break;
         }
 
-        var index = new Dictionary<object?[], int>(SqlKeyComparer.WithCollations(Array.ConvertAll(_read, SqlCollatedReader<T>.Policy)));
+        var index = new SqlIntegerSetSlots(keys.Length, SqlKeyComparer.WithCollations(Array.ConvertAll(_read, SqlCollatedReader<T>.Policy)), SqlVectorization.Enabled);
         var key = new object?[keys.Length];
         var sort = new object?[order.Length];
         var winners = new List<Winner>();
@@ -64,7 +63,7 @@ internal sealed class SqlDistinct<T>(
 
                 var output = Cached(item);
                 ReadKey(item, output, key);
-                var slot = Locate(index, ref key, out var exists);
+                var slot = index.Locate(ref key, out var exists);
                 if (order.Length != 0)
                 {
                     var candidate = new Winner(item, output, sort, position);
@@ -121,23 +120,6 @@ internal sealed class SqlDistinct<T>(
 
         offset--;
         return true;
-    }
-
-    /// <summary>Reuses the probe buffer for duplicates.</summary>
-    /// <param name="index">Key index.</param>
-    /// <param name="key">Probe buffer.</param>
-    /// <param name="exists">Whether the key was present.</param>
-    /// <returns>Winner index.</returns>
-    private static int Locate(Dictionary<object?[], int> index, ref object?[] key, out bool exists)
-    {
-        ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(index, key, out exists);
-        if (!exists)
-        {
-            slot = index.Count - 1;
-            key = new object?[key.Length];
-        }
-
-        return slot;
     }
 
     /// <summary>Includes all peers of the boundary after duplicate elimination.</summary>

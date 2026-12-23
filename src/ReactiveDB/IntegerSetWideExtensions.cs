@@ -13,6 +13,40 @@ public static class IntegerSetWideExtensions
     /// <param name="left">First operand.</param>
     extension(IAsyncEnumerable<IntegerSetBatch> left)
     {
+        /// <summary>Returns the first occurrence of each complete logical row.</summary>
+        /// <param name="cancellationToken">Enumeration cancellation.</param>
+        /// <returns>Owned output batches in encounter order.</returns>
+        /// <exception cref="ArgumentNullException">The source is null.</exception>
+        public IAsyncEnumerable<IntegerSetBatch> DistinctBatchesAsync(CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(left);
+            return Execute(left, AsyncEnumerable.Empty<IntegerSetBatch>(), IntegerSetOperation.Union, null, cancellationToken);
+        }
+
+        /// <summary>Retains the first complete row for each tuple of selected integer columns.</summary>
+        /// <param name="keyColumns">Nonempty, zero-based key positions copied when the method is called.</param>
+        /// <param name="cancellationToken">Enumeration cancellation.</param>
+        /// <returns>All columns of the winning rows in encounter order.</returns>
+        /// <exception cref="ArgumentNullException">The source is null.</exception>
+        /// <exception cref="ArgumentException">No keys were provided or a batch has an inconsistent width.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">An index is negative or exceeds the first batch's schema.</exception>
+        public IAsyncEnumerable<IntegerSetBatch> DistinctByBatchesAsync(ReadOnlyMemory<int> keyColumns, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(left);
+            if (keyColumns.IsEmpty)
+            {
+                throw new ArgumentException("At least one key column is required.", nameof(keyColumns));
+            }
+
+            var keys = keyColumns.ToArray();
+            foreach (var key in keys)
+            {
+                ArgumentOutOfRangeException.ThrowIfNegative(key, nameof(keyColumns));
+            }
+
+            return Execute(left, AsyncEnumerable.Empty<IntegerSetBatch>(), IntegerSetOperation.Union, keys, cancellationToken);
+        }
+
         /// <summary>Applies a set operation to every column, matching nulls by position.</summary>
         /// <param name="right">Second operand, with the same column count.</param>
         /// <param name="operation">Membership and duplicate policy.</param>
@@ -29,7 +63,7 @@ public static class IntegerSetWideExtensions
             ArgumentNullException.ThrowIfNull(left);
             ArgumentNullException.ThrowIfNull(right);
             ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)operation, (uint)IntegerSetOperation.ExceptAll, nameof(operation));
-            return Execute(left, right, operation, cancellationToken);
+            return Execute(left, right, operation, null, cancellationToken);
         }
     }
 
@@ -37,16 +71,18 @@ public static class IntegerSetWideExtensions
     /// <param name="left">First operand.</param>
     /// <param name="right">Second operand.</param>
     /// <param name="operation">Membership rule.</param>
+    /// <param name="keys">Optional snapshot of key positions.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Compact batches of matching rows.</returns>
     private static async IAsyncEnumerable<IntegerSetBatch> Execute(
         IAsyncEnumerable<IntegerSetBatch> left,
         IAsyncEnumerable<IntegerSetBatch> right,
         IntegerSetOperation operation,
+        int[]? keys,
         [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var probe = new IntegerSetProbe(operation);
+        var probe = new IntegerSetProbe(operation, keys);
         var union = operation is IntegerSetOperation.Union or IntegerSetOperation.UnionAll;
         if (!union)
         {
