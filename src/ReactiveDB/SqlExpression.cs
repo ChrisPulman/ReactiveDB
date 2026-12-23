@@ -173,6 +173,7 @@ internal sealed partial class SqlExpression<T>(
         UInt128 => value,
         System.Numerics.BigInteger integer => System.Numerics.BigInteger.Abs(integer),
         Int128 number => Int128.Abs(number),
+        float number => (object)MathF.Abs(number),
         int number => (object)Math.Abs(number),
         long number => Math.Abs(number),
         decimal number => Math.Abs(number),
@@ -219,7 +220,7 @@ internal sealed partial class SqlExpression<T>(
         }
 
         return name == "NEXTAFTER" && args.Count == pair
-            ? row => SqlFinite.NextAfter(args[0](row), args[1](row))
+            ? SqlFinite.BindNextAfter(args)
             : BindSpecializedFunction(name, args);
     }
 
@@ -468,7 +469,7 @@ internal sealed partial class SqlExpression<T>(
     {
         Func<T, object?> reader = row => SqlMath.Negate(value(row));
         var declaration = SqlTypeInspection.Declaration(value);
-        return declaration is not null && (SqlGetTypeMetadata.IsDecimal(declaration)
+        return declaration is not null && (SqlFinite.IsFloating(declaration) || SqlGetTypeMetadata.IsDecimal(declaration)
             || (_typeDepth > 0 && (declaration == "NULL" || SqlTypeInfo.Describe(declaration).Radix is not null)))
             ? SqlDeclaredReader<T>.Bind(reader, declaration)
             : reader;

@@ -58,6 +58,8 @@ internal static class SqlMath
     {
         Interval interval => SqlIntervalScale.Negate(interval),
         ExactDecimal number => new ExactDecimal(-number.Coefficient, number.Scale),
+        float number => (object)BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(number) ^ int.MinValue),
+        double number => (object)BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(number) ^ long.MinValue),
         _ => Binary(0, value, "-"),
     };
 

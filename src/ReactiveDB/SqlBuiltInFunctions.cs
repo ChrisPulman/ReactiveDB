@@ -13,6 +13,12 @@ internal static class SqlBuiltInFunctions
     /// <summary>SQL metadata value.</summary>
     private const string DoubleType = "DOUBLE";
 
+    /// <summary>SQL single-precision metadata value.</summary>
+    private const string FloatType = "FLOAT";
+
+    /// <summary>SQL Boolean metadata value.</summary>
+    private const string BooleanType = "BOOLEAN";
+
     /// <summary>SQL metadata value.</summary>
     private const string DecimalType = "DECIMAL";
 
@@ -27,6 +33,15 @@ internal static class SqlBuiltInFunctions
 
     /// <summary>SQL metadata value.</summary>
     private const string ValueParameter = "value";
+
+    /// <summary>Adjacent floating-point function name.</summary>
+    private const string NextAfter = "nextafter";
+
+    /// <summary>Adjacent-value source parameter.</summary>
+    private const string SourceParameter = "source";
+
+    /// <summary>Adjacent-value target parameter.</summary>
+    private const string TargetParameter = "target";
 
     /// <summary>Built-in signatures are independent of the catalog and shared by every scan.</summary>
     private static readonly object?[][] Signatures = [.. CreateRows()];
@@ -117,6 +132,22 @@ internal static class SqlBuiltInFunctions
             yield return Row(identity, $"reactivedb_{suffix}", "table", "TABLE", [], []);
             identity--;
         }
+
+        foreach (var type in new[] { FloatType, DoubleType })
+        {
+            foreach (var name in new[] { "isfinite", "isinf", "isnan", "signbit" })
+            {
+                yield return Row(identity, name, ScalarKind, BooleanType, [ValueParameter], [type]);
+                identity--;
+            }
+
+            yield return Row(identity, NextAfter, ScalarKind, type, [SourceParameter, TargetParameter], [type, type]);
+            identity--;
+        }
+
+        yield return Row(identity, NextAfter, ScalarKind, DoubleType, [SourceParameter, TargetParameter], [FloatType, DoubleType]);
+        identity--;
+        yield return Row(identity, NextAfter, ScalarKind, DoubleType, [SourceParameter, TargetParameter], [DoubleType, FloatType]);
     }
 
     /// <summary>Gets the polymorphic aggregate result.</summary>

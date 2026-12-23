@@ -82,3 +82,7 @@ The usual real-domain checks apply after conversion. For example,
 `GAMMA((-1)::BIGNUM)` returns NaN, and `LGAMMA((-1)::BIGNUM)` returns
 positive infinity. Floating results can also overflow to infinity. SQL NULL
 inputs propagate through these functions.
+
+[IEEE floating-point values](IeeeFloatingPoint.md) describes FLOAT and DOUBLE
+result declarations, signed zero, classification, `NEXTAFTER`, and the
+distinction between fixed-point decimal and exponent-form floating literals.
