@@ -8,4 +8,8 @@ namespace ReactiveDB;
 /// <param name="Name">Unique worksheet display name.</param>
 /// <param name="Rows">Ordered source of cell arrays.</param>
 [System.Diagnostics.DebuggerDisplay("{Name}")]
-public sealed record ExcelWorksheet(string Name, IAsyncEnumerable<object?[]> Rows);
+public sealed record ExcelWorksheet(string Name, IAsyncEnumerable<object?[]> Rows)
+{
+    /// <summary>Gets the optional structured table to write on this worksheet.</summary>
+    public ExcelTableOptions? Table { get; init; }
+}

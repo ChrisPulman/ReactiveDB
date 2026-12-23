@@ -52,7 +52,7 @@ remains open for broader CSV options and IO-09 for remote uploads.
 
 ### Structured worksheet tables (R19)
 
-[Excel table discovery](ExcelTables.md) resolves internal table parts in workbook order. Raw and typed streaming preserve sparse data rows and exclude header and totals rows. Tests exercise non-seekable streams, package path validation and cancellation. Table creation, formula evaluation and SQL source integration remain open.
+[Excel table discovery](ExcelTables.md) resolves internal table parts in workbook order. Raw and typed streaming preserve sparse data rows and exclude header and totals rows. Tests exercise non-seekable streams, package path validation and cancellation. Export streams one structured table per configured worksheet with generated headers, column metadata and an auto-filter. Multiple tables on a single output sheet, formula evaluation and SQL source integration remain open.
 
 ### Telemetry interpolation
 

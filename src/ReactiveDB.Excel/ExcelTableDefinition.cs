@@ -23,7 +23,7 @@ internal static class ExcelTableDefinition
             throw new InvalidDataException("Invalid worksheet table root.");
         }
 
-        var name = Required(root, "displayName");
+        var name = ExcelText.Decode(Required(root, "displayName"));
         var reference = Required(root, "ref");
         var rectangle = Rectangle(reference);
         var header = RowCount(root, "headerRowCount", 1);
@@ -126,7 +126,7 @@ internal static class ExcelTableDefinition
         var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var child in collection.Elements(collection.Name.Namespace + "tableColumn"))
         {
-            var name = Required(child, "name");
+            var name = ExcelText.Decode(Required(child, "name"));
             if (!unique.Add(name))
             {
                 throw new InvalidDataException("Duplicate table column name.");
