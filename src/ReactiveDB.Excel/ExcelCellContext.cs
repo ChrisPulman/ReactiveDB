@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
-using System.Xml.Linq;
 
 namespace ReactiveDB;
 
@@ -23,18 +22,18 @@ internal sealed record ExcelCellContext(string[] Shared, ExcelTemporalKind[]? Fo
             : throw new InvalidDataException("Invalid style identifier.");
 
     /// <summary>Applies a cell's numeric style if temporal decoding is requested.</summary>
-    /// <param name="cell">Cell element.</param>
+    /// <param name="style">Optional style index.</param>
     /// <param name="text">Numeric cell text.</param>
     /// <returns>Typed or unchanged numeric value.</returns>
     /// <exception cref="InvalidDataException">The workbook contains invalid temporal metadata or values.</exception>
-    internal object Numeric(XElement cell, string text)
+    internal object Numeric(string? style, string text)
     {
         if (Formats is null)
         {
             return ExcelWorkbook.Number(text);
         }
 
-        var index = Identifier((string?)cell.Attribute("s") ?? "0");
+        var index = Identifier(style ?? "0");
         if (index >= Formats.Length)
         {
             throw new InvalidDataException("Invalid cell format index.");

@@ -198,6 +198,10 @@ Cancellation, source enumeration failures and output failures can occur after by
 
 Run `dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter '*ExcelExportBenchmarks*' --inProcess --warmupCount 3 --iterationCount 6`. Setup checks the decoded values of all 4,096 rows. The benchmark writes five columns of prepared telemetry to a fresh memory stream and includes ZIP compression and finalization. A Windows x64 .NET 10 run averaged 1.031 ms and allocated 226.63 KB per workbook. Disk and network latency are outside this measurement.
 
+## Reading a structured table
+
+Use `ReadTablesAsync` to discover tables by their workbook display names. Stream data rows with `ReadTableAsync` or `ReadTableTypedAsync`. These methods use the table's declared bounds and exclude header and totals rows. See [structured table discovery and streaming](ExcelTables.md) for examples, validation and limitations.
+
 ## Reading a rectangle
 
 See [Excel ranges](ExcelRanges.md) for address syntax, projection limits and missing rows.

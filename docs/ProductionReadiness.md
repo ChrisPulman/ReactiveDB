@@ -50,6 +50,10 @@ remains open for broader CSV options and IO-09 for remote uploads.
 
 [Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Typed scans decode temporal number formats and explicit ISO dates. General style rendering, formula evaluation and SQL workbook scans remain open.
 
+### Structured worksheet tables (R19)
+
+[Excel table discovery](ExcelTables.md) resolves internal table parts in workbook order. Raw and typed streaming preserve sparse data rows and exclude header and totals rows. Tests exercise non-seekable streams, package path validation and cancellation. Table creation, formula evaluation and SQL source integration remain open.
+
 ### Telemetry interpolation
 
 R15 [nested conversion diagnostics](TypeFunctionConformanceInventory.md#nested-conversion-diagnostics)

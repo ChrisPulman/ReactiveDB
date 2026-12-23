@@ -536,7 +536,19 @@ public static partial class ExcelWorkbook
             return Text(cell);
         }
 
-        var text = FindElement(cell.Elements(), "v", null, null)?.Value;
+        var text = cell.Element(cell.Name.Namespace + "v")?.Value;
+        return ScalarCell(type, (string?)cell.Attribute("s"), text, strings);
+    }
+
+    /// <summary>Converts a scalar cell or cached formula result.</summary>
+    /// <param name="type">Cell kind.</param>
+    /// <param name="style">Optional style index.</param>
+    /// <param name="text">Stored value.</param>
+    /// <param name="strings">Shared strings and temporal styles.</param>
+    /// <returns>Decoded value.</returns>
+    /// <exception cref="InvalidDataException">The scalar encoding is invalid.</exception>
+    private static object? ScalarCell(string? type, string? style, string? text, ExcelCellContext strings)
+    {
         if (text is null)
         {
             return null;
@@ -550,7 +562,7 @@ public static partial class ExcelWorkbook
             "b" => text switch { "1" => true, "0" => false, _ => throw new InvalidDataException("Invalid boolean cell.") },
             "str" or "e" => text,
             "d" => strings.Formats is null ? text : ExcelIso.Parse(text),
-            _ => strings.Numeric(cell, text),
+            _ => strings.Numeric(style, text),
         };
     }
 
