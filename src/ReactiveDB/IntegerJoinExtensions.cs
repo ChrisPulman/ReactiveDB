@@ -60,7 +60,7 @@ public static class IntegerJoinExtensions
         [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var index = new VectorJoinIndex();
+        var index = new VectorJoinIndex<long>();
         await foreach (var batch in right.WithCancellation(token).ConfigureAwait(false))
         {
             IntegerJoinKeys.Append(index, batch, token);

@@ -1759,6 +1759,8 @@ Expected bag is `(1,'a',10)`, `(2,'a',20)` and `(2,'b',30)`. The equivalent stan
 
 ### 09.9 Physical execution and verification obligations
 
+**Current implementation** uses `VectorJoinIndex<long>` to index `int` and `long` keys for SQL inner, left, right and full equality joins. When another key value appears, including a null-safe null sentinel, the index switches to SQL-comparer-based lookup while retaining its existing duplicate links and without re-enumerating either input. Ordinary null keys do not match; for right and full joins, unmatched right rows with null keys are emitted before the remaining unmatched right rows grouped by key. SQL semi and anti equality joins continue to use hash sets.
+
 **Proposed** equality joins use hash tables with duplicate chains, generic predicate joins use blocked nested loops, and inequality joins gain sorted merge strategies. Semi joins may use key membership sets when no residual predicate needs right payload. Full joins maintain matched build row flags by occurrence rather than by distinct key. Spill partitions must preserve duplicate counts and outer unmatched tracking.
 
 Set DISTINCT operations may use hashing or sorting. ALL intersections and differences require checked occurrence counters. UNION ALL can stream operand batches after schema conversion. PIVOT can lower into grouped conditional aggregates and UNPIVOT can lower into vector expansion with retained row references. These are implementation choices subject to equivalent results and bounded resource behavior.

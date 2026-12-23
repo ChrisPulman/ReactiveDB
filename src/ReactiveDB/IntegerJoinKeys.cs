@@ -31,7 +31,7 @@ internal static class IntegerJoinKeys
     /// <param name="index">Accumulated index.</param>
     /// <param name="batch">Borrowed build column.</param>
     /// <param name="token">Request cancellation.</param>
-    internal static void Append(VectorJoinIndex index, in IntegerBatch batch, CancellationToken token)
+    internal static void Append(VectorJoinIndex<long> index, in IntegerBatch batch, CancellationToken token)
     {
         for (var row = 0; row < batch.Count; row++)
         {

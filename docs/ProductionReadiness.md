@@ -458,7 +458,10 @@ lookups have dedicated tests. These cases do not close the operator matrix.
 [Integer batch joins](vector-hash-join.md#joining-asynchronous-integer-batches)
 stream inner, left, right, full, semi and anti results in owned batches.
 Input selections and null masks apply across batch boundaries. The right
-side must fit in memory. SQL planner selection and disk spill remain open.
+side must fit in memory. SQL inner, left, right and full equality joins
+use the same compact duplicate chains for integer keys and switch to
+the SQL comparer for mixed keys. SQL still consumes individual probe
+rows. Columnar SQL input and disk spill remain open.
 
 ### Boolean batches (R18)
 

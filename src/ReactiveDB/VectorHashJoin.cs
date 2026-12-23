@@ -12,7 +12,7 @@ namespace ReactiveDB;
 internal sealed class VectorHashJoin
 {
     /// <summary>Snapshotted build keys and their logical row indices.</summary>
-    private readonly VectorJoinIndex _index = new();
+    private readonly VectorJoinIndex<long> _index = new();
 
     /// <summary>Borrowed probe batch.</summary>
     private readonly VectorBatch<long> _probe;

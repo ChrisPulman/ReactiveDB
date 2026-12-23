@@ -26,6 +26,27 @@ This is an execution primitive; SQL planner selection is separate from it.
 `VectorHashJoinTests` compare every encoding pair with a nested-loop reference across small
 output boundaries. `VectorHashJoinBenchmarks` measure unique and duplicate key workloads.
 
+## SQL equality joins
+
+`CatalogQuery.KeyJoin` uses an adaptive index for inner, left, right and full
+equality joins. It builds the index from the right input and probes it with the
+left input. Non-null `int` and `long` keys share a `VectorJoinIndex<long>`.
+If a key of another type is encountered, the index promotes once to a lookup
+using the SQL key comparer. It copies the distinct indexed keys and retains
+their row links without re-enumerating the build input. This preserves SQL key
+comparison semantics for mixed and other key types. Semi and anti joins use
+hash sets instead.
+
+Null keys do not match for ordinary equality joins. For right and full joins,
+unmatched right rows are emitted after probing. Null-key rows come first, followed by
+non-null key buckets in first-key order, with duplicates in insertion order
+within each bucket. This differs from the public batch join's right build-order
+output described below. Use `ORDER BY` when a SQL result requires a specified
+order.
+
+The index holds the build side in memory. Output streaming does not bound that
+memory. Cancellation is observed while building, probing and emitting rows.
+
 ## Joining asynchronous integer batches
 
 The public `JoinIntegersAsync` extension joins two `IAsyncEnumerable<IntegerBatch>`
@@ -33,14 +54,19 @@ sources on their integer values. It returns an
 `IAsyncEnumerable<ReadOnlyMemory<IntegerJoinMatch>>`:
 
 ```csharp
-IAsyncEnumerable<ReadOnlyMemory<IntegerJoinMatch>> matches = left.JoinIntegersAsync(
-    right, IntegerJoinKind.Left, batchSize: 256, cancellationToken);
+using ReactiveDB;
 
-await foreach (var batch in matches.WithCancellation(cancellationToken))
+int[] readings = [42, 17, 42];
+int[] devices = [17, 42];
+var left = new[] { new IntegerBatch(readings, null, null) }.ToAsyncEnumerable();
+var right = new[] { new IntegerBatch(devices, null, null) }.ToAsyncEnumerable();
+
+await foreach (var batch in left.JoinIntegersAsync(
+    right, IntegerJoinKind.Left, batchSize: 256, CancellationToken.None))
 {
     foreach (var match in batch.Span)
     {
-        // Look up payloads by match.LeftRow and match.RightRow when present.
+        // Prints 0, 1 then 1, 0 then 2, 1.
         Console.WriteLine($"{match.LeftRow}, {match.RightRow}");
     }
 }

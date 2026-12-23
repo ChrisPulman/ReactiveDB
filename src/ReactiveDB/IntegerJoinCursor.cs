@@ -7,7 +7,7 @@ namespace ReactiveDB;
 /// <summary>Resumes ordered join output across bounded destination buffers.</summary>
 /// <param name="index">The ordered build-side index.</param>
 /// <param name="kind">The join semantics.</param>
-internal sealed class IntegerJoinCursor(VectorJoinIndex index, IntegerJoinKind kind)
+internal sealed class IntegerJoinCursor(VectorJoinIndex<long> index, IntegerJoinKind kind)
 {
     /// <summary>Tracks build rows only when unmatched right output is required.</summary>
     private readonly bool[]? _matched = kind is IntegerJoinKind.Right or IntegerJoinKind.Full ? new bool[index.Count] : null;
