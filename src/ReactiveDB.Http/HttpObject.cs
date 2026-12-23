@@ -131,14 +131,8 @@ public sealed partial class HttpObject
     internal static async Task<HttpObject> OpenAsync(HttpClient client, Uri address, long maxBytes, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
-        ArgumentNullException.ThrowIfNull(address);
+        ValidateAddress(address);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
-        if (!address.IsAbsoluteUri || address.UserInfo.Length != 0 || address.Fragment.Length != 0
-            || (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && address.IsLoopback)))
-        {
-            throw new ArgumentException("Expected a trusted HTTPS or loopback HTTP address.", nameof(address));
-        }
-
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = Deadline(cancellationToken);
         try
@@ -151,6 +145,19 @@ public sealed partial class HttpObject
         {
             cancellationToken.ThrowIfCancellationRequested();
             throw new InvalidDataException(Failure);
+        }
+    }
+
+    /// <summary>Restricts the address to trusted transport schemes.</summary>
+    /// <param name="address">Target address.</param>
+    /// <exception cref="ArgumentException">The address cannot be used.</exception>
+    private static void ValidateAddress(Uri address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        if (!address.IsAbsoluteUri || address.UserInfo.Length != 0 || address.Fragment.Length != 0
+            || (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && address.IsLoopback)))
+        {
+            throw new ArgumentException("Expected a trusted HTTPS or loopback HTTP address.", nameof(address));
         }
     }
 

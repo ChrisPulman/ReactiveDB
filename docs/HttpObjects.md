@@ -85,16 +85,63 @@ their DNS and infrastructure access policy. Keep signed URLs and query tokens
 out of application logs. The adapter sanitizes protocol and transport failures
 without attaching inner exceptions that could disclose request details.
 
+## Staged publication and reading
+
+`HttpObject.PublishAsync(dataAddress, manifestAddress, source, length,
+cancellationToken)` uploads a prepared object followed by a small publication
+manifest. Supply fresh immutable destinations for both resources. Their paths
+must have distinct addresses after query strings are removed. Each destination is
+explicitly trusted under the same URL and SSRF boundary as reads. The two URLs
+need not share an origin, so authorize both destinations independently.
+
+The source must be readable. It is consumed from its current position through
+EOF and must contain exactly `length` bytes. Zero length is allowed. The
+source remains caller-owned and open. Materialize or otherwise prepare the
+complete format output before publication when its final length is not yet
+known.
+
+The data PUT carries the exact content length, octet-stream content type and
+`If-None-Match` with the wildcard value. A successful response must have a
+strong ETag. The adapter then PUTs the manifest with its exact content length
+and the same create-only condition. Accepted success statuses are 200, 201
+and 204. The manifest contains the data length, strong tag and a SHA-256
+binding to the data URL through its path, including scheme and authority but
+excluding its query. It is a version locator,
+not a digest of the uploaded payload.
+
+Consumers use `HttpObject.OpenPublishedAsync(dataAddress, manifestAddress,
+maxBytes, cancellationToken)`. This reads the manifest with a normal GET,
+validates its bounded binary representation and URL binding, then probes the
+data using the recorded ETag in `If-Match`. Returned objects retain the normal
+range validation or bounded full-buffer behavior. The manifest is at most
+560 bytes. HEAD requests are not used.
+
+The manifest is the visibility boundary for this protocol. Data uploaded
+without a manifest is not published to readers using `OpenPublishedAsync`.
+This is a two-resource protocol, not an atomic server transaction. Other
+clients that access the raw data URL directly are outside that visibility
+rule. Keep published names immutable and use new names for later versions.
+
+A transport failure or cancellation after a PUT has been sent can be
+ambiguous. The server may have accepted the write before its response was
+lost. In particular, a failed manifest PUT may have made the publication
+visible even though the caller received an error. The adapter does not retry,
+delete staged resources or roll back a remote write. Resolve ambiguous outcomes
+through the host's publication policy and trusted read path. Do not blindly
+reuse a destination or overwrite a published version.
+
 ## Errors and scope
 
 Null inputs raise `ArgumentNullException`. Invalid addresses raise
-`ArgumentException`, and invalid limits or offsets raise
+`ArgumentException`. Unreadable publication sources and destinations that
+share an address after removing queries are invalid arguments. Invalid limits, offsets or negative
+publication lengths raise
 `ArgumentOutOfRangeException`. Protocol violations, I/O and transport failures,
 including request timeouts, surface as sanitized `InvalidDataException`.
 Explicit caller cancellation remains `OperationCanceledException`.
 
-The API provides read-only access to one object. It does not add uploads,
-directory discovery, automatic retries, arbitrary redirect following or a
+The API provides bounded object reads and explicit staged publication. It
+does not add directory discovery, automatic retries, arbitrary redirect following or a
 remote filesystem grant to ordinary SQL. Authentication configuration and
 catalog resource authorization remain separate host concerns. A format reader
 used over `OpenRead()` retains its own validation, memory limits and supported

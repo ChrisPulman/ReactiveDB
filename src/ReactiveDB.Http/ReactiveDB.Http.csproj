@@ -3,7 +3,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
     <ReactiveDBReadme>HttpObjects</ReactiveDBReadme>
-    <Description>Version-checked asynchronous HTTP range reads and seekable streams for ReactiveDB file readers.</Description>
+    <Description>Version-checked asynchronous HTTP range reads, seekable streams and staged export publication for ReactiveDB.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ReactiveDB.Tests" />

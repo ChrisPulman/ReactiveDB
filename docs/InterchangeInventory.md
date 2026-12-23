@@ -75,7 +75,7 @@ None of these messages echo paths or credentials. Proof is in `InterchangeReject
 | IO-11 | Partial | `SqlDatabaseTransferTests.ExportImportRoundTrip` (foreign key, sequence, indexes, views and labeled view; identical `schema.sql` and rows after import, for CSV, JSON and Parquet), `SqlDatabaseTransferTests.ImportValidatesFilesFirst` (missing data file, nothing restored), `SqlDatabaseTransferTests.ImportConflictsRollBack`, `SqlDatabaseTransferTests.RejectsInvalidManifests` | Quoted identifiers are not supported by the DDL grammar, so the quoted-table-name case cannot be expressed. |
 | IO-12 | Implemented | `WholeBlobTests.EmptyFile_ReturnsEmptyBlob`, `WholeBlobTests.ReadBlob_PreservesBytesAndMetadata`, `WholeFilePatternTests.RejectsMissingAndForbiddenPaths`, `WholeFileMetadataTests`, `WholeFileLimitsTests` | Rooted `read_text` and `read_blob` queries accept paths, lists and globs, return file metadata, and apply a configurable per-file byte limit. Empty files, embedded NUL and unmatched globs have separate assertions. Remote access remains open under IO-14. |
 | IO-13 | Partial | `CompressedQueryTests` | GZip and Zstandard tests cover corrupt checksums, truncated trailers, empty files and decoded byte limits. Exhaustive corruption and truncation across codecs remain open. Parquet corruption is covered in chapter 18. |
-| IO-14 | Partial | [HTTP objects](HttpObjects.md), `HttpObjectVersionTests`, `HttpObjectOrcTests`, `HttpObjectLoopbackTests` | Explicit streams validate each HTTP range against a strong ETag or retain a bounded full response. SQL URL arguments, object listings and staged publication remain open. |
+| IO-14 | Partial | [HTTP objects](HttpObjects.md), `HttpObjectVersionTests`, `HttpObjectOrcTests`, `HttpObjectLoopbackTests` | Explicit streams validate each HTTP range against a strong ETag or retain a bounded full response. Create-only staged PUTs publish a version-bound manifest last. `HttpExportFailureTests` and `HttpExportRoundTripTests` verify visibility. SQL URL arguments and object listings remain open. |
 
 ### Section contracts
 
@@ -124,7 +124,7 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | EXT-10 | Partial | `ApproximateVectorGraphTests.FixtureRecall`, `ApproximateVectorGraphTests.GraphOwnsInputAndValidatesQuery`, `ExactVectorIndexDifferentialTests.ExhaustiveRanking` | Not exposed in SQL. No persisted graph version or reopen. |
 | EXT-11 | Partial | `SqlCollationTests.Policies`, `CollateBindingTests.Columns` | No `icu` descriptor, pinned locale data or index invalidation. |
 | EXT-12 | Not supported | `InterchangeRejectionTests.RejectsUnbundledSources` (`iceberg_scan`, `delta_scan`), `InterchangeRejectionTests.RejectsUnbundledExtensions` (`iceberg`, `delta`) | No lakehouse adapters. |
-| EXT-13 | Not supported | `InterchangeRejectionTests.RejectsTransferStatements` (`COPY … TO`) | No remote writes. |
+| EXT-13 | Partial | `HttpExportLoopbackTests`, `HttpExportCommitTests` | Explicit staged HTTP uploads are available. Remote SQL COPY remains unsupported. |
 | EXT-14 | Not supported | — | No per-application extension AOT publish matrix. The packaged Native AOT consumer covers bundled spatial only. |
 
 ### Section contracts
