@@ -27,6 +27,11 @@ internal static partial class SqlFileCsv
     {
         var dialect = CsvOptions.FromSql(options.Delimiter, options.Quote, options.NullString, options.Escape ?? options.Quote);
         var scan = new Scan(options, dialect, observer, path);
+        if (options.DecodedTypes is not null)
+        {
+            return await scan.OpenAsync(stream, false, options.DecodedTypes, token).ConfigureAwait(false);
+        }
+
         if (schemaOnly || !NeedsReplay(options))
         {
             return await scan.OpenAsync(stream, schemaOnly, null, token).ConfigureAwait(false);

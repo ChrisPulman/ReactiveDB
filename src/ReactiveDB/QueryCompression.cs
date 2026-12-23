@@ -13,4 +13,6 @@ public enum QueryCompression
     Brotli = 1,
     /// <summary>ZLib framing.</summary>
     ZLib = 2,
+    /// <summary>Zstandard framing.</summary>
+    Zstandard = 3,
 }

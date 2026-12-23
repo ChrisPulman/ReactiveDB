@@ -59,6 +59,15 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
     /// <summary>Gets whether any CSV-specific setting was explicitly supplied.</summary>
     internal bool HasCsvOptions { get; init; }
 
+    /// <summary>Gets the explicit text compression name.</summary>
+    internal string? Compression { get; init; }
+
+    /// <summary>Gets the optional decoded text size limit.</summary>
+    internal long? MaxDecodedBytes { get; init; }
+
+    /// <summary>Gets the schema captured before reopening a forward-only CSV stream.</summary>
+    internal string?[]? DecodedTypes { get; init; }
+
     /// <summary>Parses literal paths and named reader options.</summary>
     /// <param name="arguments">Text inside the reader call.</param>
     /// <param name="allowOptions">Whether named options may be supplied.</param>
@@ -123,6 +132,8 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
     /// <exception cref="FormatException">The name or value is invalid.</exception>
     private static SqlFileOptions Apply(SqlFileOptions options, string key, string value) => key switch
     {
+        "COMPRESSION" => options with { Compression = Unquote(value) },
+        "MAX_DECODED_BYTES" => options with { MaxDecodedBytes = Integer(value, 1, long.MaxValue) },
         "FILENAME" => options with { Filename = FilenameOption(value) },
         "HIVE_PARTITIONING" => options with { HivePartitioning = Boolean(value) },
         "UNION_BY_NAME" => options with { UnionByName = Boolean(value) },

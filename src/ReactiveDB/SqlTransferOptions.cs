@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -18,6 +19,15 @@ internal sealed class SqlTransferOptions
 
     /// <summary>Options accepted by EXPORT DATABASE.</summary>
     internal const string Export = "FORMAT";
+
+    /// <summary>Default decoded text byte budget per input file.</summary>
+    internal const long DefaultDecodedBytes = 1024L * 1024 * 1024;
+
+    /// <summary>Options accepted by COPY FROM including stream transport controls.</summary>
+    private const string InputOptions = $"{CopyFrom} COMPRESSION MAX_DECODED_BYTES";
+
+    /// <summary>Compression option name.</summary>
+    private const string CompressionKey = "COMPRESSION";
 
     /// <summary>One option name with an optional quoted or bare value.</summary>
     private static readonly Regex Item = new(
@@ -38,6 +48,12 @@ internal sealed class SqlTransferOptions
         ["zstd"] = ParquetCompression.Zstandard,
         ["zstandard"] = ParquetCompression.Zstandard,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets the text stream codec, or null to infer it from the path.</summary>
+    internal ParquetCompression? TextCompression { get; private init; }
+
+    /// <summary>Gets the maximum decoded CSV or JSON input bytes.</summary>
+    internal long MaxDecodedBytes { get; private init; } = DefaultDecodedBytes;
 
     /// <summary>Gets the data format.</summary>
     internal SqlTransferFormat Format { get; private init; }
@@ -70,8 +86,14 @@ internal sealed class SqlTransferOptions
     /// <exception cref="FormatException">An option is unknown, repeated, malformed or invalid for the format.</exception>
     internal static SqlTransferOptions Parse(string text, string? path, string allowed)
     {
-        var values = Read(text, allowed);
+        var input = allowed == CopyFrom;
+        var values = Read(text, input ? InputOptions : allowed);
         var format = values.Remove("FORMAT", out var named) ? ParseFormat(named) : Infer(path);
+        if (input)
+        {
+            ValidateInput(values, format);
+        }
+
         return Create(values, format);
     }
 
@@ -82,7 +104,7 @@ internal sealed class SqlTransferOptions
     /// <exception cref="FormatException">Options are invalid or inferred input formats differ.</exception>
     internal static SqlTransferOptions ParseInputs(string text, string[] paths)
     {
-        var values = Read(text, CopyFrom);
+        var values = Read(text, InputOptions);
         SqlTransferFormat format;
         if (values.Remove("FORMAT", out var named))
         {
@@ -100,6 +122,7 @@ internal sealed class SqlTransferOptions
             }
         }
 
+        ValidateInput(values, format);
         return Create(values, format);
     }
 
@@ -136,7 +159,9 @@ internal sealed class SqlTransferOptions
             Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
             Csv = CreateCsv(values, format),
             Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
-            Compression = values.Remove("COMPRESSION", out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
+            TextCompression = format == SqlTransferFormat.Parquet ? null : SqlTextCompression.Parse(values.GetValueOrDefault(CompressionKey)),
+            MaxDecodedBytes = DecodedLimit(values),
+            Compression = values.Remove(CompressionKey, out var codec) && format == SqlTransferFormat.Parquet ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
             Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
         };
 
@@ -234,11 +259,11 @@ internal sealed class SqlTransferOptions
     /// <param name="path">Source or destination path, or null for a database export.</param>
     /// <returns>Data format.</returns>
     /// <exception cref="FormatException">The extension does not identify a format.</exception>
-    private static SqlTransferFormat Infer(string? path) => Path.GetExtension(path)?.ToUpperInvariant() switch
+    private static SqlTransferFormat Infer(string? path) => Path.GetExtension(path is null ? null : SqlTextCompression.StripSuffix(path))?.ToUpperInvariant() switch
     {
         null or ".CSV" => SqlTransferFormat.Csv,
         ".JSON" or ".JSONL" or ".NDJSON" => SqlTransferFormat.Json,
-        ".PARQUET" => SqlTransferFormat.Parquet,
+        ".PARQUET" when path.AsSpan().EndsWith(".parquet", StringComparison.OrdinalIgnoreCase) => SqlTransferFormat.Parquet,
         _ => throw new FormatException("Cannot infer the transfer format from the file name. Specify FORMAT csv, json or parquet."),
     };
 
@@ -284,7 +309,7 @@ internal sealed class SqlTransferOptions
     /// <returns>Page codec.</returns>
     /// <exception cref="FormatException">Unknown codec.</exception>
     private static ParquetCompression ParseCodec(string name, SqlTransferFormat format) =>
-        Codecs.TryGetValue(Require("COMPRESSION", SqlTransferFormat.Parquet, format, name), out var codec)
+        Codecs.TryGetValue(Require(CompressionKey, SqlTransferFormat.Parquet, format, name), out var codec)
             ? codec
             : throw new FormatException("Unsupported COMPRESSION. Supported codecs: uncompressed, snappy, gzip, brotli, lz4, zstd.");
 
@@ -297,6 +322,37 @@ internal sealed class SqlTransferOptions
     /// <exception cref="FormatException">The option does not apply.</exception>
     private static string Require(string name, SqlTransferFormat owner, SqlTransferFormat format, string text) =>
         owner == format ? text : throw new FormatException($"Option '{name}' does not apply to FORMAT {format.ToString().ToUpperInvariant()}.");
+
+    /// <summary>Rejects input-only options on Parquet transfers.</summary>
+    /// <param name="values">Parsed transfer options.</param>
+    /// <param name="format">Selected input format.</param>
+    /// <exception cref="FormatException">A text input option is supplied for Parquet.</exception>
+    private static void ValidateInput(Dictionary<string, string> values, SqlTransferFormat format)
+    {
+        if (format == SqlTransferFormat.Parquet && (values.ContainsKey(CompressionKey) || values.ContainsKey("MAX_DECODED_BYTES")))
+        {
+            throw new FormatException("Text input compression options do not apply to Parquet.");
+        }
+    }
+
+    /// <summary>Reads a positive decoded text byte budget.</summary>
+    /// <param name="values">Parsed transfer options.</param>
+    /// <returns>The supplied budget or the default one-gibibyte limit.</returns>
+    /// <exception cref="FormatException">The budget is invalid or the format is Parquet.</exception>
+    private static long DecodedLimit(Dictionary<string, string> values)
+    {
+        if (!values.Remove("MAX_DECODED_BYTES", out var text))
+        {
+            return DefaultDecodedBytes;
+        }
+
+        if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var limit) || limit <= 0)
+        {
+            throw new FormatException("MAX_DECODED_BYTES requires a positive integer for CSV or JSON input.");
+        }
+
+        return limit;
+    }
 
     /// <summary>Parses a Boolean option value.</summary>
     /// <param name="text">Value text.</param>

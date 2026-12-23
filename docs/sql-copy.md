@@ -44,6 +44,8 @@ Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entrie
 | `NULL` | CSV | Unquoted empty field |
 | `DELIMITER` (`DELIM`, `SEP`), `QUOTE` | CSV | `,` and `"` |
 | `ARRAY` | JSON, `TO` only | `false` (JSON Lines) |
+| [`COMPRESSION`](TextCompression.md) | CSV and JSON | `auto` by suffix, or `gzip`, `zstd`, `none` |
+| `MAX_DECODED_BYTES` | Compressed CSV and JSON, `FROM` only | 1 GiB per input file |
 | `COMPRESSION` | Parquet, `TO` only | `uncompressed`; also `snappy`, `gzip`, `brotli`, `lz4`, `zstd` |
 | `OVERWRITE` | `TO` only | `false` |
 

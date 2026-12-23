@@ -19,6 +19,10 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     /// <summary>Sequential input buffer size.</summary>
     private const int BufferSize = 4096;
 
+    /// <summary>Gets a value indicating whether text compression is invalid for this reader.</summary>
+    private bool InvalidCompression =>
+        (options.Compression is not null || options.MaxDecodedBytes.HasValue) && function is "glob" or "read_parquet" or "parquet_scan";
+
     /// <summary>Resolves, samples and unifies files without retaining open handles.</summary>
     /// <param name="token">Query cancellation.</param>
     /// <returns>A replayable table source.</returns>
@@ -45,6 +49,11 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     /// <exception cref="FormatException">An option does not apply.</exception>
     private void ValidateOptions()
     {
+        if (InvalidCompression)
+        {
+            throw new FormatException("Text compression requires a CSV or JSON reader.");
+        }
+
         if (options.HasCsvOptions && function is not ("read_csv" or "read_csv_auto"))
         {
             throw new FormatException("CSV reader options require a CSV source.");
@@ -107,7 +116,8 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
         }
 
         await using var stream = Open(path);
-        return await DecodeAsync(stream, true, path, token).ConfigureAwait(false);
+        await using var decoder = OpenDecoder(stream, path);
+        return await DecodeAsync(decoder ?? stream, true, path, token).ConfigureAwait(false);
     }
 
     /// <summary>Formats a root-relative portable file name.</summary>
@@ -133,17 +143,27 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     private FileStream Open(string path) =>
         new(files.ResolveLocal(path), FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
+    /// <summary>Opens an optional outer decoder for a text file.</summary>
+    /// <param name="stream">Granted source.</param>
+    /// <param name="path">Expanded name.</param>
+    /// <returns>Owned decoder or null for raw input.</returns>
+    private Stream? OpenDecoder(FileStream stream, string path) =>
+        function is "read_parquet" or "parquet_scan"
+            ? null
+            : SqlTextCompression.Decode(stream, path, SqlTextCompression.Parse(options.Compression), options.MaxDecodedBytes ?? SqlTransferOptions.DefaultDecodedBytes);
+
     /// <summary>Opens the matching managed decoder.</summary>
     /// <param name="stream">Local input.</param>
     /// <param name="schemaOnly">Whether the caller only needs the schema.</param>
     /// <param name="path">Canonical input path.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="known">Types captured during discovery of a compressed source.</param>
     /// <returns>Ordered fields and an optional data stream.</returns>
-    private ValueTask<SqlFileData> DecodeAsync(Stream stream, bool schemaOnly, string path, CancellationToken token) => function switch
+    private ValueTask<SqlFileData> DecodeAsync(Stream stream, bool schemaOnly, string path, CancellationToken token, string?[]? known = null) => function switch
     {
         "read_csv" or "read_csv_auto" => SqlFileCsv.ReadAsync(
             stream,
-            options,
+            known is null ? options : options with { DecodedTypes = known },
             token,
             schemaOnly,
             schemaOnly ? null : limits.CsvRejected,
@@ -162,7 +182,8 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     private async IAsyncEnumerable<object?[]> Read(string path, SqlFileData schema, [EnumeratorCancellation] CancellationToken token)
     {
         await using var stream = Open(path);
-        var data = await DecodeAsync(stream, false, path, token).ConfigureAwait(false);
+        await using var decoder = OpenDecoder(stream, path);
+        var data = await DecodeAsync(decoder ?? stream, false, path, token, decoder is null ? null : schema.Types).ConfigureAwait(false);
         await using var rows = data.Rows.GetAsyncEnumerator(token);
         if (!schema.Names.AsSpan().SequenceEqual(data.Names) || !schema.Types.AsSpan().SequenceEqual(data.Types))
         {
