@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Frozen;
 using System.Globalization;
 
 namespace ReactiveDB.UI.Data;
@@ -13,15 +14,15 @@ internal static class SqlName
     private const int MaximumLength = 63;
 
     /// <summary>Common words that cannot be used as simple identifiers.</summary>
-    private static readonly HashSet<string> Reserved =
-    [
-        with(StringComparer.OrdinalIgnoreCase),
-        "all", "and", "as", "asc", "between", "by", "case", "cast", "check", "column", "constraint", "create", "cross", "default", "delete", "desc",
-        "distinct", "drop", "else", "end", "except", "exists", "false", "filter", "for", "foreign", "from", "full", "group", "having", "in", "index", "inner",
-        "insert", "intersect", "into", "is", "join", "key", "left", "like", "limit", "natural", "not", "null", "offset", "on", "or", "order", "outer", "over",
-        "partition", "primary", "references", "returning", "right", "select", "set", "table", "then", "to", "true", "union", "unique", "update", "user",
-        "using", "values", "view", "when", "where", "window", "with",
-    ];
+    private static readonly FrozenSet<string> Reserved = FrozenSet.Create(
+        StringComparer.OrdinalIgnoreCase,
+        [
+            "all", "and", "as", "asc", "between", "by", "case", "cast", "check", "column", "constraint", "create", "cross", "default", "delete", "desc",
+            "distinct", "drop", "else", "end", "except", "exists", "false", "filter", "for", "foreign", "from", "full", "group", "having", "in", "index", "inner",
+            "insert", "intersect", "into", "is", "join", "key", "left", "like", "limit", "natural", "not", "null", "offset", "on", "or", "order", "outer", "over",
+            "partition", "primary", "references", "returning", "right", "select", "set", "table", "then", "to", "true", "union", "unique", "update", "user",
+            "using", "values", "view", "when", "where", "window", "with",
+        ]);
 
     /// <summary>Converts any text to a portable unquoted identifier.</summary>
     /// <param name="text">File, sheet or column name.</param>

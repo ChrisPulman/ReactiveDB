@@ -11,7 +11,11 @@ internal sealed class FileCatalog
     internal List<string> EngineFiles { get; } = [];
 
     /// <summary>Gets row adapters by simple name.</summary>
+#if NET11_0_OR_GREATER
     internal Dictionary<string, FileRelation> Relations { get; } = [with(StringComparer.OrdinalIgnoreCase)];
+#else
+    internal Dictionary<string, FileRelation> Relations { get; } = new(StringComparer.OrdinalIgnoreCase);
+#endif
 
     /// <summary>Discovers a file, a lakehouse table, or the contents of a directory.</summary>
     /// <param name="path">Full path.</param>
