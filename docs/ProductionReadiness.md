@@ -124,6 +124,8 @@ temporal keywords in the call. R14 remains open for the wider SQL inventory.
 
 ### Pattern filters and null-safe comparisons
 
+R18 [ordinal text filters](SqlVectorizedScans.md#ordinal-text-functions-in-filters) support prefix, suffix and substring searches on literal or column operands. Batch comparisons cover character counts, UTF-8 lengths and substring positions in WHERE and aggregate FILTER. Dynamic bounds, nested scalar calls and general arithmetic predicates still use the row engine.
+
 R18 adds [batch pattern and identity filters](SqlVectorizedScans.md#pattern-and-null-safe-filters). Differential tests compare row execution with scalar and vector batches across nulls, quoted literals, Unicode, compound negation, aggregate filters, ordered pages and reopened files. `SqlPatternBenchmarks` and `SqlIdentityBenchmarks` measure the two execution paths. Dynamic patterns and compound regular expression predicates retain row execution. Joins, external sorting, windows and recursion remain open.
 
 ### Recursive text comparisons (R14 and R15)

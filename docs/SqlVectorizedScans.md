@@ -150,6 +150,42 @@ This includes a site such as `Factory_12`. A null site fails the filter. A null 
 
 The batch matcher retains candidate order and uses existing Unicode matching rules for supplementary characters. Simple ASCII patterns can use ordinal string operations. A case-insensitive prefix without surrogate code units can be folded once per query. A standalone `SIMILAR TO` expression is parsed once and evaluated without capturing matched strings. It keeps the row engine's pattern, input and operation limits. A compound predicate containing `SIMILAR TO` stays on the row engine to preserve short-circuit behavior at those limits. Dynamic pattern or escape operands, unsupported collations and malformed patterns also use row evaluation.
 
+### Ordinal text functions in filters
+
+`WHERE` and aggregate `FILTER` can lower `STARTS_WITH`/`PREFIX`,
+`ENDS_WITH`/`SUFFIX` and `CONTAINS` when the first argument is a direct binary
+text column and the second is a quoted string literal or another direct text
+column. `INSTR` and `STRPOS` with those same operands can be compared with a
+signed 64-bit integer literal. So can `LENGTH`, `CHAR_LENGTH`,
+`CHARACTER_LENGTH`, `LEN`, `STRLEN` and `BIT_LENGTH` of a direct text column.
+The supported comparisons are `=`, `<>`, `!=`, `<`, `<=`, `>` and `>=`, with
+the integer literal on either side. These numeric results also support
+`BETWEEN` and `NOT BETWEEN` with integer literal bounds.
+
+```sql
+SELECT site, COUNT(*) FILTER (WHERE contains(message, needle)) AS matches
+FROM sensor_readings
+WHERE starts_with(site, 'plant-') AND length(message) BETWEEN 1 AND 80
+GROUP BY site;
+```
+
+Here `site`, `message` and `needle` are direct text columns. Length counts
+Unicode scalar values, `STRLEN` counts UTF-8 bytes and `BIT_LENGTH` counts
+UTF-8 bits. Positions are one-based and return zero when absent. Text matching
+is ordinal. Null arguments produce unknown, which does not pass a filter, even
+under negation. Parentheses, `NOT`, `AND` and `OR` can combine supported
+predicates. Unsupported arguments, non-binary collations and other shapes use
+the row engine. The existing dynamic-pattern limitation above still applies to
+`LIKE` and its pattern operators. Regex functions do not gain lowering here.
+Use `EXPLAIN` to check the selected plan.
+
+A local BenchmarkDotNet run summed readings over 8,192 labels with
+`starts_with(label, 'sensor-') AND length(label) >= 8`. The row path averaged
+1.468 ms and allocated 108.98 KB per query. The vector path averaged 1.196 ms
+and allocated 48.92 KB. These measurements used .NET 10 on Windows x64,
+in process with five warmups and eight measurement iterations. Run
+`VectorTextFunctionBenchmarks` with your workload before extrapolating.
+
 ### Local filter measurements
 
 BenchmarkDotNet ran in process on Windows x64 with .NET 10, four warmups and ten measurement iterations. The pattern fixture materializes matching IDs from 16,384 telemetry records. The identity fixture counts matches among 65,536 rows. Each setup compares results before timing. Compare the two paths within each row.
@@ -349,7 +385,7 @@ FROM sensor_readings GROUP BY site;
 
 A false or unknown aggregate filter does not contribute to that aggregate. For an empty filtered group, `COUNT` returns zero and `SUM`, `AVG`, `MIN` and `MAX` return null. `EXPLAIN` reports `scan, filter, aggregate filter, grouped aggregate` for the example when it is lowered. Without a query-level `WHERE`, the label omits `filter`. Unsupported predicates, unsupported computed aggregate arguments and unsupported reductions fall back to the row engine for the query.
 
-Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Grouping sets and unsupported expression keys use the row engine. Unsupported aggregate arguments, aggregate filter predicates or unsupported distinct aggregates also fall back. Computed expressions in `WHERE` are not lowered. `EXPLAIN` shows whether the grouped aggregate was lowered.
+Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Grouping sets and unsupported expression keys use the row engine. Unsupported aggregate arguments, aggregate filter predicates or unsupported distinct aggregates also fall back. Computed numeric arithmetic in `WHERE` is not lowered. `EXPLAIN` shows whether the grouped aggregate was lowered.
 
 `SqlVectorizedScanBenchmarks` compares ordinary row execution with lowered scans,
 filtered projections and bounded pages using identical input and SQL.

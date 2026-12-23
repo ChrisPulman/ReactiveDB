@@ -73,6 +73,60 @@ public sealed class FileMetadataEdgeTests
         await Assert.That(source.Disposed).IsTrue();
     }
 
+    /// <summary>Checks that both a pending read and asynchronous cleanup are awaited.</summary>
+    /// <param name="finish">Whether to read to completion or close after the first row.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task PendingSource_AwaitsDisposal(bool finish)
+    {
+        var releaseRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseClose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var data = new SqlFileData(["id"], [IntegerType], Read());
+        var options = new SqlFileOptions([FileName], "path", false, false, true, false, ',');
+        using var statement = new CancellationTokenSource();
+        using var consumer = new CancellationTokenSource();
+        var result = SqlFileMetadata.Append(data, FileName, options, statement.Token);
+        var cursor = result.Rows.GetAsyncEnumerator(consumer.Token);
+        var pending = cursor.MoveNextAsync();
+        var blocked = !pending.IsCompleted;
+        releaseRead.SetResult();
+        var found = await pending;
+        var path = cursor.Current[1];
+        var closing = CloseAsync();
+        var waiting = !closing.IsCompleted;
+        releaseClose.SetResult();
+        await closing;
+        await Assert.That(blocked).IsTrue();
+        await Assert.That(found).IsTrue();
+        await Assert.That(path).IsEqualTo(FileName);
+        await Assert.That(waiting).IsTrue();
+
+        async Task CloseAsync()
+        {
+            if (finish)
+            {
+                await Assert.That(await cursor.MoveNextAsync()).IsFalse();
+            }
+
+            await cursor.DisposeAsync();
+        }
+
+        async IAsyncEnumerable<object?[]> Read()
+        {
+            try
+            {
+                await releaseRead.Task;
+                yield return [1];
+            }
+            finally
+            {
+                await releaseClose.Task;
+            }
+        }
+    }
+
     /// <summary>Tracks disposal of a source that ignores consumer cancellation.</summary>
     private sealed class TrackingRows
     {

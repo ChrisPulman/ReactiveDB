@@ -72,6 +72,40 @@ public sealed class FileGrantTests
         await Assert.That(row[1]).IsEqualTo(Input);
     }
 
+    /// <summary>Replays a bound CSV scan after partial enumeration across token combinations.</summary>
+    /// <param name="metadata">Whether the file name is projected.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ReopenAfterPartialRead(bool metadata)
+    {
+        using var root = new TransferRoot();
+        using var statement = new CancellationTokenSource();
+        using var consumer = new CancellationTokenSource();
+        var path = root.Combine(Input);
+        await File.WriteAllTextAsync(path, "id\n1\n2\n");
+        var options = SqlFileOptions.Parse(metadata ? "'input.csv', filename=true" : "'input.csv'");
+        var scan = new SqlFileScan(SqlFileAccess.Grant(root.Path)!, "read_csv", options, FileQueryOptions.Default);
+        var data = await scan.BindAsync(statement.Token);
+        foreach (var token in new[] { consumer.Token, statement.Token, CancellationToken.None })
+        {
+            await using (var cursor = data.Rows.GetAsyncEnumerator(token))
+            {
+                await Assert.That(await cursor.MoveNextAsync()).IsTrue();
+                await Assert.That(cursor.Current[0]).IsEqualTo(1L);
+            }
+
+            var rows = await data.Rows.ToArrayAsync(token);
+            const int expected = 2;
+            await Assert.That(rows.Length).IsEqualTo(expected);
+            await Assert.That(rows[1][0]).IsEqualTo((long)expected);
+        }
+
+        await using var exclusive = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        await Assert.That(exclusive.CanWrite).IsTrue();
+    }
+
     /// <summary>Registered application functions remain available in a file projection.</summary>
     /// <returns>Verification completion.</returns>
     [Test]

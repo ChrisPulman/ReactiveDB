@@ -38,6 +38,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Binary text equality, ordering and ranges | Batch selection on nullable text lanes | Row engine | Yes, direct column and string literal | `SqlVectorizedTextTests`, `SqlVectorizedOrderedTextTests` | `SqlVectorizedSelectTests` | `SqlVectorizedTextComparisonBenchmarks`, `SqlVectorizedTelemetryBenchmarks` |
 | Filter: typed literal `IN` and `NOT IN` | Typed membership sets with SQL null semantics | Row engine | Direct integer, DOUBLE and binary text columns | SQL membership differential tests | Scan cancellation checks | n/a |
 | Literal LIKE, ILIKE, GLOB and standalone SIMILAR TO | Bound pattern over nullable text lanes | Row engine | Direct binary text columns | `SqlVectorizedLikeTests`, `SqlVectorizedILikeTests`, `SqlVectorizedGlobTests`, `SqlVectorizedSimilarTests` | `SqlPatternSelectionTests` | `SqlPatternBenchmarks` |
+| Ordinal text functions and measurements | Nullable text selection with ordinal matching and scalar SQL measurements | Row engine | Supported direct text columns and literal or direct-column operands in `WHERE` and aggregate `FILTER` | `VectorTextAffixLiteralTests`, `VectorTextColumnsTests`, `VectorTextPositionTests`, `VectorTextCharacterLengthTests`, `VectorTextEncodedLengthTests` | Scan cancellation checks | n/a |
 | IS DISTINCT FROM and IS NOT DISTINCT FROM | Comparison and validity selections | Row engine | Direct integral, DOUBLE and binary text columns versus a literal | `SqlVectorizedIntegerIdentityTests`, `SqlVectorizedDoubleIdentityTests`, `SqlVectorizedTextIdentityTests` | Scan cancellation tests | `SqlIdentityBenchmarks` |
 | Filter: other predicates (unsupported expressions, linguistic text comparisons, dynamic patterns, compound regular expressions, subqueries) | None | Row engine | n/a | Row engine suites | Row engine suites | n/a |
 | Direct column projection | Typed scan with optional predicate and page | Row engine | Yes | `SqlVectorizedSelectTests` | `SqlVectorizedSelectTests` | `SqlVectorizedScanBenchmarks` |
@@ -124,7 +125,7 @@ What this shows:
 `SqlExtensions` binds a SELECT over a SQL table (`SqlTable` passes its `SqlLayout`). [Direct column and computed numeric projections](SqlVectorizedScans.md) can filter and page batches; without ordering they preserve source order. When the query groups or aggregates, `SqlAggregate.Vectorize` builds a `SqlVectorizedPlan` if every part is supported:
 
 - The source is a direct table scan, including multi-candidate index scans and sampling. Exact probes with at most one candidate avoid batch setup. Joins, derived tables, views, CTEs and other sources keep the row engine.
-- `WHERE` is empty, or made only of comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an integer column and an integer literal in either order, `column BETWEEN literal AND literal`, `NOT BETWEEN`, typed literal `IN` and `NOT IN`, `IS NULL`, `IS NOT NULL`, nested `NOT`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) accept supported numeric literals with fractional parts or exponents. [Direct text filters](SqlVectorizedScans.md) support binary equality, ordered comparisons, ranges and quoted-string membership. SQL unknown remains unknown under negation, and a null member makes an unmatched membership result unknown.
+- `WHERE` is empty or consists of supported predicates, including comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an integer column and an integer literal in either order, `column BETWEEN literal AND literal`, `NOT BETWEEN`, typed literal `IN` and `NOT IN`, `IS NULL`, `IS NOT NULL`, nested `NOT`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) accept supported numeric literals with fractional parts or exponents. [Direct text filters](SqlVectorizedScans.md) support binary equality, ordered comparisons, ranges and quoted-string membership, as well as the documented ordinal text functions and measurements. SQL unknown remains unknown under negation, and a null member makes an unmatched membership result unknown.
 - There is no `GROUP BY`, or grouping keys are direct integer, DOUBLE, VARCHAR or TEXT columns or supported computed numeric expressions. Any number of supported keys may be combined, including nullable keys. Grouping sets and unsupported expression keys keep the row engine.
 - Global and grouped plans accept `COUNT(*)` and `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` over integer and DOUBLE columns or supported computed numeric expressions. Plain text columns support `COUNT`, `MIN` and `MAX`. [Distinct counts](vectorized-count-distinct.md), including supported numeric expressions, can share the scan with these reductions. Supported aggregate-level `FILTER` predicates lower for global and grouped reductions, including supported distinct counts. Unsupported predicates retain the row engine.
 
@@ -137,7 +138,10 @@ selected by `WHERE`. A filtered aggregate consumes lanes only for matching rows.
 The arithmetic kernels record deferred overflow bits during batch evaluation.
 A failure in a filtered-out argument is never raised. Supported repeated calculations can share batch steps.
 The supported arithmetic and its 64-step budget follow the computed projection
-rules. Computed predicates in `WHERE` are not lowered.
+rules. Computed numeric arithmetic in `WHERE` is not lowered. Supported
+ordinal text functions and measurements can lower in `WHERE` or aggregate
+`FILTER`; their argument and comparison constraints are described in
+[vectorized scans](SqlVectorizedScans.md#ordinal-text-functions-in-filters).
 
 ### Ordering projections
 
@@ -252,7 +256,7 @@ and do not measure peak memory or disk I/O.
 These are outside the lowered shapes. They run on the row engine, which remains the reference path:
 
 1. Unsupported computed projections, joins, unsupported SQL sort and top-N terms, distinct, windows, set operations and recursion.
-2. Dynamic text patterns, linguistic comparisons, compound regular expressions, predicates on decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
+2. Dynamic LIKE-family patterns, linguistic comparisons, compound regular expressions, predicates on decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
 3. Unsupported expression grouping keys, grouping sets, and aggregates with unsupported `FILTER` predicates, ordering or `DISTINCT` outside integral, DOUBLE and text `COUNT`.
 4. CSV, JSON, Parquet, view, CTE and derived-table sources.
 
