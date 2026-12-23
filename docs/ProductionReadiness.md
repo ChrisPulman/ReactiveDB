@@ -152,13 +152,17 @@ temporal keywords in the call. R14 remains open for the wider SQL inventory.
 
 ### Pattern filters and null-safe comparisons
 
-R18 [ordinal text filters](SqlVectorizedScans.md#ordinal-text-functions-in-filters) support prefix, suffix and substring searches on literal or column operands. Batch comparisons cover character counts, UTF-8 lengths and substring positions in WHERE and aggregate FILTER. Dynamic bounds, nested scalar calls and general arithmetic predicates still use the row engine.
+R18 [ordinal text filters](SqlVectorizedScans.md#ordinal-text-functions-in-filters) support prefix, suffix and substring searches on literal or column operands. Batch comparisons cover character counts, UTF-8 lengths and substring positions in WHERE and aggregate FILTER. Dynamic bounds and nested scalar calls still use the row engine.
 
 R18 adds [batch pattern and identity filters](SqlVectorizedScans.md#pattern-and-null-safe-filters). Differential tests compare row execution with scalar and vector batches across nulls, quoted literals, Unicode, compound negation, aggregate filters, ordered pages and reopened files. `SqlPatternBenchmarks` and `SqlIdentityBenchmarks` measure the two execution paths. Dynamic patterns and compound regular expression predicates retain row execution. Joins, external sorting, windows and recursion remain open.
 
 ### Recursive text comparisons (R14 and R15)
 
 [Recursive collation rules](RecursiveCollations.md) apply to working rows, keyed history, duplicate detection and downstream projections. The [type inventory](TypeFunctionConformanceInventory.md) also records evidence for existing set operations, joins over derived relations and dynamic views. Recursive type conversion and resource limits still require separate verification.
+
+### Computed numeric predicates (R18)
+
+Direct scans can use [typed arithmetic predicates](SqlVectorizedScans.md#computed-numeric-predicates) in `WHERE` and aggregate `FILTER`. Comparisons, membership, ranges and null checks share the 64-step calculation budget with other expressions. If materializing a predicate overflows, the engine replays the original predicate over the selected rows in order to preserve short-circuit behavior. Exact decimal arithmetic, unsupported functions and expressions over budget retain row execution. R18 remains open for broader operator coverage.
 
 ### Computed aggregate inputs (R18)
 

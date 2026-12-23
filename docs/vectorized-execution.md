@@ -43,6 +43,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Filter: other predicates (unsupported expressions, linguistic text comparisons, dynamic patterns, compound regular expressions, subqueries) | None | Row engine | n/a | Row engine suites | Row engine suites | n/a |
 | Direct column projection | Typed scan with optional predicate and page | Row engine | Yes | `SqlVectorizedSelectTests` | `SqlVectorizedSelectTests` | `SqlVectorizedScanBenchmarks` |
 | Computed numeric projection | Direct-table scan with checked integer and DOUBLE arithmetic, including lane-specific `//` quotient and `%` remainder, optional predicate, ordering and page | Row engine | Yes, for supported expressions in every ordering-key position | `SqlComputedKernelTests`, `SqlComputedArithmeticTests` | Scan cancellation checks | `SqlComputedBenchmarks`, `SqlIntegerBatchBenchmarks` |
+| Computed numeric predicate | Typed arithmetic steps and nullable comparison selections | Row engine | Supported arithmetic in `WHERE` and aggregate `FILTER` on direct SQL tables | `SqlArithmeticMembershipTests`, `SqlArithmeticFilterTests`, `SqlArithmeticOverflowTests`, `SqlArithmeticFallbackTests` | `SqlArithmeticCancellationTests` | n/a |
 | Computed numeric aggregate input and grouping key | Arithmetic batch steps feed reduction and grouping slots | Row engine | Supported arithmetic in `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT(DISTINCT ...)` and grouping keys | Computed reduction differential tests | Scan cancellation checks | n/a |
 | Aggregate: ungrouped `SUM/COUNT/MIN/MAX` over `int` batches | SIMD, `IntegerBatchReductionExtensions`, `NullableIntegerBatchReductionExtensions` (public) | Scalar loops in tests | No | `IntegerBatchReductionTests`, `NullableIntegerBatchTests` | Same | `IntegerBatchReductionBenchmarks`, `NullableIntegerBatchBenchmarks` |
 | Aggregate: closed-form `SUM/COUNT/MIN/MAX/AVG` over a whole or `BETWEEN`-filtered series | Endpoint arithmetic, `SqlSeries.Reduction.cs` | Row aggregation | Yes | `SqlSeriesTests`, `SqlSeriesBetweenTests` | Same | `SeriesReductionBenchmarks` |
@@ -125,7 +126,7 @@ What this shows:
 `SqlExtensions` binds a SELECT over a SQL table (`SqlTable` passes its `SqlLayout`). [Direct column and computed numeric projections](SqlVectorizedScans.md) can filter and page batches; without ordering they preserve source order. When the query groups or aggregates, `SqlAggregate.Vectorize` builds a `SqlVectorizedPlan` if every part is supported:
 
 - The source is a direct table scan, including multi-candidate index scans and sampling. Exact probes with at most one candidate avoid batch setup. Joins, derived tables, views, CTEs and other sources keep the row engine.
-- `WHERE` is empty or consists of supported predicates, including comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an integer column and an integer literal in either order, `column BETWEEN literal AND literal`, `NOT BETWEEN`, typed literal `IN` and `NOT IN`, `IS NULL`, `IS NOT NULL`, nested `NOT`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) accept supported numeric literals with fractional parts or exponents. [Direct text filters](SqlVectorizedScans.md) support binary equality, ordered comparisons, ranges and quoted-string membership, as well as the documented ordinal text functions and measurements. SQL unknown remains unknown under negation, and a null member makes an unmatched membership result unknown.
+- `WHERE` is empty or consists of supported predicates, including comparisons (`=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`) between an integer column and an integer literal in either order, supported computed numeric operands, `BETWEEN`, `NOT BETWEEN`, typed literal `IN` and `NOT IN`, `IS NULL`, `IS NOT NULL`, nested `NOT`, `AND`, `OR` and parentheses (at most 64 levels). [DOUBLE predicates](DoublePredicates.md) accept supported numeric literals with fractional parts or exponents. [Direct text filters](SqlVectorizedScans.md) support binary equality, ordered comparisons, ranges and quoted-string membership, as well as the documented ordinal text functions and measurements. SQL unknown remains unknown under negation, and a null member makes an unmatched membership result unknown.
 - There is no `GROUP BY`, or grouping keys are direct integer, DOUBLE, VARCHAR or TEXT columns or supported computed numeric expressions. Any number of supported keys may be combined, including nullable keys. Grouping sets and unsupported expression keys keep the row engine.
 - Global and grouped plans accept `COUNT(*)` and `COUNT`, `SUM`, `AVG`, `MIN` and `MAX` over integer and DOUBLE columns or supported computed numeric expressions. Plain text columns support `COUNT`, `MIN` and `MAX`. [Distinct counts](vectorized-count-distinct.md), including supported numeric expressions, can share the scan with these reductions. Supported aggregate-level `FILTER` predicates lower for global and grouped reductions, including supported distinct counts. Unsupported predicates retain the row engine.
 
@@ -138,10 +139,14 @@ selected by `WHERE`. A filtered aggregate consumes lanes only for matching rows.
 The arithmetic kernels record deferred overflow bits during batch evaluation.
 A failure in a filtered-out argument is never raised. Supported repeated calculations can share batch steps.
 The supported arithmetic and its 64-step budget follow the computed projection
-rules. Computed numeric arithmetic in `WHERE` is not lowered. Supported
-ordinal text functions and measurements can lower in `WHERE` or aggregate
-`FILTER`; their argument and comparison constraints are described in
-[vectorized scans](SqlVectorizedScans.md#ordinal-text-functions-in-filters).
+rules. Supported computed numeric predicates also lower in `WHERE` and aggregate
+`FILTER`. When batch arithmetic reports an error, the original predicate is
+evaluated in selected row order, preserving short-circuit and error behavior.
+Predicate arithmetic uses the existing `filter` and `aggregate filter` EXPLAIN
+labels. Unsupported expression shapes or an exceeded budget retain row
+execution. Supported ordinal text functions and measurements can also lower in
+`WHERE` or aggregate `FILTER`; their argument and comparison constraints are
+described in [vectorized scans](SqlVectorizedScans.md#ordinal-text-functions-in-filters).
 
 ### Ordering projections
 

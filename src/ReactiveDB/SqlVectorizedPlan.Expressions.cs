@@ -7,6 +7,9 @@ namespace ReactiveDB;
 /// <summary>Binds computed reduction inputs to shared typed batch destinations.</summary>
 internal sealed partial class SqlVectorizedPlan
 {
+    /// <summary>Whether any group key or aggregate input uses arithmetic.</summary>
+    private bool _computedReduction;
+
     /// <summary>Unfiltered calculation destinations shared across reductions and grouping keys.</summary>
     private List<(int Step, int Slot)>? _aggregateInputs;
 
@@ -29,6 +32,7 @@ internal sealed partial class SqlVectorizedPlan
             return -1;
         }
 
+        _computedReduction = true;
         var inputs = filter is null ? _aggregateInputs ??= [] : filter.EnsureInputs();
         foreach (var input in inputs)
         {

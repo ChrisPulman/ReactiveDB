@@ -20,7 +20,7 @@ public sealed class SqlComputedFallbackTests
     [Arguments("SELECT a + 1 AS value FROM t", "scan, computed projection")]
     [Arguments("SELECT DISTINCT d + 1 AS value FROM t", SqlVectorizedFixture.None)]
     [Arguments("SELECT d + 1 AS value FROM t ORDER BY value", "scan, sort, computed projection")]
-    [Arguments("SELECT d + 1 AS value FROM t WHERE a + 1 > 2", SqlVectorizedFixture.None)]
+    [Arguments("SELECT d + 1 AS value FROM t WHERE a + 1 > 2", "scan, filter, computed projection")]
     public async Task ComputationsMatchRowEngine(string sql, string operators)
     {
         const int sampleRows = 25;

@@ -247,6 +247,36 @@ retain row execution. The scalar and vector kernels process batches of at
 most 2048 values. `SqlComputedBenchmarks` and `SqlIntegerBatchBenchmarks`
 compare execution paths.
 
+## Computed numeric predicates
+
+On eligible direct SQL table scans, supported numeric arithmetic can also feed
+`WHERE` and aggregate-local `FILTER` predicates. The same typed arithmetic
+steps and 64-step limit as computed projections apply. Comparisons can use a
+computed operand with a supported column, literal or another supported
+computed operand. Supported null checks, `BETWEEN`, membership, and `NOT`,
+`AND` and `OR` combinations retain SQL null semantics.
+
+```sql
+SELECT site, SUM(reading) FILTER (WHERE reading * 2 > 10) AS warm_total
+FROM sensor_readings
+WHERE device_id > 0 AND reading + 1 BETWEEN 1 AND 100
+GROUP BY site;
+```
+
+Here `device_id` and `reading` are supported integer columns. If batch
+arithmetic reports an error, the engine evaluates the original predicate in
+selected row order. This preserves short-circuiting: an overflowing expression
+that a preceding condition makes unnecessary does not raise an error, while an
+overflow in an expression that must be evaluated does. An aggregate filter
+only considers rows selected by the query's `WHERE`.
+
+Explicit DOUBLE string literals such as `CAST('NaN' AS DOUBLE)` can appear on the comparison side.
+Unsupported expressions, general casts, function-call operands and exact decimal
+arithmetic retain row execution. A calculation beyond the supported budget
+also falls back. Predicate arithmetic does not add a new `EXPLAIN` operator
+label: the existing `filter` and `aggregate filter` labels still apply. Use
+`EXPLAIN` to check a particular query.
+
 ### Quotient and remainder measurements
 
 `BatchQuotientBenchmarks` materializes 4,096 rows with an INTEGER quotient,
@@ -385,7 +415,7 @@ FROM sensor_readings GROUP BY site;
 
 A false or unknown aggregate filter does not contribute to that aggregate. For an empty filtered group, `COUNT` returns zero and `SUM`, `AVG`, `MIN` and `MAX` return null. `EXPLAIN` reports `scan, filter, aggregate filter, grouped aggregate` for the example when it is lowered. Without a query-level `WHERE`, the label omits `filter`. Unsupported predicates, unsupported computed aggregate arguments and unsupported reductions fall back to the row engine for the query.
 
-Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Grouping sets and unsupported expression keys use the row engine. Unsupported aggregate arguments, aggregate filter predicates or unsupported distinct aggregates also fall back. Computed numeric arithmetic in `WHERE` is not lowered. `EXPLAIN` shows whether the grouped aggregate was lowered.
+Null aggregate inputs are skipped. A group with all-null aggregate inputs returns zero for `COUNT(column)` and null extrema. `COUNT(*)` counts its rows. Grouping sets and unsupported expression keys use the row engine. Unsupported aggregate arguments, aggregate filter predicates or unsupported distinct aggregates also fall back. Supported computed numeric predicates can lower as described above. `EXPLAIN` shows whether the grouped aggregate was lowered.
 
 `SqlVectorizedScanBenchmarks` compares ordinary row execution with lowered scans,
 filtered projections and bounded pages using identical input and SQL.

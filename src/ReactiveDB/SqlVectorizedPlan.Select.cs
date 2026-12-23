@@ -68,7 +68,7 @@ internal sealed partial class SqlVectorizedPlan
             {
                 var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, (long)limit + offset);
                 var more = await scan.FillAsync(cursor, token, records, capacity).ConfigureAwait(false);
-                var count = MatchBatch(scan, selection, scratch, computed, token);
+                var count = MatchBatch(scan, selection, scratch, computed, records, token);
                 for (var index = 0; index < count; index++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -79,7 +79,7 @@ internal sealed partial class SqlVectorizedPlan
                     }
 
                     var physical = _filter is null ? index : selection[index];
-                    yield return projector.ProjectScan((T)(object)records[physical], conversions, computed, physical);
+                    yield return projector.ProjectScan((T)(object)records[physical], conversions, Computed ? computed : null, physical);
                     limit--;
                 }
 
@@ -134,13 +134,19 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="selection">Matching positions.</param>
     /// <param name="scratch">Predicate workspace.</param>
     /// <param name="computed">Expression workspace.</param>
+    /// <param name="records">Original rows in physical order.</param>
     /// <param name="token">Cancellation request.</param>
     /// <returns>Number of matches.</returns>
-    private int MatchBatch(SqlVectorizedScan scan, int[] selection, int[][] scratch, SqlComputedBatch? computed, CancellationToken token)
+    private int MatchBatch(SqlVectorizedScan scan, int[] selection, int[][] scratch, SqlComputedBatch? computed, SqlRecord[] records, CancellationToken token)
     {
         _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
-        var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
-        if (count > 0)
+        if (_arithmeticFilter)
+        {
+            computed!.Evaluate(scan, token);
+        }
+
+        var count = _filter?.Select(scan, null, selection, scratch, _mode, (computed, records), token) ?? scan.Count;
+        if (!_arithmeticFilter && count > 0)
         {
             computed?.Evaluate(scan, token);
         }

@@ -64,7 +64,7 @@ internal sealed partial class SqlVectorizedPlan
         var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
         var selection = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
         var scratch = RentScratch();
-        using var computed = _orderStep >= 0 || keys is not null ? CreateBatch() : null;
+        using var computed = _orderStep >= 0 || keys is not null || _arithmeticFilter ? CreateBatch() : null;
         long position = 0;
         try
         {
@@ -127,7 +127,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         var (selection, scratch, computed) = buffers;
         computed?.Evaluate(scan, token);
-        var count = _filter?.Evaluate(scan, null, selection, scratch, _mode, token) ?? scan.Count;
+        var count = _filter?.Select(scan, null, selection, scratch, _mode, (computed, records), token) ?? scan.Count;
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
