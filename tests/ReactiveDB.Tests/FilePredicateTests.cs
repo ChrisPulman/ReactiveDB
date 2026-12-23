@@ -47,7 +47,7 @@ public sealed class FilePredicateTests
     {
         var bound = SqlFileCalls.Bind("SELECT id FROM read_parquet('items.parquet') WHERE id = 12");
         await Assert.That(bound.Sources.Count).IsEqualTo(1);
-        var name = bound.Sources.Keys.Single();
-        await Assert.That(SqlFilePredicate.Normalize(bound.Sql, name)).IsEqualTo("SELECT id FROM input WHERE id = 12");
+        await Assert.That(bound.Sources.ContainsKey(Source)).IsTrue();
+        await Assert.That(SqlFilePredicate.Normalize(bound.Sql, Source)).IsEqualTo("SELECT id FROM input WHERE id = 12");
     }
 }

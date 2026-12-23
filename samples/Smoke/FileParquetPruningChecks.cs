@@ -37,19 +37,12 @@ internal static class FileParquetPruningChecks
             await WriteAsync(Path.Combine(directory.FullName, "present.parquet"), Target, token).ConfigureAwait(false);
             var database = new Database { FileTransferRoot = directory.FullName };
             var visited = new List<(int Index, bool Skipped)>();
-            var options = new FileQueryOptions(0)
-            {
-                ParquetScan = new ParquetScanOptions
-                {
-                    RowGroupVisited = (index, skipped) => visited.Add((index, skipped)),
-                },
-            };
+            var options = new FileQueryOptions(0) { ParquetScan = new ParquetScanOptions { RowGroupVisited = (index, skipped) => visited.Add((index, skipped)) } };
             const string sql = "SELECT x FROM read_parquet('*.parquet') WHERE x = 42";
             var rows = await database.QueryFilesSqlAsync(sql, options, token).ToArrayAsync(token).ConfigureAwait(false);
             if (rows is not [var row] || row[Column] is not Target
                 || visited.Count != GroupRows
-                || visited.Count(static item => item.Index == 0 && item.Skipped) != 1
-                || visited.Count(static item => item.Index == 0 && !item.Skipped) != 1)
+                || visited[0].Index != 0 || visited[1].Index != 0 || visited[0].Skipped == visited[1].Skipped)
             {
                 throw new InvalidOperationException("Multi-file Parquet Bloom pruning smoke failed.");
             }

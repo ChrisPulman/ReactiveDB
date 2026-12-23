@@ -96,7 +96,12 @@ public sealed class FileParquetGlobStatisticsTests
     private static async Task WriteAsync(string path, int[] values)
     {
         await using var stream = File.Create(path);
-        var rows = values.Select(static value => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?> { [Column] = value });
+        var rows = new IReadOnlyDictionary<string, object?>[values.Length];
+        for (var index = 0; index < values.Length; index++)
+        {
+            rows[index] = new Dictionary<string, object?> { [Column] = values[index] };
+        }
+
         var schema = new Dictionary<string, Type> { [Column] = typeof(int) };
         _ = await Parquet.WriteAsync(rows.ToAsyncEnumerable(), schema, stream, new ParquetWriteOptions { RowGroupSize = GroupSize }, CancellationToken.None);
     }

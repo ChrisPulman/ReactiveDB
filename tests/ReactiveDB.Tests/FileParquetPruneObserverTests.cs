@@ -54,8 +54,7 @@ public sealed class FileParquetPruneObserverTests
                 },
             },
         };
-        var value = skip ? 0 : 1;
-        var query = root.Database.QueryFilesSqlAsync($"SELECT id FROM read_parquet('input.parquet') WHERE id = {value}", options, cancellation.Token);
+        var query = root.Database.QueryFilesSqlAsync($"SELECT id FROM read_parquet('input.parquet') WHERE id = {(skip ? 0 : 1)}", options, cancellation.Token);
         if (cancel)
         {
             await Assert.That(async () => await query.ToArrayAsync()).Throws<OperationCanceledException>();

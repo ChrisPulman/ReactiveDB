@@ -66,10 +66,9 @@ public sealed class FileParquetPruneJoinTests
         using var root = new TransferRoot();
         await WriteAsync(root.Combine("left.parquet"), true);
         await WriteAsync(root.Combine("right.parquet"), false);
-        var predicate = leftPredicate ? "l.x = 20" : "r.x = 20";
         var sql = "SELECT l.id AS id, l.x AS left_value, r.x AS right_value "
             + "FROM read_parquet('left.parquet') l JOIN parquet_scan('right.parquet') r ON l.id = r.id "
-            + $"WHERE {predicate} ORDER BY l.id";
+            + $"WHERE {(leftPredicate ? "l.x = 20" : "r.x = 20")} ORDER BY l.id";
         var visits = new List<(int Index, bool Skipped)>();
         var scan = new ParquetScanOptions { RowGroupVisited = (index, skipped) => visits.Add((index, skipped)) };
         var options = new FileQueryOptions(ByteAllowance) { ParquetScan = scan };

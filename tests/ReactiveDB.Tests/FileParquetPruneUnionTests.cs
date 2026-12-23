@@ -61,16 +61,18 @@ public sealed class FileParquetPruneUnionTests
         }
 
         await Assert.That(string.Join(',', visits)).IsEqualTo("0:R,1:R,0:R,1:R");
-        if (missing)
+        if (!missing)
         {
-            var nullSql = $"SELECT id, tag FROM {function}(['a.parquet','b.parquet'], union_by_name=true) WHERE id IS NULL ORDER BY tag";
-            var padded = await root.Database.QueryFilesSqlAsync(nullSql, baselineOptions, CancellationToken.None).ToArrayAsync();
-            await Assert.That(padded.Length).IsEqualTo(pair);
-            await Assert.That(padded[0][Id]).IsNull();
-            await Assert.That(padded[0][Tag]).IsEqualTo("b1");
-            await Assert.That(padded[1][Id]).IsNull();
-            await Assert.That(padded[1][Tag]).IsEqualTo("b42");
+            return;
         }
+
+        var nullSql = $"SELECT id, tag FROM {function}(['a.parquet','b.parquet'], union_by_name=true) WHERE id IS NULL ORDER BY tag";
+        var padded = await root.Database.QueryFilesSqlAsync(nullSql, baselineOptions, CancellationToken.None).ToArrayAsync();
+        await Assert.That(padded.Length).IsEqualTo(pair);
+        await Assert.That(padded[0][Id]).IsNull();
+        await Assert.That(padded[0][Tag]).IsEqualTo("b1");
+        await Assert.That(padded[1][Id]).IsNull();
+        await Assert.That(padded[1][Tag]).IsEqualTo("b42");
     }
 
     /// <summary>Writes two single-row groups with either reordered or absent columns.</summary>

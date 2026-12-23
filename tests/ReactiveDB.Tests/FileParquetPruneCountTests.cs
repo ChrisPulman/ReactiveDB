@@ -22,14 +22,7 @@ public sealed class FileParquetPruneCountTests
         using var root = new TransferRoot();
         await WriteAsync(root.Combine("counts.parquet"));
         var decisions = new List<bool>();
-        var options = new FileQueryOptions(0)
-        {
-            ParquetScan = new ParquetScanOptions
-            {
-                EnableRowGroupPruning = enabled,
-                RowGroupVisited = (_, skipped) => decisions.Add(skipped),
-            },
-        };
+        var options = new FileQueryOptions(0) { ParquetScan = new ParquetScanOptions { EnableRowGroupPruning = enabled, RowGroupVisited = (_, skipped) => decisions.Add(skipped) } };
         var sql = $"SELECT COUNT(*) AS n FROM read_parquet('counts.parquet') WHERE {predicate}";
         var row = await root.Database.QueryFilesSqlAsync(sql, options, CancellationToken.None).SingleAsync();
         await Assert.That(row["n"]).IsEqualTo(expected);

@@ -41,17 +41,10 @@ public sealed class FileParquetPruneMetadataTests
             await WriteAsync(root.FullName, "region=east", "b.parquet");
             await WriteAsync(root.FullName, "region=west", "a.parquet");
             var database = new Database { FileTransferRoot = root.FullName };
-            var sql = "SELECT x, region, filename FROM read_parquet('region=*/*.parquet', "
-                + $"filename=true, hive_partitioning=true) WHERE {predicate}";
+            var sql = $"SELECT x, region, filename FROM read_parquet('region=*/*.parquet', filename=true, hive_partitioning=true) WHERE {predicate}";
             var decisions = new List<(int Index, bool Skipped)>();
-            var options = new FileQueryOptions(FileLimit)
-            {
-                ParquetScan = new ParquetScanOptions { RowGroupVisited = (index, skipped) => decisions.Add((index, skipped)) },
-            };
-            var baselineOptions = new FileQueryOptions(FileLimit)
-            {
-                ParquetScan = new ParquetScanOptions { EnableRowGroupPruning = false },
-            };
+            var options = new FileQueryOptions(FileLimit) { ParquetScan = new ParquetScanOptions { RowGroupVisited = (index, skipped) => decisions.Add((index, skipped)) } };
+            var baselineOptions = new FileQueryOptions(FileLimit) { ParquetScan = new ParquetScanOptions { EnableRowGroupPruning = false } };
             var actual = await database.QueryFilesSqlAsync(sql, options, CancellationToken.None).ToArrayAsync();
             var expected = await database.QueryFilesSqlAsync(sql, baselineOptions, CancellationToken.None).ToArrayAsync();
             await Assert.That(actual.Length).IsEqualTo(rowCount);
@@ -93,7 +86,8 @@ public sealed class FileParquetPruneMetadataTests
     /// <summary>Creates one physical input row.</summary>
     /// <param name="value">Integer value.</param>
     /// <returns>Row.</returns>
-    private static IReadOnlyDictionary<string, object?> Row(int value) => new Dictionary<string, object?> { [ValueColumn] = value };
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Dictionary<string, object?> Row(int value) => new() { [ValueColumn] = value };
 
     /// <summary>Renders result rows without relying on order.</summary>
     /// <param name="rows">SQL result rows.</param>

@@ -99,26 +99,30 @@ public class FileParquetPruningBenchmarks
     /// <exception cref="InvalidOperationException">Pruning decisions or query results differ.</exception>
     private async Task VerifyAsync(bool enabled)
     {
-        var visited = 0;
-        var skipped = 0;
+        var visits = new List<bool>();
         void Visit(int index, bool skip)
         {
-            if (index != visited % (RowsPerFile / GroupRows))
+            if (index != visits.Count % (RowsPerFile / GroupRows))
             {
                 throw new InvalidOperationException("Unexpected per-file group index.");
             }
 
-            visited++;
+            visits.Add(skip);
+        }
+
+        var options = new FileQueryOptions(MaximumBytes) { ParquetScan = new() { EnableRowGroupPruning = enabled, RowGroupVisited = Visit } };
+        var rows = await _database.QueryFilesSqlAsync(Query, options, CancellationToken.None).ToArrayAsync();
+        const int groups = FileCount * (RowsPerFile / GroupRows);
+        var skipped = 0;
+        foreach (var skip in visits)
+        {
             if (skip)
             {
                 skipped++;
             }
         }
 
-        var options = new FileQueryOptions(MaximumBytes) { ParquetScan = new() { EnableRowGroupPruning = enabled, RowGroupVisited = Visit } };
-        var rows = await _database.QueryFilesSqlAsync(Query, options, CancellationToken.None).ToArrayAsync();
-        const int groups = FileCount * (RowsPerFile / GroupRows);
-        if (rows.Length != FileCount || visited != groups || skipped != (enabled ? groups - FileCount : 0))
+        if (rows.Length != FileCount || visits.Count != groups || skipped != (enabled ? groups - FileCount : 0))
         {
             throw new InvalidOperationException("Unexpected glob Parquet pruning decisions.");
         }

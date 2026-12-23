@@ -48,17 +48,22 @@ public sealed class FileParquetGlobBloomTests
             var rows = await database.QueryFilesSqlAsync(sql, new(MaximumWholeFileBytes) { ParquetScan = scan }, CancellationToken.None).ToArrayAsync();
             await AssertRowsAsync(rows);
             await Assert.That(visited.Count).IsEqualTo(FileRows);
-            await Assert.That(visited.Count(static item => item.Group == 0 && item.Skipped)).IsEqualTo(writeBloom ? GroupSize : 0);
-            await Assert.That(visited.Count(static item => item.Group == 0 && !item.Skipped)).IsEqualTo(writeBloom ? 0 : GroupSize);
-            await Assert.That(visited.Count(static item => item.Group == 1 && !item.Skipped)).IsEqualTo(GroupSize);
+            for (var index = 0; index < visited.Count; index++)
+            {
+                var group = index % GroupSize;
+                await Assert.That(visited[index]).IsEqualTo((group, writeBloom && group == 0));
+            }
 
             visited.Clear();
             var noBloom = new ParquetScanOptions { EnableBloomFilterPruning = false, RowGroupVisited = (group, skipped) => visited.Add((group, skipped)) };
             var baseline = await database.QueryFilesSqlAsync(sql, new(MaximumWholeFileBytes) { ParquetScan = noBloom }, CancellationToken.None).ToArrayAsync();
             await AssertRowsAsync(baseline);
             await Assert.That(visited.Count).IsEqualTo(FileRows);
-            await Assert.That(visited.Count(static item => item.Group == 0 && !item.Skipped)).IsEqualTo(GroupSize);
-            await Assert.That(visited.Count(static item => item.Group == 1 && !item.Skipped)).IsEqualTo(GroupSize);
+            for (var index = 0; index < visited.Count; index++)
+            {
+                var group = index % GroupSize;
+                await Assert.That(visited[index]).IsEqualTo((group, false));
+            }
         }
         finally
         {

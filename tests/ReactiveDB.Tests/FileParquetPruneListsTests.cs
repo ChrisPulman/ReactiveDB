@@ -34,13 +34,7 @@ public sealed class FileParquetPruneListsTests
         await WriteAsync(root.Combine("a.parquet"), false);
         await WriteAsync(root.Combine("b.parquet"), true);
         var decisions = new List<string>();
-        var options = new FileQueryOptions(1)
-        {
-            ParquetScan = new ParquetScanOptions
-            {
-                RowGroupVisited = (index, skipped) => decisions.Add($"{index}{(skipped ? "S" : "R")}"),
-            },
-        };
+        var options = new FileQueryOptions(1) { ParquetScan = new ParquetScanOptions { RowGroupVisited = (index, skipped) => decisions.Add($"{index}{(skipped ? "S" : "R")}") } };
         var sql = $"SELECT filename,n FROM {function}(['a.parquet','b.parquet','a.parquet'],filename=true) WHERE -1099511627775 = n ORDER BY filename,n";
         var query = root.Database.QueryFilesSqlAsync(sql, options, CancellationToken.None);
         var first = await query.ToArrayAsync();

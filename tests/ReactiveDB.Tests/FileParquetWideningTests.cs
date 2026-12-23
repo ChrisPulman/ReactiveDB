@@ -41,10 +41,7 @@ public sealed class FileParquetWideningTests
         await WriteAsync(root.Combine("b.parquet"), floating ? typeof(double) : typeof(long), floating ? (object)1D : 1L, floating ? (object)(double)Other : (long)Other);
         var visited = new List<string>();
         void Observe(int index, bool skipped) => visited.Add($"{index}:{(skipped ? 'S' : 'R')}");
-        var enabled = new FileQueryOptions(WholeFileLimit)
-        {
-            ParquetScan = new ParquetScanOptions { RowGroupVisited = Observe },
-        };
+        var enabled = new FileQueryOptions(WholeFileLimit) { ParquetScan = new ParquetScanOptions { RowGroupVisited = Observe } };
         var sql = $"SELECT x FROM {function}('*.parquet') WHERE x = 1 ORDER BY x";
         var rows = await root.Database.QueryFilesSqlAsync(sql, enabled, CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(MatchingRows);
@@ -54,10 +51,7 @@ public sealed class FileParquetWideningTests
         await Assert.That(string.Join(",", visited)).IsEqualTo(AllGroups);
 
         visited.Clear();
-        var disabled = new FileQueryOptions(WholeFileLimit)
-        {
-            ParquetScan = new ParquetScanOptions { EnableRowGroupPruning = false, RowGroupVisited = Observe },
-        };
+        var disabled = new FileQueryOptions(WholeFileLimit) { ParquetScan = new ParquetScanOptions { EnableRowGroupPruning = false, RowGroupVisited = Observe } };
         var reference = await root.Database.QueryFilesSqlAsync(sql, disabled, CancellationToken.None).ToArrayAsync();
         await Assert.That(reference.Length).IsEqualTo(MatchingRows);
         await Assert.That(reference[0][Column]).IsEqualTo(expected);

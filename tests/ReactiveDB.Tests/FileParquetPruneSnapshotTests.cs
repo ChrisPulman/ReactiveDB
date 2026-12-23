@@ -33,14 +33,7 @@ public sealed class FileParquetPruneSnapshotTests
         var database = new Database();
         var snapshot = database.Current;
         var decisions = new List<(int Index, bool Skipped)>();
-        var options = new FileQueryOptions(0)
-        {
-            ParquetScan = new ParquetScanOptions
-            {
-                EnableRowGroupPruning = enabled,
-                RowGroupVisited = (index, skipped) => decisions.Add((index, skipped)),
-            },
-        };
+        var options = new FileQueryOptions(0) { ParquetScan = new ParquetScanOptions { EnableRowGroupPruning = enabled, RowGroupVisited = (index, skipped) => decisions.Add((index, skipped)) } };
         var rows = await snapshot.QueryFilesSqlAsync(
             $"SELECT x FROM read_parquet('a.parquet') WHERE {predicate}",
             root.Path,
