@@ -42,7 +42,8 @@ public sealed class FullTextAnalyzerRecoveryTests
             await Matches(reopened.Current, "run", [FirstId]);
             await Matches(reopened.Current, "the", []);
             await Matches(reopened.Current, "cafe", []);
-            _ = await reopened.ExecuteSqlAsync("UPDATE docs SET body='jumped' WHERE id=1; UPDATE docs SET body='the café running' WHERE id=2", CancellationToken.None);
+            _ = await reopened.ExecuteSqlAsync("UPDATE docs SET body='jumped' WHERE id=1", CancellationToken.None);
+            _ = await reopened.ExecuteSqlAsync("UPDATE docs SET body='the café running' WHERE id=2", CancellationToken.None);
             _ = await reopened.ExecuteSqlAsync("INSERT INTO docs VALUES (3,'café runs')", CancellationToken.None);
             await Matches(reopened.Current, "run", [SecondId, ThirdId]);
             await Matches(reopened.Current, "cafe", []);
