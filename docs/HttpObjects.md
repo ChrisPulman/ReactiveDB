@@ -130,6 +130,84 @@ delete staged resources or roll back a remote write. Resolve ambiguous outcomes
 through the host's publication policy and trusted read path. Do not blindly
 reuse a destination or overwrite a published version.
 
+## Object listing
+
+`HttpObject.ListS3Async` enumerates entries from a compatible ListObjectsV2
+endpoint. The bucket overload takes a trusted query-free bucket URL, a literal
+prefix, a key pattern, a page limit and cancellation. It constructs requests
+with `list-type=2`, `encoding-type=url` and escaped prefix and continuation
+values. The prefix narrows server discovery. The pattern filters complete
+returned keys locally using ordinal Unicode matching.
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class HttpListingExample
+{
+    public static async Task PrintAsync(
+        Uri approvedBucketAddress,
+        CancellationToken cancellationToken)
+    {
+        const int maximumPages = 20;
+        await foreach (var entry in HttpObject.ListS3Async(
+            approvedBucketAddress,
+            "reports/",
+            "reports/*.parquet",
+            maximumPages,
+            cancellationToken))
+        {
+            Console.WriteLine($"{entry.Key} {entry.Length} {entry.ETag}");
+        }
+    }
+
+    public static Task<HttpObject> OpenEntryAsync(
+        HttpObjectEntry entry,
+        Uri approvedObjectAddress,
+        CancellationToken cancellationToken)
+    {
+        const long maximumBytes = 64L * 1024 * 1024;
+        return entry.OpenAsync(approvedObjectAddress, maximumBytes, cancellationToken);
+    }
+}
+```
+
+For signed requests, use the overload accepting
+`Func<string?, CancellationToken, ValueTask<Uri>>`. It receives null for the
+first page and the opaque continuation token for each later page. The host
+returns a complete trusted request URL, including any required signature.
+Tokens are not decoded or interpreted by the adapter. Repeated tokens and
+exhausted page limits fail before another request is sent.
+
+Patterns must be nonempty and at most 4096 characters. `*` crosses path
+separators, `?` matches one Unicode scalar, and bracket ranges and backslash
+escapes follow the key glob matcher. Keys are object identifiers, not safe
+local paths. The adapter never turns a listed key into an object URL. The
+host supplies the approved address to `HttpObjectEntry.OpenAsync`, which
+checks the listed strong ETag and length while opening the object.
+
+Each listing response must be a successful identity-encoded XML page without
+a content range. Pages are limited to 4 MiB and 1000 entries. `maxPages` must
+be between 1 and 10,000. Each continuation token is limited to 4,096 UTF-16 code units. The prefix may contain up to 1,024 UTF-8 bytes. Entry keys are nonempty and limited to 1024 UTF-8
+bytes, lengths must fit nonnegative `long`, and ETags must be strong quoted
+ASCII values. All entries are validated even when their keys do not match
+the pattern. DTDs, malformed metadata, inconsistent counts, duplicate critical
+fields and grouped prefix responses are rejected. When URL key encoding is
+declared, strict UTF-8 percent decoding preserves literal plus characters.
+
+Responses are disposed before entries are yielded. Early disposal avoids
+fetching the next page. Entries from an earlier valid page may already have
+been consumed if a later page fails. A listing is not an atomic snapshot of
+all objects. Version checks when opening an entry detect a changed advertised
+object version rather than freezing the bucket during pagination.
+
+Listing URLs and every signer-produced page URL use the same trusted-address
+and SSRF boundary as object reads. A trusted bucket does not automatically
+authorize unrelated signer destinations or object URLs. The adapter does not
+discover credentials or sign requests on the host's behalf.
+
 ## Errors and scope
 
 Null inputs raise `ArgumentNullException`. Invalid addresses raise
@@ -140,9 +218,14 @@ publication lengths raise
 including request timeouts, surface as sanitized `InvalidDataException`.
 Explicit caller cancellation remains `OperationCanceledException`.
 
-The API provides bounded object reads and explicit staged publication. It
-does not add directory discovery, automatic retries, arbitrary redirect following or a
-remote filesystem grant to ordinary SQL. Authentication configuration and
+Listing pattern or endpoint validation raises `ArgumentException`, and invalid
+page limits raise `ArgumentOutOfRangeException`. Listing protocol, XML,
+transport and signer failures become sanitized `InvalidDataException` without
+inner exceptions. Caller cancellation continues to propagate separately.
+
+The API provides bounded object reads, explicit staged publication and bounded
+object listing. It does not add automatic retries,
+arbitrary redirect following or a remote filesystem grant to ordinary SQL. Authentication configuration and
 catalog resource authorization remain separate host concerns. A format reader
 used over `OpenRead()` retains its own validation, memory limits and supported
 format scope.

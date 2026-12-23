@@ -42,7 +42,7 @@ within the wider R01–R24 review.
 
 ### HTTP object reads and publication (R19)
 
-[ReactiveDB.Http](HttpObjects.md) supports explicit version-checked reads and bounded sequential fallback for async stream readers. Staged writes create a separate completion manifest after uploading the data. SQL URL access and remote listings remain open.
+[ReactiveDB.Http](HttpObjects.md) supports explicit version-checked reads and bounded sequential fallback for async stream readers. Staged writes create a separate completion manifest after uploading the data. ListObjectsV2 supports scoped page URLs, bounded pagination, key globs and version-checked opens. SQL URL access remains open.
 
 ### CSV dialects (R19)
 

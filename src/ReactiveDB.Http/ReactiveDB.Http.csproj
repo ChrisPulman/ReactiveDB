@@ -6,6 +6,7 @@
     <Description>Version-checked asynchronous HTTP range reads, seekable streams and staged export publication for ReactiveDB.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../ReactiveDB/SqlGlob.cs" Link="SqlGlob.cs" />
     <InternalsVisibleTo Include="ReactiveDB.Tests" />
   </ItemGroup>
 </Project>

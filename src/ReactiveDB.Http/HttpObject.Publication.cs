@@ -94,8 +94,30 @@ public sealed partial class HttpObject
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var bytes = await FetchManifestAsync(client, manifestAddress, cancellationToken).ConfigureAwait(false);
+            var bytes = await FetchMetadataAsync(client, manifestAddress, TagOffset + MaximumTagBytes, cancellationToken).ConfigureAwait(false);
             var (length, tag) = ParseManifest(dataAddress, bytes, maxBytes);
+            return await OpenVersionAsync(client, dataAddress, length, tag, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception error) when (IsTransferError(error))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new InvalidDataException(Failure);
+        }
+    }
+
+    /// <summary>Opens the exact representation described by a manifest or listing.</summary>
+    /// <param name="client">Trusted transport.</param>
+    /// <param name="dataAddress">Authorized object endpoint.</param>
+    /// <param name="length">Expected byte count.</param>
+    /// <param name="tag">Strong validator.</param>
+    /// <param name="cancellationToken">Caller cancellation.</param>
+    /// <returns>Matching representation.</returns>
+    /// <exception cref="InvalidDataException">Version or length mismatch.</exception>
+    internal static async Task<HttpObject> OpenVersionAsync(HttpClient client, Uri dataAddress, long length, EntityTagHeaderValue tag, CancellationToken cancellationToken)
+    {
+        ValidateAddress(dataAddress);
+        try
+        {
             cancellationToken.ThrowIfCancellationRequested();
             using var deadline = Deadline(cancellationToken);
             using var request = Request(dataAddress, 0, 0);

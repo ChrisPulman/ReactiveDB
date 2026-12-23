@@ -46,13 +46,14 @@ public sealed partial class HttpObject
         return bytes;
     }
 
-    /// <summary>Reads the completion marker independently of the data target.</summary>
+    /// <summary>Fetches a bounded whole metadata response.</summary>
     /// <param name="client">Trusted transport.</param>
     /// <param name="address">Marker location.</param>
+    /// <param name="limit">Maximum accepted bytes.</param>
     /// <param name="token">Caller cancellation.</param>
     /// <returns>Bounded marker bytes.</returns>
     /// <exception cref="InvalidDataException">The marker is missing or malformed.</exception>
-    private static async Task<byte[]> FetchManifestAsync(HttpClient client, Uri address, CancellationToken token)
+    private static async Task<byte[]> FetchMetadataAsync(HttpClient client, Uri address, int limit, CancellationToken token)
     {
         using var deadline = Deadline(token);
         using var request = new HttpRequestMessage(HttpMethod.Get, address);
@@ -64,7 +65,7 @@ public sealed partial class HttpObject
         }
 
         ValidateEncoding(response.Content);
-        return await BufferAsync(response.Content, TagOffset + MaximumTagBytes, deadline.Token).ConfigureAwait(false);
+        return await BufferAsync(response.Content, limit, deadline.Token).ConfigureAwait(false);
     }
 
     /// <summary>Checks object identity before issuing the data request.</summary>
