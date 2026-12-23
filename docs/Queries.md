@@ -952,7 +952,7 @@ FROM (VALUES (1, [12,15]), (2, []), (3, [18])) t(id, samples)
 ORDER BY id, position
 ```
 
-The output is `(1,12,1)`, `(1,15,2)` and `(3,18,1)`. A null or empty list contributes no elements. Multiple calls in a projection advance together and pad shorter inputs with nulls. Use `recursive := true` for nested lists or `max_depth := 2` to expand two levels. Positions currently support dimension one.
+The output is `(1,12,1)`, `(1,15,2)` and `(3,18,1)`. A null or empty list contributes no elements. Multiple calls in a projection advance together and pad shorter inputs with nulls. Use `recursive := true` for nested lists or `max_depth := 2` to expand two levels. Use `generate_subscripts(grid, 2)` for column positions in a rectangular grid. The dimension can vary by input row. Inspect its width with `array_length(grid, 2)` and its rank with `array_ndims(grid)`.
 
 Use `SELECT sum(n) FROM unnest([1,2,3]) AS t(n)` to aggregate the expanded rows. Put grouping and window operations in an outer query. See [list relations](ListRelations.md) for lateral joins and `WITH ORDINALITY`.
 

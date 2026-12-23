@@ -53,7 +53,9 @@ internal static class SqlList
         ["ARRAY_APPEND"] = static (list, item) => Extend(list, item, false),
         ["LIST_PREPEND"] = static (item, list) => Extend(list, item, true),
         ["ARRAY_PREPEND"] = static (item, list) => Extend(list, item, true),
-        ["ARRAY_LENGTH"] = static (list, dimension) => list is not null && Convert.ToInt32(dimension, CultureInfo.InvariantCulture) == 1 ? List(list).Count : null,
+        ["ARRAY_LENGTH"] = static (list, dimension) => SqlListDimensions.Length(list, dimension),
+        ["ARRAY_LOWER"] = static (list, dimension) => SqlListDimensions.Lower(list, dimension),
+        ["ARRAY_UPPER"] = static (list, dimension) => SqlListDimensions.Upper(list, dimension),
         ["LIST_EXTRACT"] = Extract,
         ["LIST_ELEMENT"] = Extract,
         ["ARRAY_EXTRACT"] = Extract,
@@ -67,6 +69,7 @@ internal static class SqlList
     private static readonly FrozenDictionary<string, Func<IList, object?>> Unary = new Dictionary<string, Func<IList, object?>>(StringComparer.Ordinal)
     {
         ["ARRAY_LENGTH"] = static list => list.Count,
+        ["ARRAY_NDIMS"] = static list => SqlListDimensions.Rank(list),
         ["LIST_COUNT"] = static list => Count(list),
         ["LIST_REVERSE"] = Reverse,
         ["ARRAY_REVERSE"] = Reverse,
@@ -224,7 +227,7 @@ internal static class SqlList
             return "BOOLEAN";
         }
 
-        if (name.EndsWith("_POSITION", StringComparison.Ordinal) || name.EndsWith("_INDEXOF", StringComparison.Ordinal) || name == "ARRAY_LENGTH")
+        if (name.EndsWith("_POSITION", StringComparison.Ordinal) || name.EndsWith("_INDEXOF", StringComparison.Ordinal) || name is "ARRAY_LENGTH" or "ARRAY_LOWER" or "ARRAY_UPPER")
         {
             return "INTEGER";
         }
@@ -239,7 +242,7 @@ internal static class SqlList
     /// <returns>Known result declaration, or null.</returns>
     private static string? UnaryDeclaration<T>(string name, Func<T, object?> read)
     {
-        if (name is "ARRAY_LENGTH" or "LIST_COUNT")
+        if (name is "ARRAY_LENGTH" or "ARRAY_NDIMS" or "LIST_COUNT")
         {
             return "INTEGER";
         }

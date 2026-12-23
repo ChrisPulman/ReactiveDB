@@ -13,8 +13,8 @@ namespace ReactiveDB;
 /// <typeparam name="T">Source row type.</typeparam>
 internal sealed class SqlUnnest<T>
 {
-    /// <summary>Bound list readers and requested depths.</summary>
-    private readonly List<(Func<T, object?> Read, int Depth)> _inputs = [];
+    /// <summary>Bound list readers, requested depths and optional subscript dimensions.</summary>
+    private readonly List<(Func<T, object?> Read, int Depth, Func<T, object?>? Dimension)> _inputs = [];
 
     /// <summary>Projection over the source and current elements.</summary>
     private readonly SqlRowProjector<(T Source, object?[] Cells)> _projector;
@@ -74,7 +74,17 @@ internal sealed class SqlUnnest<T>
 
             for (var i = 0; i < cursors.Length; i++)
             {
-                cursors[i].Reset(_inputs[i].Read(row));
+                var input = _inputs[i];
+                var value = input.Read(row);
+                if (input.Dimension is { } dimension)
+                {
+                    var dimensionValue = dimension(row);
+                    cursors[i].ResetPositions(SqlListDimensions.Positions(value, dimensionValue, token));
+                }
+                else
+                {
+                    cursors[i].Reset(value);
+                }
             }
 
             for (long position = 1; Advance(cursors, cells, position, token); position++)
@@ -173,7 +183,8 @@ internal sealed class SqlUnnest<T>
             var args = SqlGrammar.Split(text[start..end]);
             var depth = SqlUnnestSyntax.Depth(args, char.ToUpperInvariant(text[token.Index]) == 'G');
             var slot = _inputs.Count;
-            _inputs.Add((new SqlExpression<T>(args[0], columns).Bind(), depth));
+            var dimension = depth == 0 ? new SqlExpression<T>(args[1], columns).Bind() : null;
+            _inputs.Add((new SqlExpression<T>(args[0], columns).Bind(), depth, dimension));
             var symbol = $"@{slot}$";
             bindings.Add(symbol, row => row.Cells[slot]);
             result ??= new();
