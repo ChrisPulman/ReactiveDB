@@ -18,6 +18,9 @@ internal static class SqlScript
     private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> CatalogWords = Words(
         ["CREATE", "DROP", "ALTER", "ATTACH", "DETACH", "IMPORT", "RENAME", "BEGIN"]);
 
+    /// <summary>Leading words of statements that return rows but can also change the source.</summary>
+    private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> ProcedureWords = Words(["EXECUTE", "EXEC", "CALL", "PRAGMA", "EXPLAIN"]);
+
     /// <summary>Words that make a write, or a sequence read, return rows.</summary>
     private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> ReturningWords = Words(["RETURNING", "OUTPUT"]);
 
@@ -88,6 +91,24 @@ internal static class SqlScript
         }
 
         return kind;
+    }
+
+    /// <summary>Reports whether a script can be run again without changing the source.</summary>
+    /// <param name="sql">Script text.</param>
+    /// <returns>Whether every statement is an ordinary query.</returns>
+    internal static bool IsReadOnly(string sql)
+    {
+        var statements = Split(sql);
+        foreach (var statement in statements)
+        {
+            var words = new SqlWords(statement);
+            if (Classify(statement) is not StatementKind.Query || !words.MoveNext() || ProcedureWords.Contains(words.Current))
+            {
+                return false;
+            }
+        }
+
+        return statements.Count != 0;
     }
 
     /// <summary>Reports whether a script can add, remove or rename catalog entries.</summary>

@@ -46,6 +46,9 @@ internal sealed class NativeSession : IDataSession
     /// <summary>Publishes committed versions.</summary>
     private readonly Signal<long> _changes = new();
 
+    /// <summary>Serializes writes, because a connection shares its schema and attachments between editors.</summary>
+    private readonly SemaphoreSlim _writes = new(1, 1);
+
     /// <summary>Commit watcher.</summary>
     private readonly Task _watching;
 
@@ -101,7 +104,7 @@ internal sealed class NativeSession : IDataSession
 
         if (SqlScript.Classify(statements[0]) is StatementKind.Transaction)
         {
-            return new(null, await _store.Batch(sql, cancellationToken).ConfigureAwait(false), statements.Count);
+            return new(null, await WriteAsync(_store.Batch, sql, cancellationToken).ConfigureAwait(false), statements.Count);
         }
 
         long affected = 0;
@@ -120,7 +123,7 @@ internal sealed class NativeSession : IDataSession
 
                 case StatementKind.Returning:
                 {
-                    var returned = await _store.Connection.ExecuteReturningAsync(statement, cancellationToken).ConfigureAwait(false);
+                    var returned = await WriteAsync(_store.Connection.ExecuteReturningAsync, statement, cancellationToken).ConfigureAwait(false);
                     rows = ResultSet.FromNamed(returned.ToAsyncEnumerable(), cancellationToken);
                     break;
                 }
@@ -128,7 +131,7 @@ internal sealed class NativeSession : IDataSession
                 default:
                 {
                     rows = null;
-                    affected += await _store.Connection.ExecuteSqlAsync(statement, cancellationToken).ConfigureAwait(false);
+                    affected += await WriteAsync(_store.Connection.ExecuteSqlAsync, statement, cancellationToken).ConfigureAwait(false);
                     break;
                 }
             }
@@ -177,6 +180,7 @@ internal sealed class NativeSession : IDataSession
             await file.DisposeAsync().ConfigureAwait(false);
         }
 
+        _writes.Dispose();
         _changes.Dispose();
         _closing.Dispose();
     }
@@ -269,6 +273,25 @@ internal sealed class NativeSession : IDataSession
     private ResultSet Query(string sql, CancellationToken cancellationToken) => ResultSet.FromNamed(
         FileFunction.IsUsed(sql) ? _store.Files(sql, cancellationToken) : _store.Connection.QuerySql(sql, cancellationToken),
         cancellationToken);
+
+    /// <summary>Runs one write after earlier writes finish.</summary>
+    /// <typeparam name="T">Result type.</typeparam>
+    /// <param name="write">Database operation.</param>
+    /// <param name="sql">Statement or batch.</param>
+    /// <param name="cancellationToken">Stops waiting or writing.</param>
+    /// <returns>The operation result.</returns>
+    private async ValueTask<T> WriteAsync<T>(Func<string, CancellationToken, ValueTask<T>> write, string sql, CancellationToken cancellationToken)
+    {
+        await _writes.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await write(sql, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = _writes.Release();
+        }
+    }
 
     /// <summary>Publishes commits until the session closes.</summary>
     /// <returns>The watcher.</returns>
