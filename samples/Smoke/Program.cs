@@ -228,6 +228,11 @@ finally
 await Smoke.CollectionDeclarationChecks.VerifyAsync().ConfigureAwait(false);
 
 #if FULL_RELEASE
+if (!await Smoke.IntegerStatisticsChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+
 if (!await Smoke.InterchangeChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;
