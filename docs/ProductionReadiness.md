@@ -256,6 +256,11 @@ tables and remote file access remain open.
   those layouts. Ordinary schema-based writes retain their existing mappings.
   `ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests`
   cover the read and re-export paths.
+  [Byte views](ArrowByteViews.md) map `BinaryView` to `byte[]` and `Utf8View`
+  to `string`, including nested and dictionary values, managed slices and flat
+  leased exports. Values up to 12 bytes are inline. Writers use one external
+  payload buffer and readers accept multiple. The reader limits logical byte-view data
+  to 256 MiB across each record batch.
   [Dictionary writing](ArrowDictionaryWriting.md) is opt-in through
   `WriteDictionaryStreamAsync` and `WriteDictionaryFileAsync`. The row overloads
   take `rows, schema, encoding, destination, token`, with `decimalTypes` before

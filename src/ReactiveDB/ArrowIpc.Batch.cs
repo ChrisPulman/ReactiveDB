@@ -10,6 +10,15 @@ namespace ReactiveDB;
 /// <summary>Arrow IPC record batch decoding.</summary>
 public static partial class ArrowIpc
 {
+    /// <summary>Byte width of a binary or UTF-8 view descriptor.</summary>
+    private const int ViewSize = 16;
+
+    /// <summary>Maximum number of payload bytes stored inline.</summary>
+    private const int InlineViewBytes = 12;
+
+    /// <summary>Bytes repeated from the beginning of each external value.</summary>
+    private const int ViewPrefixSize = 4;
+
     /// <summary>Maximum rows decoded from one record batch.</summary>
     private const int MaximumBatchRows = 16_777_216;
 
@@ -63,14 +72,14 @@ public static partial class ArrowIpc
         ReadBudget budget,
         bool dictionary = false)
     {
-        var (rows, nodes, buffers) = ReadBatchLayout(batch, fields);
+        var (rows, nodes, buffers, counts) = ReadBatchLayout(batch, fields);
         ValidateNullBody(fields, body);
         budget.ConsumeRecords(rows, fields.Length, dictionary);
         var columns = new object?[fields.Length][];
         var codec = ReadCodec(batch);
         using var decoder = codec == ZstdCodec ? new ZstdSharp.Decompressor() : null;
         var dataBuffers = new BatchBuffers(batch, buffers, body, codec.HasValue, decoder, budget);
-        var reader = new BatchReader(batch, nodes, dataBuffers, dictionaries, ordinal, budget);
+        var reader = new BatchReader(batch, nodes, dataBuffers, dictionaries, ordinal, budget, counts);
         for (var column = 0; column < fields.Length; column++)
         {
             columns[column] = reader.Read(fields[column], rows);
@@ -144,28 +153,59 @@ public static partial class ArrowIpc
     /// <param name="fields">The schema fields.</param>
     /// <returns>The row count and the first node and buffer struct positions.</returns>
     /// <exception cref="FormatException">The batch dimensions do not match the schema.</exception>
-    private static (int Rows, int Nodes, int Buffers) ReadBatchLayout(ArrowFlatTable batch, ArrowIpcField[] fields)
+    private static (int Rows, int Nodes, int Buffers, int Counts) ReadBatchLayout(ArrowFlatTable batch, ArrowIpcField[] fields)
     {
         var length = batch.ReadInt64(BatchLengthField);
         var (nodes, nodeCount) = batch.ReadVector(BatchNodesField, StructSize);
         var (buffers, bufferCount) = batch.ReadVector(BatchBuffersField, StructSize);
         var expectedBuffers = 0L;
         var expectedNodes = 0L;
+        var expectedViews = 0L;
         foreach (var field in fields)
         {
             expectedBuffers += field.BufferCount;
             expectedNodes += field.NodeCount;
+            expectedViews += field.DictionaryId.HasValue ? 0 : field.ViewCount;
         }
 
+        var counts = ReadViewCounts(batch, expectedViews, bufferCount, ref expectedBuffers);
         if (length is < 0 or > MaximumBatchRows
             || nodeCount != expectedNodes
-            || bufferCount != expectedBuffers
-            || batch.ReadVector(BatchVariadicField, sizeof(long)).Count != 0)
+            || bufferCount != expectedBuffers)
         {
             throw new FormatException("Arrow record batch metadata does not match its schema.");
         }
 
-        return ((int)length, nodes, buffers);
+        return ((int)length, nodes, buffers, counts);
+    }
+
+    /// <summary>Checks each variable buffer count before reading any column.</summary>
+    /// <param name="batch">Record metadata.</param>
+    /// <param name="expectedViews">Physical view field count.</param>
+    /// <param name="bufferCount">Total buffers.</param>
+    /// <param name="expectedBuffers">Schema buffer total.</param>
+    /// <returns>Start of the validated count vector.</returns>
+    /// <exception cref="FormatException">A count does not fit the batch.</exception>
+    private static int ReadViewCounts(ArrowFlatTable batch, long expectedViews, int bufferCount, ref long expectedBuffers)
+    {
+        var (variadic, variadicCount) = batch.ReadVector(BatchVariadicField, sizeof(long));
+        if (variadicCount != expectedViews)
+        {
+            throw new FormatException("Arrow record batch metadata does not match its schema: invalid variadic count vector.");
+        }
+
+        for (var index = 0; index < variadicCount; index++)
+        {
+            var count = batch.ReadInlineInt64(variadic + (index * sizeof(long)));
+            if (count < 0 || count > bufferCount || expectedBuffers > bufferCount - count)
+            {
+                throw new FormatException("Arrow variadic buffer count exceeds its buffer metadata.");
+            }
+
+            expectedBuffers += count;
+        }
+
+        return variadic;
     }
 
     /// <summary>Resolves one aligned body buffer.</summary>

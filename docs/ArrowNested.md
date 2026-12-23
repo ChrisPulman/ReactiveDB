@@ -54,6 +54,7 @@ static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Readings()
 Build schemas from these descriptors:
 
 - `ArrowNestedType.Scalar(type)` describes a supported scalar CLR type.
+- `ArrowNestedType.BinaryView()` describes a binary view with `byte[]` values; `ArrowNestedType.Utf8View()` describes a UTF-8 view with `string` values. See [Arrow byte views](ArrowByteViews.md).
 - `ArrowNestedType.Decimal(decimalType)` supplies decimal precision, scale and width; values are `ArrowDecimalValue` instances.
 - `ArrowNestedType.List(element)`, `ArrowNestedType.LargeList(element)`, `ArrowNestedType.ListView(element)` and `ArrowNestedType.LargeListView(element)` describe variable-length lists. `ArrowNestedType.FixedSizeList(element, size)` describes lists with the specified number of elements.
 - `ArrowNestedType.Map(key, value)` describes an ordered sequence of key-value entries. See [Arrow maps](ArrowMaps.md).

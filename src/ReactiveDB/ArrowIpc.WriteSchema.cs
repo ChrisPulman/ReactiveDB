@@ -68,14 +68,7 @@ public static partial class ArrowIpc
     private static SortedDictionary<int, object> WriteScalarSchemaField(string name, Type valueType, in ArrowIpcField field, bool child)
     {
         var (kind, width, signed) = WriteTypes[valueType];
-        if (field.FixedBinaryWidth.HasValue)
-        {
-            kind = FixedSizeBinaryType;
-        }
-        else if (field.LargeOffsets)
-        {
-            kind = kind == BinaryType ? LargeBinaryType : LargeUtf8Type;
-        }
+        kind = WriteScalarKind(kind, field);
 
         var type = kind switch
         {
@@ -99,5 +92,29 @@ public static partial class ArrowIpc
             [FieldTypeField] = type,
             [FieldChildrenField] = Array.Empty<SortedDictionary<int, object>>(),
         };
+    }
+
+    /// <summary>Chooses the schema type tag for a scalar field.</summary>
+    /// <param name="kind">The default type tag.</param>
+    /// <param name="field">The field metadata.</param>
+    /// <returns>The schema type tag.</returns>
+    private static byte WriteScalarKind(byte kind, in ArrowIpcField field)
+    {
+        if (field.FixedBinaryWidth.HasValue)
+        {
+            return FixedSizeBinaryType;
+        }
+
+        if (field.IsView)
+        {
+            return kind == BinaryType ? BinaryViewType : Utf8ViewType;
+        }
+
+        if (!field.LargeOffsets)
+        {
+            return kind;
+        }
+
+        return kind == BinaryType ? LargeBinaryType : LargeUtf8Type;
     }
 }

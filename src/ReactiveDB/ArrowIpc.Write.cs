@@ -235,16 +235,15 @@ public static partial class ArrowIpc
         var nulls = WriteValidity(values, body, buffers, out var bitmapLength);
         if (kind == BoolType)
         {
-            var bits = ReserveBuffer(body, buffers, bitmapLength);
-            for (var row = 0; row < values.Length; row++)
-            {
-                bits[row / BitsPerByte] |= values[row] is true ? (byte)(1 << (row % BitsPerByte)) : (byte)0;
-            }
-
+            WriteBooleanValues(values, body, buffers, bitmapLength);
             return nulls;
         }
 
-        if (field.DecimalType is { } decimalType)
+        if (field.IsView)
+        {
+            WriteViewValues(values, body, buffers);
+        }
+        else if (field.DecimalType is { } decimalType)
         {
             WriteDecimals(values, body, buffers, decimalType);
         }
@@ -270,6 +269,20 @@ public static partial class ArrowIpc
         }
 
         return nulls;
+    }
+
+    /// <summary>Packs Boolean slots into the Arrow value bitmap.</summary>
+    /// <param name="values">Boolean slots.</param>
+    /// <param name="body">Output body.</param>
+    /// <param name="buffers">Buffer descriptors.</param>
+    /// <param name="bitmapLength">Size in bytes.</param>
+    private static void WriteBooleanValues(ReadOnlySpan<object?> values, MemoryStream body, List<long> buffers, int bitmapLength)
+    {
+        var bits = ReserveBuffer(body, buffers, bitmapLength);
+        for (var row = 0; row < values.Length; row++)
+        {
+            bits[row / BitsPerByte] |= values[row] is true ? (byte)(1 << (row % BitsPerByte)) : (byte)0;
+        }
     }
 
     /// <summary>Writes one little-endian fixed-width value; nulls leave zero bytes.</summary>
@@ -339,8 +352,9 @@ public static partial class ArrowIpc
     /// <param name="length">Aligned body size.</param>
     /// <param name="compressed">Optional body codec.</param>
     /// <param name="dictionary">Optional dictionary identifier and delta flag.</param>
+    /// <param name="viewCount">Number of variable-buffer view fields in this message.</param>
     /// <returns>Framed record header.</returns>
-    private static byte[] RecordFrame(int count, long[] nodes, long[] buffers, long length, byte? compressed = null, (long Id, bool Delta)? dictionary = null)
+    private static byte[] RecordFrame(int count, long[] nodes, long[] buffers, long length, byte? compressed = null, (long Id, bool Delta)? dictionary = null, int viewCount = 0)
     {
         var batch = new SortedDictionary<int, object>
         {
@@ -348,6 +362,13 @@ public static partial class ArrowIpc
             [BatchNodesField] = new ArrowFlatStructs(nodes.Length / PairWords, nodes),
             [BatchBuffersField] = new ArrowFlatStructs(buffers.Length / PairWords, buffers),
         };
+        if (viewCount != 0)
+        {
+            var counts = new long[viewCount];
+            Array.Fill(counts, 1L);
+            batch[BatchVariadicField] = new ArrowFlatStructs(viewCount, counts);
+        }
+
         if (compressed is { } codec)
         {
             batch[BatchCompressionField] = new SortedDictionary<int, object> { [0] = codec };
@@ -494,6 +515,33 @@ public static partial class ArrowIpc
             await WriteBody(count, body, nodes, buffers, encoder, packed, null);
         }
 
+        /// <summary>Counts variable-buffer fields in the message being written.</summary>
+        /// <param name="dictionary">Optional dictionary column ordinal.</param>
+        /// <returns>Number of view fields in physical order.</returns>
+        private int CountViews(long? dictionary)
+        {
+            if (descriptors is null)
+            {
+                return 0;
+            }
+
+            if (dictionary.HasValue)
+            {
+                return descriptors[(int)dictionary.Value].ViewCount;
+            }
+
+            var count = 0;
+            for (var index = 0; index < descriptors.Length; index++)
+            {
+                if (_dictionaries?[index] is null)
+                {
+                    count += descriptors[index].ViewCount;
+                }
+            }
+
+            return count;
+        }
+
         /// <summary>Writes a record or dictionary message and tracks its footer block.</summary>
         /// <param name="count">Value count.</param>
         /// <param name="body">Message body.</param>
@@ -520,7 +568,7 @@ public static partial class ArrowIpc
                 body = packed;
             }
 
-            var frame = RecordFrame(count, nodes, [.. buffers], body.Length, codec, dictionary);
+            var frame = RecordFrame(count, nodes, [.. buffers], body.Length, codec, dictionary, CountViews(dictionary?.Id));
             if (_blocks is not null)
             {
                 var blocks = dictionary.HasValue ? _dictionaryBlocks ??= [] : _blocks;

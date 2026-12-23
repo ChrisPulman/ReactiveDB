@@ -14,7 +14,8 @@ public static partial class ArrowIpc
     /// <param name="dictionaries">Available dictionary values.</param>
     /// <param name="ordinal">The record batch ordinal.</param>
     /// <param name="budget">The cumulative decoding allowance.</param>
-    private ref struct BatchReader(ArrowFlatTable batch, int nodes, BatchBuffers buffers, Dictionary<long, List<object?>>? dictionaries, long ordinal, ReadBudget budget)
+    /// <param name="counts">Validated variadic count vector.</param>
+    private ref struct BatchReader(ArrowFlatTable batch, int nodes, BatchBuffers buffers, Dictionary<long, List<object?>>? dictionaries, long ordinal, ReadBudget budget, int counts)
     {
         /// <summary>The mutable buffer decoding state.</summary>
         private BatchBuffers _buffers = buffers;
@@ -24,6 +25,12 @@ public static partial class ArrowIpc
 
         /// <summary>The next body buffer ordinal.</summary>
         private int _buffer;
+
+        /// <summary>Maximum logical view payload across all columns of this batch.</summary>
+        private long _viewBytes = MaximumBodyBytes;
+
+        /// <summary>The next variadic buffer count ordinal.</summary>
+        private int _variadic;
 
         /// <summary>Reads a field and all of its descendants.</summary>
         /// <param name="field">The logical field.</param>
@@ -48,6 +55,19 @@ public static partial class ArrowIpc
             }
 
             var data = ReadNextBuffer();
+            if (field.IsView && !field.DictionaryId.HasValue)
+            {
+                var count = (int)batch.ReadInlineInt64(counts + (_variadic * sizeof(long)));
+                _variadic++;
+                var payloads = new ReadOnlyMemory<byte>[count];
+                for (var index = 0; index < count; index++)
+                {
+                    payloads[index] = ReadNextBuffer();
+                }
+
+                return ReadViewValues(validity, data, payloads, rows, field, ref _viewBytes);
+            }
+
             return field.ByteWidth switch
             {
                 _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),

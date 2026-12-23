@@ -36,15 +36,18 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
         }
 
         var depth = 0;
+        var viewCount = 0;
         foreach (var child in children)
         {
             nodes += child.NodeCount;
             buffers += child.BufferCount;
+            viewCount += child.ViewCount;
             depth = Math.Max(depth, child.Nested?.Depth ?? 0);
         }
 
         Nodes = nodes;
         Buffers = buffers;
+        ViewCount = viewCount;
         Depth = 1 + depth;
     }
 
@@ -65,6 +68,9 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
 
     /// <summary>Gets the number of body buffers in this layout and its descendants.</summary>
     internal int Buffers { get; }
+
+    /// <summary>Gets the number of binary or UTF-8 view fields among the descendants.</summary>
+    internal int ViewCount { get; }
 
     /// <summary>Gets the maximum number of nested layouts along any path.</summary>
     internal int Depth { get; }

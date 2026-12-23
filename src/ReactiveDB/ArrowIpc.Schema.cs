@@ -88,6 +88,12 @@ public static partial class ArrowIpc
     /// <summary>Large UTF-8 union tag.</summary>
     private const byte LargeUtf8Type = 20;
 
+    /// <summary>Binary view union tag.</summary>
+    private const byte BinaryViewType = 23;
+
+    /// <summary>UTF-8 view union tag.</summary>
+    private const byte Utf8ViewType = 24;
+
     /// <summary>Nanoseconds are the finest Arrow time unit.</summary>
     private const short NanosecondUnit = 3;
 
@@ -204,6 +210,7 @@ public static partial class ArrowIpc
             Unit = metadata.Unit,
             TimeZone = metadata.Zone,
             LargeOffsets = typeType is LargeBinaryType or LargeUtf8Type,
+            IsView = typeType is BinaryViewType or Utf8ViewType,
             FixedBinaryWidth = typeType == FixedSizeBinaryType ? ReadFixedBinaryWidth(field.ReadTable(FieldTypeField), name) : null,
         };
     }
@@ -218,8 +225,8 @@ public static partial class ArrowIpc
     {
         IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
         FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
-        Utf8Type or LargeUtf8Type => (ArrowIpcField.Utf8Width, false, false),
-        BinaryType or LargeBinaryType or FixedSizeBinaryType => (ArrowIpcField.BinaryWidth, false, false),
+        Utf8Type or LargeUtf8Type or Utf8ViewType => (ArrowIpcField.Utf8Width, false, false),
+        BinaryType or LargeBinaryType or FixedSizeBinaryType or BinaryViewType => (ArrowIpcField.BinaryWidth, false, false),
         BoolType => (ArrowIpcField.BooleanWidth, false, false),
         _ => throw new NotSupportedException(
             $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),

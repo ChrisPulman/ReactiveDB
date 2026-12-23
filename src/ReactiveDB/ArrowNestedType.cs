@@ -32,6 +32,14 @@ public sealed class ArrowNestedType
         return new(ArrowIpc.NestedLeaf(type));
     }
 
+    /// <summary>Creates a binary view scalar type.</summary>
+    /// <returns>The binary view descriptor.</returns>
+    public static ArrowNestedType BinaryView() => new(ArrowIpc.NestedLeaf(typeof(byte[])) with { IsView = true });
+
+    /// <summary>Creates a UTF-8 view scalar type.</summary>
+    /// <returns>The UTF-8 view descriptor.</returns>
+    public static ArrowNestedType Utf8View() => new(ArrowIpc.NestedLeaf(typeof(string)) with { IsView = true });
+
     /// <summary>Creates a decimal type with explicit precision, scale, and storage width.</summary>
     /// <param name="type">The decimal metadata.</param>
     /// <returns>The decimal descriptor.</returns>

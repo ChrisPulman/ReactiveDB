@@ -54,6 +54,9 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     /// <summary>Gets the number of body buffers the field consumes.</summary>
     internal int BufferCount => Nested?.Buffers ?? (DictionaryId.HasValue ? FixedBuffers : ValueBufferCount);
 
+    /// <summary>Gets the number of binary or UTF-8 view fields in this field.</summary>
+    internal int ViewCount => Nested?.ViewCount ?? (IsView ? 1 : 0);
+
     /// <summary>Gets the decimal precision, scale and storage width.</summary>
     internal ArrowDecimalType? DecimalType { get; init; }
 
@@ -66,6 +69,9 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     /// <summary>Gets whether variable-width values use 64-bit offsets.</summary>
     internal bool LargeOffsets { get; init; }
 
+    /// <summary>Gets whether binary or UTF-8 values use the view layout.</summary>
+    internal bool IsView { get; init; }
+
     /// <summary>Gets the fixed binary byte width, or null for other layouts.</summary>
     internal int? FixedBinaryWidth { get; init; }
 
@@ -74,6 +80,11 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     {
         get
         {
+            if (IsView)
+            {
+                return FixedBuffers;
+            }
+
             if (IsNullType)
             {
                 return 0;
