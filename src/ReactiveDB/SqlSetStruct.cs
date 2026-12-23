@@ -13,9 +13,15 @@ internal static class SqlSetStruct
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static bool IsStruct(string type) => type.StartsWith("STRUCT", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Recognizes tagged union declarations, including collections of unions.</summary>
+    /// <param name="type">Validated declaration.</param>
+    /// <returns>Whether the leaf type is a tagged union.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool IsUnion(string type) => type.StartsWith("UNION", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Appends new names after the left fields and reconciles shared types recursively.</summary>
-    /// <param name="left">First struct declaration.</param>
-    /// <param name="right">Second struct declaration.</param>
+    /// <param name="left">First struct or tagged union declaration.</param>
+    /// <param name="right">Second declaration of the same composite family.</param>
     /// <returns>Combined declaration or null for incompatible field types.</returns>
     internal static string? Common(string left, string right)
     {
@@ -50,13 +56,14 @@ internal static class SqlSetStruct
             index++;
         }
 
-        return $"STRUCT({string.Join(", ", declarations)})";
+        var family = IsUnion(left) ? "UNION" : "STRUCT";
+        return $"{family}({string.Join(", ", declarations)})";
     }
 
     /// <summary>Reads only top-level field separators, preserving nested declarations.</summary>
     /// <param name="declaration">Named struct type.</param>
     /// <returns>Ordered fields and their types.</returns>
-    private static IEnumerable<(string Name, string Type)> Fields(string declaration)
+    internal static IEnumerable<(string Name, string Type)> Fields(string declaration)
     {
         var start = declaration.IndexOf('(') + 1;
         foreach (var part in SqlGrammar.Split(declaration[start..^1]))

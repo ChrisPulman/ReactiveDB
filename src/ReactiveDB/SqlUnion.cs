@@ -26,7 +26,11 @@ internal static class SqlUnion
             throw new FormatException("UNION_VALUE requires exactly one named member.");
         }
 
-        return row => new Value(names[0], readers[0](row));
+        var label = names[0];
+        var input = readers[0];
+        var child = SqlTypeInspection.Declaration(input);
+        var type = child is null ? null : $"UNION({label} {SqlOrigin.Resolve(child)})";
+        return SqlDeclaredReader<T>.Bind(row => new Value(label, input(row)), type);
     }
 
     /// <summary>Binds union inspection.</summary>
@@ -47,45 +51,82 @@ internal static class SqlUnion
             throw new FormatException("Invalid union function argument count.");
         }
 
-        return row => Read(args[0](row), name == TagFunction, name == TagFunction ? null : args[1](row));
+        var source = args[0];
+        return name == TagFunction
+            ? SqlDeclaredReader<T>.Bind(row => Tagged(source(row))?.Label, "VARCHAR")
+            : Extract(source, args[1]);
     }
 
-    /// <summary>Reads a union tag or member.</summary>
-    /// <param name="source">Union.</param>
-    /// <param name="tag">Whether to return the tag.</param>
-    /// <param name="key">Member name.</param>
-    /// <returns>Tag or member value.</returns>
-    /// <exception cref="FormatException">Invalid source or member.</exception>
-    private static object? Read(object? source, bool tag, object? key)
+    /// <summary>Binds a literal member once or checks a computed name against the declared members at runtime.</summary>
+    /// <typeparam name="T">Input row.</typeparam>
+    /// <param name="source">Union reader.</param>
+    /// <param name="key">Requested member name.</param>
+    /// <returns>Payload reader with a declaration for statically known members.</returns>
+    private static Func<T, object?> Extract<T>(Func<T, object?> source, Func<T, object?> key)
     {
-        if (source is null)
+        var type = SqlTypeInspection.Declaration(source);
+        if (key.Target is SqlLiteralReader<T> { Value: string label } && type is not null && SqlSetStruct.IsUnion(type) && type.EndsWith(')'))
+        {
+            foreach (var (name, payload) in SqlSetStruct.Fields(type))
+            {
+                if (label.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    object? Read(T row) => Tagged(source(row)) is { } value && label.Equals(value.Label, StringComparison.OrdinalIgnoreCase) ? value.Member : null;
+                    return SqlDeclaredReader<T>.Bind(Read, payload);
+                }
+            }
+        }
+
+        return row => Lookup(Tagged(source(row)), key(row));
+    }
+
+    /// <summary>Returns null for an inactive declared member, including an explicitly null source.</summary>
+    /// <param name="value">Tagged value.</param>
+    /// <param name="key">Requested member.</param>
+    /// <returns>Selected payload.</returns>
+    /// <exception cref="FormatException">The requested member is unknown.</exception>
+    private static object? Lookup(Value? value, object? key)
+    {
+        if (value is null)
         {
             return null;
         }
 
-        if (source is not Value union)
+        if (key is string label)
         {
-            throw new FormatException("Expected a union value.");
+            if (label.Equals(value.Label, StringComparison.OrdinalIgnoreCase))
+            {
+                return value.Member;
+            }
+
+            if (value.Members?.ContainsKey(label) == true)
+            {
+                return null;
+            }
         }
 
-        if (tag)
-        {
-            return union.Label;
-        }
-
-        if (key is not string member || !string.Equals(member, union.Label, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new FormatException("Unknown union member.");
-        }
-
-        return union.Member;
+        throw new FormatException("Unknown union member.");
     }
+
+    /// <summary>Validates a union operand without unwrapping its active payload.</summary>
+    /// <param name="source">Input cell.</param>
+    /// <returns>Union or SQL null.</returns>
+    /// <exception cref="FormatException">Expected a union.</exception>
+    private static Value? Tagged(object? source) => source switch
+    {
+        null => null,
+        Value union => union,
+        _ => throw new FormatException("Expected a union value."),
+    };
 
     /// <summary>Retains the active tag even for a null member.</summary>
     /// <param name="Label">Active tag.</param>
     /// <param name="Member">Member value.</param>
     internal sealed record Value(string Label, object? Member)
     {
+        /// <summary>Gets the shared member index when a cell has been converted to a declared union.</summary>
+        internal IReadOnlyDictionary<string, SqlColumn>? Members { get; init; }
+
         /// <inheritdoc/>
         public bool Equals(Value? other) => other is not null && SqlKeyComparer.Equal(this, other, 0);
 
