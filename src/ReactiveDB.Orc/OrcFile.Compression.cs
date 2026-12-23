@@ -16,6 +16,9 @@ public static partial class OrcFile
     /// <summary>Raw Snappy compression.</summary>
     private const ulong SnappyCodec = 2;
 
+    /// <summary>Raw LZO1X compression.</summary>
+    private const ulong LzoCodec = 3;
+
     /// <summary>Raw LZ4 compression.</summary>
     private const ulong Lz4Codec = 4;
 
@@ -101,7 +104,12 @@ public static partial class OrcFile
         try
         {
             var destination = buffer.AsSpan(0, capacity);
-            var written = codec == Lz4Codec ? RawLz4.Decode(block, destination) : DecodeZstandard(block, destination);
+            var written = codec switch
+            {
+                LzoCodec => OrcLzo.Decode(block, destination),
+                Lz4Codec => RawLz4.Decode(block, destination),
+                _ => DecodeZstandard(block, destination),
+            };
             output.Write(destination[..written]);
         }
         finally

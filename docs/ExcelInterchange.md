@@ -24,7 +24,7 @@ public static class ReadReport
 
 The other forms are `ReadAsync(input)`, `ReadAsync(input, cancellationToken)` and `ReadAsync(input, "Report")`.
 
-The reader yields physical worksheet rows and preserves missing cell positions within a row as `null`. It does not synthesize missing worksheet rows. Cell values are strings, booleans, decimals, doubles or `null`. Shared strings and inline strings are supported. Formula cells expose their stored cached values without evaluating formulas. Date formatting does not convert numeric serial values to CLR date types.
+The legacy reader yields physical worksheet rows and preserves missing cell positions within a row as `null`. It does not synthesize missing worksheet rows. Cell values are strings, booleans, decimals, doubles or `null`. Shared strings and inline strings are supported. Formula cells expose their stored cached values without evaluating formulas. Date formatting does not convert numeric serial values to CLR date types in this API. Use the typed APIs below to interpret temporal cells.
 
 The reader rejects duplicate ZIP parts, more than 4,096 package entries and more than 128 MiB of total uncompressed package data. External worksheet relationships and XML DTDs are unsupported. These reader bounds also apply when reading a large workbook produced by the writer. A forward-only input is supported, but ZIP reading buffers the workbook when the stream cannot seek. A seekable stream avoids that buffering.
 
@@ -128,7 +128,7 @@ public static class ExportOptions
 
 Each call creates a separate workbook and needs its own destination. To read back a completed workbook from a seekable stream, reset its position to zero before calling `ReadAsync`.
 
-| Input value | Written representation |
+| Legacy input value | Written representation |
 | --- | --- |
 | `null` | Blank cell |
 | `string` | Inline string with whitespace preserved |
@@ -138,6 +138,55 @@ Each call creates a separate workbook and needs its own destination. To read bac
 | `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset` | Invariant ISO round-trip `O` text |
 
 Strings beginning with `=`, `+`, `-` or `@` remain literal text. The writer does not create formulas. Date and time values remain strings when read back. The reader prefers `decimal` and uses `double` for values beyond the decimal range or when decimal rounding would change the floating-point value of scientific notation. Excel itself may round large integers when opening numeric cells.
+
+## Typed date and time values
+
+The opt-in `ReadTypedAsync`, `ReadAllTypedAsync` and `ReadRangeTypedAsync` methods mirror the corresponding `ReadAsync`, `ReadAllAsync` and `ReadRangeAsync` overloads and selection rules. They interpret recognized date, clock, timestamp and elapsed-duration number formats using the workbook's styles and date system. These become `DateOnly`, `TimeOnly`, an unspecified-kind `DateTime` and `TimeSpan`, respectively. Ordinary numeric formats remain numeric. A date-only format uses the integer date portion of a serial, and numeric temporal results are rounded to the nearest millisecond.
+
+Typed reading also handles ISO date cells (`t="d"`): a date becomes `DateOnly`, a date-time without an offset becomes an unspecified-kind `DateTime`, and an explicit `Z` or offset becomes `DateTimeOffset`. Formula cells still expose cached values rather than evaluating formulas. Style interpretation supports recognized built-in and custom formats; not every possible Excel format is a temporal format.
+
+`WriteTypedAsync` and `WriteSheetsTypedAsync` mirror the single- and multi-sheet writer overloads. They write `DateOnly`, `TimeOnly`, unspecified-kind `DateTime` and nonnegative `TimeSpan` as numeric Excel cells with appropriate date, time, timestamp and elapsed-time styles. Values are rounded to the nearest millisecond. Other supported values follow the existing cell rules. The legacy readers and writers retain their existing behavior.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class TypedExcelExample
+{
+    public static async Task RoundTripAsync(CancellationToken token)
+    {
+        await using var stream = new MemoryStream();
+        await ExcelWorkbook.WriteTypedAsync(stream, Rows(), "Report", token);
+        stream.Position = 0;
+        await foreach (var row in ExcelWorkbook.ReadTypedAsync(stream, "Report", token))
+        {
+            Console.WriteLine(string.Join(" | ", row));
+        }
+    }
+
+    private static async IAsyncEnumerable<object?[]> Rows()
+    {
+        yield return new object?[] { "Date", "Time", "Timestamp", "Elapsed" };
+        await Task.Yield();
+        yield return new object?[]
+        {
+            new DateOnly(2026, 1, 15), new TimeOnly(9, 30),
+            new DateTime(2026, 1, 15, 9, 30, 0, DateTimeKind.Unspecified),
+            TimeSpan.FromHours(27)
+        };
+    }
+}
+```
+
+Typed writing rejects `DateTimeOffset`, UTC or local `DateTime`, dates before 1900-01-01 and negative durations with `ArgumentException`. Typed multi-sheet output supports 1 through 4,091 worksheets, because its styles occupy an additional package entry. The existing non-typed multi-sheet limit remains 4,092.
+
+Typed scans look for `xl/styles.xml` and use the cell's `s` index into `cellXfs`. The reader recognizes built-in date and time formats 14–22 and 45–47. For custom formats it examines the first section, ignoring quoted and escaped literals. Bracketed hour, minute and second fields indicate elapsed time. The reader does not evaluate conditional sections or apply inherited row and column formatting. Unrecognized format IDs retain numeric values.
+
+Typed reading supports the [1900 and 1904 workbook date systems](https://support.microsoft.com/en-us/office/date-systems-in-excel-e7fe7167-48a9-4b96-bb53-5612a800b487). It rejects impossible serials, including the fictitious day 60 in the 1900 system, negative values and clock values at or above one day. Malformed style indexes or format IDs, duplicate custom format IDs, an invalid `date1904` value and invalid ISO date cells raise `InvalidDataException`. If the styles part is missing, only style index zero is valid. As with other streaming reads, a failure can occur after earlier rows have been returned.
 
 ## Limits and failures
 

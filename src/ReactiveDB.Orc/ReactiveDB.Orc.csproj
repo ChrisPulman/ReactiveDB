@@ -2,7 +2,7 @@
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
-    <Description>Managed Apache ORC metadata and asynchronous row reader for uncompressed, zlib, Snappy, LZ4 and Zstandard files.</Description>
+    <Description>Managed Apache ORC asynchronous metadata, row and column batch reader for uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard files.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ZstdSharp.Port" />

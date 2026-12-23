@@ -14,6 +14,11 @@ internal static class OrcChecks
     /// <returns>Whether the single row contains the expected integer.</returns>
     internal static async Task<bool> VerifyAsync()
     {
+        if (!await OrcBatchChecks.VerifyAsync().ConfigureAwait(false))
+        {
+            return false;
+        }
+
         // ORC header; signed integer RLEv1 literal 42; stripe footer with one DATA
         // stream for column 1 and DIRECT encodings for the root and integer column.
         // The file footer describes struct<v:int>, one stripe and one row. The
@@ -27,7 +32,7 @@ internal static class OrcChecks
             + "11";
 
         await using var stream = new MemoryStream(Convert.FromHexString(fileHex), writable: false);
-        if (!await VerifyRowsAsync(OrcFile.ReadAsync(stream, CancellationToken.None)).ConfigureAwait(false))
+        if (!OrcLzoChecks.Verify() || !await VerifyRowsAsync(OrcFile.ReadAsync(stream, CancellationToken.None)).ConfigureAwait(false))
         {
             return false;
         }

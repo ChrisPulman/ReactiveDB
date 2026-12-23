@@ -17,6 +17,7 @@ internal static class InterchangeChecks
         && await OrcChecks.VerifyAsync().ConfigureAwait(false)
         && await AvroChecks.VerifyAsync().ConfigureAwait(false)
         && await IcebergChecks.VerifyAsync().ConfigureAwait(false)
+        && await ExcelTemporalChecks.VerifyAsync().ConfigureAwait(false)
         && await ExcelChecks.VerifyAsync().ConfigureAwait(false);
 }
 #endif
