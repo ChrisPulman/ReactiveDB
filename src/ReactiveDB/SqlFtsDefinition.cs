@@ -12,7 +12,7 @@ namespace ReactiveDB;
 /// <param name="Strip">Whether to remove diacritics.</param>
 /// <param name="Porter">Whether to stem normalized lowercase English words.</param>
 /// <param name="Stopwords">Optional words to exclude during document and query analysis.</param>
-internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version, bool Lower, bool Strip, bool Porter = false, string[]? Stopwords = null)
+internal sealed partial record SqlFtsDefinition(string Key, string[] Fields, int Version, bool Lower, bool Strip, bool Porter = false, string[]? Stopwords = null)
 {
     /// <summary>Checks whether a column stores scalar text values.</summary>
     /// <param name="column">Column to inspect.</param>
@@ -56,10 +56,25 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
                 throw new FormatException("Full-text document keys must be non-null and unique.");
             }
 
-            documents.Add(new(id, SqlFtsUpdateExtensions.Text(row, fields)));
+            documents.Add(new(id, Text(row, fields)));
         }
 
         return new(documents, tokenizer, token);
+    }
+
+    /// <summary>Adds every scalar text column except the document key.</summary>
+    /// <param name="layout">Source layout.</param>
+    /// <param name="key">Document key position.</param>
+    /// <param name="fields">Resolved positions.</param>
+    private static void AddWildcard(SqlLayout layout, int key, List<int> fields)
+    {
+        for (var index = 0; index < layout.Columns.Length; index++)
+        {
+            if (index != key && IsText(layout.Columns[index]))
+            {
+                fields.Add(index);
+            }
+        }
     }
 
     /// <summary>Resolves requested text columns in declaration or requested order.</summary>
@@ -67,7 +82,7 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
     /// <param name="key">Document key position.</param>
     /// <returns>Text column positions.</returns>
     /// <exception cref="FormatException">A field is invalid or no fields were selected.</exception>
-    internal List<int> ResolveFields(SqlLayout layout, int key)
+    private List<int> ResolveFields(SqlLayout layout, int key)
     {
         var fields = new List<int>();
         if (Fields.Length == 1 && Fields[0] == "*")
@@ -94,20 +109,5 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
         }
 
         return fields;
-    }
-
-    /// <summary>Adds every scalar text column except the document key.</summary>
-    /// <param name="layout">Source layout.</param>
-    /// <param name="key">Document key position.</param>
-    /// <param name="fields">Resolved positions.</param>
-    private static void AddWildcard(SqlLayout layout, int key, List<int> fields)
-    {
-        for (var index = 0; index < layout.Columns.Length; index++)
-        {
-            if (index != key && IsText(layout.Columns[index]))
-            {
-                fields.Add(index);
-            }
-        }
     }
 }
