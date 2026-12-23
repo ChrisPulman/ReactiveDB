@@ -359,6 +359,10 @@ The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy,
 
 The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the recorded main snapshot at an instant. It follows rollbacks and resolves timestamp ties in log order. The manifest reader checks the entire list for delete manifests before exposing data. Applying row deletes, reading non-Parquet data files and supporting metadata version 3 remain open.
 
+### ORC export (R19)
+
+The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using uncompressed DIRECT stripes. The writer bounds encoded bytes and cell counts independently. Compressed output, nested types and index generation remain open. R19 stays open pending broader interchange verification.
+
 ### Arrow temporal interchange
 
 R19 includes [temporal IPC fields](ArrowTemporal.md) in Arrow streams and files.
