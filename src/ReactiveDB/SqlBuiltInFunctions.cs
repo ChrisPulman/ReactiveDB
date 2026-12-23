@@ -29,7 +29,7 @@ internal static class SqlBuiltInFunctions
     private const string ValueParameter = "value";
 
     /// <summary>Built-in signatures are independent of the catalog and shared by every scan.</summary>
-    private static readonly object?[][] Signatures = [.. CreateRows()];
+    private static readonly object?[][] Signatures = [.. CreateRows(), .. SqlSignatureRegistry.Create()];
 
     /// <summary>Enumerates implemented native signatures.</summary>
     /// <param name="token">Enumeration cancellation.</param>

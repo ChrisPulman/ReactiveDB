@@ -121,6 +121,13 @@ remaining type, function and collation evidence in the inventory.
 
 [Wide integer bit operations](WideIntegerBits.md) cover unsigned 128-bit and arbitrary precision operators, shifts, grouped, list and window reductions, and packed position ranges. The WideBit tests check mixed signedness, oversized counts, decimal limits, empty result schemas and durable round trips. This closes the extended bit operations case in MATH-17. The broader R15 conformance review remains open.
 
+### Function discovery (R14)
+
+[Function discovery](FunctionDiscovery.md) covers native overloads, parameter names,
+return types and variadic prefixes. Inventory tests check identifier uniqueness,
+overload keys and parameter alignment. Each family has representative SQL tests.
+R14 remains open for unregistered functions, dynamic signatures and full catalog conformance.
+
 ### SQL binding
 
 The [native catalog](NativeCatalog.md) adds metadata for schemas, constraints, dependencies, indexes, views, sequences, types, functions, keywords, databases, versions and handle-local state. The settings surface reports `schema` and `search_path`. Complete built-in overload discovery, operational settings and storage statistics remain open under R14 and R15.

@@ -38,7 +38,7 @@ ORDER BY column_index;
 
 Use `reactivedb_variables()` to list user-defined session variables with their values and inferred types. Prepared statements expose their SQL and declared parameter types. Both are scoped to the querying handle. Treat the results as potentially sensitive.
 
-The function catalog lists captured scalar and table macros, plus selected built-in scalar, aggregate and table signatures. It is incomplete. The dependency catalog resolves stored view sources and foreign keys. Generated definitions and unavailable descriptive fields can be null.
+The function catalog lists captured scalar and table macros, plus selected [built-in scalar, aggregate and table signatures](FunctionDiscovery.md). It is incomplete. The dependency catalog resolves stored view sources and foreign keys. Generated definitions and unavailable descriptive fields can be null.
 
 For macros, `reactivedb_functions()` reports the owning schema in `schema_name`
 and the unqualified name in `function_name`. Definitions with the same name in
