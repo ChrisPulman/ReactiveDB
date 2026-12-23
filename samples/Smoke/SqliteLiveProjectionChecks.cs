@@ -51,7 +51,7 @@ internal static class SqliteLiveProjectionChecks
     private readonly record struct Reading(long Id, string? Status);
 
     /// <summary>A minimal connection that supplies deterministic in-memory rows.</summary>
-    private sealed class ProjectionConnection : DbConnection
+    internal sealed class ProjectionConnection : DbConnection
     {
         /// <summary>Current connection state.</summary>
         private ConnectionState _state;

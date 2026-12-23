@@ -7,7 +7,7 @@ using System.Data.Common;
 namespace ReactiveDB;
 
 /// <summary>Provides live SQL Server queries using caller-owned connection factories.</summary>
-public static class SqlServerLive
+public static partial class SqlServerLive
 {
     /// <summary>Creates a relational database backed by SQL Server connections.</summary>
     /// <param name="connectionFactory">Factory producing a connection for each query.</param>

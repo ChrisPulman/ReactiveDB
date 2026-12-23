@@ -13,5 +13,8 @@
     <ProjectReference Include="../../src/ReactiveDB.Iceberg/ReactiveDB.Iceberg.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Sqlite/ReactiveDB.Sqlite.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.PostgreSql/ReactiveDB.PostgreSql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.SqlServer/ReactiveDB.SqlServer.csproj" />
   </ItemGroup>
 </Project>
