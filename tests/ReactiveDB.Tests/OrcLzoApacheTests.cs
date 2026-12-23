@@ -18,6 +18,28 @@ public sealed class OrcLzoApacheTests
         + "ZxoGc2Vuc29yIgIIAyICCAcwgAQ6BQiABFAAOhAIgAQSBwgAEBQY9CdQAFgfOigI4QMiHwoMZGV2aWNlLeKYgC0wEio0"
         + "AAAEMhiYWlABWGtAkE5IAFgBYgUyLjIuMBEAAAiIARADGIAgIgIADChEMAmC9AMDT1JDFw==";
 
+    /// <summary>Reads compressed metadata and a projected window across a null boundary.</summary>
+    /// <returns>Completion after the selected batch.</returns>
+    [Test]
+    public async Task ProjectsApacheWindow()
+    {
+        const int start = 16;
+        const int count = 3;
+        const int last = 2;
+        const ulong total = 512;
+        await using var input = new MemoryStream(Convert.FromBase64String(FileData), writable: false);
+        var metadata = await OrcFile.ReadMetadataAsync(input, CancellationToken.None);
+        await Assert.That(metadata.RowCount).IsEqualTo(total);
+        input.Position = 0;
+        var options = new OrcReadOptions { Columns = ["sensor"], Offset = start, Limit = count };
+        var batch = await OrcFile.ReadBatchesAsync(input, options, CancellationToken.None).SingleAsync();
+        var values = batch.GetColumn(0).ToArray();
+        await Assert.That(values.Length).IsEqualTo(count);
+        await Assert.That(values[0]).IsEqualTo("device-☀-1");
+        await Assert.That(values[1]).IsNull();
+        await Assert.That(values[last]).IsEqualTo("device-☀-0");
+    }
+
     /// <summary>Checks each decoded row against the generator formula.</summary>
     /// <returns>Completion after the entire stripe.</returns>
     [Test]
