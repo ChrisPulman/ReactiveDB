@@ -251,7 +251,12 @@ tables and remote file access remain open.
   `FixedSizeBinary`. Managed batch re-export, including leased streams, preserves
   those layouts. Ordinary schema-based writes retain their existing mappings.
   `ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests`
-  cover the read and re-export paths. R19 remains open.
+  cover the read and re-export paths.
+  [Zstandard IPC](ArrowCompression.md) is detected automatically on stream and
+  file reads, including dictionary batches. `WriteZstdStreamAsync` and
+  `WriteZstdFileAsync` accept rows, decimal schemas and managed batches.
+  `ArrowReadLimits` accepts an optional fourth `maxDecodedBytes` argument.
+  LZ4 IPC compression remains unsupported. R19 remains open.
   Application-provided streams also support bounded UTF-8 text and binary reads.
 - [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports

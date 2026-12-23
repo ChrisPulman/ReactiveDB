@@ -91,6 +91,7 @@ public static partial class ArrowIpc
     /// <param name="file">Whether to write the file format.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <param name="decimalTypes">Optional explicit decimal metadata.</param>
+    /// <param name="compress">Whether to encode buffers using Zstandard.</param>
     /// <returns>The number of rows written.</returns>
     /// <exception cref="ArgumentException">The stream is not writable, or the schema or a value is invalid.</exception>
     /// <exception cref="ArgumentNullException">An argument or row is null.</exception>
@@ -100,7 +101,8 @@ public static partial class ArrowIpc
         Stream destination,
         bool file,
         CancellationToken cancellationToken,
-        IReadOnlyDictionary<string, ArrowDecimalType>? decimalTypes = null)
+        IReadOnlyDictionary<string, ArrowDecimalType>? decimalTypes = null,
+        bool compress = false)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(schema);
@@ -123,14 +125,15 @@ public static partial class ArrowIpc
         }
 
         var output = new WriteOutput([.. columns], destination, cancellationToken, ResolveDecimals(columns, decimalTypes));
-        return await output.Run(rows, file).ConfigureAwait(false);
+        return await output.Run(rows, file, compress).ConfigureAwait(false);
     }
 
     /// <summary>Creates the schema table.</summary>
     /// <param name="columns">Validated columns.</param>
     /// <param name="fields">Original fields when exporting a managed batch.</param>
+    /// <param name="compress">Announce per-buffer compression.</param>
     /// <returns>The schema table.</returns>
-    private static SortedDictionary<int, object> WriteSchema(KeyValuePair<string, Type>[] columns, ArrowIpcField[]? fields = null)
+    private static SortedDictionary<int, object> WriteSchema(KeyValuePair<string, Type>[] columns, ArrowIpcField[]? fields = null, bool compress = false)
     {
         var schemaFields = new SortedDictionary<int, object>[columns.Length];
         for (var index = 0; index < schemaFields.Length; index++)
@@ -170,7 +173,24 @@ public static partial class ArrowIpc
             };
         }
 
-        return new() { [SchemaEndiannessField] = (short)0, [SchemaFieldsField] = schemaFields };
+        return SchemaTable(schemaFields, compress);
+    }
+
+    /// <summary>Advertises the optional compressed-body feature in both file and stream schemas.</summary>
+    /// <param name="schemaFields">Ordered fields.</param>
+    /// <param name="compress">Enable compressed buffers.</param>
+    /// <returns>Schema metadata.</returns>
+    private static SortedDictionary<int, object> SchemaTable(SortedDictionary<int, object>[] schemaFields, bool compress)
+    {
+        var schema = new SortedDictionary<int, object> { [SchemaEndiannessField] = (short)0, [SchemaFieldsField] = schemaFields };
+        if (compress)
+        {
+            const int featuresField = 3;
+            const long compressedBody = 2;
+            schema[featuresField] = new ArrowFlatStructs(1, [compressedBody]);
+        }
+
+        return schema;
     }
 
     /// <summary>Builds a time descriptor or an empty descriptor for simple values.</summary>
@@ -344,8 +364,9 @@ public static partial class ArrowIpc
     /// <param name="nodes">Length and null count pairs.</param>
     /// <param name="buffers">Offset and size pairs.</param>
     /// <param name="length">Aligned body size.</param>
+    /// <param name="compressed">Whether the body uses Zstandard.</param>
     /// <returns>Framed record header.</returns>
-    private static byte[] RecordFrame(int count, long[] nodes, long[] buffers, long length)
+    private static byte[] RecordFrame(int count, long[] nodes, long[] buffers, long length, bool compressed = false)
     {
         var batch = new SortedDictionary<int, object>
         {
@@ -353,6 +374,11 @@ public static partial class ArrowIpc
             [BatchNodesField] = new ArrowFlatStructs(nodes.Length / PairWords, nodes),
             [BatchBuffersField] = new ArrowFlatStructs(buffers.Length / PairWords, buffers),
         };
+        if (compressed)
+        {
+            batch[BatchCompressionField] = new SortedDictionary<int, object> { [0] = ZstdCodec };
+        }
+
         return WriteMessage(RecordBatchHeader, batch, length);
     }
 
@@ -375,15 +401,18 @@ public static partial class ArrowIpc
         /// <summary>Writes every row and the closing structures.</summary>
         /// <param name="rows">Input rows.</param>
         /// <param name="file">Whether to write the file format.</param>
+        /// <param name="compress">Whether to use per-buffer Zstandard frames.</param>
         /// <returns>The number of rows written.</returns>
-        internal async ValueTask<long> Run(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, bool file)
+        internal async ValueTask<long> Run(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, bool file, bool compress)
         {
             if (file)
             {
                 await Emit(FileMagicBytes);
             }
 
-            var schema = WriteSchema(columns, descriptors);
+            using var encoder = compress ? new ZstdSharp.Compressor() : null;
+            await using var packed = compress ? new MemoryStream() : null;
+            var schema = WriteSchema(columns, descriptors, compress);
             await Emit(WriteMessage(SchemaHeader, schema, 0));
             long count = 0;
             await using var enumerator = rows.GetAsyncEnumerator(cancellationToken);
@@ -394,13 +423,13 @@ public static partial class ArrowIpc
                 count++;
                 if (_batch.Count == WriteBatchRows)
                 {
-                    await Flush();
+                    await Flush(encoder, packed);
                 }
             }
 
             if (_batch.Count != 0)
             {
-                await Flush();
+                await Flush(encoder, packed);
             }
 
             await Emit(EndMarker);
@@ -431,8 +460,10 @@ public static partial class ArrowIpc
         }
 
         /// <summary>Writes the buffered rows as one record batch.</summary>
+        /// <param name="encoder">Reusable Zstandard context.</param>
+        /// <param name="packed">Reusable compressed body.</param>
         /// <returns>Write completion.</returns>
-        private async ValueTask Flush()
+        private async ValueTask Flush(ZstdSharp.Compressor? encoder, MemoryStream? packed)
         {
             await using var body = new MemoryStream();
             var nodes = new long[columns.Length * PairWords];
@@ -449,7 +480,7 @@ public static partial class ArrowIpc
                 nodes[(index * PairWords) + 1] = WriteColumn(values, columns[index].Value, body, buffers, descriptors is null ? default : descriptors[index]);
             }
 
-            await WriteRecord(_batch.Count, body, nodes, buffers);
+            await WriteRecord(_batch.Count, body, nodes, buffers, encoder, packed);
             _batch.Clear();
         }
 
@@ -458,10 +489,18 @@ public static partial class ArrowIpc
         /// <param name="body">Encoded column data.</param>
         /// <param name="nodes">Node metadata.</param>
         /// <param name="buffers">Buffer layout.</param>
+        /// <param name="encoder">Optional compression context.</param>
+        /// <param name="packed">Reusable compressed buffer.</param>
         /// <returns>Write completion.</returns>
-        private async ValueTask WriteRecord(int count, MemoryStream body, long[] nodes, List<long> buffers)
+        private async ValueTask WriteRecord(int count, MemoryStream body, long[] nodes, List<long> buffers, ZstdSharp.Compressor? encoder, MemoryStream? packed)
         {
-            var frame = RecordFrame(count, nodes, [.. buffers], body.Length);
+            if (encoder is not null)
+            {
+                CompressBuffers(body, buffers, packed!, encoder);
+                body = packed!;
+            }
+
+            var frame = RecordFrame(count, nodes, [.. buffers], body.Length, encoder is not null);
             _blocks.AddRange([_position, frame.Length, body.Length]);
             await Emit(frame);
             await Emit(body.GetBuffer().AsMemory(0, (int)body.Length));

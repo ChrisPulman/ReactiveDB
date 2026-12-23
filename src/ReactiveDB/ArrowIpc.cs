@@ -64,10 +64,8 @@ public static partial class ArrowIpc
     /// <exception cref="FormatException">The stream framing, metadata or buffers are invalid.</exception>
     /// <exception cref="NotSupportedException">The stream uses a valid Arrow feature outside the supported subset.</exception>
     /// <remarks>
-    /// Supported fields are top-level nullable or non-nullable signed and unsigned integers of 8, 16, 32 and 64 bits,
-    /// HALF, SINGLE and DOUBLE floating-point values as <see cref="Half"/>, <see cref="float"/> and <see cref="double"/>,
-    /// Booleans, binary values and UTF-8 strings with 32-bit offsets. Dictionary encoding is supported. Body compression, nested types, big-endian
-    /// data and the Arrow IPC file format raise <see cref="NotSupportedException"/>.
+    /// Reads flat scalar arrays, dictionary batches and per-buffer Zstandard compression.
+    /// Nested arrays, LZ4 frames and big-endian data are unsupported. Use the file reader for IPC files.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadStreamAsync(Stream source, CancellationToken cancellationToken) =>

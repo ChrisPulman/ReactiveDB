@@ -18,7 +18,7 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentException">The output is not writable.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<long> WriteStreamAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
-        ExportAsync(batch, destination, false, cancellationToken);
+        ExportAsync(batch, destination, false, false, cancellationToken);
 
     /// <summary>Writes the visible rows of a managed batch as an IPC file using its logical column types.</summary>
     /// <param name="batch">Decoded batch or slice.</param>
@@ -29,17 +29,40 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentException">The output is not writable.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<long> WriteFileAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
-        ExportAsync(batch, destination, true, cancellationToken);
+        ExportAsync(batch, destination, true, false, cancellationToken);
+
+    /// <summary>Writes the visible rows of a managed batch as a Zstandard-compressed IPC stream.</summary>
+    /// <param name="batch">Decoded batch or slice.</param>
+    /// <param name="destination">Writable output, which remains open.</param>
+    /// <param name="cancellationToken">Write cancellation.</param>
+    /// <returns>The number of rows written.</returns>
+    /// <exception cref="ArgumentNullException">The batch or output is null.</exception>
+    /// <exception cref="ArgumentException">The output is not writable.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask<long> WriteZstdStreamAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
+        ExportAsync(batch, destination, false, true, cancellationToken);
+
+    /// <summary>Writes the visible rows of a managed batch as a Zstandard-compressed IPC file.</summary>
+    /// <param name="batch">Decoded batch or slice.</param>
+    /// <param name="destination">Writable output, which remains open.</param>
+    /// <param name="cancellationToken">Write cancellation.</param>
+    /// <returns>The number of rows written.</returns>
+    /// <exception cref="ArgumentNullException">The batch or output is null.</exception>
+    /// <exception cref="ArgumentException">The output is not writable.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask<long> WriteZstdFileAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
+        ExportAsync(batch, destination, true, true, cancellationToken);
 
     /// <summary>Resolves the original logical schema before writing.</summary>
     /// <param name="batch">Source window.</param>
     /// <param name="destination">Output stream.</param>
     /// <param name="file">Whether to include file framing.</param>
+    /// <param name="compress">Whether to compress record batches.</param>
     /// <param name="cancellationToken">Write cancellation.</param>
     /// <returns>Written row count.</returns>
     /// <exception cref="ArgumentNullException">Null input or output.</exception>
     /// <exception cref="ArgumentException">Read-only output.</exception>
-    private static ValueTask<long> ExportAsync(ArrowManagedBatch batch, Stream destination, bool file, CancellationToken cancellationToken)
+    private static ValueTask<long> ExportAsync(ArrowManagedBatch batch, Stream destination, bool file, bool compress, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(destination);
@@ -49,7 +72,7 @@ public static partial class ArrowIpc
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return new WriteOutput(ExportColumns(batch), destination, cancellationToken).Export(batch, file);
+        return new WriteOutput(ExportColumns(batch), destination, cancellationToken).Export(batch, file, compress);
     }
 
     /// <summary>Resolves decoded logical types for both export paths.</summary>
@@ -112,16 +135,19 @@ public static partial class ArrowIpc
         /// <summary>Encodes the selected rows in bounded chunks, including an empty batch for an empty window.</summary>
         /// <param name="source">Managed window.</param>
         /// <param name="file">Include IPC file framing.</param>
+        /// <param name="compress">Compress record batches.</param>
         /// <returns>Written row count.</returns>
-        internal async ValueTask<long> Export(ArrowManagedBatch source, bool file)
+        internal async ValueTask<long> Export(ArrowManagedBatch source, bool file, bool compress)
         {
             if (file)
             {
                 await Emit(FileMagicBytes);
             }
 
-            var schema = WriteSchema(columns, source.Fields);
+            var schema = WriteSchema(columns, source.Fields, compress);
             await Emit(WriteMessage(SchemaHeader, schema, 0));
+            using var encoder = compress ? new ZstdSharp.Compressor() : null;
+            await using var packed = compress ? new MemoryStream() : null;
             var start = 0;
             do
             {
@@ -136,7 +162,7 @@ public static partial class ArrowIpc
                     nodes[(index * PairWords) + 1] = WriteColumn(source.Window(index, start, count), columns[index].Value, body, buffers, source.Fields[index]);
                 }
 
-                await WriteRecord(count, body, nodes, buffers);
+                await WriteRecord(count, body, nodes, buffers, encoder, packed);
                 start += count;
             }
             while (start < source.Length);

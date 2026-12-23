@@ -3330,7 +3330,11 @@ IPC handling validates FlatBuffers metadata, message framing, continuation marke
 
 **Implemented scalar IPC mappings**
 
-[Arrow scalar mappings](docs/ArrowScalars.md) include decimal32, decimal64, decimal128 and decimal256 with maximum precision 9, 18, 38 and 76, respectively. `ArrowDecimalValue(BigInteger Coefficient, int Scale)` represents the exact coefficient and signed scale. Declare a decimal field with `ArrowDecimalType(int precision, int scale, int bitWidth = 128)`; conversion must be exact and does not round. The three interval layouts map to `ArrowYearMonthInterval`, `ArrowDayTimeInterval` and `ArrowMonthDayNanosecondInterval`. A field declared as `typeof(DBNull)` maps to Arrow Null and carries only null values. These scalar mappings apply to supported IPC stream and file reads and writes, including managed batch slices and leased exports. Arrow IPC support remains partial; nested values and compressed IPC are not supported.
+[Arrow scalar mappings](docs/ArrowScalars.md) include decimal32, decimal64, decimal128 and decimal256 with maximum precision 9, 18, 38 and 76, respectively. `ArrowDecimalValue(BigInteger Coefficient, int Scale)` represents the exact coefficient and signed scale. Declare a decimal field with `ArrowDecimalType(int precision, int scale, int bitWidth = 128)`. Conversion must be exact and does not round. The three interval layouts map to `ArrowYearMonthInterval`, `ArrowDayTimeInterval` and `ArrowMonthDayNanosecondInterval`. A field declared as `typeof(DBNull)` maps to Arrow Null and carries only null values. These scalar mappings apply to supported IPC stream and file reads and writes, including managed batch slices and leased exports. Arrow IPC support remains partial. Nested values and LZ4-compressed IPC are not supported.
+
+**IPC compression**
+
+[Arrow IPC compression](docs/ArrowCompression.md) reads Zstandard-compressed stream and file buffers automatically, including dictionary batches. `ArrowIpc.WriteZstdStreamAsync` and `WriteZstdFileAsync` write Zstandard-compressed IPC using row, decimal schema and `ArrowManagedBatch` overloads. LZ4 IPC compression remains unsupported.
 
 **Temporal IPC mapping**
 
@@ -3348,13 +3352,14 @@ Managed batch import supports borrowed and owned memory through explicit lifetim
 
 The bounded overloads of `ArrowIpc.ReadBatchesAsync`, `ReadFileBatchesAsync`, `ReadStreamAsync` and `ReadFileAsync` accept `(Stream source, ArrowReadLimits limits, CancellationToken cancellationToken)`. The first pair yields managed batches and the second pair yields rows. A stream must be readable. A file must also support seeking. The caller retains ownership of the source on success, failure, cancellation and early disposal.
 
-Construct immutable limits with `new ArrowReadLimits(long maxBytes, long maxRows, long maxCells)`. Each argument must be positive or construction throws `ArgumentOutOfRangeException`. Every enumeration starts with fresh counters. An exact fit succeeds. The reader checks declared metadata and body sizes before allocating their buffers. Exceeding a limit throws `InvalidDataException` before any row of the offending batch is yielded.
+Construct immutable limits with `new ArrowReadLimits(long maxBytes, long maxRows, long maxCells, long maxDecodedBytes)` using the optional fourth argument to bound decoded bytes. The fourth argument defaults to `long.MaxValue`. Each supplied argument must be positive or construction throws `ArgumentOutOfRangeException`. Every enumeration starts with fresh counters. An exact fit succeeds. The reader checks declared metadata and body sizes before allocating their buffers. Exceeding a limit throws `InvalidDataException` before any row of the offending batch is yielded.
 
 | Limit | Cumulative accounting |
 | --- | --- |
 | `MaxBytes` | Streams count consumed IPC bytes including framing, schema, padding, bodies and any end marker. Clean EOF between complete messages after the schema is valid. Files count the entire `source.Length`, including the footer. |
 | `MaxRows` | Sum record batch row counts. Dictionary entries are excluded. |
 | `MaxCells` | Sum each record batch's row count multiplied by its column count, including null cells. Add all dictionary entries on initial definition, replacement and delta updates. Replacing a dictionary never refunds earlier entries. |
+| `MaxDecodedBytes` | Sum decoded buffer bytes in compressed record and dictionary batches, including buffers stored uncompressed with the `-1` prefix. Exclude prefixes and padding. Every compressed batch also has a 256 MiB decoded limit. See [Arrow IPC compression](docs/ArrowCompression.md) for details. |
 
 For example, two three-column batches of four rows each and a five-entry dictionary followed by a two-entry delta consume eight rows and 31 cells. These limits bound encoded input and logical work. Heap usage also depends on decoded values, projected rows and transaction staging.
 

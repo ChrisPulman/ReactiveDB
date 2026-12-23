@@ -56,7 +56,7 @@ public static partial class ArrowIpc
     /// <param name="dictionary">Whether this batch contains dictionary values.</param>
     /// <returns>The row count and decoded columns.</returns>
     /// <exception cref="FormatException">The batch is malformed or inconsistent with its schema.</exception>
-    /// <exception cref="NotSupportedException">The batch body is compressed.</exception>
+    /// <exception cref="NotSupportedException">The batch uses an unsupported codec or method.</exception>
     private static (int Length, object?[][] Columns) ReadBatch(
         ArrowFlatTable batch,
         byte[] body,
@@ -70,6 +70,8 @@ public static partial class ArrowIpc
         ValidateNullBody(fields, body);
         budget.ConsumeRecords(rows, fields.Length, dictionary);
         var columns = new object?[fields.Length][];
+        using var decoder = OpenDecoder(batch);
+        var dataBuffers = new BatchBuffers(batch, buffers, body, decoder, budget);
         var buffer = 0;
         for (var column = 0; column < fields.Length; column++)
         {
@@ -84,15 +86,15 @@ public static partial class ArrowIpc
                 continue;
             }
 
-            var validity = ReadValidity(Slice(batch, buffers, buffer, body), rows, nullCount, field.Name);
-            var data = Slice(batch, buffers, buffer + 1, body);
+            var validity = ReadValidity(dataBuffers.Read(buffer), rows, nullCount, field.Name);
+            var data = dataBuffers.Read(buffer + 1);
             columns[column] = field.ByteWidth switch
             {
                 _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),
                 ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
                 _ when field.FixedBinaryWidth is { } width => ReadFixedBinary(validity, data, rows, width, field.Name),
-                ArrowIpcField.Utf8Width => ReadVariable(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name, field.LargeOffsets, true),
-                ArrowIpcField.BinaryWidth => ReadVariable(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name, field.LargeOffsets, false),
+                ArrowIpcField.Utf8Width => ReadVariable(validity, data, dataBuffers.Read(buffer + Utf8ValueBuffer), rows, field.Name, field.LargeOffsets, true),
+                ArrowIpcField.BinaryWidth => ReadVariable(validity, data, dataBuffers.Read(buffer + Utf8ValueBuffer), rows, field.Name, field.LargeOffsets, false),
                 _ => ReadFixedValues(validity, data, rows, field),
             };
             buffer += field.BufferCount;
@@ -166,14 +168,8 @@ public static partial class ArrowIpc
     /// <param name="fields">The schema fields.</param>
     /// <returns>The row count and the first node and buffer struct positions.</returns>
     /// <exception cref="FormatException">The batch dimensions do not match the schema.</exception>
-    /// <exception cref="NotSupportedException">The batch body is compressed.</exception>
     private static (int Rows, int Nodes, int Buffers) ReadBatchLayout(ArrowFlatTable batch, ArrowIpcField[] fields)
     {
-        if (batch.ReadTable(BatchCompressionField) is not null)
-        {
-            throw new NotSupportedException("Compressed Arrow IPC record batch bodies are not supported.");
-        }
-
         var length = batch.ReadInt64(BatchLengthField);
         var (nodes, nodeCount) = batch.ReadVector(BatchNodesField, StructSize);
         var (buffers, bufferCount) = batch.ReadVector(BatchBuffersField, StructSize);
