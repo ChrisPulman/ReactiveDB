@@ -30,7 +30,8 @@ internal static class IcebergChecks
         var snapshot = await IcebergTable.ReadSnapshotAtAsync(stream, DateTimeOffset.FromUnixTimeMilliseconds(rollbackTime), CancellationToken.None).ConfigureAwait(false);
         return reference is { SnapshotId: releaseSnapshotId, ManifestList: "second.avro" }
             && snapshot is { SnapshotId: 1, ManifestList: "first.avro" }
-            && stream.CanRead;
+            && stream.CanRead
+            && await IcebergFormatChecks.VerifyAsync().ConfigureAwait(false);
     }
 }
 #endif

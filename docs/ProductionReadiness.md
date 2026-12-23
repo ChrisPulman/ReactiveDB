@@ -394,7 +394,7 @@ The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy,
 
 ### Iceberg snapshot selection (R19)
 
-The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the recorded main snapshot at an instant. It follows rollbacks and resolves timestamp ties in log order. The manifest reader checks the entire list for delete manifests before exposing data. Applying row deletes, reading non-Parquet data files and supporting metadata version 3 remain open.
+The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the recorded main snapshot at an instant. It follows rollbacks and resolves timestamp ties in log order. The manifest reader checks the entire list for delete manifests before exposing data. Snapshots can mix Parquet, Avro and ORC files. Readers dispatch by manifest format and preserve the CLR values of each adapter. Applying row deletes, normalizing fields across schema versions and supporting metadata version 3 remain open.
 
 ### ORC export (R19)
 

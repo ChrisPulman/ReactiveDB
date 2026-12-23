@@ -2,10 +2,11 @@
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
     <IsTrimmable>true</IsTrimmable>
-    <Description>Apache Iceberg snapshot, manifest and Parquet row reader.</Description>
+    <Description>Apache Iceberg snapshot, manifest and mixed Parquet, Avro and ORC row reader.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
     <ProjectReference Include="../ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
+    <ProjectReference Include="../ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
   </ItemGroup>
 </Project>
