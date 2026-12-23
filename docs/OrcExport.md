@@ -8,34 +8,7 @@ The overload `WriteAsync(destination, columns, rows, cancellationToken)` uses un
 
 ## Compression
 
-Use `OrcWriteOptions` to select a codec and set compression block and stripe sizes:
-
-```csharp
-using System.Collections.Generic;
-using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
-using ReactiveDB;
-
-public static class CompressedOrcExample
-{
-    public static Task WriteAsync(Stream destination, IAsyncEnumerable<object?[]> rows, CancellationToken token)
-    {
-        OrcColumn[] columns =
-        [
-            new("device_id", OrcColumnKind.Long),
-            new("reading", OrcColumnKind.Double)
-        ];
-        var options = new OrcWriteOptions
-        {
-            Compression = OrcCompression.Zstandard,
-            BlockSize = 64 * 1024,
-            StripeRows = 4096
-        };
-        return OrcFile.WriteAsync(destination, columns, rows, options, token);
-    }
-}
-```
+Use `OrcWriteOptions` to select a codec and set compression block and stripe sizes. See [Write a compressed telemetry stream](OrcInterchange.md#write-a-compressed-telemetry-stream) for a complete example.
 
 Each input row in this example contains a `long` followed by a `double`, with null accepted for either value. The destination remains open after writing. Pass a fresh, writable stream and await completion before using the output.
 
