@@ -46,18 +46,27 @@ internal static class SqlSet
         var plan = new SqlSetPlan(left, right, names, byName, cancellationToken);
         var first = plan.First;
         var second = plan.Second;
+        var kind = SqlIntegerSet.Resolve(operation, all);
+        if (kind == IntegerSetOperation.UnionAll)
+        {
+            return new(names, first.Concat(second), plan.Origin);
+        }
+
         var comparer = new RowComparer(names, plan.Origin.Collations);
-        if (operation.StartsWith("UNION", StringComparison.OrdinalIgnoreCase))
+        if (SqlVectorization.Enabled && names.Length == 1 && plan.Origin.CastTypes?[0] == "INTEGER")
         {
-            return new(names, all ? first.Concat(second) : first.Union(second, comparer), plan.Origin);
+            return new(names, SqlIntegerSet.Execute(first, second, names[0], kind, comparer, cancellationToken), plan.Origin);
         }
 
-        if (operation.StartsWith("INTERSECT", StringComparison.OrdinalIgnoreCase))
+        var rows = kind switch
         {
-            return new(names, all ? first.IntersectAll(second, comparer, cancellationToken) : first.Intersect(second, comparer), plan.Origin);
-        }
-
-        return new(names, all ? first.ExceptAll(second, comparer, cancellationToken) : first.Except(second, comparer), plan.Origin);
+            IntegerSetOperation.Union => first.Union(second, comparer),
+            IntegerSetOperation.Intersect => first.Intersect(second, comparer),
+            IntegerSetOperation.IntersectAll => first.IntersectAll(second, comparer, cancellationToken),
+            IntegerSetOperation.ExceptAll => first.ExceptAll(second, comparer, cancellationToken),
+            _ => first.Except(second, comparer),
+        };
+        return new(names, rows, plan.Origin);
     }
 
     /// <summary>Renames or pads one input stream.</summary>

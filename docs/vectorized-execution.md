@@ -58,7 +58,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Limit / offset / fetch | Bounded direct scan pages | Row engine (`OffsetExtensions`, `SqlOffsetParts`) | n/a | `OffsetTests`, `LimitAllTests`, `PercentLimitTests` | `PercentLimitTests` | `PercentLimitBenchmarks`, `FetchTiesBenchmarks` |
 | Distinct | None | Row engine (`SqlDistinct`) | n/a | `DistinctResultTests`, `DistinctOnTests` | Row engine suites | `DistinctOnBenchmarks` |
 | Window | None | Row engine (`SqlWindow*`) | n/a | `SqlWindow*Tests` | `WindowCancellationTests` | `WindowBenchmarks` |
-| Set operations | None | Row engine (`SqlSet`, `SqlUnion`, `SqlSetPlan`) | n/a | `SetOuterTests`, `SetPromotionTests` | Row engine suites | `SetOuterBenchmarks` |
+| Set operations | [Nullable integer batches](IntegerBatchSets.md), all six forms | SQL streams rows with specialized single-column INTEGER keys and promotion to general comparison | Row inputs in SQL | `IntegerSetDifferentialTests`, `IntegerSetPromotionTests`, `SqlIntegerSetIntegrationTests` | `IntegerSetCancellationTests` | `IntegerSetBenchmarks`, `IntegerSetSqlBenchmarks` |
 | Recursive CTEs | None | Row engine (`SqlRecursion`) | n/a | `RecursiveUnionTests`, `MutualRecursionTests` | `MutualRecursionTests` | `RecursionBenchmarks` |
 
 ## Semantics shared by both paths

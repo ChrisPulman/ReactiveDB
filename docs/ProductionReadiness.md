@@ -466,6 +466,16 @@ compare row, scalar batch and vector execution across batch boundaries and
 empty inputs. Mixed Boolean and numeric comparisons and unsupported arithmetic
 retain the row path. R18 remains open for the remaining operator matrix.
 
+### Integer set operations (R18)
+
+[Integer batch sets](IntegerBatchSets.md) support distinct and duplicate-preserving
+union, intersection and difference with selection and validity masks. The
+[ordered comparisons](../tests/ReactiveDB.Tests/IntegerSetDifferentialTests.cs)
+use independent row operations. SQL combines aligned single-column INTEGER
+rows using the same membership and count rules. It switches to the general
+comparer on a runtime type change. SQL still streams rows and uses concatenation
+for UNION ALL. Multi-column batch execution and spilling remain open.
+
 ### Filtered aggregate batches
 
 Eligible global and grouped batch plans support aggregate-local `FILTER` for
