@@ -54,11 +54,7 @@ public sealed class IcebergPositionParquetTests
         await using var data = new MemoryStream();
         await using var positions = new MemoryStream();
         _ = await Parquet.WriteFieldsAsync(dataRows.ToAsyncEnumerable(), [ParquetField.Scalar(ValueField, typeof(int))], data, CancellationToken.None);
-        var fields = new List<ParquetField>
-        {
-            ParquetField.Scalar(PathField, typeof(string)),
-            ParquetField.Scalar(PositionField, typeof(long)),
-        };
+        var fields = new List<ParquetField> { ParquetField.Scalar(PathField, typeof(string)), ParquetField.Scalar(PositionField, typeof(long)) };
         if (extraColumn)
         {
             fields.Add(ParquetField.Scalar(ExtraField, typeof(string)));

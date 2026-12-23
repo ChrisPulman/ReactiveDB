@@ -28,7 +28,7 @@ public static partial class IcebergTable
         Func<Stream, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> readRecords,
         ScanContext scan)
     {
-        var (index, token) = scan;
+        var (index, _, token) = scan;
         token.ThrowIfCancellationRequested();
         var data = new List<ScanManifest>();
         var deletes = new List<ScanManifest>();
@@ -59,7 +59,7 @@ public static partial class IcebergTable
                 var item = PlanFile(entry, file, manifest, paths);
                 if (manifest.Deletes)
                 {
-                    await IndexDeletesAsync(index!, item, resolver, token).ConfigureAwait(false);
+                    await IndexDeletesAsync(scan, file, item, resolver).ConfigureAwait(false);
                 }
                 else
                 {
@@ -124,30 +124,49 @@ public static partial class IcebergTable
 
     /// <summary>Checks the type before loading any delete rows.</summary>
     /// <param name="file">Delete file record.</param>
-    /// <exception cref="NotSupportedException">Equality deletes require a separate key plan.</exception>
     /// <exception cref="FormatException">The record does not describe a delete file.</exception>
     private static void ValidateDeleteFile(IReadOnlyDictionary<string, object?> file)
     {
         switch (ManifestInteger(file, ContentField))
         {
-            case 1:
+            case 1 or EqualityDeletes:
                 return;
-            case EqualityDeletes:
-                throw new NotSupportedException("Iceberg equality deletes are unsupported.");
             default:
                 throw new FormatException("Invalid Iceberg delete file content.");
         }
     }
 
-    /// <summary>Indexes zero-based physical positions before yielding any data.</summary>
-    /// <param name="index">Bounded snapshot index.</param>
+    /// <summary>Binds a delete file using its stable field identifiers.</summary>
+    /// <param name="index">Index configured by the schema-aware overload.</param>
+    /// <param name="item">File metadata.</param>
+    /// <param name="file">Manifest file record.</param>
+    /// <returns>Writer for the delete keys.</returns>
+    /// <exception cref="NotSupportedException">The caller did not supply a field resolver.</exception>
+    private static IcebergEqualityIndex.Writer PrepareEquality(IcebergEqualityIndex? index, in ScanFile item, IReadOnlyDictionary<string, object?> file)
+    {
+        if (index is null)
+        {
+            throw new NotSupportedException("Iceberg equality deletes require a file-specific field resolver.");
+        }
+
+        return index.Prepare(item.File, IcebergEqualityIds.Parse(file), item.Sequence, item.Partition);
+    }
+
+    /// <summary>Indexes physical positions or equality keys before yielding any data.</summary>
+    /// <param name="scan">Current scan state.</param>
+    /// <param name="file">Manifest file record.</param>
     /// <param name="item">Delete descriptor.</param>
     /// <param name="resolver">Stream resolver.</param>
-    /// <param name="token">Cancellation signal.</param>
     /// <returns>Index completion.</returns>
     /// <exception cref="FormatException">The declared count disagrees with the file.</exception>
-    private static async Task IndexDeletesAsync(IcebergPositionIndex index, ScanFile item, Func<string, CancellationToken, ValueTask<Stream>> resolver, CancellationToken token)
+    private static async Task IndexDeletesAsync(
+        ScanContext scan,
+        IReadOnlyDictionary<string, object?> file,
+        ScanFile item,
+        Func<string, CancellationToken, ValueTask<Stream>> resolver)
     {
+        var (index, equality, token) = scan;
+        var writer = ManifestInteger(file, ContentField) == EqualityDeletes ? PrepareEquality(equality, item, file) : null;
         await using var stream = await resolver(item.File.Path, token).ConfigureAwait(false);
         var remaining = item.File.RecordCount;
         await using var rows = DecodeRows(item.File.Format, stream, token).GetAsyncEnumerator(token);
@@ -161,7 +180,14 @@ public static partial class IcebergTable
             }
 
             remaining--;
-            index.Add(ManifestText(row, "file_path"), ManifestInteger(row, "pos"), item.Sequence, item.Partition);
+            if (writer is null)
+            {
+                index!.Add(ManifestText(row, "file_path"), ManifestInteger(row, "pos"), item.Sequence, item.Partition);
+            }
+            else
+            {
+                writer.Add(row);
+            }
         }
 
         if (remaining != 0)
@@ -185,8 +211,9 @@ public static partial class IcebergTable
 
     /// <summary>State shared by the parent iterator and manifest traversal.</summary>
     /// <param name="Index">Delete index, or null for descriptor-only traversal.</param>
+    /// <param name="Equality">Optional equality delete index.</param>
     /// <param name="Token">Combined execution and enumeration cancellation.</param>
-    private readonly record struct ScanContext(IcebergPositionIndex? Index, CancellationToken Token);
+    private readonly record struct ScanContext(IcebergPositionIndex? Index, IcebergEqualityIndex? Equality, CancellationToken Token);
 
     /// <summary>Manifest metadata required to resolve live entries.</summary>
     /// <param name="Path">Resolver path.</param>

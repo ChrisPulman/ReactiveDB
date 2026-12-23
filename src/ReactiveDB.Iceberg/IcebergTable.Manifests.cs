@@ -58,30 +58,53 @@ public static partial class IcebergTable
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(resolver);
-        return ReadRowsAsync(snapshot, resolver, cancellationToken);
+        return ReadRowsAsync(snapshot, resolver, null, cancellationToken);
     }
 
-    /// <summary>Filters physical rows using the complete position index.</summary>
+    /// <summary>Applies position and equality deletes using file-specific schema mappings.</summary>
+    /// <param name="snapshot">Selected snapshot.</param>
+    /// <param name="resolver">Resolves caller-authorized streams.</param>
+    /// <param name="resolveField">Maps a file path and stable field ID to nested physical names. Return null only for fields absent from older data files.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Rows visible at the selected snapshot.</returns>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
+        IcebergSnapshot snapshot,
+        Func<string, CancellationToken, ValueTask<Stream>> resolver,
+        Func<string, int, IReadOnlyList<string>?> resolveField,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(resolveField);
+        return ReadRowsAsync(snapshot, resolver, resolveField, cancellationToken);
+    }
+
+    /// <summary>Filters physical rows using the complete delete indexes.</summary>
     /// <param name="snapshot">Selected snapshot.</param>
     /// <param name="resolver">Stream resolver.</param>
+    /// <param name="resolveField">Optional file-specific schema mapping.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>Surviving rows.</returns>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         IcebergSnapshot snapshot,
         Func<string, CancellationToken, ValueTask<Stream>> resolver,
+        Func<string, int, IReadOnlyList<string>?>? resolveField,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var equality = resolveField is null ? null : new IcebergEqualityIndex(resolveField);
         var index = new IcebergPositionIndex();
-        await foreach (var item in ScanFilesAsync(snapshot, resolver, ManifestDecoder, new(index, cancellationToken)).ConfigureAwait(false))
+        await foreach (var item in ScanFilesAsync(snapshot, resolver, ManifestDecoder, new(index, equality, cancellationToken)).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var matches = equality?.Bind(item.File.Path, item.Sequence, item.Partition);
             var positions = index.Find(item.File.Path, item.Partition);
             await using var stream = await resolver(item.File.Path, cancellationToken).ConfigureAwait(false);
             long position = 0;
             await foreach (var row in DecodeRows(item.File.Format, stream, cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (positions is null || !positions.TryGetValue(position, out var sequence) || sequence < item.Sequence)
+                if ((positions is null || !positions.TryGetValue(position, out var sequence) || sequence < item.Sequence)
+                    && !IcebergEqualityIndex.Matches(matches, row))
                 {
                     yield return row;
                 }
@@ -105,7 +128,7 @@ public static partial class IcebergTable
         Func<Stream, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> readRecords,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await foreach (var item in ScanFilesAsync(snapshot, resolver, readRecords, new(null, cancellationToken)).ConfigureAwait(false))
+        await foreach (var item in ScanFilesAsync(snapshot, resolver, readRecords, new(null, null, cancellationToken)).ConfigureAwait(false))
         {
             yield return item.File;
         }

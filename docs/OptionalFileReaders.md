@@ -7,7 +7,7 @@ These development projects target .NET 10 and .NET 11. Reference the project for
 | ReactiveDB.Excel | [`ExcelWorkbook.ReadAllAsync` and `ExcelWorkbook.WriteSheetsAsync`](ExcelInterchange.md) | Multi-sheet XLSX export, sheet discovery and ordered row scans, including sparse cells and stored values. This reader does not evaluate formulas or load legacy XLS files. |
 | ReactiveDB.Avro | [`AvroFile.ReadAsync` and `AvroFile.WriteAsync`](AvroInterchange.md) | Object container records with uncompressed, deflate, Snappy or Zstandard blocks. The maximum block size is 64 MiB. |
 | ReactiveDB.Orc | [`OrcFile.ReadMetadata` and `OrcFile.ReadAsync`](OrcInterchange.md) | Metadata and row reads for uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard files. |
-| ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests, and Avro, ORC and Parquet data. `ReadAsync` applies v2 position deletes; `ReadDataFilesAsync` rejects delete manifests. Equality deletes are unsupported. |
+| ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests, and Avro, ORC and Parquet data. `ReadAsync` applies v2 position deletes and, with a field resolver, equality deletes; `ReadDataFilesAsync` rejects delete manifests. |
 | ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `GetPartitionValues`, `ReadAsync`, `ReadPartitionsAsync` | Replay JSON commits from version zero for protocol 1 Parquet tables. Filter files by typed partition values before opening them. Checkpoint-only histories, deletion vectors and advanced protocol features are unsupported. |
 
 Iceberg also supports [mixed Avro, ORC and Parquet snapshots](IcebergHistory.md).
@@ -106,6 +106,11 @@ reader for each file, even when the path has a misleading extension. Avro uses
 its own compression support, validation limits and CLR representations.
 `IcebergDataFile.Format` identifies the declared encoding. Descriptors created
 with the original three arguments default to Parquet.
+
+For equality deletes, use the `ReadAsync` overload with a field resolver that
+maps each file path and stable field ID to its exact field-name components. The
+overload without a field resolver rejects equality deletes. See the Iceberg
+history guide for resolution rules and equality-delete limits.
 
 See [Iceberg history and data files](IcebergHistory.md) for resolver ownership,
 schema evolution limits and delete-file support.

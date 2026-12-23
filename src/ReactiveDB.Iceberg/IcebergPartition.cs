@@ -36,6 +36,9 @@ internal readonly struct IcebergPartition : IEquatable<IcebergPartition>
         Array.Sort(_values, static (left, right) => StringComparer.Ordinal.Compare(left.Key, right.Key));
     }
 
+    /// <summary>Gets a value indicating whether this specification is unpartitioned.</summary>
+    internal bool IsGlobal => _values is null;
+
     /// <inheritdoc/>
     public bool Equals(IcebergPartition other)
     {
