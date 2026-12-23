@@ -13,9 +13,6 @@ public static partial class OrcFile
     /// <param name="token">Cancellation signal.</param>
     private sealed class StripeDecoder(IReadOnlyList<OrcType> types, ColumnStreams[] columns, CancellationToken token)
     {
-        /// <summary>Maximum nesting depth.</summary>
-        private const int MaxDepth = 64;
-
         /// <summary>Maximum number of values expanded per stripe.</summary>
         private const int CellLimit = 16 * MaxValues;
 
@@ -89,7 +86,7 @@ public static partial class OrcFile
         {
             token.ThrowIfCancellationRequested();
             _remaining -= Math.Max(count, 1);
-            if (Math.Min(_remaining, MaxDepth - depth) < 0)
+            if (Math.Min(_remaining, MaximumFieldDepth - depth) < 0)
             {
                 throw new FormatException("ORC stripe expansion exceeds the supported limits.");
             }

@@ -48,7 +48,7 @@ public static partial class OrcFile
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumDecodedStripeBytes);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumDecodedStripeBytes, MaxStreamBytes);
-        return ReadRowsAsync(ReadBatchesCoreAsync(source, maximumDecodedStripeBytes, null, 0, ulong.MaxValue, CancellationToken.None), cancellationToken);
+        return ReadRowsAsync(ReadBatchesCoreAsync(source, maximumDecodedStripeBytes, default, 0, ulong.MaxValue, CancellationToken.None), cancellationToken);
     }
 
     /// <summary>Materializes rows on demand from the same columnar scan.</summary>
@@ -72,7 +72,7 @@ public static partial class OrcFile
     /// <summary>Enumerates bounded stripe batches.</summary>
     /// <param name="source">Container stream.</param>
     /// <param name="budget">Decoded column byte limit per stripe.</param>
-    /// <param name="names">Requested root fields.</param>
+    /// <param name="projection">Requested root fields or nested paths.</param>
     /// <param name="skip">Rows before the requested range.</param>
     /// <param name="remaining">Maximum rows to emit.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
@@ -82,7 +82,7 @@ public static partial class OrcFile
     private static async IAsyncEnumerable<OrcBatch> ReadBatchesCoreAsync(
         Stream source,
         int budget,
-        string[]? names,
+        (string[]? Names, OrcFieldSelection? Fields) projection,
         ulong skip,
         ulong remaining,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -94,7 +94,7 @@ public static partial class OrcFile
         }
 
         var (metadata, compression) = await DirectoryAsync(source, cancellationToken).ConfigureAwait(false);
-        var (root, included) = Project(metadata.Types, names);
+        var (root, included, layout) = BindProjection(metadata.Types, projection, cancellationToken);
         var fieldNames = Array.AsReadOnly([.. root.FieldNames]);
         var offset = skip;
         foreach (var stripe in metadata.Stripes)
@@ -118,7 +118,7 @@ public static partial class OrcFile
             }
 
             var columns = await ReadStripeAsync(source, stripe, metadata.Types.Count, included, (compression, budget), cancellationToken).ConfigureAwait(false);
-            var decoder = new StripeDecoder(metadata.Types, columns, cancellationToken);
+            var decoder = new StripeDecoder(layout, columns, cancellationToken);
             var fields = decoder.Fields(root, (int)stripe.RowCount, 0);
             var take = Math.Min(stripe.RowCount - skip, remaining);
             if (take == 0)
