@@ -97,6 +97,12 @@ internal sealed class SourceActions(SettingsStore settings, WorkTracker work, Ex
     /// <returns>Whether the shortcut was used.</returns>
     internal bool HandleKey(Key key, bool command)
     {
+        if (dialogs.IsOpen)
+        {
+            // Shortcuts must not change the view behind a dialog.
+            return false;
+        }
+
         switch (key)
         {
             case Key.F5:

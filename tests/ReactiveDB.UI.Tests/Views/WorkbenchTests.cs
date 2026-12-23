@@ -4,6 +4,7 @@
 
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -107,10 +108,13 @@ public sealed class WorkbenchTests
         view.Actions.Connect(new("PostgreSQL", "127.0.0.1", 0, "none", "nobody"));
         var dialogs = Interface.Find<DialogHost>(view);
         await Assert.That(dialogs.IsOpen).IsTrue();
-        Interface.Find<Button>(dialogs, static button => button.IsDefault).RaiseEvent(new(Button.ClickEvent));
+        var connect = Interface.Find<Button>(dialogs, static button => button.IsDefault);
+        await Assert.That(connect.Focus()).IsTrue();
+        connect.RaiseEvent(new(Button.ClickEvent));
         await Interface.UntilAsync(() => dialogs.IsOpen);
         await Assert.That(Interface.Find<TextBlock>(dialogs, static text => text.Text?.StartsWith("Enter a port", StringComparison.Ordinal) is true).IsVisible).IsTrue();
-        dialogs.Dismiss();
+        await Assert.That(view.Actions.HandleKey(Key.N, true)).IsFalse();
+        TopLevel.GetTopLevel(view)!.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         await Interface.UntilAsync(() => !dialogs.IsOpen);
     });
 

@@ -38,7 +38,7 @@ internal sealed class DialogHost : Panel
     /// <returns>The host.</returns>
     internal static DialogHost Create()
     {
-        var host = new DialogHost { IsVisible = false };
+        var host = new DialogHost { IsVisible = false, Focusable = true };
         KeyboardNavigation.SetTabNavigation(host, KeyboardNavigationMode.Cycle);
         return Build.Paint(host, BackgroundProperty, Palette.Scrim);
     }
@@ -97,7 +97,7 @@ internal sealed class DialogHost : Panel
     /// <param name="submit">Primary action.</param>
     /// <param name="completion">Dialog result.</param>
     /// <returns>Completion of the action.</returns>
-    private static async Task SubmitAsync(
+    private async Task SubmitAsync(
         Button primary,
         Control body,
         TextBlock status,
@@ -105,6 +105,9 @@ internal sealed class DialogHost : Panel
         Func<Task> submit,
         TaskCompletionSource<bool> completion)
     {
+        // A disabled control loses the keyboard, so the host keeps it while the action runs and Escape still cancels.
+        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as InputElement;
+        _ = Focus();
         primary.IsEnabled = false;
         body.IsEnabled = false;
         status.IsVisible = false;
@@ -125,6 +128,8 @@ internal sealed class DialogHost : Panel
             body.IsEnabled = true;
             progress.IsVisible = false;
         }
+
+        _ = focused?.Focus();
     }
 
     /// <summary>Creates the dialog surface.</summary>
