@@ -9,6 +9,7 @@ These binary fixtures were written by the independent Apache Arrow C# implementa
 | `eos-only.arrows` | 8 | `72a4fa3544e43a836ffcb268ce06ccdbc55d44d5e6b1b1c19216a53ea98301fd` | Stream: an end-of-stream marker with no schema. |
 | `primitives.arrow` | 3042 | `3c50bc7e6e877015345df940d1b0cfb803255e85561cfafe46f6cf7dd5a3de21` | IPC file format containing the first primitive batch. |
 | `zstd.arrows` | 1832 | `690216f6087fd4682ed88346fd2fbfeb573a4923ae8877214154eaece23d1637` | Stream: the first primitive batch with ZSTD body compression. |
+| `lz4.arrows` | 2016 | `612b406081f03f9a7143fc4e440e68aa7b89d174226cb46090767afe70ab5a18` | Stream: the first primitive batch with LZ4 frame body compression. |
 | `floats.arrows` | 1392 | `5ac5fefa14d9598910f9d5baa0ee0fc5eec7dc37911ba8d2aaca64b9212c8c4e` | Stream: nullable HALF, SINGLE and DOUBLE fields plus a non-nullable DOUBLE field; a 9-row batch with negative and positive zero, maximum, minimum, smallest subnormal, quiet NaN with payload 1, both infinities and a null row, then an empty batch. |
 | `date32.arrows` | 392 | `234d420fcbbd07c1d2f8ff5256078715a89dda2122d21e454cd0d9113b799135` | Stream: one nullable `Date` (DAY) field, containing 2024-02-29 and a null. |
 | `dictionary.arrows` | 664 | `bfc4e5f65b73590a40f894d00bebc010c0a339f6e813017a307e342ec28eab4b` | Stream: one dictionary-encoded UTF-8 field. |

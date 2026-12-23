@@ -9,26 +9,30 @@ namespace ReactiveDB;
 /// <summary>Bounded Arrow IPC buffer decompression.</summary>
 public static partial class ArrowIpc
 {
+    /// <summary>LZ4 frame codec identifier.</summary>
+    private const byte Lz4Codec = 0;
+
     /// <summary>Zstandard codec identifier in BodyCompression.</summary>
     private const byte ZstdCodec = 1;
 
-    /// <summary>Opens one decoder per compressed batch.</summary>
+    /// <summary>Reads the optional per-buffer codec.</summary>
     /// <param name="batch">Record batch metadata.</param>
-    /// <returns>The decoder, or null for an ordinary batch.</returns>
+    /// <returns>The codec, or null for an ordinary batch.</returns>
     /// <exception cref="NotSupportedException">Unknown compression method or codec.</exception>
-    private static ZstdSharp.Decompressor? OpenDecoder(ArrowFlatTable batch)
+    private static byte? ReadCodec(ArrowFlatTable batch)
     {
         if (batch.ReadTable(BatchCompressionField) is not { } compression)
         {
             return null;
         }
 
-        if (compression.ReadByte(0) != ZstdCodec || compression.ReadByte(1) != 0)
+        var codec = compression.ReadByte(0);
+        if (codec > ZstdCodec || compression.ReadByte(1) != 0)
         {
-            throw new NotSupportedException("Only Zstandard per-buffer compression is supported for Arrow IPC.");
+            throw new NotSupportedException("Only LZ4 frame and Zstandard per-buffer compression is supported for Arrow IPC.");
         }
 
-        return new();
+        return codec;
     }
 
     /// <summary>Decodes an exact-length frame into bounded storage.</summary>
@@ -59,9 +63,10 @@ public static partial class ArrowIpc
     /// <param name="batch">Record batch metadata.</param>
     /// <param name="start">Buffer vector location.</param>
     /// <param name="body">Encoded message body.</param>
-    /// <param name="decoder">Optional compression context.</param>
+    /// <param name="compressed">Whether buffers have compression prefixes.</param>
+    /// <param name="decoder">Optional Zstandard decoder.</param>
     /// <param name="budget">Cumulative read budget.</param>
-    private ref struct BatchBuffers(ArrowFlatTable batch, int start, byte[] body, ZstdSharp.Decompressor? decoder, ReadBudget budget)
+    private ref struct BatchBuffers(ArrowFlatTable batch, int start, byte[] body, bool compressed, ZstdSharp.Decompressor? decoder, ReadBudget budget)
     {
         /// <summary>Maximum remaining decompressed bytes in this batch.</summary>
         private int _remaining = MaximumBodyBytes;
@@ -73,7 +78,7 @@ public static partial class ArrowIpc
         internal ReadOnlyMemory<byte> Read(int index)
         {
             var source = Slice(batch, start, index, body);
-            if (decoder is null || source.IsEmpty)
+            if (!compressed || source.IsEmpty)
             {
                 return source;
             }
@@ -93,7 +98,21 @@ public static partial class ArrowIpc
 
             budget.ConsumeDecoded((int)size);
             _remaining -= (int)size;
-            return length == -1 ? payload : DecodeZstd(decoder, payload.Span, (int)size);
+            return DecodePayload(payload, length);
+        }
+
+        /// <summary>Accepts raw fallback buffers and empty prefixes from external writers.</summary>
+        /// <param name="payload">Buffer without its prefix.</param>
+        /// <param name="length">Validated length or raw fallback marker.</param>
+        /// <returns>Uncompressed data.</returns>
+        private readonly ReadOnlyMemory<byte> DecodePayload(ReadOnlyMemory<byte> payload, long length)
+        {
+            if (length == -1 || (length == 0 && payload.IsEmpty))
+            {
+                return payload;
+            }
+
+            return decoder is null ? ArrowLz4Frame.Decode(payload.Span, (int)length) : DecodeZstd(decoder, payload.Span, (int)length);
         }
     }
 }

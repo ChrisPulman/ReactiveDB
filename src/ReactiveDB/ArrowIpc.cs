@@ -64,8 +64,8 @@ public static partial class ArrowIpc
     /// <exception cref="FormatException">The stream framing, metadata or buffers are invalid.</exception>
     /// <exception cref="NotSupportedException">The stream uses a valid Arrow feature outside the supported subset.</exception>
     /// <remarks>
-    /// Reads flat scalar arrays, dictionary batches and per-buffer Zstandard compression.
-    /// Nested arrays, LZ4 frames and big-endian data are unsupported. Use the file reader for IPC files.
+    /// Reads flat scalar arrays, dictionary batches and per-buffer LZ4 frame or Zstandard compression.
+    /// Nested arrays and big-endian data are unsupported. Use the file reader for IPC files.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadStreamAsync(Stream source, CancellationToken cancellationToken) =>

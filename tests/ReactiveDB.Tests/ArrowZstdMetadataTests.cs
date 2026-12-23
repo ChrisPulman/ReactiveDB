@@ -6,7 +6,7 @@ using System.Buffers.Binary;
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Inspects Zstandard IPC wire metadata without using the IPC reader.</summary>
+/// <summary>Inspects compressed IPC wire metadata without using the IPC reader.</summary>
 public sealed class ArrowZstdMetadataTests
 {
     /// <summary>Continuation marker and metadata length prefix width.</summary>
@@ -42,6 +42,9 @@ public sealed class ArrowZstdMetadataTests
     /// <summary>Compression method field.</summary>
     private const int MethodField = 1;
 
+    /// <summary>LZ4 frame codec identifier.</summary>
+    private const byte Lz4Codec = 0;
+
     /// <summary>Zstandard codec identifier.</summary>
     private const byte ZstdCodec = 1;
 
@@ -60,6 +63,9 @@ public sealed class ArrowZstdMetadataTests
     /// <summary>Marker for an uncompressed buffer inside a compressed batch.</summary>
     private const long RawBuffer = -1;
 
+    /// <summary>Little-endian LZ4 frame magic.</summary>
+    private const uint Lz4Magic = 0x184D2204;
+
     /// <summary>Little-endian Zstandard frame magic.</summary>
     private const uint ZstdMagic = 0xFD2FB528;
 
@@ -73,9 +79,13 @@ public sealed class ArrowZstdMetadataTests
     private const string TextName = "text";
 
     /// <summary>Checks feature negotiation, codec, alignment, raw fallback and actual frame bytes.</summary>
+    /// <param name="codec">Expected compression codec.</param>
+    /// <param name="frameMagic">Expected frame magic.</param>
     /// <returns>Assertion completion.</returns>
     [Test]
-    public async Task WritesInteroperableCompressionMetadataAndBufferFrames()
+    [Arguments(Lz4Codec, Lz4Magic)]
+    [Arguments(ZstdCodec, ZstdMagic)]
+    public async Task WritesInteroperableCompressionMetadataAndBufferFrames(byte codec, uint frameMagic)
     {
         var schema = new Dictionary<string, Type> { [FlagName] = typeof(bool), [TextName] = typeof(string) };
         IReadOnlyDictionary<string, object?>[] rows =
@@ -83,18 +93,12 @@ public sealed class ArrowZstdMetadataTests
             new Dictionary<string, object?> { [FlagName] = true, [TextName] = new string('x', PayloadLength) },
         ];
         await using var output = new MemoryStream();
-        var written = await ArrowIpc.WriteZstdStreamAsync(rows.ToAsyncEnumerable(), schema, output, CancellationToken.None);
+        var written = codec == Lz4Codec
+            ? await ArrowIpc.WriteLz4StreamAsync(rows.ToAsyncEnumerable(), schema, output, CancellationToken.None)
+            : await ArrowIpc.WriteZstdStreamAsync(rows.ToAsyncEnumerable(), schema, output, CancellationToken.None);
         await Assert.That(written).IsEqualTo((long)rows.Length);
         var bytes = output.ToArray();
-        var schemaLength = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(sizeof(int)));
-        var schemaMessage = ArrowFlatTable.Root(bytes.AsSpan(PrefixSize, schemaLength).ToArray());
-        await Assert.That(schemaMessage.ReadByte(HeaderTypeField)).IsEqualTo(SchemaMessage);
-        var schemaTable = schemaMessage.ReadTable(HeaderField)!.Value;
-        var (features, featureCount) = schemaTable.ReadVector(FeaturesField, sizeof(long));
-        await Assert.That(featureCount).IsEqualTo(1);
-        await Assert.That(schemaTable.ReadInlineInt64(features)).IsEqualTo(CompressedBodyFeature);
-
-        var batchStart = PrefixSize + schemaLength;
+        var batchStart = await AssertSchemaAsync(bytes);
         await Assert.That(batchStart % Alignment).IsEqualTo(0);
         var batchLength = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(batchStart + sizeof(int)));
         var message = ArrowFlatTable.Root(bytes.AsSpan(batchStart + PrefixSize, batchLength).ToArray());
@@ -104,7 +108,7 @@ public sealed class ArrowZstdMetadataTests
         await Assert.That(message.ReadInt64(BodyLengthField) % Alignment).IsEqualTo(0L);
         var batch = message.ReadTable(HeaderField)!.Value;
         var compression = batch.ReadTable(CompressionField)!.Value;
-        await Assert.That(compression.ReadByte(CodecField)).IsEqualTo(ZstdCodec);
+        await Assert.That(compression.ReadByte(CodecField)).IsEqualTo(codec);
         await Assert.That(compression.ReadByte(MethodField)).IsEqualTo(BufferMethod);
         var (buffers, bufferCount) = batch.ReadVector(BuffersField, BufferSize);
         var sawTinyRawBuffer = false;
@@ -129,12 +133,27 @@ public sealed class ArrowZstdMetadataTests
             else
             {
                 await Assert.That(originalLength > 0).IsTrue();
-                await Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(start + sizeof(long)))).IsEqualTo(ZstdMagic);
+                await Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(start + sizeof(long)))).IsEqualTo(frameMagic);
                 sawCompressedFrame = true;
             }
         }
 
         await Assert.That(sawTinyRawBuffer).IsTrue();
         await Assert.That(sawCompressedFrame).IsTrue();
+    }
+
+    /// <summary>Checks the schema feature and returns the start of the batch.</summary>
+    /// <param name="bytes">Encoded stream.</param>
+    /// <returns>Batch start offset.</returns>
+    private static async Task<int> AssertSchemaAsync(byte[] bytes)
+    {
+        var schemaLength = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(sizeof(int)));
+        var schemaMessage = ArrowFlatTable.Root(bytes.AsSpan(PrefixSize, schemaLength).ToArray());
+        await Assert.That(schemaMessage.ReadByte(HeaderTypeField)).IsEqualTo(SchemaMessage);
+        var schemaTable = schemaMessage.ReadTable(HeaderField)!.Value;
+        var (features, featureCount) = schemaTable.ReadVector(FeaturesField, sizeof(long));
+        await Assert.That(featureCount).IsEqualTo(1);
+        await Assert.That(schemaTable.ReadInlineInt64(features)).IsEqualTo(CompressedBodyFeature);
+        return PrefixSize + schemaLength;
     }
 }

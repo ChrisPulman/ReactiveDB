@@ -6,7 +6,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace ReactiveDB.Benchmarks;
 
-/// <summary>Compares uncompressed and Zstandard IPC stream encoding and batch decoding.</summary>
+/// <summary>Compares uncompressed, Zstandard, and LZ4 IPC stream encoding and batch decoding.</summary>
 [System.Diagnostics.DebuggerDisplay("Arrow Zstandard rows = {Rows}")]
 [MemoryDiagnoser]
 public class ArrowZstdBenchmarks
@@ -50,7 +50,7 @@ public class ArrowZstdBenchmarks
         [StatusColumn] = typeof(string),
     };
 
-    /// <summary>Sensor readings reused by both writer measurements.</summary>
+    /// <summary>Sensor readings reused by the writer measurements.</summary>
     private IReadOnlyDictionary<string, object?>[] _rows = [];
 
     /// <summary>Uncompressed input reused by the batch reader.</summary>
@@ -59,11 +59,14 @@ public class ArrowZstdBenchmarks
     /// <summary>Zstandard input reused by the batch reader.</summary>
     private byte[] _compressed = [];
 
+    /// <summary>LZ4 input reused by the batch reader.</summary>
+    private byte[] _lz4Compressed = [];
+
     /// <summary>Gets or sets the number of sensor readings.</summary>
     [Params(SmallRowCount, MultiBatchRowCount)]
     public int Rows { get; set; }
 
-    /// <summary>Prepares identical deterministic sensor readings in both stream formats.</summary>
+    /// <summary>Prepares identical deterministic sensor readings in each stream format.</summary>
     /// <returns>Setup completion.</returns>
     [GlobalSetup]
     public async Task Setup()
@@ -87,6 +90,10 @@ public class ArrowZstdBenchmarks
         await using var compressed = new MemoryStream();
         _ = await ArrowIpc.WriteZstdStreamAsync(_rows.ToAsyncEnumerable(), Columns, compressed, CancellationToken.None);
         _compressed = compressed.ToArray();
+
+        await using var lz4Compressed = new MemoryStream();
+        _ = await ArrowIpc.WriteLz4StreamAsync(_rows.ToAsyncEnumerable(), Columns, lz4Compressed, CancellationToken.None);
+        _lz4Compressed = lz4Compressed.ToArray();
     }
 
     /// <summary>Measures decoding uncompressed sensor batches.</summary>
@@ -100,6 +107,12 @@ public class ArrowZstdBenchmarks
     [Benchmark]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task<int> ReadZstdBatches() => ReadBatchesAsync(_compressed);
+
+    /// <summary>Measures decoding LZ4-compressed sensor batches.</summary>
+    /// <returns>The decoded row count.</returns>
+    [Benchmark]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task<int> ReadLz4Batches() => ReadBatchesAsync(_lz4Compressed);
 
     /// <summary>Measures encoding sensor readings without compression.</summary>
     /// <returns>The encoded byte count.</returns>
@@ -118,6 +131,16 @@ public class ArrowZstdBenchmarks
     {
         await using var stream = new MemoryStream();
         _ = await ArrowIpc.WriteZstdStreamAsync(_rows.ToAsyncEnumerable(), Columns, stream, CancellationToken.None);
+        return stream.Length;
+    }
+
+    /// <summary>Measures encoding sensor readings with LZ4 compression.</summary>
+    /// <returns>The encoded byte count.</returns>
+    [Benchmark]
+    public async Task<long> WriteLz4()
+    {
+        await using var stream = new MemoryStream();
+        _ = await ArrowIpc.WriteLz4StreamAsync(_rows.ToAsyncEnumerable(), Columns, stream, CancellationToken.None);
         return stream.Length;
     }
 

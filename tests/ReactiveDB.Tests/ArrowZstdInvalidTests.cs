@@ -13,9 +13,6 @@ public sealed class ArrowZstdInvalidTests
     /// <summary>Zstandard compression codec discriminator.</summary>
     private const byte ZstandardCodec = 1;
 
-    /// <summary>LZ4 frame codec discriminator.</summary>
-    private const byte Lz4Codec = 0;
-
     /// <summary>Supported per-buffer compression method.</summary>
     private const byte BufferMethod = 0;
 
@@ -34,11 +31,28 @@ public sealed class ArrowZstdInvalidTests
     /// <summary>Independent single-segment Zstandard raw block containing integer seven.</summary>
     private const string IntegerFrame = "28B52FFD200421000007000000";
 
-    /// <summary>Rejects LZ4 and unknown codecs before decoding any buffer.</summary>
+    /// <summary>Accepts an empty validity buffer encoded as only a zero-length prefix.</summary>
+    /// <param name="codec">Per-buffer codec.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments((byte)0)]
+    [Arguments(ZstandardCodec)]
+    public async Task ReadsPrefixOnlyValidityAsync(byte codec)
+    {
+        const int slots = 3;
+        var body = new byte[slots * PrefixBytes];
+        BinaryPrimitives.WriteInt64LittleEndian(body.AsSpan(PrefixBytes), -1);
+        var batch = Batch(1, [1, 0], [0, PrefixBytes, PrefixBytes, PrefixBytes + sizeof(int)]);
+        batch[CompressionSlot] = new SortedDictionary<int, object> { [0] = codec };
+        await using var stream = new MemoryStream(IntStream(false, batch, body));
+        var results = await ArrowIpcTests.ReadAllAsync(stream, CancellationToken.None);
+        await Assert.That(results.Count).IsEqualTo(1);
+    }
+
+    /// <summary>Rejects unknown codecs before decoding any buffer.</summary>
     /// <param name="codec">Unsupported codec discriminator.</param>
     /// <returns>Assertion completion.</returns>
     [Test]
-    [Arguments(Lz4Codec)]
     [Arguments((byte)2)]
     [Arguments(byte.MaxValue)]
     public async Task RejectsUnsupportedCodecAsync(byte codec) =>

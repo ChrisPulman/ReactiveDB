@@ -1,6 +1,6 @@
-# Arrow IPC Zstd compression
+# Arrow IPC compression
 
-`ArrowIpc.WriteZstdStreamAsync` and `ArrowIpc.WriteZstdFileAsync` write row dictionaries with Zstd-compressed Arrow IPC buffers. They accept the same rows, ordered schema, destination and cancellation token as `WriteStreamAsync` and `WriteFileAsync`. Both also have an overload that accepts decimal metadata between the schema and destination. To export an existing `ArrowManagedBatch` or a slice, pass the batch, destination and cancellation token directly. This preserves the logical field metadata without rebuilding row dictionaries. The writers return the number of rows written and leave the destination open.
+`ArrowIpc.WriteZstdStreamAsync` and `ArrowIpc.WriteZstdFileAsync` write row dictionaries with Zstd-compressed Arrow IPC buffers. `ArrowIpc.WriteLz4StreamAsync` and `ArrowIpc.WriteLz4FileAsync` provide the same overloads with LZ4 frame compression. Each method accepts rows, an ordered schema, a destination and a cancellation token. Another overload accepts decimal metadata between the schema and destination. To export an existing `ArrowManagedBatch` or a slice, pass the batch, destination and cancellation token directly. This preserves the logical field metadata without rebuilding row dictionaries. The writers return the number of rows written and leave the destination open.
 
 The following complete console example writes and reads sensor measurements in both IPC framings. Reference the ReactiveDB project or package from the console application.
 
@@ -75,6 +75,6 @@ static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Readings(boo
 }
 ```
 
-The existing row and managed batch readers detect Zstd compression automatically for stream and file input. No decompression option is needed. The stream readers accept readable streams and file readers require readable, seekable streams. A compressed batch can contain individual buffers stored without compression when compression would not help. These use the Arrow `-1` uncompressed-length marker and are decoded automatically. LZ4 compression is unsupported.
+The existing row and managed batch readers detect Zstd and LZ4 frame compression automatically for stream and file input. No decompression option is needed. The stream readers accept readable streams and file readers require readable, seekable streams. LZ4 readers support linked and independent blocks, optional block and content checksums, and content size. External dictionary IDs are unsupported. LZ4 writers use independent blocks of up to 4 MiB and include a content checksum. A compressed batch can contain individual buffers stored without compression when compression would not help. These use the Arrow `-1` uncompressed-length marker and are decoded automatically.
 
 The reader rejects compressed batches whose decoded buffers total more than 256 MiB. `ArrowReadLimits` accepts an optional fourth constructor argument named `maxDecodedBytes` for an additional cumulative limit across an enumeration. It counts decoded bytes from compressed record and dictionary batches, including buffers stored raw with the `-1` marker. Uncompressed batches do not count toward this decoded-byte budget. The existing encoded-byte, row and cell limits remain separate. Exceeding a configured limit raises `InvalidDataException`.

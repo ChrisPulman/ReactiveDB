@@ -70,8 +70,9 @@ public static partial class ArrowIpc
         ValidateNullBody(fields, body);
         budget.ConsumeRecords(rows, fields.Length, dictionary);
         var columns = new object?[fields.Length][];
-        using var decoder = OpenDecoder(batch);
-        var dataBuffers = new BatchBuffers(batch, buffers, body, decoder, budget);
+        var codec = ReadCodec(batch);
+        using var decoder = codec == ZstdCodec ? new ZstdSharp.Decompressor() : null;
+        var dataBuffers = new BatchBuffers(batch, buffers, body, codec.HasValue, decoder, budget);
         var buffer = 0;
         for (var column = 0; column < fields.Length; column++)
         {

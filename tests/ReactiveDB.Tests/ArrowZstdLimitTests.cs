@@ -6,7 +6,7 @@ using System.Buffers.Binary;
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Exercises cumulative decoded byte limits on Zstandard IPC batches.</summary>
+/// <summary>Exercises cumulative decoded byte limits on compressed IPC batches.</summary>
 public sealed class ArrowZstdLimitTests
 {
     /// <summary>Rows in the writer's first batch.</summary>
@@ -48,13 +48,16 @@ public sealed class ArrowZstdLimitTests
     /// <summary>Uncompressed-buffer marker in a compressed batch.</summary>
     private const long UncompressedMarker = -1;
 
-    /// <summary>Tests the inclusive budget and the cumulative shortfall for both IPC formats.</summary>
+    /// <summary>Tests the inclusive budget and the cumulative shortfall for both codecs and IPC formats.</summary>
     /// <param name="file">Whether to write an IPC file.</param>
+    /// <param name="lz4">Whether to use LZ4 compression.</param>
     /// <returns>Assertion completion.</returns>
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task CountsDecodedBuffersAcrossBatches(bool file)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task CountsDecodedBuffersAcrossBatches(bool file, bool lz4)
     {
         await using var output = new MemoryStream();
         var rows = new List<IReadOnlyDictionary<string, object?>>(Rows);
@@ -64,7 +67,15 @@ public sealed class ArrowZstdLimitTests
         }
 
         var schema = new Dictionary<string, Type> { ["value"] = typeof(int) };
-        if (file)
+        if (lz4 && file)
+        {
+            _ = await ArrowIpc.WriteLz4FileAsync(rows.ToAsyncEnumerable(), schema, output, CancellationToken.None);
+        }
+        else if (lz4)
+        {
+            _ = await ArrowIpc.WriteLz4StreamAsync(rows.ToAsyncEnumerable(), schema, output, CancellationToken.None);
+        }
+        else if (file)
         {
             _ = await ArrowIpc.WriteZstdFileAsync(rows.ToAsyncEnumerable(), schema, output, CancellationToken.None);
         }

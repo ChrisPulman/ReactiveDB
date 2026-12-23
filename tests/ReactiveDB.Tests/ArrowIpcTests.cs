@@ -132,12 +132,15 @@ public sealed class ArrowIpcTests
         await Assert.That(rows[0]["big"]).IsEqualTo("z");
     }
 
-    /// <summary>Reads the first independent primitive batch with Zstandard body compression.</summary>
+    /// <summary>Reads the first independent primitive batch with per-buffer compression.</summary>
+    /// <param name="fixture">Independently encoded IPC stream.</param>
     /// <returns>The assertion task.</returns>
     [Test]
-    public async Task ReadsIndependentZstandardStream()
+    [Arguments("zstd.arrows")]
+    [Arguments("lz4.arrows")]
+    public async Task ReadsIndependentCompressedStream(string fixture)
     {
-        await using var stream = new MemoryStream(await ReadFixtureAsync("zstd.arrows"));
+        await using var stream = new MemoryStream(await ReadFixtureAsync(fixture));
         var rows = await ReadAllAsync(stream, CancellationToken.None);
         var expected = Expected();
         await Assert.That(rows.Count).IsEqualTo(FirstRows);

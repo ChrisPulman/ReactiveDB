@@ -18,7 +18,7 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentException">The output is not writable.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<long> WriteStreamAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
-        ExportAsync(batch, destination, false, false, cancellationToken);
+        ExportAsync(batch, destination, false, null, cancellationToken);
 
     /// <summary>Writes the visible rows of a managed batch as an IPC file using its logical column types.</summary>
     /// <param name="batch">Decoded batch or slice.</param>
@@ -29,7 +29,7 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentException">The output is not writable.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<long> WriteFileAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
-        ExportAsync(batch, destination, true, false, cancellationToken);
+        ExportAsync(batch, destination, true, null, cancellationToken);
 
     /// <summary>Writes the visible rows of a managed batch as a Zstandard-compressed IPC stream.</summary>
     /// <param name="batch">Decoded batch or slice.</param>
@@ -40,7 +40,7 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentException">The output is not writable.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<long> WriteZstdStreamAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
-        ExportAsync(batch, destination, false, true, cancellationToken);
+        ExportAsync(batch, destination, false, ZstdCodec, cancellationToken);
 
     /// <summary>Writes the visible rows of a managed batch as a Zstandard-compressed IPC file.</summary>
     /// <param name="batch">Decoded batch or slice.</param>
@@ -51,7 +51,7 @@ public static partial class ArrowIpc
     /// <exception cref="ArgumentException">The output is not writable.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<long> WriteZstdFileAsync(ArrowManagedBatch batch, Stream destination, CancellationToken cancellationToken) =>
-        ExportAsync(batch, destination, true, true, cancellationToken);
+        ExportAsync(batch, destination, true, ZstdCodec, cancellationToken);
 
     /// <summary>Resolves the original logical schema before writing.</summary>
     /// <param name="batch">Source window.</param>
@@ -62,7 +62,7 @@ public static partial class ArrowIpc
     /// <returns>Written row count.</returns>
     /// <exception cref="ArgumentNullException">Null input or output.</exception>
     /// <exception cref="ArgumentException">Read-only output.</exception>
-    private static ValueTask<long> ExportAsync(ArrowManagedBatch batch, Stream destination, bool file, bool compress, CancellationToken cancellationToken)
+    private static ValueTask<long> ExportAsync(ArrowManagedBatch batch, Stream destination, bool file, byte? compress, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(destination);
@@ -137,7 +137,7 @@ public static partial class ArrowIpc
         /// <param name="file">Include IPC file framing.</param>
         /// <param name="compress">Compress record batches.</param>
         /// <returns>Written row count.</returns>
-        internal async ValueTask<long> Export(ArrowManagedBatch source, bool file, bool compress)
+        internal async ValueTask<long> Export(ArrowManagedBatch source, bool file, byte? compress)
         {
             if (file)
             {
@@ -146,8 +146,8 @@ public static partial class ArrowIpc
 
             var schema = WriteSchema(columns, source.Fields, compress);
             await Emit(WriteMessage(SchemaHeader, schema, 0));
-            using var encoder = compress ? new ZstdSharp.Compressor() : null;
-            await using var packed = compress ? new MemoryStream() : null;
+            using var encoder = compress == ZstdCodec ? new ZstdSharp.Compressor() : null;
+            await using var packed = compress.HasValue ? new MemoryStream() : null;
             var start = 0;
             do
             {

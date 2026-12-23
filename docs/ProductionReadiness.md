@@ -252,11 +252,16 @@ tables and remote file access remain open.
   those layouts. Ordinary schema-based writes retain their existing mappings.
   `ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests`
   cover the read and re-export paths.
-  [Zstandard IPC](ArrowCompression.md) is detected automatically on stream and
-  file reads, including dictionary batches. `WriteZstdStreamAsync` and
-  `WriteZstdFileAsync` accept rows, decimal schemas and managed batches.
-  `ArrowReadLimits` accepts an optional fourth `maxDecodedBytes` argument.
-  LZ4 IPC compression remains unsupported. R19 remains open.
+  [Zstandard and LZ4 IPC](ArrowCompression.md) are detected automatically on
+  stream and file reads, including dictionary batches. `WriteZstdStreamAsync`,
+  `WriteZstdFileAsync`, `WriteLz4StreamAsync` and `WriteLz4FileAsync` accept
+  rows, decimal schemas and managed batches. LZ4 reads accept linked and
+  independent frames with optional checksums and content size. External
+  dictionary IDs are unsupported. LZ4 writers use independent 4 MiB blocks,
+  a content checksum and a raw buffer with a `-1` prefix when compression is
+  not beneficial. `ArrowReadLimits` accepts an optional fourth
+  `maxDecodedBytes` argument and the same decoded limits apply to both codecs.
+  R19 remains open.
   Application-provided streams also support bounded UTF-8 text and binary reads.
 - [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports

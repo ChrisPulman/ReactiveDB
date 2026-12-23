@@ -8,6 +8,8 @@
     <InternalsVisibleTo Include="ReactiveDB.Tests" />
     <InternalsVisibleTo Include="ReactiveDB.Benchmarks" />
     <InternalsVisibleTo Include="ReactiveDB.CheckpointDrill" />
+    <PackageReference Include="K4os.Compression.LZ4" />
+    <PackageReference Include="System.IO.Hashing" />
     <PackageReference Include="ZstdSharp.Port" />
     <PackageReference Include="ReactiveUI.Primitives" />
     <PackageReference Include="ReactiveUI.Primitives.Async" />
