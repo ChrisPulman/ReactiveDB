@@ -298,6 +298,10 @@ per-group diagnostics. Signed integer statistics use column metadata field
 R19 remains open for further type coverage, Bloom filter integration and
 multi-file pushdown.
 
+### Live table scans (R19)
+
+[Structured scans](LiveDatabases.md#scan-a-live-table) push projection, comparisons, ordering and row windows to SQLite, PostgreSQL, MySQL and SQL Server. The adapter tests check quoting, parameter binding, typed projection, cancellation and reader disposal. Verification against each supported server version remains open.
+
 ### SQLite index seeks (R19)
 
 [Snapshot index seeks](SqliteIndexSeeks.md) support leading keys and inclusive ranges on explicit column indexes. Tests cover interior records, skipped branches, overflow payloads, cancellation and mixed storage classes. Automatic indexes, expression terms and custom collations remain outside this seek API. R19 remains open.

@@ -10,7 +10,7 @@ using System.Threading;
 namespace ReactiveDB;
 
 /// <summary>Provides live MySQL catalog discovery and table reads.</summary>
-public static class MySqlLive
+public static partial class MySqlLive
 {
     /// <summary>Creates a database using caller-owned connection configuration.</summary>
     /// <param name="connectionFactory">Factory producing database connections.</param>

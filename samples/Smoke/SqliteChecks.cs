@@ -14,6 +14,12 @@ internal static class SqliteChecks
 #if !CORE_ONLY
         await SqliteLiveProjectionChecks.VerifyAsync().ConfigureAwait(false);
 #endif
+#if FULL_RELEASE
+        if (!await LiveScanChecks.VerifyAsync().ConfigureAwait(false))
+        {
+            return false;
+        }
+#endif
         return await SqliteIndexChecks.VerifyAsync().ConfigureAwait(false)
             && await SqliteWalChecks.VerifyAsync().ConfigureAwait(false);
     }

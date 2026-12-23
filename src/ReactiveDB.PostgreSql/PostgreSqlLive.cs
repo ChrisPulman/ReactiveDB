@@ -7,7 +7,7 @@ using System.Data.Common;
 namespace ReactiveDB;
 
 /// <summary>Provides live PostgreSQL catalog and table queries using a caller-supplied provider.</summary>
-public static class PostgreSqlLive
+public static partial class PostgreSqlLive
 {
     /// <summary>Creates a relational database backed by the supplied PostgreSQL connection factory.</summary>
     /// <param name="connectionFactory">Factory that creates a PostgreSQL connection for each operation.</param>

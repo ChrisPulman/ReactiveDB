@@ -315,6 +315,75 @@ public static class ProjectedImportExample
 }
 ```
 
+## Scan a live table
+
+`SqliteLive`, `PostgreSqlLive`, `MySqlLive` and `SqlServerLive` provide `ScanAsync` for projected, filtered and ordered table or view reads. Pass the database, literal table and schema names, a `RelationalScan` and a cancellation token. MySQL also accepts a null schema to select the current database. The adapter quotes identifiers for its provider and binds filter and paging values as parameters. SQL executes on the live provider and follows its comparison, collation and transaction semantics.
+
+`Columns` selects top-level columns in the given order. Its default, null, selects all columns. An empty list is invalid. `Filters` combines `RelationalFilter` comparisons with AND. The supported comparisons are `Equal`, `NotEqual`, `LessThan`, `LessThanOrEqual`, `GreaterThan` and `GreaterThanOrEqual`. Equality and inequality with null or `DBNull` use `IS NULL` and `IS NOT NULL`; other comparisons with null are invalid. `OrderBy` specifies ordered `RelationalOrder` keys and direction. `Offset` defaults to zero and must be nonnegative; a positive offset requires at least one ordering key. `Limit` defaults to null and, when supplied, must be positive. A limit alone does not require ordering. Use an order that breaks ties when repeatable paging matters.
+
+This SQLite example reads a page of dictionaries. It expects `readings` to have `device`, `seq` and `temperature` columns.
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class ScanDictionaryExample
+{
+    public static async Task PrintAsync(RelationalDatabase database, string device, CancellationToken token)
+    {
+        var options = new RelationalScan
+        {
+            Columns = ["seq", "temperature"],
+            Filters = [new RelationalFilter("device", RelationalComparison.Equal, device)],
+            OrderBy = [new RelationalOrder("seq", false)],
+            Offset = 100,
+            Limit = 50
+        };
+
+        await foreach (var row in SqliteLive.ScanAsync(database, "readings", "main", options, token))
+        {
+            Console.WriteLine($"{row["seq"]}: {row["temperature"]}");
+        }
+    }
+}
+```
+
+The generic overload accepts a projector before the token. It receives the current `IDataRecord`; copy the values during the callback and handle provider types and database nulls explicitly. With the example's selected columns, ordinal zero is `seq` and ordinal one is `temperature`.
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class ScanTypedExample
+{
+    public sealed record Reading(long Sequence, double? Temperature);
+
+    public static async Task PrintAsync(RelationalDatabase database, CancellationToken token)
+    {
+        var options = new RelationalScan
+        {
+            Columns = ["seq", "temperature"],
+            OrderBy = [new RelationalOrder("seq", false)],
+            Limit = 50
+        };
+
+        await foreach (var reading in SqliteLive.ScanAsync(database, "readings", "main", options,
+            static row => new Reading(row.GetInt64(0), row.IsDBNull(1) ? null : row.GetDouble(1)), token))
+        {
+            Console.WriteLine($"{reading.Sequence}: {reading.Temperature}");
+        }
+    }
+}
+```
+
+Scan options are validated and their lists are captured when `ScanAsync` is called, before opening a connection. Identifiers must be nonblank and contain no NUL characters. Duplicate selected columns or ordering keys, null lists or entries, invalid comparisons and invalid ranges are rejected. The sequence holds its reader and connection during enumeration. Dispose the enumerator when stopping early. Cancellation is passed to the provider, whose behavior determines interruption.
+
+Dictionary rows use case-insensitive names. If the provider returns two names that differ only by case, use a typed projection by ordinal. The scan captures parameter references, so keep mutable values such as binary buffers unchanged until enumeration ends. Each enumeration uses a fresh connection. Even with a unique ordering key, concurrent writes can change page boundaries between scans.
+
 ## Measuring projection allocations
 
 Run `RelationalProjectionBenchmarks` to compare typed results with dictionaries.

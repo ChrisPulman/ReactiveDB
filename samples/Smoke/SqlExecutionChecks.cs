@@ -9,20 +9,13 @@ namespace Smoke;
 /// <summary>Runs the SQL binding and execution checks against one database.</summary>
 internal static class SqlExecutionChecks
 {
-    /// <summary>Checks macro scopes, windows, extended math and typed batch operators.</summary>
+    /// <summary>Verifies operators, session state and portable text before loading the numbers table.</summary>
     /// <param name="database">Database shared by smoke checks.</param>
-    /// <returns>Whether each operator produced the expected output.</returns>
+    /// <returns>Whether each check succeeded in sequence.</returns>
     internal static async Task<bool> VerifyAsync(Database database) =>
-        await WriteRetryChecks.VerifyAsync().ConfigureAwait(false)
-        && await MacroScopeChecks.VerifyAsync(database).ConfigureAwait(false)
-        && await ListUnnestChecks.VerifyAsync(database).ConfigureAwait(false)
-        && await ExtendedMathChecks.VerifyAsync(database).ConfigureAwait(false)
-        && await WindowOrdinalChecks.VerifyAsync(database).ConfigureAwait(false)
-        && await VectorizedMembershipChecks.VerifyAsync(database).ConfigureAwait(false)
-        && await VectorizedGroupChecks.VerifyAsync(database).ConfigureAwait(false)
-        && await VectorizedComputedChecks.VerifyAsync(database).ConfigureAwait(false)
-        && await ReductionSchemaChecks.VerifyAsync().ConfigureAwait(false)
-        && await VectorizedSortChecks.VerifyAsync(database).ConfigureAwait(false);
+        await VerifyOperatorsAsync(database).ConfigureAwait(false)
+        && await SqlSessionChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await PortableChecks.VerifyTextAsync(database.Current).ConfigureAwait(false);
 
     /// <summary>Checks subqueries, recursion and joins after the numbers table is populated.</summary>
     /// <param name="database">Database containing the populated numbers table.</param>
@@ -64,4 +57,19 @@ internal static class SqlExecutionChecks
 
         return matched["id"] is 1;
     }
+
+    /// <summary>Checks macro scopes, windows, extended math and typed batch operators.</summary>
+    /// <param name="database">Database shared by smoke checks.</param>
+    /// <returns>Whether each operator produced the expected output.</returns>
+    private static async Task<bool> VerifyOperatorsAsync(Database database) =>
+        await WriteRetryChecks.VerifyAsync().ConfigureAwait(false)
+        && await MacroScopeChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await ListUnnestChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await ExtendedMathChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await WindowOrdinalChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await VectorizedMembershipChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await VectorizedGroupChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await VectorizedComputedChecks.VerifyAsync(database).ConfigureAwait(false)
+        && await ReductionSchemaChecks.VerifyAsync().ConfigureAwait(false)
+        && await VectorizedSortChecks.VerifyAsync(database).ConfigureAwait(false);
 }

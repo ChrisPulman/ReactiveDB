@@ -124,6 +124,7 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
         IReadOnlyDictionary<string, object?>? parameters,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         await using var source = new CatalogSource(CreateConnection);
         await using var command = source.CreateCommand(sql);
         RelationalSession.AddParameters(command, parameters);
@@ -146,6 +147,7 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
         Func<IDataRecord, T> project,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         await using var source = new CatalogSource(CreateConnection);
         await using var command = source.CreateCommand(sql);
         RelationalSession.AddParameters(command, parameters);
