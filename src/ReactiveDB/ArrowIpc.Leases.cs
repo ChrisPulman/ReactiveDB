@@ -83,6 +83,11 @@ public static partial class ArrowIpc
         /// <returns>Aligned byte count for this column.</returns>
         internal long Append(in ArrowIpcField field, int rows, object? value)
         {
+            if (field.IsNullType)
+            {
+                return 0;
+            }
+
             _nullable |= value is null;
             var bitmap = AlignBytes((rows + BitsPerByte - 1) / BitsPerByte);
             var validity = _nullable ? bitmap : 0;
@@ -149,7 +154,7 @@ public static partial class ArrowIpc
             var words = 0;
             foreach (var field in source.Fields)
             {
-                words += (field with { DictionaryId = null }).BufferCount * PairWords;
+                words += field.IsNullType ? 0 : (field with { DictionaryId = null }).BufferCount * PairWords;
             }
 
             _buffers = [];

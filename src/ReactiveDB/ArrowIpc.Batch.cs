@@ -67,6 +67,7 @@ public static partial class ArrowIpc
         bool dictionary = false)
     {
         var (rows, nodes, buffers) = ReadBatchLayout(batch, fields);
+        ValidateNullBody(fields, body);
         budget.ConsumeRecords(rows, fields.Length, dictionary);
         var columns = new object?[fields.Length][];
         var buffer = 0;
@@ -75,9 +76,12 @@ public static partial class ArrowIpc
             var field = fields[column];
             var node = nodes + (column * StructSize);
             var nullCount = batch.ReadInlineInt64(node + SecondMember);
-            if (batch.ReadInlineInt64(node) != rows || nullCount < 0 || nullCount > rows || (nullCount != 0 && !field.Nullable))
+            ValidateFieldNode(batch.ReadInlineInt64(node), rows, nullCount, field);
+
+            if (field.IsNullType && !field.DictionaryId.HasValue)
             {
-                throw new FormatException($"Invalid Arrow field node for field '{field.Name}'.");
+                columns[column] = ReadNulls(rows, nullCount, field.Name);
+                continue;
             }
 
             var validity = ReadValidity(Slice(batch, buffers, buffer, body), rows, nullCount, field.Name);
@@ -85,19 +89,77 @@ public static partial class ArrowIpc
             columns[column] = field.ByteWidth switch
             {
                 _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),
-                _ when field.TemporalKind != 0 => ReadTemporal(validity, data, rows, field),
                 ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
                 _ when field.FixedBinaryWidth is { } width => ReadFixedBinary(validity, data, rows, width, field.Name),
                 ArrowIpcField.Utf8Width => ReadVariable(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name, field.LargeOffsets, true),
                 ArrowIpcField.BinaryWidth => ReadVariable(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name, field.LargeOffsets, false),
-                _ when field.Floating => ReadFloats(validity, data, rows, field),
-                _ => ReadIntegers(validity, data, rows, field),
+                _ => ReadFixedValues(validity, data, rows, field),
             };
             buffer += field.BufferCount;
         }
 
         return (rows, columns);
     }
+
+    /// <summary>Decodes a null array without consuming body buffers.</summary>
+    /// <param name="rows">The array length.</param>
+    /// <param name="nullCount">The declared null count.</param>
+    /// <param name="name">The field name for diagnostics.</param>
+    /// <returns>An array containing only null values.</returns>
+    /// <exception cref="FormatException">The node does not declare every row null.</exception>
+    private static object?[] ReadNulls(int rows, long nullCount, string name) =>
+        nullCount == rows ? new object?[rows] : throw new FormatException($"Arrow null field '{name}' must declare every row null.");
+
+    /// <summary>Rejects material payload for a schema consisting entirely of null arrays.</summary>
+    /// <param name="fields">The schema fields.</param>
+    /// <param name="body">The record batch body.</param>
+    /// <exception cref="FormatException">A null-only batch carries a body.</exception>
+    private static void ValidateNullBody(ArrowIpcField[] fields, byte[] body)
+    {
+        if (body.Length == 0 || fields.Length == 0)
+        {
+            return;
+        }
+
+        foreach (var field in fields)
+        {
+            if (!field.IsNullType || field.DictionaryId.HasValue)
+            {
+                return;
+            }
+        }
+
+        throw new FormatException("Arrow null-only record batches must have an empty body.");
+    }
+
+    /// <summary>Validates a field node against its batch and schema.</summary>
+    /// <param name="length">The node length.</param>
+    /// <param name="rows">The batch length.</param>
+    /// <param name="nullCount">The declared null count.</param>
+    /// <param name="field">The logical field.</param>
+    /// <exception cref="FormatException">The node is inconsistent with its batch or schema.</exception>
+    private static void ValidateFieldNode(long length, int rows, long nullCount, in ArrowIpcField field)
+    {
+        if (length != rows || nullCount < 0 || nullCount > rows || (nullCount != 0 && !field.Nullable))
+        {
+            throw new FormatException($"Invalid Arrow field node for field '{field.Name}'.");
+        }
+    }
+
+    /// <summary>Decodes a fixed-width logical value layout.</summary>
+    /// <param name="validity">The validated bitmap.</param>
+    /// <param name="data">The value buffer.</param>
+    /// <param name="rows">The array length.</param>
+    /// <param name="field">The logical field.</param>
+    /// <returns>Boxed values with nulls.</returns>
+    private static object?[] ReadFixedValues(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, in ArrowIpcField field) => field switch
+    {
+        { DecimalType: not null } => ReadDecimals(validity, data, rows, field),
+        { IntervalUnit: not null } => ReadIntervals(validity, data, rows, field),
+        { TemporalKind: not 0 } => ReadTemporal(validity, data, rows, field),
+        { Floating: true } => ReadFloats(validity, data, rows, field),
+        _ => ReadIntegers(validity, data, rows, field),
+    };
 
     /// <summary>Validates record batch dimensions against the schema.</summary>
     /// <param name="batch">The record batch table.</param>

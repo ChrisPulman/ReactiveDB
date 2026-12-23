@@ -79,7 +79,7 @@ public sealed class ArrowIpcWriteTests
         output.Position = 0;
         var actual = await ReadAsync(output, file);
         await Assert.That(actual.Count).IsEqualTo(ManyRows);
-        await Assert.That(ParquetValueText.RenderAll(actual)).IsEquivalentTo(ParquetValueText.RenderAll(Complete(rows)));
+        await Assert.That(ParquetValueText.RenderAll(actual).AsSpan().SequenceEqual(ParquetValueText.RenderAll(Complete(rows)))).IsTrue();
         await Assert.That(BitConverter.HalfToUInt16Bits((Half)actual[0]["f16"]!)).IsEqualTo(BitConverter.HalfToUInt16Bits(Half.NegativeZero));
         await Assert.That(actual[1]["flag"] is true).IsTrue();
         await Assert.That(actual[1]["i8"]).IsNull();
@@ -113,7 +113,7 @@ public sealed class ArrowIpcWriteTests
         await ArrowIpcTests.AssertExpectedAsync(await ArrowIpcTests.ReadAllAsync(output, CancellationToken.None));
         await using var independentFile = new MemoryStream(await ArrowIpcTests.ReadFixtureAsync("primitives.arrow"));
         var fileRows = await ArrowIpc.ReadFileAsync(independentFile, CancellationToken.None).ToArrayAsync();
-        await Assert.That(ParquetValueText.RenderAll(fileRows)).IsEquivalentTo(ParquetValueText.RenderAll(expected[..FirstBatchRows]));
+        await Assert.That(ParquetValueText.RenderAll(fileRows).AsSpan().SequenceEqual(ParquetValueText.RenderAll(expected[..FirstBatchRows]))).IsTrue();
         independentFile.Position = 0;
         var first = await ArrowIpc.ReadFileAsync(independentFile, CancellationToken.None).FirstAsync();
         await Assert.That(first["i32"]).IsEqualTo(expected[0]["i32"]);
@@ -143,7 +143,7 @@ public sealed class ArrowIpcWriteTests
         await Assert.That(await ArrowIpc.WriteFileAsync(rows, schema, output, CancellationToken.None)).IsEqualTo(QueryRows);
         output.Position = 0;
         var actual = await ArrowIpc.ReadFileAsync(output, CancellationToken.None).ToArrayAsync();
-        await Assert.That(ParquetValueText.RenderAll(actual)).IsEquivalentTo(["{id:1,label:a}", "{id:2,label:null}"]);
+        await Assert.That(ParquetValueText.RenderAll(actual).AsSpan().SequenceEqual(["{id:1,label:a}", "{id:2,label:null}"])).IsTrue();
     }
 
     /// <summary>Rejects invalid arguments, schemas, rows and cancellation.</summary>

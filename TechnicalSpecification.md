@@ -3328,6 +3328,10 @@ Encryption uses the standard modular encryption structures, authenticated metada
 
 IPC handling validates FlatBuffers metadata, message framing, continuation markers, alignment, body lengths, schema consistency, dictionary messages and end-of-stream markers. File readers validate footer block offsets. Stream readers consume sequentially without seeking. Support configured IPC body compression with bounded decompression and explicit codec negotiation. Dictionary replacement and delta messages must obey their format rules, and indices must be valid for the dictionary visible to each batch.
 
+**Implemented scalar IPC mappings**
+
+[Arrow scalar mappings](docs/ArrowScalars.md) include decimal32, decimal64, decimal128 and decimal256 with maximum precision 9, 18, 38 and 76, respectively. `ArrowDecimalValue(BigInteger Coefficient, int Scale)` represents the exact coefficient and signed scale. Declare a decimal field with `ArrowDecimalType(int precision, int scale, int bitWidth = 128)`; conversion must be exact and does not round. The three interval layouts map to `ArrowYearMonthInterval`, `ArrowDayTimeInterval` and `ArrowMonthDayNanosecondInterval`. A field declared as `typeof(DBNull)` maps to Arrow Null and carries only null values. These scalar mappings apply to supported IPC stream and file reads and writes, including managed batch slices and leased exports. Arrow IPC support remains partial; nested values and compressed IPC are not supported.
+
 **Temporal IPC mapping**
 
 The managed IPC reader maps Arrow date32 and date64 to `DateOnly`; date64 values must represent whole days. It maps time32 and time64 to `TimeOnly`, timestamps with an absent or empty timezone to `DateTime` with `Kind` set to `Unspecified`, timestamps with a nonempty timezone to UTC `DateTimeOffset`, and durations to `TimeSpan`. A nonempty timezone marks an instant; the timezone name and original offset are not preserved in the returned value.

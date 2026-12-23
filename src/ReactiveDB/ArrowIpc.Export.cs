@@ -61,13 +61,18 @@ public static partial class ArrowIpc
         for (var index = 0; index < columns.Length; index++)
         {
             var field = batch.Fields[index];
-            var type = field.TemporalKind switch
+            var type = field switch
             {
-                DateType => typeof(DateOnly),
-                TimeType => typeof(TimeOnly),
-                TimestampType when string.IsNullOrEmpty(field.TimeZone) => typeof(DateTime),
-                TimestampType => typeof(DateTimeOffset),
-                DurationType => typeof(TimeSpan),
+                { IsNullType: true } => typeof(DBNull),
+                { DecimalType: not null } => typeof(ArrowDecimalValue),
+                { IntervalUnit: 0 } => typeof(ArrowYearMonthInterval),
+                { IntervalUnit: 1 } => typeof(ArrowDayTimeInterval),
+                { IntervalUnit: MonthDayNanosecondUnit } => typeof(ArrowMonthDayNanosecondInterval),
+                { TemporalKind: DateType } => typeof(DateOnly),
+                { TemporalKind: TimeType } => typeof(TimeOnly),
+                { TemporalKind: TimestampType } when string.IsNullOrEmpty(field.TimeZone) => typeof(DateTime),
+                { TemporalKind: TimestampType } => typeof(DateTimeOffset),
+                { TemporalKind: DurationType } => typeof(TimeSpan),
                 _ => ExportTypes.Mapping[(field.ByteWidth, field.Signed, field.Floating)],
             };
             columns[index] = new(field.Name, type);
@@ -89,7 +94,7 @@ public static partial class ArrowIpc
             var result = new Dictionary<(int Width, bool Signed, bool Floating), Type>(WriteTypes.Count);
             foreach (var (type, descriptor) in WriteTypes)
             {
-                if (descriptor.Kind is DateType or TimeType or TimestampType or DurationType)
+                if (descriptor.Kind is DateType or TimeType or TimestampType or DurationType or DecimalType or IntervalType or NullType)
                 {
                     continue;
                 }

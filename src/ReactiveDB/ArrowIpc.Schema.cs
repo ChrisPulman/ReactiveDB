@@ -175,19 +175,14 @@ public static partial class ArrowIpc
     /// <exception cref="NotSupportedException">Unsupported union tag.</exception>
     private static ArrowIpcField ReadPrimitive(ArrowFlatTable field, string name, byte typeType)
     {
+        if (typeType is DecimalType or IntervalType or NullType)
+        {
+            return ReadScalarType(field, name, typeType);
+        }
+
         var temporal = IsTemporalType(typeType);
         var metadata = temporal ? ReadTemporalType(field, typeType, name) : default;
-        var (width, signed, floating) = typeType switch
-        {
-            _ when temporal => (metadata.Width, true, false),
-            IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
-            FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
-            Utf8Type or LargeUtf8Type => (ArrowIpcField.Utf8Width, false, false),
-            BinaryType or LargeBinaryType or FixedSizeBinaryType => (ArrowIpcField.BinaryWidth, false, false),
-            BoolType => (ArrowIpcField.BooleanWidth, false, false),
-            _ => throw new NotSupportedException(
-                $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),
-        };
+        var (width, signed, floating) = temporal ? (metadata.Width, true, false) : ReadPrimitiveWidth(field, name, typeType);
 
         return new(name, field.ReadBool(FieldNullableField), width, signed, floating)
         {
@@ -198,6 +193,23 @@ public static partial class ArrowIpc
             FixedBinaryWidth = typeType == FixedSizeBinaryType ? ReadFixedBinaryWidth(field.ReadTable(FieldTypeField), name) : null,
         };
     }
+
+    /// <summary>Reads physical metadata for non-temporal primitive types.</summary>
+    /// <param name="field">Field metadata.</param>
+    /// <param name="name">Field name.</param>
+    /// <param name="typeType">Type union tag.</param>
+    /// <returns>Physical width, signedness and floating-point flag.</returns>
+    /// <exception cref="NotSupportedException">The type union tag is unsupported.</exception>
+    private static (int Width, bool Signed, bool Floating) ReadPrimitiveWidth(ArrowFlatTable field, string name, byte typeType) => typeType switch
+    {
+        IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
+        FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
+        Utf8Type or LargeUtf8Type => (ArrowIpcField.Utf8Width, false, false),
+        BinaryType or LargeBinaryType or FixedSizeBinaryType => (ArrowIpcField.BinaryWidth, false, false),
+        BoolType => (ArrowIpcField.BooleanWidth, false, false),
+        _ => throw new NotSupportedException(
+            $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),
+    };
 
     /// <summary>Resolves temporal widths and defaults from the IPC type table.</summary>
     /// <param name="field">Field metadata.</param>

@@ -404,6 +404,14 @@ The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the reco
 
 The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using uncompressed DIRECT stripes. The writer bounds encoded bytes and cell counts independently. Compressed output, nested types and index generation remain open. R19 stays open pending broader interchange verification.
 
+### Arrow decimal, interval and Null interchange
+
+R19 includes [exact decimal, interval and Null fields](ArrowScalars.md) for IPC
+files and streams. Decimal coefficients retain their signed scale and declared
+width. Calendar intervals keep months separate from days and elapsed time.
+Null fields carry a row count without allocating a data buffer. Applications
+must choose a projection that fits their storage schema before importing them.
+
 ### Arrow temporal interchange
 
 R19 includes [temporal IPC fields](ArrowTemporal.md) in Arrow streams and files.

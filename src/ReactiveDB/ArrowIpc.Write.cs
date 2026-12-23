@@ -46,6 +46,11 @@ public static partial class ArrowIpc
         [typeof(TimeOnly)] = (TimeType, sizeof(long), true),
         [typeof(DateTime)] = (TimestampType, sizeof(long), true),
         [typeof(DateTimeOffset)] = (TimestampType, sizeof(long), true),
+        [typeof(ArrowDecimalValue)] = (DecimalType, 0, true),
+        [typeof(ArrowYearMonthInterval)] = (IntervalType, sizeof(int), true),
+        [typeof(ArrowDayTimeInterval)] = (IntervalType, sizeof(long), true),
+        [typeof(ArrowMonthDayNanosecondInterval)] = (IntervalType, sizeof(long) * PairWords, true),
+        [typeof(DBNull)] = (NullType, 0, false),
         [typeof(TimeSpan)] = (DurationType, sizeof(long), true),
     };
 
@@ -85,6 +90,7 @@ public static partial class ArrowIpc
     /// <param name="destination">Writable stream.</param>
     /// <param name="file">Whether to write the file format.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <param name="decimalTypes">Optional explicit decimal metadata.</param>
     /// <returns>The number of rows written.</returns>
     /// <exception cref="ArgumentException">The stream is not writable, or the schema or a value is invalid.</exception>
     /// <exception cref="ArgumentNullException">An argument or row is null.</exception>
@@ -93,7 +99,8 @@ public static partial class ArrowIpc
         IReadOnlyDictionary<string, Type> schema,
         Stream destination,
         bool file,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, ArrowDecimalType>? decimalTypes = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(schema);
@@ -115,7 +122,7 @@ public static partial class ArrowIpc
             throw new ArgumentException("Schema must contain columns.", nameof(schema));
         }
 
-        var output = new WriteOutput([.. columns], destination, cancellationToken);
+        var output = new WriteOutput([.. columns], destination, cancellationToken, ResolveDecimals(columns, decimalTypes));
         return await output.Run(rows, file).ConfigureAwait(false);
     }
 
@@ -141,6 +148,8 @@ public static partial class ArrowIpc
 
             var type = kind switch
             {
+                DecimalType => new SortedDictionary<int, object> { [0] = field.DecimalType!.Precision, [1] = field.DecimalType.Scale, [DecimalWidthSlot] = field.DecimalType.BitWidth },
+                IntervalType => new SortedDictionary<int, object> { [0] = IntervalCode(width) },
                 FixedSizeBinaryType => new SortedDictionary<int, object> { [0] = field.FixedBinaryWidth!.Value },
                 IntType => new SortedDictionary<int, object> { [IntBitWidthField] = width * BitsPerByte, [IntSignedField] = signed },
                 FloatingPointType => new SortedDictionary<int, object> { [FloatingPointPrecisionField] = (short)(BitOperations.Log2((uint)width) - 1) },
@@ -154,7 +163,7 @@ public static partial class ArrowIpc
             schemaFields[index] = new()
             {
                 [FieldNameField] = columns[index].Key,
-                [FieldNullableField] = fields is null || fields[index].Nullable || fields[index].DictionaryId.HasValue,
+                [FieldNullableField] = field.Name is null || field.Nullable || field.DictionaryId.HasValue,
                 [FieldTypeTypeField] = kind,
                 [FieldTypeField] = type,
                 [FieldChildrenField] = Array.Empty<SortedDictionary<int, object>>(),
@@ -225,6 +234,11 @@ public static partial class ArrowIpc
     private static long WriteColumn(ReadOnlySpan<object?> values, Type type, MemoryStream body, List<long> buffers, in ArrowIpcField field = default)
     {
         var (kind, width, _) = WriteTypes[type];
+        if (kind == NullType)
+        {
+            return values.Length;
+        }
+
         var nulls = WriteValidity(values, body, buffers, out var bitmapLength);
         if (kind == BoolType)
         {
@@ -237,7 +251,15 @@ public static partial class ArrowIpc
             return nulls;
         }
 
-        if (field.FixedBinaryWidth is int binaryWidth)
+        if (field.DecimalType is { } decimalType)
+        {
+            WriteDecimals(values, body, buffers, decimalType);
+        }
+        else if (kind == IntervalType)
+        {
+            WriteIntervals(values, body, buffers, IntervalCode(width));
+        }
+        else if (field.FixedBinaryWidth is int binaryWidth)
         {
             WriteFixedBinary(values, body, buffers, binaryWidth);
         }
@@ -338,7 +360,8 @@ public static partial class ArrowIpc
     /// <param name="columns">Validated columns.</param>
     /// <param name="destination">Writable stream.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
-    private sealed partial class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, CancellationToken cancellationToken)
+    /// <param name="descriptors">Optional decimal declarations for row output.</param>
+    private sealed partial class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, CancellationToken cancellationToken, ArrowIpcField[]? descriptors = null)
     {
         /// <summary>Buffered rows of the current batch.</summary>
         private readonly List<object?[]> _batch = [];
@@ -360,7 +383,7 @@ public static partial class ArrowIpc
                 await Emit(FileMagicBytes);
             }
 
-            var schema = WriteSchema(columns);
+            var schema = WriteSchema(columns, descriptors);
             await Emit(WriteMessage(SchemaHeader, schema, 0));
             long count = 0;
             await using var enumerator = rows.GetAsyncEnumerator(cancellationToken);
@@ -400,7 +423,7 @@ public static partial class ArrowIpc
             for (var index = 0; index < values.Length; index++)
             {
                 _ = row.TryGetValue(columns[index].Key, out var value);
-                var snapshot = value is null || value.GetType() == columns[index].Value ? value : throw new ArgumentException("Value does not match schema.", nameof(row));
+                var snapshot = value is null || (value != DBNull.Value && value.GetType() == columns[index].Value) ? value : throw new ArgumentException("Value does not match schema.", nameof(row));
                 values[index] = snapshot is byte[] binary ? binary.AsSpan().ToArray() : snapshot;
             }
 
@@ -423,7 +446,7 @@ public static partial class ArrowIpc
                 }
 
                 nodes[index * PairWords] = values.Length;
-                nodes[(index * PairWords) + 1] = WriteColumn(values, columns[index].Value, body, buffers);
+                nodes[(index * PairWords) + 1] = WriteColumn(values, columns[index].Value, body, buffers, descriptors is null ? default : descriptors[index]);
             }
 
             await WriteRecord(_batch.Count, body, nodes, buffers);
