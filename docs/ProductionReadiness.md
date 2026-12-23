@@ -46,6 +46,10 @@ within the wider R01–R24 review.
 streams, SQL stream queries, rooted files and both directions of COPY. IO-03
 remains open for broader CSV options and IO-09 for remote uploads.
 
+### Worksheet ranges (R19)
+
+[Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Styles, formula evaluation and SQL workbook scans remain open.
+
 ### Telemetry interpolation
 
 R15 [nested conversion diagnostics](TypeFunctionConformanceInventory.md#nested-conversion-diagnostics)

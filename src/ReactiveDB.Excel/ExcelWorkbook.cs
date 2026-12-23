@@ -13,7 +13,7 @@ using System.Xml.Linq;
 namespace ReactiveDB;
 
 /// <summary>Reads bounded XLSX packages without closing caller-owned streams.</summary>
-public static class ExcelWorkbook
+public static partial class ExcelWorkbook
 {
     /// <summary>Maximum package entry count.</summary>
     private const int MaximumEntries = 4_096;

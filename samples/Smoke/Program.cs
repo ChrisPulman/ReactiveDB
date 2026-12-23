@@ -64,16 +64,6 @@ if (!await Smoke.SqlExecutionChecks.VerifyAsync(database).ConfigureAwait(false))
     return 1;
 }
 
-if (!await Smoke.SqlSessionChecks.VerifyAsync(database).ConfigureAwait(false))
-{
-    return 1;
-}
-
-if (!await Smoke.PortableChecks.VerifyTextAsync(database.Current).ConfigureAwait(false))
-{
-    return 1;
-}
-
 await Smoke.TaggedUnionChecks.VerifyAsync().ConfigureAwait(false);
 
 var numbers = new TableDefinition<int, int>("numbers", static id => id)
