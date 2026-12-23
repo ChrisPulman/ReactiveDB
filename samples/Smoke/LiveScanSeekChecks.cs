@@ -19,9 +19,6 @@ internal static class LiveScanSeekChecks
     /// <summary>Nullable ordering field.</summary>
     private const string StatusColumn = "status";
 
-    /// <summary>Expected provider-fixture row count.</summary>
-    private const int RowCount = 2;
-
     /// <summary>Public adapters exercised without installed providers.</summary>
     private enum Adapter
     {
@@ -58,7 +55,7 @@ internal static class LiveScanSeekChecks
     /// <returns>Whether provider rows and generated SQL agree with the smoke fixture.</returns>
     private static async Task<bool> CheckAsync(Adapter adapter)
     {
-        var connection = new SqliteLiveProjectionChecks.ProjectionConnection();
+        var connection = new SqliteLiveProjectionChecks.ProjectionConnection { StatusOnly = true };
         var database = new RelationalDatabase(() => connection);
         var options = new RelationalScan
         {
@@ -68,7 +65,7 @@ internal static class LiveScanSeekChecks
             Before = adapter == Adapter.PostgreSql ? [DBNull.Value] : null,
         };
         var rows = await Read(database, adapter, options).ToArrayAsync().ConfigureAwait(false);
-        return rows.Length == RowCount && connection.LastCommand == Expected(adapter);
+        return rows is [{ Count: 1 } row] && row[StatusColumn] is "ready" && connection.LastCommand == Expected(adapter);
     }
 
     /// <summary>Dispatches to each independent public live scan entry point.</summary>
@@ -87,13 +84,11 @@ internal static class LiveScanSeekChecks
     /// <summary>Formats an independent expected command for one nullable ordering column.</summary>
     /// <param name="adapter">Selected adapter.</param>
     /// <returns>Expected quoted command without bound-value placeholders.</returns>
-    private static string Expected(Adapter adapter)
+    private static string Expected(Adapter adapter) => adapter switch
     {
-        var open = adapter switch { Adapter.MySql => "`", Adapter.SqlServer => "[", _ => "\"" };
-        var close = adapter == Adapter.SqlServer ? "]" : open;
-        var table = $"{open}{SchemaName}{close}.{open}{TableName}{close}";
-        var key = $"{table}.{open}{StatusColumn}{close}";
-        return $"SELECT {key} FROM {table} WHERE ({key} IS NOT NULL) ORDER BY {key} ASC";
-    }
+        Adapter.MySql => "SELECT `main`.`items`.`status` FROM `main`.`items` WHERE (`main`.`items`.`status` IS NOT NULL) ORDER BY `main`.`items`.`status` ASC",
+        Adapter.SqlServer => "SELECT [main].[items].[status] FROM [main].[items] WHERE ([main].[items].[status] IS NOT NULL) ORDER BY [main].[items].[status] ASC",
+        _ => """SELECT "main"."items"."status" FROM "main"."items" WHERE ("main"."items"."status" IS NOT NULL) ORDER BY "main"."items"."status" ASC""",
+    };
 }
 #endif
