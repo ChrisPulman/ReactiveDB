@@ -22,6 +22,9 @@ public static partial class ArrowIpc
     /// <summary>Arrow Map union tag.</summary>
     internal const byte MapType = 17;
 
+    /// <summary>Arrow RunEndEncoded union tag.</summary>
+    internal const byte RunEndType = 22;
+
     /// <summary>Arrow ListView union tag.</summary>
     internal const byte ListViewType = 25;
 
@@ -30,6 +33,15 @@ public static partial class ArrowIpc
 
     /// <summary>Arrow LargeList union tag.</summary>
     internal const byte LargeListType = 21;
+
+    /// <summary>Required number of run-end children.</summary>
+    private const int RunEndChildCount = 2;
+
+    /// <summary>Minimum run-end integer width in bits.</summary>
+    private const int MinimumRunEndBits = 16;
+
+    /// <summary>Middle run-end integer width in bits.</summary>
+    private const int MiddleRunEndBits = 32;
 
     /// <summary>FixedSizeList table element count field.</summary>
     private const int FixedSizeListSizeField = 0;
@@ -43,7 +55,7 @@ public static partial class ArrowIpc
     /// <summary>Identifies supported nested type tags.</summary>
     /// <param name="kind">The Arrow type union tag.</param>
     /// <returns>Whether the type is a supported container.</returns>
-    private static bool IsNestedType(byte kind) => kind is ListType or StructType or FixedSizeListType or LargeListType or MapType or ListViewType or LargeListViewType;
+    private static bool IsNestedType(byte kind) => kind is ListType or StructType or FixedSizeListType or LargeListType or MapType or ListViewType or LargeListViewType or RunEndType;
 
     /// <summary>Reads a nested descriptor and its recursively bounded children.</summary>
     /// <param name="field">The field metadata.</param>
@@ -74,16 +86,55 @@ public static partial class ArrowIpc
         }
 
         var (start, count) = field.ReadVector(FieldChildrenField, ArrowFlatTable.OffsetSize);
-        if ((kind != StructType && count != 1) || count > remainingFields)
+        if (!HasValidNestedChildCount(kind, count) || count > remainingFields)
         {
             throw new FormatException($"Invalid Arrow child count for '{name}'.");
         }
 
+        ValidateRunEndChild(field, start, name, kind);
         remainingFields -= count;
         var children = ReadNestedChildren(field, start, count, kind, depth, ref remainingFields);
         ValidateMapChildren(name, kind, children);
         var layout = new ArrowChildLayout(kind, size, children) { KeysSorted = kind == MapType && type.ReadBool(MapKeysSortedField) };
         return new(name, field.ReadBool(FieldNullableField), 0, false, false) { Nested = layout };
+    }
+
+    /// <summary>Checks a nested type's required child count.</summary>
+    /// <param name="kind">The nested type tag.</param>
+    /// <param name="count">The child count.</param>
+    /// <returns>Whether the child count is valid.</returns>
+    private static bool HasValidNestedChildCount(byte kind, int count) => kind switch
+    {
+        StructType => true,
+        RunEndType => count == RunEndChildCount,
+        _ => count == 1,
+    };
+
+    /// <summary>Validates the original integer descriptor of a run-end child.</summary>
+    /// <param name="field">The parent field table.</param>
+    /// <param name="start">The child vector start.</param>
+    /// <param name="name">The parent field name.</param>
+    /// <param name="kind">The parent type tag.</param>
+    /// <exception cref="FormatException">The run-end child is invalid.</exception>
+    private static void ValidateRunEndChild(ArrowFlatTable field, int start, string name, byte kind)
+    {
+        if (kind != RunEndType)
+        {
+            return;
+        }
+
+        var child = field.ReadVectorTable(start, 0);
+        var type = child.ReadTable(FieldTypeField);
+        if (child.ReadBool(FieldNullableField) || child.ReadByte(FieldTypeTypeField) != IntType || type is null)
+        {
+            throw new FormatException($"Invalid Arrow run-end field for '{name}'.");
+        }
+
+        var width = type.Value.ReadInt32(IntBitWidthField);
+        if (!type.Value.ReadBool(IntSignedField) || width is not (MinimumRunEndBits or MiddleRunEndBits or MaximumIntegerBits))
+        {
+            throw new FormatException($"Invalid Arrow run-end integer type for '{name}'.");
+        }
     }
 
     /// <summary>Validates the entry structure and key field of a map.</summary>

@@ -21,8 +21,14 @@ public static partial class ArrowIpc
         var ordinal = node;
         node++;
         nodes[ordinal * PairWords] = values.Length;
-        nodes[(ordinal * PairWords) + 1] = WriteValidity(values, body, buffers, out _);
         var layout = field.Nested!;
+        if (layout.Kind == RunEndType)
+        {
+            WriteRuns(values, layout, body, buffers, nodes, ref node);
+            return;
+        }
+
+        nodes[(ordinal * PairWords) + 1] = WriteValidity(values, body, buffers, out _);
         if (layout.Kind == StructType)
         {
             WriteStructChildren(values, layout.Children, body, buffers, nodes, ref node);

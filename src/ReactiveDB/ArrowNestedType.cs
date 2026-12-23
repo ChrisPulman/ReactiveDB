@@ -14,6 +14,15 @@ public sealed class ArrowNestedType
     /// <summary>The number of bits in a byte.</summary>
     private const int BitsPerByte = 8;
 
+    /// <summary>The width in bits of a short run end.</summary>
+    private const int ShortRunEndBitWidth = sizeof(short) * BitsPerByte;
+
+    /// <summary>The default width in bits of a run end.</summary>
+    private const int DefaultRunEndBitWidth = sizeof(int) * BitsPerByte;
+
+    /// <summary>The width in bits of a long run end.</summary>
+    private const int LongRunEndBitWidth = sizeof(long) * BitsPerByte;
+
     /// <summary>Initializes a new instance of the <see cref="ArrowNestedType"/> class.</summary>
     /// <param name="field">The validated field descriptor.</param>
     private ArrowNestedType(in ArrowIpcField field) => Field = field;
@@ -72,6 +81,39 @@ public sealed class ArrowNestedType
     /// <returns>The list view descriptor.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ArrowNestedType LargeListView(ArrowNestedType element) => CreateList(element, ArrowIpc.LargeListViewType, 0);
+
+    /// <summary>Creates a run-end encoded type with signed 32-bit run ends.</summary>
+    /// <param name="value">The encoded value type.</param>
+    /// <returns>The run-end encoded descriptor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ArrowNestedType RunEndEncoded(ArrowNestedType value) => RunEndEncoded(value, DefaultRunEndBitWidth);
+
+    /// <summary>Creates a run-end encoded type with nullable values.</summary>
+    /// <param name="value">The encoded value type.</param>
+    /// <param name="runEndBitWidth">The signed run-end integer width: 16, 32, or 64 bits.</param>
+    /// <returns>The run-end encoded descriptor.</returns>
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The run-end width is unsupported.</exception>
+    /// <exception cref="ArgumentException">The schema bounds are exceeded.</exception>
+    public static ArrowNestedType RunEndEncoded(ArrowNestedType value, int runEndBitWidth)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var runEndType = runEndBitWidth switch
+        {
+            ShortRunEndBitWidth => typeof(short),
+            DefaultRunEndBitWidth => typeof(int),
+            LongRunEndBitWidth => typeof(long),
+            _ => throw new ArgumentOutOfRangeException(nameof(runEndBitWidth)),
+        };
+
+        return Create(
+            ArrowIpc.RunEndType,
+            0,
+            [
+                ArrowIpc.NestedLeaf(runEndType) with { Name = "run_ends", Nullable = false },
+                value.Field with { Name = "values", Nullable = true },
+            ]);
+    }
 
     /// <summary>Creates a map with nonnullable keys and nullable values.</summary>
     /// <param name="key">The key type.</param>

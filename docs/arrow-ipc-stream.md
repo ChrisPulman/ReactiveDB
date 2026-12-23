@@ -26,7 +26,7 @@ The stream writer emits a V5 schema message, one record batch per 4096 rows and 
 
 Use `ArrowIpc.WriteDictionaryStreamAsync` or `ArrowIpc.WriteDictionaryFileAsync` for explicit [dictionary encoding](ArrowDictionaryWriting.md). The row overloads take `(rows, schema, encoding, destination, token)`. Overloads with decimal metadata place `decimalTypes` before `encoding`. Managed batch overloads take `(batch, encoding, destination, token)`. Select columns with `ArrowDictionaryEncoding(columns, maxEntriesPerColumn, compression)`. Each selected column gets a dictionary rebuilt in first-occurrence order, with later additions emitted as deltas.
 
-For [nested values](ArrowNested.md), `ArrowIpc.WriteNestedStreamAsync` and `WriteNestedFileAsync` accept `(rows, schema, destination, cancellationToken)`, where `schema` is an `IReadOnlyDictionary<string, ArrowNestedType>`. Overloads place `ArrowIpcCompression` before `destination`. Build descriptors with `Scalar(Type)`, `Decimal(ArrowDecimalType)`, `BinaryView()`, `Utf8View()`, `List(element)`, `LargeList(element)`, `ListView(element)`, `LargeListView(element)`, `FixedSizeList(element, size)`, `Map(key, value)` and `Struct(fields)`. Lists and list views materialize as `object?[]`, structs as `Dictionary<string, object?>`, and [maps](ArrowMaps.md) as `KeyValuePair<object, object?>[]`. Map entry order and duplicate keys are preserved. Keys must be non-null and values may be null. Nested dictionary encoding is unsupported.
+For [nested values](ArrowNested.md), `ArrowIpc.WriteNestedStreamAsync` and `WriteNestedFileAsync` accept `(rows, schema, destination, cancellationToken)`, where `schema` is an `IReadOnlyDictionary<string, ArrowNestedType>`. Overloads place `ArrowIpcCompression` before `destination`. Build descriptors with `Scalar(Type)`, `Decimal(ArrowDecimalType)`, `BinaryView()`, `Utf8View()`, `List(element)`, `LargeList(element)`, `ListView(element)`, `LargeListView(element)`, `FixedSizeList(element, size)`, `Map(key, value)`, `RunEndEncoded(value, runEndBitWidth)` and `Struct(fields)`. Lists and list views materialize as `object?[]`, structs as `Dictionary<string, object?>`, and [maps](ArrowMaps.md) as `KeyValuePair<object, object?>[]`. Map entry order and duplicate keys are preserved. Keys must be non-null and values may be null. [Run-end encoding](ArrowRuns.md) coalesces consecutive equal values, including nulls, using signed 16-, 32- or 64-bit run ends. Nested dictionary encoding is unsupported.
 
 Tests round trip every type, extreme values, nulls, empty strings, empty results and multiple batches through both readers. The independent primitive stream is rewritten and compared value for value, and the independent `primitives.arrow` file fixture is read. Apache Arrow C# 23 also reads both formats.
 
@@ -47,6 +47,7 @@ Tests round trip every type, extreme values, nulls, empty strings, empty results
 | `Utf8View`, `BinaryView` | [Byte views](ArrowByteViews.md) map to `string` and `byte[]`. They support nested values, dictionary values, managed batch slices and flat leased exports. |
 | `Decimal`, `Interval`, `Null` | [Exact scalar mappings](ArrowScalars.md) cover all four decimal widths, three interval units and columns containing only nulls. |
 | `List`, `LargeList`, `ListView`, `LargeListView`, `FixedSizeList`, `Struct`, `Map` | [Nested values](ArrowNested.md) read and write through stream and file IPC. Lists and list views map to `object?[]`; structs map to `Dictionary<string, object?>`. [Maps](ArrowMaps.md) use ordered `KeyValuePair<object, object?>[]` entries. |
+| `RunEndEncoded` | [Run-end encoded values](ArrowRuns.md) use signed 16-, 32- or 64-bit run ends and coalesce consecutive equal values, including nulls. |
 | Body compression | [Zstandard and LZ4 frame](ArrowCompression.md) apply per buffer. The reader detects the codec from the batch. |
 | `Date`, `Time`, `Timestamp`, `Duration` | [Exact temporal conversions](ArrowTemporal.md) preserve whole days, ticks and UTC instants within the CLR range. |
 
@@ -78,7 +79,7 @@ Malformed framing, metadata and buffers raise `FormatException`, including strea
 
 The following limitations apply to the IPC APIs.
 
-- Nested dictionary encoding, unions and run-end encoded types are unsupported.
+- Nested dictionary encoding and unions are unsupported.
 - Big-endian streams and metadata versions before V4 or after V5.
 - Duplicate top-level field names, which cannot be represented in a row dictionary.
 

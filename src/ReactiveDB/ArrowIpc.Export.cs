@@ -96,6 +96,7 @@ public static partial class ArrowIpc
     /// <returns>Managed value type.</returns>
     private static Type ExportType(in ArrowIpcField field) => field switch
     {
+        { Nested: { Kind: RunEndType } runs } => ExportType(runs.Children[RunValueColumn]),
         { Nested.Kind: MapType } => typeof(KeyValuePair<object, object?>[]),
         { Nested.Kind: StructType } => typeof(Dictionary<string, object?>),
         { Nested: not null } => typeof(object[]),

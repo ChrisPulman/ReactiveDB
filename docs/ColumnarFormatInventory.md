@@ -35,6 +35,8 @@ Stream query readers bind a caller-supplied stream named `'input'`. Ordinary dat
 
 [Arrow byte views](ArrowByteViews.md) map `BinaryView` to `byte[]` and `Utf8View` to `string`. Nested descriptors are `ArrowNestedType.BinaryView()` and `ArrowNestedType.Utf8View()`. Nested values, dictionary values, managed batch slices and flat leased exports are supported. Values of up to 12 bytes are inline. Writers use one external payload buffer and readers accept multiple. The logical byte limit is 256 MiB across all byte-view columns per record batch.
 
+[Arrow run-end encoding](ArrowRuns.md) uses `ArrowNestedType.RunEndEncoded(value, runEndBitWidth)` with signed 16-, 32- or 64-bit run ends. Consecutive equal values, including nulls, are coalesced into runs.
+
 | Section | Status | Evidence | Gap |
 | --- | --- | --- | --- |
 | 18.2 value mapping | Partial | Read: `ParquetReadTests.IntegerAnnotations`, `ParquetDecimalFixturesTests`, `ParquetTimestampTests.Units`, `ParquetInt96Tests`, `ParquetUuidTests.NetworkOrder`, `ParquetUnknownTests`. Write/read fidelity: `ParquetSchemaFidelityTests.RoundTripsEveryWritableType` covers bool, INT8–INT64, UINT8–UINT64, float and double (NaN, ±infinity, −0), DATE, UTF8, binary with zeros, UUID and nulls under all six codecs. | ParquetWriteTypesTests and ParquetWriteNestedTests cover decimal, timestamp and nested writer round trips; [TIME writing](ParquetTimeWriting.md) includes legacy millisecond and microsecond annotations. [Field-ID projection](parquet-field-identifiers.md) is available. The explicit [file query API](SqlFileQueries.md) supports multi-file scans and union by name under a granted local root. |

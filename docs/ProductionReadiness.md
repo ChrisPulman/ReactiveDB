@@ -438,6 +438,8 @@ must choose a projection that fits their storage schema before importing them.
 
 [Nested Arrow IPC](ArrowNested.md) reads and writes List, LargeList, FixedSizeList, ListView, LargeListView and Struct values in streams and files. Lists and list views use `object?[]` and structs use `Dictionary<string, object?>`. List-view input ranges may overlap. Limits charge both physical children and visible slots. [Arrow maps](ArrowMaps.md) use `ArrowNestedType.Map(key, value)` and `KeyValuePair<object, object?>[]`, preserving entry order and duplicate keys. Keys are non-null and values may be null. Explicit nested schemas have a maximum depth of 32 and 65,536 nodes. Nested dictionary encoding remains open, as does the broader interchange inventory.
 
+[Arrow run-end encoding](ArrowRuns.md) uses `ArrowNestedType.RunEndEncoded(value, runEndBitWidth)` with signed 16-, 32- or 64-bit run ends. Consecutive equal values, including nulls, are coalesced into runs.
+
 ### Arrow temporal interchange
 
 R19 includes [temporal IPC fields](ArrowTemporal.md) in Arrow streams and files.

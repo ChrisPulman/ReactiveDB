@@ -29,7 +29,12 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
         Size = size;
         Children = children;
         var nodes = 1;
-        var buffers = kind is StructKind or FixedSizeListKind ? ValidityBufferCount : ListBufferCount;
+        var buffers = kind switch
+        {
+            ArrowIpc.RunEndType => 0,
+            StructKind or FixedSizeListKind => ValidityBufferCount,
+            _ => ListBufferCount,
+        };
         if (kind is ArrowIpc.ListViewType or ArrowIpc.LargeListViewType)
         {
             buffers++;

@@ -29,6 +29,9 @@ public static partial class ArrowIpc
         /// <summary>Maximum logical view payload across all columns of this batch.</summary>
         private long _viewBytes = MaximumBodyBytes;
 
+        /// <summary>Allowance for copies of mutable run payloads in this batch.</summary>
+        private long _runBytes = MaximumBodyBytes;
+
         /// <summary>The next variadic buffer count ordinal.</summary>
         private int _variadic;
 
@@ -46,6 +49,11 @@ public static partial class ArrowIpc
             if (field.IsNullType && !field.DictionaryId.HasValue)
             {
                 return ReadNulls(rows, nullCount, field.Name);
+            }
+
+            if (field.Nested is { Kind: RunEndType } runs)
+            {
+                return ReadRuns(runs, rows, nullCount);
             }
 
             var validity = ReadValidity(ReadNextBuffer(), rows, nullCount, field.Name);
@@ -77,6 +85,33 @@ public static partial class ArrowIpc
                 ArrowIpcField.BinaryWidth => ReadVariable(validity, data, ReadNextBuffer(), rows, field.Name, field.LargeOffsets, false),
                 _ => ReadFixedValues(validity, data, rows, field),
             };
+        }
+
+        /// <summary>Validates physical runs before reading their compact values.</summary>
+        /// <param name="layout">Run-end and value fields.</param>
+        /// <param name="rows">Logical count.</param>
+        /// <param name="nullCount">Physical parent null count.</param>
+        /// <returns>Expanded logical values.</returns>
+        /// <exception cref="FormatException">Invalid run metadata.</exception>
+        private object?[] ReadRuns(ArrowChildLayout layout, int rows, long nullCount)
+        {
+            var runs = ReadChildLength();
+            if (nullCount != 0 || runs > rows)
+            {
+                throw new FormatException("Invalid Arrow run-end parent or run count.");
+            }
+
+            budget.ConsumeRecords(runs, RunEndChildCount, true);
+            var position = nodes + (_node * StructSize);
+            _node++;
+            ref readonly var ends = ref layout.Children[RunEndColumn];
+            var nulls = batch.ReadInlineInt64(position + SecondMember);
+            ValidateFieldNode(runs, runs, nulls, ends);
+            _ = ReadValidity(ReadNextBuffer(), runs, nulls, ends.Name);
+            var data = ReadNextBuffer();
+            ValidateRunEnds(data, ends.ByteWidth, runs, rows);
+            var values = Read(layout.Children[RunValueColumn], runs);
+            return ExpandRuns(data, ends.ByteWidth, values, rows, ref _runBytes);
         }
 
         /// <summary>Reads the parent buffers before recursively decoding children.</summary>

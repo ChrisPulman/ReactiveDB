@@ -29,7 +29,7 @@ public static partial class ArrowIpc
             for (var index = 0; index < children.Length; index++)
             {
                 var descendant = nested.Children[index];
-                children[index] = WriteSchemaField(descendant.Name, ExportType(descendant), descendant, true);
+                children[index] = WriteSchemaField(descendant.Name, ExportType(descendant), descendant, nested.Kind != RunEndType || (child && index == RunValueColumn));
             }
 
             if (nested.Kind == MapType)

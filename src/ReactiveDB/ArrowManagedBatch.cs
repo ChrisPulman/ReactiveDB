@@ -53,7 +53,13 @@ public sealed class ArrowManagedBatch
     {
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, ColumnCount);
-        return Fields[column].DecimalType;
+        var field = Fields[column];
+        while (field.Nested is { Kind: ArrowIpc.RunEndType } run)
+        {
+            field = run.Children[1];
+        }
+
+        return field.DecimalType;
     }
 
     /// <summary>Returns a value, preserving Arrow null validity.</summary>

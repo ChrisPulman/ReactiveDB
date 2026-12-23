@@ -95,6 +95,7 @@ public static partial class ArrowIpc
 
         return nested.Kind switch
         {
+            RunEndType => SnapshotValue(value, type, nested.Children[RunValueColumn]),
             StructType => SnapshotStruct(value, nested),
             MapType => SnapshotMap(value, nested),
             _ => SnapshotList(value, nested),
