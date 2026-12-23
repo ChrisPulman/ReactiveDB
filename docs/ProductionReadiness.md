@@ -402,7 +402,7 @@ The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the reco
 
 ### ORC export (R19)
 
-The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using uncompressed DIRECT stripes. The writer bounds encoded bytes and cell counts independently. Compressed output, nested types and index generation remain open. R19 stays open pending broader interchange verification.
+The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using DIRECT stripes with optional zlib, Snappy, LZO, LZ4 or Zstandard blocks. The writer bounds encoded bytes and cell counts independently. Nested types, index generation and independent cross-reader validation remain open. R19 stays open pending broader interchange verification.
 
 ### Arrow temporal interchange
 

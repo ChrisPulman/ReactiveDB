@@ -6,7 +6,7 @@ using System.Buffers;
 
 namespace ReactiveDB;
 
-/// <summary>Encodes the ORC stripe directory, type graph and uncompressed postscript.</summary>
+/// <summary>Encodes the ORC stripe directory, type graph and postscript.</summary>
 internal static class OrcFooterWriter
 {
     /// <summary>Second protobuf field.</summary>
@@ -62,14 +62,21 @@ internal static class OrcFooterWriter
         return footer.WrittenMemory;
     }
 
-    /// <summary>Builds an uncompressed ORC 0.12 postscript and its trailing length byte.</summary>
+    /// <summary>Builds an ORC 0.12 postscript and its trailing length byte.</summary>
     /// <param name="footerLength">Encoded footer byte length.</param>
+    /// <param name="compression">Compression used for encoded streams.</param>
+    /// <param name="blockSize">Maximum uncompressed block size.</param>
     /// <returns>Postscript followed by its one-byte length.</returns>
-    internal static ReadOnlyMemory<byte> Postscript(int footerLength)
+    internal static ReadOnlyMemory<byte> Postscript(int footerLength, OrcCompression compression, int blockSize)
     {
         var postscript = new ArrayBufferWriter<byte>();
         OrcWire.Integer(postscript, 1, (ulong)footerLength);
-        OrcWire.Integer(postscript, Second, 0);
+        OrcWire.Integer(postscript, Second, (ulong)compression);
+        if (compression != OrcCompression.None)
+        {
+            OrcWire.Integer(postscript, Third, (ulong)blockSize);
+        }
+
         OrcWire.Integer(postscript, Fourth, 0);
         OrcWire.Integer(postscript, Fourth, VersionMinor);
         OrcWire.Text(postscript, MagicField, "ORC");
