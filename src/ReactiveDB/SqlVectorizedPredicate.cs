@@ -93,6 +93,9 @@ internal sealed partial class SqlVectorizedPredicate
     /// <param name="buffer">First scratch selection.</param>
     private SqlVectorizedPredicate(SqlVectorizedPredicate left, SqlVectorizedPredicate right, bool any, int buffer) => (_left, _right, _any, _buffer) = (left, right, any, buffer);
 
+    /// <summary>Gets or sets the optional arithmetic input preparation for this root predicate.</summary>
+    internal SqlArithmeticSelection? Arithmetic { get; set; }
+
     /// <summary>Parses a WHERE clause of numeric comparisons with constants, BETWEEN, conjunctions, disjunctions and parentheses.</summary>
     /// <param name="text">Predicate text.</param>
     /// <param name="resolve">Returns the integer slot of a column name, or a negative value.</param>
@@ -113,6 +116,28 @@ internal sealed partial class SqlVectorizedPredicate
         var result = parser.Any();
         buffers = parser.Buffers;
         return parser.Complete ? result : null;
+    }
+
+    /// <summary>Prepares calculated operands and selects matching rows.</summary>
+    /// <param name="scan">Typed source columns.</param>
+    /// <param name="input">Outer selection or all rows.</param>
+    /// <param name="destination">Selected indices.</param>
+    /// <param name="scratch">Intermediate selections.</param>
+    /// <param name="mode">Kernel mode.</param>
+    /// <param name="context">Computed batch and input records for exceptional lanes.</param>
+    /// <param name="token">Cancellation request.</param>
+    /// <returns>Number of matches.</returns>
+    internal int Select(
+        SqlVectorizedScan scan,
+        ReadOnlyMemory<int>? input,
+        int[] destination,
+        int[][] scratch,
+        VectorExecution mode,
+        (SqlComputedBatch? Batch, SqlRecord[]? Records) context,
+        CancellationToken token)
+    {
+        var count = Arithmetic?.Evaluate(scan, context.Batch!, context.Records!, input, destination, token) ?? -1;
+        return count < 0 ? Evaluate(scan, input, destination, scratch, mode, token) : count;
     }
 
     /// <summary>Selects the rows of the current batch that satisfy the predicate.</summary>

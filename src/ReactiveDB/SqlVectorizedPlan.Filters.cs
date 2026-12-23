@@ -79,7 +79,7 @@ internal sealed partial class SqlVectorizedPlan
         var matches = run.Scratch[^1];
         foreach (var filter in _localFilters!.Values)
         {
-            var count = filter.Predicate.Evaluate(scan, selection, matches, run.Scratch, _mode, token);
+            var count = filter.Predicate.Select(scan, selection, matches, run.Scratch, _mode, (batch, run.Records), token);
             foreach (var (source, destination) in filter.Masks)
             {
                 scan.Mask(source, destination, matches.AsSpan(0, count), token);

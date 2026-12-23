@@ -20,6 +20,7 @@ public sealed class SqlVectorizedEquivalenceTests
     private static readonly (string Sql, string Operators)[] Lowered =
     [
         ("SELECT COUNT(a) FILTER (WHERE a > 1) AS c FROM t", SqlVectorizedFixture.LocalAggregate),
+        ("SELECT COUNT(*) AS c FROM t WHERE a + 1 > 2", SqlVectorizedFixture.FilteredAggregate),
         ("SELECT SUM(a + 1) AS s FROM t", "scan, computed input, aggregate"),
         ("SELECT k, a + 1 AS x, COUNT(*) AS c FROM t GROUP BY k, a + 1", "scan, computed input, grouped aggregate"),
         ("SELECT COUNT(*) FILTER (WHERE a > 1) AS c, COUNT(*) AS n FROM t", SqlVectorizedFixture.LocalAggregate),
@@ -72,7 +73,6 @@ public sealed class SqlVectorizedEquivalenceTests
         "SELECT k, s COLLATE NOCASE AS label, COUNT(*) AS c FROM t GROUP BY k, label",
         "SELECT k, COUNT(*) AS c FROM t GROUP BY ROLLUP (k)",
         "SELECT COUNT(*) AS c FROM t WHERE a > 1.5",
-        "SELECT COUNT(*) AS c FROM t WHERE a + 1 > 2",
         "SELECT MEDIAN(a) AS m FROM t",
         "SELECT SUM(x) AS s FROM (VALUES (1), (2)) v(x)",
     ];

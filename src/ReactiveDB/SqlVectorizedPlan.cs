@@ -79,7 +79,7 @@ internal sealed partial class SqlVectorizedPlan
     private string LocalOperators => _localFilters is null ? string.Empty : "aggregate filter, ";
 
     /// <summary>Gets the computed aggregate input stage when the plan evaluates arithmetic.</summary>
-    private string ReductionPrefix => _steps is null ? string.Empty : "computed input, ";
+    private string ReductionPrefix => _computedReduction ? "computed input, " : string.Empty;
 
     /// <summary>Gets the ordered or direct projection label for EXPLAIN.</summary>
     private string ProjectionOperators => (_fullSort, _orderSlot >= 0 || _orderStep >= 0, Computed) switch
@@ -166,13 +166,13 @@ internal sealed partial class SqlVectorizedPlan
         token.ThrowIfCancellationRequested();
         using var scan = new SqlVectorizedScan([.. _columns]);
         var stateSlots = _key >= 0 || _items.Exists(static item => item.Slot >= 0) ? _columns.Count : 0;
-        using var run = new Run(stateSlots, _buffers + (_localFilters is null ? 0 : 1), _key >= 0, _filter is not null);
+        using var run = new Run(stateSlots, _buffers + (_localFilters is null ? 0 : 1), _key >= 0, _filter is not null, _arithmeticFilter);
         using var batch = CreateBatch();
         await using var cursor = source.GetAsyncEnumerator(token);
         bool more;
         do
         {
-            more = await scan.FillAsync(cursor, token).ConfigureAwait(false);
+            more = await scan.FillAsync(cursor, token, run.Records).ConfigureAwait(false);
             Accumulate(scan, run, batch, token);
         }
         while (more);
@@ -259,15 +259,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Typed filter when supported.</returns>
     private SqlVectorizedPredicate? BindPredicate(string text, Func<string, object?> lookup)
     {
-        var predicate = SqlVectorizedPredicate.Parse(
-            text,
-            name => lookup(name) is { } reader ? Slot(reader, false, true) : -1,
-            out var buffers,
-            slot => _columns[slot].Kind == SqlVectorizedKind.Double,
-            slot => _columns[slot].Kind == SqlVectorizedKind.Text,
-            slot => _columns[slot].Kind == SqlVectorizedKind.Boolean);
-        _buffers = Math.Max(_buffers, buffers);
-        return predicate;
+        int Resolve(string name) => lookup(name) is { } reader ? Slot(reader, false, true) : -1;
+
+        return ParsePredicate(text, Resolve) ?? ArithmeticPredicate(text, lookup, Resolve);
     }
 
     /// <summary>Registers the reductions required for one input slot.</summary>
@@ -387,13 +381,13 @@ internal sealed partial class SqlVectorizedPlan
     private void Accumulate(SqlVectorizedScan scan, Run run, SqlComputedBatch? batch, CancellationToken token)
     {
         _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
+        batch?.Evaluate(scan, token);
         ReadOnlyMemory<int>? selection = null;
         if (_filter is not null)
         {
-            selection = run.Selection.AsMemory(0, _filter.Evaluate(scan, null, run.Selection, run.Scratch, _mode, token));
+            selection = run.Selection.AsMemory(0, _filter.Select(scan, null, run.Selection, run.Scratch, _mode, (batch, run.Records), token));
         }
 
-        batch?.Evaluate(scan, token);
         if (_aggregateInputs is not null)
         {
             foreach (var (step, slot) in _aggregateInputs)
@@ -622,8 +616,10 @@ internal sealed partial class SqlVectorizedPlan
         /// <param name="buffers">Filter scratch selections.</param>
         /// <param name="grouped">Whether to keep grouped states.</param>
         /// <param name="filtered">Whether the scan needs a selection buffer.</param>
-        internal Run(int slots, int buffers, bool grouped, bool filtered)
+        /// <param name="arithmetic">Whether a predicate may need the original records on overflow.</param>
+        internal Run(int slots, int buffers, bool grouped, bool filtered, bool arithmetic)
         {
+            Records = arithmetic ? ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity) : null;
             Selection = filtered ? ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity) : [];
             if (!grouped && slots != 0)
             {
@@ -654,6 +650,9 @@ internal sealed partial class SqlVectorizedPlan
                 Groups[^1] = new();
             }
         }
+
+        /// <summary>Gets the source rows retained for exact overflow handling.</summary>
+        internal SqlRecord[]? Records { get; }
 
         /// <summary>Gets the filter output.</summary>
         internal int[] Selection { get; }
@@ -696,6 +695,11 @@ internal sealed partial class SqlVectorizedPlan
                 {
                     column?.Release();
                 }
+            }
+
+            if (Records is not null)
+            {
+                ArrayPool<SqlRecord>.Shared.Return(Records, clearArray: true);
             }
 
             if (Selection.Length != 0)
