@@ -8,13 +8,6 @@ namespace ReactiveDB;
 /// <remarks>The caller owns the array and must preserve its contents while the key is stored in an index. A temporary lookup key may reuse a probe array.</remarks>
 internal readonly struct IcebergEqualityKey : IEquatable<IcebergEqualityKey>
 {
-    /// <summary>Supported scalar and binary cell types.</summary>
-    private static readonly HashSet<Type> SupportedTypes =
-    [
-        typeof(string), typeof(byte[]), typeof(int), typeof(long), typeof(bool), typeof(decimal),
-        typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly), typeof(TimeOnly), typeof(TimeSpan), typeof(Guid),
-    ];
-
     /// <summary>The caller-owned cells, or null for the default empty key.</summary>
     private readonly object?[]? _values;
 
@@ -27,7 +20,7 @@ internal readonly struct IcebergEqualityKey : IEquatable<IcebergEqualityKey>
         ArgumentNullException.ThrowIfNull(values);
         foreach (var value in values)
         {
-            if (value is not null && !SupportedTypes.Contains(value.GetType()))
+            if (value is not (null or int or long or bool or string or byte[]) && !IsSupported(value))
             {
                 throw new NotSupportedException($"Iceberg equality deletes do not support cells of type '{value.GetType()}'.");
             }
@@ -83,7 +76,7 @@ internal readonly struct IcebergEqualityKey : IEquatable<IcebergEqualityKey>
                 }
                 else
                 {
-                    hash.Add(value);
+                    AddScalar(ref hash, value);
                 }
             }
         }
@@ -100,7 +93,70 @@ internal readonly struct IcebergEqualityKey : IEquatable<IcebergEqualityKey>
         int number => IntegerEquals(number, right),
         long number => IntegerEquals(number, right),
         byte[] bytes => right is byte[] otherBytes && bytes.AsSpan().SequenceEqual(otherBytes),
-        _ => Equals(left, right),
+        _ => ScalarEquals(left, right),
+    };
+
+    /// <summary>Validates the less common cells before any key is inserted.</summary>
+    /// <param name="value">Non-null cell.</param>
+    /// <returns>Whether this type has a defined equality representation.</returns>
+    private static bool IsSupported(object value) =>
+        value is DateOnly or TimeOnly or TimeSpan or Guid || DecimalCell(value).HasValue || TimestampCell(value).HasValue;
+
+    /// <summary>Compares exact values across physical encodings.</summary>
+    /// <param name="left">First cell.</param>
+    /// <param name="right">Second cell.</param>
+    /// <returns>Whether the logical values agree.</returns>
+    private static bool ScalarEquals(object? left, object? right)
+    {
+        if (DecimalCell(left) is { } number)
+        {
+            return DecimalCell(right) == number;
+        }
+
+        return TimestampCell(left) is { } timestamp ? TimestampCell(right) == timestamp : Equals(left, right);
+    }
+
+    /// <summary>Hashes the same canonical values used for equality without boxing them.</summary>
+    /// <param name="hash">Tuple hash builder.</param>
+    /// <param name="value">Physical cell.</param>
+    private static void AddScalar(ref HashCode hash, object? value)
+    {
+        if (DecimalCell(value) is { } number)
+        {
+            hash.Add(number);
+        }
+        else if (TimestampCell(value) is { } timestamp)
+        {
+            hash.Add(timestamp);
+        }
+        else
+        {
+            hash.Add(value);
+        }
+    }
+
+    /// <summary>Normalizes decimal encodings without floating-point conversion.</summary>
+    /// <param name="value">Physical value.</param>
+    /// <returns>The exact decimal or null for another type.</returns>
+    private static IcebergDecimal? DecimalCell(object? value) => value switch
+    {
+        decimal number => IcebergDecimal.From(number),
+        ExactDecimal number => IcebergDecimal.From(number),
+        AvroDecimal number => IcebergDecimal.From(number),
+        OrcDecimal number => IcebergDecimal.From(number),
+        _ => null,
+    };
+
+    /// <summary>Preserves precision and distinguishes local clocks from instants.</summary>
+    /// <param name="value">Physical value.</param>
+    /// <returns>Timestamp or null for another type.</returns>
+    private static NanosecondTimestamp? TimestampCell(object? value) => value switch
+    {
+        DateTime time => IcebergTimestamp.From(time),
+        DateTimeOffset time => IcebergTimestamp.From(time),
+        OrcTimestamp time => IcebergTimestamp.From(time),
+        NanosecondTimestamp time => time,
+        _ => null,
     };
 
     /// <summary>Compares an integer without allocating a promoted box.</summary>

@@ -42,7 +42,7 @@ within the wider R01–R24 review.
 
 ### Iceberg row deletes (R19)
 
-[Snapshot scans](IcebergHistory.md) apply v2 position deletes by partition, path, physical row and data sequence. The schema-aware overload applies equality deletes using a caller-supplied mapping from field IDs to column paths for each physical file. Descriptor-only traversal still rejects delete manifests. Automatic field mapping across all formats, cross-format logical type normalization and v3 deletion vectors remain open.
+[Snapshot scans](IcebergHistory.md) apply v2 position deletes by partition, path, physical row and data sequence. The schema-aware overload applies equality deletes using a caller-supplied mapping from field IDs to column paths for each physical file. Descriptor-only traversal still rejects delete manifests. Decimal comparisons preserve up to 38 digits across physical encodings. Timestamp comparisons preserve nanosecond precision and distinguish UTC instants from wall clocks. Automatic field mapping across formats, ambiguous writer time zones and v3 deletion vectors remain open.
 
 ### CSV dialects (R19)
 

@@ -112,6 +112,18 @@ maps each file path and stable field ID to its exact field-name components. The
 overload without a field resolver rejects equality deletes. See the Iceberg
 history guide for resolution rules and equality-delete limits.
 
+### Equality across file formats
+
+Equality deletes compare `decimal`, `ExactDecimal`, `AvroDecimal` and
+`OrcDecimal` by their normalized decimal value, up to 38 digits, without
+rounding. Timestamp comparisons preserve the distinction between UTC and
+unspecified `DateTime` values. `DateTimeOffset` values normalize to UTC;
+`NanosecondTimestamp` values retain their instant or naive clock identity.
+`OrcTimestamp` seconds are measured from 2015 and represent an instant, or a
+naive timestamp only when the writer timezone is `UTC`, `Etc/UTC` or `GMT`.
+Local `DateTime` values and unknown ORC writer timezones are rejected.
+`AvroNanoseconds` values without clock identity are unsupported.
+
 See [Iceberg history and data files](IcebergHistory.md) for resolver ownership,
 schema evolution limits and delete-file support.
 
