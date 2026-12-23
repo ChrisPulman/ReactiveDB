@@ -162,7 +162,7 @@ public sealed partial class RelationalDatabase(Func<DbConnection> connectionFact
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await using var source = new CatalogSource(CreateConnection);
+        await using var source = CreateCatalogSource();
         await using var command = source.CreateCommand(sql);
         RelationalSession.AddParameters(command, parameters);
         await foreach (var row in RelationalSession.RowsAsync(command, null, cancellationToken).ConfigureAwait(false))
@@ -185,7 +185,7 @@ public sealed partial class RelationalDatabase(Func<DbConnection> connectionFact
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await using var source = new CatalogSource(CreateConnection);
+        await using var source = CreateCatalogSource();
         await using var command = source.CreateCommand(sql);
         RelationalSession.AddParameters(command, parameters);
         await foreach (var row in RelationalSession.RowsAsync(command, null, project, cancellationToken).ConfigureAwait(false))
@@ -193,6 +193,10 @@ public sealed partial class RelationalDatabase(Func<DbConnection> connectionFact
             yield return row;
         }
     }
+
+    /// <summary>Creates a caller-owned source for adapter catalog commands.</summary>
+    /// <returns>A source using this database's connection factory.</returns>
+    internal CatalogSource CreateCatalogSource() => new(CreateConnection);
 
     /// <summary>Validates the factory contract before opening an owned connection.</summary>
     /// <param name="connection">Owned connection.</param>

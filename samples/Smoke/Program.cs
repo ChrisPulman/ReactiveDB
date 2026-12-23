@@ -15,6 +15,13 @@ if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
     return 1;
 }
 
+#if FULL_RELEASE
+if (!await Smoke.SqliteDiagnosticChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+#endif
+
 await Smoke.ParquetScanChecks.VerifyAsync().ConfigureAwait(false);
 
 var table = new Table<int, int>(static value => value);
