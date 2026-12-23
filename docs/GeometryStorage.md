@@ -22,6 +22,32 @@ SELECT ST_AsText(shape) FROM places WHERE id = 1;
 -- 'POINT (1 2)'
 ```
 
+The linear-referencing functions use the total XY length of a line. Fractions
+range from `0` at the start to `1` at the end. Interpolated coordinates
+preserve and interpolate Z and M ordinates when present.
+
+```sql
+SELECT ST_AsText(ST_LineInterpolatePoint(CAST('LINESTRING (0 0, 10 0)' AS GEOMETRY), 0.5));
+-- 'POINT (5 0)'
+
+SELECT ST_AsText(ST_LineSubstring(CAST('LINESTRING (0 0, 10 0)' AS GEOMETRY), 0.2, 0.8));
+-- 'LINESTRING (2 0, 8 0)'
+
+SELECT ST_LineLocatePoint(CAST('LINESTRING (0 0, 10 0)' AS GEOMETRY),
+                          CAST('POINT (7 3)' AS GEOMETRY));
+-- 0.7
+```
+
+`ST_LineLocatePoint` returns the fraction along the line closest to the point;
+if multiple locations are equally close, it returns the first. For an empty
+line, interpolation and substring return empty geometries of the appropriate
+type, while locate returns `NULL`. An empty search point also gives `NULL`.
+Equal substring fractions return a point. For a nonempty route of zero XY
+length, interpolation and substring return the first point and locate returns
+zero for any nonempty search point.
+Fractions outside `[0, 1]` and substring ranges with the start after the end
+are rejected.
+
 Geometry equality and ordering are structural. They compare shape kind,
 coordinate dimension, coordinate sequences and child geometries in
 lexicographic order. Component order is significant. This is a structural

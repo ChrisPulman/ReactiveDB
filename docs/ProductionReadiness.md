@@ -106,6 +106,10 @@ R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets
 
 [Geometry columns](GeometryStorage.md) use the bundled spatial.geometry codec
 at version 1. The type supports WKT assignment and structural comparison.
+After loading spatial, SQL can interpolate a route position, extract a
+section or locate the nearest point by fraction of planar line length.
+These operations preserve Z and M on geometry results. Geographic distances
+require a suitable projected coordinate system for these operations.
 Spatial functions require activation. Other extension domains, host registration
 and inspection of unavailable codecs remain open.
 
