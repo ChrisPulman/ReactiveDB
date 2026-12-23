@@ -367,6 +367,12 @@ recovery. Remote file providers remain open.
 
 [File queries](SqlFileQueries.md) expose local CSV, JSON, NDJSON and Parquet sources through an explicit directory grant. Queries support joins, ordered path lists, glob expansion, by-name unions and Hive partition columns. Schema discovery samples CSV and JSON inputs. File contents remain external to transaction snapshots. IO-10 remains open for broader scan options and optimizations.
 
+### Delta Lake transaction history (R19)
+
+[History streams](DeltaLakeHistory.md) read an inclusive range of retained JSON commits without
+opening Parquet data. Tests cover detached metadata, individual actions, bounded lines, fragmented
+reads, cancellation and early disposal. Checkpoint recovery and row-level change data remain open.
+
 ### Delta Lake partition reads (R19)
 
 The [Delta Lake reader](DeltaLakePartitions.md) restores typed columns from active log entries and filters files before opening Parquet data. Coverage includes replay across versions, malformed values, nulls and name collisions. Partition reads include isolated binary values, exact decimals through 38 digits and feature-gated unzoned timestamps. Checkpoint recovery, deletion vectors, column mapping and other reader features remain open.
