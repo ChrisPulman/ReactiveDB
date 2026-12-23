@@ -4,7 +4,7 @@
 
 ## Reading
 
-`ExcelWorkbook.ReadAsync` returns `IAsyncEnumerable<object?[]>`. Supply a readable, seekable XLSX stream. Omit the worksheet name or pass `null` to read the first sheet. Supply a name to select a sheet by its exact name. Cancellation is available with either choice.
+`ExcelWorkbook.ReadAsync` returns `IAsyncEnumerable<object?[]>`. Supply a readable XLSX stream. Omit the worksheet name or pass `null` to read the first sheet. Supply a name to select a sheet by its exact name. Cancellation is available with either choice.
 
 ```csharp
 using ReactiveDB;
@@ -26,7 +26,57 @@ The other forms are `ReadAsync(input)`, `ReadAsync(input, cancellationToken)` an
 
 The reader yields physical worksheet rows and preserves missing cell positions within a row as `null`. It does not synthesize missing worksheet rows. Cell values are strings, booleans, decimals, doubles or `null`. Shared strings and inline strings are supported. Formula cells expose their stored cached values without evaluating formulas. Date formatting does not convert numeric serial values to CLR date types.
 
-The reader rejects duplicate ZIP parts, more than 4,096 package entries and more than 128 MiB of total uncompressed package data. External worksheet relationships and XML DTDs are unsupported. These reader bounds also apply when reading a large workbook produced by the writer.
+The reader rejects duplicate ZIP parts, more than 4,096 package entries and more than 128 MiB of total uncompressed package data. External worksheet relationships and XML DTDs are unsupported. These reader bounds also apply when reading a large workbook produced by the writer. A forward-only input is supported, but ZIP reading buffers the workbook when the stream cannot seek. A seekable stream avoids that buffering.
+
+## Multiple worksheets
+
+`WriteSheetsAsync` writes an ordered list of `ExcelWorksheet` records, each pairing a sheet name with an `IAsyncEnumerable<object?[]>` row source. It accepts 1 through 4,092 worksheets. Names must follow the sheet-name rules below and be unique under ordinal case-insensitive comparison. The writer validates and snapshots the worksheet definitions before writing, then consumes each row source in order. It does not buffer every row.
+
+`ReadSheetNamesAsync` returns the names in workbook order without reading worksheet contents. `ReadAllAsync` returns `IAsyncEnumerable<ExcelSheetRow>`, where each row has a `SheetName` and a `Values` array. It yields physical rows in workbook order and supports shared strings. Empty sheets appear in name discovery but produce no rows. Both APIs validate the complete workbook sheet metadata and relationships before discovery completes or the first row is yielded. Invalid metadata can therefore fail an all-sheet read even if an earlier worksheet is valid.
+
+```csharp
+using ReactiveDB;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+
+public static class MultiSheetReport
+{
+    public static async Task RoundTripAsync(CancellationToken token)
+    {
+        ExcelWorksheet[] sheets =
+        [
+            new("North", Rows("North", 12)),
+            new("South", Rows("South", 8))
+        ];
+
+        await using (var output = File.Create("regions.xlsx"))
+        {
+            await ExcelWorkbook.WriteSheetsAsync(output, sheets, token);
+        }
+
+        await using var input = File.OpenRead("regions.xlsx");
+        var names = await ExcelWorkbook.ReadSheetNamesAsync(input, token);
+        Console.WriteLine(string.Join(", ", names));
+        input.Position = 0;
+        await foreach (var row in ExcelWorkbook.ReadAllAsync(input, token))
+        {
+            Console.WriteLine($"{row.SheetName}: {string.Join(", ", row.Values)}");
+        }
+    }
+
+    private static async IAsyncEnumerable<object?[]> Rows(string region, int count)
+    {
+        yield return new object?[] { "Region", "Count" };
+        await Task.Yield();
+        yield return new object?[] { region, count };
+    }
+}
+```
+
+The input and output streams remain caller-owned, including on cancellation or failure. Rewind a seekable input before another operation, as in the example. For a forward-only input, reopen it for each discovery or read operation.
 
 ## Writing
 
@@ -91,7 +141,7 @@ Strings beginning with `=`, `+`, `-` or `@` remain literal text. The writer does
 
 ## Limits and failures
 
-A worksheet supports at most 1,048,576 rows and 16,384 columns per row. Sheet names must contain a non-whitespace character and 1 through 31 UTF-16 code units, must contain valid XML characters, must exclude tabs, line breaks and `[]:*?/\` and must not begin or end with an apostrophe. Cell text must contain valid XML characters and no more than 32,767 UTF-16 code units. Unsupported CLR values, invalid text, non-finite floating-point values and exceeded limits are rejected.
+A worksheet supports at most 1,048,576 rows and 16,384 columns per row. Multi-sheet output supports 1 through 4,092 worksheets with names unique ignoring case. Sheet names must contain a non-whitespace character and 1 through 31 UTF-16 code units, must contain valid XML characters, must exclude tabs, line breaks and `[]:*?/\` and must not begin or end with an apostrophe. Cell text must contain valid XML characters and no more than 32,767 UTF-16 code units. Unsupported CLR values, invalid text, non-finite floating-point values and exceeded limits are rejected.
 
 Cancellation, source enumeration failures and output failures can occur after bytes have been written. Discard the partial output after any exception or cancellation. Successful completion of the awaited write is required before publishing or reading the workbook. The writer does not roll back destination bytes.
 

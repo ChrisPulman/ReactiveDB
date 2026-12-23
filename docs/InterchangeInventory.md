@@ -160,7 +160,7 @@ The optional Avro managed API reads and writes named record, enum and fixed refe
 The list below covers gaps in the full SQL contracts. Fixed-schema application table functions are available through [registered readers](application-table-extensions.md). Optional adapters have a separate API and validation scope.
 
 - External database connectors (PostgreSQL, MySQL, SQLite) and `ATTACH`/`DETACH` (`InterchangeUnsupported` / `ExtensionNotBundled`).
-- Avro, ORC, XLSX, Iceberg and Delta SQL sources (`ExtensionNotBundled`). The [Excel package](ExcelInterchange.md) reads named sheets and writes single-sheet XLSX workbooks through caller-owned streams. The separate [Avro package](AvroInterchange.md) supports streaming container import and export through its managed API. The [ORC package](OrcInterchange.md) reads uncompressed, zlib, Snappy, LZ4 and Zstandard files.
+- Avro, ORC, XLSX, Iceberg and Delta SQL sources (`ExtensionNotBundled`). The [Excel package](ExcelInterchange.md) discovers worksheets, reads one or all sheets and writes multi-sheet XLSX workbooks through caller-owned streams. The separate [Avro package](AvroInterchange.md) supports streaming container import and export through its managed API. The [ORC package](OrcInterchange.md) reads uncompressed, zlib, Snappy, LZ4 and Zstandard files.
 - Parquet decryption (encrypted files are rejected; see [ColumnarFormatInventory](ColumnarFormatInventory.md)).
 - The Arrow C Stream bridge.
 - Extend public scalar registration to vectors and add aggregate and table functions (EXT-04 to EXT-06).

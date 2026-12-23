@@ -13,7 +13,7 @@ using System.Xml.Linq;
 namespace ReactiveDB;
 
 /// <summary>Reads bounded XLSX packages without closing caller-owned streams.</summary>
-public static class ExcelWorkbook
+public static partial class ExcelWorkbook
 {
     /// <summary>Maximum package entry count.</summary>
     private const int MaximumEntries = 4_096;
@@ -103,34 +103,66 @@ public static class ExcelWorkbook
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentException.ThrowIfNullOrWhiteSpace(sheetName);
+        ValidateDestination(stream);
+        ValidateName(sheetName);
+        return WriteCoreAsync(stream, [new ExcelWorksheet(sheetName, rows)], cancellationToken);
+    }
+
+    /// <summary>Validates a caller-owned workbook destination.</summary>
+    /// <param name="stream">Destination stream.</param>
+    /// <exception cref="ArgumentException">The destination is not writable.</exception>
+    private static void ValidateDestination(Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
         if (!stream.CanWrite)
         {
             throw new ArgumentException("The destination must be writable.", nameof(stream));
         }
+    }
 
+    /// <summary>Validates a worksheet name.</summary>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <exception cref="ArgumentException">The worksheet name is invalid.</exception>
+    private static void ValidateName(string sheetName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sheetName);
         if (sheetName.Length > 31 || sheetName[0] == '\'' || sheetName[^1] == '\'' || sheetName.AsSpan().ContainsAny(Forbidden))
         {
             throw new ArgumentException("Invalid worksheet name.", nameof(sheetName));
         }
 
         _ = XmlConvert.VerifyXmlChars(sheetName);
-        return WriteCoreAsync(stream, rows, sheetName, cancellationToken);
     }
 
-    /// <summary>Writes worksheet data in bounded chunks.</summary>
+    /// <summary>Writes workbook metadata and each worksheet sequentially.</summary>
     /// <param name="stream">Destination.</param>
-    /// <param name="rows">Source rows.</param>
-    /// <param name="sheetName">Validated worksheet name.</param>
+    /// <param name="sheets">Validated worksheet sources.</param>
     /// <param name="cancellationToken">Export cancellation.</param>
     /// <returns>The asynchronous export.</returns>
     /// <exception cref="ArgumentException">The workbook input is invalid.</exception>
-    private static async Task WriteCoreAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName, CancellationToken cancellationToken)
+    private static async Task WriteCoreAsync(Stream stream, ExcelWorksheet[] sheets, CancellationToken cancellationToken)
     {
-        const int chunkSize = 8192;
         cancellationToken.ThrowIfCancellationRequested();
         await using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
-        await ExcelParts.WriteAsync(archive, sheetName, cancellationToken).ConfigureAwait(false);
-        var entry = archive.CreateEntry("xl/worksheets/sheet1.xml", CompressionLevel.Fastest);
+        await ExcelParts.WriteAsync(archive, sheets, cancellationToken).ConfigureAwait(false);
+        for (var index = 0; index < sheets.Length; index++)
+        {
+            var path = string.Create(CultureInfo.InvariantCulture, $"xl/worksheets/sheet{index + 1}.xml");
+            await WriteSheetAsync(archive, path, sheets[index].Rows, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Writes worksheet data in bounded chunks.</summary>
+    /// <param name="archive">Destination archive.</param>
+    /// <param name="path">Worksheet part path.</param>
+    /// <param name="rows">Source rows.</param>
+    /// <param name="cancellationToken">Export cancellation.</param>
+    /// <returns>The asynchronous export.</returns>
+    /// <exception cref="ArgumentException">The worksheet input is invalid.</exception>
+    private static async Task WriteSheetAsync(ZipArchive archive, string path, IAsyncEnumerable<object?[]> rows, CancellationToken cancellationToken)
+    {
+        const int chunkSize = 8192;
+        var entry = archive.CreateEntry(path, CompressionLevel.Fastest);
         await using var output = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var writer = new StreamWriter(output, Encoding.UTF8, chunkSize, leaveOpen: true);
         var buffer = new StringBuilder(chunkSize);
@@ -196,14 +228,22 @@ public static class ExcelWorkbook
         var relations = await LoadAsync(Entry(archive, "xl/_rels/workbook.xml.rels"), cancellationToken).ConfigureAwait(false);
         var relation = FindElement(relations.Descendants(), "Relationship", "Id", id)
             ?? throw new InvalidDataException("Worksheet relationship is missing.");
-        if ((string?)relation.Attribute("TargetMode") == "External")
-        {
-            throw new InvalidDataException("External worksheets are unsupported.");
-        }
-
-        var target = ResolveTarget((string?)relation.Attribute("Target") ?? string.Empty);
+        var target = ResolveWorksheet(archive, relation);
         var strings = await SharedStringsAsync(archive, cancellationToken).ConfigureAwait(false);
-        await using var input = await Entry(archive, target).OpenAsync(cancellationToken).ConfigureAwait(false);
+        await foreach (var row in ReadRowsAsync(target, (strings, cancellationToken)).ConfigureAwait(false))
+        {
+            yield return row;
+        }
+    }
+
+    /// <summary>Streams one worksheet using the archive's shared strings.</summary>
+    /// <param name="entry">Resolved worksheet.</param>
+    /// <param name="context">Shared strings and the combined cancellation token for this scan.</param>
+    /// <returns>Physical rows in order.</returns>
+    private static async IAsyncEnumerable<object?[]> ReadRowsAsync(ZipArchiveEntry entry, (string[] Strings, CancellationToken Token) context)
+    {
+        var (strings, cancellationToken) = context;
+        await using var input = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var reader = CreateReader(input);
         while (await reader.ReadAsync().ConfigureAwait(false))
         {
