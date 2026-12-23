@@ -48,7 +48,7 @@ remains open for broader CSV options and IO-09 for remote uploads.
 
 ### Worksheet ranges (R19)
 
-[Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Styles, formula evaluation and SQL workbook scans remain open.
+[Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Typed scans decode temporal number formats and explicit ISO dates. General style rendering, formula evaluation and SQL workbook scans remain open.
 
 ### Telemetry interpolation
 
@@ -88,7 +88,7 @@ query conformance work.
 
 ### Per-row window distances
 
-R19 adds [streaming XLSX export](ExcelInterchange.md) with literal text, typed numeric and Boolean cells, cancellation and worksheet bounds. Tests exercise XML relationships, escape sequences, reused input buffers and malformed values. Multi-sheet export validates descriptors before writing. Discovery and ordered row scans share worksheet resolution, and a workbook scan reads shared strings once. Styles, formula evaluation and SQL workbook scans remain open.
+R19 adds [streaming XLSX export](ExcelInterchange.md) with literal text, typed numeric and Boolean cells, cancellation and worksheet bounds. Tests exercise XML relationships, escape sequences, reused input buffers and malformed values. Multi-sheet export validates descriptors before writing. Discovery and ordered row scans share worksheet resolution, and a workbook scan reads shared strings once. Typed export writes date, clock, timestamp and duration serials with workbook styles. General style rendering, formula evaluation and SQL workbook scans remain open.
 
 R14 now covers [row-dependent window frames](WindowExpressions.md#row-dependent-window-frames), including repeated ordering keys, fractional numeric distances and interval columns. SQL-62 through SQL-64 in the [executable inventory](SqlConformance.md) pair results with invalid queries. `WindowVariableDifferentialTests` compares sums and counts with an independent scan of 291 rows across three partitions. Reopen tests exercise a stored view. This leaves the broader SQL inventory and R18 window vectorization open.
 
