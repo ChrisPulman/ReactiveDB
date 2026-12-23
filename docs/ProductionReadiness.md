@@ -337,6 +337,10 @@ multi-file pushdown.
 
 [Structured scans](LiveDatabases.md#scan-a-live-table) push projection, comparisons, ordering and row windows to SQLite, PostgreSQL, MySQL and SQL Server. The adapter tests check quoting, parameter binding, typed projection, cancellation and reader disposal. Verification against each supported server version remains open.
 
+### Live catalog discovery (R19)
+
+[Live metadata](LiveMetadata.md) covers schemas, views, triggers, index parts and foreign keys across the four live adapters. SQLite can also report table storage options and foreign-key violations. Provider fixtures verify command text and parameter binding. Server-version and permission matrices remain open.
+
 ### SQLite index seeks (R19)
 
 [Snapshot index seeks](SqliteIndexSeeks.md) support leading keys and inclusive ranges on explicit column indexes. Tests cover interior records, skipped branches, overflow payloads, cancellation and mixed storage classes. Automatic indexes, expression terms and custom collations remain outside this seek API. R19 remains open.

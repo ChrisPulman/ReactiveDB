@@ -49,6 +49,11 @@ internal static class LiveScanChecks
     /// <returns>Whether quoted SQL and projected fixture values match expectations.</returns>
     internal static async Task<bool> VerifyAsync()
     {
+        if (!await LiveMetadataChecks.VerifyAsync().ConfigureAwait(false))
+        {
+            return false;
+        }
+
         foreach (var dialect in Enum.GetValues<Adapter>())
         {
             if (!await CheckAsync(dialect).ConfigureAwait(false))
