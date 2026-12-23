@@ -64,7 +64,7 @@ public sealed class IntegerSetSqlTests
         var rows = await SqlIntegerSet.Execute(
             left,
             right,
-            ValueName,
+            [ValueName],
             SqlIntegerSet.Resolve(operation, all),
             EqualityComparer<Row>.Default,
             CancellationToken.None).ToArrayAsync();
@@ -88,7 +88,7 @@ public sealed class IntegerSetSqlTests
     {
         using var first = new CancellationTokenSource();
         using var second = new CancellationTokenSource();
-        var query = SqlIntegerSet.Execute(Rows(1), Rows(1), ValueName, IntegerSetOperation.Intersect, EqualityComparer<Row>.Default, first.Token);
+        var query = SqlIntegerSet.Execute(Rows(1), Rows(1), [ValueName], IntegerSetOperation.Intersect, EqualityComparer<Row>.Default, first.Token);
         var count = 0;
         await foreach (var row in query.WithCancellation(second.Token))
         {

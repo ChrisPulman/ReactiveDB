@@ -471,10 +471,13 @@ retain the row path. R18 remains open for the remaining operator matrix.
 [Integer batch sets](IntegerBatchSets.md) support distinct and duplicate-preserving
 union, intersection and difference with selection and validity masks. The
 [ordered comparisons](../tests/ReactiveDB.Tests/IntegerSetDifferentialTests.cs)
-use independent row operations. SQL combines aligned single-column INTEGER
-rows using the same membership and count rules. It switches to the general
-comparer on a runtime type change. SQL still streams rows and uses concatenation
-for UNION ALL. Multi-column batch execution and spilling remain open.
+use independent row operations. [Composite tests](../tests/ReactiveDB.Tests/IntegerSetWideDifferentialTests.cs)
+compare whole nullable rows across batch boundaries. Two-column batches use
+inline pair keys. Wider batches probe stored keys with reusable spans.
+SQL can use integer keys when all aligned columns are INTEGER with unique
+labels. It switches to the general comparer on a runtime type change. SQL
+still streams rows and uses concatenation for UNION ALL. End-to-end columnar
+SQL execution, mixed-type batches and spilling remain open.
 
 ### Filtered aggregate batches
 

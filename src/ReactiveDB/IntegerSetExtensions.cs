@@ -10,7 +10,7 @@ namespace ReactiveDB;
 public static class IntegerSetExtensions
 {
     /// <summary>Maximum logical rows processed per output block.</summary>
-    private const int Capacity = 2048;
+    internal const int Capacity = 2048;
 
     /// <summary>Provides set operations on a left operand.</summary>
     /// <param name="left">First batch sequence.</param>
@@ -33,6 +33,60 @@ public static class IntegerSetExtensions
             ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)operation, (uint)IntegerSetOperation.ExceptAll, nameof(operation));
             return Execute(left, right, operation, cancellationToken);
         }
+    }
+
+    /// <summary>Copies only the selected lanes into an exact-size output.</summary>
+    /// <param name="input">Borrowed source.</param>
+    /// <param name="offset">Logical starting position.</param>
+    /// <param name="accepted">Selected lanes relative to the starting position.</param>
+    /// <param name="count">Population of the selected lanes.</param>
+    /// <returns>Owned values and an optional validity mask.</returns>
+    internal static IntegerBatch Compact(in IntegerBatch input, int offset, ReadOnlySpan<ulong> accepted, int count)
+    {
+        var values = new int[count];
+        ulong[]? mask = null;
+        var output = 0;
+        for (var word = 0; word < accepted.Length; word++)
+        {
+            var bits = accepted[word];
+            while (bits != 0)
+            {
+                var position = (word * IntegerBatch.BitsPerWord) + System.Numerics.BitOperations.TrailingZeroCount(bits);
+                var key = Key(input, offset + position);
+                if (key == long.MinValue)
+                {
+                    if (mask is null)
+                    {
+                        mask = new ulong[((count - 1) / IntegerBatch.BitsPerWord) + 1];
+                        mask.AsSpan().Fill(ulong.MaxValue);
+                    }
+
+                    mask[output / IntegerBatch.BitsPerWord] &= ~(1UL << (output % IntegerBatch.BitsPerWord));
+                }
+                else
+                {
+                    values[output] = (int)key;
+                }
+
+                output++;
+                bits &= bits - 1;
+            }
+        }
+
+        return new(values, mask is null ? (ReadOnlyMemory<ulong>?)null : mask, null);
+    }
+
+    /// <summary>Resolves a logical position to an integer or a distinct null sentinel.</summary>
+    /// <param name="input">Source batch.</param>
+    /// <param name="index">Logical position.</param>
+    /// <returns>Comparable key.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static long Key(in IntegerBatch input, int index)
+    {
+        var row = input.Selection is { } selection ? selection.Span[index] : index;
+        return input.Validity is { } mask && (mask.Span[row / IntegerBatch.BitsPerWord] & (1UL << (row % IntegerBatch.BitsPerWord))) == 0
+            ? long.MinValue
+            : input.Values.Span[row];
     }
 
     /// <summary>Builds the right index when required and streams eligible rows.</summary>
@@ -113,59 +167,5 @@ public static class IntegerSetExtensions
         }
 
         return count == 0 ? default : Compact(input, offset, accepted[..(((length - 1) / IntegerBatch.BitsPerWord) + 1)], count);
-    }
-
-    /// <summary>Copies only the selected lanes into an exact-size output.</summary>
-    /// <param name="input">Borrowed source.</param>
-    /// <param name="offset">Logical starting position.</param>
-    /// <param name="accepted">Selected lanes relative to the starting position.</param>
-    /// <param name="count">Population of the selected lanes.</param>
-    /// <returns>Owned values and an optional validity mask.</returns>
-    private static IntegerBatch Compact(in IntegerBatch input, int offset, ReadOnlySpan<ulong> accepted, int count)
-    {
-        var values = new int[count];
-        ulong[]? mask = null;
-        var output = 0;
-        for (var word = 0; word < accepted.Length; word++)
-        {
-            var bits = accepted[word];
-            while (bits != 0)
-            {
-                var position = (word * IntegerBatch.BitsPerWord) + System.Numerics.BitOperations.TrailingZeroCount(bits);
-                var key = Key(input, offset + position);
-                if (key == long.MinValue)
-                {
-                    if (mask is null)
-                    {
-                        mask = new ulong[((count - 1) / IntegerBatch.BitsPerWord) + 1];
-                        mask.AsSpan().Fill(ulong.MaxValue);
-                    }
-
-                    mask[output / IntegerBatch.BitsPerWord] &= ~(1UL << (output % IntegerBatch.BitsPerWord));
-                }
-                else
-                {
-                    values[output] = (int)key;
-                }
-
-                output++;
-                bits &= bits - 1;
-            }
-        }
-
-        return new(values, mask is null ? (ReadOnlyMemory<ulong>?)null : mask, null);
-    }
-
-    /// <summary>Resolves a logical position to an integer or a distinct null sentinel.</summary>
-    /// <param name="input">Source batch.</param>
-    /// <param name="index">Logical position.</param>
-    /// <returns>Comparable key.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static long Key(in IntegerBatch input, int index)
-    {
-        var row = input.Selection is { } selection ? selection.Span[index] : index;
-        return input.Validity is { } mask && (mask.Span[row / IntegerBatch.BitsPerWord] & (1UL << (row % IntegerBatch.BitsPerWord))) == 0
-            ? long.MinValue
-            : input.Values.Span[row];
     }
 }

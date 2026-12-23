@@ -10,7 +10,7 @@ namespace ReactiveDB;
 /// <param name="name">The projected column name.</param>
 /// <param name="operation">The set operation to perform.</param>
 /// <param name="comparer">The row comparer used after promotion.</param>
-internal sealed class SqlIntegerSetState(string name, IntegerSetOperation operation, IEqualityComparer<Row> comparer)
+internal sealed class SqlIntegerSetState(string name, IntegerSetOperation operation, IEqualityComparer<Row> comparer) : ISqlIntegerSetTracker
 {
     /// <summary>Integer keys and nulls before promotion.</summary>
     private readonly SetKeyState<long> _integers = new(operation, null);
@@ -20,7 +20,7 @@ internal sealed class SqlIntegerSetState(string name, IntegerSetOperation operat
 
     /// <summary>Adds a right operand row to the operation state.</summary>
     /// <param name="row">The right operand row.</param>
-    internal void AddRight(Row row)
+    public void AddRight(Row row)
     {
         if (operation == IntegerSetOperation.UnionAll)
         {
@@ -46,7 +46,7 @@ internal sealed class SqlIntegerSetState(string name, IntegerSetOperation operat
     /// <summary>Determines whether an input row belongs in the result and updates operation state.</summary>
     /// <param name="row">The input row.</param>
     /// <returns>Whether to emit the row.</returns>
-    internal bool Accept(Row row)
+    public bool Accept(Row row)
     {
         if (operation == IntegerSetOperation.UnionAll)
         {

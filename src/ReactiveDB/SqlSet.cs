@@ -53,9 +53,9 @@ internal static class SqlSet
         }
 
         var comparer = new RowComparer(names, plan.Origin.Collations);
-        if (SqlVectorization.Enabled && names.Length == 1 && plan.Origin.CastTypes?[0] == "INTEGER")
+        if (SqlVectorization.Enabled && SqlIntegerSet.Supports(names, plan.Origin.CastTypes))
         {
-            return new(names, SqlIntegerSet.Execute(first, second, names[0], kind, comparer, cancellationToken), plan.Origin);
+            return new(names, SqlIntegerSet.Execute(first, second, names, kind, comparer, cancellationToken), plan.Origin);
         }
 
         var rows = kind switch

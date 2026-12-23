@@ -10,10 +10,38 @@ namespace ReactiveDB;
 /// <summary>Executes integer set operations while preserving their source rows.</summary>
 internal static class SqlIntegerSet
 {
+    /// <summary>Checks aligned declarations and unambiguous column names.</summary>
+    /// <param name="names">Output labels.</param>
+    /// <param name="types">Common SQL declarations.</param>
+    /// <returns>Whether the projection can use integer keys.</returns>
+    internal static bool Supports(string[] names, string?[]? types)
+    {
+        if (names.Length == 0 || types?.Length != names.Length)
+        {
+            return false;
+        }
+
+        if (names.Length == 1)
+        {
+            return types[0] == "INTEGER";
+        }
+
+        var seen = new HashSet<string>(names.Length, StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < names.Length; index++)
+        {
+            if (types[index] != "INTEGER" || !seen.Add(names[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Combines integer projections using streaming set state.</summary>
     /// <param name="left">Left operand rows.</param>
     /// <param name="right">Right operand rows.</param>
-    /// <param name="name">The integer projection name.</param>
+    /// <param name="names">The aligned integer projection names.</param>
     /// <param name="operation">The set or multiset operation.</param>
     /// <param name="comparer">Fallback row equality policy.</param>
     /// <param name="cancellationToken">Scan cancellation.</param>
@@ -21,13 +49,15 @@ internal static class SqlIntegerSet
     internal static async IAsyncEnumerable<Row> Execute(
         IAsyncEnumerable<Row> left,
         IAsyncEnumerable<Row> right,
-        string name,
+        string[] names,
         IntegerSetOperation operation,
         IEqualityComparer<Row> comparer,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var state = new SqlIntegerSetState(name, operation, comparer);
+        ISqlIntegerSetTracker state = names.Length == 1
+            ? new SqlIntegerSetState(names[0], operation, comparer)
+            : new SqlIntegerSetColumns(names, operation, comparer);
         var union = operation is IntegerSetOperation.Union or IntegerSetOperation.UnionAll;
         if (!union)
         {
@@ -40,29 +70,17 @@ internal static class SqlIntegerSet
             cancellationToken.ThrowIfCancellationRequested();
         }
 
-        await foreach (var row in left.WithCancellation(cancellationToken).ConfigureAwait(false))
+        var source = union ? left.Concat(right) : left;
+        await foreach (var row in source.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (state.Accept(row))
+            if (operation == IntegerSetOperation.UnionAll || state.Accept(row))
             {
                 yield return row;
             }
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        if (union)
-        {
-            await foreach (var row in right.WithCancellation(cancellationToken).ConfigureAwait(false))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (state.Accept(row))
-                {
-                    yield return row;
-                }
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-        }
     }
 
     /// <summary>Resolves a SQL set operator to its integer execution mode.</summary>
