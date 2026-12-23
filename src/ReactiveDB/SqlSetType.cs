@@ -69,7 +69,7 @@ internal static class SqlSetType
     /// <returns>Conversion to the shared representation.</returns>
     internal static Func<object, object?> Converter(string target)
     {
-        if (target.EndsWith(']') || SqlSetMap.IsMap(target))
+        if (target.EndsWith(']') || SqlSetMap.IsMap(target) || SqlSetStruct.IsUnion(target))
         {
             return new SqlColumn($"item {SqlOrigin.Resolve(target)}", [], [], 0, true).ConvertValue;
         }
@@ -121,7 +121,7 @@ internal static class SqlSetType
     /// <returns>Whether implicit promotion is permitted.</returns>
     private static bool Compatible(string left, string right)
     {
-        if (left.EndsWith(']') || SqlSetStruct.IsStruct(left) || SqlSetMap.IsMap(left))
+        if (left.EndsWith(']') || SqlSetStruct.IsStruct(left) || SqlSetMap.IsMap(left) || SqlSetStruct.IsUnion(left))
         {
             return true;
         }
@@ -141,7 +141,13 @@ internal static class SqlSetType
     /// <returns>Shared type when known.</returns>
     private static string? Fields(string left, string right)
     {
-        if (SqlSetStruct.IsStruct(left) && SqlSetStruct.IsStruct(right))
+        var tagged = SqlSetStruct.IsUnion(left);
+        if (tagged != SqlSetStruct.IsUnion(right))
+        {
+            return null;
+        }
+
+        if (tagged || (SqlSetStruct.IsStruct(left) && SqlSetStruct.IsStruct(right)))
         {
             return SqlSetStruct.Common(left, right);
         }

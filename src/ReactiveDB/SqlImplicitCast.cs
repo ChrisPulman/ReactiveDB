@@ -78,18 +78,64 @@ internal static class SqlImplicitCast
     /// <returns>Whether conversion is implicit.</returns>
     private static bool Composite(string source, string target)
     {
-        var sourceMap = SqlSetMap.IsMap(source);
-        var targetMap = SqlSetMap.IsMap(target);
-        if (sourceMap || targetMap)
+        var sourceUnion = SqlSetStruct.IsUnion(source);
+        var targetUnion = SqlSetStruct.IsUnion(target);
+        if (sourceUnion || targetUnion)
         {
-            return sourceMap && targetMap && Map(source, target);
+            return sourceUnion && targetUnion && Structure(source, target, true);
         }
 
+        var sourceMap = SqlSetMap.IsMap(source);
+        var targetMap = SqlSetMap.IsMap(target);
+        return sourceMap || targetMap ? sourceMap && targetMap && Map(source, target) : RecordOrScalar(source, target);
+    }
+
+    /// <summary>Checks struct and tuple children before scalar compatibility.</summary>
+    /// <param name="source">Source declaration.</param>
+    /// <param name="target">Target declaration.</param>
+    /// <returns>Whether conversion is implicit.</returns>
+    private static bool RecordOrScalar(string source, string target)
+    {
         var sourceStruct = SqlSetStruct.IsStruct(source);
         var targetStruct = SqlSetStruct.IsStruct(target);
-        return sourceStruct || targetStruct
-            ? sourceStruct && targetStruct && Structure(source, target)
-            : Scalar(source, target);
+        if (sourceStruct || targetStruct)
+        {
+            return sourceStruct && targetStruct && Structure(source, target, false);
+        }
+
+        var sourceTuple = IsTuple(source);
+        var targetTuple = IsTuple(target);
+        return sourceTuple || targetTuple ? sourceTuple && targetTuple && Tuple(source, target) : Scalar(source, target);
+    }
+
+    /// <summary>Recognizes a positional tuple declaration.</summary>
+    /// <param name="declaration">Validated declaration.</param>
+    /// <returns>Whether the declaration is a tuple.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool IsTuple(string declaration) => declaration.StartsWith("TUPLE", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Checks positional tuple children recursively.</summary>
+    /// <param name="source">Source tuple declaration.</param>
+    /// <param name="target">Target tuple declaration.</param>
+    /// <returns>Whether every corresponding element is implicitly convertible.</returns>
+    private static bool Tuple(string source, string target)
+    {
+        var left = SqlGrammar.Split(source[(source.IndexOf('(') + 1)..^1]);
+        var right = SqlGrammar.Split(target[(target.IndexOf('(') + 1)..^1]);
+        if (left.Length != right.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < left.Length; index++)
+        {
+            if (!Allows(left[index], right[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Checks both map child declarations recursively.</summary>
@@ -140,15 +186,16 @@ internal static class SqlImplicitCast
         return Allows(source[..sourceOpen], target[..targetOpen]);
     }
 
-    /// <summary>Checks equally sized named records recursively.</summary>
-    /// <param name="source">Source struct.</param>
-    /// <param name="target">Target struct.</param>
+    /// <summary>Checks named records recursively, optionally allowing extra target members.</summary>
+    /// <param name="source">Source record.</param>
+    /// <param name="target">Target record.</param>
+    /// <param name="allowExtra">Whether the target may have additional members.</param>
     /// <returns>Whether conversion is implicit.</returns>
-    private static bool Structure(string source, string target)
+    private static bool Structure(string source, string target, bool allowExtra)
     {
         var left = Fields(source);
         var right = Fields(target);
-        if (left.Count != right.Count)
+        if (!allowExtra && left.Count != right.Count)
         {
             return false;
         }

@@ -70,6 +70,8 @@ if (!await Smoke.PortableChecks.VerifyTextAsync(database.Current).ConfigureAwait
     return 1;
 }
 
+await Smoke.TaggedUnionChecks.VerifyAsync().ConfigureAwait(false);
+
 var numbers = new TableDefinition<int, int>("numbers", static id => id)
     .WithKeyColumn("id", static id => id)
     .WithRowFactory(static values => (int)values["id"]!);

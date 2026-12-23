@@ -54,7 +54,7 @@ internal sealed class SqlUnionType(SqlColumn[] fields)
 
         try
         {
-            return new SqlUnion.Value(field.Name, field.ConvertValue(member));
+            return new SqlUnion.Value(field.Name, field.ConvertValue(member)) { Members = _fields };
         }
         catch (FormatException error)
         {

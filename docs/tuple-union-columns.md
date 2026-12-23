@@ -27,7 +27,7 @@ SELECT union_tag(choice), union_extract(choice, 'S') FROM events WHERE id = 1;
 -- 's', 'text'
 ```
 
-Member names are matched without regard to case. Values stored in a declared union use the spelling of the member in the declaration as their canonical tag. Extracting a different tag raises a conversion error.
+Member names are matched without regard to case. Values stored in a declared union use the spelling of the member in the declaration as their canonical tag. Extracting a declared but inactive member returns NULL. An unknown member on a non-null union raises a conversion error. See [tagged unions](TaggedUnions.md) for result declarations and common-type promotion.
 
 ## Nulls
 
@@ -62,10 +62,10 @@ SELECT TRY_CAST(ROW('bad', 'seven') AS TUPLE(INTEGER, VARCHAR));
 -- NULL
 ```
 
-An unknown union tag, an invalid child value, or a tuple with the wrong number of positions fails conversion with `FormatException`. A failed write is rejected atomically. `TRY_CAST` returns null for a failed conversion. `CAST` reports the conversion error. The union scalar functions also reject invalid arguments and mismatched extraction tags.
+An unknown union tag, an invalid child value, or a tuple with the wrong number of positions fails conversion with `FormatException`. A failed write is rejected atomically. `TRY_CAST` returns null for a failed conversion. `CAST` reports the conversion error. The union scalar functions also reject invalid arguments and unknown extraction names on non-null unions.
 
 ```sql
--- These statements fail because of tuple length, an unknown tag and an inactive tag.
+-- These statements fail because of tuple length, an unknown tag and an unknown member.
 INSERT INTO events VALUES (5, ROW(1), union_value(i := 1));
 INSERT INTO events VALUES (6, ROW(1, 'one'), union_value(other := 1));
 SELECT union_extract(union_value(i := 1), 's');
