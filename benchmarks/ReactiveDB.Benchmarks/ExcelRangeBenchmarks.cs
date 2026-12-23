@@ -30,7 +30,7 @@ public class ExcelRangeBenchmarks
     /// <summary>Exclusive selected column boundary.</summary>
     private const int ColumnEnd = 5;
 
-    /// <summary>Encoded single-sheet workbook shared by both scans.</summary>
+    /// <summary>Encoded single-sheet workbook shared by all scans.</summary>
     private byte[] _workbook = [];
 
     /// <summary>Produces deterministic numeric worksheet cells.</summary>
@@ -50,7 +50,7 @@ public class ExcelRangeBenchmarks
         }
     }
 
-    /// <summary>Creates the workbook and checks both selected-rectangle checksums independently.</summary>
+    /// <summary>Creates the workbook and checks all selected-rectangle checksums independently.</summary>
     /// <returns>Setup completion.</returns>
     /// <exception cref="InvalidOperationException">Selected worksheet values differ.</exception>
     [GlobalSetup]
@@ -68,7 +68,7 @@ public class ExcelRangeBenchmarks
             }
         }
 
-        if (await FullScan() != expected || await RangeScan() != expected)
+        if (await FullScan() != expected || await EarlyStop() != expected || await RangeScan() != expected)
         {
             throw new InvalidOperationException("Unexpected Excel rectangle checksum.");
         }
@@ -77,7 +77,37 @@ public class ExcelRangeBenchmarks
     /// <summary>Decodes all physical rows and selects the rectangle while consuming the scan.</summary>
     /// <returns>Selected cell checksum.</returns>
     [Benchmark(Baseline = true)]
-    public async Task<long> FullScan()
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task<long> FullScan() => ScanAsync(false);
+
+    /// <summary>Stops the ordinary reader after the last selected physical row of this dense worksheet.</summary>
+    /// <returns>Selected cell checksum.</returns>
+    [Benchmark]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task<long> EarlyStop() => ScanAsync(true);
+
+    /// <summary>Decodes only the equivalent C17:E32 rectangle.</summary>
+    /// <returns>Selected cell checksum.</returns>
+    [Benchmark]
+    public async Task<long> RangeScan()
+    {
+        await using var stream = new MemoryStream(_workbook, writable: false);
+        long sum = 0;
+        await foreach (var row in ExcelWorkbook.ReadRangeAsync(stream, "C17:E32", CancellationToken.None))
+        {
+            foreach (var value in row)
+            {
+                sum += Convert.ToInt64(value, CultureInfo.InvariantCulture);
+            }
+        }
+
+        return sum;
+    }
+
+    /// <summary>Reads complete rows and selects the requested columns in the consumer.</summary>
+    /// <param name="stopAtEnd">Whether to stop at the last selected physical row.</param>
+    /// <returns>Selected cell checksum.</returns>
+    private async Task<long> ScanAsync(bool stopAtEnd)
     {
         await using var stream = new MemoryStream(_workbook, writable: false);
         var rowIndex = 0;
@@ -94,23 +124,10 @@ public class ExcelRangeBenchmarks
             {
                 sum += Convert.ToInt64(row[column], CultureInfo.InvariantCulture);
             }
-        }
 
-        return sum;
-    }
-
-    /// <summary>Decodes only the equivalent C17:E32 rectangle.</summary>
-    /// <returns>Selected cell checksum.</returns>
-    [Benchmark]
-    public async Task<long> RangeScan()
-    {
-        await using var stream = new MemoryStream(_workbook, writable: false);
-        long sum = 0;
-        await foreach (var row in ExcelWorkbook.ReadRangeAsync(stream, "C17:E32", CancellationToken.None))
-        {
-            foreach (var value in row)
+            if (stopAtEnd && rowIndex == LastRow)
             {
-                sum += Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                break;
             }
         }
 

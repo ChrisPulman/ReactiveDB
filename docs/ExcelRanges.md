@@ -21,3 +21,15 @@ Physical row coordinates use the row's `r` attribute, or the previous row number
 The worksheet is scanned to locate the requested rows, and cell payloads outside the selected range are not decoded. Reading stops after the last selected row, so later malformed rows are not examined. There is no total-cell limit for a requested rectangle. Output is produced one fixed-width row at a time, but a wide range allocates a wide array for each row and a tall range can require substantial time and output. Existing workbook package limits still apply. Workbook metadata and the shared string table are read before the first result.
 
 Enumeration can fail after earlier rows have been delivered because of malformed selected content, invalid examined coordinates, I/O failure or cancellation. Stage results before publishing them if an application requires an all-or-nothing import.
+
+## Measuring range reads
+
+Run `dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter '*ExcelRangeBenchmarks*' --inProcess --warmupCount 5 --iterationCount 8 --iterationTime 500`. Setup verifies each checksum for C17:E32 on a dense, 4,096-row worksheet with 16 numeric columns.
+
+| Reader | Mean | Allocated |
+| --- | ---: | ---: |
+| Read every physical row | 46.20 ms | 27,402 KiB |
+| Read complete rows through row 32 | 446 µs | 525 KiB |
+| Project C17:E32 | 290 µs | 383 KiB |
+
+These local Windows x64 .NET 10 measurements exclude disk I/O. The early stop is valid for this dense fixture. On sparse sheets the physical row count can differ from the row coordinate. Reading a rectangle near the end still requires scanning the preceding XML.
