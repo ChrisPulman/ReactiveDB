@@ -16,7 +16,7 @@ Track the remaining release blockers in the [production readiness checklist](doc
 
 ![ReactiveDB workflow](branding/ReactiveDB-overview.svg)
 
-[Install](#installation) · [Quick start](#getting-started) · [Database files](#file-backed-databases) · [API guide](#api-guide) · [SQL examples](#more-sql-examples)
+[Install](#installation) · [Quick start](#getting-started) · [Database files](#file-backed-databases) · [API guide](#api-guide) · [SQL examples](#more-sql-examples) · [Desktop application](#desktop-application)
 
 ## Installation
 
@@ -421,6 +421,14 @@ The optional `ReactiveDB.Avro` package reads and writes Avro object container fi
 ## Live databases
 
 The [optional live adapters](docs/LiveDatabases.md) support parameterized commands, streaming queries and transactions over application-supplied SQLite, PostgreSQL, MySQL and SQL Server providers. Use the SQLite adapter to import live rows into typed tables. These development projects are separate from the core package.
+
+## Desktop application
+
+[ReactiveDB.UI](docs/ReactiveDBUI.md) creates, queries and maintains `.dbrx` databases and works with every adapter on Windows, Linux and macOS:
+
+```bash
+dotnet run --project apps/ReactiveDB.UI -f net11.0
+```
 
 ## SQLite snapshot queries and migration
 
