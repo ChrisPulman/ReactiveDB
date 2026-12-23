@@ -65,12 +65,13 @@ public sealed class CollectionSequenceDeclarationTests
 
     /// <summary>Checks slice metadata for fixed, variable and dynamic sources.</summary>
     /// <param name="source">Source declaration.</param>
-    /// <param name="expected">Expected variable collection declaration.</param>
+    /// <param name="expected">Expected slice declaration.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("INTEGER[4]", "INTEGER[]")]
     [Arguments("VARCHAR[]", "VARCHAR[]")]
-    [Arguments("VARCHAR", null)]
+    [Arguments("VARCHAR", "VARCHAR")]
+    [Arguments("INTEGER", null)]
     [Arguments(null, null)]
     public async Task SliceSources(string? source, string? expected)
     {

@@ -193,7 +193,7 @@ internal static class SqlList
         }
 
         return name is "LIST_EXTRACT" or "LIST_ELEMENT" or "ARRAY_EXTRACT"
-            ? SqlCollectionDeclaration.Element(args[0])
+            ? SqlCollectionDeclaration.ExtractDeclaration(args[0])
             : ExtensionBinaryDeclaration(name, args);
     }
 
@@ -491,7 +491,7 @@ internal static class SqlList
     }
 
     /// <summary>Uses one-based indices with negative positions measured from the end.</summary>
-    /// <param name="source">Input list.</param>
+    /// <param name="source">Input list or text.</param>
     /// <param name="position">Requested index.</param>
     /// <returns>The element or null for a missing index.</returns>
     private static object? Extract(object? source, object? position)
@@ -499,6 +499,11 @@ internal static class SqlList
         if (source is null || position is null)
         {
             return null;
+        }
+
+        if (source is string text)
+        {
+            return SqlTextSlice.Extract(text, Convert.ToInt64(position, CultureInfo.InvariantCulture));
         }
 
         var list = List(source);

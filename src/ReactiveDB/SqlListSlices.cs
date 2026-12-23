@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Collections;
 using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -48,6 +47,11 @@ internal static class SqlListSlices
             throw new FormatException($"Invalid arguments for {name}.");
         }
 
+        if (slice)
+        {
+            return SqlSlice.Bind(args[0], args[1], args[Two], args.Count == four ? args[Three] : null);
+        }
+
         Func<T, object?> read = row =>
         {
             var values = new object?[args.Count];
@@ -58,21 +62,15 @@ internal static class SqlListSlices
 
             return Evaluate(name, values);
         };
-        return SqlDeclaredReader<T>.Bind(read, Declaration(slice, args));
+        return SqlDeclaredReader<T>.Bind(read, Declaration(args));
     }
 
     /// <summary>Determines collection metadata without evaluating argument readers.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
-    /// <param name="slice">Whether this is a slice.</param>
     /// <param name="args">Bound argument readers.</param>
     /// <returns>A variable list declaration, or null for dynamic inputs.</returns>
-    private static string? Declaration<T>(bool slice, List<Func<T, object?>> args)
+    private static string? Declaration<T>(List<Func<T, object?>> args)
     {
-        if (slice)
-        {
-            return SqlCollectionDeclaration.List(args[0]);
-        }
-
         if (args.Count == Three && SqlTypeInspection.Declaration(args[Two]) == "INTERVAL")
         {
             return TemporalDeclaration(SqlTypeInspection.Declaration(args[0]), SqlTypeInspection.Declaration(args[1]));
@@ -122,52 +120,20 @@ internal static class SqlListSlices
             return null;
         }
 
-        var slice = IsSlice(name);
-        if (IsTemporal(slice, args[0]))
+        if (args[0] is DateOnly or DateTime or DateTimeOffset or SqlExtendedTemporal)
         {
             return SqlTemporalSeries.Materialize(args, name == GenerateSeries);
         }
 
-        var stepIndex = slice ? Three : Two;
-        var step = args.Length > stepIndex ? Convert.ToInt64(args[stepIndex], CultureInfo.InvariantCulture) : 1L;
+        var step = args.Length > Two ? Convert.ToInt64(args[Two], CultureInfo.InvariantCulture) : 1L;
         if (step == 0)
         {
             throw new FormatException("Step must not be zero.");
         }
 
-        if (slice)
-        {
-            return Slice(args, step);
-        }
-
         var first = args.Length == 1 ? 0L : Convert.ToInt64(args[0], CultureInfo.InvariantCulture);
         var last = Convert.ToInt64(args[args.Length == 1 ? 0 : 1], CultureInfo.InvariantCulture);
-        return Materialize(first, last, step, name == GenerateSeries, null);
-    }
-
-    /// <summary>Identifies scalar temporal sequences.</summary>
-    /// <param name="slice">Slice flag.</param>
-    /// <param name="value">First endpoint.</param>
-    /// <returns>Whether temporal binding applies.</returns>
-    private static bool IsTemporal(bool slice, object? value) => !slice && value is DateOnly or DateTime or DateTimeOffset or SqlExtendedTemporal;
-
-    /// <summary>Normalizes slice bounds.</summary>
-    /// <param name="args">Values.</param>
-    /// <param name="step">Stride.</param>
-    /// <returns>Copy.</returns>
-    private static ReadOnlyCollection<object?> Slice(object?[] args, long step)
-    {
-        var list = SqlList.List(args[0]!);
-        if (list.Count == 0)
-        {
-            return Array.AsReadOnly(Array.Empty<object?>());
-        }
-
-        var start = Index(args[1]!, list.Count);
-        var end = Index(args[Two]!, list.Count);
-        start = Math.Clamp(start, step > 0 ? 1 : 0, list.Count + (step > 0 ? 1L : 0L));
-        end = Math.Clamp(end, step > 0 ? 0 : 1, list.Count);
-        return Materialize(start, end, step, true, list);
+        return Materialize(first, last, step, name == GenerateSeries);
     }
 
     /// <summary>Copies values until the endpoint or integer boundary.</summary>
@@ -175,14 +141,13 @@ internal static class SqlListSlices
     /// <param name="end">Last.</param>
     /// <param name="step">Stride.</param>
     /// <param name="inclusive">Include endpoint.</param>
-    /// <param name="list">Optional source.</param>
     /// <returns>Result.</returns>
-    private static ReadOnlyCollection<object?> Materialize(long start, long end, long step, bool inclusive, IList? list)
+    private static ReadOnlyCollection<object?> Materialize(long start, long end, long step, bool inclusive)
     {
         var result = new List<object?>(Length(start, end, step, inclusive));
         for (var value = (Int128)start; Within(value, end, step, inclusive); value += step)
         {
-            result.Add(list is null ? (long)value : list[(int)value - 1]);
+            result.Add((long)value);
         }
 
         return result.AsReadOnly();
@@ -232,15 +197,5 @@ internal static class SqlListSlices
         }
 
         return step > 0 ? value < end : value > end;
-    }
-
-    /// <summary>Resolves a negative index.</summary>
-    /// <param name="value">Index.</param>
-    /// <param name="count">Length.</param>
-    /// <returns>One-based index.</returns>
-    private static long Index(object value, int count)
-    {
-        var index = Convert.ToInt64(value, CultureInfo.InvariantCulture);
-        return index < 0 ? count + index + 1 : index;
     }
 }

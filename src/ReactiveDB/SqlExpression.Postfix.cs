@@ -49,10 +49,7 @@ internal sealed partial class SqlExpression<T>
             Advance();
             if (index)
             {
-                var source = value;
-                var key = Value();
-                value = row => SqlMap.Index(source(row), key(row));
-                Require("]");
+                value = Subscript(value);
                 continue;
             }
 

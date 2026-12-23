@@ -68,6 +68,15 @@ internal static class SqlCollectionDeclaration
         return type is not null && type.EndsWith(']') ? type[..type.LastIndexOf('[')] : null;
     }
 
+    /// <summary>Derives the element declaration for a text or list operand.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="read">Bound source.</param>
+    /// <returns>Text or collection element declaration, or null when unknown.</returns>
+    internal static string? ExtractDeclaration<T>(Func<T, object?> read) =>
+        string.Equals(SqlTypeInspection.Declaration(read), "VARCHAR", StringComparison.OrdinalIgnoreCase)
+            ? "VARCHAR"
+            : SqlCollectionDeclaration.Element(read);
+
     /// <summary>Retains a list declaration or widens a fixed array to a variable-length list.</summary>
     /// <typeparam name="T">Source row type.</typeparam>
     /// <param name="read">Bound input expression.</param>
