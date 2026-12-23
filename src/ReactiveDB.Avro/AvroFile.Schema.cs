@@ -9,6 +9,12 @@ namespace ReactiveDB;
 /// <summary>Compiles container-local Avro schemas.</summary>
 public static partial class AvroFile
 {
+    /// <summary>Named record discriminator.</summary>
+    private const string RecordKind = "record";
+
+    /// <summary>Union discriminator.</summary>
+    private const string UnionKind = "union";
+
     /// <summary>Checks the depth of a record, map or array before descending.</summary>
     /// <param name="depth">Enclosing value depth.</param>
     /// <returns>Depth of this value.</returns>
@@ -27,6 +33,9 @@ public static partial class AvroFile
 
         /// <summary>Gets the collection element or non-null branch.</summary>
         internal Node? Element { get; init; }
+
+        /// <summary>Gets the ordered branches for a general union, absent for nullable pairs.</summary>
+        internal Node[]? Branches { get; init; }
 
         /// <summary>Gets the null branch index, or minus one for non-unions.</summary>
         internal int NullIndex { get; init; } = -1;
@@ -70,6 +79,33 @@ public static partial class AvroFile
                 : BindComplex(schema, scope, kind, simple);
         }
 
+        /// <summary>Named definitions share node identity. All other branches are unique by physical kind.</summary>
+        /// <param name="branch">Resolved branch.</param>
+        /// <returns>Duplicate detection key.</returns>
+        private static object BranchKey(Node branch) => branch.Kind is RecordKind or "enum" or "fixed" ? branch : branch.Kind;
+
+        /// <summary>Preserves unwrapped nullable pairs without allocating a branch array or set.</summary>
+        /// <param name="left">First alternative.</param>
+        /// <param name="right">Second alternative.</param>
+        /// <returns>Nullable or tagged union.</returns>
+        /// <exception cref="InvalidDataException">Both alternatives identify the same type.</exception>
+        private static Node Pair(Node left, Node right)
+        {
+            if (Equals(BranchKey(left), BranchKey(right)))
+            {
+                throw new InvalidDataException("Duplicate Avro union branch.");
+            }
+
+            if (left.Kind == "null")
+            {
+                return new(UnionKind) { Element = right, NullIndex = 0 };
+            }
+
+            return right.Kind == "null"
+                ? new(UnionKind) { Element = left, NullIndex = 1 }
+                : new(UnionKind) { Branches = [left, right] };
+        }
+
         /// <summary>Requires an object member.</summary>
         /// <param name="owner">Containing object.</param>
         /// <param name="name">Property name.</param>
@@ -101,7 +137,7 @@ public static partial class AvroFile
         {
             if (!simple)
             {
-                if (kind is "record" or "enum" or "fixed")
+                if (kind is RecordKind or "enum" or "fixed")
                 {
                     return Define(schema, kind, scope);
                 }
@@ -133,7 +169,7 @@ public static partial class AvroFile
                 throw new InvalidDataException($"Duplicate Avro name '{name}'.");
             }
 
-            if (kind == "record")
+            if (kind == RecordKind)
             {
                 node.Fields = Fields(Property(schema, "fields"), current);
             }
@@ -184,26 +220,49 @@ public static partial class AvroFile
             return result;
         }
 
-        /// <summary>Compiles a nullable union without adding a value nesting level.</summary>
+        /// <summary>Compiles a union while preserving the compact nullable-pair representation.</summary>
         /// <param name="schema">Union branches.</param>
         /// <param name="scope">Enclosing namespace.</param>
         /// <returns>Union node.</returns>
-        /// <exception cref="InvalidDataException">The union is unsupported.</exception>
+        /// <exception cref="InvalidDataException">The union is empty, nested, duplicated or exceeds bounds.</exception>
         private Node Union(JsonElement schema, string scope)
         {
-            if (schema.GetArrayLength() != NullableBranches || schema[0].ValueKind == JsonValueKind.Array || schema[1].ValueKind == JsonValueKind.Array)
+            var length = (int)Count(schema.GetArrayLength());
+            if (length == 0)
             {
-                throw new InvalidDataException("Expected two non-union Avro branches.");
+                throw new InvalidDataException("Avro unions require a nonempty branch list.");
             }
 
-            var left = Bind(schema[0], scope);
-            var right = Bind(schema[1], scope);
-            if ((left.Kind == "null") == (right.Kind == "null"))
+            if (length == NullableBranches)
             {
-                throw new InvalidDataException("Expected a nullable Avro union.");
+                return Pair(Branch(schema[0], scope), Branch(schema[1], scope));
             }
 
-            return left.Kind == "null" ? new("union") { Element = right, NullIndex = 0 } : new("union") { Element = left, NullIndex = 1 };
+            var branches = new Node[length];
+            var seen = new HashSet<object>();
+            var index = 0;
+            foreach (var item in schema.EnumerateArray())
+            {
+                var branch = Branch(item, scope);
+                if (!seen.Add(BranchKey(branch)))
+                {
+                    throw new InvalidDataException("Duplicate Avro union branch.");
+                }
+
+                branches[index] = branch;
+                index++;
+            }
+
+            return new(UnionKind) { Branches = branches };
         }
+
+        /// <summary>Resolves a single non-union alternative.</summary>
+        /// <param name="item">One branch definition.</param>
+        /// <param name="scope">Enclosing namespace.</param>
+        /// <returns>Resolved alternative.</returns>
+        /// <exception cref="InvalidDataException">A union is nested directly in a union.</exception>
+        private Node Branch(JsonElement item, string scope) => item.ValueKind == JsonValueKind.Array
+            ? throw new InvalidDataException("Avro union branches cannot be unions.")
+            : Bind(item, scope);
     }
 }

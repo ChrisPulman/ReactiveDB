@@ -223,6 +223,12 @@ public static partial class AvroFile
     /// <param name="token">Cancellation signal.</param>
     private static void WriteValue(Stream output, Node schema, object? value, int depth, CancellationToken token)
     {
+        if (schema.Branches is { } branches)
+        {
+            WriteUnion(output, branches, value, depth, token);
+            return;
+        }
+
         if (schema.NullIndex >= 0)
         {
             if (value is null)
@@ -279,6 +285,24 @@ public static partial class AvroFile
                 break;
             }
         }
+    }
+
+    /// <summary>Writes an explicitly tagged general union without changing value depth.</summary>
+    /// <param name="output">Block buffer.</param>
+    /// <param name="branches">Union branch schemas.</param>
+    /// <param name="value">Explicitly tagged branch and payload.</param>
+    /// <param name="depth">Current value depth.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <exception cref="InvalidDataException">The value lacks a valid branch tag.</exception>
+    private static void WriteUnion(Stream output, Node[] branches, object? value, int depth, CancellationToken token)
+    {
+        if (value is not AvroUnion union || (uint)union.BranchIndex >= (uint)branches.Length)
+        {
+            throw new InvalidDataException("Avro union requires a valid branch tag.");
+        }
+
+        WriteLong(output, union.BranchIndex);
+        WriteValue(output, branches[union.BranchIndex], union.Value, depth, token);
     }
 
     /// <summary>Rejects block growth beyond the reader limit before allocating the backing array.</summary>

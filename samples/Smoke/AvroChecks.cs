@@ -26,6 +26,8 @@ internal static class AvroChecks
     /// <returns>Whether all decoded records retain their values.</returns>
     internal static async Task<bool> VerifyAsync()
     {
+        await AvroUnionChecks.VerifyAsync().ConfigureAwait(false);
+
         if (!await AvroLogicalChecks.VerifyAsync().ConfigureAwait(false))
         {
             return false;

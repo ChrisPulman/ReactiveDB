@@ -31,7 +31,7 @@ public sealed class AvroSchemaCoverageTests
     /// <summary>Zero-filled fixture synchronization marker.</summary>
     private static readonly byte[] Sync = new byte[SyncLength];
 
-    /// <summary>Rejects unsupported root, field, union and duplicate-field schemas.</summary>
+    /// <summary>Rejects unsupported roots, invalid fields, malformed unions and duplicate fields.</summary>
     /// <param name="schema">Schema embedded in the container.</param>
     /// <returns>Test completion.</returns>
     [Test]
@@ -43,13 +43,24 @@ public sealed class AvroSchemaCoverageTests
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":"unknown"}]}""")]
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":{"type":null}}]}""")]
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":"int"},{"name":"x","type":"long"}]}""")]
-    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":["null"]}]}""")]
-    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":["int","long"]}]}""")]
+    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":[]}]}""")]
     [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":{"type":"array","items":"unknown"}}]}""")]
     public async Task RejectsUnsupportedSchemas(string schema)
     {
         await using var stream = Container(schema);
         await Assert.That(async () => await AvroFile.ReadAsync(stream).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Accepts valid singleton and general union schemas without requiring a record block.</summary>
+    /// <param name="schema">Valid record schema containing a union.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":["null"]}]}""")]
+    [Arguments("""{"type":"record","name":"r","fields":[{"name":"x","type":["int","long"]}]}""")]
+    public async Task AcceptsGeneralUnionSchemas(string schema)
+    {
+        await using var stream = Container(schema);
+        await Assert.That(await AvroFile.ReadAsync(stream).CountAsync()).IsEqualTo(0);
     }
 
     /// <summary>Rejects absent or malformed schema metadata.</summary>
