@@ -48,7 +48,25 @@ public static partial class OrcFile
         ArgumentNullException.ThrowIfNull(source);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumDecodedStripeBytes);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumDecodedStripeBytes, MaxStreamBytes);
-        return ReadRowsAsync(source, maximumDecodedStripeBytes, null, 0, ulong.MaxValue, cancellationToken);
+        return ReadRowsAsync(ReadBatchesCoreAsync(source, maximumDecodedStripeBytes, null, 0, ulong.MaxValue, CancellationToken.None), cancellationToken);
+    }
+
+    /// <summary>Materializes rows on demand from the same columnar scan.</summary>
+    /// <param name="batches">Decoded stripes.</param>
+    /// <param name="token">Combined cancellation signal.</param>
+    /// <returns>Projected dictionaries.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
+        IAsyncEnumerable<OrcBatch> batches,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        await foreach (var batch in batches.WithCancellation(token).ConfigureAwait(false))
+        {
+            for (var index = 0; index < batch.RowCount; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                yield return batch.Row(index);
+            }
+        }
     }
 
     /// <summary>Enumerates bounded stripe batches.</summary>
@@ -61,7 +79,7 @@ public static partial class OrcFile
     /// <returns>Rows.</returns>
     /// <exception cref="NotSupportedException">Non-seekable stream.</exception>
     /// <exception cref="FormatException">Oversized stripe.</exception>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
+    private static async IAsyncEnumerable<OrcBatch> ReadBatchesCoreAsync(
         Stream source,
         int budget,
         string[]? names,
@@ -77,6 +95,8 @@ public static partial class OrcFile
 
         var (metadata, compression) = await DirectoryAsync(source, cancellationToken).ConfigureAwait(false);
         var (root, included) = Project(metadata.Types, names);
+        var fieldNames = Array.AsReadOnly([.. root.FieldNames]);
+        var offset = skip;
         foreach (var stripe in metadata.Stripes)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -101,14 +121,16 @@ public static partial class OrcFile
             var decoder = new StripeDecoder(metadata.Types, columns, cancellationToken);
             var fields = decoder.Fields(root, (int)stripe.RowCount, 0);
             var take = Math.Min(stripe.RowCount - skip, remaining);
-            var end = (int)(skip + take);
-            remaining -= take;
-            var start = (int)skip;
-            skip = 0;
-            for (var index = start; index < end; index++)
+            if (take == 0)
             {
-                yield return decoder.Row(root, fields, index);
+                continue;
             }
+
+            var start = (int)skip;
+            remaining -= take;
+            skip = 0;
+            yield return new(fieldNames, fields, start, (int)take, offset);
+            offset += take;
         }
     }
 

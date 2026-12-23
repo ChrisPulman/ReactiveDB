@@ -41,7 +41,7 @@ public sealed class OrcFileTests
     [Test]
     public async Task RejectsUnknownCompression()
     {
-        var file = Convert.FromHexString("4F52432202080C30000806100304");
+        var file = Convert.FromHexString("4F52432202080C30000806100604");
         await Assert.That(() => OrcFile.ReadMetadata(file)).Throws<NotSupportedException>();
     }
 

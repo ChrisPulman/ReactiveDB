@@ -238,6 +238,10 @@ internal static class OrcFixture
         {
             payload = ParquetSnappyEncoder.Compress(bytes);
         }
+        else if (codec == Third)
+        {
+            payload = [.. OrcLzoFixture.Literals(bytes), 0x11, 0, 0];
+        }
         else if (codec == Fourth)
         {
             payload = ParquetLz4.Compress(bytes);

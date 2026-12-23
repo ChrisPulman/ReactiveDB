@@ -16,7 +16,33 @@ public static partial class OrcFile
     /// <exception cref="ArgumentOutOfRangeException">A range or byte budget is invalid.</exception>
     /// <exception cref="ArgumentException">A field name is null or repeated.</exception>
     /// <exception cref="KeyNotFoundException">A requested root name is absent during enumeration.</exception>
-    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, OrcReadOptions options, CancellationToken cancellationToken)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, OrcReadOptions options, CancellationToken cancellationToken) =>
+        ReadRowsAsync(ReadBatchesAsync(source, options, CancellationToken.None), cancellationToken);
+
+    /// <summary>Reads all root columns in nonempty stripe batches.</summary>
+    /// <param name="source">Seekable ORC source, left open.</param>
+    /// <returns>Column batches in file order.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<OrcBatch> ReadBatchesAsync(Stream source) =>
+        ReadBatchesAsync(source, CancellationToken.None);
+
+    /// <summary>Reads all columns without creating top-level row dictionaries.</summary>
+    /// <param name="source">Seekable ORC source, left open.</param>
+    /// <param name="cancellationToken">Cancels reads and decoding.</param>
+    /// <returns>One batch for each nonempty stripe.</returns>
+    public static IAsyncEnumerable<OrcBatch> ReadBatchesAsync(Stream source, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return ReadBatchesCoreAsync(source, MaxStreamBytes, null, 0, ulong.MaxValue, cancellationToken);
+    }
+
+    /// <summary>Reads a projected row window as slices of decoded stripe columns.</summary>
+    /// <param name="source">Seekable ORC source, left open.</param>
+    /// <param name="options">Projection, window and decoded byte limit. Column names are copied immediately.</param>
+    /// <param name="cancellationToken">Cancels reads and decoding.</param>
+    /// <returns>One batch per intersecting nonempty stripe. Retained columns keep their stripe arrays alive.</returns>
+    public static IAsyncEnumerable<OrcBatch> ReadBatchesAsync(Stream source, OrcReadOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(options);
@@ -26,7 +52,7 @@ public static partial class OrcFile
         ArgumentOutOfRangeException.ThrowIfGreaterThan(options.MaximumDecodedStripeBytes, MaxStreamBytes);
         var names = options.Columns is { } columns ? Snapshot(columns) : null;
         var limit = options.Limit is { } length ? (ulong)length : ulong.MaxValue;
-        return ReadRowsAsync(source, options.MaximumDecodedStripeBytes, names, (ulong)options.Offset, limit, cancellationToken);
+        return ReadBatchesCoreAsync(source, options.MaximumDecodedStripeBytes, names, (ulong)options.Offset, limit, cancellationToken);
     }
 
     /// <summary>Captures requested fields before deferred execution.</summary>

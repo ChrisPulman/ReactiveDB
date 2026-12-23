@@ -120,7 +120,7 @@ public static partial class OrcFile
     /// <summary>Recognizes ORC compression kinds before interpreting stream data.</summary>
     /// <param name="codec">Postscript codec identifier.</param>
     /// <returns>Whether the reader can decode the selected kind.</returns>
-    private static bool SupportsCompression(ulong codec) => codec is 0 or ZlibCodec or SnappyCodec or Lz4Codec or ZstandardCodec;
+    private static bool SupportsCompression(ulong codec) => codec is 0 or ZlibCodec or SnappyCodec or LzoCodec or Lz4Codec or ZstandardCodec;
 
     /// <summary>Parses a validated footer range.</summary>
     /// <param name="bytes">Encoded footer.</param>

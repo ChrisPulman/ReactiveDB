@@ -76,6 +76,10 @@ JSON. Tests cover per-file decoded byte ceilings, concatenated members,
 cancellation, damaged trailers and atomic publication. IO-09 and IO-13 remain
 open for remote uploads and broader corruption testing across codecs.
 
+### ORC LZO decoding (R19)
+
+The [managed LZO1X reader](OrcInterchange.md#lzo-compression) validates each chunk independently within the existing ORC decoded limits. Tests include matched copies, malformed streams, nested values and an independent Apache ORC stripe with 512 nullable sensor records. LZO export remains open.
+
 ### Ranked minimum and maximum
 
 R14 [ranked extrema](RankedExtrema.md) add list-valued MIN and MAX for
@@ -384,9 +388,9 @@ R14 [storage inspection](StorageInspection.md) adds queryable database size, che
 | R18 | Complete vectorized execution ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)) | Implement the execution operators needed for the full query scope. Demonstrate result equivalence, cancellation and allocation behavior for scalar and vectorized paths. |
 | R19 | Complete interchange and extension capabilities ([#336](https://github.com/ChrisPulman/ReactiveDB/issues/336)) | Inventory required import, export and extension features, including Parquet. Implement pure C# Native AOT-compatible paths and test schema fidelity, invalid input, round trips and platform support. |
 
-### ORC row interchange (R19)
+### ORC row and column interchange (R19)
 
-The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. Root projection and row windows now skip unselected stream ranges and whole stripes. `OrcProjectionIoTests` verifies physical reads, and the independent file checks compare pages with full scans. R19 remains open for LZO, writing, nested field pruning, SQL integration and broader cross-writer validation.
+The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. Root projection and row windows now skip unselected stream ranges and whole stripes. `OrcProjectionIoTests` verifies physical reads, and the independent file checks compare pages with full scans. Async metadata inspection skips stripe payloads. Column batches share projection and window logic with the row reader, with one slice per nonempty stripe intersection. `OrcBatchIoTests` verifies physical range selection and `OrcBatchBenchmarks` compares dictionary and column scans of 8,192 integers. R19 remains open for writing, nested field pruning, SQL integration and broader cross-writer validation.
 
 ### Iceberg snapshot selection (R19)
 
