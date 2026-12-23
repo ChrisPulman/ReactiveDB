@@ -18,6 +18,10 @@ internal static class SqlCollectionDeclaration
         ["CHARACTER_LENGTH"] = "BIGINT",
         ["STRLEN"] = "BIGINT",
         ["BIT_LENGTH"] = "BIGINT",
+        ["ISFINITE"] = "BOOLEAN",
+        ["ISINF"] = "BOOLEAN",
+        ["ISNAN"] = "BOOLEAN",
+        ["SIGNBIT"] = "BOOLEAN",
         ["UPPER"] = "VARCHAR",
         ["LOWER"] = "VARCHAR",
         ["UCASE"] = "VARCHAR",
@@ -93,12 +97,13 @@ internal static class SqlCollectionDeclaration
         return type[^suffixLength] == '[' ? type : string.Concat(type.AsSpan(0, type.LastIndexOf('[')), "[]");
     }
 
-    /// <summary>Returns the declaration when the operation preserves the integer carrier.</summary>
+    /// <summary>Returns the declaration when the operation preserves the numeric carrier.</summary>
     /// <param name="name">Normalized operation.</param>
     /// <param name="type">Declared input.</param>
     /// <returns>Preserved declaration if known.</returns>
     private static string? PreservedType(string name, string? type) =>
         type is "UHUGEINT" or "BIGNUM" || (name == "ABS" && type is "HUGEINT" or "BIGINT" or "INTEGER")
+            || ((name is "ABS" or "EVEN") && SqlFinite.IsFloating(type))
             ? type
             : null;
 }

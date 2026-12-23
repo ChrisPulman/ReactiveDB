@@ -100,7 +100,7 @@ public sealed class PrecisionTests
         const int below = 120;
         await GroupingAssertions.CheckAsync(
             "SELECT ROUND(125e0,-1), ROUND(125e0,-400), TRUNC(125e0,-400), ROUND(125e0,400), ROUND(125e0,23), ROUND(1.5,-50)",
-            [[rounded, 0D, original, original, original, 0M]]);
+            [[rounded, 0D, 0D, original, original, 0M]]);
         await GroupingAssertions.CheckAsync(
             "SELECT ROUND_EVEN(135,-1), ROUND(124,-1), ROUND(125,-1), ROUND_EVEN(136,-1)",
             [[even, below, (int)rounded, even]]);

@@ -31,20 +31,27 @@ internal static class SqlPrecision
             return SqlTimeWithOffset.Bind(name, args) ?? SqlTryExpression.Bind(name, args) ?? SqlTypeInspection.Bind(name, args);
         }
 
-        var mode = name switch
-        {
-            "TRUNC" => MidpointRounding.ToZero,
-            "ROUND" => MidpointRounding.AwayFromZero,
-            _ => MidpointRounding.ToEven,
-        };
+        var mode = Mode(name);
         const int pair = 2;
-        return args.Count switch
+        Func<T, object?> read = args.Count switch
         {
             1 when mode != MidpointRounding.ToEven => row => args[0](row) is { } n ? Apply(n, 0, mode) : null,
             pair => row => args[0](row) is { } n && args[1](row) is { } p ? Apply(n, Precision(p), mode) : null,
             _ => throw new FormatException("Invalid numeric precision function arity."),
         };
+        var declaration = SqlCast.ScalarDeclaration(args[0]);
+        return SqlDeclaredReader<T>.Bind(read, SqlFinite.IsFloating(declaration) ? declaration : null);
     }
+
+    /// <summary>Resolves aliases to the requested midpoint rule.</summary>
+    /// <param name="name">Validated SQL function.</param>
+    /// <returns>Rounding policy shared by every row.</returns>
+    private static MidpointRounding Mode(string name) => name switch
+    {
+        "TRUNC" => MidpointRounding.ToZero,
+        "ROUND" => MidpointRounding.AwayFromZero,
+        _ => MidpointRounding.ToEven,
+    };
 
     /// <summary>Precomputes bounded scale factors without parsing numeric strings.</summary>
     /// <returns>Exact scale factors.</returns>
@@ -167,16 +174,26 @@ internal static class SqlPrecision
     /// <returns>Rounded value.</returns>
     private static double Floating(double value, int precision, MidpointRounding mode)
     {
+        if (!double.IsFinite(value))
+        {
+            return value;
+        }
+
         const int radix = 10;
         var factor = Math.Pow(radix, Math.Abs((double)precision));
-        if (precision < 0 && double.IsInfinity(factor) && mode != MidpointRounding.ToZero)
+        if (double.IsInfinity(factor))
         {
-            return double.IsFinite(value) ? 0 : value;
+            return precision < 0 ? Math.CopySign(0D, value) : value;
         }
 
         var result = precision < 0
             ? Math.Round(value / factor, mode) * factor
             : Scaled(value, factor, precision, mode) / factor;
+        if (result == 0D)
+        {
+            return Math.CopySign(0D, value);
+        }
+
         return double.IsFinite(result) ? result : value;
     }
 

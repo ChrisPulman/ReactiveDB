@@ -66,7 +66,8 @@ internal static class SqlDirectional
 
         var number = SqlFinite.Number(value, false);
         var magnitude = Math.Ceiling(Math.Abs(number));
-        return Math.CopySign(double.IsOddInteger(magnitude) ? magnitude + 1 : magnitude, number);
+        var result = Math.CopySign(double.IsOddInteger(magnitude) ? magnitude + 1 : magnitude, number);
+        return value is float ? (object)(float)result : result;
     }
 
     /// <summary>Classifies positive and negative values, returning zero for zeros and NaNs.</summary>

@@ -117,6 +117,14 @@ prepared parameters, nested collections and recovery after checkpointing.
 R15 still requires the remaining numeric and persistence checks in the
 [type and function inventory](TypeFunctionConformanceInventory.md).
 
+### Floating-point SQL operations (R15)
+
+[IEEE arithmetic and metadata](IeeeFloatingPoint.md) covers signed-zero negation,
+single-precision magnitudes and rounding, Boolean classification and adjacent
+values. Tests check bit patterns, empty result schemas, catalog signatures and
+persistence. R15 stays open for the remaining numeric overloads and extension
+value recovery.
+
 ### Collection result types (R15)
 
 [Collection declarations](CollectionDeclarations.md) carry typed list, array, map and lambda results through empty and all-null projections. The fixtures check CTAS schemas and stored values after journal replay and checkpoint recovery. Dynamic expressions and list sums and averages still depend on value inference. R15 remains open.
