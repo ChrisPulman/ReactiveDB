@@ -29,7 +29,15 @@ public static partial class ArrowIpc
             return;
         }
 
-        var flattened = FlattenNestedList(values, layout, body, buffers);
+        if (layout.Kind == MapType)
+        {
+            WriteMap(values, layout, body, buffers, nodes, ref node);
+            return;
+        }
+
+        var flattened = layout.Kind is ListViewType or LargeListViewType
+            ? FlattenListView(values, layout, body, buffers)
+            : FlattenNestedList(values, layout, body, buffers);
         WriteNestedChild(flattened, layout.Children[0], body, buffers, nodes, ref node);
     }
 
@@ -149,8 +157,15 @@ public static partial class ArrowIpc
             }
         }
 
-        return count <= MaximumBatchRows ? (int)count : throw new InvalidDataException("Nested child length exceeds the supported record batch limit.");
+        return CheckedChildLength(count);
     }
+
+    /// <summary>Bounds the accumulated child count before allocating columns.</summary>
+    /// <param name="count">Total slots across all rows.</param>
+    /// <returns>A supported column length.</returns>
+    /// <exception cref="InvalidDataException">The count exceeds the supported batch size.</exception>
+    private static int CheckedChildLength(long count) =>
+        count <= MaximumBatchRows ? (int)count : throw new InvalidDataException("Nested child length exceeds the supported record batch limit.");
 
     /// <summary>Shared column writer for row batches and managed windows.</summary>
     private sealed partial class WriteOutput

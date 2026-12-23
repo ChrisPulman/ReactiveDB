@@ -55,10 +55,11 @@ Build schemas from these descriptors:
 
 - `ArrowNestedType.Scalar(type)` describes a supported scalar CLR type.
 - `ArrowNestedType.Decimal(decimalType)` supplies decimal precision, scale and width; values are `ArrowDecimalValue` instances.
-- `ArrowNestedType.List(element)` and `ArrowNestedType.LargeList(element)` describe variable-length lists. `ArrowNestedType.FixedSizeList(element, size)` describes lists with the specified number of elements.
+- `ArrowNestedType.List(element)`, `ArrowNestedType.LargeList(element)`, `ArrowNestedType.ListView(element)` and `ArrowNestedType.LargeListView(element)` describe variable-length lists. `ArrowNestedType.FixedSizeList(element, size)` describes lists with the specified number of elements.
+- `ArrowNestedType.Map(key, value)` describes an ordered sequence of key-value entries. See [Arrow maps](ArrowMaps.md).
 - `ArrowNestedType.Struct(fields)` describes named fields using an ordered `IReadOnlyDictionary<string, ArrowNestedType>`.
 
-Represent list values with `object?[]` and struct values with `Dictionary<string, object?>`. Lists and structs can contain other nested values, and nulls can appear within them. Scalar values must match their declared CLR type. Schema nesting is limited to 32 levels and 65,536 nodes. Nested dictionary encoding is not supported.
+Represent list and list-view values with `object?[]`, struct values with `Dictionary<string, object?>`, and map values with `KeyValuePair<object, object?>[]`. Map entry order and duplicate keys are preserved. Keys must be non-null and values may be null. Nested values can contain other nested values. Scalar values must match their declared CLR type. Schema nesting is limited to 32 levels and 65,536 nodes. Nested dictionary encoding is not supported.
 
 The caller retains ownership of the destination. Both formats also support uncompressed and compressed overloads; compression modes include `None`, `Lz4`, and `Zstandard`.
 
@@ -68,4 +69,4 @@ The writer copies each row before asking for the next one, including nested arra
 
 Use the managed batch stream or file writer to export a slice. The writer declares child fields nullable so a null parent can represent its hidden child slots as null. Reading a nested value with `GetValue` returns a deep copy. The leased `ExportBatchesAsync` API currently accepts flat columns only.
 
-Set `ArrowReadLimits` when reading untrusted data. The cell budget includes every child slot, including slots hidden by a null parent. A list containing two scalar elements consumes three cells. The reader validates list offsets and fixed-size child counts before decoding child values. A child column can contain at most 16,777,216 slots in one record batch.
+Set `ArrowReadLimits` when reading untrusted data. The cell budget includes every child slot, including slots hidden by a null parent. A list containing two scalar elements consumes three cells. List-view input ranges may overlap. The budget charges both physical child slots and visible slots, including repeated appearances. The reader validates list offsets and fixed-size child counts before decoding child values. A child column can contain at most 16,777,216 slots in one record batch.

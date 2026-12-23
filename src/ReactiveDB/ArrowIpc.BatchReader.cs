@@ -67,12 +67,22 @@ public static partial class ArrowIpc
         /// <exception cref="FormatException">A child length is invalid.</exception>
         private object?[] ReadNested(ArrowChildLayout layout, int rows, ReadOnlyMemory<byte> validity)
         {
-            var offsets = layout.Kind is ListType or LargeListType ? ReadNextBuffer() : ReadOnlyMemory<byte>.Empty;
+            if (layout.Kind is ListViewType or LargeListViewType)
+            {
+                return ReadListView(layout, rows, validity);
+            }
+
+            var offsets = layout.Kind is ListType or LargeListType or MapType ? ReadNextBuffer() : ReadOnlyMemory<byte>.Empty;
             if (layout.Kind != StructType)
             {
                 var childRows = ReadChildLength();
                 ValidateListOffsets(layout, rows, offsets, childRows);
                 budget.ConsumeRecords(childRows, 1, true);
+                if (layout.Kind == MapType)
+                {
+                    return ReadMap(layout.Children[0], childRows, rows, validity, offsets);
+                }
+
                 var child = Read(layout.Children[0], childRows);
                 return ReadListValues(layout, rows, validity, offsets, child);
             }
@@ -91,6 +101,64 @@ public static partial class ArrowIpc
             }
 
             return ReadStructValues(layout, rows, validity, children);
+        }
+
+        /// <summary>Validates a view's independent ranges before allocating children.</summary>
+        /// <param name="layout">View descriptor.</param>
+        /// <param name="rows">Parent row count.</param>
+        /// <param name="validity">Validated parent bitmap.</param>
+        /// <returns>Independent list values.</returns>
+        private object?[] ReadListView(ArrowChildLayout layout, int rows, ReadOnlyMemory<byte> validity)
+        {
+            var large = layout.Kind == LargeListViewType;
+            var offsets = ReadNextBuffer();
+            var sizes = ReadNextBuffer();
+            var childRows = ReadChildLength();
+            var visible = ValidateViews(rows, large, offsets, sizes, childRows, validity);
+            budget.ConsumeRecords(childRows, 1, true);
+            budget.ConsumeRecords(visible, 1, true);
+            var child = Read(layout.Children[0], childRows);
+            return ReadViews(rows, large, offsets, sizes, child, validity);
+        }
+
+        /// <summary>Decodes map entries directly into ordered pairs without allocating per-entry dictionaries.</summary>
+        /// <param name="entries">Entries struct.</param>
+        /// <param name="count">Physical entry count.</param>
+        /// <param name="rows">Map count.</param>
+        /// <param name="validity">Map bitmap.</param>
+        /// <param name="offsets">Validated map offsets.</param>
+        /// <returns>One ordered array per present map.</returns>
+        private object?[] ReadMap(in ArrowIpcField entries, int count, int rows, ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> offsets)
+        {
+            var position = nodes + (_node * StructSize);
+            _node++;
+            var nulls = batch.ReadInlineInt64(position + SecondMember);
+            ValidateFieldNode(batch.ReadInlineInt64(position), count, nulls, entries);
+            _ = ReadValidity(ReadNextBuffer(), count, nulls, entries.Name);
+            budget.ConsumeRecords(count, MapEntryFieldCount, true);
+            var fields = entries.Nested!.Children;
+            var keys = Read(fields[MapKeyColumn], count);
+            var values = Read(fields[MapValueColumn], count);
+            var result = new object?[rows];
+            for (var row = 0; row < rows; row++)
+            {
+                if (IsNull(validity.Span, row))
+                {
+                    continue;
+                }
+
+                var start = (int)ReadOffset(offsets.Span[(row * OffsetWidth)..], false);
+                var end = (int)ReadOffset(offsets.Span[((row + 1) * OffsetWidth)..], false);
+                var pairs = new KeyValuePair<object, object?>[end - start];
+                for (var index = start; index < end; index++)
+                {
+                    pairs[index - start] = new(keys[index]!, values[index]);
+                }
+
+                result[row] = pairs;
+            }
+
+            return result;
         }
 
         /// <summary>Consumes the next buffer in physical schema order.</summary>

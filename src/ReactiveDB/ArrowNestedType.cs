@@ -53,6 +53,43 @@ public sealed class ArrowNestedType
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ArrowNestedType LargeList(ArrowNestedType element) => CreateList(element, ArrowIpc.LargeListType, 0);
 
+    /// <summary>Creates a list view with 32-bit offsets and nullable elements.</summary>
+    /// <param name="element">The element type.</param>
+    /// <returns>The list view descriptor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ArrowNestedType ListView(ArrowNestedType element) => CreateList(element, ArrowIpc.ListViewType, 0);
+
+    /// <summary>Creates a list view with 64-bit offsets and nullable elements.</summary>
+    /// <param name="element">The element type.</param>
+    /// <returns>The list view descriptor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ArrowNestedType LargeListView(ArrowNestedType element) => CreateList(element, ArrowIpc.LargeListViewType, 0);
+
+    /// <summary>Creates a map with nonnullable keys and nullable values.</summary>
+    /// <param name="key">The key type.</param>
+    /// <param name="value">The value type.</param>
+    /// <returns>The map descriptor.</returns>
+    /// <exception cref="ArgumentNullException">The key or value is null.</exception>
+    /// <exception cref="ArgumentException">The key is a null type or schema bounds are exceeded.</exception>
+    public static ArrowNestedType Map(ArrowNestedType key, ArrowNestedType value)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(value);
+        if (key.Field.IsNullType)
+        {
+            throw new ArgumentException("A map key cannot have the null type.", nameof(key));
+        }
+
+        var entries = Create(
+            ArrowIpc.StructType,
+            0,
+            [
+                key.Field with { Name = "key", Nullable = false },
+                value.Field with { Name = "value", Nullable = true },
+            ]);
+        return Create(ArrowIpc.MapType, 0, [entries.Field with { Name = "entries", Nullable = false }]);
+    }
+
     /// <summary>Creates a list with a fixed number of nullable elements per row.</summary>
     /// <param name="element">The element type.</param>
     /// <param name="size">The nonnegative number of elements per row.</param>

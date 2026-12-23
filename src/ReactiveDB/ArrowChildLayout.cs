@@ -30,6 +30,11 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
         Children = children;
         var nodes = 1;
         var buffers = kind is StructKind or FixedSizeListKind ? ValidityBufferCount : ListBufferCount;
+        if (kind is ArrowIpc.ListViewType or ArrowIpc.LargeListViewType)
+        {
+            buffers++;
+        }
+
         var depth = 0;
         foreach (var child in children)
         {
@@ -42,6 +47,9 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
         Buffers = buffers;
         Depth = 1 + depth;
     }
+
+    /// <summary>Gets whether the map producer declares sorted keys.</summary>
+    internal bool KeysSorted { get; init; }
 
     /// <summary>Gets the Arrow type tag.</summary>
     internal byte Kind { get; }
@@ -63,7 +71,7 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
 
     /// <inheritdoc/>
     public bool Equals(ArrowChildLayout? other) =>
-        other is not null && Kind == other.Kind && Size == other.Size && Children.AsSpan().SequenceEqual(other.Children);
+        other is not null && Kind == other.Kind && KeysSorted == other.KeysSorted && Size == other.Size && Children.AsSpan().SequenceEqual(other.Children);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is ArrowChildLayout other && Equals(other);
@@ -74,6 +82,7 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
         HashCode hash = default;
         hash.Add(Kind);
         hash.Add(Size);
+        hash.Add(KeysSorted);
         foreach (var child in Children)
         {
             hash.Add(child);

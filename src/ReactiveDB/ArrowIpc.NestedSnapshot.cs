@@ -15,17 +15,41 @@ public static partial class ArrowIpc
     /// <returns>A recursively independent copy of the value.</returns>
     internal static object? CopyNested(object? value)
     {
+        var remaining = long.MaxValue;
+        return CopyNested(value, ref remaining);
+    }
+
+    /// <summary>Copies mutable payloads while limiting expansion from repeated list-view ranges.</summary>
+    /// <param name="value">Decoded value.</param>
+    /// <param name="remaining">Remaining payload bytes, including container slots.</param>
+    /// <returns>An independent value.</returns>
+    internal static object? CopyNested(object? value, ref long remaining)
+    {
         if (value is byte[] binary)
         {
+            ChargeCopy(binary.Length, ref remaining);
             return binary.AsSpan().ToArray();
+        }
+
+        if (value is KeyValuePair<object, object?>[] entries)
+        {
+            ChargeCopy((long)entries.Length * PairWords * IntPtr.Size, ref remaining);
+            var copy = new KeyValuePair<object, object?>[entries.Length];
+            for (var index = 0; index < entries.Length; index++)
+            {
+                copy[index] = new(CopyNested(entries[index].Key, ref remaining)!, CopyNested(entries[index].Value, ref remaining));
+            }
+
+            return copy;
         }
 
         if (value is object?[] items)
         {
+            ChargeCopy((long)items.Length * IntPtr.Size, ref remaining);
             var copy = new object?[items.Length];
             for (var index = 0; index < items.Length; index++)
             {
-                copy[index] = CopyNested(items[index]);
+                copy[index] = CopyNested(items[index], ref remaining);
             }
 
             return copy;
@@ -33,10 +57,11 @@ public static partial class ArrowIpc
 
         if (value is Dictionary<string, object?> fields)
         {
+            ChargeCopy((long)fields.Count * PairWords * IntPtr.Size, ref remaining);
             var copy = new Dictionary<string, object?>(fields.Count, fields.Comparer);
             foreach (var (name, fieldValue) in fields)
             {
-                copy.Add(name, CopyNested(fieldValue));
+                copy.Add(name, CopyNested(fieldValue, ref remaining));
             }
 
             return copy;
@@ -68,7 +93,45 @@ public static partial class ArrowIpc
             return value is byte[] binary ? binary.AsSpan().ToArray() : value;
         }
 
-        return nested.Kind == StructType ? SnapshotStruct(value, nested) : SnapshotList(value, nested);
+        return nested.Kind switch
+        {
+            StructType => SnapshotStruct(value, nested),
+            MapType => SnapshotMap(value, nested),
+            _ => SnapshotList(value, nested),
+        };
+    }
+
+    /// <summary>Validates and snapshots the ordered entries of a map value.</summary>
+    /// <param name="value">The source value.</param>
+    /// <param name="nested">The map layout.</param>
+    /// <returns>A snapshot of the map entries.</returns>
+    /// <exception cref="ArgumentException">The value does not match the schema or contains a null key.</exception>
+    private static KeyValuePair<object, object?>[] SnapshotMap(object value, ArrowChildLayout nested)
+    {
+        if (value is not KeyValuePair<object, object?>[] entries)
+        {
+            throw new ArgumentException(NestedSchemaMismatch, nameof(value));
+        }
+
+        var entry = nested.Children[0].Nested!;
+        var key = entry.Children[0];
+        var item = entry.Children[1];
+        var keyType = ExportType(key);
+        var itemType = ExportType(item);
+        var copy = new KeyValuePair<object, object?>[entries.Length];
+        for (var index = 0; index < entries.Length; index++)
+        {
+            if (entries[index].Key is null)
+            {
+                throw new ArgumentException(NestedSchemaMismatch, nameof(value));
+            }
+
+            copy[index] = new(
+                SnapshotValue(entries[index].Key, keyType, key)!,
+                SnapshotValue(entries[index].Value, itemType, item));
+        }
+
+        return copy;
     }
 
     /// <summary>Validates and snapshots the children of a struct value.</summary>
@@ -115,5 +178,19 @@ public static partial class ArrowIpc
         }
 
         return result;
+    }
+
+    /// <summary>Reserves bytes before allocating an overlapping view's copy.</summary>
+    /// <param name="bytes">Required payload.</param>
+    /// <param name="remaining">Available bytes.</param>
+    /// <exception cref="InvalidDataException">Overlapping ranges expand beyond the payload limit.</exception>
+    private static void ChargeCopy(long bytes, ref long remaining)
+    {
+        if (bytes > remaining)
+        {
+            throw new InvalidDataException("Arrow list-view expansion exceeds the decoded payload limit.");
+        }
+
+        remaining -= bytes;
     }
 }

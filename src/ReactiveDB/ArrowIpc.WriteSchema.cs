@@ -12,6 +12,9 @@ public static partial class ArrowIpc
     /// <summary>The fixed-size list descriptor slot containing its element count.</summary>
     private const int FixedListSizeSlot = 0;
 
+    /// <summary>The map descriptor slot indicating whether keys are sorted.</summary>
+    private const int MapKeysSortedSlot = 0;
+
     /// <summary>Creates one schema field and recursively writes its children.</summary>
     /// <param name="name">The field name.</param>
     /// <param name="valueType">The exported CLR value type.</param>
@@ -29,14 +32,26 @@ public static partial class ArrowIpc
                 children[index] = WriteSchemaField(descendant.Name, ExportType(descendant), descendant, true);
             }
 
+            if (nested.Kind == MapType)
+            {
+                var entries = children[0];
+                var entryChildren = (SortedDictionary<int, object>[])entries[FieldChildrenField];
+                entries[FieldNullableField] = false;
+                entryChildren[0][FieldNullableField] = false;
+                entryChildren[1][FieldNullableField] = nested.Children[0].Nested!.Children[1].Nullable;
+            }
+
             return new()
             {
                 [FieldNameField] = name,
                 [FieldNullableField] = child || field.Nullable,
                 [FieldTypeTypeField] = nested.Kind,
-                [FieldTypeField] = nested.Kind == FixedSizeListType
-                    ? new SortedDictionary<int, object> { [FixedListSizeSlot] = nested.Size }
-                    : new SortedDictionary<int, object>(),
+                [FieldTypeField] = nested.Kind switch
+                {
+                    FixedSizeListType => new SortedDictionary<int, object> { [FixedListSizeSlot] = nested.Size },
+                    MapType => new SortedDictionary<int, object> { [MapKeysSortedSlot] = nested.KeysSorted },
+                    _ => new SortedDictionary<int, object>(),
+                },
                 [FieldChildrenField] = children,
             };
         }

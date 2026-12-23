@@ -42,7 +42,7 @@ within the wider R01–R24 review.
 
 ### Nested Arrow IPC (R19)
 
-[Nested Arrow IPC](ArrowNested.md) reads and writes List, LargeList, FixedSizeList and Struct values in streams and files. Lists use `object?[]` and structs use `Dictionary<string, object?>`. Explicit nested schemas have a maximum depth of 32 and 65,536 nodes. Nested dictionary encoding remains open, as does the broader interchange inventory.
+[Nested Arrow IPC](ArrowNested.md) reads and writes List, LargeList, FixedSizeList, ListView, LargeListView and Struct values in streams and files. Lists and list views use `object?[]` and structs use `Dictionary<string, object?>`. List-view input ranges may overlap. Limits charge both physical children and visible slots. [Arrow maps](ArrowMaps.md) use `ArrowNestedType.Map(key, value)` and `KeyValuePair<object, object?>[]`, preserving entry order and duplicate keys. Keys are non-null and values may be null. Explicit nested schemas have a maximum depth of 32 and 65,536 nodes. Nested dictionary encoding remains open, as does the broader interchange inventory.
 
 ### CSV dialects (R19)
 

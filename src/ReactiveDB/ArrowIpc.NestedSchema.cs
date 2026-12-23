@@ -19,16 +19,31 @@ public static partial class ArrowIpc
     /// <summary>Arrow FixedSizeList union tag.</summary>
     internal const byte FixedSizeListType = 16;
 
+    /// <summary>Arrow Map union tag.</summary>
+    internal const byte MapType = 17;
+
+    /// <summary>Arrow ListView union tag.</summary>
+    internal const byte ListViewType = 25;
+
+    /// <summary>Arrow LargeListView union tag.</summary>
+    internal const byte LargeListViewType = 26;
+
     /// <summary>Arrow LargeList union tag.</summary>
     internal const byte LargeListType = 21;
 
     /// <summary>FixedSizeList table element count field.</summary>
     private const int FixedSizeListSizeField = 0;
 
+    /// <summary>Map table sorted keys field.</summary>
+    private const int MapKeysSortedField = 0;
+
+    /// <summary>Required number of fields in a map entry.</summary>
+    private const int MapEntryFieldCount = 2;
+
     /// <summary>Identifies supported nested type tags.</summary>
     /// <param name="kind">The Arrow type union tag.</param>
     /// <returns>Whether the type is a supported container.</returns>
-    private static bool IsNestedType(byte kind) => kind is ListType or StructType or FixedSizeListType or LargeListType;
+    private static bool IsNestedType(byte kind) => kind is ListType or StructType or FixedSizeListType or LargeListType or MapType or ListViewType or LargeListViewType;
 
     /// <summary>Reads a nested descriptor and its recursively bounded children.</summary>
     /// <param name="field">The field metadata.</param>
@@ -65,7 +80,35 @@ public static partial class ArrowIpc
         }
 
         remainingFields -= count;
-        return new(name, field.ReadBool(FieldNullableField), 0, false, false) { Nested = new(kind, size, ReadNestedChildren(field, start, count, kind, depth, ref remainingFields)) };
+        var children = ReadNestedChildren(field, start, count, kind, depth, ref remainingFields);
+        ValidateMapChildren(name, kind, children);
+        var layout = new ArrowChildLayout(kind, size, children) { KeysSorted = kind == MapType && type.ReadBool(MapKeysSortedField) };
+        return new(name, field.ReadBool(FieldNullableField), 0, false, false) { Nested = layout };
+    }
+
+    /// <summary>Validates the entry structure and key field of a map.</summary>
+    /// <param name="name">The map field name.</param>
+    /// <param name="kind">The container union tag.</param>
+    /// <param name="children">The container child descriptors.</param>
+    /// <exception cref="FormatException">The map entry or key field is invalid.</exception>
+    private static void ValidateMapChildren(string name, byte kind, ArrowIpcField[] children)
+    {
+        if (kind != MapType)
+        {
+            return;
+        }
+
+        var entry = children[0];
+        if (entry.Nullable || entry.Nested is not { Kind: StructType } layout || layout.Children.Length != MapEntryFieldCount)
+        {
+            throw new FormatException($"Invalid Arrow map entries for '{name}'.");
+        }
+
+        var key = layout.Children[0];
+        if (key.Nullable || key.IsNullType)
+        {
+            throw new FormatException($"Invalid Arrow map key for '{name}'.");
+        }
     }
 
     /// <summary>Reads child descriptors and validates struct names.</summary>
