@@ -39,7 +39,8 @@ internal static class OrcChecks
 
         stream.Position = 0;
         var options = new OrcReadOptions { Columns = ["v"], Offset = 0, Limit = 1 };
-        return await VerifyRowsAsync(OrcFile.ReadAsync(stream, options, CancellationToken.None)).ConfigureAwait(false);
+        return await VerifyRowsAsync(OrcFile.ReadAsync(stream, options, CancellationToken.None)).ConfigureAwait(false)
+            && await OrcExportChecks.VerifyAsync().ConfigureAwait(false);
     }
 
     /// <summary>Checks the decoded row and ensures there is exactly one.</summary>

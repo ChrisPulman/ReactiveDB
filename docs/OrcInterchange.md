@@ -131,3 +131,50 @@ The reader recognizes compression kind 3 automatically in the postscript. Both m
 | Zstandard | 1.79 µs | 68.10 µs | 308 KB |
 
 The LZ4 and Snappy readers expand repeated bytes with a span fill and longer patterns by copying the available prefix. The earlier byte loop took 156.47 µs for LZ4 and 108.68 µs for Snappy on the 64 KiB case. The workload emphasizes repeated data and excludes row materialization and disk I/O.
+
+## Round-trip a telemetry file
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class OrcExportExample
+{
+    public static async Task RoundTripAsync(CancellationToken token)
+    {
+        OrcColumn[] columns =
+        [
+            new("device_id", OrcColumnKind.Long),
+            new("label", OrcColumnKind.String),
+            new("amount", OrcColumnKind.Decimal) { Precision = 8, Scale = 2 },
+            new("day", OrcColumnKind.Date),
+            new("recorded", OrcColumnKind.Timestamp)
+        ];
+
+        await using var stream = new MemoryStream();
+        await OrcFile.WriteAsync(stream, columns, Rows(), 4096, token);
+        stream.Position = 0;
+        await foreach (var row in OrcFile.ReadAsync(stream, token))
+        {
+            Console.WriteLine($"{row["device_id"]}: {row["label"]}");
+        }
+    }
+
+    private static async IAsyncEnumerable<object?[]> Rows()
+    {
+        await Task.CompletedTask;
+        yield return new object?[]
+        {
+            7L, "sensor", new OrcDecimal(new BigInteger(1234), 2),
+            new DateOnly(2026, 1, 15), new OrcTimestamp(0, 123000000, false, "UTC")
+        };
+    }
+}
+```
+
+For the schema, stream ownership and stripe limits for export, see [Writing ORC files](OrcExport.md).
