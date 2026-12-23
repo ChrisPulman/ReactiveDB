@@ -31,6 +31,10 @@ public sealed class FileQueryOptions
     /// </remarks>
     public Action<string, CsvReject>? CsvRejected { get; init; }
 
+    /// <summary>Gets or initializes pruning controls for local Parquet files.</summary>
+    /// <remarks>The row-group index restarts at zero for each file. Schema discovery never invokes the observer.</remarks>
+    public ParquetScanOptions? ParquetScan { get; init; }
+
     /// <summary>Gets the shared immutable default options.</summary>
     internal static FileQueryOptions Default { get; } = new(DefaultMaximumBytes);
 }

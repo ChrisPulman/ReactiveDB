@@ -14,26 +14,18 @@ and no greater than 134,217,728 bytes per column chunk.
 ```csharp
 using ReactiveDB;
 
-public static class BloomWriteExample
-{
-    public static async Task<long> WriteAsync(
-        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
-        Stream destination,
-        CancellationToken token)
-    {
-        var schema = new Dictionary<string, Type> { ["x"] = typeof(int) };
-        return await Parquet.WriteAsync(
-            rows,
-            schema,
-            destination,
-            new ParquetWriteOptions
-            {
-                RowGroupSize = 4096,
-                BloomFilterBytes = 1024
-            },
-            token);
-    }
-}
+IReadOnlyDictionary<string, object?>[] rows =
+[
+    new Dictionary<string, object?> { ["x"] = 7 },
+    new Dictionary<string, object?> { ["x"] = 42 }
+];
+await using var destination = File.Create("readings.parquet");
+await Parquet.WriteAsync(
+    rows.ToAsyncEnumerable(),
+    new Dictionary<string, Type> { ["x"] = typeof(int) },
+    destination,
+    new ParquetWriteOptions { RowGroupSize = 4096, BloomFilterBytes = 1024 },
+    CancellationToken.None);
 ```
 
 The writer adds a filter to every non-BOOLEAN physical leaf, including nested
@@ -113,10 +105,11 @@ Bloom filters can help equality queries when group ranges overlap, but neither
 filters nor statistics guarantee a speedup. Selectivity, filter size and seek
 cost affect the benefit. Retained groups still incur decoding and SQL filtering.
 
-This API covers a caller-supplied stream bound as `'input'`. The separate
-[local file query API](SqlFileQueries.md) supports host-granted paths, globs and
-file lists, but this document makes no claim that multi-file scans perform
-row-group pruning or expose these stream scan options.
+For host-granted paths, globs and file lists, the [local file query API](SqlFileQueries.md)
+accepts the same controls through `FileQueryOptions.ParquetScan`. Group indexes
+restart at zero per file. A single file relation with matching physical names,
+order and declarations can prune independently in each file. Joins and mixed
+schemas retain all groups so widening conversions happen before comparison.
 
 ## Selective scan measurements
 

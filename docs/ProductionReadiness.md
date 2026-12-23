@@ -332,8 +332,10 @@ per-group diagnostics. Signed integer statistics use column metadata field
 12. Compound comparisons, ranges and membership retain SQL residual filtering.
 Optional split-block Bloom filters cover non-Boolean physical leaves. Stream
 queries probe selected blocks for signed integer equality and membership when
-statistics alone cannot exclude a group. R19 remains open for additional
-predicate types and multi-file pushdown.
+statistics alone cannot exclude a group. Local SQL scans of one Parquet relation
+can apply the same filters to paths, lists and globs with matching physical
+schemas. R19 remains open for additional predicate types, mixed-schema
+pushdown and more complex query shapes.
 
 ### Live table scans (R19)
 

@@ -12,7 +12,7 @@ public static partial class Parquet
 {
     /// <summary>Accepts a simple projection and captures the complete predicate.</summary>
     private static readonly Regex PruningQuery = new(
-        @"\ASELECT\s+(?:\*|COUNT\(\*\)|[A-Za-z_][A-Za-z_0-9]*(?:\s*,\s*[A-Za-z_][A-Za-z_0-9]*)*)\s+FROM\s+input\s+WHERE\s+([\s\S]+?)(?:\s+ORDER\s+BY\s+[A-Za-z_][A-Za-z_0-9]*(?:\s+(?:ASC|DESC))?)?\s*\z",
+        @"\ASELECT\s+(?:\*|COUNT\(\*\)(?:\s+AS\s+[A-Za-z_][A-Za-z_0-9]*)?|[A-Za-z_][A-Za-z_0-9]*(?:\s*,\s*[A-Za-z_][A-Za-z_0-9]*)*)\s+FROM\s+input\s+WHERE\s+([\s\S]+?)(?:\s+ORDER\s+BY\s+[A-Za-z_][A-Za-z_0-9]*(?:\s+(?:ASC|DESC))?(?:\s*,\s*[A-Za-z_][A-Za-z_0-9]*(?:\s+(?:ASC|DESC))?)*)?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
