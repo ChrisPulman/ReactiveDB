@@ -4,13 +4,15 @@
 
 using System.Globalization;
 using System.Numerics;
-using System.Text.Json.Serialization;
 
 namespace ReactiveDB.Tests;
 
 /// <summary>Checks exact decimal projection, durable imports and projection failure atomicity.</summary>
 public sealed class ArrowScalarImportTests
 {
+    /// <summary>Projected decimal column name.</summary>
+    private const string AmountColumn = "amount";
+
     /// <summary>Maximum supported SQL decimal precision.</summary>
     private const int Precision = 38;
 
@@ -34,7 +36,7 @@ public sealed class ArrowScalarImportTests
 
     /// <summary>Typed rows retain invariant exact decimal text and expose SQL decimal values.</summary>
     private static readonly TableDefinition<string, string> Values = new TableDefinition<string, string>("amounts", static value => value)
-        .WithColumn("amount", static value => ExactDecimal.Parse(value));
+        .WithColumn(AmountColumn, static value => ExactDecimal.Parse(value));
 
     /// <summary>Imports a full precision managed IPC value and queries it after reopening storage.</summary>
     /// <returns>Assertion completion.</returns>
@@ -61,7 +63,7 @@ public sealed class ArrowScalarImportTests
             await using var reopened = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None);
             await Assert.That(reopened.Current.Open(Values).Current.Rows.Count).IsEqualTo(1);
             var result = await reopened.Current.QuerySql("SELECT amount FROM amounts", CancellationToken.None).SingleAsync();
-            await Assert.That(result["amount"]).IsEqualTo(ExactDecimal.Parse(Amount));
+            await Assert.That(result[AmountColumn]).IsEqualTo(ExactDecimal.Parse(Amount));
             await Assert.That(stream.CanRead).IsTrue();
         }
         finally
@@ -142,21 +144,17 @@ public sealed class ArrowScalarImportTests
         var rows = new IReadOnlyDictionary<string, object?>[coefficients.Length];
         for (var index = 0; index < rows.Length; index++)
         {
-            rows[index] = new Dictionary<string, object?> { ["amount"] = new ArrowDecimalValue(coefficients[index], Scale) };
+            rows[index] = new Dictionary<string, object?> { [AmountColumn] = new ArrowDecimalValue(coefficients[index], Scale) };
         }
 
         var stream = new MemoryStream();
         _ = await ArrowIpc.WriteStreamAsync(
             rows.ToAsyncEnumerable(),
-            new Dictionary<string, Type> { ["amount"] = typeof(ArrowDecimalValue) },
-            new Dictionary<string, ArrowDecimalType> { ["amount"] = new(precision, Scale, bitWidth) },
+            new Dictionary<string, Type> { [AmountColumn] = typeof(ArrowDecimalValue) },
+            new Dictionary<string, ArrowDecimalType> { [AmountColumn] = new(precision, Scale, bitWidth) },
             stream,
             CancellationToken.None);
         stream.Position = 0;
         return stream;
     }
 }
-
-/// <summary>Generated serialization metadata for exact decimal text rows.</summary>
-[JsonSerializable(typeof(string[]))]
-internal sealed partial class ArrowScalarImportJsonContext : JsonSerializerContext;
