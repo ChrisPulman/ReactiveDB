@@ -39,10 +39,10 @@ internal sealed class LinuxDesktopTools(string? searchPath) : ILinuxDesktopTools
         }
 
         // Draining both pipes keeps a tool with many warnings from blocking.
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(Timeout);
+        var output = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, deadline.Token);
+        var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, deadline.Token);
         try
         {
 #if NET11_0_OR_GREATER
@@ -64,6 +64,9 @@ internal sealed class LinuxDesktopTools(string? searchPath) : ILinuxDesktopTools
             {
                 process.Kill(entireProcessTree: true);
             }
+
+            // The readers must stop before the process closes their pipes.
+            await Task.WhenAll(output, errors).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 

@@ -516,7 +516,9 @@ internal sealed class ResultGrid : Control, IDisposable
     /// <returns>The width.</returns>
     private double Measure(ResultBuffer buffer, string name, int column)
     {
-        var width = Layout(name, null, double.PositiveInfinity).Width;
+        var header = Layout(name, null, double.PositiveInfinity);
+        header.SetFontWeight(FontWeight.SemiBold);
+        var width = header.Width;
         for (var row = 0; row < Math.Min(_rows, MeasuredRows); row++)
         {
             width = Math.Max(width, Layout(CellText.Preview(buffer.Cell(row, column)), null, double.PositiveInfinity).Width);

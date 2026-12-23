@@ -10,6 +10,10 @@
     <Description>Cross-platform Native AOT workbench for ReactiveDB databases and data source adapters.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Returns unused heap memory sooner, which matters more here than collection throughput. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="ReactiveDB.UI.Tests" />
     <AvaloniaResource Include="../../branding/ReactiveDB.png" Link="Assets/ReactiveDB.png" />
     <EmbeddedResource Include="../../branding/ReactiveDB.svg" LogicalName="reactivedb.svg" />
