@@ -9,10 +9,18 @@ namespace Smoke;
 /// <summary>Checks SQL catalog discovery in published applications.</summary>
 internal static class SqlCatalogChecks
 {
+    /// <summary>Verifies standalone SQL features in the package consumer.</summary>
+    /// <returns>Whether each check succeeded.</returns>
+    internal static async Task<bool> VerifyAsync() =>
+        await VerifyCatalogAsync().ConfigureAwait(false)
+        && await SqlFtsChecks.VerifyAsync().ConfigureAwait(false)
+        && await AttachedDatabaseChecks.VerifyAsync().ConfigureAwait(false);
+
     /// <summary>Verifies a schema, its relations, and the active schema setting.</summary>
     /// <returns>Whether the catalog and setting expose the expected names.</returns>
-    internal static async Task<bool> VerifyAsync()
+    private static async Task<bool> VerifyCatalogAsync()
     {
+        await SignatureChecks.VerifyAsync().ConfigureAwait(false);
         var database = new Database();
         var token = CancellationToken.None;
         _ = await database.ExecuteSqlAsync("CREATE SCHEMA smoke_catalog", token).ConfigureAwait(false);
