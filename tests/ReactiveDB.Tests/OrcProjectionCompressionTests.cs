@@ -28,6 +28,7 @@ public sealed class OrcProjectionCompressionTests
     [Test]
     [Arguments(1)]
     [Arguments(2)]
+    [Arguments(3)]
     [Arguments(4)]
     [Arguments(5)]
     public async Task SelectedStreams_EnforceCombinedDecodedBudget(int codec)

@@ -24,6 +24,9 @@ public sealed class IcebergCoverageTests
     /// <summary>Fixture manifest_path value.</summary>
     private const string ManifestPath = "manifest_path";
 
+    /// <summary>Fixture data format field.</summary>
+    private const string FileFormat = "file_format";
+
     /// <summary>Rejects malformed snapshot metadata without accepting an ambiguous shape.</summary>
     /// <param name="json">Malformed metadata.</param>
     /// <returns>Test completion.</returns>
@@ -81,7 +84,7 @@ public sealed class IcebergCoverageTests
         await Assert.That(async () => await Traverse(new Dictionary<string, object?> { [ManifestPath] = ManifestName }, entries).ToArrayAsync()).Throws<FormatException>();
     }
 
-    /// <summary>Rejects delete manifests, delete data and non-Parquet data.</summary>
+    /// <summary>Rejects delete manifests, delete data and unsupported data formats.</summary>
     /// <param name="mode">Unsupported fixture.</param>
     /// <returns>Test completion.</returns>
     [Test]
@@ -104,7 +107,7 @@ public sealed class IcebergCoverageTests
 
         if (mode == "format")
         {
-            file["file_format"] = "AVRO";
+            file[FileFormat] = "JSON";
         }
 
         IReadOnlyDictionary<string, object?>[] entries = [new Dictionary<string, object?> { [Status] = 0, [DataFile] = file }];
@@ -119,6 +122,24 @@ public sealed class IcebergCoverageTests
         const int deleted = 2;
         IReadOnlyDictionary<string, object?>[] entries = [new Dictionary<string, object?> { [Status] = deleted },
             new Dictionary<string, object?> { [Status] = 0, [DataFile] = File() }];
+        var rows = await Traverse(new Dictionary<string, object?> { [ManifestPath] = ManifestName }, entries).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo(1);
+        await Assert.That(rows[0].FileSize).IsEqualTo(0L);
+    }
+
+    /// <summary>Removed unsupported data formats are ignored before format validation or live-path registration.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IgnoresRemovedUnsupportedFormat()
+    {
+        const int deleted = 2;
+        var removed = File();
+        removed[FileFormat] = "JSON";
+        IReadOnlyDictionary<string, object?>[] entries =
+        [
+            new Dictionary<string, object?> { [Status] = deleted, [DataFile] = removed },
+            new Dictionary<string, object?> { [Status] = 0, [DataFile] = File() },
+        ];
         var rows = await Traverse(new Dictionary<string, object?> { [ManifestPath] = ManifestName }, entries).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(1);
         await Assert.That(rows[0].FileSize).IsEqualTo(0L);
@@ -212,5 +233,5 @@ public sealed class IcebergCoverageTests
     /// <summary>Creates a valid manifest data descriptor with long-valued counts.</summary>
     /// <returns>Mutable fixture.</returns>
     private static Dictionary<string, object?> File() =>
-        new(StringComparer.Ordinal) { [FilePath] = "data.parquet", ["file_format"] = "parquet", ["record_count"] = 0L, ["file_size_in_bytes"] = 0L };
+        new(StringComparer.Ordinal) { [FilePath] = "data.parquet", [FileFormat] = "parquet", ["record_count"] = 0L, ["file_size_in_bytes"] = 0L };
 }

@@ -30,6 +30,9 @@ public static partial class ExcelWorkbook
     /// <summary>Maximum uncompressed bytes in a package.</summary>
     private const long MaximumBytes = 128 * 1024 * 1024;
 
+    /// <summary>Default name for single worksheet export.</summary>
+    private const string DefaultSheet = "Sheet1";
+
     /// <summary>Characters prohibited in worksheet names.</summary>
     private static readonly SearchValues<char> Forbidden = SearchValues.Create(":\\/?*[]\r\n\t");
 
@@ -59,11 +62,39 @@ public static partial class ExcelWorkbook
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Worksheet rows.</returns>
     /// <exception cref="ArgumentNullException">Stream is null.</exception>
-    public static IAsyncEnumerable<object?[]> ReadAsync(Stream stream, string? sheetName, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        return ReadCoreAsync(stream, sheetName, cancellationToken);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<object?[]> ReadAsync(Stream stream, string? sheetName, CancellationToken cancellationToken) =>
+        ReadValidatedAsync(stream, sheetName, false, cancellationToken);
+
+    /// <summary>Reads the first worksheet. Decodes styled serials and ISO dates.</summary>
+    /// <param name="stream">Caller-owned XLSX stream.</param>
+    /// <returns>Worksheet rows.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<object?[]> ReadTypedAsync(Stream stream) => ReadTypedAsync(stream, null, CancellationToken.None);
+
+    /// <summary>Reads the first worksheet with cancellation. Decodes styled serials and ISO dates.</summary>
+    /// <param name="stream">Caller-owned XLSX stream.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Worksheet rows.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<object?[]> ReadTypedAsync(Stream stream, CancellationToken cancellationToken) => ReadTypedAsync(stream, null, cancellationToken);
+
+    /// <summary>Reads a named worksheet. Decodes styled serials and ISO dates.</summary>
+    /// <param name="stream">Caller-owned XLSX stream.</param>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <returns>Worksheet rows.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<object?[]> ReadTypedAsync(Stream stream, string? sheetName) => ReadTypedAsync(stream, sheetName, CancellationToken.None);
+
+    /// <summary>Reads worksheet rows with cancellation. Decodes styled serials and ISO dates.</summary>
+    /// <param name="stream">Caller-owned XLSX stream.</param>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Worksheet rows.</returns>
+    /// <exception cref="ArgumentNullException">Stream is null.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static IAsyncEnumerable<object?[]> ReadTypedAsync(Stream stream, string? sheetName, CancellationToken cancellationToken) =>
+        ReadValidatedAsync(stream, sheetName, true, cancellationToken);
 
     /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure.</summary>
     /// <param name="stream">Writable destination, left open.</param>
@@ -71,7 +102,7 @@ public static partial class ExcelWorkbook
     /// <returns>The asynchronous export.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Task WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows) =>
-        WriteAsync(stream, rows, "Sheet1", CancellationToken.None);
+        WriteAsync(stream, rows, DefaultSheet, CancellationToken.None);
 
     /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure.</summary>
     /// <param name="stream">Writable destination, left open.</param>
@@ -80,7 +111,7 @@ public static partial class ExcelWorkbook
     /// <returns>The asynchronous export.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Task WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows, CancellationToken cancellationToken) =>
-        WriteAsync(stream, rows, "Sheet1", cancellationToken);
+        WriteAsync(stream, rows, DefaultSheet, cancellationToken);
 
     /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure.</summary>
     /// <param name="stream">Writable destination, left open.</param>
@@ -98,14 +129,98 @@ public static partial class ExcelWorkbook
     /// <param name="cancellationToken">Cancellation for enumeration and output.</param>
     /// <returns>The asynchronous export.</returns>
     /// <exception cref="ArgumentException">The workbook input is invalid.</exception>
-    public static Task WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName, CancellationToken cancellationToken) =>
+        WriteValidatedAsync(stream, rows, sheetName, false, cancellationToken);
+
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure. Writes temporal values as styled serials.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <returns>The asynchronous export.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task WriteTypedAsync(Stream stream, IAsyncEnumerable<object?[]> rows) =>
+        WriteTypedAsync(stream, rows, DefaultSheet, CancellationToken.None);
+
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure. Writes temporal values as styled serials.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <param name="cancellationToken">Cancellation for enumeration and output.</param>
+    /// <returns>The asynchronous export.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task WriteTypedAsync(Stream stream, IAsyncEnumerable<object?[]> rows, CancellationToken cancellationToken) =>
+        WriteTypedAsync(stream, rows, DefaultSheet, cancellationToken);
+
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure. Writes temporal values as styled serials.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <returns>The asynchronous export.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task WriteTypedAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName) =>
+        WriteTypedAsync(stream, rows, sheetName, CancellationToken.None);
+
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure. Writes temporal values as styled serials.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <param name="cancellationToken">Cancellation for enumeration and output.</param>
+    /// <returns>The asynchronous export.</returns>
+    /// <exception cref="ArgumentException">The workbook input is invalid.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task WriteTypedAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName, CancellationToken cancellationToken) =>
+        WriteValidatedAsync(stream, rows, sheetName, true, cancellationToken);
+
+    /// <summary>Retains finite floating-point values beyond decimal range or scientific precision.</summary>
+    /// <param name="text">Numeric cell contents.</param>
+    /// <returns>A decimal where possible or a finite double.</returns>
+    /// <exception cref="InvalidDataException">The number is not finite.</exception>
+    internal static object Number(string text)
+    {
+        var exact = decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number);
+        if (exact && !text.AsSpan().ContainsAny('e', 'E'))
+        {
+            return number;
+        }
+
+        var value = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+        if (!double.IsFinite(value))
+        {
+            throw new InvalidDataException("Nonfinite worksheet number.");
+        }
+
+        // A decimal conversion must preserve the stored floating-point value exactly.
+        return exact && BitConverter.DoubleToInt64Bits((double)number) == BitConverter.DoubleToInt64Bits(value) ? number : value;
+    }
+
+    /// <summary>Reads worksheet rows with cancellation.</summary>
+    /// <param name="stream">Caller-owned XLSX stream.</param>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <param name="typed">Enable temporal cells.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Worksheet rows.</returns>
+    /// <exception cref="ArgumentNullException">Stream is null.</exception>
+    private static IAsyncEnumerable<object?[]> ReadValidatedAsync(Stream stream, string? sheetName, bool typed, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return ReadCoreAsync(stream, sheetName, typed, cancellationToken);
+    }
+
+    /// <summary>Streams rows into a new single-sheet XLSX archive. Discard partial output on failure.</summary>
+    /// <param name="stream">Writable destination, left open.</param>
+    /// <param name="rows">Physical worksheet rows.</param>
+    /// <param name="sheetName">Worksheet name.</param>
+    /// <param name="typed">Enable temporal cells.</param>
+    /// <param name="cancellationToken">Cancellation for enumeration and output.</param>
+    /// <returns>The asynchronous export.</returns>
+    /// <exception cref="ArgumentException">The workbook input is invalid.</exception>
+    private static Task WriteValidatedAsync(Stream stream, IAsyncEnumerable<object?[]> rows, string sheetName, bool typed, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentException.ThrowIfNullOrWhiteSpace(sheetName);
         ValidateDestination(stream);
         ValidateName(sheetName);
-        return WriteCoreAsync(stream, [new ExcelWorksheet(sheetName, rows)], cancellationToken);
+        return WriteCoreAsync(stream, [new ExcelWorksheet(sheetName, rows)], typed, cancellationToken);
     }
 
     /// <summary>Validates a caller-owned workbook destination.</summary>
@@ -137,18 +252,19 @@ public static partial class ExcelWorkbook
     /// <summary>Writes workbook metadata and each worksheet sequentially.</summary>
     /// <param name="stream">Destination.</param>
     /// <param name="sheets">Validated worksheet sources.</param>
+    /// <param name="typed">Enable temporal cells.</param>
     /// <param name="cancellationToken">Export cancellation.</param>
     /// <returns>The asynchronous export.</returns>
     /// <exception cref="ArgumentException">The workbook input is invalid.</exception>
-    private static async Task WriteCoreAsync(Stream stream, ExcelWorksheet[] sheets, CancellationToken cancellationToken)
+    private static async Task WriteCoreAsync(Stream stream, ExcelWorksheet[] sheets, bool typed, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         await using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
-        await ExcelParts.WriteAsync(archive, sheets, cancellationToken).ConfigureAwait(false);
+        await ExcelParts.WriteAsync(archive, sheets, typed, cancellationToken).ConfigureAwait(false);
         for (var index = 0; index < sheets.Length; index++)
         {
             var path = string.Create(CultureInfo.InvariantCulture, $"xl/worksheets/sheet{index + 1}.xml");
-            await WriteSheetAsync(archive, path, sheets[index].Rows, cancellationToken).ConfigureAwait(false);
+            await WriteSheetAsync(archive, path, sheets[index].Rows, typed, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -156,10 +272,11 @@ public static partial class ExcelWorkbook
     /// <param name="archive">Destination archive.</param>
     /// <param name="path">Worksheet part path.</param>
     /// <param name="rows">Source rows.</param>
+    /// <param name="typed">Enable temporal cells.</param>
     /// <param name="cancellationToken">Export cancellation.</param>
     /// <returns>The asynchronous export.</returns>
     /// <exception cref="ArgumentException">The worksheet input is invalid.</exception>
-    private static async Task WriteSheetAsync(ZipArchive archive, string path, IAsyncEnumerable<object?[]> rows, CancellationToken cancellationToken)
+    private static async Task WriteSheetAsync(ZipArchive archive, string path, IAsyncEnumerable<object?[]> rows, bool typed, CancellationToken cancellationToken)
     {
         const int chunkSize = 8192;
         var entry = archive.CreateEntry(path, CompressionLevel.Fastest);
@@ -182,7 +299,7 @@ public static partial class ExcelWorkbook
             _ = buffer.Append("<row>");
             foreach (var cell in row)
             {
-                ExcelCells.Append(buffer, cell);
+                ExcelCells.Append(buffer, cell, typed);
                 if (buffer.Length < chunkSize)
                 {
                     continue;
@@ -210,12 +327,14 @@ public static partial class ExcelWorkbook
     /// <summary>Reads physical worksheet rows, preserving missing cells as null.</summary>
     /// <param name="stream">Readable, seekable XLSX stream, left open.</param>
     /// <param name="sheetName">Sheet name, or null for the first sheet.</param>
+    /// <param name="typed">Enable temporal cells.</param>
     /// <param name="cancellationToken">Cancellation between XML operations.</param>
     /// <returns>Rows of strings, booleans, decimals, doubles or null values.</returns>
     /// <exception cref="InvalidDataException">Workbook data is invalid.</exception>
     private static async IAsyncEnumerable<object?[]> ReadCoreAsync(
         Stream stream,
         string? sheetName,
+        bool typed,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -229,7 +348,7 @@ public static partial class ExcelWorkbook
         var relation = FindElement(relations.Descendants(), "Relationship", "Id", id)
             ?? throw new InvalidDataException("Worksheet relationship is missing.");
         var target = ResolveWorksheet(archive, relation);
-        var strings = await SharedStringsAsync(archive, cancellationToken).ConfigureAwait(false);
+        var strings = await CellContextAsync(archive, workbook, typed, cancellationToken).ConfigureAwait(false);
         await foreach (var row in ReadRowsAsync(target, (strings, cancellationToken)).ConfigureAwait(false))
         {
             yield return row;
@@ -240,7 +359,7 @@ public static partial class ExcelWorkbook
     /// <param name="entry">Resolved worksheet.</param>
     /// <param name="context">Shared strings and the combined cancellation token for this scan.</param>
     /// <returns>Physical rows in order.</returns>
-    private static async IAsyncEnumerable<object?[]> ReadRowsAsync(ZipArchiveEntry entry, (string[] Strings, CancellationToken Token) context)
+    private static async IAsyncEnumerable<object?[]> ReadRowsAsync(ZipArchiveEntry entry, (ExcelCellContext Strings, CancellationToken Token) context)
     {
         var (strings, cancellationToken) = context;
         await using var input = await entry.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -351,10 +470,10 @@ public static partial class ExcelWorkbook
 
     /// <summary>Decodes one sparse physical row.</summary>
     /// <param name="row">Row XML.</param>
-    /// <param name="strings">Shared strings.</param>
+    /// <param name="strings">Shared strings and temporal styles.</param>
     /// <returns>Cell values including sparse null slots.</returns>
     /// <exception cref="InvalidDataException">Workbook data is invalid.</exception>
-    private static object?[] ReadRow(XElement row, string[] strings)
+    private static object?[] ReadRow(XElement row, ExcelCellContext strings)
     {
         var cells = new List<object?>();
         foreach (var cell in row.Elements())
@@ -406,10 +525,10 @@ public static partial class ExcelWorkbook
 
     /// <summary>Decodes stored or cached cell data without evaluating formulas.</summary>
     /// <param name="cell">Cell XML.</param>
-    /// <param name="strings">Shared strings.</param>
+    /// <param name="strings">Shared strings and temporal styles.</param>
     /// <returns>Decoded value.</returns>
     /// <exception cref="InvalidDataException">Workbook data is invalid.</exception>
-    private static object? Value(XElement cell, string[] strings)
+    private static object? Value(XElement cell, ExcelCellContext strings)
     {
         var type = (string?)cell.Attribute("t");
         if (type == "inlineStr")
@@ -425,35 +544,14 @@ public static partial class ExcelWorkbook
 
         return type switch
         {
-            "s" => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && (uint)index < (uint)strings.Length
-                ? strings[index]
+            "s" => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var index) && (uint)index < (uint)strings.Shared.Length
+                ? strings.Shared[index]
                 : throw new InvalidDataException("Invalid shared string index."),
             "b" => text switch { "1" => true, "0" => false, _ => throw new InvalidDataException("Invalid boolean cell.") },
-            "str" or "e" or "d" => text,
-            _ => Number(text),
+            "str" or "e" => text,
+            "d" => strings.Formats is null ? text : ExcelIso.Parse(text),
+            _ => strings.Numeric(cell, text),
         };
-    }
-
-    /// <summary>Retains finite floating-point values beyond decimal range or scientific precision.</summary>
-    /// <param name="text">Numeric cell contents.</param>
-    /// <returns>A decimal where possible or a finite double.</returns>
-    /// <exception cref="InvalidDataException">The number is not finite.</exception>
-    private static object Number(string text)
-    {
-        var exact = decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number);
-        if (exact && !text.AsSpan().ContainsAny('e', 'E'))
-        {
-            return number;
-        }
-
-        var value = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-        if (!double.IsFinite(value))
-        {
-            throw new InvalidDataException("Nonfinite worksheet number.");
-        }
-
-        // A decimal conversion must preserve the stored floating-point value exactly.
-        return exact && BitConverter.DoubleToInt64Bits((double)number) == BitConverter.DoubleToInt64Bits(value) ? number : value;
     }
 
     /// <summary>Finds a matching XML element without query allocations.</summary>

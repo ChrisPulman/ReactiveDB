@@ -16,6 +16,8 @@
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteSeekFixture.cs" Link="SqliteSeekFixture.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/SqliteFixtureData.cs" Link="SqliteFixtureData.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/OrcFixture.cs" Link="OrcFixture.cs" />
+    <Compile Include="../../tests/ReactiveDB.Tests/OrcLzoFixture.cs" Link="OrcLzoFixture.cs" />
+    <Compile Include="../../tests/ReactiveDB.Tests/OrcLzoFixture.Literals.cs" Link="OrcLzoFixture.Literals.cs" />
     <ProjectReference Include="../../src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.DeltaLake/ReactiveDB.DeltaLake.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Excel/ReactiveDB.Excel.csproj" />

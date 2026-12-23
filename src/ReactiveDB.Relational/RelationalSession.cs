@@ -31,8 +31,11 @@ public sealed partial class RelationalSession
     /// <summary>Whether user code controls row delivery, batch input or a savepoint callback.</summary>
     private bool _yielded;
 
-    /// <summary>Prepared command available to close while the batch awaits user input.</summary>
-    private DbCommand? _batch;
+    /// <summary>Command available to close while a stream is suspended.</summary>
+    private DbCommand? _pendingCommand;
+
+    /// <summary>Multiple-result reader paired with the pending command.</summary>
+    private DbDataReader? _pendingReader;
 
     /// <summary>Signals cleanup of an outstanding operation during scope exit.</summary>
     private TaskCompletionSource<bool>? _drained;
@@ -171,16 +174,7 @@ public sealed partial class RelationalSession
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        var names = new string[reader.FieldCount];
-        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        for (var index = 0; index < names.Length; index++)
-        {
-            names[index] = reader.GetName(index);
-            if (!unique.Add(names[index]))
-            {
-                throw new InvalidOperationException($"Duplicate query output name '{names[index]}'.");
-            }
-        }
+        var names = ResultNames(reader);
 
         while (true)
         {
@@ -192,13 +186,7 @@ public sealed partial class RelationalSession
             }
 
             session?.EnsureValid(false);
-            var row = new Dictionary<string, object?>(names.Length, StringComparer.OrdinalIgnoreCase);
-            for (var index = 0; index < names.Length; index++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                row.Add(names[index], await reader.IsDBNullAsync(index, cancellationToken).ConfigureAwait(false) ? null : reader.GetValue(index));
-            }
-
+            var row = await ReadValuesAsync(reader, names, cancellationToken).ConfigureAwait(false);
             session?.EnsureValid(true);
             yield return row;
         }
@@ -210,16 +198,19 @@ public sealed partial class RelationalSession
     {
         RelationalSession? child;
         DbCommand? pending;
+        DbDataReader? reader = null;
         ValueTask<bool> result;
         lock (_gate)
         {
             _invalid = true;
             child = _child;
             _child = null;
-            pending = _yielded ? _batch : null;
+            pending = _yielded ? _pendingCommand : null;
             if (pending is not null)
             {
-                _batch = null;
+                _pendingCommand = null;
+                reader = _pendingReader;
+                _pendingReader = null;
             }
 
             if (!_busy || _yielded)
@@ -238,15 +229,64 @@ public sealed partial class RelationalSession
             return CloseChildAsync(child);
         }
 
-        return pending is null ? result : DisposePendingAsync(pending);
+        return pending is null ? result : DisposePendingAsync(pending, reader);
+    }
+
+    /// <summary>Validates the output names once for a result set.</summary>
+    /// <param name="reader">Reader positioned on the current result.</param>
+    /// <returns>Ordinal column names.</returns>
+    /// <exception cref="InvalidOperationException">Output names collide.</exception>
+    private static string[] ResultNames(DbDataReader reader)
+    {
+        var names = new string[reader.FieldCount];
+        var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < names.Length; index++)
+        {
+            names[index] = reader.GetName(index);
+            if (!unique.Add(names[index]))
+            {
+                throw new InvalidOperationException($"Duplicate query output name '{names[index]}'.");
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>Copies the current record into a detached dictionary.</summary>
+    /// <param name="reader">Reader positioned on the row.</param>
+    /// <param name="names">Validated column names.</param>
+    /// <param name="cancellationToken">Enumeration cancellation.</param>
+    /// <returns>Copied values.</returns>
+    private static async ValueTask<IReadOnlyDictionary<string, object?>> ReadValuesAsync(DbDataReader reader, string[] names, CancellationToken cancellationToken)
+    {
+        var row = new Dictionary<string, object?>(names.Length, StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < names.Length; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            row.Add(names[index], await reader.IsDBNullAsync(index, cancellationToken).ConfigureAwait(false) ? null : reader.GetValue(index));
+        }
+
+        return row;
     }
 
     /// <summary>Releases a suspended batch command before the transaction rolls back.</summary>
     /// <param name="command">Prepared command claimed under the session lock.</param>
-    /// <returns>False because the callback returned with an unfinished batch.</returns>
-    private static async ValueTask<bool> DisposePendingAsync(DbCommand command)
+    /// <param name="reader">Optional result reader claimed with the command.</param>
+    /// <returns>False because the callback returned with an unfinished operation.</returns>
+    private static async ValueTask<bool> DisposePendingAsync(DbCommand command, DbDataReader? reader)
     {
-        await command.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            if (reader is not null)
+            {
+                await reader.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await command.DisposeAsync().ConfigureAwait(false);
+        }
+
         return false;
     }
 

@@ -31,7 +31,8 @@ public static partial class ExcelWorkbook
         cancellationToken.ThrowIfCancellationRequested();
         await using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
         ValidatePackage(archive);
-        var sheets = await ResolveSheetsAsync(archive, cancellationToken).ConfigureAwait(false);
+        var workbook = await LoadAsync(Entry(archive, "xl/workbook.xml"), cancellationToken).ConfigureAwait(false);
+        var sheets = await ResolveSheetsAsync(archive, workbook, cancellationToken).ConfigureAwait(false);
         var names = new List<string>(sheets.Count);
         foreach (var sheet in sheets)
         {
@@ -43,12 +44,12 @@ public static partial class ExcelWorkbook
 
     /// <summary>Loads and resolves worksheet metadata once for a package.</summary>
     /// <param name="archive">Validated package.</param>
+    /// <param name="workbook">Loaded workbook metadata.</param>
     /// <param name="token">Cancellation signal.</param>
     /// <returns>Names and worksheet entries in workbook order.</returns>
     /// <exception cref="InvalidDataException">A worksheet or relationship is invalid.</exception>
-    private static async Task<List<(string Name, ZipArchiveEntry Entry)>> ResolveSheetsAsync(ZipArchive archive, CancellationToken token)
+    private static async Task<List<(string Name, ZipArchiveEntry Entry)>> ResolveSheetsAsync(ZipArchive archive, XElement workbook, CancellationToken token)
     {
-        var workbook = await LoadAsync(Entry(archive, "xl/workbook.xml"), token).ConfigureAwait(false);
         var relations = await LoadAsync(Entry(archive, "xl/_rels/workbook.xml.rels"), token).ConfigureAwait(false);
         var indexed = IndexRelationships(relations, token);
         return ResolveSheets(archive, workbook, indexed, token);

@@ -1,0 +1,131 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Buffers;
+
+namespace ReactiveDB;
+
+/// <summary>Encodes the ORC stripe directory, type graph and uncompressed postscript.</summary>
+internal static class OrcFooterWriter
+{
+    /// <summary>Second protobuf field.</summary>
+    private const int Second = 2;
+
+    /// <summary>Third protobuf field.</summary>
+    private const int Third = 3;
+
+    /// <summary>Fourth protobuf field.</summary>
+    private const int Fourth = 4;
+
+    /// <summary>Fifth protobuf field.</summary>
+    private const int Fifth = 5;
+
+    /// <summary>Sixth protobuf field.</summary>
+    private const int Sixth = 6;
+
+    /// <summary>Root struct kind.</summary>
+    private const ulong StructKind = 12;
+
+    /// <summary>Length of the ORC file header.</summary>
+    private const ulong HeaderLength = 3;
+
+    /// <summary>ORC minor format version.</summary>
+    private const ulong VersionMinor = 12;
+
+    /// <summary>Postscript magic field number.</summary>
+    private const int MagicField = 8000;
+
+    /// <summary>Builds the file footer for already written stripes and primitive columns.</summary>
+    /// <param name="columns">Snapshot of the declared columns.</param>
+    /// <param name="stripes">Written stripe offsets and lengths.</param>
+    /// <param name="contentLength">Bytes after the header and before the footer.</param>
+    /// <param name="rows">Total written rows.</param>
+    /// <returns>Uncompressed protobuf footer.</returns>
+    internal static ReadOnlyMemory<byte> Footer(OrcColumn[] columns, IReadOnlyList<OrcStripe> stripes, ulong contentLength, ulong rows)
+    {
+        var footer = new ArrayBufferWriter<byte>();
+        OrcWire.Integer(footer, 1, HeaderLength);
+        OrcWire.Integer(footer, Second, contentLength);
+        foreach (var stripe in stripes)
+        {
+            WriteStripe(footer, stripe);
+        }
+
+        WriteRoot(footer, columns);
+        foreach (var column in columns)
+        {
+            WriteColumn(footer, column);
+        }
+
+        OrcWire.Integer(footer, Sixth, rows);
+        return footer.WrittenMemory;
+    }
+
+    /// <summary>Builds an uncompressed ORC 0.12 postscript and its trailing length byte.</summary>
+    /// <param name="footerLength">Encoded footer byte length.</param>
+    /// <returns>Postscript followed by its one-byte length.</returns>
+    internal static ReadOnlyMemory<byte> Postscript(int footerLength)
+    {
+        var postscript = new ArrayBufferWriter<byte>();
+        OrcWire.Integer(postscript, 1, (ulong)footerLength);
+        OrcWire.Integer(postscript, Second, 0);
+        OrcWire.Integer(postscript, Fourth, 0);
+        OrcWire.Integer(postscript, Fourth, VersionMinor);
+        OrcWire.Text(postscript, MagicField, "ORC");
+        var length = checked((byte)postscript.WrittenCount);
+        postscript.GetSpan(1)[0] = length;
+        postscript.Advance(1);
+        return postscript.WrittenMemory;
+    }
+
+    /// <summary>Appends one stripe directory entry.</summary>
+    /// <param name="footer">File footer destination.</param>
+    /// <param name="stripe">Written stripe metadata.</param>
+    private static void WriteStripe(ArrayBufferWriter<byte> footer, OrcStripe stripe)
+    {
+        var entry = new ArrayBufferWriter<byte>();
+        OrcWire.Integer(entry, 1, stripe.Offset);
+        OrcWire.Integer(entry, Second, stripe.IndexLength);
+        OrcWire.Integer(entry, Third, stripe.DataLength);
+        OrcWire.Integer(entry, Fourth, stripe.FooterLength);
+        OrcWire.Integer(entry, Fifth, stripe.RowCount);
+        OrcWire.Blob(footer, Third, entry.WrittenSpan);
+    }
+
+    /// <summary>Appends the root struct with ordered child identifiers and field names.</summary>
+    /// <param name="footer">File footer destination.</param>
+    /// <param name="columns">Declared columns in order.</param>
+    private static void WriteRoot(ArrayBufferWriter<byte> footer, OrcColumn[] columns)
+    {
+        var root = new ArrayBufferWriter<byte>();
+        OrcWire.Integer(root, 1, StructKind);
+        for (var index = 0; index < columns.Length; index++)
+        {
+            OrcWire.Integer(root, Second, (ulong)(index + 1));
+        }
+
+        foreach (var column in columns)
+        {
+            OrcWire.Text(root, Third, column.Name);
+        }
+
+        OrcWire.Blob(footer, Fourth, root.WrittenSpan);
+    }
+
+    /// <summary>Appends one primitive type, including decimal precision and scale.</summary>
+    /// <param name="footer">File footer destination.</param>
+    /// <param name="column">Column declaration.</param>
+    private static void WriteColumn(ArrayBufferWriter<byte> footer, OrcColumn column)
+    {
+        var type = new ArrayBufferWriter<byte>();
+        OrcWire.Integer(type, 1, (ulong)column.Kind);
+        if (column.Kind == OrcColumnKind.Decimal)
+        {
+            OrcWire.Integer(type, Fifth, (ulong)column.Precision);
+            OrcWire.Integer(type, Sixth, (ulong)column.Scale);
+        }
+
+        OrcWire.Blob(footer, Fourth, type.WrittenSpan);
+    }
+}
