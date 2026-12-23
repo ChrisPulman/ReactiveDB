@@ -12,7 +12,9 @@ namespace ReactiveDB;
 /// <param name="Version">Tokenizer version.</param>
 /// <param name="Lower">Whether to lowercase terms.</param>
 /// <param name="Strip">Whether to remove diacritics.</param>
-internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version, bool Lower, bool Strip)
+/// <param name="Porter">Whether to stem normalized lowercase English words.</param>
+/// <param name="Stopwords">Optional words to exclude during document and query analysis.</param>
+internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version, bool Lower, bool Strip, bool Porter = false, string[]? Stopwords = null)
 {
     /// <summary>Checks whether a column stores scalar text values.</summary>
     /// <param name="column">Column to inspect.</param>
@@ -20,9 +22,9 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
     internal static bool IsText(SqlColumn column) => column.Stores("VARCHAR") || column.Stores("TEXT");
 
     /// <summary>Creates the tokenizer shared by indexed documents and queries.</summary>
-    /// <returns>Configured tokenizer without stopwords.</returns>
+    /// <returns>Configured tokenizer.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The tokenizer version is unsupported.</exception>
-    internal FullTextTokenizer Tokenizer() => new(Version, Lower, Strip, []);
+    internal FullTextTokenizer Tokenizer() => new(Version, Lower, Strip, Stopwords ?? [], Porter);
 
     /// <summary>Builds a full-text snapshot from a table version.</summary>
     /// <param name="table">Source table.</param>

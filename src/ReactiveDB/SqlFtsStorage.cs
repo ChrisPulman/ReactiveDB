@@ -27,19 +27,32 @@ internal static class SqlFtsStorage
     /// <summary>Stored diacritic option.</summary>
     private const string StripProperty = "strip";
 
-    /// <summary>Supported definition format version.</summary>
+    /// <summary>Stored Porter stemming option.</summary>
+    private const string PorterProperty = "porter";
+
+    /// <summary>Stored stopword list.</summary>
+    private const string StopwordsProperty = "stopwords";
+
+    /// <summary>Original definition format version.</summary>
     private const int FormatVersion = 1;
 
-    /// <summary>Number of properties in a complete definition.</summary>
+    /// <summary>Definition format with stemming and stopwords.</summary>
+    private const int AnalyzerFormatVersion = 2;
+
+    /// <summary>Number of properties in an original definition.</summary>
     private const int PropertyCount = 6;
+
+    /// <summary>Number of properties in an analyzer definition.</summary>
+    private const int AnalyzerPropertyCount = 8;
 
     /// <summary>Writes a complete definition.</summary>
     /// <param name="writer">Destination index array.</param>
     /// <param name="definition">Definition to persist.</param>
     internal static void Write(Utf8JsonWriter writer, SqlFtsDefinition definition)
     {
+        var extended = definition.Porter || definition.Stopwords is { Length: > 0 };
         writer.WriteStartObject();
-        writer.WriteNumber(Tag, FormatVersion);
+        writer.WriteNumber(Tag, extended ? AnalyzerFormatVersion : FormatVersion);
         writer.WriteString(KeyProperty, definition.Key);
         writer.WriteStartArray(FieldsProperty);
         foreach (var field in definition.Fields)
@@ -51,6 +64,21 @@ internal static class SqlFtsStorage
         writer.WriteNumber(VersionProperty, definition.Version);
         writer.WriteBoolean(LowerProperty, definition.Lower);
         writer.WriteBoolean(StripProperty, definition.Strip);
+        if (extended)
+        {
+            writer.WriteBoolean(PorterProperty, definition.Porter);
+            writer.WriteStartArray(StopwordsProperty);
+            if (definition.Stopwords is { } stopwords)
+            {
+                foreach (var stopword in stopwords)
+                {
+                    writer.WriteStringValue(stopword);
+                }
+            }
+
+            writer.WriteEndArray();
+        }
+
         writer.WriteEndObject();
     }
 
@@ -61,8 +89,8 @@ internal static class SqlFtsStorage
     /// <exception cref="InvalidDataException">The definition is malformed or unsupported.</exception>
     internal static SqlFtsDefinition Read(JsonElement item, SqlLayout layout)
     {
-        ValidateProperties(item);
-        ValidateOptions(item);
+        var extended = ValidateProperties(item);
+        ValidateOptions(item, extended);
         var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in layout.Columns)
         {
@@ -72,41 +100,99 @@ internal static class SqlFtsStorage
         var key = ReadKey(item, columns);
         _ = columns.Add("*");
         var fields = ReadFields(item, columns);
-        return new(key, fields, FullTextTokenizer.CurrentVersion, item.GetProperty(LowerProperty).GetBoolean(), item.GetProperty(StripProperty).GetBoolean());
+        return new(
+            key,
+            fields,
+            FullTextTokenizer.CurrentVersion,
+            item.GetProperty(LowerProperty).GetBoolean(),
+            item.GetProperty(StripProperty).GetBoolean(),
+            extended && item.GetProperty(PorterProperty).GetBoolean(),
+            extended ? ReadStopwords(item) : null);
     }
 
     /// <summary>Checks the exact set of stored properties.</summary>
     /// <param name="item">Tagged definition.</param>
+    /// <returns>Whether the analyzer format is in use.</returns>
     /// <exception cref="InvalidDataException">Properties are missing, repeated or unknown.</exception>
-    private static void ValidateProperties(JsonElement item)
+    private static bool ValidateProperties(JsonElement item)
     {
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(Tag, out var tag))
+        {
+            throw Invalid();
+        }
+
+        var extended = NumberEquals(tag, AnalyzerFormatVersion);
+        if (!extended && !NumberEquals(tag, FormatVersion))
+        {
+            throw Invalid();
+        }
+
         var properties = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in item.EnumerateObject())
         {
-            if (property.Name is not (Tag or KeyProperty or FieldsProperty or VersionProperty or LowerProperty or StripProperty) || !properties.Add(property.Name))
+            if (!IsStoredProperty(property.Name, extended) || !properties.Add(property.Name))
             {
                 throw Invalid();
             }
         }
 
-        if (properties.Count != PropertyCount)
+        if (properties.Count != (extended ? AnalyzerPropertyCount : PropertyCount))
+        {
+            throw Invalid();
+        }
+
+        return extended;
+    }
+
+    /// <summary>Recognizes properties allowed by the selected storage format.</summary>
+    /// <param name="name">Stored property name.</param>
+    /// <param name="extended">Whether analyzer settings are present.</param>
+    /// <returns>Whether the property is allowed.</returns>
+    private static bool IsStoredProperty(string name, bool extended) =>
+        name is PorterProperty or StopwordsProperty
+            ? extended
+            : name is Tag or KeyProperty or FieldsProperty or VersionProperty or LowerProperty or StripProperty;
+
+    /// <summary>Checks stored versions and option kinds.</summary>
+    /// <param name="item">Tagged definition.</param>
+    /// <param name="extended">Whether analyzer settings are present.</param>
+    /// <exception cref="InvalidDataException">A version or option is invalid.</exception>
+    private static void ValidateOptions(JsonElement item, bool extended)
+    {
+        if (!NumberEquals(item.GetProperty(VersionProperty), FullTextTokenizer.CurrentVersion)
+            || item.GetProperty(LowerProperty).ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+            || item.GetProperty(StripProperty).ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+            || (extended && item.GetProperty(PorterProperty).ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
         {
             throw Invalid();
         }
     }
 
-    /// <summary>Checks stored versions and option kinds.</summary>
-    /// <param name="item">Tagged definition.</param>
-    /// <exception cref="InvalidDataException">A version or option is invalid.</exception>
-    private static void ValidateOptions(JsonElement item)
+    /// <summary>Reads individually validated stopword tokens.</summary>
+    /// <param name="item">Tagged analyzer definition.</param>
+    /// <returns>Stored stopword list.</returns>
+    /// <exception cref="InvalidDataException">The list or a word is invalid.</exception>
+    private static string[] ReadStopwords(JsonElement item)
     {
-        if (!NumberEquals(item.GetProperty(Tag), FormatVersion)
-            || !NumberEquals(item.GetProperty(VersionProperty), FullTextTokenizer.CurrentVersion)
-            || item.GetProperty(LowerProperty).ValueKind is not (JsonValueKind.True or JsonValueKind.False)
-            || item.GetProperty(StripProperty).ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        var stored = item.GetProperty(StopwordsProperty);
+        if (stored.ValueKind != JsonValueKind.Array)
         {
             throw Invalid();
         }
+
+        var words = new List<string>();
+        foreach (var value in stored.EnumerateArray())
+        {
+            var word = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            if (string.IsNullOrEmpty(word) || !FullTextStopwords.IsWord(word))
+            {
+                throw Invalid();
+            }
+
+            words.Add(word);
+        }
+
+        return words.ToArray();
     }
 
     /// <summary>Reads a key that names a declared column.</summary>

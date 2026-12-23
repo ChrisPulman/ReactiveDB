@@ -21,6 +21,30 @@ internal static class SqlFtsChecks
         const string search = "SELECT id FROM articles WHERE fts_main_articles.match_bm25(id, 'fox') IS NOT NULL";
         var rows = await database.Current.QuerySql(search, token).ToArrayAsync(token).ConfigureAwait(false);
         _ = await database.ExecuteSqlAsync("PRAGMA drop_fts_index('articles')", token).ConfigureAwait(false);
-        return rows.Length == 1 && rows[0]["id"] is 1;
+        if (rows.Length != 1 || rows[0]["id"] is not 1)
+        {
+            return false;
+        }
+
+        return await VerifyAnalyzerAsync(database, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks explicit Porter stemming and normalized stopwords through SQL matching.</summary>
+    /// <param name="database">Smoke database with the original lifecycle check completed.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Whether inflected words match and excluded tokens produce no hits.</returns>
+    private static async Task<bool> VerifyAnalyzerAsync(Database database, CancellationToken token)
+    {
+        _ = await database.ExecuteSqlAsync("CREATE TABLE analyzed(id INTEGER, body VARCHAR)", token).ConfigureAwait(false);
+        _ = await database.ExecuteSqlAsync("INSERT INTO analyzed VALUES (1, 'The running café'), (2, 'blue whale')", token).ConfigureAwait(false);
+        _ = await database.ExecuteSqlAsync(
+            "PRAGMA create_fts_index('analyzed','id','body',stemmer='porter',stopwords='the café')",
+            token).ConfigureAwait(false);
+        const string stemSearch = "SELECT id FROM analyzed WHERE fts_main_analyzed.match_bm25(id,'run') IS NOT NULL";
+        var matches = await database.Current.QuerySql(stemSearch, token).ToArrayAsync(token).ConfigureAwait(false);
+        const string stopSearch = "SELECT id FROM analyzed WHERE fts_main_analyzed.match_bm25(id,'the OR cafe') IS NOT NULL";
+        var excluded = await database.Current.QuerySql(stopSearch, token).ToArrayAsync(token).ConfigureAwait(false);
+        _ = await database.ExecuteSqlAsync("PRAGMA drop_fts_index('analyzed')", token).ConfigureAwait(false);
+        return matches.Length == 1 && matches[0]["id"] is 1 && excluded.Length == 0;
     }
 }
