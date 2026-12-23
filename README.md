@@ -479,6 +479,7 @@ nullability, exceptions and Native AOT serialization requirements.
 | [`ApproxQuantileAsync`](docs/ApproxQuantiles.md) | Estimate a percentile from a numeric stream or use SQL `approx_quantile` for several percentiles in one pass. |
 | [`ApproxTopKAsync`](docs/ApproxTopK.md) | Estimate the most frequent non-null values in an async stream. |
 | `InnerHashJoin`, `OuterHashJoin`, `SemiJoin`, `AntiJoin` | Join typed streams. |
+| [`JoinIntegersAsync`](docs/vector-hash-join.md#joining-asynchronous-integer-batches) | Join asynchronous integer batches and return logical row offsets. |
 | `ScanBy`, `RowNumberBy`, `Lag`, `Lead` | Calculate ordered stream results. |
 | `Csv.ReadAsync`, `Csv.WriteAsync` | Stream CSV through caller-owned readers and writers. |
 | [`ArrowIpc.ReadStreamAsync`, `ReadFileAsync`, `WriteStreamAsync`, `WriteFileAsync`](docs/arrow-ipc-stream.md) | Read and write supported primitive and temporal columns as Arrow IPC streams or files. |
