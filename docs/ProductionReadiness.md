@@ -337,6 +337,10 @@ per-group diagnostics. Signed integer statistics use column metadata field
 R19 remains open for further type coverage, Bloom filter integration and
 multi-file pushdown.
 
+### Live multiple-result commands (R19)
+
+[Multiple-result streaming](LiveDatabases.md#stream-multiple-result-sets) returns indexed dictionary or projected rows from one command. Empty sets preserve subsequent result indexes. Provider fixtures cover cancellation during result transitions, early disposal, transaction rollback and savepoint reuse. Live server and provider compatibility checks remain open.
+
 ### Live table scans (R19)
 
 [Structured scans](LiveDatabases.md#scan-a-live-table) push projection, comparisons, ordering and row windows to SQLite, PostgreSQL, MySQL and SQL Server. The adapter tests check quoting, parameter binding, typed projection, cancellation and reader disposal. Verification against each supported server version remains open.
