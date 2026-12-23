@@ -89,6 +89,7 @@ internal sealed partial class SqlVectorizedPlan
         (_, true, true) => "top n, computed projection",
         (_, true, false) => "top n, projection",
         (_, _, true) => "computed projection",
+        _ when _distinctSlots is not null => "distinct, projection",
         _ => "projection",
     };
 

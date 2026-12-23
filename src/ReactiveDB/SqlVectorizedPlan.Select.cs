@@ -56,6 +56,7 @@ internal sealed partial class SqlVectorizedPlan
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        var seen = _distinctSlots is null ? null : new SqlIntegerSetLanes(_distinctSlots.Length);
         using var computed = CreateBatch();
         var cursor = source.GetAsyncEnumerator(token);
         var scan = new SqlVectorizedScan([.. _columns]);
@@ -69,6 +70,11 @@ internal sealed partial class SqlVectorizedPlan
                 var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, (long)limit + offset);
                 var more = await scan.FillAsync(cursor, token, records, capacity).ConfigureAwait(false);
                 var count = MatchBatch(scan, selection, scratch, computed, records, token);
+                if (seen is not null)
+                {
+                    count = SelectDistinct(scan, selection, count, seen, token);
+                }
+
                 for (var index = 0; index < count; index++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -78,7 +84,7 @@ internal sealed partial class SqlVectorizedPlan
                         continue;
                     }
 
-                    var physical = _filter is null ? index : selection[index];
+                    var physical = _filter is null && seen is null ? index : selection[index];
                     yield return projector.ProjectScan((T)(object)records[physical], conversions, Computed ? computed : null, physical);
                     limit--;
                 }

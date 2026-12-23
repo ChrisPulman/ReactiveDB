@@ -185,6 +185,7 @@ public static class SqlExtensions
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
             (_source, _filter, _batchFiltered) = BindScan(source, match, queries, operands, expansion);
+            var scanColumns = _mapping;
             _volatileProjection = Array.Exists(_names, SqlRandom.ContainsCall) || ContainsApplicationProjection();
 
             if (Array.Exists(_names, SqlUnnestSyntax.Required))
@@ -228,7 +229,8 @@ public static class SqlExtensions
             _withTies = SqlOrder.WithTies(match, _order);
             if (distinct is not null)
             {
-                _pipeline = BindDistinct(distinct, expansion, queries);
+                var keys = distinct.Length == 0 ? _names : expansion.Keys(distinct);
+                (_pipeline, _vectorized) = BindOutputDistinct(layout, keys, scanColumns, match.Groups[FilterGroup].Value, queries);
             }
 
             _vectorized = VectorizeSelect(layout, match);
@@ -348,14 +350,54 @@ public static class SqlExtensions
             return new SqlPlan<Row>(unnest.Read(_source, _filter, CancellationToken.None), query, fields, null, null, null).Core;
         }
 
+        /// <summary>Selects a streaming distinct scan or preserves the existing materialized plan.</summary>
+        /// <param name="layout">Direct table layout.</param>
+        /// <param name="keys">Bound distinct keys.</param>
+        /// <param name="scanColumns">Source predicate scope.</param>
+        /// <param name="filter">Predicate text.</param>
+        /// <param name="queries">Subquery context.</param>
+        /// <returns>The output stream factory and corresponding scan or reduction plan.</returns>
+        private (Func<CancellationToken, IAsyncEnumerable<Row>> Pipeline, SqlVectorizedPlan? Plan) BindOutputDistinct(
+            SqlLayout? layout,
+            string[] keys,
+            Dictionary<string, Func<T, object?>> scanColumns,
+            string filter,
+            SqlSubqueries? queries)
+        {
+            var plan = VectorizeDistinct(layout, keys, scanColumns, filter);
+            return plan is null
+                ? (BindDistinct(keys, queries), _vectorized)
+                : (token => Scan(_projector, null, token), plan);
+        }
+
+        /// <summary>Binds a direct distinct scan using the pre-alias predicate scope.</summary>
+        /// <param name="layout">Direct table layout.</param>
+        /// <param name="keys">Projected or hidden keys.</param>
+        /// <param name="scanColumns">WHERE inputs before projection aliases were added.</param>
+        /// <param name="filter">Predicate text.</param>
+        /// <returns>A streaming plan or null to retain scalar winner selection.</returns>
+        private SqlVectorizedPlan? VectorizeDistinct(SqlLayout? layout, string[] keys, Dictionary<string, Func<T, object?>> scanColumns, string filter)
+        {
+            if (RequiresMaterialization || _order.Length != 0 || _percent != 0 || _volatileProjection)
+            {
+                return null;
+            }
+
+            var plan = SqlVectorizedPlan.Select(layout, _names, _mapping, string.Empty);
+            if (plan is null || !plan.BindOutputDistinct(keys, _mapping))
+            {
+                return null;
+            }
+
+            return filter.Length == 0 || plan.Filter(filter, name => scanColumns.TryGetValue(name, out var read) ? read : null) ? plan : null;
+        }
+
         /// <summary>Binds keys against the source or the completed aggregate and window output.</summary>
-        /// <param name="distinct">Distinct keys.</param>
-        /// <param name="expansion">Column selector schema.</param>
+        /// <param name="keys">Distinct keys.</param>
         /// <param name="queries">Subquery context.</param>
         /// <returns>Executable result stream.</returns>
-        private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] distinct, SqlColumns expansion, SqlSubqueries? queries)
+        private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] keys, SqlSubqueries? queries)
         {
-            var keys = distinct.Length == 0 ? _names : expansion.Keys(distinct);
             if (!RequiresMaterialization)
             {
                 var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true || _volatileProjection);

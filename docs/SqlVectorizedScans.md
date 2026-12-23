@@ -343,7 +343,12 @@ also sorts in memory, then applies the percentage pagination wrapper. `LIMIT 0%`
 includes all SQL peers at the page boundary. EXPLAIN reports `sort` for the
 in-memory ordering path.
 
-Unsupported computed projections, predicates or ordering terms, SELECT DISTINCT, and windows
+For unordered direct projections with integer or Boolean keys, EXPLAIN reports
+`scan, distinct, projection` or `scan, filter, distinct, projection`.
+[Duplicate elimination](IntegerBatchSets.md) retains the first matching row
+per key across batches. OFFSET and LIMIT apply to those rows.
+
+Unsupported computed projections, predicates or ordering terms, ordered DISTINCT, and windows
 retain their existing execution paths. Joins and general
 mapped asynchronous streams keep scalar execution. Aggregate lowering remains
 independent. EXPLAIN reports `scan, projection` or `scan, filter, projection`

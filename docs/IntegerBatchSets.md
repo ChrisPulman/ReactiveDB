@@ -145,3 +145,15 @@ static async IAsyncEnumerable<IntegerSetBatch> Batches(params IntegerSetBatch[] 
 The output, in order, is `device=101, reading=21`, `device=null, reading=19`, and `device=102, reading=22`. The later readings are discarded because their device keys have already appeared. Null keys compare equal to other null keys, and a composite key compares each selected column, including nulls. Rows retain their first-occurrence order across batches.
 
 For `IAsyncEnumerable<IntegerSetBatch>`, use `DistinctByBatchesAsync(ReadOnlyMemory<int> keyColumns, CancellationToken)` to select key columns, or `DistinctBatchesAsync(CancellationToken)` to compare all columns. The latter is also available for `IAsyncEnumerable<IntegerBatch>` and compares each value, treating null as one distinct value. The key-column ordinals are snapshotted when the method is called, so subsequent changes to the supplied memory do not change the operation. Validation of an ordinal that exceeds the column count is deferred until a batch supplies its schema; this also means an empty stream cannot establish that an ordinal is too high. Keep each borrowed input batch's backing buffers stable while it is being processed. The cancellation token is passed to enumeration and observed during processing.
+
+## SQL distinct
+
+Unordered direct `DISTINCT` and `DISTINCT ON` queries with integer or Boolean keys can use the batch path. For example:
+
+```sql
+SELECT DISTINCT ON (device_id) device_id, reading
+FROM readings
+WHERE active = true;
+```
+
+The batch path processes bounded pages and retains the first encountered row for each key. Null keys are peers, so only the first row with a given null-containing key survives. Without the filter, the explain label is `scan, distinct, projection`; with it, the label is `scan, filter, distinct, projection`. An `ORDER BY` uses the row winner path instead. Grouped counts are separate aggregate operations, not this distinct path. Memory for distinct state grows with the number of distinct keys, even though pages are bounded.

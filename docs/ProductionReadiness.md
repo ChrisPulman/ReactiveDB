@@ -489,7 +489,10 @@ SQL DISTINCT and DISTINCT ON can index one or two nullable INTEGER expressions
 without retaining a boxed array per entry. Other runtime types switch to
 general tuple comparison without changing previously assigned positions.
 [SQL integration tests](../tests/ReactiveDB.Tests/SqlIntegerDistinctIntegrationTests.cs)
-cover ordered winners and paging. The SQL pipeline still consumes rows.
+cover ordered winners and paging. Unordered direct scans now discard repeated
+integer and Boolean keys after filtering and before paging and projection.
+Ordered queries retain row-based winner selection. Membership grows with
+distinct key count and has no disk spill path.
 The isolated operator tests do not verify the full SQL pipeline.
 
 ### Filtered aggregate batches

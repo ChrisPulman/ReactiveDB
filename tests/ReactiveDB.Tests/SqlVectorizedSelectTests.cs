@@ -144,7 +144,7 @@ public sealed class SqlVectorizedSelectTests
         }
     }
 
-    /// <summary>Expressions, unsupported predicates and buffered operations keep scalar semantics.</summary>
+    /// <summary>Unsupported DISTINCT keys and ordering keep scalar semantics while supported operations lower.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task Fallbacks()
@@ -153,7 +153,10 @@ public sealed class SqlVectorizedSelectTests
         var db = await SqlVectorizedFixture.CreateAsync(sampleRows);
         string[] queries =
         [
-            "SELECT DISTINCT a FROM t",
+            "SELECT DISTINCT a FROM t ORDER BY a",
+            "SELECT DISTINCT a + 1 AS n FROM t",
+            "SELECT DISTINCT s FROM t",
+            "SELECT DISTINCT d FROM t",
             "SELECT a FROM t LIMIT 20%",
         ];
         foreach (var sql in queries)
@@ -161,6 +164,7 @@ public sealed class SqlVectorizedSelectTests
             _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, "none");
         }
 
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT a FROM t", "scan, distinct, projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a % 2 AS n FROM t", "scan, computed projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a + 1 AS n FROM t", "scan, computed projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a FROM t ORDER BY a", "scan, sort, projection");
