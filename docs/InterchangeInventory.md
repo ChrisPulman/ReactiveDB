@@ -75,7 +75,7 @@ None of these messages echo paths or credentials. Proof is in `InterchangeReject
 | IO-11 | Partial | `SqlDatabaseTransferTests.ExportImportRoundTrip` (foreign key, sequence, indexes, views and labeled view; identical `schema.sql` and rows after import, for CSV, JSON and Parquet), `SqlDatabaseTransferTests.ImportValidatesFilesFirst` (missing data file, nothing restored), `SqlDatabaseTransferTests.ImportConflictsRollBack`, `SqlDatabaseTransferTests.RejectsInvalidManifests` | Quoted identifiers are not supported by the DDL grammar, so the quoted-table-name case cannot be expressed. |
 | IO-12 | Implemented | `WholeBlobTests.EmptyFile_ReturnsEmptyBlob`, `WholeBlobTests.ReadBlob_PreservesBytesAndMetadata`, `WholeFilePatternTests.RejectsMissingAndForbiddenPaths`, `WholeFileMetadataTests`, `WholeFileLimitsTests` | Rooted `read_text` and `read_blob` queries accept paths, lists and globs, return file metadata, and apply a configurable per-file byte limit. Empty files, embedded NUL and unmatched globs have separate assertions. Remote access remains open under IO-14. |
 | IO-13 | Partial | `CompressedQueryTests` | GZip and Zstandard tests cover corrupt checksums, truncated trailers, empty files and decoded byte limits. Exhaustive corruption and truncation across codecs remain open. Parquet corruption is covered in chapter 18. |
-| IO-14 | Not supported | `InterchangeRejectionTests.RejectsPathTableFunctions` (URL arguments) | No remote adapters. |
+| IO-14 | Partial | [HTTP objects](HttpObjects.md), `HttpObjectVersionTests`, `HttpObjectOrcTests`, `HttpObjectLoopbackTests` | Explicit streams validate each HTTP range against a strong ETag or retain a bounded full response. SQL URL arguments, object listings and staged publication remain open. |
 
 ### Section contracts
 
@@ -92,7 +92,7 @@ CSV and JSON. The same transport handles rooted text table functions.
 | 17.4 CSV writing | Partial | `Csv.cs`, `SqlTransferFiles.cs`. Tests: `CsvTests.RoundTrip`, `CsvDialectTests.RoundTrip`, `CsvDictionariesTests.RoundTrip`, `CsvRoundtripGeneratedTests.GeneratedRecordsRoundtrip`, `SqlCopyTests.RoundTripsEveryFormat` | COPY TO supports `HEADER`, `DELIMITER`, `NULL` and `QUOTE`, and writes canonical `CAST … AS VARCHAR` text. The default null spelling is an empty unquoted field. No forced quoting, newline, temporal format, encoding or compression options. |
 | 17.5 JSON | Partial | `JsonObjectStream.cs` accepts one leading UTF-8 BOM and rejects invalid UTF-8. The parser depth bound of 64 applies to raw objects and inference alike. [Nested JSON COPY](NestedJsonCopy.md) reads and writes lists, arrays, tuples, structs, unions and scalar-key maps in JSON Lines or array form. `CopyNestedListTests`, `CopyNestedStructTests`, `CopyNestedMapTests`, `CopyNestedTaggedTests`, `CopyNestedColumnsTests` and `CopyNestedAtomicTests` cover shapes, duplicate handling and failure atomicity. | Depth is not configurable. Top-level row fields use case-insensitive last-value-wins handling, while nested declared structs, unions and maps reject duplicates under their respective name rules. Unsupported complex map keys remain unavailable. |
 | 17.6 COPY and database transfer | Partial | `SqlCopyTests` and `SqlDatabaseTransferTests` (all tests), `samples/Smoke/TransferChecks.cs` (Native AOT) | No file-return mode, error skipping, append or partitioned writes. EXPORT covers SQL tables, indexes, sequences and views; host-registered typed tables are rejected. |
-| 17.7 remote, compression, whole file | Partial | `BlobReadQueryExtensions.cs`, `BlobReadQueryTests.TextMetadata` (strict UTF-8, byte limit) | Compressed CSV and JSON input is available through `CompressedQueryExtensions.cs`. Local CSV and JSON COPY supports gzip and Zstandard. Remote access remains open. |
+| 17.7 remote, compression, whole file | Partial | `BlobReadQueryExtensions.cs`, `BlobReadQueryTests.TextMetadata` (strict UTF-8, byte limit) | Compressed CSV and JSON input is available through `CompressedQueryExtensions.cs`. Local CSV and JSON COPY supports gzip and Zstandard. Use explicit [HTTP streams](HttpObjects.md) for compatible readers. Remote SQL paths remain open. |
 | 17.8 rejects and diagnostics | Partial | `CsvReadBoundaryTests.MalformedDataHasContext` (record and field), JSON path in `JsonAutoColumn.cs`, column-named CSV inference errors, `CsvWidthRejectTests`, `CsvConversionRejectTests`, `CsvInferenceRejectTests`, `FileDialectRejectTests`, `FileDialectRejectLimitTests` | Rooted CSV queries report execution rejects with relative file path and per-file logical record and field numbers, subject to a per-file `rejects_limit`. No reject tables or stable error-code catalog. Invalid headers and quote errors remain fatal. |
 
 Counts for chapter 17:
@@ -165,7 +165,7 @@ The list below covers gaps in the full SQL contracts. Fixed-schema application t
 - The Arrow C Stream bridge.
 - Extend public scalar registration to vectors and add aggregate and table functions (EXT-04 to EXT-06).
 - ICU locale data (EXT-11).
-- Remote paths for every reader and `COPY`; glob paths for transfer operations other than `COPY FROM` (`InterchangeUnsupported`).
+- URL arguments to SQL readers and `COPY`; glob paths for transfer operations other than `COPY FROM` (`InterchangeUnsupported`).
 
 R19 also tracks optional integrations and the unresolved columnar and extension requirements.
 

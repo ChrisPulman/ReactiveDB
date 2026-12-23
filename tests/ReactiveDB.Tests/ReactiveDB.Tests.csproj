@@ -18,6 +18,7 @@
     <ProjectReference Include="../../src/ReactiveDB.Excel/ReactiveDB.Excel.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Http/ReactiveDB.Http.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Iceberg/ReactiveDB.Iceberg.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.DeltaLake/ReactiveDB.DeltaLake.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Relational/ReactiveDB.Relational.csproj" />

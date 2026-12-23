@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <ReactiveDBReadme>HttpObjects</ReactiveDBReadme>
+    <Description>Version-checked asynchronous HTTP range reads and seekable streams for ReactiveDB file readers.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
+  </ItemGroup>
+</Project>
