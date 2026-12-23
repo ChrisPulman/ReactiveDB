@@ -24,6 +24,7 @@ public sealed class OrcCompressedNestedTests
     /// <returns>Assertion completion.</returns>
     [Test]
     [Arguments(2)]
+    [Arguments(3)]
     [Arguments(4)]
     [Arguments(5)]
     public async Task ReadsNestedCollectionsAndNulls(int codec)

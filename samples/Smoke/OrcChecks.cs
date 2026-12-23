@@ -27,7 +27,7 @@ internal static class OrcChecks
             + "11";
 
         await using var stream = new MemoryStream(Convert.FromHexString(fileHex), writable: false);
-        if (!await VerifyRowsAsync(OrcFile.ReadAsync(stream, CancellationToken.None)).ConfigureAwait(false))
+        if (!OrcLzoChecks.Verify() || !await VerifyRowsAsync(OrcFile.ReadAsync(stream, CancellationToken.None)).ConfigureAwait(false))
         {
             return false;
         }
