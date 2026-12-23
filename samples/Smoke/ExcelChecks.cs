@@ -14,6 +14,8 @@ internal static class ExcelChecks
     /// <returns>Whether the worksheet contains the expected values.</returns>
     internal static async Task<bool> VerifyAsync()
     {
+        await ExcelSheetChecks.VerifyAsync().ConfigureAwait(false);
+
         const string sheetName = "Smoke & data";
         const string text = "東京😀 <value>";
         const decimal number = 42.5M;
