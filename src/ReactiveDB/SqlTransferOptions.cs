@@ -24,7 +24,7 @@ internal sealed class SqlTransferOptions
     internal const long DefaultDecodedBytes = 1024L * 1024 * 1024;
 
     /// <summary>Options accepted by COPY FROM including stream transport controls.</summary>
-    private const string InputOptions = CopyFrom + " COMPRESSION MAX_DECODED_BYTES";
+    private const string InputOptions = $"{CopyFrom} COMPRESSION MAX_DECODED_BYTES";
 
     /// <summary>Compression option name.</summary>
     private const string CompressionKey = "COMPRESSION";
@@ -251,7 +251,7 @@ internal sealed class SqlTransferOptions
     {
         null or ".CSV" => SqlTransferFormat.Csv,
         ".JSON" or ".JSONL" or ".NDJSON" => SqlTransferFormat.Json,
-        ".PARQUET" when path.EndsWith(".parquet", StringComparison.OrdinalIgnoreCase) => SqlTransferFormat.Parquet,
+        ".PARQUET" when path.AsSpan().EndsWith(".parquet", StringComparison.OrdinalIgnoreCase) => SqlTransferFormat.Parquet,
         _ => throw new FormatException("Cannot infer the transfer format from the file name. Specify FORMAT csv, json or parquet."),
     };
 
