@@ -18,7 +18,7 @@ public static partial class MySqlLive
     public static RelationalDatabase Connect(Func<DbConnection> connectionFactory)
     {
         ArgumentNullException.ThrowIfNull(connectionFactory);
-        return new(connectionFactory);
+        return new(connectionFactory) { SavepointDialect = RelationalDialect.MySql };
     }
 
     /// <summary>Lists tables in catalog order in the selected or current database.</summary>
