@@ -28,6 +28,15 @@ public static partial class AvroFile
         /// <summary>Gets the physical type.</summary>
         internal string Kind { get; } = kind;
 
+        /// <summary>Gets the qualified name of a named type.</summary>
+        internal string FullName { get; init; } = string.Empty;
+
+        /// <summary>Gets the reader declaration for aliases and defaults.</summary>
+        internal JsonElement Declaration { get; init; }
+
+        /// <summary>Gets or sets a projection bound to this container.</summary>
+        internal Func<Stream, int, CancellationToken, object?>? Resolve { get; set; }
+
         /// <summary>Gets or sets the ordered record layout.</summary>
         internal (string Name, Node Type)[] Fields { get; set; } = [];
 
@@ -55,7 +64,8 @@ public static partial class AvroFile
 
     /// <summary>Resolves references in definition order without expanding recursive records.</summary>
     /// <param name="logical">Whether logical annotations are enabled.</param>
-    private sealed class Binder(bool logical)
+    /// <param name="retain">Whether the reader retains its declaration metadata.</param>
+    private sealed class Binder(bool logical, bool retain = false)
     {
         /// <summary>Definitions encountered in this container.</summary>
         private readonly Dictionary<string, Node> _names = [];
@@ -163,7 +173,7 @@ public static partial class AvroFile
         private Node Define(JsonElement schema, string kind, string scope)
         {
             var (name, current) = DefinitionName(schema, scope);
-            var node = new Node(kind);
+            var node = new Node(kind) { FullName = name, Declaration = retain ? schema : default };
             if (!_names.TryAdd(name, node))
             {
                 throw new InvalidDataException($"Duplicate Avro name '{name}'.");
