@@ -125,8 +125,7 @@ public sealed class ReleasedPackageFixtureTests
     }
 
     /// <summary>
-    /// Adds a macro and a schema to a released history: the released files stay unchanged, the new segments and checkpoint
-    /// use the gated versions, and dropping both returns the checkpoint to the released version.
+    /// Adds and removes catalog definitions on a released history while new writes retain the current format and time zone version.
     /// </summary>
     /// <param name="checkpointName">Released checkpoint.</param>
     /// <param name="segmentName">Released WAL fixture.</param>
@@ -151,21 +150,21 @@ public sealed class ReleasedPackageFixtureTests
 
             await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(checkpoint);
             await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
-            await Assert.That(await CatalogFormatGateTests.TagAsync(Path.Combine($"{path}.wal", "00000000000000000004.wal"))).IsEqualTo(RecoveryFraming.CatalogJournal);
+            await AssertCurrentPayloadAsync(Path.Combine($"{path}.wal", "00000000000000000004.wal"), true);
             await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
             {
                 await AssertRowsAsync(database.Current);
                 await database.CheckpointAsync(CancellationToken.None);
             }
 
-            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(RecoveryFraming.CatalogCheckpoint);
+            await AssertCurrentPayloadAsync(path, false);
             await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
             {
                 _ = await database.ExecuteBatchAsync("DROP MACRO twice; DROP SCHEMA s", CancellationToken.None);
                 await database.CheckpointAsync(CancellationToken.None);
             }
 
-            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(RecoveryFraming.Checkpoint);
+            await AssertCurrentPayloadAsync(path, false);
             await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
             await AssertRowsAsync(reopened.Current);
         }
@@ -291,6 +290,27 @@ public sealed class ReleasedPackageFixtureTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    /// <summary>Checks the current payload tag and its time zone version after the commit identities.</summary>
+    /// <param name="path">Checkpoint or journal path.</param>
+    /// <param name="journal">Whether the payload is a journal segment.</param>
+    /// <returns>Verification completion.</returns>
+    private static async Task AssertCurrentPayloadAsync(string path, bool journal)
+    {
+        using var document = await JournalFiles.ReadAsync(path, CancellationToken.None);
+        var payload = document.RootElement;
+        const int checkpointIdentity = 2;
+        const int journalIdentity = 3;
+        const int journalZone = 4;
+        await Assert.That(payload[0].GetString()).IsEqualTo(journal ? "ReactiveDB/WAL3" : "ReactiveDB/Checkpoint4");
+        await Assert.That(Guid.TryParse(payload[checkpointIdentity].GetString(), out _)).IsTrue();
+        if (journal)
+        {
+            await Assert.That(Guid.TryParse(payload[journalIdentity].GetString(), out _)).IsTrue();
+        }
+
+        await Assert.That(payload[journal ? journalZone : journalIdentity].GetString()).IsEqualTo("2025b");
     }
 
     /// <summary>Checks that the preserved pre-migration copy remains an intact rollback route.</summary>

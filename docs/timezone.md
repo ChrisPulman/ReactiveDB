@@ -6,7 +6,7 @@ Null arguments produce null; unknown names, numeric offsets, unsupported values 
 
 ## Zone data
 
-Named zones come from the IANA time zone database, release `2025b`, compiled into the library. The host's ICU, Windows or `/usr/share/zoneinfo` data is never read, so every platform gives the same answer. ReactiveDB includes the full set of zone definitions.
+Named zones come from the IANA time zone database, release `2025b`, compiled into the library. The host's ICU, Windows or `/usr/share/zoneinfo` data is never read, so every platform gives the same answer. ReactiveDB includes the full set of zone definitions. Use `timezone_version()` to inspect the embedded release. New [checkpoint and journal headers](ZoneMetadata.md) record this value.
 
 - every zone and every backward-compatible link (for example `US/Eastern` and `Asia/Calcutta`), matched without regard to case;
 - `Etc/GMT±N` and `UTC` fixed offsets;
@@ -25,4 +25,4 @@ To move to a new release, download and extract the `tzdata` archive from [iana.o
 dotnet run --file scripts/GenerateZoneData.cs -- <extracted tzdata folder>
 ```
 
-The generator is pure C#: it reads the `Zone`, `Rule` and `Link` lines of `africa`, `antarctica`, `asia`, `australasia`, `europe`, `northamerica`, `southamerica`, `etcetera` and `backward`, and follows `zic` semantics. It does not need `zic`. Update the expected release in `IanaZoneTests` and this page, then check changed zones against the release's `NEWS`.
+The generator is pure C#: it reads the `Zone`, `Rule` and `Link` lines of `africa`, `antarctica`, `asia`, `australasia`, `europe`, `northamerica`, `southamerica`, `etcetera` and `backward`, and follows `zic` semantics. It does not need `zic`. Plan a storage compatibility transition before shipping new rules. A changed release rejects existing versioned files unless the reader can provide their pinned rules. Update the release expectations in the zone and storage tests, exchange verifier and documentation, then check changed zones against the release's `NEWS`.

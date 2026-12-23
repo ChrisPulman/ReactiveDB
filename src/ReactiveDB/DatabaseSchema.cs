@@ -51,9 +51,10 @@ public sealed class DatabaseSchema
     internal void Write(Utf8JsonWriter writer, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
         writer.WriteStartArray();
-        writer.WriteStringValue(snapshot.Definitions.IsEmpty ? RecoveryFraming.Checkpoint : RecoveryFraming.CatalogCheckpoint);
+        writer.WriteStringValue(RecoveryFraming.ZoneCheckpoint);
         writer.WriteNumberValue(snapshot.Version);
         writer.WriteStringValue(snapshot.CommitId);
+        writer.WriteStringValue(SqlZoneRules.Version);
         SqlSequenceStorage.Write(writer, SqlSequence.Empty, snapshot.Sequences);
         SqlDefinitions.Write(writer, SqlDefinitions.Empty, snapshot.Definitions);
         foreach (var pair in snapshot.Tables)
@@ -128,10 +129,11 @@ public sealed class DatabaseSchema
     {
         var before = transaction.Basis.Tables;
         writer.WriteStartArray();
-        writer.WriteStringValue(transaction.Basis.Definitions.IsEmpty && after.Definitions.IsEmpty ? RecoveryFraming.Journal : RecoveryFraming.CatalogJournal);
+        writer.WriteStringValue(RecoveryFraming.ZoneJournal);
         writer.WriteNumberValue(after.Version);
         writer.WriteStringValue(transaction.Basis.CommitId);
         writer.WriteStringValue(after.CommitId);
+        writer.WriteStringValue(SqlZoneRules.Version);
         SqlSequenceStorage.Write(writer, transaction.Basis.Sequences, after.Sequences);
         SqlDefinitions.Write(writer, transaction.Basis.Definitions, after.Definitions);
         foreach (var original in before)
@@ -231,14 +233,12 @@ public sealed class DatabaseSchema
     /// <exception cref="InvalidDataException">Unsupported checkpoint format.</exception>
     private DatabaseSnapshot ReadCore(JsonElement root, CancellationToken cancellationToken)
     {
-        RecoveryFraming.Validate(root, false, cancellationToken);
+        var firstTable = RecoveryFraming.Validate(root, false, cancellationToken);
         const int identityIndex = 2;
-        var firstTable = identityIndex;
         Guid identity;
         if (!root[0].ValueEquals(RecoveryFraming.LegacyCheckpoint))
         {
             identity = root[identityIndex].GetGuid();
-            firstTable++;
         }
         else
         {
@@ -286,7 +286,7 @@ public sealed class DatabaseSchema
     /// <exception cref="InvalidDataException">The segment does not follow the previous version.</exception>
     private DatabaseSnapshot ReplayCore(JsonElement root, DatabaseSnapshot before, CancellationToken cancellationToken)
     {
-        RecoveryFraming.Validate(root, true, cancellationToken);
+        var firstEntry = RecoveryFraming.Validate(root, true, cancellationToken);
         const int parentIndex = 2;
         const int commitIndex = 3;
         if (root[1].GetInt64() != before.Version + 1 || root[parentIndex].GetGuid() != before.CommitId)
@@ -297,7 +297,6 @@ public sealed class DatabaseSchema
         var sequences = before.Sequences;
         var definitions = before.Definitions;
         var tables = before.Tables.ToBuilder();
-        const int firstEntry = commitIndex + 1;
         for (var index = firstEntry; index < root.GetArrayLength(); index++)
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -26,6 +26,11 @@ internal static class SqlUtilityFunctions
     /// <exception cref="FormatException">Wrong arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
+        if (name == "TIMEZONE_VERSION")
+        {
+            return TimezoneVersion<T>(args.Count);
+        }
+
         var arity = name switch
         {
             "STATS" or "SLEEP_MS" or "GET_BLOCK_SIZE" or "GETENV" => 1,
@@ -50,6 +55,21 @@ internal static class SqlUtilityFunctions
             "GET_BLOCK_SIZE" => SqlDeclaredReader<T>.Bind(row => BlockSize(args[0](row)), "BIGINT"),
             _ => SqlDeclaredReader<T>.Bind(static _ => throw new UnauthorizedAccessException("GETENV is available only to an explicitly enabled shell, not to database sessions."), "VARCHAR"),
         };
+    }
+
+    /// <summary>Binds the pinned timezone catalog release without evaluating row expressions.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="arity">Number of supplied arguments.</param>
+    /// <returns>A declared VARCHAR reader for the timezone release.</returns>
+    /// <exception cref="FormatException">An argument was supplied.</exception>
+    private static Func<T, object?> TimezoneVersion<T>(int arity)
+    {
+        if (arity != 0)
+        {
+            throw new FormatException("TIMEZONE_VERSION requires no arguments.");
+        }
+
+        return SqlDeclaredReader<T>.Bind(static _ => SqlZoneRules.Version, "VARCHAR");
     }
 
     /// <summary>Describes what binding knows about an expression; fields that require data are null.</summary>
