@@ -106,10 +106,10 @@ internal ref struct SqlConstants
 
     /// <summary>Reads a direct VALUES insert without building a SELECT pipeline.</summary>
     /// <param name="sql">Input after the insertion target.</param>
-    /// <param name="started">Transaction start.</param>
+    /// <param name="context">Insertion statement and activated services.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Bound positional rows or null for a general query.</returns>
-    internal static SqlResult? Insert(string sql, SqlTransactionContext started, CancellationToken token)
+    internal static SqlResult? Insert(string sql, SqlWriteContext context, CancellationToken token)
     {
         const string verb = "VALUES";
         var input = sql.AsSpan().TrimStart();
@@ -118,7 +118,15 @@ internal ref struct SqlConstants
             return null;
         }
 
-        var parser = new SqlConstants { _clock = SqlClock.Bind(sql, started), _connection = started.Connection, _rest = input[verb.Length..].TrimStart() };
+        var started = context.Transaction.Started;
+        var bindings = context.Scope is { } scope ? scope.Bindings : context.Transaction.Basis.Extensions?.CaptureStatement().Bindings;
+        var parser = new SqlConstants
+        {
+            _clock = SqlClock.Bind(sql, started),
+            _connection = started.Connection,
+            _queries = SqlSubqueries.Create(null, null, null, bindings),
+            _rest = input[verb.Length..].TrimStart(),
+        };
         var rows = parser.ReadRows(true, token);
         if (!parser._rest.IsEmpty)
         {

@@ -245,6 +245,12 @@ internal static class SqlTableStorage
     /// <param name="value">Converted cell or element.</param>
     private static void WriteCell(Utf8JsonWriter writer, object? value)
     {
+        if (value is ManagedGeometry geometry)
+        {
+            SqlExtensionStorage.Write(writer, SqlExtensionStorage.Geometry, geometry);
+            return;
+        }
+
         if (value is Variant variant)
         {
             SqlVariantStorage.Write(writer, variant);
@@ -377,6 +383,11 @@ internal static class SqlTableStorage
     /// <exception cref="FormatException">A field occurs more than once.</exception>
     private static object ReadObjectCell(JsonElement cell)
     {
+        if (cell.TryGetProperty(SqlExtensionStorage.Tag, out _))
+        {
+            return SqlExtensionStorage.Read(cell);
+        }
+
         if (cell.TryGetProperty(SqlVariantStorage.Tag, out _))
         {
             return SqlVariantStorage.Read(cell);

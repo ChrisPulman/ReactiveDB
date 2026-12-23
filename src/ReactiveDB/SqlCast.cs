@@ -109,6 +109,7 @@ internal static class SqlCast
         Register(static value => SqlTemporalParse.Convert(value, SqlTemporalUnit.Nanosecond), new("TIMESTAMP_NS", TimePrecision: 9));
         Register(SqlDateZone.Convert, new("TIMESTAMP WITH TIME ZONE", TimePrecision: fractionalSeconds), "TIMESTAMPTZ");
         Register(Identifier, new("UUID"));
+        Register(SqlExtensionStorage.Geometry.Convert, new(SqlExtensionStorage.Geometry.Name));
         Register(Variant.Create, new("VARIANT"));
         Register(SqlBitConversion.Convert, new("BIT"), "BITSTRING");
         Register(SqlUuidConversion.Blob, new("BLOB"), "BINARY", "VARBINARY", "BYTEA");

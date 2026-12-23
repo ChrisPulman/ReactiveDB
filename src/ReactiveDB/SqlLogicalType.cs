@@ -118,7 +118,7 @@ public sealed class SqlLogicalType : IEquatable<SqlLogicalType>
         /// <summary>Supported canonical names.</summary>
         private static readonly HashSet<string> Names = new(
             ("INTEGER TINYINT SMALLINT BIGINT HUGEINT UHUGEINT BIGNUM UTINYINT USMALLINT UINTEGER UBIGINT BOOLEAN VARCHAR FLOAT DOUBLE DECIMAL DATE TIME "
-            + "TIMESTAMP TIMESTAMP_S TIMESTAMP_MS TIMESTAMP_NS INTERVAL UUID BLOB BIT JSON NULL SQLNULL VARIANT STRUCT UNION MAP TUPLE LIST TYPE").Split(' '),
+            + "TIMESTAMP TIMESTAMP_S TIMESTAMP_MS TIMESTAMP_NS INTERVAL UUID BLOB GEOMETRY BIT JSON NULL SQLNULL VARIANT STRUCT UNION MAP TUPLE LIST TYPE").Split(' '),
             StringComparer.Ordinal);
 
         /// <summary>Current input position.</summary>

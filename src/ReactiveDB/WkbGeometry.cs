@@ -71,9 +71,7 @@ internal static class WkbGeometry
         ArgumentNullException.ThrowIfNull(geometry);
         using var stream = new MemoryStream();
         WriteGeometry(stream, geometry, littleEndian, 0, cancellationToken);
-        var bytes = stream.ToArray();
-        _ = Parse(bytes, cancellationToken);
-        return bytes;
+        return stream.ToArray();
     }
 
     /// <summary>Writes one bounded geometry.</summary>
@@ -112,26 +110,32 @@ internal static class WkbGeometry
     /// <exception cref="FormatException">The geometry is invalid.</exception>
     private static void WritePath(MemoryStream stream, ManagedGeometry geometry, bool little, CancellationToken token)
     {
-            if (!geometry.Children.IsEmpty || (geometry.Kind == GeometryKind.Point && geometry.Coordinates.Length > 1))
+        if (!geometry.Children.IsEmpty || (geometry.Kind == GeometryKind.Point && geometry.Coordinates.Length > 1))
+        {
+            throw new FormatException("Invalid coordinate geometry.");
+        }
+
+        if (geometry.Kind == GeometryKind.LineString)
+        {
+            if (geometry.Coordinates.Length == 1)
             {
-                throw new FormatException("Invalid coordinate geometry.");
+                throw new FormatException("A path requires two coordinates.");
             }
 
-            if (geometry.Kind == GeometryKind.LineString)
-            {
-                WriteInteger(stream, (uint)geometry.Coordinates.Length, little);
-            }
+            WriteInteger(stream, (uint)geometry.Coordinates.Length, little);
+        }
 
-            if (geometry.Kind == GeometryKind.Point && geometry.IsEmpty)
-            {
-                WriteCoordinate(stream, new(double.NaN, double.NaN, double.NaN, double.NaN), geometry.Dimension, little);
-            }
+        if (geometry.Kind == GeometryKind.Point && geometry.IsEmpty)
+        {
+            WriteCoordinate(stream, new(double.NaN, double.NaN, double.NaN, double.NaN), geometry.Dimension, little);
+        }
 
-            foreach (var coordinate in geometry.Coordinates)
-            {
-                token.ThrowIfCancellationRequested();
-                WriteCoordinate(stream, coordinate, geometry.Dimension, little);
-            }
+        foreach (var coordinate in geometry.Coordinates)
+        {
+            token.ThrowIfCancellationRequested();
+            ValidateCoordinate(coordinate);
+            WriteCoordinate(stream, coordinate, geometry.Dimension, little);
+        }
     }
 
     /// <summary>Processes geometry data.</summary>
@@ -143,34 +147,53 @@ internal static class WkbGeometry
     /// <exception cref="FormatException">The geometry is invalid.</exception>
     private static void WriteCollection(MemoryStream stream, ManagedGeometry geometry, bool little, int depth, CancellationToken token)
     {
-            if (!geometry.Coordinates.IsEmpty)
+        if (!geometry.Coordinates.IsEmpty)
+        {
+            throw new FormatException("Unexpected collection coordinates.");
+        }
+
+        WriteInteger(stream, (uint)geometry.Children.Length, little);
+        foreach (var child in geometry.Children)
+        {
+            ArgumentNullException.ThrowIfNull(child);
+            token.ThrowIfCancellationRequested();
+            if (geometry.Kind == GeometryKind.Polygon)
             {
-                throw new FormatException("Unexpected collection coordinates.");
+                WriteRing(stream, child, geometry.Dimension, little, token);
             }
-
-            WriteInteger(stream, (uint)geometry.Children.Length, little);
-            foreach (var child in geometry.Children)
+            else
             {
-                ArgumentNullException.ThrowIfNull(child);
-                token.ThrowIfCancellationRequested();
-                if (geometry.Kind == GeometryKind.Polygon)
-                {
-                    if (child.Kind != GeometryKind.LineString || child.Dimension != geometry.Dimension || !child.Children.IsEmpty)
-                    {
-                        throw new FormatException("Invalid polygon ring model.");
-                    }
+                ValidateChild(geometry.Kind, geometry.Dimension, child);
+                WriteGeometry(stream, child, little, depth + 1, token);
+            }
+        }
+    }
 
-                    WriteInteger(stream, (uint)child.Coordinates.Length, little);
-                    foreach (var coordinate in child.Coordinates)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        WriteCoordinate(stream, coordinate, geometry.Dimension, little);
-                    }
-                }
-                else
-                {
-                    WriteGeometry(stream, child, little, depth + 1, token);
-                }
+    /// <summary>Validates and encodes a polygon ring without a child header.</summary>
+    /// <param name="stream">Binary destination.</param>
+    /// <param name="child">Ring coordinates.</param>
+    /// <param name="dimension">Enclosing polygon layout.</param>
+    /// <param name="little">Whether to use little-endian encoding.</param>
+    /// <param name="token">Cancellation before each coordinate.</param>
+    /// <exception cref="FormatException">The polygon ring is invalid.</exception>
+    private static void WriteRing(MemoryStream stream, ManagedGeometry child, GeometryDimension dimension, bool little, CancellationToken token)
+    {
+        if (child.Kind != GeometryKind.LineString || child.Dimension != dimension || !child.Children.IsEmpty)
+        {
+            throw new FormatException("Invalid polygon ring model.");
+        }
+
+        if (child.Coordinates.Length < MinimumRingCoordinates || child.Coordinates[0] != child.Coordinates[^1])
+        {
+            throw new FormatException("Invalid polygon ring.");
+        }
+
+        WriteInteger(stream, (uint)child.Coordinates.Length, little);
+        foreach (var coordinate in child.Coordinates)
+        {
+            token.ThrowIfCancellationRequested();
+            ValidateCoordinate(coordinate);
+            WriteCoordinate(stream, coordinate, dimension, little);
         }
     }
 

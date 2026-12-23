@@ -74,6 +74,13 @@ R14 [list relations](ListRelations.md) support dependent list expansion and root
 
 R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. Recording the zone data release in durable metadata remains open.
 
+### Managed geometry persistence (R15)
+
+[Geometry columns](GeometryStorage.md) use the bundled spatial.geometry codec
+at version 1. The type supports WKT assignment and structural comparison.
+Spatial functions require activation. Other extension domains, host registration
+and inspection of unavailable codecs remain open.
+
 ### Numeric vector operations (R15)
 
 [Vector metrics](VectorMetrics.md) accept extended numeric components and

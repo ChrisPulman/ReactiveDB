@@ -39,6 +39,7 @@ internal record struct SqlInferredType
         [typeof(Variant)] = "VARIANT",
         [typeof(BitString)] = "BIT",
         [typeof(Blob)] = "BLOB",
+        [typeof(ManagedGeometry)] = "GEOMETRY",
         [typeof(byte[])] = "BLOB",
         [typeof(Interval)] = "INTERVAL",
         [typeof(DateOnly)] = "DATE",

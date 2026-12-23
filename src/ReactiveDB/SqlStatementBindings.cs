@@ -168,8 +168,9 @@ internal sealed partial class SqlStatementBindings
     /// <param name="name">SQL function name.</param>
     /// <param name="args">Argument readers.</param>
     /// <returns>A spatial reader or null for another function.</returns>
-    private static Func<T, object?>? BindSpatial<T>(string name, List<Func<T, object?>> args) =>
-        SqlSpatial.Bind(name, args)
+    private static Func<T, object?>? BindSpatial<T>(string name, List<Func<T, object?>> args)
+    {
+        var read = SqlSpatial.Bind(name, args)
             ?? SqlSpatialBinary.Bind(name, args)
             ?? SqlSpatialGeoJson.Bind(name, args)
             ?? SqlSpatialMeasurements.Bind(name, args)
@@ -177,6 +178,8 @@ internal sealed partial class SqlStatementBindings
             ?? SqlSpatialPredicates.Bind(name, args)
             ?? SqlSpheroidFunctions.Bind(name, args)
             ?? (name == "ST_TRANSFORM" ? SqlSpatialTransform.Bind(name, args) : null);
+        return read is null ? null : SqlDeclaredReader<T>.Bind(read, SqlSpatialDeclaration.For(name));
+    }
 
     /// <summary>Binds planar shape operations and vertex accessors.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
