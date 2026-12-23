@@ -123,9 +123,8 @@ public sealed class MalformedInputRegressionTests
             var wal = Directory.CreateDirectory($"{path}.wal");
             var (name, image) = seeds.Journal[0];
             var root = JsonNode.Parse(image.AsSpan(DigestBytes))!.AsArray();
-            const int entry = 4;
             const int rows = 3;
-            root[entry]![rows]![0] = 0;
+            Table(root, "items")[rows]![0] = 0;
             await File.WriteAllBytesAsync(Path.Combine(wal.FullName, name), MalformedInputHarness.Frame(Encoding.UTF8.GetBytes(root.ToJsonString())));
 
             var exception = await Assert.That(async () =>

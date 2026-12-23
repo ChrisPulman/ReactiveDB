@@ -80,7 +80,7 @@ public sealed class RecoveryFramingTests
         using var document = JsonDocument.Parse($"[\"ReactiveDB/WAL1\",1,\"00000000-0000-0000-0000-000000000001\",\"00000000-0000-0000-0000-000000000002\"{entry}]");
         if (valid)
         {
-            RecoveryFraming.Validate(document.RootElement, true, CancellationToken.None);
+            _ = RecoveryFraming.Validate(document.RootElement, true, CancellationToken.None);
             await Assert.That(valid).IsTrue();
         }
         else

@@ -8,7 +8,7 @@ using static ReactiveDB.Tests.SqlCatalogTestHelpers;
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Checks that only catalogs with user schemas or macros are written in the payload versions that released readers reject.</summary>
+/// <summary>Checks current recovery framing and legacy catalog format gates.</summary>
 public sealed class CatalogFormatGateTests
 {
     /// <summary>Commit identity used by hand-built payloads.</summary>
@@ -20,11 +20,20 @@ public sealed class CatalogFormatGateTests
     /// <summary>A reserved schema entry.</summary>
     private const string SchemaEntry = "[\"\\u0000schema\",\"s\",\"s\"]";
 
-    /// <summary>Tables, rows and temporary objects keep the released checkpoint and journal versions.</summary>
+    /// <summary>Checkpoint format for new writes.</summary>
+    private const string CurrentCheckpoint = "ReactiveDB/Checkpoint4";
+
+    /// <summary>Journal format for new writes.</summary>
+    private const string CurrentJournal = "ReactiveDB/WAL3";
+
+    /// <summary>Pinned timezone database release in new headers.</summary>
+    private const string ZoneVersion = "2025b";
+
+    /// <summary>Tables, rows and temporary objects use the current checkpoint and journal versions.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task PlainCatalogKeepsReleasedVersions() => WithPathAsync(static async path =>
+    public Task PlainCatalogUsesCurrentVersions() => WithPathAsync(static async path =>
     {
         var token = CancellationToken.None;
         await using (var database = await DatabaseFile.OpenAsync(path, new(), token))
@@ -33,20 +42,22 @@ public sealed class CatalogFormatGateTests
             const string setup = "INSERT INTO t VALUES (1); "
                 + "CREATE TEMP TABLE x (i INTEGER); CREATE TEMP VIEW v AS SELECT i FROM x; INSERT INTO x VALUES (2); SET search_path = 'main'";
             _ = await database.ExecuteBatchAsync(setup, token);
-            await Assert.That(await TagAsync(path)).IsEqualTo(RecoveryFraming.Checkpoint);
-            await Assert.That(await SegmentsAsync(path)).StartsWith(RecoveryFraming.Journal).And.DoesNotContain(RecoveryFraming.CatalogJournal);
+            await Assert.That(await TagAsync(path)).IsEqualTo(CurrentCheckpoint);
+            await AssertZoneAsync(path, false);
+            await Assert.That(await SegmentsAsync(path)).StartsWith(CurrentJournal);
             await database.CheckpointAsync(token);
             _ = await database.ExecuteBatchAsync("INSERT INTO temp.x VALUES (3); INSERT INTO t VALUES (4)", token);
-            await Assert.That(await SegmentsAsync(path)).StartsWith(RecoveryFraming.Journal).And.DoesNotContain(RecoveryFraming.CatalogJournal);
+            await Assert.That(await SegmentsAsync(path)).StartsWith(CurrentJournal);
             await database.CheckpointAsync(token);
         }
 
-        await Assert.That(await TagAsync(path)).IsEqualTo(RecoveryFraming.Checkpoint);
+        await Assert.That(await TagAsync(path)).IsEqualTo(CurrentCheckpoint);
+        await AssertZoneAsync(path, false);
         await using var reopened = await DatabaseFile.OpenAsync(path, new(), token);
         await Assert.That(await ReadAsync(reopened.Current, "SELECT count(*) FROM t")).IsEqualTo("2");
     });
 
-    /// <summary>A schema or macro raises the stored versions while it exists, and dropping it returns to the released versions.</summary>
+    /// <summary>A schema or macro remains readable through the current format after creation and removal.</summary>
     /// <param name="create">Statement that adds the definition.</param>
     /// <param name="drop">Statement that removes it.</param>
     /// <returns>Test completion.</returns>
@@ -54,30 +65,32 @@ public sealed class CatalogFormatGateTests
     [Arguments("CREATE SCHEMA s", "DROP SCHEMA s")]
     [Arguments("CREATE MACRO m(x) AS x", "DROP MACRO m")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task DefinitionsGateTheirLifetime(string create, string drop) => WithPathAsync(async path =>
+    public Task DefinitionsUseCurrentVersions(string create, string drop) => WithPathAsync(async path =>
     {
         var token = CancellationToken.None;
         await using (var database = await DatabaseFile.OpenAsync(path, new(), token))
         {
             _ = await database.ExecuteSqlAsync("CREATE TABLE t (i INTEGER)", token);
-            await Assert.That(await TagAsync(path)).IsEqualTo(RecoveryFraming.Checkpoint);
+            await Assert.That(await TagAsync(path)).IsEqualTo(CurrentCheckpoint);
             _ = await database.ExecuteSqlAsync(create, token);
             _ = await database.ExecuteSqlAsync("INSERT INTO t VALUES (1)", token);
-            await Assert.That(await SegmentsAsync(path)).IsEqualTo("ReactiveDB/WAL2,ReactiveDB/WAL2");
+            await Assert.That(await SegmentsAsync(path)).IsEqualTo("ReactiveDB/WAL3,ReactiveDB/WAL3");
             await database.CheckpointAsync(token);
         }
 
-        await Assert.That(await TagAsync(path)).IsEqualTo(RecoveryFraming.CatalogCheckpoint);
+        await Assert.That(await TagAsync(path)).IsEqualTo(CurrentCheckpoint);
+        await AssertZoneAsync(path, false);
         await using (var reopened = await DatabaseFile.OpenAsync(path, new(), token))
         {
             await Assert.That(reopened.Current.Definitions.IsEmpty).IsFalse();
             _ = await reopened.ExecuteSqlAsync(drop, token);
             _ = await reopened.ExecuteSqlAsync("INSERT INTO t VALUES (2)", token);
-            await Assert.That(await SegmentsAsync(path)).IsEqualTo("ReactiveDB/WAL2,ReactiveDB/WAL1");
+            await Assert.That(await SegmentsAsync(path)).IsEqualTo("ReactiveDB/WAL3,ReactiveDB/WAL3");
             await reopened.CheckpointAsync(token);
         }
 
-        await Assert.That(await TagAsync(path)).IsEqualTo(RecoveryFraming.Checkpoint);
+        await Assert.That(await TagAsync(path)).IsEqualTo(CurrentCheckpoint);
+        await AssertZoneAsync(path, false);
         await using var dropped = await DatabaseFile.OpenAsync(path, new(), token);
         await Assert.That(dropped.Current.Definitions.IsEmpty).IsTrue();
         await Assert.That(await ReadAsync(dropped.Current, "SELECT count(*) FROM t")).IsEqualTo("2");
@@ -117,13 +130,13 @@ public sealed class CatalogFormatGateTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments(
-        $"[\"ReactiveDB/Checkpoint4\",1,\"{Identity}\"]",
+        $"[\"ReactiveDB/Checkpoint5\",1,\"{Identity}\"]",
         false,
-        "Trying to read a ReactiveDB checkpoint with format version 4, but this version of ReactiveDB can only read checkpoint versions 1 to 3.")]
+        "Trying to read a ReactiveDB checkpoint with format version 5, but this version of ReactiveDB can only read checkpoint versions 1 to 4.")]
     [Arguments(
-        $"[\"ReactiveDB/WAL3\",1,\"{Parent}\",\"{Identity}\"]",
+        $"[\"ReactiveDB/WAL4\",1,\"{Parent}\",\"{Identity}\"]",
         true,
-        "Trying to read a ReactiveDB journal segment with format version 3, but this version of ReactiveDB can only read journal segment versions 1 to 2.")]
+        "Trying to read a ReactiveDB journal segment with format version 4, but this version of ReactiveDB can only read journal segment versions 1 to 3.")]
     [Arguments("[\"ReactiveDB/Checkpoint1\",1]", false, "Malformed recovery payload.")]
     [Arguments("[\"ReactiveDB/Checkpoint-4\",1]", false, "Malformed recovery payload.")]
     [Arguments("[\"ReactiveDB/WAL\",1]", true, "Malformed recovery payload.")]
@@ -144,7 +157,7 @@ public sealed class CatalogFormatGateTests
         var payload = "[\"ReactiveDB/Checkpoint9\",1,\"00000000-0000-0000-0000-000000000001\"]"u8.ToArray();
         await File.WriteAllBytesAsync(path, [.. SHA256.HashData(payload), .. payload]);
         var error = await Assert.That(async () => { await using var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None); }).Throws<InvalidDataException>();
-        await Assert.That(error!.Message).Contains("format version 9").And.Contains("versions 1 to 3");
+        await Assert.That(error!.Message).Contains("format version 9").And.Contains("versions 1 to 4");
     });
 
     /// <summary>Schema and macro entries are valid only in the gated payload versions.</summary>
@@ -155,6 +168,8 @@ public sealed class CatalogFormatGateTests
     [Test]
     [Arguments($"[\"ReactiveDB/Checkpoint3\",1,\"{Identity}\",{SchemaEntry}]", false, true)]
     [Arguments($"[\"ReactiveDB/WAL2\",1,\"{Parent}\",\"{Identity}\",{SchemaEntry}]", true, true)]
+    [Arguments($"[\"ReactiveDB/Checkpoint4\",1,\"{Identity}\",\"2025b\",{SchemaEntry}]", false, true)]
+    [Arguments($"[\"ReactiveDB/WAL3\",1,\"{Parent}\",\"{Identity}\",\"2025b\",{SchemaEntry}]", true, true)]
     [Arguments($"[\"ReactiveDB/Checkpoint2\",1,\"{Identity}\",{SchemaEntry}]", false, false)]
     [Arguments($"[\"ReactiveDB/1\",1,{SchemaEntry}]", false, false)]
     [Arguments($"[\"ReactiveDB/WAL1\",1,\"{Parent}\",\"{Identity}\",{SchemaEntry}]", true, false)]
@@ -163,7 +178,7 @@ public sealed class CatalogFormatGateTests
         using var document = JsonDocument.Parse(json);
         if (valid)
         {
-            RecoveryFraming.Validate(document.RootElement, journal, CancellationToken.None);
+            _ = RecoveryFraming.Validate(document.RootElement, journal, CancellationToken.None);
             await Assert.That(valid).IsTrue();
         }
         else
@@ -189,9 +204,22 @@ public sealed class CatalogFormatGateTests
         var tags = new List<string>();
         foreach (var file in Directory.GetFiles($"{path}.wal", "*.wal").Order(StringComparer.Ordinal))
         {
+            await AssertZoneAsync(file, true);
             tags.Add(await TagAsync(file));
         }
 
         return string.Join(',', tags);
+    }
+
+    /// <summary>Checks the pinned release immediately after the commit identities.</summary>
+    /// <param name="file">Framed recovery file.</param>
+    /// <param name="journal">Whether the file is a journal segment.</param>
+    /// <returns>Verification completion.</returns>
+    private static async Task AssertZoneAsync(string file, bool journal)
+    {
+        const int checkpointVersionIndex = 3;
+        const int journalVersionIndex = 4;
+        using var document = await JournalFiles.ReadAsync(file, CancellationToken.None);
+        await Assert.That(document.RootElement[journal ? journalVersionIndex : checkpointVersionIndex].GetString()).IsEqualTo(ZoneVersion);
     }
 }

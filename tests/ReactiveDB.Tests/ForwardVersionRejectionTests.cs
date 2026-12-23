@@ -43,8 +43,8 @@ public sealed class ForwardVersionRejectionTests
             var target = journal ? Path.Combine($"{path}.wal", $"{version:D20}.wal") : path;
             var original = await File.ReadAllBytesAsync(target);
             var json = journal
-                ? $"[\"ReactiveDB/WAL3\",{version},\"00000000-0000-0000-0000-000000000001\",\"00000000-0000-0000-0000-000000000002\",[\"items\",0,[],[]]]"
-                : "[\"ReactiveDB/Checkpoint4\",1,\"00000000-0000-0000-0000-000000000001\",[\"items\",0,[]]]";
+                ? $"[\"ReactiveDB/WAL4\",{version},\"00000000-0000-0000-0000-000000000001\",\"00000000-0000-0000-0000-000000000002\",[\"items\",0,[],[]]]"
+                : "[\"ReactiveDB/Checkpoint5\",1,\"00000000-0000-0000-0000-000000000001\",[\"items\",0,[]]]";
             var payload = Encoding.UTF8.GetBytes(json);
             var fixture = kind == Format3 ? FutureSuperblock(original) : EncodeFixture(payload, kind);
             await File.WriteAllBytesAsync(target, fixture);

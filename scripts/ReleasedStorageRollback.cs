@@ -115,7 +115,7 @@ static async Task VerifyAsync(string root, string cache, string framework, strin
         var migrated = await File.ReadAllBytesAsync(path);
         Require(migrated.AsSpan().StartsWith(System.Text.Encoding.ASCII.GetBytes(layout)), $"Migration did not publish {layout}.");
         await RequireMigratedAsync(path, migrated);
-        await ExpectAsync(released, path, paged && release.Paged ? expected : Refusal, $"released-package boundary for {layout}");
+        await ExpectAsync(released, path, paged && release.Paged ? "rejected=System.IO.InvalidDataException:Malformed recovery payload." : Refusal, $"released-package boundary for {layout}");
         await RequireMigratedAsync(path, migrated);
         await using (var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {

@@ -3,22 +3,23 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace ReactiveDB.Verification;
 
-/// <summary>Checks that a released package refuses checkpoints and journal segments holding user schemas or macros.</summary>
+/// <summary>Checks that released packages refuse current checkpoint and journal payloads.</summary>
 internal static class ReleasedCatalogGate
 {
     /// <summary>Report prefix of a refused open.</summary>
     private const string Rejected = "rejected=System.IO.InvalidDataException:";
 
     /// <summary>
-    /// Adds a macro and a schema to a copied released pair with the current library. The released reader must refuse the gated
-    /// journal segment and checkpoint without changing any file, and must read the database again once both are dropped.
+    /// Adds and removes catalog definitions on a copied released pair. The released reader must refuse every newly written
+    /// journal and checkpoint without changing files, including after the definitions are removed.
     /// </summary>
     /// <param name="path">Copied released checkpoint.</param>
     /// <param name="read">Runs the released reader on a checkpoint and returns its report.</param>
-    /// <param name="alpha3">Whether the released package validates payloads before reading them, as alpha.3 does.</param>
+    /// <param name="alpha3">Whether the reader validates recovery framing.</param>
     /// <returns>Verification completion.</returns>
     internal static async Task VerifyAsync(string path, Func<string, Task<string>> read, bool alpha3)
     {
@@ -27,47 +28,77 @@ internal static class ReleasedCatalogGate
             _ = await database.ExecuteBatchAsync("CREATE MACRO twice(x) AS x * 2; CREATE SCHEMA s", CancellationToken.None);
         }
 
-        // Every release checks the payload tag before it reads an entry of that payload.
+        await RequireCurrentPayloadAsync(Path.Combine($"{path}.wal", "00000000000000000004.wal"), true);
         const string malformed = $"{Rejected}Malformed recovery payload.";
-        await ExpectUnchangedAsync(read, path, alpha3 ? malformed : $"{Rejected}Unexpected journal format, version or parent commit.", "gated journal segment");
+        var checkpointFailure = alpha3 ? malformed : $"{Rejected}Unsupported ReactiveDB checkpoint format.";
+        await ExpectUnchangedAsync(read, path, alpha3 ? malformed : $"{Rejected}Unexpected journal format, version or parent commit.", "current journal segment");
         await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
             await database.CheckpointAsync(CancellationToken.None);
         }
 
-        await ExpectUnchangedAsync(read, path, alpha3 ? malformed : $"{Rejected}Unsupported ReactiveDB checkpoint format.", "gated checkpoint");
+        await RequireCurrentPayloadAsync(path, false);
+        await ExpectUnchangedAsync(read, path, checkpointFailure, "current checkpoint");
         string plain;
         await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
             _ = await database.ExecuteBatchAsync("DROP MACRO twice; DROP SCHEMA s", CancellationToken.None);
+            await RequireCurrentPayloadAsync(Path.Combine($"{path}.wal", "00000000000000000005.wal"), true);
             await database.CheckpointAsync(CancellationToken.None);
-            var rows = new List<string>();
-            await foreach (var row in database.Current.QuerySql("SELECT id, name FROM items ORDER BY id", CancellationToken.None))
-            {
-                rows.Add($"{row["id"]}:{row["name"]}");
-            }
-
-            plain = $"version={database.Current.Version};rows={string.Join(',', rows)}";
+            plain = await DescribeAsync(database.Current);
         }
 
-        var report = await read(path);
-        Require(report == plain, $"Expected '{plain}' after dropping the definitions but the released package reported '{report}'.");
-        await Console.Out.WriteLineAsync($"PASS: released package reads the checkpoint after the definitions are dropped: {report}");
+        await RequireCurrentPayloadAsync(path, false);
+        await ExpectUnchangedAsync(read, path, checkpointFailure, "checkpoint after dropping definitions");
+        await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+        Require(await DescribeAsync(reopened.Current) == plain, "Current reader lost rows after dropping definitions.");
+    }
+
+    /// <summary>Checks the current payload tag, identities and pinned time zone version.</summary>
+    /// <param name="path">Digest-framed checkpoint or journal.</param>
+    /// <param name="journal">Whether the file is a journal segment.</param>
+    /// <returns>Verification completion.</returns>
+    private static async Task RequireCurrentPayloadAsync(string path, bool journal)
+    {
+        var bytes = await File.ReadAllBytesAsync(path);
+        using var document = JsonDocument.Parse(bytes.AsMemory(SHA256.HashSizeInBytes));
+        var payload = document.RootElement;
+        const int parentOrCommit = 2;
+        const int journalCommit = 3;
+        const int journalZone = 4;
+        Require(payload[0].GetString() == (journal ? "ReactiveDB/WAL3" : "ReactiveDB/Checkpoint4"), "Unexpected current payload tag.");
+        Require(Guid.TryParse(payload[parentOrCommit].GetString(), out _), "Invalid payload identity.");
+        Require(!journal || Guid.TryParse(payload[journalCommit].GetString(), out _), "Invalid journal commit identity.");
+        Require(payload[journal ? journalZone : journalCommit].GetString() == "2025b", "Unexpected persisted time zone version.");
     }
 
     /// <summary>Runs the released reader, requiring its report and byte-identical files.</summary>
     /// <param name="read">Released reader.</param>
     /// <param name="path">Checkpoint path.</param>
-    /// <param name="expected">Expected report.</param>
+    /// <param name="expected">Exact failure report.</param>
     /// <param name="description">File being refused.</param>
     /// <returns>Verification completion.</returns>
     private static async Task ExpectUnchangedAsync(Func<string, Task<string>> read, string path, string expected, string description)
     {
         var before = await FingerprintAsync(path);
         var report = await read(path);
-        Require(report == expected, $"Expected '{expected}' for the {description} but the released package reported '{report}'.");
+        Require(report == expected, $"Expected refusal for the {description} but the released package reported '{report}'.");
         Require(await FingerprintAsync(path) == before, $"Reading the {description} changed the database files.");
         await Console.Out.WriteLineAsync($"PASS: released package refuses a {description}: {report}");
+    }
+
+    /// <summary>Formats the current version and released fixture rows.</summary>
+    /// <param name="snapshot">Current database snapshot.</param>
+    /// <returns>Version and ordered rows.</returns>
+    private static async Task<string> DescribeAsync(DatabaseSnapshot snapshot)
+    {
+        var rows = new List<string>();
+        await foreach (var row in snapshot.QuerySql("SELECT id, name FROM items ORDER BY id", CancellationToken.None))
+        {
+            rows.Add($"{row["id"]}:{row["name"]}");
+        }
+
+        return $"version={snapshot.Version};rows={string.Join(',', rows)}";
     }
 
     /// <summary>Lists every file of the database with its SHA-256.</summary>

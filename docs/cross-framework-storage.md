@@ -1,5 +1,8 @@
 # Cross-framework storage exchange
 
+All new checkpoint payloads use `ReactiveDB/Checkpoint4` and all new journal payloads use `ReactiveDB/WAL3`, regardless of catalog contents. Each stores the time-zone catalog string `2025b` immediately after its commit GUID fields. Readers reject a mismatching catalog version instead of interpreting persisted values under different rules. Supported older payloads remain readable without rewriting them. These payload tags do not change physical framing: legacy digest framing, `RDBPAGE1` and `RDBRX003` remain distinct existing container formats.
+
+
 `scripts/CrossFrameworkStorage.cs` checks STORAGE-13 for legacy, opt-in `RDBPAGE1`, and allocated `RDBRX003` checkpoints. It packs the current source with warnings as errors, or uses a supplied package. Then it publishes `tests/ReactiveDB.StorageExchange` as separate .NET 10 and .NET 11 Native AOT executables against that exact package.
 
 ```powershell
@@ -15,7 +18,7 @@ For each format and direction (.NET 10 to .NET 11 and .NET 11 to .NET 10), the w
 4. Publishes a checkpoint with `CheckpointAsync`, `CheckpointPagedAsync`, or `CheckpointFormat3Async`. Format 3 also publishes a predecessor before the typed-table commit to exercise an in-place root flip and retained WAL.
 5. Leaves SQL insert, update, delete and sequence commits in the WAL, followed by one typed commit that inserts, updates and deletes `readings` rows.
 
-The script checks legacy and `RDBPAGE1` framing, digests, the `ReactiveDB/Checkpoint2` tag, checkpoint version and typed table entry. For `RDBRX003`, it independently checks both superblock digests, feature masks, generations, sequences and the WAL linking their commit identities. Its reader uses the library to verify the allocated pages. In all formats, each inspected `ReactiveDB/WAL1` segment must have a contiguous name and version, the expected parent commit identity, and a new commit identity. At least one segment must carry typed changes. The script hashes every file, including the lock sidecar and WAL segments.
+The script checks legacy and `RDBPAGE1` framing, digests, the `ReactiveDB/Checkpoint4` tag and `2025b` catalog identifier, checkpoint version and typed table entry. For `RDBRX003`, it independently checks both superblock digests, feature masks, generations, sequences and the WAL linking their commit identities. Its reader uses the library to verify the allocated pages. In all formats, each inspected `ReactiveDB/WAL3` segment must have a contiguous name and version, the expected parent commit identity, and a new commit identity. At least one segment must carry typed changes. The script hashes every file, including the lock sidecar and WAL segments.
 
 The reader executable on the other runtime runs `DatabaseIntegrity.CheckAsync` and `DatabaseFile.OpenAsync` without writing. Both views must report the final version and produce the exact expected rendering of every SQL row and the sequence position. Separately, they must match the expected typed rows read through the codec, and the same rows projected through their SQL column bindings, whose names and order form the expected schema. Strings are compared as UTF-8 bytes and doubles as IEEE-754 bit patterns. The script then requires the writer's version, SQL value digest and typed row digest, and unchanged file bytes.
 

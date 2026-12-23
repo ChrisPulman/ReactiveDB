@@ -56,6 +56,8 @@ Extended temporal functions work on exact epoch nanoseconds, so they cover the w
 
 Named zones come from the full IANA time zone database (release `2025b`), compiled into the library instead of read from the host's ICU or Windows data, so Windows, Linux and macOS give the same results. Every zone and backward-compatible link resolves, case-insensitively, with its whole history from local mean time onward, including `Etc/GMT±N` fixed offsets. After a zone's last listed transition its two recurring daylight saving rules apply, so far-future dates keep changing clocks. Unknown names raise an error that names the release. For local times, a repeated time takes the later occurrence (standard time when daylight saving ends) and a skipped time applies the offset before the transition, as TIME-11 requires. See [time zone conversions](timezone.md) for the data file and how to regenerate it.
 
+[Time-zone version metadata](ZoneMetadata.md) records the embedded release in newly serialized Checkpoint4 and WAL3 payloads and validates it during recovery. `timezone_version()` exposes the running release as VARCHAR. `ZoneMetadataHeaderTests` and `ZoneMetadataSqlTests` cover the header and SQL contract. Supported legacy payloads remain readable without recorded release provenance.
+
 `icu_sort_key(text, collation)` returns a version byte (`1`) followed by the UTF-8 key of a managed collation (`binary`, `nocase`, `noaccent` and their combinations). Keys compare like their collation, but are not portable across key versions. ICU locale names are rejected.
 
 `stats(expression)` returns `STRUCT(type, min, max, has_null, has_no_null)`. Bounds and null flags are known only for literals; for other expressions they are NULL (unknown).
@@ -166,4 +168,3 @@ checkpoint recovery. `JsonTransformDynamicSchemaTests` checks per-row targets.
 ## Remaining release evidence
 
 - Complete the review of numeric overloads beyond the scalar cases above and verify persistence of extension-defined values.
-- Zone data: recording the zone data version in `.dbrx` metadata. The checkpoint and journal payloads are strict positional arrays with no metadata slot, so recording the version needs a storage format change.

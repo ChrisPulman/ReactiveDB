@@ -72,7 +72,7 @@ R14 [list relations](ListRelations.md) support dependent list expansion and root
 
 ### Timestamp parsing
 
-R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. Recording the zone data release in durable metadata remains open.
+R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. New [checkpoint and journal payloads](ZoneMetadata.md) record the embedded IANA release after the commit identifiers. Recovery rejects a different release. Legacy files remain readable with unknown historical provenance. R15 stays open for the remaining numeric overload and extension persistence reviews.
 
 ### Numeric vector operations (R15)
 

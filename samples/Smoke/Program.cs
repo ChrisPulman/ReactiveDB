@@ -143,6 +143,8 @@ const string windowSql = "SELECT ROW_NUMBER() OVER w AS rn, LAG(i IGNORE NULLS) 
 
 var window = await database.Current.QuerySql(windowSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
 
+await Smoke.ZoneMetadataChecks.VerifyAsync().ConfigureAwait(false);
+
 if (window["previous"] is not 0L || window["rolling"] is not 1M || window["prior_sum"] is not 0M)
 {
     return 1;

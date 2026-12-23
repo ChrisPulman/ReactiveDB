@@ -29,8 +29,8 @@ internal sealed class SqlZoneRules
     /// <summary>Microseconds in one second.</summary>
     private const long MicrosecondsPerSecond = 1_000_000;
 
-    /// <summary>Release and zones by identifier.</summary>
-    private static readonly Catalog Table = Load();
+    /// <summary>Gets the full rules only when a query needs a zone lookup.</summary>
+    private static readonly Lazy<Catalog> Table = new(Load);
 
     /// <summary>Transition instants in UTC seconds, ascending.</summary>
     private readonly long[] _times;
@@ -84,16 +84,16 @@ internal sealed class SqlZoneRules
     }
 
     /// <summary>Gets the IANA release compiled into the library, such as <c>2025b</c>.</summary>
-    internal static string Version => Table.Version;
+    internal static string Version { get; } = ReadVersion();
 
     /// <summary>Lists canonical zones and links in ordinal name order.</summary>
     /// <param name="utc">Captured statement instant in epoch nanoseconds.</param>
     /// <returns>Names, abbreviations, UTC offsets and daylight flags.</returns>
     internal static IEnumerable<object?[]> Names(Int128 utc)
     {
-        foreach (var name in Table.Names)
+        foreach (var name in Table.Value.Names)
         {
-            var state = Table.Zones[name].Rules.Display(utc);
+            var state = Table.Value.Zones[name].Rules.Display(utc);
             yield return [name, state.Abbreviation, new Interval(0, 0, state.Offset * MicrosecondsPerSecond), state.Daylight];
         }
     }
@@ -102,13 +102,13 @@ internal sealed class SqlZoneRules
     /// <param name="name">IANA identifier, matched without regard to case.</param>
     /// <returns>Zone rules, or null for an unknown name.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlZoneRules? Find(string name) => Table.Zones.GetValueOrDefault(name)?.Rules;
+    internal static SqlZoneRules? Find(string name) => Table.Value.Zones.GetValueOrDefault(name)?.Rules;
 
     /// <summary>Looks up an input field without allocating a zone name.</summary>
     /// <param name="name">Timezone identifier.</param>
     /// <returns>Rules or null for an unknown zone.</returns>
     internal static SqlZoneRules? FindToken(ReadOnlySpan<char> name) =>
-        Table.Zones.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var entry) ? entry.Rules : null;
+        Table.Value.Zones.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var entry) ? entry.Rules : null;
 
     /// <summary>Finds the offset in effect at an instant.</summary>
     /// <param name="utc">Epoch nanoseconds.</param>
@@ -133,8 +133,18 @@ internal sealed class SqlZoneRules
         return later ? after : before;
     }
 
+    /// <summary>Reads only the manifest header for storage and release queries.</summary>
+    /// <returns>The embedded IANA release.</returns>
+    private static string ReadVersion()
+    {
+        using var stream = typeof(SqlZoneRules).Assembly.GetManifestResourceStream(Resource)!;
+        using var reader = new StreamReader(stream);
+        var header = reader.ReadLine()!;
+        return header[..header.IndexOf(' ', StringComparison.Ordinal)];
+    }
+
     /// <summary>Reads the embedded table.</summary>
-    /// <returns>Release and zones by identifier, links sharing their target's entry.</returns>
+    /// <returns>Zones by identifier, links sharing their target's entry.</returns>
     private static Catalog Load()
     {
         using var stream = typeof(SqlZoneRules).Assembly.GetManifestResourceStream(Resource)!;
@@ -149,7 +159,7 @@ internal sealed class SqlZoneRules
 
         string[] names = [.. zones.Keys];
         Array.Sort(names, StringComparer.Ordinal);
-        return new(lines[0][..lines[0].IndexOf(' ', StringComparison.Ordinal)], zones.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase), names);
+        return new(zones.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase), names);
     }
 
     /// <summary>Parses an invariant integer.</summary>
@@ -274,8 +284,7 @@ internal sealed class SqlZoneRules
     }
 
     /// <summary>The loaded table.</summary>
-    /// <param name="Version">IANA release.</param>
     /// <param name="Zones">Zones and links by identifier.</param>
     /// <param name="Names">Names in ordinal order.</param>
-    private sealed record Catalog(string Version, FrozenDictionary<string, Entry> Zones, string[] Names);
+    private sealed record Catalog(FrozenDictionary<string, Entry> Zones, string[] Names);
 }

@@ -13,17 +13,23 @@ internal static class RecoveryFraming
     /// <summary>Original readable checkpoint payload version, without a persisted commit identity.</summary>
     internal const string LegacyCheckpoint = "ReactiveDB/1";
 
-    /// <summary>Current checkpoint payload version, shared by every checkpoint container.</summary>
+    /// <summary>Identity-bearing checkpoint payload version, shared by every checkpoint container.</summary>
     internal const string Checkpoint = "ReactiveDB/Checkpoint2";
 
     /// <summary>Checkpoint payload version for a catalog with user schemas or macros. Released readers reject it.</summary>
     internal const string CatalogCheckpoint = "ReactiveDB/Checkpoint3";
 
-    /// <summary>Current journal segment payload version.</summary>
+    /// <summary>Original journal segment payload version.</summary>
     internal const string Journal = "ReactiveDB/WAL1";
 
     /// <summary>Journal payload version for a commit whose catalog has, or had, user schemas or macros. Released readers reject it.</summary>
     internal const string CatalogJournal = "ReactiveDB/WAL2";
+
+    /// <summary>Checkpoint with the embedded time zone release after the commit identity.</summary>
+    internal const string ZoneCheckpoint = "ReactiveDB/Checkpoint4";
+
+    /// <summary>Journal with the embedded time zone release after the commit identities.</summary>
+    internal const string ZoneJournal = "ReactiveDB/WAL3";
 
     /// <summary>Prefix of versioned checkpoint tags.</summary>
     private const string CheckpointPrefix = "ReactiveDB/Checkpoint";
@@ -32,16 +38,17 @@ internal static class RecoveryFraming
     private const string JournalPrefix = "ReactiveDB/WAL";
 
     /// <summary>Newest readable checkpoint payload version. <c>ReactiveDB/1</c> is version 1.</summary>
-    private const int NewestCheckpoint = 3;
+    private const int NewestCheckpoint = 4;
 
     /// <summary>Newest readable journal payload version.</summary>
-    private const int NewestJournal = 2;
+    private const int NewestJournal = 3;
 
     /// <summary>Checks the header and each unique entry.</summary>
     /// <param name="root">Persisted root.</param>
     /// <param name="journal">Whether to accept journal deltas.</param>
     /// <param name="token">Cancels catalog validation.</param>
-    internal static void Validate(JsonElement root, bool journal, CancellationToken token)
+    /// <returns>Index of the first catalog entry after the validated header.</returns>
+    internal static int Validate(JsonElement root, bool journal, CancellationToken token)
     {
         const int minimum = 2;
         Require(root.ValueKind == JsonValueKind.Array);
@@ -78,6 +85,8 @@ internal static class RecoveryFraming
                 Table(entry, journal);
             }
         }
+
+        return first;
     }
 
     /// <summary>Checks the format identifier and commit identifiers.</summary>
@@ -88,9 +97,8 @@ internal static class RecoveryFraming
     private static int Header(JsonElement root, bool journal, out bool catalog)
     {
         const int legacy = 2;
-        const int checkpoint = 3;
-        const int segment = 4;
-        catalog = root[0].ValueEquals(journal ? CatalogJournal : CatalogCheckpoint);
+        var zoned = root[0].ValueEquals(journal ? ZoneJournal : ZoneCheckpoint);
+        catalog = zoned || root[0].ValueEquals(journal ? CatalogJournal : CatalogCheckpoint);
         if (!journal && root[0].ValueEquals(LegacyCheckpoint))
         {
             return legacy;
@@ -101,15 +109,44 @@ internal static class RecoveryFraming
             throw Unsupported(root[0].GetString()!, journal);
         }
 
-        var first = journal ? segment : checkpoint;
+        var first = ValidateIdentities(root, journal);
+        return zoned ? ValidateRelease(root, first) : first;
+    }
+
+    /// <summary>Checks commit identifiers shared by all identity-bearing envelopes.</summary>
+    /// <param name="root">Recovery payload.</param>
+    /// <param name="journal">Whether to check a second identity.</param>
+    /// <returns>Field after the identifiers.</returns>
+    private static int ValidateIdentities(JsonElement root, bool journal)
+    {
+        const int parentOrCommit = 2;
+        const int commit = 3;
+        var first = journal ? commit + 1 : commit;
         Require(root.GetArrayLength() >= first);
-        Identity(root[legacy]);
+        Identity(root[parentOrCommit]);
         if (journal)
         {
-            Identity(root[checkpoint]);
+            Identity(root[commit]);
         }
 
         return first;
+    }
+
+    /// <summary>Rejects changes of civil-time rules before reconstructing any tables.</summary>
+    /// <param name="root">Recovery payload.</param>
+    /// <param name="index">Release field position.</param>
+    /// <returns>First catalog entry.</returns>
+    /// <exception cref="InvalidDataException">The recorded rules are unavailable.</exception>
+    private static int ValidateRelease(JsonElement root, int index)
+    {
+        Require(root.GetArrayLength() > index);
+        Require(root[index].ValueKind == JsonValueKind.String);
+        if (!root[index].ValueEquals(SqlZoneRules.Version))
+        {
+            throw new InvalidDataException($"The stored time zone release does not match the embedded IANA release {SqlZoneRules.Version}.");
+        }
+
+        return index + 1;
     }
 
     /// <summary>Describes an unknown format tag, naming the supported range when the tag is from a newer version.</summary>

@@ -1,5 +1,8 @@
 # Operations runbook
 
+All new checkpoint payloads use `ReactiveDB/Checkpoint4` and all new journal payloads use `ReactiveDB/WAL3`, regardless of catalog contents. Each stores the time-zone catalog string `2025b` immediately after its commit GUID fields. Readers reject a mismatching catalog version instead of interpreting persisted values under different rules. Supported older payloads remain readable without rewriting them. These payload tags do not change physical framing: legacy digest framing, `RDBPAGE1` and `RDBRX003` remain distinct existing container formats.
+
+
 This runbook applies to file-backed ReactiveDB. Keep the application build, package version, and source-generated table registrations needed to read each retained backup. Practice on disposable copies, never the only live files. The [durability contract](durability.md) distinguishes abrupt process recovery from machine or power loss.
 
 ## Back up and verify
@@ -41,7 +44,7 @@ Pause traffic that writes to the path, wait for or stop the owning process as ap
 
 1. Record the starting application/package versions, checkpoint format, snapshot version and application invariants. Stop writes, retain the old application and registrations, take a standalone backup, and preserve a separate offline checkpoint/WAL pair for rollback.
 2. On a rehearsal copy, run integrity with the candidate build and reopen without rewriting. Compare the version and invariants. Rehearse any intended writes and checkpointing only on that copy, close it, reopen, and verify again.
-3. Upgrade the package independently of storage migration. The supported fixtures include legacy digest-framed JSON, `ReactiveDB/Checkpoint2` with `ReactiveDB/WAL1`, and the opt-in `RDBPAGE1` migration (`CheckpointPagedAsync`). `RDBRX003` (`CheckpointFormat3Async`) is a separate opt-in format. Do not enable either migration until every reader and recovery tool in the deployment is qualified for it. Current readers reject unsupported future formats; old readers may report a newer format as corrupt. Never rely on automatic conversion or fall back to a newly created empty database.
+3. Preserve a rollback copy and upgrade every reader before allowing the first write. A new journal segment alone introduces WAL3 even if the physical checkpoint stays unchanged. The supported fixtures include legacy digest-framed JSON, `ReactiveDB/Checkpoint2` with `ReactiveDB/WAL1`, and the opt-in `RDBPAGE1` migration (`CheckpointPagedAsync`). `RDBRX003` (`CheckpointFormat3Async`) is a separate opt-in format. Do not enable either migration until every reader and recovery tool in the deployment is qualified for it. Current readers reject unsupported future formats; old readers may report a newer format as corrupt. Never rely on automatic conversion or fall back to a newly created empty database.
 4. Cut over only after rehearsal. To roll back after a migration, stop writers and reopen the unchanged **pre-migration pair** using the old build in a fresh location. Verify the captured version before traffic returns. This does **not** recover post-cutover writes; track those separately and decide whether to reconcile them before rollback. Never pair an old checkpoint with a newer WAL or reopen migrated bytes with the old writer. The [pinned release drill](legacy-persistence-fixtures.md#released-package-rollback-acceptance) verifies this for `0.0.1-alpha.1` and `RDBPAGE1`, not every prerelease or format.
 
 ## Diagnose without collecting contents
