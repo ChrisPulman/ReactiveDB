@@ -241,6 +241,7 @@ internal static partial class SqlTransferFiles
         var count = 0L;
         var buffer = new ArrayBufferWriter<byte>(BufferSize);
         await using var writer = new Utf8JsonWriter(buffer);
+        var names = Array.ConvertAll(source.Names, static name => JsonEncodedText.Encode(name));
         if (array)
         {
             writer.WriteStartArray();
@@ -251,13 +252,15 @@ internal static partial class SqlTransferFiles
         {
             var row = cursor.Current;
             writer.WriteStartObject();
-            foreach (var name in source.Names)
+            for (var index = 0; index < names.Length; index++)
             {
-                writer.WritePropertyName(name);
+                var name = source.Names[index];
+                writer.WritePropertyName(names[index]);
                 WriteJsonCell(writer, row[name], name, token);
             }
 
             writer.WriteEndObject();
+            count++;
             if (!array)
             {
                 await writer.FlushAsync(token).ConfigureAwait(false);
@@ -265,7 +268,6 @@ internal static partial class SqlTransferFiles
                 buffer.Write("\n"u8);
             }
 
-            count++;
             if (buffer.WrittenCount + writer.BytesPending < JsonFlushBytes)
             {
                 continue;
