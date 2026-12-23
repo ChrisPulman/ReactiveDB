@@ -15,6 +15,30 @@ internal sealed class RecordingTransaction(RecordingConnection owner, IsolationL
     /// <inheritdoc />
     public override IsolationLevel IsolationLevel => isolation;
 
+    /// <inheritdoc />
+    public override bool SupportsSavepoints => SavepointsEnabled;
+
+    /// <summary>Gets or sets whether the provider supports savepoints.</summary>
+    internal bool SavepointsEnabled { get; set; } = true;
+
+    /// <summary>Gets or sets the failure injected when creating a savepoint.</summary>
+    internal Exception? SaveFailure { get; set; }
+
+    /// <summary>Gets or sets the failure injected when restoring a savepoint.</summary>
+    internal Exception? RestoreFailure { get; set; }
+
+    /// <summary>Gets or sets the failure injected when releasing a savepoint.</summary>
+    internal Exception? ReleaseFailure { get; set; }
+
+    /// <summary>Gets the cancellation token supplied to savepoint creation.</summary>
+    internal CancellationToken SaveToken { get; private set; }
+
+    /// <summary>Gets the cancellation token supplied to savepoint restoration.</summary>
+    internal CancellationToken RestoreToken { get; private set; }
+
+    /// <summary>Gets the cancellation token supplied to savepoint release.</summary>
+    internal CancellationToken ReleaseToken { get; private set; }
+
     /// <summary>Gets a value indicating whether the transaction committed.</summary>
     internal bool Committed { get; private set; }
 
@@ -60,6 +84,48 @@ internal sealed class RecordingTransaction(RecordingConnection owner, IsolationL
         RollbackToken = cancellationToken;
         cancellationToken.ThrowIfCancellationRequested();
         Rollback();
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public override Task RollbackAsync(string savepointName, CancellationToken cancellationToken = default)
+    {
+        RestoreToken = cancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
+        owner.Events.Add($"Restore:{savepointName}");
+        if (RestoreFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public override Task SaveAsync(string savepointName, CancellationToken cancellationToken = default)
+    {
+        SaveToken = cancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
+        owner.Events.Add($"Save:{savepointName}");
+        if (SaveFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public override Task ReleaseAsync(string savepointName, CancellationToken cancellationToken = default)
+    {
+        ReleaseToken = cancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
+        owner.Events.Add($"Release:{savepointName}");
+        if (ReleaseFailure is { } failure)
+        {
+            throw failure;
+        }
+
         return Task.CompletedTask;
     }
 

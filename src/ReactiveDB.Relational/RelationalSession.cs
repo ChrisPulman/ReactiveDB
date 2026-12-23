@@ -28,7 +28,7 @@ public sealed partial class RelationalSession
     /// <summary>Whether an operation or query enumeration owns this session.</summary>
     private bool _busy;
 
-    /// <summary>Whether the consumer owns the current row between reads.</summary>
+    /// <summary>Whether user code controls row delivery, batch input or a savepoint callback.</summary>
     private bool _yielded;
 
     /// <summary>Prepared command available to close while the batch awaits user input.</summary>
@@ -45,6 +45,7 @@ public sealed partial class RelationalSession
         ArgumentNullException.ThrowIfNull(connection);
         _connection = connection;
         _transaction = transaction;
+        _root = this;
     }
 
     /// <summary>Executes a parameterized nonquery command.</summary>
@@ -207,11 +208,14 @@ public sealed partial class RelationalSession
     /// <returns>Whether the transaction can commit.</returns>
     internal ValueTask<bool> CloseAsync()
     {
+        RelationalSession? child;
         DbCommand? pending;
         ValueTask<bool> result;
         lock (_gate)
         {
             _invalid = true;
+            child = _child;
+            _child = null;
             pending = _yielded ? _batch : null;
             if (pending is not null)
             {
@@ -220,13 +224,18 @@ public sealed partial class RelationalSession
 
             if (!_busy || _yielded)
             {
-                result = new(!_busy);
+                result = new(!_busy && !_root._rollbackOnly);
             }
             else
             {
                 _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 result = new(_drained.Task);
             }
+        }
+
+        if (child is not null)
+        {
+            return CloseChildAsync(child);
         }
 
         return pending is null ? result : DisposePendingAsync(pending);
@@ -323,7 +332,7 @@ public sealed partial class RelationalSession
     {
         lock (_gate)
         {
-            if (_invalid)
+            if (_invalid || _root._rollbackOnly)
             {
                 throw new InvalidOperationException("The relational session scope has ended.");
             }
@@ -345,7 +354,7 @@ public sealed partial class RelationalSession
     {
         lock (_gate)
         {
-            if (_invalid)
+            if (_invalid || _root._rollbackOnly)
             {
                 throw new InvalidOperationException("The relational session scope has ended.");
             }

@@ -211,9 +211,68 @@ public static class ExecutePairExample
 
 Complete each operation and dispose each reader before the transaction callback returns. The session rejects overlapping commands and rolls back if the callback leaves an operation active. Separate database operations use separate connections. SQLite attachments, temporary tables, and private in-memory databases are connection-scoped: configure every factory-created connection appropriately, or use a suitable shared database configuration maintained by your application. Do not assume settings from one operation carry into another.
 
+To request a particular provider-supported isolation level, use the overload taking `System.Data.IsolationLevel`. The original overload uses `IsolationLevel.Unspecified`. The provider controls supported levels and their actual database semantics.
+
+```csharp
+using System.Data;
+using System.Data.Common;
+using ReactiveDB;
+
+public static class IsolatedWriteExample
+{
+    public static Task ExecuteAsync(RelationalDatabase database, Action<DbCommand> configure,
+        IReadOnlyDictionary<string, object?> parameters, CancellationToken token) =>
+        database.TransactionAsync(IsolationLevel.Serializable, async (session, transactionToken) =>
+        {
+            await session.ExecuteAsync(configure, parameters, transactionToken);
+        }, token);
+}
+```
+
+### Savepoints
+
+Within a transaction, `session.SavepointAsync(action, cancellationToken)` creates a savepoint and passes a child `RelationalSession` to the callback. The child shares the connection and transaction and can create nested savepoints. Use only the child while its callback is active. The parent is held exclusively until that scope finishes. Await all child operations and dispose its readers before returning. The child expires when its callback ends. The parent can then be used again.
+
+```csharp
+using System.Data;
+using System.Data.Common;
+using ReactiveDB;
+
+public static class SavepointExample
+{
+    public static Task ExecuteAsync(RelationalDatabase database, Action<DbCommand> first,
+        Action<DbCommand> second, CancellationToken token) =>
+        database.TransactionAsync(IsolationLevel.Serializable, async (session, transactionToken) =>
+        {
+            await session.ExecuteAsync(first, null, transactionToken);
+            await session.SavepointAsync(async (child, childToken) =>
+            {
+                await child.ExecuteAsync(second, null, childToken);
+            }, transactionToken);
+        }, token);
+}
+```
+
+ReactiveDB generates savepoint names and passes them to the provider's savepoint APIs. Releasing a successful child leaves the final commit to the outer transaction. If the callback fails or is canceled, the operation attempts to restore and release the savepoint using uncanceled cleanup tokens. If restoration and release succeed, the caller may handle the callback failure and continue the parent transaction. If savepoint creation or cleanup fails, the outer transaction must roll back even if the failure is caught. Cleanup failures can be reported alongside the original error. A provider without savepoint support raises `NotSupportedException`.
+
 ## Prepared transaction writes
 
 `RelationalSession.ExecuteBatchAsync<T>` prepares one command and executes it once for each row from an asynchronous sequence. Configure the SQL and reusable parameters once, then bind every row using the callback. Parameter values are reset to database null before each bind. The return value counts successfully executed commands, not affected rows. Preparation and type support depend on the selected provider.
+
+For a standalone atomic batch, `RelationalDatabase.ExecuteBatchAsync<T>` takes the same configure, rows, bind and cancellation arguments. It opens its own connection and transaction, commits after the entire sequence succeeds, and attempts rollback on failure or cancellation. Its `Task<long>` result is the executed-command count. Use the session form when the batch must share a transaction with other operations.
+
+```csharp
+using System.Data.Common;
+using ReactiveDB;
+
+public static class AtomicBatchExample
+{
+    public static Task<long> ExecuteAsync<T>(RelationalDatabase database,
+        Action<DbCommand> configure, IAsyncEnumerable<T> rows,
+        Action<DbParameterCollection, T> bind, CancellationToken token) =>
+        database.ExecuteBatchAsync(configure, rows, bind, token);
+}
+```
 
 ```csharp
 using System.Data;

@@ -253,8 +253,11 @@ tables and remote file access remain open.
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
   prepared transaction batches, typed projections with selected columns,
   and [ordinal imports](SqliteMigration.md) into memory or durable files.
-  Projected query streams and prepared batches also apply to the other
-  relational adapters. Validate provider
+  All four adapters support typed query streams and atomic prepared batches.
+  Applications can request transaction isolation and scope work to nested
+  savepoints when the supplied provider supports them. The recording-provider
+  suite checks rollback after a failed restore, callback lifetime and cleanup.
+  Validate provider
   versions, server behavior, Native AOT deployment, transport and client
   isolation before release. SQL attachment and federation remain open.
 

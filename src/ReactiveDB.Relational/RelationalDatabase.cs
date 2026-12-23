@@ -12,7 +12,7 @@ namespace ReactiveDB;
 /// <summary>Executes relational operations using a fresh owned connection for each operation.</summary>
 /// <param name="connectionFactory">Creates a fresh unopened connection whose ownership transfers to this database.</param>
 [System.Diagnostics.DebuggerDisplay("RelationalDatabase")]
-public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
+public sealed partial class RelationalDatabase(Func<DbConnection> connectionFactory)
 {
     /// <summary>Creates operation-scoped owned connections.</summary>
     private readonly Func<DbConnection> _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
@@ -75,15 +75,33 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
     /// <param name="action">Callback using a session valid only for this transaction scope.</param>
     /// <param name="cancellationToken">Cancels opening, transaction execution, or commit.</param>
     /// <returns>The transaction completion task.</returns>
-    /// <exception cref="AggregateException">Rollback failed after an operation failed.</exception>
+    /// <exception cref="AggregateException">Session cleanup or rollback failed after an operation failed.</exception>
     /// <exception cref="InvalidOperationException">The callback left an operation active.</exception>
-    public async Task TransactionAsync(Func<RelationalSession, CancellationToken, Task> action, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task TransactionAsync(Func<RelationalSession, CancellationToken, Task> action, CancellationToken cancellationToken) =>
+        TransactionAsync(IsolationLevel.Unspecified, action, cancellationToken);
+
+    /// <summary>Runs a callback at the specified isolation level and commits only after successful completion.</summary>
+    /// <param name="isolationLevel">Transaction isolation level supported by the provider.</param>
+    /// <param name="action">Callback using a session valid only for this transaction scope.</param>
+    /// <param name="cancellationToken">Cancels opening, transaction execution, or commit.</param>
+    /// <returns>The transaction completion task.</returns>
+    /// <exception cref="ArgumentNullException">The callback is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The isolation level is undefined.</exception>
+    /// <exception cref="AggregateException">Session cleanup or rollback failed after an operation failed.</exception>
+    /// <exception cref="InvalidOperationException">The callback left an operation active.</exception>
+    public async Task TransactionAsync(IsolationLevel isolationLevel, Func<RelationalSession, CancellationToken, Task> action, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(action);
+        if (!Enum.IsDefined(isolationLevel))
+        {
+            throw new ArgumentOutOfRangeException(nameof(isolationLevel));
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
         await using var connection = CreateConnection();
         await OpenConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
         var session = new RelationalSession(connection, transaction);
         ExceptionDispatchInfo? failure = null;
         try
@@ -100,14 +118,33 @@ public sealed class RelationalDatabase(Func<DbConnection> connectionFactory)
         catch (Exception error)
         {
             failure = ExceptionDispatchInfo.Capture(error);
-            _ = await session.CloseAsync().ConfigureAwait(false);
+            Exception? closeFailure = null;
+            try
+            {
+                _ = await session.CloseAsync().ConfigureAwait(false);
+            }
+            catch (Exception closeError)
+            {
+                closeFailure = closeError;
+            }
+
             try
             {
                 await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception rollbackFailure)
             {
+                if (closeFailure is not null)
+                {
+                    throw new AggregateException("The transaction, session cleanup and rollback failed.", error, closeFailure, rollbackFailure);
+                }
+
                 throw new AggregateException("The transaction failed and rollback also failed.", error, rollbackFailure);
+            }
+
+            if (closeFailure is not null)
+            {
+                throw new AggregateException("The transaction and session cleanup failed.", error, closeFailure);
             }
         }
 
