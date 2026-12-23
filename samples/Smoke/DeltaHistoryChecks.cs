@@ -24,7 +24,7 @@ internal static class DeltaHistoryChecks
         const int maximumLineBytes = 1_024;
         const int expectedOpens = 4;
         const string first = """
-            {"commitInfo":{"operation":"WRITE","userName":"sensor","timestamp":123,"operationMetrics":{"rows":1}}}
+            {"commitInfo":{"operation":"WRITE","userName":"sensor","timestamp":123,"operationMetrics":{"numOutputRows":1}}}
             {"add":{"path":"part-1.parquet","dataChange":true}}
             {"custom":{"future":true}}
             """;
@@ -81,7 +81,7 @@ internal static class DeltaHistoryChecks
         const long timestamp = 123L;
         return commit.ActionCount == expectedActions && commit.AddedFiles == 1 && commit.RemovedFiles == 0 && commit.ChangeFiles == 0
             && commit.Operation == "WRITE" && commit.UserName == "sensor" && commit.Timestamp == timestamp
-            && commit.OperationMetrics?.GetProperty("rows").GetInt32() == 1;
+            && commit.OperationMetrics?.GetProperty("numOutputRows").GetInt32() == 1;
     }
 
     /// <summary>Checks version-local action ordinals and format-independent raw paths.</summary>
