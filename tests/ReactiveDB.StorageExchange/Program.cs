@@ -105,7 +105,7 @@ static async Task<string> WriteAsync(string path, string format, CancellationTok
 
     var checkpointVersion = database.Current.Version;
     _ = await database.ExecuteSqlAsync(
-        "INSERT INTO items VALUES (4, 'journal', 1.5, -0.0, FALSE, 42, DATE '2024-02-29', TIMESTAMP '2024-02-29 06:07:08.9', '\\x2A'::BLOB, ['z'], 'appended')",
+        "INSERT INTO items VALUES (4, 'journal', 1.5, CAST('-0.0' AS DOUBLE), FALSE, 42, DATE '2024-02-29', TIMESTAMP '2024-02-29 06:07:08.9', '\\x2A'::BLOB, ['z'], 'appended')",
         token).ConfigureAwait(false);
     _ = await database.ExecuteSqlAsync("UPDATE items SET label = 'alpha updated', amount = amount + 1 WHERE id = 1", token).ConfigureAwait(false);
     _ = await database.ExecuteSqlAsync("DELETE FROM items WHERE id = 2", token).ConfigureAwait(false);
