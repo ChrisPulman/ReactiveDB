@@ -27,6 +27,7 @@ public sealed class SqlIntegerStatisticsEmptyTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task EmptyAndAllNull(bool allNull) => CheckAsync(
         allNull ? "INSERT INTO t VALUES(NULL,NULL),(NULL,NULL)" : string.Empty,
         [null, null, null, null, 0U, null, null, null, null, null, null]);
@@ -34,6 +35,7 @@ public sealed class SqlIntegerStatisticsEmptyTests
     /// <summary>One complete pair retains population zeros but has insufficient sample degrees of freedom.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task OneRemainingPair() => CheckAsync(
         "INSERT INTO t VALUES(NULL,1),(2,3),(NULL,NULL)",
         [0D, null, 0D, null, 1U, 0D, null, double.NaN, double.NaN, null, null]);
@@ -41,6 +43,7 @@ public sealed class SqlIntegerStatisticsEmptyTests
     /// <summary>Constant predictors retain NaN slope and correlation with null intercept and determination.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ConstantPredictor() => CheckAsync(
         "INSERT INTO t VALUES(2,3),(2,5)",
         [0D, 0D, 0D, 0D, PairCount, 0D, 0D, double.NaN, double.NaN, null, null]);
@@ -48,6 +51,7 @@ public sealed class SqlIntegerStatisticsEmptyTests
     /// <summary>A constant response with varying predictors has zero slope and unit determination.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ConstantResponse() => CheckAsync(
         "INSERT INTO t VALUES(1,7),(3,7)",
         [1D, Two, 1D, Math.Sqrt(Two), PairCount, 0D, 0D, double.NaN, 0D, Seven, 1D]);
