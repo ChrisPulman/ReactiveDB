@@ -56,7 +56,7 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
                 throw new FormatException("Full-text document keys must be non-null and unique.");
             }
 
-            documents.Add(new(id, SqlFtsUpdates.Text(row, fields)));
+            documents.Add(new(id, SqlFtsUpdateExtensions.Text(row, fields)));
         }
 
         return new(documents, tokenizer, token);

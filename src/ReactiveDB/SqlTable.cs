@@ -181,11 +181,13 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         var before = previous?.Data.Current.Rows ?? ImmutableDictionary<object, SqlRecord>.Empty;
         Indexes = Apply(previous?.Indexes ?? Indexes, before, Data.Current.Rows, keys, token);
         Lookups = SqlLookupIndex.Update(previous?.Lookups ?? Lookups, before, Data.Current.Rows, keys, token);
-        if (previous?.FullText is { } definition)
+        if (previous?.FullText is not { } definition)
         {
-            FullTextIndex = definition.Apply(previous.FullTextIndex!, Layout, before, Data.Current.Rows, keys, token);
-            FullText = definition;
+            return;
         }
+
+        FullTextIndex = definition.Apply(previous.FullTextIndex!, Layout, before, Data.Current.Rows, keys, token);
+        FullText = definition;
     }
 
     /// <summary>Builds a private index set without mutating any committed index.</summary>
