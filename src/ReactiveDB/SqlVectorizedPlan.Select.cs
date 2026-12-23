@@ -75,15 +75,11 @@ internal sealed partial class SqlVectorizedPlan
                     count = SelectDistinct(scan, selection, count, seen, token);
                 }
 
-                for (var index = 0; index < count; index++)
+                var skip = Math.Min(offset, count);
+                offset -= skip;
+                for (var index = skip; index < count; index++)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (offset > 0)
-                    {
-                        offset--;
-                        continue;
-                    }
-
                     var physical = _filter is null && seen is null ? index : selection[index];
                     yield return projector.ProjectScan((T)(object)records[physical], conversions, Computed ? computed : null, physical);
                     limit--;

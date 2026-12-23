@@ -68,6 +68,18 @@ public sealed class SqlIntegerLaneOnTests
         await Assert.That(actual).IsEqualTo(expected);
     }
 
+    /// <summary>WHERE must read the original column when an output alias shadows its name.</summary>
+    /// <returns>The test completion task.</returns>
+    [Test]
+    public async Task FilterUsesSourceBeforeAliasAndPage()
+    {
+        const string sql = "SELECT DISTINCT ON (k) payload AS active FROM lane_on WHERE active = 1 LIMIT 2 OFFSET 1";
+        const string expected = "active=Int32:30;\nactive=Int32:21;\n";
+        var database = await CreateDatabaseAsync();
+        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, FilteredDistinctProjection);
+        await Assert.That(actual).IsEqualTo(expected);
+    }
+
     /// <summary>Creates a SQL table with interleaved nullable integer keys.</summary>
     /// <returns>The populated database.</returns>
     private static async Task<Database> CreateDatabaseAsync()

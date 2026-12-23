@@ -63,7 +63,8 @@ internal sealed partial class SqlVectorizedPlan
                 continue;
             }
 
-            selection[kept++] = physical;
+            selection[kept] = physical;
+            kept++;
         }
 
         return kept;

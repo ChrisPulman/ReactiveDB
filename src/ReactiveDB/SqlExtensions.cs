@@ -195,17 +195,15 @@ public static class SqlExtensions
                 return;
             }
 
-            var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlWindowExpressions.Contains(name));
             var order = match.Groups["order"].Value;
             var group = match.Groups["group"].Value;
-            var grouped = IsGrouped(aggregate, group, match.Groups[HavingGroup].Value);
+            var grouped = IsGrouped(selected, group, match.Groups[HavingGroup].Value);
             var definitions = SqlWindowNames.Parse(match.Groups["windows"].Value);
             var qualify = match.Groups["qualify"].Value;
             if (Array.Exists(_names, SqlWindowExpressions.Contains))
             {
                 _window = BindWindow(grouped, qualify, order, definitions, queries, distinct is not null);
-                _order = _window.Order;
-                CastTypes = _window.Declarations;
+                (_order, CastTypes) = (_window.Order, _window.Declarations);
             }
             else if (qualify.Length != 0)
             {
@@ -298,13 +296,6 @@ public static class SqlExtensions
             return Scan(aligned is null ? _projector : new SqlRowProjector<T>(_names, aligned), conversions, _token);
         }
 
-        /// <summary>Determines whether the query needs a reduction.</summary>
-        /// <param name="aggregate">Aggregate projection.</param>
-        /// <param name="group">Grouping clause.</param>
-        /// <param name="having">Group predicate.</param>
-        /// <returns>Whether to group.</returns>
-        private static bool IsGrouped(bool aggregate, string group, string having) => aggregate || group.Length > 0 || having.Length > 0;
-
         /// <summary>Checks source accessors before binding expressions.</summary>
         /// <param name="columns">Source schema.</param>
         private static void ValidateColumns(Dictionary<string, Func<T, object?>> columns)
@@ -313,6 +304,17 @@ public static class SqlExtensions
             {
                 ArgumentNullException.ThrowIfNull(column.Value);
             }
+        }
+
+        /// <summary>Determines whether the query needs a reduction.</summary>
+        /// <param name="selected">Projection text.</param>
+        /// <param name="group">Grouping clause.</param>
+        /// <param name="having">Group predicate.</param>
+        /// <returns>Whether to group.</returns>
+        private bool IsGrouped(string selected, string group, string having)
+        {
+            var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlWindowExpressions.Contains(name));
+            return aggregate || group.Length > 0 || having.Length > 0;
         }
 
         /// <summary>Applies distinctness, ordering and paging to the expanded output.</summary>
