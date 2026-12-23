@@ -55,6 +55,8 @@ var database = new Database();
 
 await Smoke.BracketSliceChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.ListDimensionsChecks.VerifyAsync().ConfigureAwait(false);
+
 if (!await Smoke.SqlExecutionChecks.VerifyAsync(database).ConfigureAwait(false))
 {
     return 1;

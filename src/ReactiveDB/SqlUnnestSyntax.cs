@@ -99,7 +99,7 @@ internal static class SqlUnnestSyntax
         const int pair = 2;
         if (positions)
         {
-            return args.Length == pair && args[1] == "1" ? 0 : throw new FormatException("Expected list and dimension 1.");
+            return args.Length == pair ? 0 : throw new FormatException("Expected a list and dimension expression.");
         }
 
         if (args.Length == 1)
