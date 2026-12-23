@@ -20,7 +20,7 @@ public static partial class ArrowIpc
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyDictionary<string, Type> schema,
         Stream destination,
-        CancellationToken cancellationToken) => WriteIpcAsync(rows, schema, destination, false, cancellationToken, null, ZstdCodec);
+        CancellationToken cancellationToken) => WriteIpcAsync(rows, schema, destination, false, cancellationToken, null, (ZstdCodec, null));
 
     /// <summary>Writes a Zstandard-compressed IPC stream with explicit decimal field metadata.</summary>
     /// <param name="rows">Source rows.</param>
@@ -38,7 +38,7 @@ public static partial class ArrowIpc
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(decimalTypes);
-        return WriteIpcAsync(rows, schema, destination, false, cancellationToken, decimalTypes, ZstdCodec);
+        return WriteIpcAsync(rows, schema, destination, false, cancellationToken, decimalTypes, (ZstdCodec, null));
     }
 
     /// <summary>Writes rows as a Zstandard-compressed Arrow IPC file.</summary>
@@ -54,7 +54,7 @@ public static partial class ArrowIpc
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyDictionary<string, Type> schema,
         Stream destination,
-        CancellationToken cancellationToken) => WriteIpcAsync(rows, schema, destination, true, cancellationToken, null, ZstdCodec);
+        CancellationToken cancellationToken) => WriteIpcAsync(rows, schema, destination, true, cancellationToken, null, (ZstdCodec, null));
 
     /// <summary>Writes a Zstandard-compressed IPC file with explicit decimal field metadata.</summary>
     /// <param name="rows">Source rows.</param>
@@ -72,6 +72,6 @@ public static partial class ArrowIpc
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(decimalTypes);
-        return WriteIpcAsync(rows, schema, destination, true, cancellationToken, decimalTypes, ZstdCodec);
+        return WriteIpcAsync(rows, schema, destination, true, cancellationToken, decimalTypes, (ZstdCodec, null));
     }
 }

@@ -22,7 +22,9 @@ The stream must be readable. The reader does not need to seek. It consumes messa
 
 `ArrowIpc.WriteStreamAsync` and `ArrowIpc.WriteFileAsync` take rows, such as query results, and an ordered dictionary mapping column names to `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`, `ulong`, `Half`, `float`, `double`, `bool`, `string` or `byte[]`. See [temporal fields](ArrowTemporal.md) and [scalar mappings](ArrowScalars.md) for the additional schema types and required decimal metadata. They return the number of rows written and leave the stream open.
 
-The stream writer emits a V5 schema message, one record batch per 4096 rows and the end-of-stream marker. The file writer adds the leading magic, a footer with the schema and one block per record batch, the footer length and the trailing magic. Every field from a row dictionary schema is nullable. [Direct batch export](ArrowManagedBatch.md#export-a-window) preserves nullability of plain fields. Missing keys and null values clear validity bits. A column without nulls writes an empty validity buffer. Buffers are 8-byte aligned. Writers emit plain columns. The default methods leave buffers uncompressed. [Zstandard and LZ4 frame exports](ArrowCompression.md) compress each buffer independently. Values must match the declared type exactly. Invalid arguments, schemas and values raise `ArgumentException`. Cancellation is checked before every write and every row and leaves partial output in the stream.
+The stream writer emits a V5 schema message, one record batch per 4096 rows and the end-of-stream marker. The file writer adds the leading magic, a footer with the schema and one block per record batch, the footer length and the trailing magic. Every field from a row dictionary schema is nullable. [Direct batch export](ArrowManagedBatch.md#export-a-window) preserves nullability of plain fields. Missing keys and null values clear validity bits. A column without nulls writes an empty validity buffer. Buffers are 8-byte aligned. The default writers emit plain columns and leave buffers uncompressed. [Zstandard and LZ4 frame exports](ArrowCompression.md) compress each buffer independently. Values must match the declared type exactly. Invalid arguments, schemas and values raise `ArgumentException`. Cancellation is checked before every write and every row and leaves partial output in the stream.
+
+Use `ArrowIpc.WriteDictionaryStreamAsync` or `ArrowIpc.WriteDictionaryFileAsync` for explicit [dictionary encoding](ArrowDictionaryWriting.md). The row overloads take `(rows, schema, encoding, destination, token)`. Overloads with decimal metadata place `decimalTypes` before `encoding`. Managed batch overloads take `(batch, encoding, destination, token)`. Select columns with `ArrowDictionaryEncoding(columns, maxEntriesPerColumn, compression)`. Each selected column gets a dictionary rebuilt in first-occurrence order, with later additions emitted as deltas.
 
 Tests round trip every type, extreme values, nulls, empty strings, empty results and multiple batches through both readers. The independent primitive stream is rewritten and compared value for value, and the independent `primitives.arrow` file fixture is read. Apache Arrow C# 23 also reads both formats.
 
@@ -66,7 +68,6 @@ Malformed framing, metadata and buffers raise `FormatException`, including strea
 
 The following limitations apply to the IPC APIs.
 
-- Writers emit plain fields. They do not yet build dictionaries.
 - Nested arrays, unions, maps, view layouts and run-end encoded types are unsupported.
 - Big-endian streams and metadata versions before V4 or after V5.
 - Duplicate top-level field names, which cannot be represented in a row dictionary.

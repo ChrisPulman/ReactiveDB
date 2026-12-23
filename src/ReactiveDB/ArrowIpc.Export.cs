@@ -59,10 +59,11 @@ public static partial class ArrowIpc
     /// <param name="file">Whether to include file framing.</param>
     /// <param name="compress">Whether to compress record batches.</param>
     /// <param name="cancellationToken">Write cancellation.</param>
+    /// <param name="encoding">Optional dictionary policy.</param>
     /// <returns>Written row count.</returns>
     /// <exception cref="ArgumentNullException">Null input or output.</exception>
     /// <exception cref="ArgumentException">Read-only output.</exception>
-    private static ValueTask<long> ExportAsync(ArrowManagedBatch batch, Stream destination, bool file, byte? compress, CancellationToken cancellationToken)
+    private static ValueTask<long> ExportAsync(ArrowManagedBatch batch, Stream destination, bool file, byte? compress, CancellationToken cancellationToken, ArrowDictionaryEncoding? encoding = null)
     {
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(destination);
@@ -72,7 +73,7 @@ public static partial class ArrowIpc
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return new WriteOutput(ExportColumns(batch), destination, cancellationToken).Export(batch, file, compress);
+        return new WriteOutput(ExportColumns(batch), destination, cancellationToken, batch.Fields, encoding).Export(batch, file, compress);
     }
 
     /// <summary>Resolves decoded logical types for both export paths.</summary>
@@ -141,10 +142,11 @@ public static partial class ArrowIpc
         {
             if (file)
             {
+                _blocks = [];
                 await Emit(FileMagicBytes);
             }
 
-            var schema = WriteSchema(columns, source.Fields, compress);
+            var schema = WriteSchema(columns, source.Fields, compress, _dictionaries);
             await Emit(WriteMessage(SchemaHeader, schema, 0));
             using var encoder = compress == ZstdCodec ? new ZstdSharp.Compressor() : null;
             await using var packed = compress.HasValue ? new MemoryStream() : null;
@@ -159,7 +161,7 @@ public static partial class ArrowIpc
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     nodes[index * PairWords] = count;
-                    nodes[(index * PairWords) + 1] = WriteColumn(source.Window(index, start, count), columns[index].Value, body, buffers, source.Fields[index]);
+                    nodes[(index * PairWords) + 1] = AppendColumn(index, source.Window(index, start, count), body, buffers);
                 }
 
                 await WriteRecord(count, body, nodes, buffers, encoder, packed);

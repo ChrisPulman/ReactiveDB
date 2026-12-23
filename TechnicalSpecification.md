@@ -3336,6 +3336,10 @@ IPC handling validates FlatBuffers metadata, message framing, continuation marke
 
 [Arrow IPC compression](docs/ArrowCompression.md) reads Zstandard and LZ4 compressed stream and file buffers automatically, including dictionary batches. `ArrowIpc.WriteZstdStreamAsync`, `WriteZstdFileAsync`, `WriteLz4StreamAsync` and `WriteLz4FileAsync` write compressed IPC using row, decimal schema and `ArrowManagedBatch` overloads. LZ4 reads accept linked and independent frames with optional checksums and content size. External dictionary IDs are unsupported. LZ4 writers use independent 4 MiB blocks, a content checksum and a raw buffer with a `-1` prefix when compression is not beneficial. The same decoded limits apply to both codecs.
 
+**Dictionary IPC writing**
+
+[Arrow dictionary writing](docs/ArrowDictionaryWriting.md) is opt-in through `WriteDictionaryStreamAsync` and `WriteDictionaryFileAsync`. Row overloads take `rows, schema, encoding, destination, token`, with `decimalTypes` before `encoding` for decimal schemas. Managed batch overloads take `batch, encoding, destination, token`. `ArrowDictionaryEncoding(columns, maxEntriesPerColumn, compression)` selects columns and limits each dictionary to 1 through 16777216 entries. Compression can be LZ4 or Zstandard. Writers emit signed 8, 16 or 32-bit indices, null indices and delta additions. Ordinary writers retain plain columns.
+
 **Temporal IPC mapping**
 
 The managed IPC reader maps Arrow date32 and date64 to `DateOnly`; date64 values must represent whole days. It maps time32 and time64 to `TimeOnly`, timestamps with an absent or empty timezone to `DateTime` with `Kind` set to `Unspecified`, timestamps with a nonempty timezone to UTC `DateTimeOffset`, and durations to `TimeSpan`. A nonempty timezone marks an instant; the timezone name and original offset are not preserved in the returned value.

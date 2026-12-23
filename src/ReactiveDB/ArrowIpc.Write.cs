@@ -91,7 +91,7 @@ public static partial class ArrowIpc
     /// <param name="file">Whether to write the file format.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <param name="decimalTypes">Optional explicit decimal metadata.</param>
-    /// <param name="compress">Optional IPC buffer codec.</param>
+    /// <param name="options">Optional compression and dictionary policy.</param>
     /// <returns>The number of rows written.</returns>
     /// <exception cref="ArgumentException">The stream is not writable, or the schema or a value is invalid.</exception>
     /// <exception cref="ArgumentNullException">An argument or row is null.</exception>
@@ -102,7 +102,7 @@ public static partial class ArrowIpc
         bool file,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<string, ArrowDecimalType>? decimalTypes = null,
-        byte? compress = null)
+        (byte? Codec, ArrowDictionaryEncoding? Encoding) options = default)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(schema);
@@ -124,16 +124,21 @@ public static partial class ArrowIpc
             throw new ArgumentException("Schema must contain columns.", nameof(schema));
         }
 
-        var output = new WriteOutput([.. columns], destination, cancellationToken, ResolveDecimals(columns, decimalTypes));
-        return await output.Run(rows, file, compress).ConfigureAwait(false);
+        var output = new WriteOutput([.. columns], destination, cancellationToken, ResolveDecimals(columns, decimalTypes), options.Encoding);
+        return await output.Run(rows, file, options.Codec).ConfigureAwait(false);
     }
 
     /// <summary>Creates the schema table.</summary>
     /// <param name="columns">Validated columns.</param>
     /// <param name="fields">Original fields when exporting a managed batch.</param>
     /// <param name="compress">Announce per-buffer compression.</param>
+    /// <param name="dictionaries">Bound dictionary columns.</param>
     /// <returns>The schema table.</returns>
-    private static SortedDictionary<int, object> WriteSchema(KeyValuePair<string, Type>[] columns, ArrowIpcField[]? fields = null, byte? compress = null)
+    private static SortedDictionary<int, object> WriteSchema(
+        KeyValuePair<string, Type>[] columns,
+        ArrowIpcField[]? fields = null,
+        byte? compress = null,
+        DictionaryColumn?[]? dictionaries = null)
     {
         var schemaFields = new SortedDictionary<int, object>[columns.Length];
         for (var index = 0; index < schemaFields.Length; index++)
@@ -173,6 +178,7 @@ public static partial class ArrowIpc
             };
         }
 
+        SetDictionaryTypes(schemaFields, dictionaries);
         return SchemaTable(schemaFields, compress);
     }
 
@@ -365,8 +371,9 @@ public static partial class ArrowIpc
     /// <param name="buffers">Offset and size pairs.</param>
     /// <param name="length">Aligned body size.</param>
     /// <param name="compressed">Optional body codec.</param>
+    /// <param name="dictionary">Optional dictionary identifier and delta flag.</param>
     /// <returns>Framed record header.</returns>
-    private static byte[] RecordFrame(int count, long[] nodes, long[] buffers, long length, byte? compressed = null)
+    private static byte[] RecordFrame(int count, long[] nodes, long[] buffers, long length, byte? compressed = null, (long Id, bool Delta)? dictionary = null)
     {
         var batch = new SortedDictionary<int, object>
         {
@@ -379,6 +386,12 @@ public static partial class ArrowIpc
             batch[BatchCompressionField] = new SortedDictionary<int, object> { [0] = codec };
         }
 
+        if (dictionary is { } update)
+        {
+            var header = new SortedDictionary<int, object> { [0] = update.Id, [1] = batch, [DeltaField] = update.Delta };
+            return WriteMessage(DictionaryHeader, header, length);
+        }
+
         return WriteMessage(RecordBatchHeader, batch, length);
     }
 
@@ -387,13 +400,22 @@ public static partial class ArrowIpc
     /// <param name="destination">Writable stream.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <param name="descriptors">Optional decimal declarations for row output.</param>
-    private sealed partial class WriteOutput(KeyValuePair<string, Type>[] columns, Stream destination, CancellationToken cancellationToken, ArrowIpcField[]? descriptors = null)
+    /// <param name="encoding">Optional dictionary policy.</param>
+    private sealed partial class WriteOutput(
+        KeyValuePair<string, Type>[] columns,
+        Stream destination,
+        CancellationToken cancellationToken,
+        ArrowIpcField[]? descriptors = null,
+        ArrowDictionaryEncoding? encoding = null)
     {
+        /// <summary>Per-export dictionary state, absent on the plain path.</summary>
+        private readonly DictionaryColumn?[]? _dictionaries = BindDictionaries(columns, encoding);
+
         /// <summary>Buffered rows of the current batch.</summary>
         private readonly List<object?[]> _batch = [];
 
         /// <summary>Offset, metadata length and body length words of each record batch.</summary>
-        private readonly List<long> _blocks = [];
+        private List<long>? _blocks;
 
         /// <summary>Current output position.</summary>
         private long _position;
@@ -407,12 +429,13 @@ public static partial class ArrowIpc
         {
             if (file)
             {
+                _blocks = [];
                 await Emit(FileMagicBytes);
             }
 
             using var encoder = compress == ZstdCodec ? new ZstdSharp.Compressor() : null;
             await using var packed = compress.HasValue ? new MemoryStream() : null;
-            var schema = WriteSchema(columns, descriptors, compress);
+            var schema = WriteSchema(columns, descriptors, compress, _dictionaries);
             await Emit(WriteMessage(SchemaHeader, schema, 0));
             long count = 0;
             await using var enumerator = rows.GetAsyncEnumerator(cancellationToken);
@@ -477,7 +500,7 @@ public static partial class ArrowIpc
                 }
 
                 nodes[index * PairWords] = values.Length;
-                nodes[(index * PairWords) + 1] = WriteColumn(values, columns[index].Value, body, buffers, descriptors is null ? default : descriptors[index]);
+                nodes[(index * PairWords) + 1] = AppendColumn(index, values, body, buffers);
             }
 
             await WriteRecord(_batch.Count, body, nodes, buffers, encoder, packed);
@@ -494,6 +517,32 @@ public static partial class ArrowIpc
         /// <returns>Write completion.</returns>
         private async ValueTask WriteRecord(int count, MemoryStream body, long[] nodes, List<long> buffers, ZstdSharp.Compressor? encoder, MemoryStream? packed)
         {
+            if (_dictionaries is not null)
+            {
+                await WriteDictionaries(encoder, packed);
+            }
+
+            await WriteBody(count, body, nodes, buffers, encoder, packed, null);
+        }
+
+        /// <summary>Writes a record or dictionary message and tracks its footer block.</summary>
+        /// <param name="count">Value count.</param>
+        /// <param name="body">Message body.</param>
+        /// <param name="nodes">Field nodes.</param>
+        /// <param name="buffers">Buffer descriptors.</param>
+        /// <param name="encoder">Optional Zstandard context.</param>
+        /// <param name="packed">Reusable compressed body.</param>
+        /// <param name="dictionary">Dictionary identifier and delta flag, or null for a record batch.</param>
+        /// <returns>Write completion.</returns>
+        private async ValueTask WriteBody(
+            int count,
+            MemoryStream body,
+            long[] nodes,
+            List<long> buffers,
+            ZstdSharp.Compressor? encoder,
+            MemoryStream? packed,
+            (long Id, bool Delta)? dictionary)
+        {
             byte? codec = null;
             if (packed is not null)
             {
@@ -502,8 +551,13 @@ public static partial class ArrowIpc
                 body = packed;
             }
 
-            var frame = RecordFrame(count, nodes, [.. buffers], body.Length, codec);
-            _blocks.AddRange([_position, frame.Length, body.Length]);
+            var frame = RecordFrame(count, nodes, [.. buffers], body.Length, codec, dictionary);
+            if (_blocks is not null)
+            {
+                var blocks = dictionary.HasValue ? _dictionaryBlocks ??= [] : _blocks;
+                blocks.AddRange([_position, frame.Length, body.Length]);
+            }
+
             await Emit(frame);
             await Emit(body.GetBuffer().AsMemory(0, (int)body.Length));
         }
@@ -517,8 +571,8 @@ public static partial class ArrowIpc
             {
                 [FooterVersionField] = VersionV5,
                 [FooterSchemaField] = schema,
-                [FooterDictionariesField] = new ArrowFlatStructs(0, []),
-                [FooterBatchesField] = new ArrowFlatStructs(_blocks.Count / (BlockSize / sizeof(long)), [.. _blocks]),
+                [FooterDictionariesField] = new ArrowFlatStructs((_dictionaryBlocks?.Count ?? 0) / (BlockSize / sizeof(long)), _dictionaryBlocks?.ToArray() ?? []),
+                [FooterBatchesField] = new ArrowFlatStructs(_blocks!.Count / (BlockSize / sizeof(long)), [.. _blocks]),
             });
             var trailer = new byte[PrefixSize + MagicSize];
             BinaryPrimitives.WriteInt32LittleEndian(trailer, footer.Length);

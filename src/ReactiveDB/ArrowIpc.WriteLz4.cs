@@ -20,7 +20,7 @@ public static partial class ArrowIpc
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyDictionary<string, Type> schema,
         Stream destination,
-        CancellationToken cancellationToken) => WriteIpcAsync(rows, schema, destination, false, cancellationToken, null, Lz4Codec);
+        CancellationToken cancellationToken) => WriteIpcAsync(rows, schema, destination, false, cancellationToken, null, (Lz4Codec, null));
 
     /// <summary>Writes an LZ4-compressed IPC stream with explicit decimal field metadata.</summary>
     /// <param name="rows">Source rows.</param>
@@ -38,7 +38,7 @@ public static partial class ArrowIpc
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(decimalTypes);
-        return WriteIpcAsync(rows, schema, destination, false, cancellationToken, decimalTypes, Lz4Codec);
+        return WriteIpcAsync(rows, schema, destination, false, cancellationToken, decimalTypes, (Lz4Codec, null));
     }
 
     /// <summary>Writes the visible rows of a managed batch as an LZ4-compressed IPC stream.</summary>
@@ -65,7 +65,7 @@ public static partial class ArrowIpc
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyDictionary<string, Type> schema,
         Stream destination,
-        CancellationToken cancellationToken) => WriteIpcAsync(rows, schema, destination, true, cancellationToken, null, Lz4Codec);
+        CancellationToken cancellationToken) => WriteIpcAsync(rows, schema, destination, true, cancellationToken, null, (Lz4Codec, null));
 
     /// <summary>Writes an LZ4-compressed IPC file with explicit decimal field metadata.</summary>
     /// <param name="rows">Source rows.</param>
@@ -83,7 +83,7 @@ public static partial class ArrowIpc
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(decimalTypes);
-        return WriteIpcAsync(rows, schema, destination, true, cancellationToken, decimalTypes, Lz4Codec);
+        return WriteIpcAsync(rows, schema, destination, true, cancellationToken, decimalTypes, (Lz4Codec, null));
     }
 
     /// <summary>Writes the visible rows of a managed batch as an LZ4-compressed IPC file.</summary>

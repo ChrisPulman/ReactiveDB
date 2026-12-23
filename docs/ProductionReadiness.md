@@ -252,6 +252,13 @@ tables and remote file access remain open.
   those layouts. Ordinary schema-based writes retain their existing mappings.
   `ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests`
   cover the read and re-export paths.
+  [Dictionary writing](ArrowDictionaryWriting.md) is opt-in through
+  `WriteDictionaryStreamAsync` and `WriteDictionaryFileAsync`. The row overloads
+  take `rows, schema, encoding, destination, token`, with `decimalTypes` before
+  `encoding` for decimal schemas. Managed batch overloads take
+  `batch, encoding, destination, token`. `ArrowDictionaryEncoding` selects
+  columns, bounds each dictionary and optionally enables LZ4 or Zstandard.
+  Writers use signed 8, 16 or 32-bit indices, null indices and delta additions.
   [Zstandard and LZ4 IPC](ArrowCompression.md) are detected automatically on
   stream and file reads, including dictionary batches. `WriteZstdStreamAsync`,
   `WriteZstdFileAsync`, `WriteLz4StreamAsync` and `WriteLz4FileAsync` accept
