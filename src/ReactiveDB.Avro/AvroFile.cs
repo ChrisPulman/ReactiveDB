@@ -246,6 +246,11 @@ public static partial class AvroFile
     private static object? Value(Stream source, Node schema, int depth, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        if (schema.Branches is { } branches)
+        {
+            return UnionValue(source, branches, depth, token);
+        }
+
         if (schema.NullIndex >= 0)
         {
             var branch = Long(source, token);
@@ -273,6 +278,25 @@ public static partial class AvroFile
                 "fixed" => Fixed(source, schema.Size, token),
                 _ => schema.Reader!(source, token),
             };
+    }
+
+    /// <summary>Reads a tagged general union without erasing the selected branch.</summary>
+    /// <param name="source">Encoded input stream.</param>
+    /// <param name="branches">Ordered union branch schemas.</param>
+    /// <param name="depth">Current value depth.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>The selected branch and its decoded value.</returns>
+    /// <exception cref="InvalidDataException">The encoded branch is outside the union.</exception>
+    private static AvroUnion UnionValue(Stream source, Node[] branches, int depth, CancellationToken token)
+    {
+        var branch = Long(source, token);
+        if (branch < 0 || branch >= branches.Length)
+        {
+            throw new InvalidDataException("Invalid Avro union branch.");
+        }
+
+        var index = (int)branch;
+        return new(index, Value(source, branches[index], depth, token));
     }
 
     /// <summary>Reads a record in schema field order.</summary>

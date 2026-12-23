@@ -41,7 +41,7 @@ The container metadata identifies the block codec as `null`, `deflate`, `snappy`
 
 ## Schema and values
 
-The root schema must be a record. Nested records, arrays, maps, enums, fixed and primitive types are supported. Records, enums and fixed types require valid names. Earlier versions accepted some unnamed definitions. Names are case-sensitive and must be unique within the container by fully qualified name. A definition becomes visible before its children are processed. Forward references fail during schema validation. A reference can use a fully qualified name or a short name resolved in the enclosing namespace. A dotted declaration overrides its namespace property. An explicit empty namespace resets inheritance. These rules follow the [Avro name specification](https://avro.apache.org/docs/1.12.0/specification/#names). Recursive schemas can refer back to a named record through a nullable union, array or map. Unions must contain exactly two branches, one of which is null.
+The root schema must be a record. Nested records, arrays, maps, enums, fixed and primitive types are supported. Records, enums and fixed types require valid names. Earlier versions accepted some unnamed definitions. Names are case-sensitive and must be unique within the container by fully qualified name. A definition becomes visible before its children are processed. Forward references fail during schema validation. A reference can use a fully qualified name or a short name resolved in the enclosing namespace. A dotted declaration overrides its namespace property. An explicit empty namespace resets inheritance. These rules follow the [Avro name specification](https://avro.apache.org/docs/1.12.0/specification/#names). Recursive schemas can refer back to a named record through a union, array or map.
 
 This schema describes a device and its components. It reuses the named `Status` enum and refers recursively to `Device` through an array and a nullable union.
 
@@ -93,12 +93,62 @@ public static class DeviceRecord
 
 Writer values must match CLR types exactly. Enum strings must be declared symbols and fixed values must have the declared byte length of 1 through 67,108,864 bytes. Every schema field must be present, including nullable fields. Supply null explicitly. Extra dictionary fields are not encoded. Numeric conversions and default substitution are not performed.
 
+## Union values
+
+A union is an ordered, nonempty list of branches. Exactly two branches containing `null` retain the existing nullable representation: pass or receive the non-null branch's ordinary CLR value, or `null` for the null branch, regardless of branch order.
+
+Every other union, including a singleton and a union with no null branch, uses `AvroUnion(int BranchIndex, object? Value)`. The index is zero-based in the writer schema. The writer requires this wrapper and checks that its payload matches the selected branch. The reader returns the wrapper with the same branch index and decoded value. A null branch in a general union still requires a wrapper whose payload is null.
+
+For example, `Reading` is defined before its use as a union branch:
+
+```json
+{
+  "type": "record", "name": "Envelope", "namespace": "example",
+  "fields": [
+    { "name": "seed", "type": { "type": "record", "name": "Reading",
+      "fields": [{ "name": "value", "type": "long" }] } },
+    { "name": "payload", "type": ["null", "long", "string", "Reading"] }
+  ]
+}
+```
+
+| `payload` branch | Writer value | Read value |
+| --- | --- | --- |
+| 0, `null` | `new AvroUnion(0, null)` | `AvroUnion` with index 0 and null value |
+| 1, `long` | `new AvroUnion(1, 42L)` | `AvroUnion` with index 1 and a `long` value |
+| 2, `string` | `new AvroUnion(2, "ready")` | `AvroUnion` with index 2 and a string value |
+| 3, named `example.Reading` | `new AvroUnion(3, reading)` | `AvroUnion` with index 3 and a record dictionary |
+
+This example builds a complete record for the named branch and passes it back to the caller.
+
+```csharp
+using ReactiveDB;
+using System.Collections.Generic;
+
+public static class UnionRecord
+{
+    public static IReadOnlyDictionary<string, object?> Create()
+    {
+        var reading = new Dictionary<string, object?> { ["value"] = 42L };
+        return new Dictionary<string, object?>
+        {
+            ["seed"] = reading,
+            ["payload"] = new AvroUnion(3, reading)
+        };
+    }
+}
+```
+
+Union branches cannot directly contain another union. A branch cannot repeat an unnamed physical type, even through different logical annotations. Named record, enum and fixed branches are distinguished by their resolved names, so distinct named types may share a union, but a repeated reference to the same named type is invalid. Empty unions and unions exceeding the schema entry limit are invalid. These schema violations raise `InvalidDataException`.
+
+Writing a general union without a wrapper, with an out-of-range index, or with a payload incompatible with the selected branch raises `InvalidDataException`. Invalid encoded branch indexes also raise `InvalidDataException` on read. The selected branch follows the usual physical or opt-in logical value rules, including exact CLR types and nested validation.
+
 ## Opt-in logical types
 
 `ReadLogicalAsync` and `WriteLogicalAsync` convert recognized Avro logical
 annotations to CLR values. Existing `ReadAsync` and `WriteAsync` remain in
 physical mode, returning or accepting the primitive carriers in the table
-above. An unknown annotation, or one invalid for its physical type, falls
+above, including as union payloads. An unknown annotation, or one invalid for its physical type, falls
 back to that physical representation. The same rules apply recursively within
 supported records and collections.
 
@@ -213,7 +263,7 @@ schema layouts.
 
 ## Limitations and errors
 
-Uncompressed (`null`), `deflate`, `snappy` and `zstandard` blocks are supported. Other codecs and general unions are unsupported. There is no separate reader schema, schema evolution resolution, generated record mapping, SQL file scanning or automatic table creation.
+Uncompressed (`null`), `deflate`, `snappy` and `zstandard` blocks are supported. Other codecs are unsupported. There is no separate reader schema, schema evolution resolution, generated record mapping, SQL file scanning or automatic table creation.
 
 Encoded and decoded blocks are limited to 64 MiB. Zstandard decoding also limits the frame window to 64 MiB. Collections and records per block are limited to 1,000,000 entries. Schema JSON is limited to a depth of 64. On both reading and writing, record and collection values are limited to a depth of 64, with the root record at depth 1 and unions adding no depth. Reading buffers one bounded block and writing collects bounded blocks. A single large record can exceed the byte limit even with a small records-per-block setting.
 
