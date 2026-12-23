@@ -24,7 +24,8 @@ internal static class ExcelChecks
         await ExcelWorkbook.WriteAsync(stream, rows.ToAsyncEnumerable(), sheetName, CancellationToken.None).ConfigureAwait(false);
         stream.Position = 0;
         var actual = await ExcelWorkbook.ReadAsync(stream, sheetName, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
-        return actual is [[text, true, number, null, "tail"]];
+        return actual is [[text, true, number, null, "tail"]]
+            && await ExcelRangeChecks.VerifyAsync().ConfigureAwait(false);
     }
 }
 #endif

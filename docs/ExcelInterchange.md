@@ -148,3 +148,27 @@ Cancellation, source enumeration failures and output failures can occur after by
 ## Measuring export
 
 Run `dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter '*ExcelExportBenchmarks*' --inProcess --warmupCount 3 --iterationCount 6`. Setup checks the decoded values of all 4,096 rows. The benchmark writes five columns of prepared telemetry to a fresh memory stream and includes ZIP compression and finalization. A Windows x64 .NET 10 run averaged 1.031 ms and allocated 226.63 KB per workbook. Disk and network latency are outside this measurement.
+
+## Reading a rectangle
+
+See [Excel ranges](ExcelRanges.md) for address syntax, projection limits and missing rows.
+
+```csharp
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class ExcelRangeExample
+{
+    public static async Task PrintAsync(CancellationToken token)
+    {
+        await using var input = File.OpenRead("report.xlsx");
+        await foreach (var row in ExcelWorkbook.ReadRangeAsync(input, "$B$2:D4", "Report", token))
+        {
+            Console.WriteLine(string.Join(" | ", row));
+        }
+    }
+}
+```
