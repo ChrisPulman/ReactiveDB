@@ -280,6 +280,15 @@ multi-file pushdown.
 
 [Application table extensions](application-table-extensions.md) expose fixed-schema asynchronous readers through SQL after a bundle is loaded. Readers receive typed literal arguments and optional projection, comparison and limit hints. SQL rechecks the full predicate. The EXT-06 fixture compares pushdown settings and covers cancellation during a pending read. Dynamic binding, partition-local scan state and planner use of row estimates remain open under 19.4.3.
 
+### Nested JSON transfers (R19)
+
+[JSON COPY](NestedJsonCopy.md) reads and writes lists, fixed arrays, tuples,
+structs, tagged unions and maps with scalar keys in JSON Lines and array files.
+The destination schema determines how nested values are decoded. Tests cover
+wide numeric values, field ordering, duplicate keys, multi-file rollback,
+database export and recovery. JSON record limits still apply. Configurable
+depth limits and the broader interchange inventory remain open.
+
 ### Whole-file and JSON value queries (R19)
 
 [Local file readers](SqlFileQueries.md#complete-files-and-json-values) now expose

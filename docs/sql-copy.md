@@ -51,16 +51,16 @@ Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entrie
 - `COPY TO` reads one consistent snapshot. Through `Database.ExecuteSqlAsync` it commits no new version.
 - Output is staged beside the destination and published by rename only after it is complete. An existing destination fails with `IOException` unless `OVERWRITE true` is set.
 - CSV writes each value as its `CAST(... AS VARCHAR)` text. By default, an unquoted empty field is SQL null and `""` is empty text. Use the same marker on export and import, for example `COPY items TO 'items.csv' (NULL 'NA')` and `COPY items FROM 'items.csv' (NULL 'NA')`. A quoted `"NA"` stays literal text. Markers cannot contain delimiters, quotes or line breaks.
-- JSON writes booleans, strings, integers, .NET decimals and finite floating-point values natively. Wide `ExactDecimal` values are written as strings to preserve all digits. Other values, including NaN, infinity, dates, timestamps, UUIDs and BLOBs, are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
+- JSON writes booleans, strings, integers, exact decimals and finite floating-point values natively. Wide integer and decimal values retain their digits as JSON numbers. NaN, infinity, dates, timestamps, UUIDs and BLOBs are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
 - Parquet writes BOOLEAN, integer, REAL, DOUBLE, VARCHAR, BLOB, UUID and DATE columns. Other types raise `NotSupportedException` before output starts.
-- List, struct and map values raise `NotSupportedException` in every format.
+- JSON writes lists, arrays, tuples, structs, tagged unions and maps recursively. See [nested JSON COPY](NestedJsonCopy.md) for shapes, map key restrictions and typed import. CSV and Parquet do not support list, struct or map values through this COPY path.
 
 ### Loading
 
 - `COPY FROM` loads an existing SQL table through the `INSERT` path, so conversions, defaults, `NOT NULL`, `CHECK`, keys, unique indexes and foreign keys apply.
 - With a column list, CSV fields map to those columns in order and other columns get their defaults. Without a column list, fields map to every column in declaration order.
 - CSV conversion failures identify the record and target column without printing the field value. A single input counts its header as record one.
-- JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON values are passed as JSON text.
+- JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON is converted according to the declared target type. For a VARCHAR target, JSON object or array text remains text.
 - JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB.
 - CSV, JSON and Parquet rows are streamed across input files without concatenating them into a list. The CSV header option applies separately to each file. When more than one file is read, CSV conversion diagnostics count data rows across all files from one, excluding headers. Width errors count records within the current file. The insert writer buffers converted rows until all inputs succeed.
 - All input files form one atomic `INSERT` statement. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
