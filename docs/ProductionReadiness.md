@@ -55,8 +55,8 @@ remains open for broader CSV options and IO-09 for remote uploads.
 R18 [integer batch statistics](IntegerStatistics.md) calculate variance, standard deviation,
 covariance and linear regression over borrowed buffers and asynchronous streams.
 Tests compare independently masked and selected pairs with scalar results and exercise
-cancellation, buffer reuse and exact partition merges. SQL planning for these kernels
-and broader execution coverage remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
+cancellation, buffer reuse and exact partition merges. Direct integer columns now support ungrouped SQL dispersion and paired reductions with
+outer and aggregate filters. Grouped and wider statistical reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
 
 ### Telemetry interpolation
 

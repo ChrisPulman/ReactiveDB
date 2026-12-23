@@ -144,7 +144,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="distinct">Whether to count unique inputs.</param>
     /// <returns>Whether the aggregate is supported.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal bool Item(string operation, object reader, bool rows, bool distinct) =>
+    internal bool Item(string operation, (object First, object? Second) reader, bool rows, bool distinct) =>
         Register(operation, reader, rows, distinct, null);
 
     /// <summary>Lowers a WHERE clause.</summary>
@@ -271,11 +271,11 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="distinct">Whether to count unique values.</param>
     /// <param name="filter">Optional aggregate predicate.</param>
     /// <returns>Whether the reduction is supported for the input column.</returns>
-    private bool Register(string operation, object reader, bool rows, bool distinct, LocalFilter? filter)
+    private bool Register(string operation, (object First, object? Second) reader, bool rows, bool distinct, LocalFilter? filter)
     {
         if (rows)
         {
-            _items.Add((operation, filter is null ? -1 : MaskSlot(filter, -1)));
+            _items.Add((operation, filter is null ? RowSlot : MaskSlot(filter, RowSlot)));
             if (filter is not null)
             {
                 _reduced[_items[^1].Slot] = true;
@@ -284,7 +284,14 @@ internal sealed partial class SqlVectorizedPlan
             return true;
         }
 
-        return distinct ? DistinctItem(operation, reader, filter) : ReduceColumn(operation, reader, filter);
+        if (distinct)
+        {
+            return DistinctItem(operation, reader.First, filter);
+        }
+
+        return SqlDispersion.Supports(operation) || SqlPairedStats.Supports(operation)
+            ? Statistic(operation, reader, filter)
+            : ReduceColumn(operation, reader.First, filter);
     }
 
     /// <summary>Registers a reduction on a direct column or its masked copy.</summary>
@@ -433,6 +440,7 @@ internal sealed partial class SqlVectorizedPlan
     private void ReduceGlobal(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
     {
         run.Rows += selection?.Length ?? scan.Count;
+        ReduceStatistics(scan, run, selection, token);
         for (var slot = 0; slot < _columns.Count; slot++)
         {
             if (!_reduced[slot])
@@ -556,7 +564,8 @@ internal sealed partial class SqlVectorizedPlan
             var (operation, slot) = _items[index];
             values[start + index] = slot switch
             {
-                < 0 => rows,
+                < RowSlot => FinishStatistic(run, operation, slot),
+                RowSlot => rows,
                 _ when operation == DistinctOperation => DistinctCount(run, slot, key),
                 _ when _columns[slot].Kind == SqlVectorizedKind.Text => run.TextGroups![slot]!.Result(key, operation),
                 _ when _key < 0 => Result(run, operation, slot, run.Integers[slot].Result),

@@ -60,3 +60,23 @@ This example treats temperature as tenths of a degree and power as watts. It mea
 Regression pairs the two batches by logical lane after each selection is applied. Their logical `Count` values must match or the operation throws `ArgumentException`. A pair is excluded if either lane is null. Individual moments count only retained non-null lanes, and regression moments count only retained pairs. Cancellation is observed by the synchronous and asynchronous methods, including a token canceled before processing starts.
 
 Empty input has zero exact totals and null derived results. Sample variance, sample standard deviation and sample covariance require at least two observations or pairs. A constant predictor makes slope, intercept and `RSquared` null. With a varying predictor and constant response, slope is zero, intercept is the response mean and `RSquared` is one. Correlation is null when either variable is constant. Use the population or sample property that matches the question being measured.
+
+## SQL aggregate scans
+
+Eligible direct SQL table scans can use the integer batch statistics path for ungrouped aggregates over stored `TINYINT`, `SMALLINT`, `INTEGER`, `UTINYINT` and `USMALLINT` columns. The dispersion functions include `VAR_POP`, `VARIANCE_POP`, `VAR_SAMP`, `VAR_SAMPLE`, `VARIANCE`, `STDDEV_POP`, `STDDEV_SAMP`, `STDDEV` and `SEM`. Paired functions include `COVAR_POP`, `COVAR_SAMP`, `CORR` and the `REGR_` count, averages, centered sums, slope, intercept and R-squared functions. Supported `WHERE` predicates and aggregate-local `FILTER` predicates can restrict their inputs.
+
+```sql
+SELECT VAR_POP(temperature) AS temperature_variance,
+       STDDEV_SAMP(temperature) AS sample_deviation,
+       COVAR_POP(watts, temperature) AS covariance,
+       REGR_COUNT(watts, temperature) AS pairs,
+       REGR_SLOPE(watts, temperature) FILTER (WHERE watts > 0) AS power_slope
+FROM sensor_readings
+WHERE active = 1;
+```
+
+Here `temperature`, `watts` and `active` are supported stored integer columns. SQL paired functions take the response first and predictor second, so `REGR_SLOPE(watts, temperature)` models watts as a function of temperature. Each paired aggregate excludes rows with null in either argument. An aggregate filter applies after `WHERE` and has its own selection. Exact integer totals feed the batch calculations, while the reported statistical values are floating point.
+
+SQL preserves its existing result semantics. `REGR_COUNT` returns `UINTEGER` and checks conversion of the pair count, whereas `IntegerRegression.Count` is a `long`. Empty paired input produces zero for `REGR_COUNT` and null for the other paired statistics. For nonempty input with a constant predictor, SQL `REGR_SLOPE` returns `NaN` while `REGR_INTERCEPT` and `REGR_R2` are null. SQL `CORR` returns `NaN` when either input is constant. The public `IntegerRegression` properties instead return null for undefined slope and correlation. Sample statistics still require at least two values or pairs.
+
+This optimization covers supported direct-column, ungrouped shapes. Grouped, weighted, `DISTINCT`, computed-argument, wider integer and floating-point statistics retain the row engine. A query containing an unsupported aggregate shape can also fall back. Use `EXPLAIN` to check the actual plan. An eligible unfiltered aggregate uses the existing `scan, aggregate` label, and an eligible query with both `WHERE` and aggregate `FILTER` uses `scan, filter, aggregate filter, aggregate`.

@@ -100,7 +100,7 @@ public readonly record struct IntegerRegression
     }
 
     /// <summary>Gets the centered cross-product while preserving integer cancellation.</summary>
-    private double CenteredProduct
+    internal double CenteredProduct
     {
         get
         {
