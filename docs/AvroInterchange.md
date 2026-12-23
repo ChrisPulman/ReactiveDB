@@ -2,6 +2,8 @@
 
 The optional `ReactiveDB.Avro` package provides managed, Native AOT compatible reading and writing of Apache Avro object container files. Import `ReactiveDB` to use `AvroFile`. Caller-owned streams remain open.
 
+For repeated reads of the same seekable file, [build a block index](AvroIndex.md) with `AvroFile.ReadIndexAsync`. Indexing checks framing and skips encoded payloads. Block and record-range reads decode only intersecting blocks. Use an independent stream for each concurrent scan.
+
 ## Round trip
 
 ```csharp

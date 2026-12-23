@@ -71,7 +71,8 @@ internal static class AvroChecks
             }
         }
 
-        return await VerifyRecursiveAsync().ConfigureAwait(false);
+        return await VerifyRecursiveAsync().ConfigureAwait(false)
+            && await AvroIndexChecks.VerifyAsync().ConfigureAwait(false);
     }
 
     /// <summary>Checks decoded map, enum and fixed values.</summary>

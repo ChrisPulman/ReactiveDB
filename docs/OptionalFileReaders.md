@@ -5,7 +5,7 @@ These development projects target .NET 10 and .NET 11. Reference the project for
 | Project | Entry point | Supported scope |
 | --- | --- | --- |
 | ReactiveDB.Excel | [`ExcelWorkbook.ReadAllAsync` and `ExcelWorkbook.WriteSheetsAsync`](ExcelInterchange.md) | Multi-sheet XLSX export, sheet discovery and ordered row scans, including sparse cells and stored values. This reader does not evaluate formulas or load legacy XLS files. |
-| ReactiveDB.Avro | [`AvroFile.ReadAsync` and `AvroFile.WriteAsync`](AvroInterchange.md) | Object container records with uncompressed, deflate, Snappy or Zstandard blocks. The maximum block size is 64 MiB. |
+| ReactiveDB.Avro | [`AvroFile.ReadAsync` and `AvroFile.WriteAsync`](AvroInterchange.md) | [Indexed ranges](AvroIndex.md) and sequential object container records with uncompressed, deflate, Snappy or Zstandard blocks. The maximum block size is 64 MiB. |
 | ReactiveDB.Orc | [`OrcFile.ReadMetadata` and `OrcFile.ReadAsync`](OrcInterchange.md) | Metadata and row reads for uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard files. |
 | ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests and Parquet data. Delete manifests are unsupported. |
 | ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `GetPartitionValues`, `ReadAsync`, `ReadPartitionsAsync` | Replay JSON commits from version zero for protocol 1 Parquet tables. Filter files by typed partition values before opening them. Checkpoint-only histories, deletion vectors and advanced protocol features are unsupported. |

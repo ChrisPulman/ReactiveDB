@@ -435,7 +435,7 @@ public static partial class AvroFile
         {
             if (first < 0)
             {
-                await source.ReadExactlyAsync(scratch, token).ConfigureAwait(false);
+                await source.ReadExactlyAsync(scratch.AsMemory(0, 1), token).ConfigureAwait(false);
                 first = scratch[0];
             }
 
