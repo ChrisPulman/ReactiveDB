@@ -38,6 +38,8 @@ if (!await Smoke.SpatialChecks.VerifyAsync().ConfigureAwait(false))
     return 1;
 }
 
+await Smoke.GeometryStorageChecks.VerifyAsync().ConfigureAwait(false);
+
 if (!await Smoke.SqlCatalogChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;

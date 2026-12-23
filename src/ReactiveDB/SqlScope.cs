@@ -38,6 +38,9 @@ internal sealed class SqlScope(
     /// <summary>Gets a value indicating whether this statement references a sequence function.</summary>
     internal bool HasSequences => sequences is not null;
 
+    /// <summary>Gets the activated services captured for this mutation.</summary>
+    internal SqlStatementBindings? Bindings => bindings;
+
     /// <summary>Normalizes a standalone query before binding it to a stream.</summary>
     /// <param name="sql">Query text.</param>
     /// <param name="binder">Physical table binder.</param>

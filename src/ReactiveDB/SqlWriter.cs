@@ -132,7 +132,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         }
 
         var input = groups["input"].Value;
-        return options.Defaults is not null && SqlConstants.Insert(input, context.Transaction.Started, token) is { } values
+        return options.Defaults is not null && SqlConstants.Insert(input, context, token) is { } values
             ? values
             : context.BindSql(input, token);
     }

@@ -209,6 +209,11 @@ internal static class SqlComparison
     /// <exception cref="InvalidOperationException">Incompatible operands.</exception>
     private static int CompareObjects(object left, object right)
     {
+        if (left is ManagedGeometry geometry && right is ManagedGeometry otherGeometry)
+        {
+            return geometry.CompareTo(otherGeometry);
+        }
+
         if (left is Variant first && right is Variant second)
         {
             return SqlVariantOrder.Compare(first.Value, second.Value);

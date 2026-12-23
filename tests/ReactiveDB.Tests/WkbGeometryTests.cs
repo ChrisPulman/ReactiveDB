@@ -75,6 +75,19 @@ public sealed class WkbGeometryTests
         }
     }
 
+    /// <summary>Rejects empty and unclosed rings supplied by external binary producers.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsMalformedBinaryRings()
+    {
+        const string polygon = "010300000001000000";
+        var empty = Convert.FromHexString($"{polygon}00000000");
+        const int sevenZeroDoubles = 112;
+        var open = Convert.FromHexString($"{polygon}04000000{new string('0', sevenZeroDoubles)}000000000000F03F");
+        await Assert.That(() => WkbGeometry.Parse(empty, CancellationToken.None)).Throws<FormatException>();
+        await Assert.That(() => WkbGeometry.Parse(open, CancellationToken.None)).Throws<FormatException>();
+    }
+
     /// <summary>Rejects malformed model graphs and excessive nesting.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -89,6 +102,8 @@ public sealed class WkbGeometryTests
             new(GeometryKind.Point, GeometryDimension.XY, [], [point]),
             new(GeometryKind.Point, GeometryDimension.XY, [new(0, 0, 0, 0), new(1, 1, 0, 0)], []),
             new(GeometryKind.GeometryCollection, GeometryDimension.XY, [new(0, 0, 0, 0)], []),
+            new(GeometryKind.Point, GeometryDimension.XY, [new(double.NaN, 1, 0, 0)], []),
+            new(GeometryKind.Polygon, GeometryDimension.XY, [], [new(GeometryKind.LineString, GeometryDimension.XY, [default, default, default, new(1, 0, 0, 0)], [])]),
             new(GeometryKind.Polygon, GeometryDimension.XY, [], [point]),
             new(GeometryKind.Polygon, GeometryDimension.XY, [], [line]),
             new(GeometryKind.MultiPoint, GeometryDimension.XY, [], [line]),
