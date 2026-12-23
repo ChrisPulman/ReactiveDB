@@ -230,31 +230,13 @@ jobs:
 
   create-release:
     needs: [version, publish-nuget]
-    runs-on: ubuntu-latest
+    if: ${{ !inputs.verifyOnly }}
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: signed-nuget
-          path: packages
-      - *check-inventory
-      - name: Tag the tested commit and attach the verified artifacts
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
-          PACKAGE_IDS: ${{ needs.version.outputs.packages }}
-          SHA: ${{ needs.version.outputs.sha }}
-        run: |
-          set -euo pipefail
-          read -r -a ids <<< "${PACKAGE_IDS:?Missing release catalog}"
-          assets=()
-          for id in "${ids[@]}"; do
-            assets+=("packages/$id.$VERSION.nupkg" "packages/$id.$VERSION.snupkg")
-          done
-          flags=()
-          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$SHA" \
-            --title "ReactiveDB $VERSION" --generate-notes "${flags[@]}" \
-            "${assets[@]}"
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-create-release.yml@328a9bc8c0403e44969e5283389622094ceddd16
+    with:
+      version: ${{ needs.version.outputs.version }}
+      tag: v${{ needs.version.outputs.version }}
+      target: ${{ needs.version.outputs.sha }}
+      prerelease: ${{ inputs.channel != 'none' }}
+      artifactName: signed-nuget
