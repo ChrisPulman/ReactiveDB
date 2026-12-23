@@ -1,19 +1,60 @@
 # Parquet row-group pruning
 
-Stream-bound Parquet queries can skip a row group only when footer statistics
-prove that its rows cannot satisfy the predicate. The full SQL predicate still
-filters every row decoded from retained groups.
+Stream-bound Parquet queries can skip a row group when usable footer statistics
+or a supported Bloom filter rule out a match. The full SQL predicate still
+filters every row decoded from retained groups. A Bloom filter can establish
+absence, while a positive probe means only that a value may be present.
+
+## Write optional Bloom filters
+
+Writing filters is opt-in. `ParquetWriteOptions.BloomFilterBytes` defaults to
+zero, which writes no Bloom filters. A positive value must be a multiple of 32
+and no greater than 134,217,728 bytes per column chunk.
+
+```csharp
+using ReactiveDB;
+
+public static class BloomWriteExample
+{
+    public static async Task<long> WriteAsync(
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
+        Stream destination,
+        CancellationToken token)
+    {
+        var schema = new Dictionary<string, Type> { ["x"] = typeof(int) };
+        return await Parquet.WriteAsync(
+            rows,
+            schema,
+            destination,
+            new ParquetWriteOptions
+            {
+                RowGroupSize = 4096,
+                BloomFilterBytes = 1024
+            },
+            token);
+    }
+}
+```
+
+The writer adds a filter to every non-BOOLEAN physical leaf, including nested
+fields. Nulls do not enter the filter. An all-null chunk can therefore have an
+empty filter. The configured size applies separately to each eligible column
+chunk in every row group, so total filter storage grows with both counts.
+Writing filters for a type does not imply that SQL pruning supports that type.
+
+## Configure a stream scan
 
 ```csharp
 using ReactiveDB;
 
 await using var stream = File.OpenRead("readings.parquet");
 await foreach (var row in stream.QueryParquetAsync(
-    "SELECT x FROM read_parquet('input') WHERE x BETWEEN 10 AND 50",
+    "SELECT x FROM read_parquet('input') WHERE x IN (7, 42)",
     null,
     new ParquetScanOptions
     {
         EnableRowGroupPruning = true,
+        EnableBloomFilterPruning = true,
         RowGroupVisited = (index, skipped) => Console.WriteLine($"{index}: {skipped}")
     },
     CancellationToken.None))
@@ -22,8 +63,10 @@ await foreach (var row in stream.QueryParquetAsync(
 }
 ```
 
-The second argument supplies optional read limits. Pruning defaults to enabled.
-Set `EnableRowGroupPruning = false` to compare against a full scan.
+The second argument supplies optional read limits. Both pruning options default
+to true. Set `EnableBloomFilterPruning = false` to use statistics without Bloom
+probes. Set `EnableRowGroupPruning = false` to disable both forms of pruning and
+compare against a full scan. The input stream must support reading and seeking.
 `RowGroupVisited` reports the zero-based row-group index and whether it was
 skipped. A retained group may still produce no result rows.
 
@@ -34,17 +77,41 @@ An OR keeps a group if either branch could match. Negation applies to each
 comparison before exclusion, so a mixed group can satisfy both a comparison
 and its opposite on different rows.
 
+Statistics are checked first. For groups still capable of matching, Bloom
+pruning supports equality on flat signed INT32 and INT64 columns, reversed
+equality, `IN` and negated inequality, combined with `AND` and `OR`. Examples
+include `x = 42`, `42 = x`, `x IN (7, 42)` and `NOT (x <> 42)`. Range predicates
+continue to rely on statistics. SQL Bloom pruning does not cover strings,
+nested fields or other physical types.
+
+The reader fetches a bounded Bloom header and only the required 32-byte blocks.
+Each required block is read once per column chunk. `ReadBloomFiltersAsync` and
+`ProbeBloomFiltersAsync` remain available for explicit inspection and probing.
+
 The writer records exact minimum and maximum values for flat signed INT32
 and INT64 columns. It omits bounds for all-null groups. The reader checks
 column ordering, physical type, path, encoded width and bounds before use.
 
-Missing, malformed or unusable bounds retain the group. Unsupported column
-types, expressions, literals, query shapes or predicate complexity also fall
-back to reading data. Statistics are used only when the physical signed-integer
-representation and ordering are suitable; they are not treated as arbitrary
-SQL values. Null-only groups without usable bounds remain readable. Pruning
-does not replace decoding validation or guarantee that every nonmatching group
-will be skipped. Bloom-driven SQL pruning is outside this contract.
+Missing or unusable bounds cannot prove exclusion. A validated Bloom filter
+can still rule out an equality match, including for a chunk containing only
+nulls. Likewise, a missing or unsupported filter leaves the statistics proof
+intact. Malformed or truncated optional filter data discards tentative absence
+findings for that column. A group is read whenever the combined evidence
+cannot rule it out. Cancellation and other I/O errors propagate to the caller.
+Unsupported query forms fall back to reading data and evaluating SQL.
+
+## Metadata trust and limits
+
+Pruning assumes that usable statistics and filters correctly describe their
+column chunks. Valid filters have no false negatives, but structurally valid
+metadata supplied by an untrusted producer can still lie. Metadata validation
+is not an authenticity check. Disable `EnableRowGroupPruning` when a complete
+scan is required independently of optional metadata. Skipped data pages are
+not decoded or validated.
+
+Bloom filters can help equality queries when group ranges overlap, but neither
+filters nor statistics guarantee a speedup. Selectivity, filter size and seek
+cost affect the benefit. Retained groups still incur decoding and SQL filtering.
 
 This API covers a caller-supplied stream bound as `'input'`. The separate
 [local file query API](SqlFileQueries.md) supports host-granted paths, globs and

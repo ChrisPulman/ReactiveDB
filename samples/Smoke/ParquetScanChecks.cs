@@ -14,6 +14,11 @@ internal static class ParquetScanChecks
     /// <exception cref="InvalidOperationException">The callback or query result is incorrect.</exception>
     internal static async Task VerifyAsync()
     {
+        if (!await ParquetBloomChecks.VerifyAsync().ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("Parquet Bloom verification failed.");
+        }
+
         const string column = "x";
         const int expected = 42;
         const int secondExpected = 3;

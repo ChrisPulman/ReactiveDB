@@ -16,6 +16,9 @@ public static partial class Parquet
     /// <summary>Maximum accepted compact header size.</summary>
     private const int BloomHeaderLimit = 1024;
 
+    /// <summary>Initial bounded header read, sufficient for common compact Bloom headers.</summary>
+    private const int BloomHeaderPrefix = 15;
+
     /// <summary>Maximum accepted bitset size.</summary>
     private const int BloomBitsetLimit = 134_217_728;
 
@@ -172,19 +175,38 @@ public static partial class Parquet
     /// <exception cref="FormatException">Invalid header or bounds.</exception>
     private static async Task<ParquetBloomFilter> ReadBloomFilterAsync(Stream source, Dictionary<int, object> detail, long footerStart, CancellationToken cancellationToken)
     {
+        var (offset, size) = await ReadBloomHeaderAsync(source, detail, footerStart, cancellationToken).ConfigureAwait(false);
+        var bytes = new byte[size];
+        source.Position = offset;
+        await source.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+        return ParquetBloomFilter.FromBytes(bytes);
+    }
+
+    /// <summary>Reads and validates one compact Bloom header without fetching the full filter.</summary>
+    /// <param name="source">Caller stream.</param>
+    /// <param name="detail">Column metadata.</param>
+    /// <param name="footerStart">First footer byte.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Absolute bitset offset and its validated length.</returns>
+    /// <exception cref="FormatException">The header or filter bounds are invalid.</exception>
+    private static async ValueTask<(long Offset, int Size)> ReadBloomHeaderAsync(Stream source, Dictionary<int, object> detail, long footerStart, CancellationToken cancellationToken)
+    {
         var start = ReadNumber(detail, BloomOffsetField);
+        if (start < ReadValue4 || start >= footerStart)
+        {
+            throw new FormatException("Invalid Bloom filter bounds.");
+        }
+
         var available = footerStart - start;
         var declared = detail.ContainsKey(BloomLengthField) ? ReadNumber(detail, BloomLengthField) : available;
-        if (start < ReadValue4 || start >= footerStart || declared <= 0 || declared > available)
+        if (declared <= 0 || declared > available)
         {
             throw new FormatException("Invalid Bloom filter bounds.");
         }
 
         source.Position = start;
         var prefix = new byte[(int)Math.Min(declared, BloomHeaderLimit)];
-        await source.ReadExactlyAsync(prefix, cancellationToken).ConfigureAwait(false);
-        var cursor = 0;
-        var header = ParquetCompact.Read(prefix, ref cursor);
+        var (header, cursor) = await ReadCompactBloomHeaderAsync(source, prefix, cancellationToken).ConfigureAwait(false);
         var size = BloomBitsetSize(header, declared - cursor);
 
         if (detail.ContainsKey(BloomLengthField) && cursor + size != declared)
@@ -192,9 +214,93 @@ public static partial class Parquet
             throw new FormatException("Bloom filter length mismatch.");
         }
 
-        var bytes = new byte[size];
-        source.Position = start + cursor;
-        await source.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
-        return ParquetBloomFilter.FromBytes(bytes);
+        return (start + cursor, size);
+    }
+
+    /// <summary>Reads a compact structure incrementally within the header limit.</summary>
+    /// <param name="source">Caller stream positioned at the header.</param>
+    /// <param name="prefix">Bounded header buffer.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Decoded structure and its encoded byte length.</returns>
+    /// <exception cref="FormatException">The compact header is incomplete or malformed.</exception>
+    private static async ValueTask<(Dictionary<int, object> Header, int Length)> ReadCompactBloomHeaderAsync(
+        Stream source,
+        byte[] prefix,
+        CancellationToken cancellationToken)
+    {
+        var count = Math.Min(prefix.Length, BloomHeaderPrefix);
+        await source.ReadExactlyAsync(prefix.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+
+        // A canonical header starts with an i32 size. Account for all of its continuation
+        // bytes before invoking the general compact decoder, including for larger bitsets.
+        var target = Math.Min(prefix.Length, BloomHeaderLength(prefix.AsSpan(0, count)));
+        if (target > count)
+        {
+            await source.ReadExactlyAsync(prefix.AsMemory(count, target - count), cancellationToken).ConfigureAwait(false);
+            count = target;
+        }
+
+        var candidate = true;
+        while (true)
+        {
+            if (candidate && TryCompactBloomHeader(prefix, count, out var header, out var length))
+            {
+                return (header, length);
+            }
+
+            if (count == prefix.Length)
+            {
+                throw new FormatException("Invalid or oversized Bloom filter header.");
+            }
+
+            await source.ReadExactlyAsync(prefix.AsMemory(count, 1), cancellationToken).ConfigureAwait(false);
+            count++;
+            candidate = prefix[count - 1] == 0;
+        }
+    }
+
+    /// <summary>Estimates the standard compact header size from the initial integer field.</summary>
+    /// <param name="prefix">Bytes already read.</param>
+    /// <returns>The minimum standard size including the encoded integer.</returns>
+    private static int BloomHeaderLength(ReadOnlySpan<byte> prefix)
+    {
+        const byte sizeField = 0x15;
+        const byte continuation = 0x80;
+        const int maxIntegerBytes = 5;
+        if (prefix.Length < BloomHeaderPrefix || prefix[0] != sizeField)
+        {
+            return prefix.Length;
+        }
+
+        var index = 1;
+        while (index < maxIntegerBytes && prefix[index] >= continuation)
+        {
+            index++;
+        }
+
+        return BloomHeaderPrefix + index - 1;
+    }
+
+    /// <summary>Attempts compact decoding of the bytes read so far.</summary>
+    /// <param name="prefix">Bounded header buffer.</param>
+    /// <param name="count">Number of initialized bytes.</param>
+    /// <param name="header">Decoded structure when complete.</param>
+    /// <param name="length">Encoded structure length when complete.</param>
+    /// <returns>Whether a complete structure was decoded.</returns>
+    private static bool TryCompactBloomHeader(byte[] prefix, int count, out Dictionary<int, object> header, out int length)
+    {
+        try
+        {
+            var cursor = 0;
+            header = ParquetCompact.Read(prefix.AsSpan(0, count).ToArray(), ref cursor);
+            length = cursor;
+            return true;
+        }
+        catch (FormatException)
+        {
+            header = null!;
+            length = 0;
+            return false;
+        }
     }
 }

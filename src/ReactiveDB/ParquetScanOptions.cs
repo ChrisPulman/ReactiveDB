@@ -11,6 +11,9 @@ public sealed class ParquetScanOptions
     /// <summary>Gets or initializes whether SQL data scans may skip row groups using metadata.</summary>
     public bool EnableRowGroupPruning { get; init; } = true;
 
+    /// <summary>Gets or initializes whether signed integer equality predicates can consult Bloom filters when pruning is enabled.</summary>
+    public bool EnableBloomFilterPruning { get; init; } = true;
+
     /// <summary>
     /// Gets or initializes the SQL data scan callback receiving the zero-based row-group index
     /// and a flag that is true exactly when the row group was skipped.

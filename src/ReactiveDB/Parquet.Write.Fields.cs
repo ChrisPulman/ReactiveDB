@@ -57,7 +57,7 @@ public static partial class Parquet
     {
         WriteValidate(rows, destination, compression);
         var fields = ParquetField.Distinct(schema);
-        return await WritePlannedAsync(rows, fields, destination, (compression, writePageChecksums, dictionaryEncoding, null), WriteValue1024, cancellationToken).ConfigureAwait(false);
+        return await WritePlannedAsync(rows, fields, destination, (compression, writePageChecksums, dictionaryEncoding, null, 0), WriteValue1024, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Plans levels and physical leaves for one field.</summary>

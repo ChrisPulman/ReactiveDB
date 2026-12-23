@@ -193,7 +193,7 @@ public static partial class Parquet
     {
         var context = await PrepareReadAsync(source, limits, cancellationToken).ConfigureAwait(false);
         var (schema, schemaRows, plan) = context.Layout;
-        var exclude = GroupFilter(context, sql, options, cancellationToken);
+        var exclude = GroupFilter(source, context, sql, options, cancellationToken);
         var projection = plan is null ? null : PlanNestedProjection(schemaRows, plan, sql);
         var rows = ReadRowsAsync(source, cancellationToken, exclude, projection, context);
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);

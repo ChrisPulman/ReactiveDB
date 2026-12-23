@@ -330,8 +330,10 @@ R19 [application scalar extensions](application-scalar-extensions.md) accept typ
 [Stream scans](ParquetPruning.md) support explicit pruning controls and
 per-group diagnostics. Signed integer statistics use column metadata field
 12. Compound comparisons, ranges and membership retain SQL residual filtering.
-R19 remains open for further type coverage, Bloom filter integration and
-multi-file pushdown.
+Optional split-block Bloom filters cover non-Boolean physical leaves. Stream
+queries probe selected blocks for signed integer equality and membership when
+statistics alone cannot exclude a group. R19 remains open for additional
+predicate types and multi-file pushdown.
 
 ### Live table scans (R19)
 

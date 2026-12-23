@@ -17,45 +17,48 @@ public static partial class Parquet
         TimeSpan.FromSeconds(1));
 
     /// <summary>Builds an independent group filter for one enumeration.</summary>
+    /// <param name="source">Parquet file stream.</param>
     /// <param name="context">Prepared footer and layout.</param>
     /// <param name="sql">Bound query.</param>
     /// <param name="options">Scan controls.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>Filter with optional diagnostics.</returns>
-    private static Func<Dictionary<int, object>, bool>? GroupFilter(in PreparedRead context, string sql, ParquetScanOptions? options, CancellationToken token)
+    private static Func<Dictionary<int, object>, ValueTask<bool>>? GroupFilter(
+        Stream source,
+        in PreparedRead context,
+        string sql,
+        ParquetScanOptions? options,
+        CancellationToken token)
     {
+        var observer = options?.RowGroupVisited;
         var (schema, _, plan) = context.Layout;
-        var filter = plan is null && options?.EnableRowGroupPruning != false ? PlanGroupExclusion(context.Footer.Metadata, schema, sql) : null;
-        return options?.RowGroupVisited is { } observer ? ObserveGroups(filter, observer, token) : filter;
-    }
-
-    /// <summary>Reports each group decision before consuming its pages.</summary>
-    /// <param name="filter">Optional exclusion proof.</param>
-    /// <param name="observer">Scan callback.</param>
-    /// <param name="token">Read cancellation.</param>
-    /// <returns>Observed filter.</returns>
-    private static Func<Dictionary<int, object>, bool> ObserveGroups(Func<Dictionary<int, object>, bool>? filter, Action<int, bool> observer, CancellationToken token)
-    {
-        var index = 0;
-        return group =>
+        var columns = new Dictionary<int, BloomColumn>();
+        Func<Dictionary<int, object>, bool>? filter = null;
+        if (plan is null && options?.EnableRowGroupPruning != false)
         {
-            var excluded = filter?.Invoke(group) == true;
-            observer(index, excluded);
+            var match = PruningQuery.Match(sql);
+            if (match.Success)
+            {
+                var blooms = options?.EnableBloomFilterPruning == false ? null : columns;
+                filter = PruningParser.Bind(context.Footer.Metadata, schema, match.Groups[1].Value, blooms);
+            }
+        }
+
+        if (filter is null && observer is null)
+        {
+            return null;
+        }
+
+        var index = 0;
+        var footerStart = context.Footer.Start;
+        return async group =>
+        {
+            var excluded = filter is not null && await ExcludeGroupAsync(source, footerStart, group, filter, columns, token).ConfigureAwait(false);
+            observer?.Invoke(index, excluded);
             index++;
             token.ThrowIfCancellationRequested();
             return excluded;
         };
-    }
-
-    /// <summary>Plans a conservative exclusion predicate from the bound query and footer.</summary>
-    /// <param name="metadata">Footer metadata.</param>
-    /// <param name="schema">Flat schema.</param>
-    /// <param name="sql">Bound query.</param>
-    /// <returns>A predicate rejecting disjoint groups, or null for a full scan.</returns>
-    private static Func<Dictionary<int, object>, bool>? PlanGroupExclusion(Dictionary<int, object> metadata, List<object> schema, string sql)
-    {
-        var match = PruningQuery.Match(sql);
-        return match.Success ? PruningParser.Bind(metadata, schema, match.Groups[1].Value) : null;
     }
 
     /// <summary>Finds one unambiguous signed primitive column.</summary>
