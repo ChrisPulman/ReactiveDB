@@ -75,4 +75,6 @@ At startup, the application registers itself as the default for `.dbrx` files. R
 ## Limits
 
 - The desktop systems have the full feature set. There are no mobile or browser builds.
-- SQL Server's client library reports trimming and dynamic-code warnings when it is compiled with Native AOT. They concern user-defined CLR types, Azure authentication extensions and configurable retry logic, which the application does not use.
+- SQL Server's client library reports trimming and dynamic-code warnings when it is compiled with Native AOT. They concern CLR types, Microsoft Entra authentication extensions and configurable retry logic. Other SQL Server features work in the native application.
+- `geography`, `geometry` and `hierarchyid` columns must be converted in the query, for example `SELECT place.ToString() AS place FROM shops`.
+- Microsoft Entra sign-in is not included. Use a SQL Server login. For a server with a self-signed certificate, enter `TrustServerCertificate=True` in **Additional connection settings** only if you trust the network.

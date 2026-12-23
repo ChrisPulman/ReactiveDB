@@ -15,6 +15,8 @@ internal static class ErrorText
         AggregateException { InnerExceptions: [var single] } => For(single),
         IOException when error.Message.Contains(".lock", StringComparison.Ordinal) =>
             "This database is already open here or in another program. Close it first, then try again.",
+        FileNotFoundException when error.Message.Contains("Microsoft.SqlServer.Types", StringComparison.Ordinal) =>
+            "The result has a geography, geometry or hierarchyid column, which cannot be read directly. Convert it in the query, for example with column.ToString().",
         UnauthorizedAccessException => $"Access was denied. {error.Message}",
         OperationCanceledException => "Canceled.",
         _ => error.Message.Trim(),
