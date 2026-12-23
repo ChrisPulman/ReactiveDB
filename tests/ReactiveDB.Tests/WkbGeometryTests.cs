@@ -81,9 +81,9 @@ public sealed class WkbGeometryTests
     public async Task RejectsMalformedBinaryRings()
     {
         const string polygon = "010300000001000000";
-        var empty = Convert.FromHexString(polygon + "00000000");
+        var empty = Convert.FromHexString($"{polygon}00000000");
         const int sevenZeroDoubles = 112;
-        var open = Convert.FromHexString(polygon + "04000000" + new string('0', sevenZeroDoubles) + "000000000000F03F");
+        var open = Convert.FromHexString($"{polygon}04000000{new string('0', sevenZeroDoubles)}000000000000F03F");
         await Assert.That(() => WkbGeometry.Parse(empty, CancellationToken.None)).Throws<FormatException>();
         await Assert.That(() => WkbGeometry.Parse(open, CancellationToken.None)).Throws<FormatException>();
     }
