@@ -70,6 +70,8 @@ internal sealed class LinkCertificates : IDisposable
         request.CertificateExtensions.Add(names.Build());
         using var issued = request.Create(Root, _now.AddDays(-1), _now.AddDays(1), RandomNumberGenerator.GetBytes(SerialLength));
         using var certificate = issued.CopyWithPrivateKey(key);
-        return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null);
+
+        // Windows refuses to write the client file unless its key is imported as exportable.
+        return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.Exportable);
     }
 }
