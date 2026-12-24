@@ -23,7 +23,8 @@ internal static class AttachedDatabaseChecks
         var attached = await connection.ExecuteSqlAsync("ATTACH ':memory:' AS scratch", token).ConfigureAwait(false);
         _ = await connection.ExecuteSqlAsync("CREATE TABLE scratch.samples (id INTEGER)", token).ConfigureAwait(false);
         _ = await connection.ExecuteSqlAsync("INSERT INTO scratch.samples VALUES (7)", token).ConfigureAwait(false);
-        _ = await connection.ExecuteSqlAsync("CREATE VIEW scratch.sample_view AS SELECT id FROM scratch.samples", token).ConfigureAwait(false);
+        const string view = "CREATE VIEW scratch.sample_view AS SELECT id, CAST('bad' AS BIGINT) AS hazard FROM scratch.samples";
+        _ = await connection.ExecuteSqlAsync(view, token).ConfigureAwait(false);
         var row = await connection.QuerySql(
             "SELECT s.id AS reading FROM readings r JOIN scratch.samples s ON r.id = s.id",
             token).SingleAsync(token).ConfigureAwait(false);
@@ -46,11 +47,13 @@ internal static class AttachedDatabaseChecks
         var tables = await connection.QuerySql("SHOW TABLES FROM scratch.main", token).ToArrayAsync(token).ConfigureAwait(false);
         var fields = await connection.QuerySql("DESCRIBE scratch.main.sample_view", token).ToArrayAsync(token).ConfigureAwait(false);
         const int expectedRelations = 2;
+        const int expectedFields = 2;
         return Array.Exists(databases, static row => row[DatabaseName] is "reactivedb")
             && Array.Exists(databases, static row => row[DatabaseName] is "scratch")
             && tables.Length == expectedRelations
             && Array.Exists(tables, static row => row["name"] is "samples")
             && Array.Exists(tables, static row => row["name"] is "sample_view")
-            && fields.Length == 1 && fields[0]["column_name"] is "id" && fields[0]["column_type"] is "INTEGER";
+            && fields.Length == expectedFields && fields[0]["column_name"] is "id" && fields[0]["column_type"] is "INTEGER"
+            && fields[1]["column_name"] is "hazard" && fields[1]["column_type"] is "BIGINT";
     }
 }

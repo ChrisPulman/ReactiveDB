@@ -61,6 +61,49 @@ internal ref struct SqlConstants
     /// <summary>Unconsumed input starting at the next token.</summary>
     private ReadOnlySpan<char> _rest;
 
+    /// <summary>Places a one-row input before optional result modifiers.</summary>
+    /// <param name="body">Projection and trailing clauses.</param>
+    /// <returns>Parsed query over one row.</returns>
+    /// <exception cref="FormatException">Malformed source clause.</exception>
+    internal static Match Standalone(ReadOnlySpan<char> body)
+    {
+        var depth = 0;
+        foreach (var match in Clauses.EnumerateMatches(body))
+        {
+            var symbol = body[match.Index];
+            if (symbol == '(')
+            {
+                depth++;
+                continue;
+            }
+
+            if (symbol == ')')
+            {
+                depth--;
+                continue;
+            }
+
+            if (depth != 0 || symbol is '\'' or '"')
+            {
+                continue;
+            }
+
+            if (body.Slice(match.Index, match.Length).Equals("FROM", StringComparison.OrdinalIgnoreCase))
+            {
+                if (SqlGrammar.IsDistinctPrefix(body[..match.Index]))
+                {
+                    continue;
+                }
+
+                throw new FormatException("Invalid FROM clause.");
+            }
+
+            return SqlGrammar.Parse($"SELECT {body[..match.Index]} FROM constants {body[match.Index..]}");
+        }
+
+        return SqlGrammar.Parse($"SELECT {body} FROM constants");
+    }
+
     /// <summary>Parses and validates row widths before creating an asynchronous source.</summary>
     /// <param name="sql">Statement or set operand.</param>
     /// <param name="queries">Bound subquery values.</param>
@@ -399,49 +442,6 @@ internal ref struct SqlConstants
         }
 
         return values;
-    }
-
-    /// <summary>Places a one-row input before optional result modifiers.</summary>
-    /// <param name="body">Projection and trailing clauses.</param>
-    /// <returns>Parsed query over one row.</returns>
-    /// <exception cref="FormatException">Malformed source clause.</exception>
-    private static Match Standalone(ReadOnlySpan<char> body)
-    {
-        var depth = 0;
-        foreach (var match in Clauses.EnumerateMatches(body))
-        {
-            var symbol = body[match.Index];
-            if (symbol == '(')
-            {
-                depth++;
-                continue;
-            }
-
-            if (symbol == ')')
-            {
-                depth--;
-                continue;
-            }
-
-            if (depth != 0 || symbol is '\'' or '"')
-            {
-                continue;
-            }
-
-            if (body.Slice(match.Index, match.Length).Equals("FROM", StringComparison.OrdinalIgnoreCase))
-            {
-                if (SqlGrammar.IsDistinctPrefix(body[..match.Index]))
-                {
-                    continue;
-                }
-
-                throw new FormatException("Invalid FROM clause.");
-            }
-
-            return SqlGrammar.Parse($"SELECT {body[..match.Index]} FROM constants {body[match.Index..]}");
-        }
-
-        return SqlGrammar.Parse($"SELECT {body} FROM constants");
     }
 
     /// <summary>Parses equal-width rows with one reusable field buffer.</summary>

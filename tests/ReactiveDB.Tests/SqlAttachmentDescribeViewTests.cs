@@ -45,6 +45,6 @@ public sealed class SqlAttachmentDescribeViewTests
         await Assert.That(columns[1][ColumnName]).IsEqualTo("number_value");
         await Assert.That(columns[1][ColumnType]).IsEqualTo("BIGINT");
         await Assert.That(columns[2][ColumnName]).IsEqualTo("dangerous");
-        await Assert.That(columns[2][ColumnType]).IsNull();
+        await Assert.That(columns[2][ColumnType]).IsEqualTo("INTEGER");
     }
 }

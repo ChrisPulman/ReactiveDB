@@ -173,7 +173,7 @@ public sealed class SqlDescribeTests
         _ = await db.ExecuteSqlAsync("CREATE VIEW constants AS SELECT 1 AS number", token);
         _ = await db.ExecuteSqlAsync("CREATE VIEW pairs AS SELECT a.id AS n FROM stock a JOIN stock b ON a.id = b.id", token);
         var projected = await db.Current.QuerySql("SHOW constants", token).ToArrayAsync(token);
-        await Assert.That(projected[0][Type]).IsNull();
+        await Assert.That(projected[0][Type]).IsEqualTo("INTEGER");
         var all = await db.Current.QuerySql("SELECT * FROM information_schema.columns WHERE table_name <> 'stock'", token).ToArrayAsync(token);
         const int count = 2;
         await Assert.That(all.Length).IsEqualTo(count);

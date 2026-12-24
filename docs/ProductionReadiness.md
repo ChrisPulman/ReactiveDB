@@ -4,7 +4,7 @@ ReactiveDB remains under development. Production readiness requires evidence for
 
 The blocker tables list open work only. Use separate worktrees and agents for independent tasks. Group related changes into larger PRs so they share a CI run. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
 
-## Status on 23 December 2026
+## Status on 24 December 2026
 
 **Five requirements remain open.** R14, R15, R18 and R19 are active engineering
 work. R25 is deferred. The other 20 requirements have closed tracking issues,
@@ -24,7 +24,12 @@ conditional expressions and set operations. Readers can request an inactive
 declared member and receive SQL NULL. An unknown member on a non-null union
 remains an error. Tests distinguish null unions from null payloads and check
 nested promotion, empty result schemas, journal replay and checkpoint recovery.
-R14 remains open for the outstanding query conformance cases.
+
+R14 [view descriptions](ShowCatalog.md) now retain literal and explicit cast
+types through aliases, attached catalogs and database recovery. Chained views
+still resolve their sources against the current catalog. Only standalone
+declarations are cached. Metadata for join views and expressions without
+static declarations remains incomplete.
 
 [Schema recovery](durability.md#schema-recovery-and-sql-field-scanning) uses a
 forward scan for quoted and nested field separators. Windows x64 passed 40
