@@ -479,7 +479,7 @@ labels. It switches to the general comparer on a runtime type change. SQL
 still streams rows and uses concatenation for UNION ALL. End-to-end columnar
 SQL execution, mixed-type batches and spilling remain open.
 
-### Integer duplicate elimination (R18)
+### Batch duplicate elimination (R18)
 
 [Duplicate elimination](IntegerBatchSets.md) streams the first complete row
 for each key. A key can cover all columns or an ordered subset. The
@@ -490,7 +490,7 @@ without retaining a boxed array per entry. Other runtime types switch to
 general tuple comparison without changing previously assigned positions.
 [SQL integration tests](../tests/ReactiveDB.Tests/SqlIntegerDistinctIntegrationTests.cs)
 cover ordered winners and paging. Unordered direct scans now discard repeated
-integer, Boolean and ordinal text keys after filtering and before paging and projection.
+integer, DOUBLE, Boolean and ordinal text keys after filtering and before paging and projection.
 Ordered queries and explicit collations retain row-based winner selection. Membership grows with
 distinct key count and has no disk spill path.
 The isolated operator tests do not verify the full SQL pipeline.

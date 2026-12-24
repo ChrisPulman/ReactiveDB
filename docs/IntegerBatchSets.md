@@ -148,7 +148,7 @@ For `IAsyncEnumerable<IntegerSetBatch>`, use `DistinctByBatchesAsync(ReadOnlyMem
 
 ## SQL distinct
 
-Unordered `DISTINCT` and `DISTINCT ON` queries with direct integer, Boolean, or ordinal `TEXT`/`VARCHAR` keys can use the batch path. Keys may combine these types. For example, an IoT readings table can have an integer `device_id`, a `VARCHAR` `sensor_name`, a Boolean `active`, and a `reading` payload:
+Unordered `DISTINCT` and `DISTINCT ON` queries with direct integer, Boolean, `DOUBLE`, or ordinal `TEXT`/`VARCHAR` keys can use the batch path. A key may consist of a single `DOUBLE` column or combine `DOUBLE` with the other supported types. For example, an IoT readings table can have an integer `device_id`, a `VARCHAR` `sensor_name`, a Boolean `active`, and a `reading` payload.
 
 ```sql
 SELECT DISTINCT ON (device_id, sensor_name, active)
@@ -159,7 +159,13 @@ WHERE device_id > 0;
 
 This keeps the first encountered reading for each combination of device, sensor name, and active state. Ordinary `SELECT DISTINCT device_id, sensor_name, active FROM readings` compares all three projected columns. Text keys use ordinal, case-sensitive equality so `temperature` and `Temperature` are different keys. Null keys are peers, so only the first row with a given null-containing key survives.
 
+Direct `DOUBLE` keys use the SQL numeric grouping equality implemented by `SqlDoubleGroupKey` for both single and mixed keys. Positive and negative zero compare equal, as do NaN values. Values within the decimal range compare through decimal conversion except for tiny values, which use floating-point comparison. Values outside that range also use floating-point comparison. When equal keys have different IEEE representations, the result retains the original bits from the first encountered row.
+
 The batch path processes bounded pages. Without a filter, the explain label is `scan, distinct, projection`. With a filter, the label is `scan, filter, distinct, projection`. Explicit collations use the existing row path so that their comparison semantics are preserved. An `ORDER BY` uses the row winner path. Specify an order when you need the newest or oldest reading. Grouped counts use separate aggregate operations. Memory for distinct state grows with the number of distinct keys, even though pages are bounded.
+
+Decimal conversion precision can vary across runtimes. In local checks, .NET 10.0.14 converted both `1.0` and `1.0000000000000002` to decimal one. .NET 11.0.0 retained the difference. The scan follows the scalar SQL comparison on the current runtime. For consistent sensor grouping across these runtimes, use a fixed-scale integer key such as a measurement in microvolts.
+
+For composite keys the scan keeps a set of floating-point representatives. After 64 representatives, a 512-entry cache accelerates exact repeats. Cache collisions fall back to the full set. Clearing an entry cannot change which values compare equal.
 
 A single text key uses an ordinal string set. Composite keys share one dictionary of text values for each enumeration. The dictionary assigns each distinct string an integer identifier. A separate validity bit distinguishes null from every identifier. The dictionary and key index remain in memory for the life of that enumeration.
 
@@ -173,3 +179,15 @@ A single text key uses an ordinal string set. Composite keys share one dictionar
 | 4 | 882.3 µs | 609.8 µs | 185,048 | 26,856 |
 
 These measurements exclude SQL parsing, storage access and result projection. Higher text cardinality increases the cost of retaining identifiers.
+
+### DOUBLE membership benchmark
+
+[`IntegerSetDoubleLaneBenchmarks`](../benchmarks/ReactiveDB.Benchmarks/IntegerSetDoubleLaneBenchmarks.cs) uses the same 4,097-row, 97-key measurement protocol with nullable DOUBLE columns, signed zeros and multiple NaN encodings. Both paths use the SQL numeric grouping comparison.
+
+| Columns | Structural keys | Batch keys | Structural bytes | Batch bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 398.0 µs | 222.4 µs | 110,696 | 7,712 |
+| 2 | 662.9 µs | 386.3 µs | 208,776 | 27,424 |
+| 4 | 1,001.5 µs | 975.4 µs | 404,936 | 36,848 |
+
+The four-column time difference is small. The allocation reduction was larger across all three widths. The workload has frequent repeats and does not predict throughput for a stream of unique readings.

@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
 
-/// <summary>Indexes fixed-schema integer, Boolean and ordinal text rows using reusable lane storage.</summary>
+/// <summary>Indexes fixed-schema integer, DOUBLE, Boolean and ordinal text rows using reusable lane storage.</summary>
 /// <param name="width">Positive number of lanes in each logical row.</param>
 internal sealed class SqlIntegerSetLanes(int width)
 {
@@ -33,6 +33,12 @@ internal sealed class SqlIntegerSetLanes(int width)
 
     /// <summary>Maps distinct ordinal strings to stable identifiers within this enumeration.</summary>
     private Dictionary<string, int>? _symbols;
+
+    /// <summary>Retains the first IEEE representation in each SQL equality class.</summary>
+    private HashSet<long>? _numbers;
+
+    /// <summary>Bounded cache of canonical DOUBLE bits for repeated composite readings.</summary>
+    private long[]? _recent;
 
     /// <summary>Gets reusable lanes to populate before accepting a logical row.</summary>
     internal (bool Valid, long Bits)[] Key { get; } = new (bool Valid, long Bits)[width];
@@ -65,6 +71,32 @@ internal sealed class SqlIntegerSetLanes(int width)
         Key[key] = (true, id);
     }
 
+    /// <summary>Records the raw bits of a DOUBLE column and normalizes composite key peers.</summary>
+    /// <param name="key">Position in the fixed schema.</param>
+    /// <param name="valid">Whether this row has a value.</param>
+    /// <param name="bits">Original IEEE representation.</param>
+    internal void SetDouble(int key, bool valid, long bits)
+    {
+        if (!valid)
+        {
+            Key[key] = default;
+            return;
+        }
+
+#if NET11_0_OR_GREATER
+        _numbers ??= [with(DoubleComparer.Instance)];
+#else
+        _numbers ??= new(DoubleComparer.Instance);
+#endif
+        if (Key.Length == 1)
+        {
+            Key[key] = (true, bits);
+            return;
+        }
+
+        Key[key] = (true, ResolveDouble(_numbers, bits));
+    }
+
     /// <summary>Normalizes null lanes and records the current logical row.</summary>
     /// <returns>Whether the current key appears for the first time.</returns>
     internal bool Accept()
@@ -84,7 +116,7 @@ internal sealed class SqlIntegerSetLanes(int width)
 
         if (_single is not null)
         {
-            return _single.Add(Key[0]);
+            return _numbers is not null && Key[0].Valid ? _numbers.Add(Key[0].Bits) : _single.Add(Key[0]);
         }
 
         if (_pair is not null)
@@ -104,5 +136,61 @@ internal sealed class SqlIntegerSetLanes(int width)
         }
 
         return _index!.Accept(scratch);
+    }
+
+    /// <summary>Looks up a numeric peer and retains the first bit pattern when absent.</summary>
+    /// <param name="numbers">SQL peer set for this enumeration.</param>
+    /// <param name="bits">Original floating representation.</param>
+    /// <returns>The retained representative.</returns>
+    private static long InternDouble(HashSet<long> numbers, long bits)
+    {
+        if (numbers.TryGetValue(bits, out var representative))
+        {
+            return representative;
+        }
+
+        _ = numbers.Add(bits);
+        return bits;
+    }
+
+    /// <summary>Reuses only exact, previously established representatives across composite probes.</summary>
+    /// <param name="numbers">SQL peer set for this enumeration.</param>
+    /// <param name="bits">Original floating representation.</param>
+    /// <returns>The first representation of this value in the peer set.</returns>
+    private long ResolveDouble(HashSet<long> numbers, long bits)
+    {
+        const int cacheThreshold = 64;
+        const int cacheSize = 512;
+        if (numbers.Count < cacheThreshold)
+        {
+            return InternDouble(numbers, bits);
+        }
+
+        _recent ??= new long[cacheSize];
+        ref var cached = ref _recent[HashCode.Combine(bits) & (cacheSize - 1)];
+
+        // Empty entries contain zero, which may actually have a negative-zero representative.
+        if (bits != 0 && cached == bits)
+        {
+            return cached;
+        }
+
+        cached = InternDouble(numbers, bits);
+        return cached;
+    }
+
+    /// <summary>Uses the same numeric equality for direct DOUBLE keys as SQL grouping.</summary>
+    private sealed class DoubleComparer : IEqualityComparer<long>
+    {
+        /// <summary>Shared stateless comparer.</summary>
+        internal static readonly DoubleComparer Instance = new();
+
+        /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public bool Equals(long x, long y) => SqlDoubleGroupKey.Equal(x, y);
+
+        /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public int GetHashCode(long obj) => SqlDoubleGroupKey.Hash(obj);
     }
 }

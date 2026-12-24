@@ -8,9 +8,9 @@ namespace ReactiveDB;
 internal sealed partial class SqlVectorizedPlan
 {
     /// <summary>Physical key slots in DISTINCT ON order, including hidden keys.</summary>
-    private (int Slot, bool Text)[]? _distinctSlots;
+    private (int Slot, SqlVectorizedKind Kind)[]? _distinctSlots;
 
-    /// <summary>Binds direct integral, Boolean or ordinal text selectors to the scan.</summary>
+    /// <summary>Binds direct integral, DOUBLE, Boolean or ordinal text selectors to the scan.</summary>
     /// <typeparam name="T">Input record type.</typeparam>
     /// <param name="keys">Bound key names in expression order.</param>
     /// <param name="columns">Projected aliases and direct source selectors.</param>
@@ -22,20 +22,48 @@ internal sealed partial class SqlVectorizedPlan
             return false;
         }
 
-        var slots = new (int Slot, bool Text)[keys.Length];
+        var slots = new (int Slot, SqlVectorizedKind Kind)[keys.Length];
         for (var index = 0; index < keys.Length; index++)
         {
-            var slot = columns.TryGetValue(keys[index], out var read) && SqlCollatedReader<T>.Policy(read) is null ? Slot(read, true, true) : -1;
+            var slot = columns.TryGetValue(keys[index], out var read) && SqlCollatedReader<T>.Policy(read) is null ? Slot(read, false, true) : -1;
             if (slot < 0)
             {
                 return false;
             }
 
-            slots[index] = (slot, _columns[slot].Kind == SqlVectorizedKind.Text);
+            slots[index] = (slot, _columns[slot].Kind);
         }
 
         _distinctSlots = slots;
         return true;
+    }
+
+    /// <summary>Reads one selected key using the equality rules for its physical columns.</summary>
+    /// <param name="scan">Current batch of table records.</param>
+    /// <param name="slots">Key columns and storage kinds in projection order.</param>
+    /// <param name="physical">Row ordinal before compaction.</param>
+    /// <param name="seen">Reusable key storage for this enumeration.</param>
+    private static void ReadDistinctKey(SqlVectorizedScan scan, (int Slot, SqlVectorizedKind Kind)[] slots, int physical, SqlIntegerSetLanes seen)
+    {
+        for (var key = 0; key < slots.Length; key++)
+        {
+            var (slot, kind) = slots[key];
+            if (kind == SqlVectorizedKind.Text)
+            {
+                seen.SetText(key, scan.Texts(slot)[physical]);
+                continue;
+            }
+
+            var lane = scan.OrderKey(slot, physical);
+            if (kind == SqlVectorizedKind.Double)
+            {
+                seen.SetDouble(key, lane.Valid, lane.Bits);
+            }
+            else
+            {
+                seen.Key[key] = lane;
+            }
+        }
     }
 
     /// <summary>Compacts the predicate selection in place, keeping the first physical row for each key.</summary>
@@ -53,19 +81,7 @@ internal sealed partial class SqlVectorizedPlan
         {
             token.ThrowIfCancellationRequested();
             var physical = _filter is null ? index : selection[index];
-            for (var key = 0; key < slots.Length; key++)
-            {
-                var (slot, text) = slots[key];
-                if (text)
-                {
-                    seen.SetText(key, scan.Texts(slot)[physical]);
-                }
-                else
-                {
-                    seen.Key[key] = scan.OrderKey(slot, physical);
-                }
-            }
-
+            ReadDistinctKey(scan, slots, physical, seen);
             if (!seen.Accept())
             {
                 continue;
