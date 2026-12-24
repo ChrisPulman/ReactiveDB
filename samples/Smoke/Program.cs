@@ -8,12 +8,24 @@ using ReactiveUI.Primitives.Async;
 
 await Smoke.QuerySmokeChecks.VerifyAsync().ConfigureAwait(false);
 
+if (!await Smoke.IntegerWindowChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+
 await Smoke.ApplicationTableChecks.VerifyAsync().ConfigureAwait(false);
 
 if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;
 }
+
+#if FULL_RELEASE
+if (!await Smoke.SqliteDiagnosticChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+#endif
 
 await Smoke.ParquetScanChecks.VerifyAsync().ConfigureAwait(false);
 
@@ -28,6 +40,12 @@ _ = await input.ReadAsync().InsertInto(table).AsSignal().CollectArrayAsync().Con
 var columns = new Dictionary<string, Func<int, object?>> { ["id"] = static value => value };
 
 await Smoke.ArithmeticPredicateChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.IntegerBatchSetChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.CompositeBatchSetChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.DistinctScanChecks.VerifyAsync().ConfigureAwait(false);
 
 var query = table.ReadAsync().QuerySql("SELECT id FROM numbers WHERE id IS NOT NULL ORDER BY 1 DESC NULLS FIRST, id LIMIT 1", columns);
 
@@ -228,6 +246,11 @@ finally
 await Smoke.CollectionDeclarationChecks.VerifyAsync().ConfigureAwait(false);
 
 #if FULL_RELEASE
+if (!await Smoke.IntegerStatisticsChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+
 if (!await Smoke.InterchangeChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;

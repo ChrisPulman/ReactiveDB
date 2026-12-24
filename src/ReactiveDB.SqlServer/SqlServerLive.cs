@@ -16,7 +16,7 @@ public static partial class SqlServerLive
     public static RelationalDatabase Connect(Func<DbConnection> connectionFactory)
     {
         ArgumentNullException.ThrowIfNull(connectionFactory);
-        return new(connectionFactory);
+        return new(connectionFactory) { SavepointDialect = RelationalDialect.SqlServer };
     }
 
     /// <summary>Lists base tables in a schema, ordered by table name.</summary>

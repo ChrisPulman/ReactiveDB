@@ -20,7 +20,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="predicate">Aggregate predicate SQL.</param>
     /// <param name="lookup">Source column resolver.</param>
     /// <returns>Whether both predicate and reduction can run on batches.</returns>
-    internal bool FilteredItem(string operation, object reader, bool rows, bool distinct, string predicate, Func<string, object?> lookup)
+    internal bool FilteredItem(string operation, (object First, object? Second) reader, bool rows, bool distinct, string predicate, Func<string, object?> lookup)
     {
         _localFilters ??= [];
         ref var filter = ref CollectionsMarshal.GetValueRefOrAddDefault(_localFilters, predicate, out _);

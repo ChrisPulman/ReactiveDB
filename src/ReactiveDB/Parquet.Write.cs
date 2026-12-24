@@ -142,7 +142,7 @@ public static partial class Parquet
             throw new ArgumentException("Schema must contain columns.", nameof(schema));
         }
 
-        return await WritePlannedAsync(rows, [.. fields], destination, (compression, writePageChecksums, dictionaryEncoding, null), WriteValue1024, cancellationToken).ConfigureAwait(false);
+        return await WritePlannedAsync(rows, [.. fields], destination, (compression, writePageChecksums, dictionaryEncoding, null, 0), WriteValue1024, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Maps supported scalar schema types.</summary>
@@ -225,7 +225,7 @@ public static partial class Parquet
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         ParquetField[] fields,
         Stream destination,
-        (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata) options,
+        (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata, int BloomBytes) options,
         int rowGroupSize,
         CancellationToken cancellationToken)
     {
@@ -382,7 +382,7 @@ public static partial class Parquet
         WriteNode[] nodes,
         WriteLeaf[] leaves,
         Stream destination,
-        (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata) options,
+        (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata, int BloomBytes) options,
         ParquetZstandard.Encoder? compressor,
         int rowGroupSize,
         CancellationToken cancellationToken)
@@ -435,7 +435,7 @@ public static partial class Parquet
         /// <summary>Emits bytes and advances the file _position.</summary>
         /// <param name="bytes">Bytes to emit.</param>
         /// <returns>Write completion.</returns>
-        private async ValueTask Emit(byte[] bytes)
+        private async ValueTask Emit(ReadOnlyMemory<byte> bytes)
         {
             cancellationToken.ThrowIfCancellationRequested();
             await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
@@ -547,11 +547,31 @@ public static partial class Parquet
             }
 
             WriteSignedStatistics(meta, leaf);
+            await EmitBloomAsync(meta, leaf).ConfigureAwait(false);
             var chunk = new WriteCompact();
             chunk.Int(WriteValue2, offset, true);
             chunk.Struct(WriteValue3, meta.Finish());
             leaf.Clear();
             return (chunk.Finish(), rawSize);
+        }
+
+        /// <summary>Appends an uncompressed split-block filter outside the encoded page sizes.</summary>
+        /// <param name="metadata">Column metadata to extend.</param>
+        /// <param name="leaf">Physical values in this row group.</param>
+        /// <returns>Completion of the filter write.</returns>
+        private async ValueTask EmitBloomAsync(WriteCompact metadata, WriteLeaf leaf)
+        {
+            if (options.BloomBytes == 0 || leaf.Physical.Id == 0)
+            {
+                return;
+            }
+
+            var filter = WriteBloom(leaf, options.BloomBytes, cancellationToken);
+            var header = WriteBloomHeader(options.BloomBytes);
+            metadata.Int(BloomOffsetField, _position, true);
+            metadata.Int(BloomLengthField, header.Length + options.BloomBytes);
+            await Emit(header).ConfigureAwait(false);
+            await Emit(filter.Blocks).ConfigureAwait(false);
         }
 
         /// <summary>Writes one row group.</summary>

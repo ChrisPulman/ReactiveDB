@@ -50,6 +50,6 @@ public static partial class AvroFile
             throw new InvalidDataException("Invalid Avro Snappy checksum.");
         }
 
-        return new(decoded, false);
+        return ReadBlock(decoded);
     }
 }

@@ -122,7 +122,7 @@ public sealed class OrcFileTests
     [Test]
     public async Task ReadsUnknownFixedFields()
     {
-        var footer = Convert.FromHexString("2202080C30003900000000000000004500000000");
+        var footer = Convert.FromHexString("2202080C3000A1060000000000000000AD0600000000");
         var metadata = OrcFile.ReadMetadata(FileWithFooter(footer));
         await Assert.That(metadata.RowCount).IsEqualTo(0UL);
         await Assert.That(metadata.Types.Count).IsEqualTo(1);
@@ -147,8 +147,8 @@ public sealed class OrcFileTests
     /// <param name="encoded">Unknown field followed by a valid empty root.</param>
     /// <returns>Completion.</returns>
     [Test]
-    [Arguments("38FFFFFFFFFFFFFFFFFF012202080C3000")]
-    [Arguments("38808080808080808080002202080C3000")]
+    [Arguments("A006FFFFFFFFFFFFFFFFFF012202080C3000")]
+    [Arguments("A006808080808080808080002202080C3000")]
     public async Task ReadsTenByteVarints(string encoded)
     {
         var metadata = OrcFile.ReadMetadata(FileWithFooter(Convert.FromHexString(encoded)));

@@ -10,6 +10,9 @@ public sealed class SqlVectorizedSelectTests
     /// <summary>Unordered single-row page.</summary>
     private const string FirstQuery = "SELECT a FROM t LIMIT 1";
 
+    /// <summary>Unordered direct keys are deduplicated before projection.</summary>
+    private const string DistinctProjection = "scan, distinct, projection";
+
     /// <summary>Single-column input.</summary>
     private const string Schema = "a INTEGER";
 
@@ -144,7 +147,7 @@ public sealed class SqlVectorizedSelectTests
         }
     }
 
-    /// <summary>Expressions, unsupported predicates and buffered operations keep scalar semantics.</summary>
+    /// <summary>Unsupported DISTINCT keys and ordering keep scalar semantics while supported operations lower.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task Fallbacks()
@@ -153,14 +156,18 @@ public sealed class SqlVectorizedSelectTests
         var db = await SqlVectorizedFixture.CreateAsync(sampleRows);
         string[] queries =
         [
-            "SELECT DISTINCT a FROM t",
-            "SELECT a FROM t LIMIT 20%",
+            "SELECT DISTINCT a FROM t ORDER BY a",
+            "SELECT DISTINCT a FROM t ORDER BY a LIMIT 20%",
         ];
         foreach (var sql in queries)
         {
             _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, "none");
         }
 
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT a + 1 AS n FROM t", "scan, distinct, computed projection");
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT d FROM t", DistinctProjection);
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT s FROM t", DistinctProjection);
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT a FROM t", DistinctProjection);
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a % 2 AS n FROM t", "scan, computed projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a + 1 AS n FROM t", "scan, computed projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT a FROM t ORDER BY a", "scan, sort, projection");

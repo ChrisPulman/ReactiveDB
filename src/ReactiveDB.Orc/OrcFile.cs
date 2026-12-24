@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
@@ -138,9 +139,23 @@ public static partial class OrcFile
         }
 
         var stripes = ReadStripes(footer, end);
-        var types = ReadTypes(footer);
+        var calendar = Number(footer, EleventhField) switch
+        {
+            1 => OrcCalendar.JulianGregorian,
+            SecondField => OrcCalendar.ProlepticGregorian,
+            _ => OrcCalendar.Unknown,
+        };
+        var types = ReadTypes(footer, calendar);
         ValidateTypes(types, stripes, Number(footer, SixthField));
-        return new(Number(footer, SixthField), stripes.AsReadOnly(), types.AsReadOnly());
+        return new(Number(footer, SixthField), stripes.AsReadOnly(), types.AsReadOnly())
+        {
+            Calendar = calendar,
+            RowIndexStride = OptionalUInt32(footer, EighthField),
+            WriterId = OptionalUInt32(footer, NinthField),
+            SoftwareVersion = OptionalText(footer, TwelfthField),
+            UserMetadata = MetadataMap(footer, FifthField, static bytes => bytes),
+            Statistics = FileStatistics(footer, token),
+        };
     }
 
     /// <summary>Checks optional postscript magic.</summary>
@@ -183,9 +198,10 @@ public static partial class OrcFile
 
     /// <summary>Reads type metadata.</summary>
     /// <param name="footer">Footer fields.</param>
+    /// <param name="calendar">Date decoding calendar.</param>
     /// <returns>Types.</returns>
     /// <exception cref="FormatException">Invalid type.</exception>
-    private static List<OrcType> ReadTypes(Dictionary<int, List<object>> footer)
+    private static List<OrcType> ReadTypes(Dictionary<int, List<object>> footer, OrcCalendar calendar)
     {
         var types = new List<OrcType>();
         foreach (var entry in Values(footer, FourthField))
@@ -204,7 +220,14 @@ public static partial class OrcFile
                 names.Add(DecodeString(Bytes(name)));
             }
 
-            types.Add(new((int)Number(type, 1), children.AsReadOnly(), names.AsReadOnly()));
+            types.Add(new((int)Number(type, 1), children.AsReadOnly(), names.AsReadOnly())
+            {
+                Calendar = calendar,
+                MaximumLength = OptionalUInt32(type, FourthField),
+                Precision = OptionalUInt32(type, FifthField),
+                Scale = OptionalUInt32(type, SixthField),
+                Attributes = MetadataMap(type, SeventhField, static bytes => DecodeString(bytes.Span)),
+            });
         }
 
         return types;
@@ -292,14 +315,7 @@ public static partial class OrcFile
         var position = 0;
         while (position < bytes.Length)
         {
-            var key = Varint(bytes, ref position);
-            if (key >> ThirdField is 0 or > MaximumField)
-            {
-                throw new FormatException("Invalid protobuf field number.");
-            }
-
-            var field = (int)(key >> ThirdField);
-            var wire = key & VarintBits;
+            var (field, wire) = FieldKey(bytes, ref position);
             object value;
             if (wire == 0)
             {
@@ -307,14 +323,14 @@ public static partial class OrcFile
             }
             else
             {
-                var length = FieldLength(wire, bytes, ref position);
-                if (length > (ulong)(bytes.Length - position))
+                var length = CheckedLength(wire, bytes, ref position);
+                value = wire switch
                 {
-                    throw new FormatException("Truncated protobuf field.");
-                }
-
-                value = bytes.Slice(position, (int)length).ToArray();
-                position += (int)length;
+                    1 => BinaryPrimitives.ReadDoubleLittleEndian(bytes[position..]),
+                    FifthField => BinaryPrimitives.ReadUInt32LittleEndian(bytes[position..]),
+                    _ => bytes.Slice(position, length).ToArray(),
+                };
+                position += length;
             }
 
             ref var values = ref CollectionsMarshal.GetValueRefOrAddDefault(fields, field, out _);
@@ -323,6 +339,34 @@ public static partial class OrcFile
         }
 
         return fields;
+    }
+
+    /// <summary>Reads a validated field identifier and wire type.</summary>
+    /// <param name="bytes">Message data.</param>
+    /// <param name="position">Cursor before the tag.</param>
+    /// <returns>Field and wire type.</returns>
+    /// <exception cref="FormatException">Invalid identifier.</exception>
+    private static (int Field, ulong Wire) FieldKey(ReadOnlySpan<byte> bytes, ref int position)
+    {
+        var key = Varint(bytes, ref position);
+        if (key >> ThirdField is 0 or > MaximumField)
+        {
+            throw new FormatException("Invalid protobuf field number.");
+        }
+
+        return ((int)(key >> ThirdField), key & VarintBits);
+    }
+
+    /// <summary>Validates the payload before slicing it.</summary>
+    /// <param name="wire">Wire type.</param>
+    /// <param name="bytes">Message data.</param>
+    /// <param name="position">Cursor before the length prefix.</param>
+    /// <returns>Payload length.</returns>
+    /// <exception cref="FormatException">Truncated field.</exception>
+    private static int CheckedLength(ulong wire, ReadOnlySpan<byte> bytes, ref int position)
+    {
+        var length = FieldLength(wire, bytes, ref position);
+        return length > (ulong)(bytes.Length - position) ? throw new FormatException("Truncated protobuf field.") : (int)length;
     }
 
     /// <summary>Resolves a fixed or length-delimited protobuf field.</summary>

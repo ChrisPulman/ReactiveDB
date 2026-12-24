@@ -46,18 +46,17 @@ internal static class SqlSet
         var plan = new SqlSetPlan(left, right, names, byName, cancellationToken);
         var first = plan.First;
         var second = plan.Second;
+        var kind = SqlIntegerSet.Resolve(operation, all);
+        if (kind == IntegerSetOperation.UnionAll)
+        {
+            return new(names, first.Concat(second), plan.Origin);
+        }
+
         var comparer = new RowComparer(names, plan.Origin.Collations);
-        if (operation.StartsWith("UNION", StringComparison.OrdinalIgnoreCase))
-        {
-            return new(names, all ? first.Concat(second) : first.Union(second, comparer), plan.Origin);
-        }
-
-        if (operation.StartsWith("INTERSECT", StringComparison.OrdinalIgnoreCase))
-        {
-            return new(names, all ? first.IntersectAll(second, comparer, cancellationToken) : first.Intersect(second, comparer), plan.Origin);
-        }
-
-        return new(names, all ? first.ExceptAll(second, comparer, cancellationToken) : first.Except(second, comparer), plan.Origin);
+        var rows = SqlVectorization.Enabled && SqlIntegerSet.Supports(names, plan.Origin.CastTypes)
+            ? SqlIntegerSet.Execute(first, second, names, kind, comparer, cancellationToken)
+            : CombineRows(plan, kind, comparer, cancellationToken);
+        return new(names, rows, plan.Origin);
     }
 
     /// <summary>Renames or pads one input stream.</summary>
@@ -93,6 +92,29 @@ internal static class SqlSet
     /// <returns>Aligned rows.</returns>
     internal static IAsyncEnumerable<Row> Align(SqlResult source, string[] names, bool byName, CancellationToken cancellationToken) =>
         source.Names.AsSpan().SequenceEqual(names) ? source.Rows : Remap(source.Rows, names, byName ? names : source.Names, cancellationToken);
+
+    /// <summary>Combines aligned row streams after the concatenation and typed fast paths.</summary>
+    /// <param name="plan">Operands with common column names and conversions.</param>
+    /// <param name="kind">Set or multiset operation.</param>
+    /// <param name="comparer">Common row equality policy.</param>
+    /// <param name="cancellationToken">Scan cancellation.</param>
+    /// <returns>The lazy result stream.</returns>
+    private static IAsyncEnumerable<Row> CombineRows(SqlSetPlan plan, IntegerSetOperation kind, RowComparer comparer, CancellationToken cancellationToken)
+    {
+        if (kind == IntegerSetOperation.IntersectAll)
+        {
+            return plan.First.IntersectAll(plan.Second, comparer, cancellationToken);
+        }
+
+        return kind == IntegerSetOperation.ExceptAll
+            ? plan.First.ExceptAll(plan.Second, comparer, cancellationToken)
+            : kind switch
+            {
+                IntegerSetOperation.Union => plan.First.Union(plan.Second, comparer),
+                IntegerSetOperation.Intersect => plan.First.Intersect(plan.Second, comparer),
+                _ => plan.First.Except(plan.Second, comparer),
+            };
+    }
 
     /// <summary>Validates multiple right labels without allocating for singleton projections.</summary>
     /// <param name="names">Right operand labels.</param>

@@ -59,11 +59,19 @@ public static partial class Parquet
         ArgumentNullException.ThrowIfNull(options);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.RowGroupSize);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(options.RowGroupSize, ReadMaximumGroupRows);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.BloomFilterBytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.BloomFilterBytes, BloomBitsetLimit);
+        if (options.BloomFilterBytes % BloomBlockBytes != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Bloom filter size must be a multiple of 32 bytes.");
+        }
+
         WriteValidate(rows, destination, options.Compression);
         var fields = ParquetField.Distinct(schema);
         cancellationToken.ThrowIfCancellationRequested();
         var metadata = WriteMetadata(options.KeyValueMetadata);
-        return WritePlannedAsync(rows, fields, destination, (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata), options.RowGroupSize, cancellationToken);
+        var encoding = (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata, options.BloomFilterBytes);
+        return WritePlannedAsync(rows, fields, destination, encoding, options.RowGroupSize, cancellationToken);
     }
 
     /// <summary>Validates and snapshots file entries into compact structures.</summary>

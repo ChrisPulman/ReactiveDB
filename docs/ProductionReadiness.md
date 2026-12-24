@@ -26,6 +26,10 @@ remains an error. Tests distinguish null unions from null payloads and check
 nested promotion, empty result schemas, journal replay and checkpoint recovery.
 R14 remains open for the outstanding query conformance cases.
 
+[Schema recovery](durability.md#schema-recovery-and-sql-field-scanning) uses a
+forward scan for quoted and nested field separators. Windows x64 passed 40
+process-kill rounds per framework. Cross-platform verification remains open.
+
 The transaction review adds [opt-in write retries](WriteRetries.md) for TXN-13.
 Tests exercise concurrent publication, cancellation, retry exhaustion, durable
 reopen and failure after rename. The callback runs again only when its own
@@ -37,14 +41,22 @@ within the wider R01–R24 review.
 | R14 | [PR #613](https://github.com/ChrisPulman/ReactiveDB/pull/613) added prepared statements, session variables, extended string literals and lateral calendar series. [Catalog discovery](pragma-table-discovery.md) includes composable table listings, database aliases, version and platform queries. New cases cover explicit aggregate `ALL`, [row-dependent window offsets, ordinals and bucket counts](WindowExpressions.md), and secondary ordering for frame values, [ordered navigation](WindowExpressions.md#navigating-a-frame-in-a-different-order) with `LAG` and `LEAD`, and [frame-relative ranking](WindowExpressions.md#ordering-ranks-within-a-frame) with `ROW_NUMBER`, `RANK`, `PERCENT_RANK`, `CUME_DIST` and `NTILE`. [Connection-local attachments](Attachments.md) support local files, borrowed handles, cross-catalog joins, catalog selection and single-catalog mutations. Atomic writes spanning databases remain open. | Complete [SQL conformance](SqlConformance.md) cases for catalog commands, aggregate and window syntax, and recursive query semantics, including errors and resource limits. |
 | R15 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added time-zone-aware bucketing and list comprehensions. [PR #616](https://github.com/ChrisPulman/ReactiveDB/pull/616) covers unsigned 128-bit and arbitrary-precision integer handling. [Extended numeric functions](ExtendedIntegers.md) now cover rounding, divisors, combinatorics, magnitude bit counts, exact integer histogram boundaries and variance of closely spaced wide counters. [Collation tests](native-text-collations.md) cover lateral joins and correlated equality lookups. [Tuple and union columns](tuple-union-columns.md) support typed writes, structural keys and recovery. [Aggregate and window schemas](ReductionSchemas.md) cover typed empty and all-null results and wide decimal totals. | Finish the [type and function inventory](TypeFunctionConformanceInventory.md), including collation propagation across joins, nested result inference, and persistence checks. |
 | R18 | [Integer batches](SqlVectorizedScans.md#integer-storage) cover signed 8–64-bit and unsigned 8–32-bit columns, including grouping, filtered reductions and ordering. [PR #612](https://github.com/ChrisPulman/ReactiveDB/pull/612) added null filters, grouped DOUBLE reductions and integral distinct counts. [PR #617](https://github.com/ChrisPulman/ReactiveDB/pull/617) added [ordinal text filters and bounded integer ordering](SqlVectorizedScans.md). The batch engine now supports binary text ranges, text counts and extrema, text distinct counts and [mixed-key ordering](SqlVectorizedScans.md) over integral, DOUBLE and ordinal text columns. Bounded pages retain a prefix. Full ordering, peer expansion and ordered percentages use an in-memory sort. Direct integer and ordinal text keys can now be grouped together. The [grouping tests](../tests/ReactiveDB.Tests/SqlVectorizedMixedKeysTests.cs) compare scalar and vector execution with the row engine. | Verify the remaining [operator matrix](vectorized-execution.md), including computed projections, joins, computed sort keys, external sorting, windows and recursion. Measure allocations, cancellation and spill behavior against the row engine. |
-| R19 | [Real SQLite provider tests](SqliteProviderTests.md) exercise live reads, batch rollback, savepoints and metadata against isolated in-memory databases. [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalars, structs, repeated elements and nested lists and maps. Guarded streams check that selecting keys or values alone skips the other chunks. [Bounded Parquet imports](parquet-atomic-import.md) charge selected row groups, physical values and expanded pages before publishing one table version. [Avro interchange](AvroInterchange.md) now covers asynchronous object container export, including maps, enums, fixed fields and nested records with uncompressed, raw DEFLATE, Snappy or Zstandard blocks. | Complete the remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
+| R19 | [Server integration tests](ServerProviderTests.md) exercise PostgreSQL, MySQL and SQL Server LocalDB transactions and live reads. [Real SQLite provider tests](SqliteProviderTests.md) exercise live reads, batch rollback, savepoints and metadata against isolated in-memory databases. [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalars, structs, repeated elements and nested lists and maps. Guarded streams check that selecting keys or values alone skips the other chunks. [Bounded Parquet imports](parquet-atomic-import.md) charge selected row groups, physical values and expanded pages before publishing one table version. [Avro interchange](AvroInterchange.md) now covers asynchronous object container export, including maps, enums, fixed fields and nested records with uncompressed, raw DEFLATE, Snappy or Zstandard blocks. | Complete the remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
 | R25 | [PR #607](https://github.com/ChrisPulman/ReactiveDB/pull/607) provides telemetry batching and committed snapshot caching. | Before starting release acceptance, verify R01–R24 in full. Include concurrent ingestion and recovery, SQLite access and migration, cache consistency, and secure multi-client links in the deployment review. |
+
+### Iceberg row deletes (R19)
+
+[Snapshot scans](IcebergHistory.md) apply v2 position deletes by partition, path, physical row and data sequence. The schema-aware overload applies equality deletes using a caller-supplied mapping from field IDs to column paths for each physical file. Descriptor-only traversal still rejects delete manifests. Decimal comparisons preserve up to 38 digits across physical encodings. Timestamp comparisons preserve nanosecond precision and distinguish UTC instants from wall clocks. Automatic field mapping across formats, ambiguous writer time zones and v3 deletion vectors remain open.
 
 ### CSV dialects (R19)
 
 [CSV escaping](CsvEscape.md) supports a distinct escape character in typed
 streams, SQL stream queries, rooted files and both directions of COPY. IO-03
 remains open for broader CSV options and IO-09 for remote uploads.
+
+### Workbook definitions and adapter capabilities (R19)
+
+[Defined-name discovery](ExcelCapabilities.md#reading-a-defined-range) preserves workbook and local scopes, visibility and expressions. Static references can stream a single sheet-qualified absolute rectangle. Computed names and external references remain metadata only. The [interchange inventory](InterchangeInventory.md) links capability matrices for Excel, Avro, ORC and geospatial data. R19 remains open for SQL file scans, protocol coverage and the other listed gaps.
 
 ### Worksheet ranges (R19)
 
@@ -53,6 +65,14 @@ remains open for broader CSV options and IO-09 for remote uploads.
 ### Structured worksheet tables (R19)
 
 [Excel table discovery](ExcelTables.md) resolves internal table parts in workbook order. Raw and typed streaming preserve sparse data rows and exclude header and totals rows. Tests exercise non-seekable streams, package path validation and cancellation. Export streams one structured table per configured worksheet with generated headers, column metadata and an auto-filter. Multiple tables on a single output sheet, formula evaluation and SQL source integration remain open.
+
+### Integer telemetry statistics
+
+R18 [integer batch statistics](IntegerStatistics.md) calculate variance, standard deviation,
+covariance and linear regression over borrowed buffers and asynchronous streams.
+Tests compare independently masked and selected pairs with scalar results and exercise
+cancellation, buffer reuse and exact partition merges. Direct integer columns now support ungrouped SQL dispersion and paired reductions with
+outer and aggregate filters. Grouped and wider statistical reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
 
 ### Telemetry interpolation
 
@@ -79,6 +99,10 @@ broader conformance reviews open.
 JSON. Tests cover per-file decoded byte ceilings, concatenated members,
 cancellation, damaged trailers and atomic publication. IO-09 and IO-13 remain
 open for remote uploads and broader corruption testing across codecs.
+
+### ORC metadata and dates (R19)
+
+The [ORC metadata reader](OrcMetadata.md) exposes writer information, type attributes, binary application metadata and file-level column statistics. An indexed Apache ORC Java 2.3.1 fixture verifies mixed-calendar dates, nested column statistics and nullable values. Statistics remain advisory. Row-group pruning and broader cross-writer validation remain open.
 
 ### ORC LZO decoding (R19)
 
@@ -110,6 +134,10 @@ R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets
 
 [Geometry columns](GeometryStorage.md) use the bundled spatial.geometry codec
 at version 1. The type supports WKT assignment and structural comparison.
+After loading spatial, SQL can interpolate a route position, extract a
+section or locate the nearest point by fraction of planar line length.
+These operations preserve Z and M on geometry results. Geographic distances
+require a suitable projected coordinate system for these operations.
 Spatial functions require activation. Other extension domains, host registration
 and inspection of unavailable codecs remain open.
 
@@ -291,7 +319,7 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 ## Recorded API evidence
 
-R19 [Avro interchange](AvroInterchange.md) resolves named record, enum and fixed references during streaming import and export. Opt-in logical readers and writers preserve dates, times, local and UTC timestamps through nanoseconds, UUIDs, durations, exact decimals and per-value scales. Existing APIs still expose the physical representation. [General unions](AvroInterchange.md#union-values) carry a branch index with their payload. Nullable pairs retain their unwrapped values. Reader-schema evolution remains open. Tests cover independent wire data, namespace isolation, recursive values up to 64 levels and named fields in Iceberg manifests. Compressed manifest tests use both matching and mixed Snappy and Zstandard codecs. Readers verify Snappy checksums and cap Zstandard windows and decoded blocks at 64 MiB.
+R19 [Avro interchange](AvroInterchange.md) resolves named record, enum and fixed references during streaming import and export. Opt-in logical readers and writers preserve dates, times, local and UTC timestamps through nanoseconds, UUIDs, durations, exact decimals and per-value scales. Existing APIs still expose the physical representation. [General unions](AvroInterchange.md#union-values) carry a branch index with their payload. Nullable pairs retain their unwrapped values. `ReadResolvedAsync` projects physical records into reader field order with aliases, promotions, defaults and union remapping. `ReadResolvedLogicalAsync` applies reader annotations to resolved values and defaults. Both resolution paths check precision and scale when matching two decimal schemas. Tests cover independent wire data, namespace isolation, recursive values up to 64 levels and named fields in Iceberg manifests. Compressed manifest tests use both matching and mixed Snappy and Zstandard codecs. Readers verify Snappy checksums and cap Zstandard windows and decoded blocks at 64 MiB.
 
 R19 now includes named CSV reader options, configurable COPY null markers, redacted conversion errors, signed decimal round trips, full JSON schema discovery and bounded compressed stream reads. [CSV recovery](CsvRecovery.md) allows SQL `read_csv` and `read_csv_auto` with `ignore_errors=true` to skip row-width and conversion failures. `null_padding` fills missing trailing fields. `rejects_limit` caps redacted callback diagnostics only. Malformed quoting remains fatal and reject tables remain unavailable. The [interchange inventory](InterchangeInventory.md) tracks the remaining gaps, including multi-file binding, reject tables and remote upload. R19 remains open.
 
@@ -338,8 +366,12 @@ R19 [application scalar extensions](application-scalar-extensions.md) accept typ
 [Stream scans](ParquetPruning.md) support explicit pruning controls and
 per-group diagnostics. Signed integer statistics use column metadata field
 12. Compound comparisons, ranges and membership retain SQL residual filtering.
-R19 remains open for further type coverage, Bloom filter integration and
-multi-file pushdown.
+Optional split-block Bloom filters cover non-Boolean physical leaves. Stream
+queries probe selected blocks for signed integer equality and membership when
+statistics alone cannot exclude a group. Local SQL scans of one Parquet relation
+can apply the same filters to paths, lists and globs with matching physical
+schemas. R19 remains open for additional predicate types, mixed-schema
+pushdown and more complex query shapes.
 
 ### Live multiple-result commands (R19)
 
@@ -347,11 +379,18 @@ multi-file pushdown.
 
 ### Live table scans (R19)
 
-[Structured scans](LiveDatabases.md#scan-a-live-table) push projection, comparisons, ordering and row windows to SQLite, PostgreSQL, MySQL and SQL Server. The adapter tests check quoting, parameter binding, typed projection, cancellation and reader disposal. Verification against each supported server version remains open.
+[Structured scans](LiveDatabases.md#scan-a-live-table) push projection, comparisons, ordering and row windows to SQLite, PostgreSQL, MySQL and SQL Server. Exclusive keyset bounds support up to 32 mixed-direction columns, nullable keys and simultaneous lower and upper bounds. The adapter tests check quoting, parameter binding, typed projection, cancellation and reader disposal. Verification against each supported server version remains open.
 
 ### SQLite index seeks (R19)
 
 [Snapshot index seeks](SqliteIndexSeeks.md) support leading keys and inclusive ranges on explicit column indexes. Tests cover interior records, skipped branches, overflow payloads, cancellation and mixed storage classes. Automatic indexes, expression terms and custom collations remain outside this seek API. R19 remains open.
+
+### SQLite source diagnostics (R19)
+
+[Live diagnostics](SqliteDiagnostics.md) expose integrity checks, storage
+counters and scan plans for migration planning. They use the SQLite provider
+supplied by the application. They do not verify a migration or protect
+against concurrent changes between separate checks.
 
 ### Application table functions (R19)
 
@@ -398,7 +437,7 @@ R14 [storage inspection](StorageInspection.md) adds queryable database size, che
 
 ### ORC row and column interchange (R19)
 
-The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. Root projection and row windows now skip unselected stream ranges and whole stripes. `OrcProjectionIoTests` verifies physical reads, and the independent file checks compare pages with full scans. Async metadata inspection skips stripe payloads. Column batches share projection and window logic with the row reader, with one slice per nonempty stripe intersection. `OrcBatchIoTests` verifies physical range selection and `OrcBatchBenchmarks` compares dictionary and column scans of 8,192 integers. R19 remains open for writing, nested field pruning, SQL integration and broader cross-writer validation.
+The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. Root projection and row windows now skip unselected stream ranges and whole stripes. `OrcProjectionIoTests` verifies physical reads, and the independent file checks compare pages with full scans. Async metadata inspection skips stripe payloads. Column batches share projection and window logic with the row reader, with one slice per nonempty stripe intersection. `OrcBatchIoTests` verifies physical range selection and `OrcBatchBenchmarks` compares dictionary and column scans of 8,192 integers. `OrcReadOptions.FieldPaths` now prunes unrequested struct children in rows and batches, including list elements and map values. Byte-range tests confirm the reader skips sibling streams and preserves required ancestors and keys. R19 remains open for SQL integration, broader writer coverage and cross-writer validation.
 
 ### Iceberg snapshot selection (R19)
 
@@ -457,6 +496,14 @@ check the first representative and distinguish decimal group equality from
 the exact distinct count. Cancellation, snapshot reuse and warmed span
 lookups have dedicated tests. These cases do not close the operator matrix.
 
+### Bounded integer windows (R18)
+
+[Integer windows](IntegerWindows.md) compute row and valid counts, sums,
+averages and extrema over logical selections. Async windows carry state
+across batches and wait only for the requested following rows. This API
+does not change SQL planning. Automatic selection of this path for SQL
+window queries and broader operator coverage remain open.
+
 ### Boolean batches (R18)
 
 Direct [Boolean columns](SqlVectorizedScans.md#boolean-columns) now support
@@ -465,6 +512,48 @@ grouping, ordering and reductions. [Differential tests](../tests/ReactiveDB.Test
 compare row, scalar batch and vector execution across batch boundaries and
 empty inputs. Mixed Boolean and numeric comparisons and unsupported arithmetic
 retain the row path. R18 remains open for the remaining operator matrix.
+
+### Integer set operations (R18)
+
+[Integer batch sets](IntegerBatchSets.md) support distinct and duplicate-preserving
+union, intersection and difference with selection and validity masks. The
+[ordered comparisons](../tests/ReactiveDB.Tests/IntegerSetDifferentialTests.cs)
+use independent row operations. [Composite tests](../tests/ReactiveDB.Tests/IntegerSetWideDifferentialTests.cs)
+compare whole nullable rows across batch boundaries. Two-column batches use
+inline pair keys. Wider batches probe stored keys with reusable spans.
+SQL can use integer keys when all aligned columns are INTEGER with unique
+labels. It switches to the general comparer on a runtime type change. SQL
+still streams rows and uses concatenation for UNION ALL. End-to-end columnar
+SQL execution, mixed-type batches and spilling remain open.
+
+### Batch duplicate elimination (R18)
+
+[Duplicate elimination](IntegerBatchSets.md) streams the first complete row
+for each key. A key can cover all columns or an ordered subset. The
+[differential suite](../tests/ReactiveDB.Tests/IntegerSetDistinctDifferentialTests.cs)
+compares output against row operations for repeated keys, nulls and batch splits.
+SQL DISTINCT and DISTINCT ON can index one or two nullable INTEGER expressions
+without retaining a boxed array per entry. Other runtime types switch to
+general tuple comparison without changing previously assigned positions.
+[SQL integration tests](../tests/ReactiveDB.Tests/SqlIntegerDistinctIntegrationTests.cs)
+cover ordered winners and paging. Unordered direct scans now discard repeated
+integer, DOUBLE, Boolean and ordinal text keys after filtering and before paging and projection.
+Supported numeric arithmetic can supply keys and payloads. The
+[computed scan tests](../tests/ReactiveDB.Tests/SqlIntegerComputedDistinctTests.cs)
+compare nullable results and overflow timing with the row engine.
+Ordered queries and explicit collations retain row-based winner selection.
+[Finite ordered pages](IntegerBatchSets.md#ordered-winner-pages) can retain at most
+the offset plus limit in winners, including when an evicted key returns.
+Unordered membership and unbounded ordered queries grow with distinct key count.
+There is no disk spill path.
+[Percentage paging tests](../tests/ReactiveDB.Tests/SqlIntegerPercentTests.cs)
+cover exact decimal limits, offsets and cardinality after duplicate elimination.
+Targeted SQL tests verify plan selection, ordered results, scalar fallback,
+cancellation and paging against the engine on .NET 10 and .NET 11.
+The [package smoke checks](../samples/Smoke/DistinctScanChecks.cs) cover
+mixed-key projection in a Native AOT consumer. See the
+[SQL benchmark](IntegerBatchSets.md#end-to-end-sql-benchmark) for measured
+time and allocation costs. Cross-platform CI and broader coverage remain open.
 
 ### Filtered aggregate batches
 

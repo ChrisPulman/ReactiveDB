@@ -12,9 +12,17 @@ public sealed record OrcReadOptions
 {
     /// <summary>
     /// Gets the root column names to read in the requested order. Names must be unique and match exactly using ordinal comparison.
-    /// A null value selects all columns. An empty list returns rows with no columns.
+    /// If both projections are null, all columns are selected. An empty list returns rows with no columns.
     /// </summary>
     public IReadOnlyList<string>? Columns { get; init; }
+
+    /// <summary>Gets nested paths of one to 64 ordinal struct names, in first-request order at each level.</summary>
+    /// <remarks>
+    /// Paths pass through list elements and map values, preserving map keys. A terminal name keeps its whole subtree.
+    /// Dots are literal. Empty projections keep row counts. Duplicate paths, overlapping parent and child selections
+    /// and simultaneous use of <see cref="Columns"/> are invalid. Both list levels are copied at reader creation.
+    /// </remarks>
+    public IReadOnlyList<IReadOnlyList<string>>? FieldPaths { get; init; }
 
     /// <summary>Gets the number of rows to skip. Defaults to zero and must be nonnegative.</summary>
     public long Offset { get; init; }

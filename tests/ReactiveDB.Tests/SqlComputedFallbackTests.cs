@@ -18,7 +18,7 @@ public sealed class SqlComputedFallbackTests
     [Arguments("SELECT ABS(d) + 1 AS value FROM t", SqlVectorizedFixture.None)]
     [Arguments("SELECT (a + 1) + d AS value FROM t", "scan, computed projection")]
     [Arguments("SELECT a + 1 AS value FROM t", "scan, computed projection")]
-    [Arguments("SELECT DISTINCT d + 1 AS value FROM t", SqlVectorizedFixture.None)]
+    [Arguments("SELECT DISTINCT d + 1 AS value FROM t", "scan, distinct, computed projection")]
     [Arguments("SELECT d + 1 AS value FROM t ORDER BY value", "scan, sort, computed projection")]
     [Arguments("SELECT d + 1 AS value FROM t WHERE a + 1 > 2", "scan, filter, computed projection")]
     public async Task ComputationsMatchRowEngine(string sql, string operators)

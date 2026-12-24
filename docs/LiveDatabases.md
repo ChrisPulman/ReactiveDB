@@ -310,7 +310,7 @@ public static class SavepointExample
 }
 ```
 
-ReactiveDB generates savepoint names and passes them to the provider's savepoint APIs. Releasing a successful child leaves the final commit to the outer transaction. If the callback fails or is canceled, the operation attempts to restore and release the savepoint using uncanceled cleanup tokens. If restoration and release succeed, the caller may handle the callback failure and continue the parent transaction. If savepoint creation or cleanup fails, the outer transaction must roll back even if the failure is caught. Cleanup failures can be reported alongside the original error. A provider without savepoint support raises `NotSupportedException`.
+ReactiveDB generates savepoint names. MySQL uses the named savepoint APIs even when its capability flag is false. For SQL Server drivers that omit this flag, ReactiveDB binds the generated name to `SAVE TRANSACTION` and `ROLLBACK TRANSACTION`. SQL Server keeps successful savepoints until the outer transaction ends. See [live server tests](ServerProviderTests.md) for the tested configurations. Releasing a successful child leaves the final commit to the outer transaction. If the callback fails or is canceled, the operation attempts to restore the savepoint and release it where supported using uncanceled cleanup tokens. If restoration and release succeed, the caller may handle the callback failure and continue the parent transaction. If savepoint creation or cleanup fails, the outer transaction must roll back even if the failure is caught. Cleanup failures can be reported alongside the original error. A provider without savepoint support raises `NotSupportedException`.
 
 ## Prepared transaction writes
 
@@ -499,6 +499,59 @@ public static class ScanTypedExample
 Scan options are validated and their lists are captured when `ScanAsync` is called, before opening a connection. Identifiers must be nonblank and contain no NUL characters. Duplicate selected columns or ordering keys, null lists or entries, invalid comparisons and invalid ranges are rejected. The sequence holds its reader and connection during enumeration. Dispose the enumerator when stopping early. Cancellation is passed to the provider, whose behavior determines interruption.
 
 Dictionary rows use case-insensitive names. If the provider returns two names that differ only by case, use a typed projection by ordinal. The scan captures parameter references, so keep mutable values such as binary buffers unchanged until enumeration ends. Each enumeration uses a fresh connection. Even with a unique ordering key, concurrent writes can change page boundaries between scans.
+
+### Keyset pagination
+
+Set `RelationalScan.After` or `Before` to an exclusive tuple of boundary values in `OrderBy` order. Each supplied tuple must have exactly one value per ordering key, with 1 through 32 keys. Both bounds can be supplied to select an interval. They combine with the existing filters, and `Offset` must be zero. `Limit` remains available. Invalid tuples or a nonzero offset are rejected when `ScanAsync` is called, before a connection is opened.
+
+The following example reads successive pages in SQLite. It assumes `(seq, device)` is a unique, stable ordering key and both columns are available in the result. The last returned key becomes the next page's exclusive `After` boundary.
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class SeekPagesExample
+{
+    public static async Task PrintAsync(RelationalDatabase database, CancellationToken token)
+    {
+        object?[]? after = null;
+        const int pageSize = 50;
+        while (true)
+        {
+            var options = new RelationalScan
+            {
+                Columns = ["seq", "device", "temperature"],
+                OrderBy = [new RelationalOrder("seq", false), new RelationalOrder("device", false)],
+                After = after,
+                Limit = pageSize
+            };
+
+            var count = 0;
+            await foreach (var row in SqliteLive.ScanAsync(database, "readings", "main", options, token))
+            {
+                Console.WriteLine($"{row["seq"]}: {row["device"]} {row["temperature"]}");
+                if (++count == pageSize)
+                {
+                    after = [row["seq"], row["device"]];
+                }
+            }
+
+            if (count < pageSize)
+            {
+                break;
+            }
+        }
+    }
+}
+```
+
+Comparisons are lexicographic and follow each key's ascending or descending direction. `Before` selects keys earlier in that order and does not reverse the returned rows. When using `Before` with a limit, account for that ordering when choosing which page to request. Filters apply in addition to the bounds, and values are bound as parameters. Use a unique tie-breaker as the final key because an exclusive boundary cannot distinguish rows whose complete ordering keys compare equal.
+
+Null and `DBNull` boundary values mean SQL null. [PostgreSQL](https://www.postgresql.org/docs/current/queries-order.html) treats null as high for these bounds. [SQLite](https://www.sqlite.org/lang_select.html), [MySQL](https://dev.mysql.com/doc/refman/8.4/en/working-with-null.html) and [SQL Server](https://learn.microsoft.com/en-us/sql/t-sql/queries/select-order-by-clause-transact-sql) treat it as low. Thus an ascending PostgreSQL order puts nulls after non-null values, while an ascending order on the other three puts them before non-null values. Descending order reverses that placement. Boundary comparisons and equality handle null explicitly, while the provider's collation and type comparison rules still apply to non-null values.
+
+Keyset pagination avoids using a growing offset, but separate scan enumerations open separate connections and do not provide a shared snapshot. Concurrent inserts, deletes or updates to ordering keys can change what later pages return. For a consistent traversal, arrange an appropriate provider-supported snapshot or other application-level consistency strategy. Keep captured mutable boundary values unchanged until enumeration completes.
 
 ## Measuring projection allocations
 
