@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.InteropServices;
-
 namespace ReactiveDB;
 
 /// <summary>A resumable typed Int64 inner hash join over logical vector rows.</summary>
@@ -13,8 +11,8 @@ namespace ReactiveDB;
 [System.Diagnostics.DebuggerDisplay("Probe row {_probeRow}")]
 internal sealed class VectorHashJoin
 {
-    /// <summary>Non-null build keys and their logical row indices.</summary>
-    private readonly Dictionary<long, List<int>> _buckets = [];
+    /// <summary>Snapshotted build keys and their logical row indices.</summary>
+    private readonly VectorJoinIndex<long> _index = new();
 
     /// <summary>Borrowed probe batch.</summary>
     private readonly VectorBatch<long> _probe;
@@ -22,8 +20,8 @@ internal sealed class VectorHashJoin
     /// <summary>Current logical probe row.</summary>
     private int _probeRow;
 
-    /// <summary>Next duplicate within the current bucket.</summary>
-    private int _matchIndex;
+    /// <summary>Next matching build row for the current probe row, or -1.</summary>
+    private int _nextMatch = -1;
 
     /// <summary>Initializes a new instance of the <see cref="VectorHashJoin"/> class.</summary>
     /// <param name="build">Build keys.</param>
@@ -38,13 +36,11 @@ internal sealed class VectorHashJoin
             cancellationToken.ThrowIfCancellationRequested();
             if (!build.TryRead(row, out var key))
             {
+                _index.AddNull();
                 continue;
             }
 
-            ref var rows = ref CollectionsMarshal.GetValueRefOrAddDefault(_buckets, key, out _);
-            rows ??= [];
-
-            rows.Add(row);
+            _index.Add(key);
         }
     }
 
@@ -65,23 +61,28 @@ internal sealed class VectorHashJoin
         while (_probeRow < _probe.Count)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (_probe.TryRead(_probeRow, out var key) && _buckets.TryGetValue(key, out var rows))
+            if (_nextMatch < 0 && (!_probe.TryRead(_probeRow, out var key) || (_nextMatch = _index.First(key)) < 0))
             {
-                while (_matchIndex < rows.Count)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    destination[written] = new(rows[_matchIndex], _probeRow);
-                    written++;
-                    _matchIndex++;
-                    if (written == destination.Length)
-                    {
-                        return written;
-                    }
-                }
+                _probeRow++;
+                continue;
             }
 
-            _matchIndex = 0;
-            _probeRow++;
+            while (_nextMatch >= 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                destination[written] = new(_nextMatch, _probeRow);
+                written++;
+                _nextMatch = _index.Next(_nextMatch);
+                if (_nextMatch < 0)
+                {
+                    _probeRow++;
+                }
+
+                if (written == destination.Length)
+                {
+                    return written;
+                }
+            }
         }
 
         return written;

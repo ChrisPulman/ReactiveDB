@@ -12,6 +12,7 @@ public sealed class SqliteNumericCheckReverseTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("value >= 0 AND -42 < value")]
+    [Arguments("1e2 = value")]
     [Arguments("-42 < value")]
     [Arguments("+42 > value")]
     [Arguments("-42 <= value")]
@@ -36,7 +37,7 @@ public sealed class SqliteNumericCheckReverseTests
     [Arguments("-9223372036854775809 < value")]
     [Arguments("+9223372036854775808 > value")]
     [Arguments("1.5 = value")]
-    [Arguments("1e2 = value")]
+    [Arguments("1e-2 = value")]
     [Arguments("+-42 = value")]
     [Arguments("- = value")]
     [Arguments("-42 = missing")]

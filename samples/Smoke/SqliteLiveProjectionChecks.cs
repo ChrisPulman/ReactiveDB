@@ -139,7 +139,11 @@ internal static class SqliteLiveProjectionChecks
         public override int ExecuteNonQuery() => throw new NotSupportedException();
 
         /// <inheritdoc />
-        public override object? ExecuteScalar() => throw new NotSupportedException();
+        public override object? ExecuteScalar()
+        {
+            using var reader = ExecuteReader();
+            return reader.Read() && reader.FieldCount > 0 ? reader.GetValue(0) : null;
+        }
 
         /// <inheritdoc />
         protected override DbParameter CreateDbParameter() => throw new NotSupportedException();

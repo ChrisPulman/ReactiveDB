@@ -73,13 +73,16 @@ public static partial class ExcelWorkbook
         ArgumentNullException.ThrowIfNull(sheets);
         ValidateDestination(stream);
         var count = sheets.Count;
-        if (count < 1 || count > MaximumEntries - WorkbookMetadataEntries - (typed ? 1 : 0))
+        var available = MaximumEntries - WorkbookMetadataEntries - (typed ? 1 : 0);
+        if (count < 1 || count > available)
         {
             throw new ArgumentOutOfRangeException(nameof(sheets), "Worksheet count exceeds the supported package bounds.");
         }
 
+        HashSet<string>? tables = null;
+        available -= count;
         var snapshot = new ExcelWorksheet[count];
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = CreateNameSet();
         for (var index = 0; index < count; index++)
         {
             var sheet = sheets[index];
@@ -92,9 +95,30 @@ public static partial class ExcelWorkbook
                 throw new ArgumentException("Worksheet names must be unique regardless of case.", nameof(sheets));
             }
 
+            if (sheet.Table is { } table)
+            {
+                // Each table adds its definition and a worksheet relationships part.
+                const int tableEntries = 2;
+                available -= tableEntries;
+                if (available < 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(sheets), "Table count exceeds the supported package bounds.");
+                }
+
+                tables ??= CreateNameSet();
+
+                sheet = sheet with { Table = ExcelTableSchema.Snapshot(table, tables) };
+            }
+
             snapshot[index] = sheet;
         }
 
         return WriteCoreAsync(stream, snapshot, typed, cancellationToken);
+
+        static HashSet<string> CreateNameSet()
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return names;
+        }
     }
 }

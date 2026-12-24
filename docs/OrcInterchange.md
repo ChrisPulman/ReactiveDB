@@ -219,3 +219,34 @@ public static class OrcExportExample
 ```
 
 For the schema, stream ownership and stripe limits for export, see [Writing ORC files](OrcExport.md).
+
+## Write a compressed telemetry stream
+
+This example accepts rows containing a long device identifier and a double reading. It leaves the destination open. See [compression settings](OrcExport.md#compression) for the supported codecs and limits.
+
+```csharp
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class CompressedOrcExample
+{
+    public static Task WriteAsync(Stream destination, IAsyncEnumerable<object?[]> rows, CancellationToken token)
+    {
+        OrcColumn[] columns =
+        [
+            new("device_id", OrcColumnKind.Long),
+            new("reading", OrcColumnKind.Double)
+        ];
+        var options = new OrcWriteOptions
+        {
+            Compression = OrcCompression.Zstandard,
+            BlockSize = 64 * 1024,
+            StripeRows = 4096
+        };
+        return OrcFile.WriteAsync(destination, columns, rows, options, token);
+    }
+}
+```

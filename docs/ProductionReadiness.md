@@ -26,6 +26,10 @@ remains an error. Tests distinguish null unions from null payloads and check
 nested promotion, empty result schemas, journal replay and checkpoint recovery.
 R14 remains open for the outstanding query conformance cases.
 
+[Schema recovery](durability.md#schema-recovery-and-sql-field-scanning) uses a
+forward scan for quoted and nested field separators. Windows x64 passed 40
+process-kill rounds per framework. Cross-platform verification remains open.
+
 The transaction review adds [opt-in write retries](WriteRetries.md) for TXN-13.
 Tests exercise concurrent publication, cancellation, retry exhaustion, durable
 reopen and failure after rename. The callback runs again only when its own
@@ -58,6 +62,18 @@ remains open for broader CSV options and IO-09 for remote uploads.
 
 [Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Typed scans decode temporal number formats and explicit ISO dates. General style rendering, formula evaluation and SQL workbook scans remain open.
 
+### Structured worksheet tables (R19)
+
+[Excel table discovery](ExcelTables.md) resolves internal table parts in workbook order. Raw and typed streaming preserve sparse data rows and exclude header and totals rows. Tests exercise non-seekable streams, package path validation and cancellation. Export streams one structured table per configured worksheet with generated headers, column metadata and an auto-filter. Multiple tables on a single output sheet, formula evaluation and SQL source integration remain open.
+
+### Integer telemetry statistics
+
+R18 [integer batch statistics](IntegerStatistics.md) calculate variance, standard deviation,
+covariance and linear regression over borrowed buffers and asynchronous streams.
+Tests compare independently masked and selected pairs with scalar results and exercise
+cancellation, buffer reuse and exact partition merges. Direct integer columns now support ungrouped SQL dispersion and paired reductions with
+outer and aggregate filters. Grouped and wider statistical reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
+
 ### Telemetry interpolation
 
 R15 [nested conversion diagnostics](TypeFunctionConformanceInventory.md#nested-conversion-diagnostics)
@@ -84,9 +100,17 @@ JSON. Tests cover per-file decoded byte ceilings, concatenated members,
 cancellation, damaged trailers and atomic publication. IO-09 and IO-13 remain
 open for remote uploads and broader corruption testing across codecs.
 
+### ORC metadata and dates (R19)
+
+The [ORC metadata reader](OrcMetadata.md) exposes writer information, type attributes, binary application metadata and file-level column statistics. An indexed Apache ORC Java 2.3.1 fixture verifies mixed-calendar dates, nested column statistics and nullable values. Statistics remain advisory. Row-group pruning and broader cross-writer validation remain open.
+
 ### ORC LZO decoding (R19)
 
 The [managed LZO1X reader](OrcInterchange.md#lzo-compression) validates each chunk independently within the existing ORC decoded limits. Tests include matched copies, malformed streams, nested values and an independent Apache ORC stripe with 512 nullable sensor records. LZO export remains open.
+
+### Avro indexed scans (R19)
+
+[Seekable Avro block indexes](AvroIndex.md) expose schema, codec, record counts and physical offsets. Physical and logical readers can select blocks, record ranges and ordered top-level fields across all four supported codecs. Skipped record prefixes and omitted fields are validated without constructing their record dictionaries. Indexing skips payloads and requires an unchanged file. SQL file scans and automatic table creation remain open.
 
 ### Ranked minimum and maximum
 
@@ -248,6 +272,12 @@ tables and remote file access remain open.
 ### Interoperability boundary
 
 - [SQLite access](SqliteAccess.md) adds signed rowid seeks, inclusive ranges and physical secondary index scans. Live connections expose ordered index, index-column and foreign-key metadata. [Index seeks](SqliteIndexSeeks.md) support prefixes and ranges on explicit column indexes.
+- [SQLite constraint seeks](SqliteIndexSeeks.md) have provider-generated fixtures for multi-page descending ranges, foreign-key actions before unique constraints, non-ASCII identifiers and integer storage keys in `WITHOUT ROWID` tables. Snapshot lookups distinguish names such as `tÄ` and `tä` in tables, generated expressions and explicit indexes. The smoke app verifies both prefix and descending range seeks against a 240-row composite constraint.
+- [Registered snapshot functions](SqliteIndexSeeks.md#registering-a-deterministic-scalar-function) support generated values, computed-key verification and materialized import. Destination function and expression definitions remain outside the migration contract.
+- [Snapshot collation registration](SqliteIndexSeeks.md#registering-a-text-collation) binds application comparisons to physical and named lookups. Migration of custom orders remains open.
+- [Computed SQLite keys](SqliteIndexSeeks.md#looking-up-computed-keys) support physical and named snapshot seeks over bounded expressions, including grouped arithmetic, numeric and null constants. Grouped columns preserve collation and locator identity. Expression-index migration remains open.
+- [Named secondary seeks](SqliteIndexSeeks.md#fetching-complete-rows-through-a-secondary-index) resolve signed rowids and composite primary locators, project logical fields and reject dangling targets. Tests cover partial indexes, overlapping key fields with different collations, and overflow payloads.
+- [WITHOUT ROWID primary seeks](SqliteIndexSeeks.md#seeking-a-without-rowid-table) stream physical records or named logical rows by primary prefix or inclusive range. Named reads reuse the same schema for bounds and projection. Tests cover composite storage order, shared constraint directions, multi-page traversal and skipping an unrelated damaged subtree.
 - [SQLite snapshots](SqliteSnapshots.md) support offline, read-only schema and
   table access for rowid and [`WITHOUT ROWID` tables](SQLiteWithoutRowId.md). Named reads restore integer primary key aliases, primary-key storage order and supported missing trailing defaults. Snapshot SQL binds a single table through `sqlite_scan('input', 'table')`. Stored generated values and a bounded subset of [virtual expressions](SqliteSnapshots.md#generated-columns) are available in named reads, queries and migrations. General SQLite expression evaluation remains open. [Typed migration](SqliteMigration.md) imports physical records, named columns or projected query results from one table at a time into an explicitly defined destination. For a consistent offline copy, [WAL snapshots](SqliteSnapshots.md#immutable-wal-snapshots) include committed changes through the last valid transaction. [Automatic SQL table migration](SqliteCatalogMigration.md) profiles storage classes, preserves primary keys and publishes selected tables together. It imports supported simple secondary indexes, compatible inert defaults, binary UNIQUE constraints, [portable CHECK predicates](SqliteCatalogMigration.md#check-constraints) (cross-column numeric comparisons, exact fractional thresholds, ranges, membership and null tests) and immediate foreign keys between selected tables. The importer validates retained constraints before publication and omits unsupported definitions. Writing back, virtual tables and full translation of defaults, secondary indexes, triggers and foreign keys remain open. Live access uses the separate SQLite adapter.
 - [SQL file transfers](sql-copy.md) cover CSV, JSON, JSON Lines and Parquet
@@ -263,13 +293,41 @@ tables and remote file access remain open.
   `FixedSizeBinary`. Managed batch re-export, including leased streams, preserves
   those layouts. Ordinary schema-based writes retain their existing mappings.
   `ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests`
-  cover the read and re-export paths. R19 remains open.
+  cover the read and re-export paths.
+  [Byte views](ArrowByteViews.md) map `BinaryView` to `byte[]` and `Utf8View`
+  to `string`, including nested and dictionary values, managed slices and flat
+  leased exports. Values up to 12 bytes are inline. Writers use one external
+  payload buffer and readers accept multiple. The reader limits logical byte-view data
+  to 256 MiB across each record batch.
+  [Dictionary writing](ArrowDictionaryWriting.md) is opt-in through
+  `WriteDictionaryStreamAsync` and `WriteDictionaryFileAsync`. The row overloads
+  take `rows, schema, encoding, destination, token`, with `decimalTypes` before
+  `encoding` for decimal schemas. Managed batch overloads take
+  `batch, encoding, destination, token`. `ArrowDictionaryEncoding` selects
+  columns, bounds each dictionary and optionally enables LZ4 or Zstandard.
+  Writers use signed 8, 16 or 32-bit indices, null indices and delta additions.
+  [Zstandard and LZ4 IPC](ArrowCompression.md) are detected automatically on
+  stream and file reads, including dictionary batches. `WriteZstdStreamAsync`,
+  `WriteZstdFileAsync`, `WriteLz4StreamAsync` and `WriteLz4FileAsync` accept
+  rows, decimal schemas and managed batches. LZ4 reads accept linked and
+  independent frames with optional checksums and content size. External
+  dictionary IDs are unsupported. LZ4 writers use independent 4 MiB blocks,
+  a content checksum and a raw buffer with a `-1` prefix when compression is
+  not beneficial. `ArrowReadLimits` accepts an optional fourth
+  `maxDecodedBytes` argument and the same decoded limits apply to both codecs.
+  R19 remains open.
   Application-provided streams also support bounded UTF-8 text and binary reads.
+- R19 [sensor flag expressions](SqliteIndexSeeks.md#reading-sensor-flags) require verification against provider-generated values and computed index seeks, including negative and oversized shift counts and [grouped literal defaults](SqliteCatalogMigration.md) on records predating ALTER TABLE. Verify that later inserts distinguish omitted fields from explicit nulls and that a migrated CHECK with hexadecimal or scientific-notation bounds rejects out-of-range updates atomically. Verify that CHECK(flag) accepts null while CHECK(flag IS TRUE) rejects it.
+- [SQLite catalog migration](SqliteCatalogMigration.md) previews explicit indexes and can reject unsupported definitions before loading rows. Grouped binary column indexes and partial indexes with non-null tests on key columns can be rebuilt. General predicates and computed index migration remain open under R19.
 - [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
   prepared transaction batches, typed projections with selected columns,
   and [ordinal imports](SqliteMigration.md) into memory or durable files.
   All four adapters support typed query streams and atomic prepared batches.
+  [Returning batches](ReturningBatches.md) correlate each provider result with
+  its input command before commit and reject unexpected extra result sets.
+  [Scalar commands](RelationalScalars.md) distinguish no row from SQL NULL
+  and deliver one provisional result per prepared batch input.
   Applications can request transaction isolation and scope work to nested
   savepoints when the supplied provider supports them. The recording-provider
   suite checks rollback after a failed restore, callback lifetime and cleanup.
@@ -346,8 +404,12 @@ R19 [application scalar extensions](application-scalar-extensions.md) accept typ
 [Stream scans](ParquetPruning.md) support explicit pruning controls and
 per-group diagnostics. Signed integer statistics use column metadata field
 12. Compound comparisons, ranges and membership retain SQL residual filtering.
-R19 remains open for further type coverage, Bloom filter integration and
-multi-file pushdown.
+Optional split-block Bloom filters cover non-Boolean physical leaves. Stream
+queries probe selected blocks for signed integer equality and membership when
+statistics alone cannot exclude a group. Local SQL scans of one Parquet relation
+can apply the same filters to paths, lists and globs with matching physical
+schemas. R19 remains open for additional predicate types, mixed-schema
+pushdown and more complex query shapes.
 
 ### Live multiple-result commands (R19)
 
@@ -356,6 +418,10 @@ multi-file pushdown.
 ### Live table scans (R19)
 
 [Structured scans](LiveDatabases.md#scan-a-live-table) push projection, comparisons, ordering and row windows to SQLite, PostgreSQL, MySQL and SQL Server. Exclusive keyset bounds support up to 32 mixed-direction columns, nullable keys and simultaneous lower and upper bounds. The adapter tests check quoting, parameter binding, typed projection, cancellation and reader disposal. Verification against each supported server version remains open.
+
+### Live catalog discovery (R19)
+
+[Live metadata](LiveMetadata.md) covers schemas, views, triggers, index parts and foreign keys across the four live adapters. SQLite can also report table storage options and foreign-key violations. Provider fixtures verify command text and parameter binding. Server-version and permission matrices remain open.
 
 ### SQLite index seeks (R19)
 
@@ -394,6 +460,12 @@ recovery. Remote file providers remain open.
 
 [File queries](SqlFileQueries.md) expose local CSV, JSON, NDJSON and Parquet sources through an explicit directory grant. Queries support joins, ordered path lists, glob expansion, by-name unions and Hive partition columns. Schema discovery samples CSV and JSON inputs. File contents remain external to transaction snapshots. IO-10 remains open for broader scan options and optimizations.
 
+### Delta Lake transaction history (R19)
+
+[History streams](DeltaLakeHistory.md) read an inclusive range of retained JSON commits without
+opening Parquet data. Tests cover detached metadata, individual actions, bounded lines, fragmented
+reads, cancellation and early disposal. Checkpoint recovery and row-level change data remain open.
+
 ### Delta Lake partition reads (R19)
 
 The [Delta Lake reader](DeltaLakePartitions.md) restores typed columns from active log entries and filters files before opening Parquet data. Coverage includes replay across versions, malformed values, nulls and name collisions. Partition reads include isolated binary values, exact decimals through 38 digits and feature-gated unzoned timestamps. Checkpoint recovery, deletion vectors, column mapping and other reader features remain open.
@@ -421,7 +493,21 @@ The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the reco
 
 ### ORC export (R19)
 
-The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using uncompressed DIRECT stripes. The writer bounds encoded bytes and cell counts independently. Compressed output, nested types and index generation remain open. R19 stays open pending broader interchange verification.
+The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using DIRECT stripes with optional zlib, Snappy, LZO, LZ4 or Zstandard blocks. The writer bounds encoded bytes and cell counts independently. Apache ORC Java 2.3.1 read the historical-date fixture in all six output modes. The reverse test reads an Apache-generated zlib file with nullable lists. Nested export, index generation and broader cross-reader validation remain open. R19 stays open pending broader interchange verification.
+
+### Arrow decimal, interval and Null interchange
+
+R19 includes [exact decimal, interval and Null fields](ArrowScalars.md) for IPC
+files and streams. Decimal coefficients retain their signed scale and declared
+width. Calendar intervals keep months separate from days and elapsed time.
+Null fields carry a row count without allocating a data buffer. Applications
+must choose a projection that fits their storage schema before importing them.
+
+### Nested Arrow IPC (R19)
+
+[Nested Arrow IPC](ArrowNested.md) reads and writes List, LargeList, FixedSizeList, ListView, LargeListView and Struct values in streams and files. Lists and list views use `object?[]` and structs use `Dictionary<string, object?>`. List-view input ranges may overlap. Limits charge both physical children and visible slots. [Arrow maps](ArrowMaps.md) use `ArrowNestedType.Map(key, value)` and `KeyValuePair<object, object?>[]`, preserving entry order and duplicate keys. Keys are non-null and values may be null. Explicit nested schemas have a maximum depth of 32 and 65,536 nodes. Nested dictionary encoding remains open, as does the broader interchange inventory.
+
+[Arrow run-end encoding](ArrowRuns.md) uses `ArrowNestedType.RunEndEncoded(value, runEndBitWidth)` with signed 16-, 32- or 64-bit run ends. Consecutive equal values, including nulls, are coalesced into runs.
 
 ### Arrow temporal interchange
 
@@ -472,6 +558,16 @@ check the first representative and distinguish decimal group equality from
 the exact distinct count. Cancellation, snapshot reuse and warmed span
 lookups have dedicated tests. These cases do not close the operator matrix.
 
+### Asynchronous integer joins (R18)
+
+[Integer batch joins](vector-hash-join.md#joining-asynchronous-integer-batches)
+stream inner, left, right, full, semi and anti results in owned batches.
+Input selections and null masks apply across batch boundaries. The right
+side must fit in memory. SQL inner, left, right and full equality joins
+use the same compact duplicate chains for integer keys and switch to
+the SQL comparer for mixed keys. SQL still consumes individual probe
+rows. Columnar SQL input and disk spill remain open.
+
 ### Bounded integer windows (R18)
 
 [Integer windows](IntegerWindows.md) compute row and valid counts, sums,
@@ -488,6 +584,48 @@ grouping, ordering and reductions. [Differential tests](../tests/ReactiveDB.Test
 compare row, scalar batch and vector execution across batch boundaries and
 empty inputs. Mixed Boolean and numeric comparisons and unsupported arithmetic
 retain the row path. R18 remains open for the remaining operator matrix.
+
+### Integer set operations (R18)
+
+[Integer batch sets](IntegerBatchSets.md) support distinct and duplicate-preserving
+union, intersection and difference with selection and validity masks. The
+[ordered comparisons](../tests/ReactiveDB.Tests/IntegerSetDifferentialTests.cs)
+use independent row operations. [Composite tests](../tests/ReactiveDB.Tests/IntegerSetWideDifferentialTests.cs)
+compare whole nullable rows across batch boundaries. Two-column batches use
+inline pair keys. Wider batches probe stored keys with reusable spans.
+SQL can use integer keys when all aligned columns are INTEGER with unique
+labels. It switches to the general comparer on a runtime type change. SQL
+still streams rows and uses concatenation for UNION ALL. End-to-end columnar
+SQL execution, mixed-type batches and spilling remain open.
+
+### Batch duplicate elimination (R18)
+
+[Duplicate elimination](IntegerBatchSets.md) streams the first complete row
+for each key. A key can cover all columns or an ordered subset. The
+[differential suite](../tests/ReactiveDB.Tests/IntegerSetDistinctDifferentialTests.cs)
+compares output against row operations for repeated keys, nulls and batch splits.
+SQL DISTINCT and DISTINCT ON can index one or two nullable INTEGER expressions
+without retaining a boxed array per entry. Other runtime types switch to
+general tuple comparison without changing previously assigned positions.
+[SQL integration tests](../tests/ReactiveDB.Tests/SqlIntegerDistinctIntegrationTests.cs)
+cover ordered winners and paging. Unordered direct scans now discard repeated
+integer, DOUBLE, Boolean and ordinal text keys after filtering and before paging and projection.
+Supported numeric arithmetic can supply keys and payloads. The
+[computed scan tests](../tests/ReactiveDB.Tests/SqlIntegerComputedDistinctTests.cs)
+compare nullable results and overflow timing with the row engine.
+Ordered queries and explicit collations retain row-based winner selection.
+[Finite ordered pages](IntegerBatchSets.md#ordered-winner-pages) can retain at most
+the offset plus limit in winners, including when an evicted key returns.
+Unordered membership and unbounded ordered queries grow with distinct key count.
+There is no disk spill path.
+[Percentage paging tests](../tests/ReactiveDB.Tests/SqlIntegerPercentTests.cs)
+cover exact decimal limits, offsets and cardinality after duplicate elimination.
+Targeted SQL tests verify plan selection, ordered results, scalar fallback,
+cancellation and paging against the engine on .NET 10 and .NET 11.
+The [package smoke checks](../samples/Smoke/DistinctScanChecks.cs) cover
+mixed-key projection in a Native AOT consumer. See the
+[SQL benchmark](IntegerBatchSets.md#end-to-end-sql-benchmark) for measured
+time and allocation costs. Cross-platform CI and broader coverage remain open.
 
 ### Filtered aggregate batches
 

@@ -28,7 +28,7 @@ For a stream, a base dictionary containing `red` and `green` maps indices `1, 0`
 
 File dictionaries are assembled in footer order before reading record blocks. Files support a single base per identifier followed by deltas. Replacements are invalid. See the [Arrow IPC specification](https://arrow.apache.org/docs/format/Columnar.html#ipc-file-format).
 
-[Batch slices](ArrowManagedBatch.md) share decoded storage. Binary values from row dictionaries and `GetValue` are caller-owned copies. Input dictionary encoding is not preserved when writing rows back out.
+[Batch slices](ArrowManagedBatch.md) share decoded storage. Binary values from row dictionaries and `GetValue` are caller-owned copies. The default writers emit plain columns and do not preserve input dictionary encoding. To rebuild dictionaries for selected columns, use the [dictionary writing APIs](ArrowDictionaryWriting.md). They assign values in first-occurrence order for each selected column and emit later additions as deltas.
 
 ## Validation and resource use
 

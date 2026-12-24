@@ -46,6 +46,22 @@ public sealed class ArrowManagedBatch
         return Fields[column].Name;
     }
 
+    /// <summary>Returns a field's Arrow decimal metadata.</summary>
+    /// <param name="column">The field index.</param>
+    /// <returns>The decimal type, or null for a non-decimal field.</returns>
+    public ArrowDecimalType? GetDecimalType(int column)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(column);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, ColumnCount);
+        var field = Fields[column];
+        while (field.Nested is { Kind: ArrowIpc.RunEndType } run)
+        {
+            field = run.Children[1];
+        }
+
+        return field.DecimalType;
+    }
+
     /// <summary>Returns a value, preserving Arrow null validity.</summary>
     /// <param name="row">The window-relative row index.</param>
     /// <param name="column">The field index.</param>
@@ -57,7 +73,7 @@ public sealed class ArrowManagedBatch
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, ColumnCount);
         var value = Columns[column][_offset + row];
-        return value is byte[] bytes ? bytes.AsSpan().ToArray() : value;
+        return ArrowIpc.CopyNested(value);
     }
 
     /// <summary>Creates a zero-copy row window, retaining the decoded storage.</summary>

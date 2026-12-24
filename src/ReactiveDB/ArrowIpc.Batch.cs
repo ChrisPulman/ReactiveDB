@@ -10,6 +10,15 @@ namespace ReactiveDB;
 /// <summary>Arrow IPC record batch decoding.</summary>
 public static partial class ArrowIpc
 {
+    /// <summary>Byte width of a binary or UTF-8 view descriptor.</summary>
+    private const int ViewSize = 16;
+
+    /// <summary>Maximum number of payload bytes stored inline.</summary>
+    private const int InlineViewBytes = 12;
+
+    /// <summary>Bytes repeated from the beginning of each external value.</summary>
+    private const int ViewPrefixSize = 4;
+
     /// <summary>Maximum rows decoded from one record batch.</summary>
     private const int MaximumBatchRows = 16_777_216;
 
@@ -37,9 +46,6 @@ public static partial class ArrowIpc
     /// <summary>Byte width of 32-bit value offsets.</summary>
     private const int OffsetWidth = 4;
 
-    /// <summary>Relative index of UTF-8 value bytes after the validity and offsets buffers.</summary>
-    private const int Utf8ValueBuffer = 2;
-
     /// <summary>Byte width of 16-bit integers.</summary>
     private const int ShortWidth = 2;
 
@@ -56,7 +62,7 @@ public static partial class ArrowIpc
     /// <param name="dictionary">Whether this batch contains dictionary values.</param>
     /// <returns>The row count and decoded columns.</returns>
     /// <exception cref="FormatException">The batch is malformed or inconsistent with its schema.</exception>
-    /// <exception cref="NotSupportedException">The batch body is compressed.</exception>
+    /// <exception cref="NotSupportedException">The batch uses an unsupported codec or method.</exception>
     private static (int Length, object?[][] Columns) ReadBatch(
         ArrowFlatTable batch,
         byte[] body,
@@ -66,70 +72,140 @@ public static partial class ArrowIpc
         ReadBudget budget,
         bool dictionary = false)
     {
-        var (rows, nodes, buffers) = ReadBatchLayout(batch, fields);
+        var (rows, nodes, buffers, counts) = ReadBatchLayout(batch, fields);
+        ValidateNullBody(fields, body);
         budget.ConsumeRecords(rows, fields.Length, dictionary);
         var columns = new object?[fields.Length][];
-        var buffer = 0;
+        var codec = ReadCodec(batch);
+        using var decoder = codec == ZstdCodec ? new ZstdSharp.Decompressor() : null;
+        var dataBuffers = new BatchBuffers(batch, buffers, body, codec.HasValue, decoder, budget);
+        var reader = new BatchReader(batch, nodes, dataBuffers, dictionaries, ordinal, budget, counts);
         for (var column = 0; column < fields.Length; column++)
         {
-            var field = fields[column];
-            var node = nodes + (column * StructSize);
-            var nullCount = batch.ReadInlineInt64(node + SecondMember);
-            if (batch.ReadInlineInt64(node) != rows || nullCount < 0 || nullCount > rows || (nullCount != 0 && !field.Nullable))
-            {
-                throw new FormatException($"Invalid Arrow field node for field '{field.Name}'.");
-            }
-
-            var validity = ReadValidity(Slice(batch, buffers, buffer, body), rows, nullCount, field.Name);
-            var data = Slice(batch, buffers, buffer + 1, body);
-            columns[column] = field.ByteWidth switch
-            {
-                _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),
-                _ when field.TemporalKind != 0 => ReadTemporal(validity, data, rows, field),
-                ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
-                _ when field.FixedBinaryWidth is { } width => ReadFixedBinary(validity, data, rows, width, field.Name),
-                ArrowIpcField.Utf8Width => ReadVariable(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name, field.LargeOffsets, true),
-                ArrowIpcField.BinaryWidth => ReadVariable(validity, data, Slice(batch, buffers, buffer + Utf8ValueBuffer, body), rows, field.Name, field.LargeOffsets, false),
-                _ when field.Floating => ReadFloats(validity, data, rows, field),
-                _ => ReadIntegers(validity, data, rows, field),
-            };
-            buffer += field.BufferCount;
+            columns[column] = reader.Read(fields[column], rows);
         }
 
         return (rows, columns);
     }
+
+    /// <summary>Decodes a null array without consuming body buffers.</summary>
+    /// <param name="rows">The array length.</param>
+    /// <param name="nullCount">The declared null count.</param>
+    /// <param name="name">The field name for diagnostics.</param>
+    /// <returns>An array containing only null values.</returns>
+    /// <exception cref="FormatException">The node does not declare every row null.</exception>
+    private static object?[] ReadNulls(int rows, long nullCount, string name) =>
+        nullCount == rows ? new object?[rows] : throw new FormatException($"Arrow null field '{name}' must declare every row null.");
+
+    /// <summary>Rejects material payload for a schema consisting entirely of null arrays.</summary>
+    /// <param name="fields">The schema fields.</param>
+    /// <param name="body">The record batch body.</param>
+    /// <exception cref="FormatException">A null-only batch carries a body.</exception>
+    private static void ValidateNullBody(ArrowIpcField[] fields, byte[] body)
+    {
+        if (body.Length == 0 || fields.Length == 0)
+        {
+            return;
+        }
+
+        foreach (var field in fields)
+        {
+            if (!field.IsNullType || field.DictionaryId.HasValue)
+            {
+                return;
+            }
+        }
+
+        throw new FormatException("Arrow null-only record batches must have an empty body.");
+    }
+
+    /// <summary>Validates a field node against its batch and schema.</summary>
+    /// <param name="length">The node length.</param>
+    /// <param name="rows">The batch length.</param>
+    /// <param name="nullCount">The declared null count.</param>
+    /// <param name="field">The logical field.</param>
+    /// <exception cref="FormatException">The node is inconsistent with its batch or schema.</exception>
+    private static void ValidateFieldNode(long length, int rows, long nullCount, in ArrowIpcField field)
+    {
+        if (length != rows || nullCount < 0 || nullCount > rows || (nullCount != 0 && !field.Nullable))
+        {
+            throw new FormatException($"Invalid Arrow field node for field '{field.Name}'.");
+        }
+    }
+
+    /// <summary>Decodes a fixed-width logical value layout.</summary>
+    /// <param name="validity">The validated bitmap.</param>
+    /// <param name="data">The value buffer.</param>
+    /// <param name="rows">The array length.</param>
+    /// <param name="field">The logical field.</param>
+    /// <returns>Boxed values with nulls.</returns>
+    private static object?[] ReadFixedValues(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, in ArrowIpcField field) => field switch
+    {
+        { DecimalType: not null } => ReadDecimals(validity, data, rows, field),
+        { IntervalUnit: not null } => ReadIntervals(validity, data, rows, field),
+        { TemporalKind: not 0 } => ReadTemporal(validity, data, rows, field),
+        { Floating: true } => ReadFloats(validity, data, rows, field),
+        _ => ReadIntegers(validity, data, rows, field),
+    };
 
     /// <summary>Validates record batch dimensions against the schema.</summary>
     /// <param name="batch">The record batch table.</param>
     /// <param name="fields">The schema fields.</param>
     /// <returns>The row count and the first node and buffer struct positions.</returns>
     /// <exception cref="FormatException">The batch dimensions do not match the schema.</exception>
-    /// <exception cref="NotSupportedException">The batch body is compressed.</exception>
-    private static (int Rows, int Nodes, int Buffers) ReadBatchLayout(ArrowFlatTable batch, ArrowIpcField[] fields)
+    private static (int Rows, int Nodes, int Buffers, int Counts) ReadBatchLayout(ArrowFlatTable batch, ArrowIpcField[] fields)
     {
-        if (batch.ReadTable(BatchCompressionField) is not null)
-        {
-            throw new NotSupportedException("Compressed Arrow IPC record batch bodies are not supported.");
-        }
-
         var length = batch.ReadInt64(BatchLengthField);
         var (nodes, nodeCount) = batch.ReadVector(BatchNodesField, StructSize);
         var (buffers, bufferCount) = batch.ReadVector(BatchBuffersField, StructSize);
-        var expectedBuffers = 0;
+        var expectedBuffers = 0L;
+        var expectedNodes = 0L;
+        var expectedViews = 0L;
         foreach (var field in fields)
         {
             expectedBuffers += field.BufferCount;
+            expectedNodes += field.NodeCount;
+            expectedViews += field.DictionaryId.HasValue ? 0 : field.ViewCount;
         }
 
+        var counts = ReadViewCounts(batch, expectedViews, bufferCount, ref expectedBuffers);
         if (length is < 0 or > MaximumBatchRows
-            || nodeCount != fields.Length
-            || bufferCount != expectedBuffers
-            || batch.ReadVector(BatchVariadicField, sizeof(long)).Count != 0)
+            || nodeCount != expectedNodes
+            || bufferCount != expectedBuffers)
         {
             throw new FormatException("Arrow record batch metadata does not match its schema.");
         }
 
-        return ((int)length, nodes, buffers);
+        return ((int)length, nodes, buffers, counts);
+    }
+
+    /// <summary>Checks each variable buffer count before reading any column.</summary>
+    /// <param name="batch">Record metadata.</param>
+    /// <param name="expectedViews">Physical view field count.</param>
+    /// <param name="bufferCount">Total buffers.</param>
+    /// <param name="expectedBuffers">Schema buffer total.</param>
+    /// <returns>Start of the validated count vector.</returns>
+    /// <exception cref="FormatException">A count does not fit the batch.</exception>
+    private static int ReadViewCounts(ArrowFlatTable batch, long expectedViews, int bufferCount, ref long expectedBuffers)
+    {
+        var (variadic, variadicCount) = batch.ReadVector(BatchVariadicField, sizeof(long));
+        if (variadicCount != expectedViews)
+        {
+            throw new FormatException("Arrow record batch metadata does not match its schema: invalid variadic count vector.");
+        }
+
+        for (var index = 0; index < variadicCount; index++)
+        {
+            var count = batch.ReadInlineInt64(variadic + (index * sizeof(long)));
+            if (count < 0 || count > bufferCount || expectedBuffers > bufferCount - count)
+            {
+                throw new FormatException("Arrow variadic buffer count exceeds its buffer metadata.");
+            }
+
+            expectedBuffers += count;
+        }
+
+        return variadic;
     }
 
     /// <summary>Resolves one aligned body buffer.</summary>

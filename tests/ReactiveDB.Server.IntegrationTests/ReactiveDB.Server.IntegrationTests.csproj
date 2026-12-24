@@ -6,9 +6,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
     <PackageReference Include="TUnit" />
-    <PackageReference Include="Microsoft.Data.SqlClient" />
-    <!-- The client still asks for a version with a known vulnerability. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
     <PackageReference Include="MySqlConnector" />
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="../../src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />

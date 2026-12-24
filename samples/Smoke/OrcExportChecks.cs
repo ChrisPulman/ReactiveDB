@@ -34,6 +34,12 @@ internal static class OrcExportChecks
     /// <summary>Identifier in the final partial stripe.</summary>
     private const int FinalId = 3;
 
+    /// <summary>Small compression blocks exercise multiple framed blocks.</summary>
+    private const int BlockSize = 1024;
+
+    /// <summary>Compressible text crossing block boundaries.</summary>
+    private const int TextLength = 4096;
+
     /// <summary>Exports primitives, exact calendar values and a fully null row.</summary>
     /// <returns>Whether metadata and decoded values match the typed fixture.</returns>
     internal static async Task<bool> VerifyAsync()
@@ -47,12 +53,33 @@ internal static class OrcExportChecks
         ];
         object?[][] expected =
         [
-            [1, "ORC 😀", true, new byte[] { 0, byte.MaxValue }, new DateOnly(CalendarYear, 1, 1), new OrcDecimal(Coefficient, DecimalScale), new OrcTimestamp(-1, Fraction, true, null)],
+            [1, $"ORC 😀{new string('x', TextLength)}", true, new byte[] { 0, byte.MaxValue }, new DateOnly(CalendarYear, 1, 1),
+                new OrcDecimal(Coefficient, DecimalScale), new OrcTimestamp(-1, Fraction, true, null)],
             [null, null, null, null, null, null, null],
             [FinalId, string.Empty, false, Array.Empty<byte>(), new DateOnly(CalendarYear + 1, 1, 1), new OrcDecimal(0, DecimalScale), new OrcTimestamp(0, 0, true, null)],
         ];
+        OrcCompression[] codecs = [OrcCompression.None, OrcCompression.Zlib, OrcCompression.Snappy, OrcCompression.Lzo, OrcCompression.Lz4, OrcCompression.Zstandard];
+        foreach (var codec in codecs)
+        {
+            if (!await VerifyCodecAsync(columns, expected, codec).ConfigureAwait(false))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Checks one compression mode through writer metadata and full typed readback.</summary>
+    /// <param name="columns">Declared columns.</param>
+    /// <param name="expected">Expected rows.</param>
+    /// <param name="codec">Compression mode.</param>
+    /// <returns>Whether the exported file preserves the fixture.</returns>
+    private static async Task<bool> VerifyCodecAsync(OrcColumn[] columns, object?[][] expected, OrcCompression codec)
+    {
         await using var stream = new MemoryStream();
-        await OrcFile.WriteAsync(stream, columns, Rows(expected), StripeRows, CancellationToken.None).ConfigureAwait(false);
+        var options = new OrcWriteOptions { Compression = codec, BlockSize = BlockSize, StripeRows = StripeRows };
+        await OrcFile.WriteAsync(stream, columns, Rows(expected), options, CancellationToken.None).ConfigureAwait(false);
         if (!stream.CanWrite)
         {
             return false;

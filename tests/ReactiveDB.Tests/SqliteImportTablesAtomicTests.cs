@@ -67,7 +67,7 @@ public sealed class SqliteImportTablesAtomicTests
         var entry = await source.ReadSchemaAsync(CancellationToken.None).FirstAsync(static row => row.Name == Readings);
         var info = SqliteLogicalRow.Describe(entry);
         stream.Armed = true;
-        var rows = source.ReadImportRowsAsync(entry.RootPage, info, cancellation.Token);
+        var rows = source.ReadImportRowsAsync(entry.RootPage, info, SqliteGeneratedPlan.Bind(info), cancellation.Token);
         await Assert.That(async () => await rows.ToArrayAsync()).Throws<OperationCanceledException>();
         stream.Armed = false;
         var restored = await source.ReadNamedRowsAsync(Readings, CancellationToken.None).FirstAsync();

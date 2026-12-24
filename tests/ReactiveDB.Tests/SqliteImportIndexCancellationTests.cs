@@ -19,7 +19,7 @@ public sealed class SqliteImportIndexCancellationTests
         await using var source = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
-        await Assert.That(async () => await SqliteImportIndexes.ApplyAsync(source, [], cancellation.Token)).Throws<OperationCanceledException>();
+        await Assert.That(async () => await SqliteMigration.InspectIndexesAsync(source, [], cancellation.Token)).Throws<OperationCanceledException>();
         await Assert.That(stream.CanRead).IsTrue();
         var entries = await source.ReadSchemaAsync(CancellationToken.None).ToArrayAsync();
         await Assert.That(entries.Length).IsGreaterThan(0);
@@ -35,7 +35,7 @@ public sealed class SqliteImportIndexCancellationTests
         await using var stream = new CancelOnReadStream(fixture.ToArray(), cancellation);
         await using var source = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None);
         stream.Armed = true;
-        await Assert.That(async () => await SqliteImportIndexes.ApplyAsync(source, [], cancellation.Token)).Throws<OperationCanceledException>();
+        await Assert.That(async () => await SqliteMigration.InspectIndexesAsync(source, [], cancellation.Token)).Throws<OperationCanceledException>();
         await Assert.That(stream.CancelledRead).IsTrue();
         stream.Armed = false;
         var entries = await source.ReadSchemaAsync(CancellationToken.None).ToArrayAsync();
@@ -52,7 +52,8 @@ public sealed class SqliteImportIndexCancellationTests
         await using var source = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None);
         var entry = await source.ReadSchemaAsync(CancellationToken.None).FirstAsync(static item => item.Name == Items);
         var detached = new SqlTable("id INTEGER");
-        await Assert.That(async () => await SqliteImportIndexes.ApplyAsync(source, new() { [entry.Name] = (detached, null) }, CancellationToken.None)).Throws<FormatException>();
+        var (_, _, indexes) = await SqliteImportIndexes.PlanAsync(source, [Items], SqliteIndexImportMode.Supported, CancellationToken.None);
+        await Assert.That(() => SqliteImportIndexes.Apply(indexes, new() { [entry.Name] = detached }, CancellationToken.None)).Throws<FormatException>();
         await Assert.That(detached.HasIndexes).IsFalse();
         await Assert.That(stream.CanRead).IsTrue();
         var entries = await source.ReadSchemaAsync(CancellationToken.None).ToArrayAsync();

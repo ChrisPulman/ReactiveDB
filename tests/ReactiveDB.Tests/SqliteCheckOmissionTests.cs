@@ -14,7 +14,7 @@ public sealed class SqliteCheckOmissionTests
     [Arguments("abs(value) > 0")]
     [Arguments("(abs(value) > 0)")]
     [Arguments("value IN 1")]
-    [Arguments("value IS TRUE")]
+    [Arguments("value IS TRUE + 1")]
     [Arguments("value COLLATE NOCASE = 1")]
     [Arguments("value + 1 > 0")]
     [Arguments("value * 2 = 4")]

@@ -51,9 +51,9 @@ public sealed class ArrowWideLimitTests
 
         await Assert.That(batch.Length).IsEqualTo(Rows);
         await Assert.That(batch.GetName(0)).IsEqualTo("v");
-        await Assert.That((byte[])batch.GetValue(0, 0)!).IsEquivalentTo(FirstValue);
+        await Assert.That(((byte[])batch.GetValue(0, 0)!).AsSpan().SequenceEqual(FirstValue)).IsTrue();
         await Assert.That(batch.GetValue(1, 0)).IsNull();
-        await Assert.That((byte[])batch.GetValue(LastRow, 0)!).IsEquivalentTo(LastValue);
+        await Assert.That(((byte[])batch.GetValue(LastRow, 0)!).AsSpan().SequenceEqual(LastValue)).IsTrue();
         await Assert.That(input.Position).IsEqualTo(input.Length);
         await Assert.That(input.CanRead).IsTrue();
     }

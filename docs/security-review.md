@@ -168,7 +168,9 @@ The packaged library depends on these packages:
 
 | Package | Version | Purpose |
 | --- | --- | --- |
-| ZstdSharp.Port | 0.9.1 | Pure C# Zstandard codec for Parquet and checkpoints |
+| K4os.Compression.LZ4 | 1.3.8 | Managed LZ4 blocks for Arrow IPC |
+| System.IO.Hashing | 10.0.16 | Non-cryptographic xxHash32 checksums for LZ4 frames |
+| ZstdSharp.Port | 0.9.1 | Pure C# Zstandard codec for Arrow IPC, Parquet and checkpoints |
 | ReactiveUI.Primitives | 11.1.0 | Observable change notifications |
 | ReactiveUI.Primitives.Async | 11.1.0 | Asynchronous observable support |
 | ReactiveUI.Disposables, ReactiveUI.Primitives.Core, ReactiveUI.Primitives.Async.Core | 11.1.0 | Transitive dependencies of the packages above |
@@ -177,7 +179,7 @@ Build-only private assets (StyleSharp, PerformanceSharp and SecuritySharp
 analyzers 5.6.2, Roslynator 5.1.0, MinVer 8.0.0 and the ILLink tasks) are not
 shipped to consumers. The library has no native dependencies.
 
-These commands reported no vulnerable or deprecated packages, including
+The LZ4 and hashing packages were added after the original review. These commands reported no vulnerable or deprecated packages, including
 transitive packages, on the review date:
 
 ```shell

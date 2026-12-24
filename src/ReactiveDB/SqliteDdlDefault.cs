@@ -26,7 +26,7 @@ internal static class SqliteDdlDefault
     /// <exception cref="NotSupportedException">The default is not an inert literal.</exception>
     internal static object? Read(string? sql, SqliteAffinity affinity)
     {
-        var value = sql is null ? null : ReadLiteral(sql.Trim());
+        var value = sql is null ? null : ReadLiteral(Unwrap(sql.Trim()));
         return Apply(value, affinity);
     }
 
@@ -45,6 +45,82 @@ internal static class SqliteDdlDefault
             SqliteAffinity.Integer or SqliteAffinity.Numeric or SqliteAffinity.Real => ApplyNumericAffinity(value, affinity),
             _ => value,
         };
+
+    /// <summary>Reads a schema number without extending numeric coercion of stored strings.</summary>
+    /// <param name="token">One numeric token with an optional leading sign.</param>
+    /// <returns>A signed integer or real value.</returns>
+    /// <exception cref="NotSupportedException">Invalid numeric syntax or hexadecimal overflow.</exception>
+    internal static object ReadNumericLiteral(string token)
+    {
+        var start = token is ['+' or '-', ..] ? 1 : 0;
+        var hexadecimal = token.AsSpan(start).StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+        var separated = token.Contains('_');
+        if ((hexadecimal || separated) && !SqliteDdlTokens.IsCompleteNumber(token, start))
+        {
+            throw new NotSupportedException("Only inert SQLite numeric literals are supported.");
+        }
+
+        var normalized = separated ? token.Replace("_", string.Empty, StringComparison.Ordinal) : token;
+        return hexadecimal
+            ? ReadHexadecimal(normalized.AsSpan(start), token[0] == '-') ?? throw new NotSupportedException("Invalid SQLite hexadecimal literal.")
+            : ReadNumber(normalized) ?? throw new NotSupportedException("Only inert SQLite literal defaults are supported.");
+    }
+
+    /// <summary>Recognizes a blob literal wrapper.</summary>
+    /// <param name="token">The token.</param>
+    /// <returns>Whether the token has a blob wrapper.</returns>
+    internal static bool IsBlobToken(string token) =>
+        token.Length >= BlobWrapperLength && (token[0] is 'x' or 'X') && token[1] == '\'' && token[^1] == '\'';
+
+    /// <summary>Reads a blob literal.</summary>
+    /// <param name="token">The token.</param>
+    /// <returns>The decoded bytes.</returns>
+    /// <exception cref="NotSupportedException">The blob literal is malformed.</exception>
+    internal static byte[] ReadBlob(string token)
+    {
+        try
+        {
+            return Convert.FromHexString(token.AsSpan(BlobPrefixLength, token.Length - BlobWrapperLength));
+        }
+        catch (FormatException exception)
+        {
+            throw new NotSupportedException("The SQLite blob literal is malformed.", exception);
+        }
+    }
+
+    /// <summary>Parses a signed two's-complement literal, rejecting overflow before negation.</summary>
+    /// <param name="magnitude">Unsigned token including its hexadecimal prefix.</param>
+    /// <param name="negative">Whether to apply unary minus.</param>
+    /// <returns>The signed SQLite word or null for invalid digits or overflow.</returns>
+    internal static long? ReadHexadecimal(ReadOnlySpan<char> magnitude, bool negative)
+    {
+        if (!long.TryParse(magnitude["0x".Length..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex)
+            || (negative && hex == long.MinValue))
+        {
+            return null;
+        }
+
+        return negative ? -hex : hex;
+    }
+
+    /// <summary>Removes enclosing pairs before the single-literal parser validates the entire remainder.</summary>
+    /// <param name="sql">Trimmed default declaration.</param>
+    /// <returns>One candidate literal, retaining any punctuation inside quoted values.</returns>
+    private static string Unwrap(string sql)
+    {
+        if (!sql.StartsWith('('))
+        {
+            return sql;
+        }
+
+        var remaining = sql.AsSpan();
+        while (remaining is ['(', .., ')'])
+        {
+            remaining = remaining[1..^1].Trim();
+        }
+
+        return remaining.ToString();
+    }
 
     /// <summary>Reads a complete literal token.</summary>
     /// <param name="token">The token.</param>
@@ -82,7 +158,7 @@ internal static class SqliteDdlDefault
             token = $"{token[..1]}{token[1..].TrimStart()}";
         }
 
-        return ReadNumber(token) ?? throw new NotSupportedException("Only inert SQLite literal defaults are supported.");
+        return ReadNumericLiteral(token);
     }
 
     /// <summary>Reads an escaped text literal.</summary>
@@ -116,28 +192,6 @@ internal static class SqliteDdlDefault
         }
 
         throw new NotSupportedException("The SQLite text default is unterminated.");
-    }
-
-    /// <summary>Recognizes a blob literal wrapper.</summary>
-    /// <param name="token">The token.</param>
-    /// <returns>Whether the token has a blob wrapper.</returns>
-    private static bool IsBlobToken(string token) =>
-        token.Length >= BlobWrapperLength && (token[0] is 'x' or 'X') && token[1] == '\'' && token[^1] == '\'';
-
-    /// <summary>Reads a blob literal.</summary>
-    /// <param name="token">The token.</param>
-    /// <returns>The decoded bytes.</returns>
-    /// <exception cref="NotSupportedException">The blob literal is malformed.</exception>
-    private static byte[] ReadBlob(string token)
-    {
-        try
-        {
-            return Convert.FromHexString(token.AsSpan(BlobPrefixLength, token.Length - BlobWrapperLength));
-        }
-        catch (FormatException exception)
-        {
-            throw new NotSupportedException("The SQLite blob default is malformed.", exception);
-        }
     }
 
     /// <summary>Applies numeric storage affinity.</summary>

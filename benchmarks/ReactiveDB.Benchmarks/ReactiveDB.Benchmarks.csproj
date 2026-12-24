@@ -4,7 +4,10 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../samples/Smoke/SqliteConstraintFixture.cs" Link="SqliteConstraintFixture.cs" />
     <Compile Include="../../samples/Smoke/SqliteRelationalFixture.cs" Link="SqliteRelationalFixture.cs" />
+    <Compile Include="../../samples/Smoke/SqliteFunctionFixture.cs" Link="SqliteFunctionFixture.cs" />
+    <Compile Include="../../samples/Smoke/SqliteNullGuardFixture.cs" Link="SqliteNullGuardFixture.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/RecordingCommand.cs" Link="RecordingCommand.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/RecordingConnection.cs" Link="RecordingConnection.cs" />
     <Compile Include="../../tests/ReactiveDB.Tests/RecordingParameter.cs" Link="RecordingParameter.cs" />
@@ -26,6 +29,8 @@
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.PostgreSql/ReactiveDB.PostgreSql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.SqlServer/ReactiveDB.SqlServer.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Relational/ReactiveDB.Relational.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Sqlite/ReactiveDB.Sqlite.csproj" />
   </ItemGroup>

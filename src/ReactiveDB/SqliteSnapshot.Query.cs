@@ -72,8 +72,8 @@ public sealed partial class SqliteSnapshot
         var binding = SqliteScanBinding.Bind(sql);
         var entry = await ResolveTableAsync(binding.Table, cancellationToken).ConfigureAwait(false);
         var info = SqliteLogicalRow.Describe(entry);
-        var readers = SqliteGeneratedPlan.Bind(info);
-        var columns = new Dictionary<string, Func<SqliteLogicalRow, object?>>(info.Columns.Count, StringComparer.OrdinalIgnoreCase);
+        var readers = SqliteGeneratedPlan.Bind(info, CaptureFunctions(cancellationToken));
+        var columns = new Dictionary<string, Func<SqliteLogicalRow, object?>>(info.Columns.Count, SqliteNameComparer.Instance);
         foreach (var column in info.Columns)
         {
             columns.Add(column.Name, readers is null ? row => row.Read(column) : readers[column.Ordinal]);
@@ -84,6 +84,26 @@ public sealed partial class SqliteSnapshot
         {
             yield return row;
         }
+    }
+
+    /// <summary>Materializes one selected row in declaration order using the scan's prebound readers.</summary>
+    /// <param name="info">Owning schema.</param>
+    /// <param name="readers">Generated field readers, when required.</param>
+    /// <param name="row">Logical source record.</param>
+    /// <returns>Independent named values.</returns>
+    private static Dictionary<string, object?> ProjectNamedRow(
+        SqliteTableInfo info,
+        Func<SqliteLogicalRow, object?>[]? readers,
+        SqliteLogicalRow row)
+    {
+        var values = new Dictionary<string, object?>(info.Columns.Count, SqliteNameComparer.Instance);
+        for (var index = 0; index < info.Columns.Count; index++)
+        {
+            var column = info.Columns[index];
+            values.Add(column.Name, readers is null ? row.Read(column) : readers[index](row));
+        }
+
+        return values;
     }
 
     /// <summary>Maps each record to its declared column names.</summary>
@@ -104,17 +124,10 @@ public sealed partial class SqliteSnapshot
             throw new NotSupportedException("Cannot seek by rowid on a WITHOUT ROWID table.");
         }
 
-        var readers = SqliteGeneratedPlan.Bind(info);
+        var readers = SqliteGeneratedPlan.Bind(info, CaptureFunctions(cancellationToken));
         await foreach (var row in ReadLogicalRowsAsync(entry.RootPage, info, cancellationToken, range).ConfigureAwait(false))
         {
-            var values = new Dictionary<string, object?>(info.Columns.Count, StringComparer.OrdinalIgnoreCase);
-            for (var index = 0; index < info.Columns.Count; index++)
-            {
-                var column = info.Columns[index];
-                values.Add(column.Name, readers is null ? row.Read(column) : readers[index](row));
-            }
-
-            yield return values;
+            yield return ProjectNamedRow(info, readers, row);
         }
     }
 

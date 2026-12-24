@@ -29,7 +29,9 @@ long written = await ArrowIpc.WriteFileAsync(window, output, token);
 Console.WriteLine(written);
 ```
 
-This example skips the first row of the first batch and assumes the stream contains at least one batch. Column names, order and logical types are retained. Dictionary indices are expanded to plain values and their output columns allow nulls because dictionary values may be null. Other columns retain schema nullability. Custom metadata and original dictionary encoding are not exported.
+This example skips the first row of the first batch and assumes the stream contains at least one batch. Column names, order and logical types are retained. The default writers expand dictionary indices to plain values and their output columns allow nulls because dictionary values may be null. Other columns retain schema nullability. Custom metadata and original dictionary encoding are not exported.
+
+Use `ArrowIpc.WriteDictionaryStreamAsync(batch, encoding, destination, token)` or `ArrowIpc.WriteDictionaryFileAsync(batch, encoding, destination, token)` to rebuild dictionaries for selected columns. Configure `encoding` with `ArrowDictionaryEncoding(columns, maxEntriesPerColumn, compression)`. Values are assigned in first-occurrence order per selected column and later additions are emitted as deltas. See [dictionary writing](ArrowDictionaryWriting.md) for details.
 
 Managed batch and slice exports retain the `LargeBinary`, `LargeUtf8` and `FixedSizeBinary` physical layouts, including the fixed byte width and zero width. Row writes using a schema of .NET `Type` values map `byte[]` to ordinary `Binary` and `string` to ordinary `Utf8`.
 

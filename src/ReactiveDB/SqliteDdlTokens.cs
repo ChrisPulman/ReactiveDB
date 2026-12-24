@@ -83,6 +83,13 @@ internal static class SqliteDdlTokens
         return token;
     }
 
+    /// <summary>Validates one unsigned numeric token without accepting trailing SQL.</summary>
+    /// <param name="sql">Signed or unsigned literal.</param>
+    /// <param name="start">Offset after the optional sign.</param>
+    /// <returns>Whether the numeric token consumes all remaining characters.</returns>
+    internal static bool IsCompleteNumber(string sql, int start) =>
+        start < sql.Length && IsNumberStart(sql, start) && NumberEnd(sql, start) == sql.Length;
+
     /// <summary>Decodes a delimited identifier.</summary>
     /// <param name="token">The raw identifier.</param>
     /// <returns>The decoded identifier.</returns>
@@ -186,7 +193,7 @@ internal static class SqliteDdlTokens
     private static int TokenEnd(string sql, int index)
     {
         var current = sql[index];
-        if (sql.AsSpan(index).StartsWith("||", StringComparison.Ordinal))
+        if (sql.AsSpan(index) is ['|', '|', ..] or ['<', '<', ..] or ['>', '>', ..])
         {
             return index + "||".Length;
         }
@@ -227,12 +234,17 @@ internal static class SqliteDdlTokens
     private static bool IsNumberStart(string sql, int index) =>
         char.IsAsciiDigit(sql[index]) || (sql[index] == '.' && index + 1 < sql.Length && char.IsAsciiDigit(sql[index + 1]));
 
-    /// <summary>Consumes a decimal number and optional exponent.</summary>
+    /// <summary>Consumes a hexadecimal integer or decimal number with an optional exponent.</summary>
     /// <param name="sql">The declaration.</param>
     /// <param name="index">The number start.</param>
     /// <returns>The number end.</returns>
     private static int NumberEnd(string sql, int index)
     {
+        if (sql.AsSpan(index) is ['0', 'x' or 'X', ..])
+        {
+            return DigitsEnd(sql, index + "0x".Length, true);
+        }
+
         index = DigitsEnd(sql, index);
         if (index < sql.Length && sql[index] == '.')
         {
@@ -258,18 +270,26 @@ internal static class SqliteDdlTokens
         return end == exponent ? index : end;
     }
 
-    /// <summary>Consumes ASCII decimal digits.</summary>
+    /// <summary>Consumes digits and single digit separators within a numeric literal.</summary>
     /// <param name="sql">The declaration.</param>
-    /// <param name="index">The starting position.</param>
-    /// <returns>The first nondigit position.</returns>
-    private static int DigitsEnd(string sql, int index)
+    /// <param name="index">Start of the digit sequence.</param>
+    /// <param name="hex">Whether hexadecimal digits are allowed.</param>
+    /// <returns>Position following the last valid digit.</returns>
+    private static int DigitsEnd(string sql, int index, bool hex = false)
     {
-        while (index < sql.Length && char.IsAsciiDigit(sql[index]))
+        var cursor = index;
+        while (cursor < sql.Length)
         {
-            index++;
+            var next = sql[cursor] == '_' && cursor > index ? cursor + 1 : cursor;
+            if (next == sql.Length || !(hex ? char.IsAsciiHexDigit(sql[next]) : char.IsAsciiDigit(sql[next])))
+            {
+                break;
+            }
+
+            cursor = next + 1;
         }
 
-        return index;
+        return cursor;
     }
 
     /// <summary>Consumes a quoted token and doubled closing delimiters.</summary>

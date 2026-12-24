@@ -30,7 +30,7 @@ The reader rejects duplicate ZIP parts, more than 4,096 package entries and more
 
 ## Multiple worksheets
 
-`WriteSheetsAsync` writes an ordered list of `ExcelWorksheet` records, each pairing a sheet name with an `IAsyncEnumerable<object?[]>` row source. It accepts 1 through 4,092 worksheets. Names must follow the sheet-name rules below and be unique under ordinal case-insensitive comparison. The writer validates and snapshots the worksheet definitions before writing, then consumes each row source in order. It does not buffer every row.
+`WriteSheetsAsync` writes an ordered list of `ExcelWorksheet` records, each pairing a sheet name with an `IAsyncEnumerable<object?[]>` row source. It accepts 1 through 4,092 plain worksheets. For [structured tables](ExcelTables.md), each table consumes two additional package entries. Names must follow the sheet-name rules below and be unique under ordinal case-insensitive comparison. The writer validates and snapshots the worksheet definitions before writing, then consumes each row source in order. It does not buffer every row.
 
 `ReadSheetNamesAsync` returns the names in workbook order without reading worksheet contents. `ReadAllAsync` returns `IAsyncEnumerable<ExcelSheetRow>`, where each row has a `SheetName` and a `Values` array. It yields physical rows in workbook order and supports shared strings. Empty sheets appear in name discovery but produce no rows. Both APIs validate the complete workbook sheet metadata and relationships before discovery completes or the first row is yielded. Invalid metadata can therefore fail an all-sheet read even if an earlier worksheet is valid.
 
@@ -182,7 +182,7 @@ public static class TypedExcelExample
 }
 ```
 
-Typed writing rejects `DateTimeOffset`, UTC or local `DateTime`, dates before 1900-01-01 and negative durations with `ArgumentException`. Typed multi-sheet output supports 1 through 4,091 worksheets, because its styles occupy an additional package entry. The existing non-typed multi-sheet limit remains 4,092.
+Typed writing rejects `DateTimeOffset`, UTC or local `DateTime`, dates before 1900-01-01 and negative durations with `ArgumentException`. Without tables, typed multi-sheet output supports 1 through 4,091 worksheets, because its styles occupy an additional package entry. The existing non-typed multi-sheet limit remains 4,092.
 
 Typed scans look for `xl/styles.xml` and use the cell's `s` index into `cellXfs`. The reader recognizes built-in date and time formats 14–22 and 45–47. For custom formats it examines the first section, ignoring quoted and escaped literals. Bracketed hour, minute and second fields indicate elapsed time. The reader does not evaluate conditional sections or apply inherited row and column formatting. Unrecognized format IDs retain numeric values.
 
@@ -190,13 +190,17 @@ Typed reading supports the [1900 and 1904 workbook date systems](https://support
 
 ## Limits and failures
 
-A worksheet supports at most 1,048,576 rows and 16,384 columns per row. Multi-sheet output supports 1 through 4,092 worksheets with names unique ignoring case. Sheet names must contain a non-whitespace character and 1 through 31 UTF-16 code units, must contain valid XML characters, must exclude tabs, line breaks and `[]:*?/\` and must not begin or end with an apostrophe. Cell text must contain valid XML characters and no more than 32,767 UTF-16 code units. Unsupported CLR values, invalid text, non-finite floating-point values and exceeded limits are rejected.
+A worksheet supports at most 1,048,576 rows and 16,384 columns per row. Sheet names must be unique ignoring case. The worksheet count plus twice the number of tables cannot exceed 4,092 for plain output or 4,091 for typed output. Generated headers count toward the row limit. Sheet names must contain a non-whitespace character and 1 through 31 UTF-16 code units, must contain valid XML characters, must exclude tabs, line breaks and `[]:*?/\` and must not begin or end with an apostrophe. Cell text must contain valid XML characters and no more than 32,767 UTF-16 code units. Unsupported CLR values, invalid text, non-finite floating-point values and exceeded limits are rejected.
 
 Cancellation, source enumeration failures and output failures can occur after bytes have been written. Discard the partial output after any exception or cancellation. Successful completion of the awaited write is required before publishing or reading the workbook. The writer does not roll back destination bytes.
 
 ## Measuring export
 
 Run `dotnet run -c Release -f net10.0 --project benchmarks/ReactiveDB.Benchmarks -- --filter '*ExcelExportBenchmarks*' --inProcess --warmupCount 3 --iterationCount 6`. Setup checks the decoded values of all 4,096 rows. The benchmark writes five columns of prepared telemetry to a fresh memory stream and includes ZIP compression and finalization. A Windows x64 .NET 10 run averaged 1.031 ms and allocated 226.63 KB per workbook. Disk and network latency are outside this measurement.
+
+## Reading a structured table
+
+Use `ReadTablesAsync` to discover tables by their workbook display names. Stream data rows with `ReadTableAsync` or `ReadTableTypedAsync`. These methods use the table's declared bounds and exclude header and totals rows. See [structured table discovery and streaming](ExcelTables.md) for examples, validation and limitations.
 
 ## Reading a rectangle
 

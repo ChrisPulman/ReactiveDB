@@ -15,7 +15,7 @@ public sealed class QuerySliceTests
         var snapshot = new Database().Current;
         string[] suffixes =
         [
-            "LIMIT 100.000000000000000000000000000001%", "LIMIT 99.999999999999999999999999999999%",
+            "LIMIT 100.000000000000000000000000000001%",
             "LIMIT -1", "LIMIT 1.5", "LIMIT 2147483648", "LIMIT 999999999999999999999999999999",
             "OFFSET -1", "OFFSET 1.5", "OFFSET 2147483648", "OFFSET 999999999999999999999999999999",
             "FETCH FIRST -1 ROW ONLY", "FETCH FIRST 1.5 ROW ONLY", "FETCH FIRST 2147483648 ROWS ONLY",
@@ -33,6 +33,7 @@ public sealed class QuerySliceTests
     [Test]
     public async Task BoundsAndZeroLimit()
     {
+        await GroupingAssertions.CheckAsync("SELECT i FROM range(2) t(i) LIMIT 99.999999999999999999999999999999%", [[0L]]);
         await GroupingAssertions.CheckAsync("SELECT i FROM range(2) t(i) LIMIT 100.000%", [[0L], [1L]]);
         await GroupingAssertions.CheckAsync("SELECT i FROM range(2) t(i) LIMIT 2147483647", [[0L], [1L]]);
         await GroupingAssertions.CheckAsync("SELECT i FROM range(2) t(i) OFFSET 2147483647", []);

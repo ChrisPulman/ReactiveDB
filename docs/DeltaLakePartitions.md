@@ -44,4 +44,6 @@ Dates map to `DateOnly` and timestamps map to `DateTime`. A timestamp with a `Z`
 
 ## Scope and resource access
 
+To inspect retained log versions without loading a snapshot, use the [Delta Lake history APIs](DeltaLakeHistory.md).
+
 The reader supports Parquet tables using legacy Delta reader protocol version 1 with writer versions 1 through 6, or writer version 7 with writer features that do not require reader support. The `timestamp_ntz` type requires reader version 3 and writer version 7, with `timestampNtz` listed in both `readerFeatures` and `writerFeatures`. Other reader features and deletion vectors are unsupported. The reader needs the JSON log history from version zero and does not read checkpoint-only histories. The reader rejects unsafe relative data paths, but the application must still restrict the resolver to trusted table roots and validate resolved paths, encoded components, symbolic links and redirects. Enforce cancellation and resource limits in the resolver.

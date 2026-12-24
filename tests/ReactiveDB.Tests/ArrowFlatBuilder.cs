@@ -260,6 +260,17 @@ internal sealed class ArrowFlatBuilder
                     break;
                 }
 
+            case ReadOnlyMemory<long> counts:
+                {
+                    Write(BitConverter.GetBytes(counts.Length));
+                    foreach (var number in counts.Span)
+                    {
+                        Write(BitConverter.GetBytes(number));
+                    }
+
+                    break;
+                }
+
             case long[] pairs:
                 {
                     Write(BitConverter.GetBytes(pairs.Length / EntrySize));

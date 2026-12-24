@@ -11,23 +11,30 @@ internal static class SqliteImportCatalog
     /// <param name="source">Source snapshot.</param>
     /// <param name="tables">Requested names, or an empty list for every user table.</param>
     /// <param name="token">Catalog enumeration cancellation.</param>
-    /// <returns>The selected catalog entries.</returns>
+    /// <returns>Selected tables and explicit index candidates in catalog order.</returns>
     /// <exception cref="ArgumentException">A requested name is duplicated.</exception>
     /// <exception cref="InvalidDataException">Names are unknown or catalog table names are ambiguous.</exception>
     /// <exception cref="NotSupportedException">A selected table has no physical storage.</exception>
     /// <exception cref="InvalidOperationException">No user tables are selected.</exception>
-    internal static async ValueTask<SqliteSchemaEntry[]> SelectAsync(SqliteSnapshot source, IReadOnlyList<string> tables, CancellationToken token)
+    internal static async ValueTask<(SqliteSchemaEntry[] Tables, List<SqliteSchemaEntry> Indexes)> SelectAsync(SqliteSnapshot source, IReadOnlyList<string> tables, CancellationToken token)
     {
         var requested = Requests(tables);
         var all = requested.Count == 0;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var selected = new List<SqliteSchemaEntry>();
+        var indexes = new List<SqliteSchemaEntry>();
         var cursor = source.ReadSchemaAsync(token).GetAsyncEnumerator(token);
         try
         {
             while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
                 var entry = cursor.Current;
+                if (entry.Sql is not null && entry.Type.Equals("index", StringComparison.OrdinalIgnoreCase))
+                {
+                    indexes.Add(entry);
+                    continue;
+                }
+
                 if (!IsUserTable(entry))
                 {
                     continue;
@@ -62,7 +69,7 @@ internal static class SqliteImportCatalog
             throw new InvalidOperationException("No SQLite user tables were selected for import.");
         }
 
-        return selected.ToArray();
+        return (selected.ToArray(), indexes);
     }
 
     /// <summary>Collects requested names with SQLite case-insensitive matching.</summary>

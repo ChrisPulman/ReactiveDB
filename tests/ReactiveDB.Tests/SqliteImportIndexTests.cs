@@ -38,6 +38,8 @@ public sealed class SqliteImportIndexTests
     /// <param name="expectedUnique">Whether the index is unique.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments("CREATE INDEX ix ON items (((a COLLATE NOCASE) COLLATE BINARY), ((b)) DESC)", "a|b", false)]
+    [Arguments("CREATE INDEX ix ON items (([NULL]))", "NULL", false)]
     [Arguments(BasicSql, "a", false)]
     [Arguments("create unique index if not exists IX on ITEMS (a desc, b asc);", "a|b", true)]
     [Arguments("CREATE INDEX ix ON items (a COLLATE BINARY, b COLLATE binary DESC, c ASC)", "a|b|c", false)]
@@ -50,6 +52,17 @@ public sealed class SqliteImportIndexTests
         await Assert.That(accepted).IsTrue();
         await Assert.That(string.Join('|', columns)).IsEqualTo(expected);
         await Assert.That(unique).IsEqualTo(expectedUnique);
+    }
+
+    /// <summary>Rejects excessive grouping without recursive stack growth.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ExcessiveGrouping()
+    {
+        const int depth = SqliteFunctionScope.MaximumNodes + 1;
+        var sql = $"CREATE INDEX ix ON items ({new string('(', depth)}a{new string(')', depth)})";
+        var entry = new SqliteSchemaEntry(IndexType, IndexName, TableName, 1, sql);
+        await Assert.That(SqliteImportIndex.TryRead(entry, out _, out _)).IsFalse();
     }
 
     /// <summary>Catalog names and type are matched independently of case.</summary>
@@ -68,6 +81,10 @@ public sealed class SqliteImportIndexTests
     /// <param name="sql">Unsupported or malformed index definition.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments("CREATE INDEX ix ON items ((NULL))")]
+    [Arguments("CREATE INDEX ix ON items ((a COLLATE BINARY) COLLATE NOCASE)")]
+    [Arguments("CREATE INDEX ix ON items (((a + 1)))")]
+    [Arguments("CREATE INDEX ix ON items ((a)")]
     [Arguments("")]
     [Arguments("CREATE INDEX ix ON items ()")]
     [Arguments("CREATE INDEX ix ON items (a,)")]

@@ -132,13 +132,34 @@ public sealed class ArrowIpcTests
         await Assert.That(rows[0]["big"]).IsEqualTo("z");
     }
 
+    /// <summary>Reads the first independent primitive batch with per-buffer compression.</summary>
+    /// <param name="fixture">Independently encoded IPC stream.</param>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    [Arguments("zstd.arrows")]
+    [Arguments("lz4.arrows")]
+    public async Task ReadsIndependentCompressedStream(string fixture)
+    {
+        await using var stream = new MemoryStream(await ReadFixtureAsync(fixture));
+        var rows = await ReadAllAsync(stream, CancellationToken.None);
+        var expected = Expected();
+        await Assert.That(rows.Count).IsEqualTo(FirstRows);
+        for (var row = 0; row < rows.Count; row++)
+        {
+            await Assert.That(rows[row].Keys.SequenceEqual(Names)).IsTrue();
+            for (var column = 0; column < Names.Length; column++)
+            {
+                await Assert.That(rows[row][Names[column]]).IsEqualTo(expected[row][column]);
+            }
+        }
+    }
+
     /// <summary>Rejects valid Arrow features outside the supported subset with explicit errors.</summary>
     /// <param name="name">Fixture name.</param>
     /// <param name="message">Expected message fragment.</param>
     /// <returns>The assertion task.</returns>
     [Test]
     [Arguments("primitives.arrow", "file format")]
-    [Arguments("zstd.arrows", "Compressed")]
     public async Task RejectsUnsupportedFeatures(string name, string message)
     {
         await using var stream = new MemoryStream(await ReadFixtureAsync(name));

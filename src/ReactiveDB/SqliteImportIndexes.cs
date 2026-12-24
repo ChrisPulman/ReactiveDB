@@ -7,37 +7,69 @@ namespace ReactiveDB;
 /// <summary>Builds supported explicit SQLite indexes on detached imported tables.</summary>
 internal static class SqliteImportIndexes
 {
-    /// <summary>Scans the schema once and builds indexes only for selected, fully loaded tables.</summary>
+    /// <summary>Plans selected tables and explicit indexes in one catalog pass.</summary>
     /// <param name="source">Caller-owned snapshot.</param>
-    /// <param name="targets">Loaded tables and unsupported column collations by source name.</param>
-    /// <param name="token">Cancellation during enumeration and index construction.</param>
-    /// <returns>Completion of all supported index builds.</returns>
-    internal static async ValueTask ApplyAsync(SqliteSnapshot source, Dictionary<string, (SqlTable Table, HashSet<string>? NonBinary)> targets, CancellationToken token)
+    /// <param name="tables">Selected tables, or empty for all user tables.</param>
+    /// <param name="indexMode">Policy for unsupported indexes.</param>
+    /// <param name="token">Cancellation during catalog inspection.</param>
+    /// <returns>Selected entries, their plans and explicit index definitions.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The requested mode is unknown.</exception>
+    /// <exception cref="NotSupportedException">A required index cannot be reproduced.</exception>
+    internal static async ValueTask<(SqliteSchemaEntry[] Entries, Dictionary<string, SqliteImportPlan> Plans, List<(SqliteSchemaEntry Entry, string[] Columns, bool Unique)> Indexes)> PlanAsync(
+        SqliteSnapshot source,
+        IReadOnlyList<string> tables,
+        SqliteIndexImportMode indexMode,
+        CancellationToken token)
     {
-        var cursor = source.ReadSchemaAsync(token).GetAsyncEnumerator(token);
-        try
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(tables);
+        if (indexMode is not (SqliteIndexImportMode.Supported or SqliteIndexImportMode.RequireAll))
         {
-            while (await cursor.MoveNextAsync().ConfigureAwait(false))
-            {
-                var entry = cursor.Current;
-                token.ThrowIfCancellationRequested();
-                if (!entry.Type.Equals("index", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (!targets.TryGetValue(entry.TableName, out var target)
-                    || !SqliteImportIndex.TryRead(entry, out var columns, out var unique, target.NonBinary))
-                {
-                    continue;
-                }
-
-                target.Table.AddIndex(entry.Name, columns, unique, token);
-            }
+            throw new ArgumentOutOfRangeException(nameof(indexMode));
         }
-        finally
+
+        token.ThrowIfCancellationRequested();
+        var (entries, candidates) = await SqliteImportCatalog.SelectAsync(source, tables, token).ConfigureAwait(false);
+        var plans = new Dictionary<string, SqliteImportPlan>(entries.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var table in entries)
         {
-            await cursor.DisposeAsync().ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            plans.Add(table.Name, new(table));
+        }
+
+        var indexes = new List<(SqliteSchemaEntry Entry, string[] Columns, bool Unique)>();
+        foreach (var entry in candidates)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!plans.TryGetValue(entry.TableName, out var plan))
+            {
+                continue;
+            }
+
+            if (!SqliteImportIndex.TryRead(entry, out var columns, out var unique, plan.NonBinary, plan.Info) && indexMode == SqliteIndexImportMode.RequireAll)
+            {
+                throw new NotSupportedException($"Cannot rebuild SQLite index '{entry.Name}' on '{entry.TableName}'.");
+            }
+
+            indexes.Add((entry, columns, unique));
+        }
+
+        return (entries, plans, indexes);
+    }
+
+    /// <summary>Builds supported indexes before restoring foreign keys.</summary>
+    /// <param name="indexes">Preflight results.</param>
+    /// <param name="targets">Loaded detached tables.</param>
+    /// <param name="token">Cancellation during construction.</param>
+    internal static void Apply(List<(SqliteSchemaEntry Entry, string[] Columns, bool Unique)> indexes, Dictionary<string, SqlTable> targets, CancellationToken token)
+    {
+        foreach (var (entry, columns, unique) in indexes)
+        {
+            token.ThrowIfCancellationRequested();
+            if (columns.Length != 0)
+            {
+                targets[entry.TableName].AddIndex(entry.Name, columns, unique, token);
+            }
         }
     }
 

@@ -20,6 +20,9 @@ public static partial class ArrowIpc
         /// <summary>Decoded cells left.</summary>
         private long _cells = limits?.MaxCells ?? long.MaxValue;
 
+        /// <summary>Decoded bytes left for compressed batches.</summary>
+        private long _decodedBytes = limits?.MaxDecodedBytes ?? long.MaxValue;
+
         /// <summary>Expected lengths for the current file block, absent in streaming mode.</summary>
         private (int Metadata, long Body)? _block;
 
@@ -63,6 +66,19 @@ public static partial class ArrowIpc
             }
 
             _bytes -= count;
+        }
+
+        /// <summary>Reserves decoded bytes from a compressed batch before allocation.</summary>
+        /// <param name="count">Decoded byte count, including uncompressed fallback buffers.</param>
+        /// <exception cref="InvalidDataException">The count is invalid or exceeds the decoded byte limit.</exception>
+        internal void ConsumeDecoded(int count)
+        {
+            if (count > _decodedBytes)
+            {
+                throw new InvalidDataException("Arrow batch exceeds the decoded byte limit.");
+            }
+
+            _decodedBytes -= count;
         }
 
         /// <summary>Checks the metadata extent against both framing and caller limits.</summary>

@@ -89,6 +89,9 @@ public sealed class ParquetBloomFilter
         _bytes = new byte[byteCount];
     }
 
+    /// <summary>Gets the owned serialized blocks for internal writing.</summary>
+    internal ReadOnlyMemory<byte> Blocks => _bytes;
+
     /// <summary>Reads serialized little endian blocks, without a Thrift header.</summary>
     /// <param name="blocks">Raw blocks.</param>
     /// <returns>An independently owned filter.</returns>
@@ -109,13 +112,7 @@ public sealed class ParquetBloomFilter
     public void Add(byte[] value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        var hash = Hash(value);
-        var offset = (int)(((hash >> BlockSize) * (ulong)(_bytes.Length / BlockSize)) >> BlockSize) * BlockSize;
-        for (var i = 0; i < BitsPerByte; i++)
-        {
-            var bit = unchecked((uint)hash * Salts[i]) >> MaskShift;
-            _bytes[offset + (i * WordBytes) + (int)(bit / BitsPerByte)] |= (byte)(1 << (int)(bit % BitsPerByte));
-        }
+        AddPhysical(value);
     }
 
     /// <summary>Tests membership. A positive result may be a false positive.</summary>
@@ -125,11 +122,27 @@ public sealed class ParquetBloomFilter
     {
         ArgumentNullException.ThrowIfNull(value);
         var hash = Hash(value);
-        var offset = (int)(((hash >> BlockSize) * (ulong)(_bytes.Length / BlockSize)) >> BlockSize) * BlockSize;
+        var offset = BlockOffset(hash, _bytes.Length);
+        return BlockContains(_bytes.AsSpan(offset, BlockSize), hash);
+    }
+
+    /// <summary>Calculates the byte offset of the block selected by a hash.</summary>
+    /// <param name="hash">Hash of the physical value.</param>
+    /// <param name="byteCount">Validated serialized filter size.</param>
+    /// <returns>Byte offset of the selected block.</returns>
+    internal static int BlockOffset(ulong hash, int byteCount) =>
+        (int)(((hash >> BlockSize) * (ulong)(byteCount / BlockSize)) >> BlockSize) * BlockSize;
+
+    /// <summary>Tests whether a single serialized block may contain a hashed value.</summary>
+    /// <param name="block">One serialized 32-byte block.</param>
+    /// <param name="hash">Hash of the physical value.</param>
+    /// <returns>Whether every required bit is present.</returns>
+    internal static bool BlockContains(ReadOnlySpan<byte> block, ulong hash)
+    {
         for (var i = 0; i < BitsPerByte; i++)
         {
             var bit = unchecked((uint)hash * Salts[i]) >> MaskShift;
-            if ((_bytes[offset + (i * WordBytes) + (int)(bit / BitsPerByte)] & (1 << (int)(bit % BitsPerByte))) == 0)
+            if ((block[(i * WordBytes) + (int)(bit / BitsPerByte)] & (1 << (int)(bit % BitsPerByte))) == 0)
             {
                 return false;
             }
@@ -141,7 +154,7 @@ public sealed class ParquetBloomFilter
     /// <summary>Computes XXH64 with seed zero.</summary>
     /// <param name="data">Physical bytes.</param>
     /// <returns>Hash.</returns>
-    private static ulong Hash(ReadOnlySpan<byte> data)
+    internal static ulong Hash(ReadOnlySpan<byte> data)
     {
         static ulong Rotate(ulong x, int n) => System.Numerics.BitOperations.RotateLeft(x, n);
         static ulong Round(ulong a, ulong b) => unchecked(System.Numerics.BitOperations.RotateLeft(a + (b * Prime2), RoundRotation) * Prime1);
@@ -199,6 +212,19 @@ public sealed class ParquetBloomFilter
             h ^= h >> MiddleAvalancheShift;
             h *= Prime3;
             return h ^ (h >> BlockSize);
+        }
+    }
+
+    /// <summary>Adds a value encoded in Parquet physical format.</summary>
+    /// <param name="value">Physical value bytes.</param>
+    internal void AddPhysical(ReadOnlySpan<byte> value)
+    {
+        var hash = Hash(value);
+        var offset = BlockOffset(hash, _bytes.Length);
+        for (var i = 0; i < BitsPerByte; i++)
+        {
+            var bit = unchecked((uint)hash * Salts[i]) >> MaskShift;
+            _bytes[offset + (i * WordBytes) + (int)(bit / BitsPerByte)] |= (byte)(1 << (int)(bit % BitsPerByte));
         }
     }
 }

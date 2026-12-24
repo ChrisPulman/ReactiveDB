@@ -40,10 +40,11 @@ public sealed class SqliteTableInfo
     /// <summary>Parses a table definition.</summary>
     /// <param name="sql">Table definition SQL.</param>
     /// <param name="keys">Optional import constraint collector.</param>
+    /// <param name="automatic">Optional automatic-index constraint collector.</param>
     /// <returns>The table metadata.</returns>
-    internal static SqliteTableInfo Parse(string sql, SqliteImportKeys? keys = null)
+    internal static SqliteTableInfo Parse(string sql, SqliteImportKeys? keys = null, SqliteAutoIndex? automatic = null)
     {
-        var table = SqliteDdlTable.Parse(sql, keys);
+        var table = SqliteDdlTable.Parse(sql, keys, automatic);
         ValidateGenerated(table);
         var keyPositions = ParseKeys(table);
         return new(table.Name, CreateColumns(table, keyPositions), table.WithoutRowId, table.Strict);
@@ -71,7 +72,7 @@ public sealed class SqliteTableInfo
     /// <exception cref="InvalidDataException">Invalid column or primary key declaration.</exception>
     private static Dictionary<string, int> ParseKeys(SqliteDdlTable table)
     {
-        var positions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var positions = new Dictionary<string, int>(SqliteNameComparer.Instance);
         var keys = new List<string>();
         for (var i = 0; i < table.Columns.Length; i++)
         {
@@ -104,7 +105,7 @@ public sealed class SqliteTableInfo
     /// <exception cref="InvalidDataException">An unknown, duplicate or required key is invalid.</exception>
     private static Dictionary<string, int> ResolveKeys(SqliteDdlTable table, Dictionary<string, int> positions, List<string> keys)
     {
-        var keyPositions = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var keyPositions = new Dictionary<string, int>(SqliteNameComparer.Instance);
         for (var i = 0; i < keys.Count; i++)
         {
             if (!positions.ContainsKey(keys[i]) || !keyPositions.TryAdd(keys[i], i + 1))

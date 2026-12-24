@@ -16,12 +16,14 @@ internal static class SqliteChecks
 #endif
 #if FULL_RELEASE
         if (!await LiveScanChecks.VerifyAsync().ConfigureAwait(false)
+            || !await RelationalScalarChecks.VerifyAsync().ConfigureAwait(false)
             || !await RelationalResultsChecks.VerifyAsync().ConfigureAwait(false))
         {
             return false;
         }
 #endif
         return await SqliteIndexChecks.VerifyAsync().ConfigureAwait(false)
+            && await SqliteIndexChecks.VerifyConstraintAsync().ConfigureAwait(false)
             && await SqliteWalChecks.VerifyAsync().ConfigureAwait(false);
     }
 }

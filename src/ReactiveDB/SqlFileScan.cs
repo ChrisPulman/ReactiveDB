@@ -11,7 +11,8 @@ namespace ReactiveDB;
 /// <param name="function">Normalized reader name.</param>
 /// <param name="options">Bound reader arguments.</param>
 /// <param name="limits">Host-controlled materialization limits.</param>
-internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileOptions options, FileQueryOptions limits)
+/// <param name="predicate">Normalized query for optional physical row-group elimination.</param>
+internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileOptions options, FileQueryOptions limits, string predicate = "")
 {
     /// <summary>Text output declaration.</summary>
     private const string TextType = "VARCHAR";
@@ -44,6 +45,13 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
 
         return await BindTablesAsync(paths, token).ConfigureAwait(false);
     }
+
+    /// <summary>Checks column identities and declarations before any union conversions.</summary>
+    /// <param name="first">First physical layout.</param>
+    /// <param name="next">Another physical layout.</param>
+    /// <returns>Whether both layouts agree.</returns>
+    private static bool SameLayout(SqlFileData first, SqlFileData next) =>
+        first.Names.AsSpan().SequenceEqual(next.Names) && first.Types.AsSpan().SequenceEqual(next.Types);
 
     /// <summary>Rejects settings incompatible with the selected reader.</summary>
     /// <exception cref="FormatException">An option does not apply.</exception>
@@ -92,12 +100,26 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     private async ValueTask<SqlFileData> BindTablesAsync(string[] paths, CancellationToken token)
     {
         var inputs = new SqlFileData[paths.Length];
+        var sql = predicate;
+        for (var index = 0; index < paths.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            var schema = await SchemaAsync(paths[index], token).ConfigureAwait(false);
+            inputs[index] = schema;
+
+            // A union can convert values before SQL comparison. Only prune across identical physical layouts.
+            if (sql.Length != 0 && index != 0 && !SameLayout(inputs[0], schema))
+            {
+                sql = string.Empty;
+            }
+        }
+
         for (var index = 0; index < paths.Length; index++)
         {
             token.ThrowIfCancellationRequested();
             var path = paths[index];
-            var schema = await SchemaAsync(path, token).ConfigureAwait(false);
-            var data = schema with { Rows = Read(path, schema, token) };
+            var schema = inputs[index];
+            var data = schema with { Rows = Read(path, schema, sql, token) };
             inputs[index] = SqlFileMetadata.Append(data, Relative(path), options, token);
         }
 
@@ -158,8 +180,9 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     /// <param name="path">Canonical input path.</param>
     /// <param name="token">Query cancellation.</param>
     /// <param name="known">Types captured during discovery of a compressed source.</param>
+    /// <param name="sql">Normalized physical scan query.</param>
     /// <returns>Ordered fields and an optional data stream.</returns>
-    private ValueTask<SqlFileData> DecodeAsync(Stream stream, bool schemaOnly, string path, CancellationToken token, string?[]? known = null) => function switch
+    private ValueTask<SqlFileData> DecodeAsync(Stream stream, bool schemaOnly, string path, CancellationToken token, string?[]? known = null, string sql = "") => function switch
     {
         "read_csv" or "read_csv_auto" => SqlFileCsv.ReadAsync(
             stream,
@@ -168,7 +191,7 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
             schemaOnly,
             schemaOnly ? null : limits.CsvRejected,
             !schemaOnly && limits.CsvRejected is not null ? Relative(path) : null),
-        "read_parquet" or "parquet_scan" => SqlFileParquet.ReadAsync(stream, token),
+        "read_parquet" or "parquet_scan" => SqlFileParquet.ReadAsync(stream, token, sql, limits.ParquetScan),
         "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, function == "read_ndjson_objects", token)),
         _ => SqlFileJson.ReadAsync(stream, token, schemaOnly, function.StartsWith("read_ndjson", StringComparison.Ordinal)),
     };
@@ -176,16 +199,17 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     /// <summary>Validates the discovered layout before yielding any records from a reopened file.</summary>
     /// <param name="path">Canonical file path.</param>
     /// <param name="schema">Captured column layout.</param>
+    /// <param name="sql">Normalized physical scan query.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Typed rows in input order.</returns>
     /// <exception cref="InvalidDataException">The file schema changed between discovery and execution.</exception>
-    private async IAsyncEnumerable<object?[]> Read(string path, SqlFileData schema, [EnumeratorCancellation] CancellationToken token)
+    private async IAsyncEnumerable<object?[]> Read(string path, SqlFileData schema, string sql, [EnumeratorCancellation] CancellationToken token)
     {
         await using var stream = Open(path);
         await using var decoder = OpenDecoder(stream, path);
-        var data = await DecodeAsync(decoder ?? stream, false, path, token, decoder is null ? null : schema.Types).ConfigureAwait(false);
+        var data = await DecodeAsync(decoder ?? stream, false, path, token, decoder is null ? null : schema.Types, sql).ConfigureAwait(false);
         await using var rows = data.Rows.GetAsyncEnumerator(token);
-        if (!schema.Names.AsSpan().SequenceEqual(data.Names) || !schema.Types.AsSpan().SequenceEqual(data.Types))
+        if (!SameLayout(schema, data))
         {
             throw new InvalidDataException("The input schema changed after discovery.");
         }

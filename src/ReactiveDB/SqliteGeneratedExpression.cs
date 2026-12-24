@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
 using System.IO;
 
 namespace ReactiveDB;
@@ -13,9 +12,10 @@ internal static class SqliteGeneratedExpression
     /// <summary>Binds column references and supported generated expression operations.</summary>
     /// <param name="sql">Expression text.</param>
     /// <param name="resolve">Column accessor resolver.</param>
+    /// <param name="functions">Application function bindings.</param>
     /// <returns>The compiled row evaluator.</returns>
     /// <exception cref="NotSupportedException">The expression is unsupported or exceeds the bounds.</exception>
-    internal static Func<SqliteLogicalRow, object?> Bind(string sql, Func<string, Func<SqliteLogicalRow, object?>> resolve)
+    internal static Func<SqliteLogicalRow, object?> Bind(string sql, Func<string, Func<SqliteLogicalRow, object?>> resolve, SqliteFunctionScope functions = default)
     {
         ArgumentNullException.ThrowIfNull(sql);
         ArgumentNullException.ThrowIfNull(resolve);
@@ -27,7 +27,7 @@ internal static class SqliteGeneratedExpression
 
         try
         {
-            return new Parser(SqliteDdlTokens.Tokenize(sql), resolve).Parse();
+            return new Parser(SqliteDdlTokens.Tokenize(sql), resolve, functions).Parse();
         }
         catch (InvalidDataException exception)
         {
@@ -35,15 +35,26 @@ internal static class SqliteGeneratedExpression
         }
     }
 
+    /// <summary>Consumes one expression and leaves index modifiers to the enclosing parser.</summary>
+    /// <param name="tokens">Declaration tokens.</param>
+    /// <param name="position">Start of the expression, advanced past the bound term.</param>
+    /// <param name="resolve">Column resolver.</param>
+    /// <param name="functions">Application function bindings.</param>
+    /// <returns>Compiled expression reader.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Func<SqliteLogicalRow, object?> BindTerm(string[] tokens, ref int position, Func<string, Func<SqliteLogicalRow, object?>> resolve, SqliteFunctionScope functions = default) =>
+        new Parser(tokens, resolve, functions).Term(ref position);
+
     /// <summary>Owns one bounded recursive descent parse.</summary>
     /// <param name="tokens">Raw SQL tokens.</param>
     /// <param name="resolve">Column resolver.</param>
-    private sealed class Parser(string[] tokens, Func<string, Func<SqliteLogicalRow, object?>> resolve)
+    /// <param name="functions">Application function bindings.</param>
+    private sealed class Parser(string[] tokens, Func<string, Func<SqliteLogicalRow, object?>> resolve, SqliteFunctionScope functions)
     {
         /// <summary>Maximum parsed nodes, including long operator chains.</summary>
-        private const int MaximumNodes = 64;
+        private const int MaximumNodes = SqliteFunctionScope.MaximumNodes;
 
-        /// <summary>Multiplication precedence and concatenation token width.</summary>
+        /// <summary>Multiplication, division and remainder precedence.</summary>
         private const int ProductPrecedence = 2;
 
         /// <summary>Concatenation precedence.</summary>
@@ -68,9 +79,46 @@ internal static class SqliteGeneratedExpression
             return result;
         }
 
+        /// <summary>Parses an expression embedded in an index declaration.</summary>
+        /// <param name="position">Start of the term, updated after parsing.</param>
+        /// <returns>Bound evaluator.</returns>
+        internal Func<SqliteLogicalRow, object?> Term(ref int position)
+        {
+            _position = position;
+            var result = Expression(0);
+            position = _position;
+            return result;
+        }
+
         /// <summary>Creates the unsupported grammar diagnostic.</summary>
         /// <returns>The parse failure.</returns>
         private static NotSupportedException Unsupported() => new("Unsupported generated expression grammar.");
+
+        /// <summary>Handles the decimal minimum value without first rounding its positive magnitude.</summary>
+        /// <param name="token">Token following unary minus.</param>
+        /// <returns>Whether the token is the unsigned magnitude of the signed minimum.</returns>
+        /// <exception cref="NotSupportedException">A negated hexadecimal minimum exceeds the signed range.</exception>
+        private static bool IsMinimumMagnitude(string token)
+        {
+            var digits = token.Replace("_", string.Empty, StringComparison.Ordinal).AsSpan();
+            if (digits.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && digits["0x".Length..].TrimStart('0').SequenceEqual("8000000000000000"))
+            {
+                throw Unsupported();
+            }
+
+            return digits.TrimStart('0').SequenceEqual("9223372036854775808");
+        }
+
+        /// <summary>Returns the SQLite precedence level, or minus one for a term delimiter.</summary>
+        /// <param name="op">Next token.</param>
+        /// <returns>Bitwise operators share the level below addition.</returns>
+        private static int Precedence(string op) => op switch
+        {
+            "+" or "-" => 1,
+            "*" or "/" or "%" => ProductPrecedence,
+            "||" => ConcatPrecedence,
+            _ => SqliteBitwise.IsOperator(op) ? 0 : -1
+        };
 
         /// <summary>Parses binary operations by descending precedence.</summary>
         /// <param name="minimum">Minimum operator precedence.</param>
@@ -81,7 +129,7 @@ internal static class SqliteGeneratedExpression
             while (_position < tokens.Length)
             {
                 var op = tokens[_position];
-                var precedence = op switch { "+" or "-" => 1, "*" or "/" or "%" => ProductPrecedence, "||" => ConcatPrecedence, _ => -1 };
+                var precedence = Precedence(op);
                 if (precedence < minimum)
                 {
                     break;
@@ -119,14 +167,14 @@ internal static class SqliteGeneratedExpression
 
             var token = tokens[_position];
             _position++;
-            if (token == "-" && _position < tokens.Length && tokens[_position].AsSpan().TrimStart('0').SequenceEqual("9223372036854775808"))
+            if (token == "-" && _position < tokens.Length && IsMinimumMagnitude(tokens[_position]))
             {
                 _position++;
                 object minimum = long.MinValue;
                 return _ => minimum;
             }
 
-            if (token is "+" or "-")
+            if (token is "+" or "-" or "~")
             {
                 var operand = Primary();
                 return row => SqliteGeneratedMath.Unary(token, operand(row));
@@ -158,16 +206,16 @@ internal static class SqliteGeneratedExpression
                 return _ => text;
             }
 
-            if (long.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out var integer))
+            if (SqliteDdlDefault.IsBlobToken(token))
             {
-                object boxed = integer;
-                return _ => boxed;
+                var bytes = SqliteDdlDefault.ReadBlob(token);
+                return _ => bytes.Clone();
             }
 
-            if ((char.IsAsciiDigit(token[0]) || token[0] == '.') && double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var real))
+            if (char.IsAsciiDigit(token[0]) || token[0] == '.')
             {
-                object boxed = real;
-                return _ => boxed;
+                var number = SqliteDdlDefault.ReadNumericLiteral(token);
+                return _ => number;
             }
 
             return Call(token);
@@ -202,7 +250,7 @@ internal static class SqliteGeneratedExpression
             }
 
             Require(")");
-            return SqliteGeneratedFunctions.Bind(name, arguments.ToArray());
+            return functions.Bind(name, arguments.ToArray());
         }
 
         /// <summary>Consumes a required punctuation token.</summary>

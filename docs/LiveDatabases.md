@@ -2,6 +2,8 @@
 
 The optional `ReactiveDB.Sqlite`, `ReactiveDB.PostgreSql`, `ReactiveDB.MySql`, and `ReactiveDB.SqlServer` packages expose live database operations over `ReactiveDB.Relational`. These are development APIs until included in a published release. Use project references from a matching checkout while developing; check the release contents before adding package references.
 
+See [live metadata](LiveMetadata.md) to inspect schemas, views, triggers and key definitions before migration. MySQL index discovery targets MySQL 8.0.13 or newer. SQLite table options require SQLite 3.37 or newer.
+
 See [SQLite access](SqliteAccess.md) to inspect indexes, columns within an index and foreign keys before importing tables.
 
 Each adapter supplies catalog discovery and table reads for its database dialect. `RelationalDatabase` supplies parameterized commands, streaming queries, and transaction callbacks. These packages do not bundle an ADO.NET provider. Your application selects, references, configures, and deploys a compatible provider, including any native dependencies it requires.
@@ -315,6 +317,8 @@ public static class SavepointExample
 ReactiveDB generates savepoint names. MySQL uses the named savepoint APIs even when its capability flag is false. For SQL Server drivers that omit this flag, ReactiveDB binds the generated name to `SAVE TRANSACTION` and `ROLLBACK TRANSACTION`. SQL Server keeps successful savepoints until the outer transaction ends. See [live server tests](ServerProviderTests.md) for the tested configurations. Releasing a successful child leaves the final commit to the outer transaction. If the callback fails or is canceled, the operation attempts to restore the savepoint and release it where supported using uncanceled cleanup tokens. If restoration and release succeed, the caller may handle the callback failure and continue the parent transaction. If savepoint creation or cleanup fails, the outer transaction must roll back even if the failure is caught. Cleanup failures can be reported alongside the original error. A provider without savepoint support raises `NotSupportedException`.
 
 ## Prepared transaction writes
+
+Use [scalar commands](RelationalScalars.md) for a single value per query or per prepared input. Use [returning batches](ReturningBatches.md) when you need generated keys or updated values from each input. Choose `ExecuteBatchAsync` when the number of executed commands is enough.
 
 `RelationalSession.ExecuteBatchAsync<T>` prepares one command and executes it once for each row from an asynchronous sequence. Configure the SQL and reusable parameters once, then bind every row using the callback. Parameter values are reset to database null before each bind. The return value counts successfully executed commands, not affected rows. Preparation and type support depend on the selected provider.
 
