@@ -62,6 +62,14 @@ remains open for broader CSV options and IO-09 for remote uploads.
 
 [Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Typed scans decode temporal number formats and explicit ISO dates. General style rendering, formula evaluation and SQL workbook scans remain open.
 
+### Integer telemetry statistics
+
+R18 [integer batch statistics](IntegerStatistics.md) calculate variance, standard deviation,
+covariance and linear regression over borrowed buffers and asynchronous streams.
+Tests compare independently masked and selected pairs with scalar results and exercise
+cancellation, buffer reuse and exact partition merges. Direct integer columns now support ungrouped SQL dispersion and paired reductions with
+outer and aggregate filters. Grouped and wider statistical reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
+
 ### Telemetry interpolation
 
 R15 [nested conversion diagnostics](TypeFunctionConformanceInventory.md#nested-conversion-diagnostics)

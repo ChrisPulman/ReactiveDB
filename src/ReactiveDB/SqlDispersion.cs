@@ -36,6 +36,28 @@ internal sealed class SqlDispersion
         return Finish(operation, count, squares);
     }
 
+    /// <summary>Normalizes a second moment using population or sample size.</summary>
+    /// <param name="operation">Aggregate name.</param>
+    /// <param name="count">Non-null input count.</param>
+    /// <param name="squares">Sum of squared deviations.</param>
+    /// <returns>Statistic, or null for a single-element sample.</returns>
+    internal static double? Finish(string operation, double count, double squares)
+    {
+        var divisor = operation.EndsWith("_POP", StringComparison.Ordinal) ? count : count - 1;
+        if (divisor == 0)
+        {
+            return null;
+        }
+
+        var variance = squares / divisor;
+        if (operation == "SEM")
+        {
+            return Math.Sqrt(variance) / Math.Sqrt(count);
+        }
+
+        return operation.StartsWith("STDDEV", StringComparison.Ordinal) ? Math.Sqrt(variance) : variance;
+    }
+
     /// <summary>Updates the mean and sum of squared deviations using Welford's recurrence.</summary>
     /// <param name="value">Non-null numeric value.</param>
     /// <param name="count">Count including this value.</param>
@@ -63,28 +85,6 @@ internal sealed class SqlDispersion
     /// <returns>Variance, standard deviation or null.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal double? Result(string operation, long count) => Finish(operation, count, _squares);
-
-    /// <summary>Normalizes a second moment using population or sample size.</summary>
-    /// <param name="operation">Aggregate name.</param>
-    /// <param name="count">Non-null input count.</param>
-    /// <param name="squares">Sum of squared deviations.</param>
-    /// <returns>Statistic, or null for a single-element sample.</returns>
-    private static double? Finish(string operation, double count, double squares)
-    {
-        var divisor = operation.EndsWith("_POP", StringComparison.Ordinal) ? count : count - 1;
-        if (divisor == 0)
-        {
-            return null;
-        }
-
-        var variance = squares / divisor;
-        if (operation == "SEM")
-        {
-            return Math.Sqrt(variance) / Math.Sqrt(count);
-        }
-
-        return operation.StartsWith("STDDEV", StringComparison.Ordinal) ? Math.Sqrt(variance) : variance;
-    }
 
     /// <summary>Converts integral offsets exactly before projecting them to floating point.</summary>
     /// <param name="value">Non-null numeric observation.</param>
