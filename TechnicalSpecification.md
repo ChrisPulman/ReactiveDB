@@ -3561,6 +3561,10 @@ Supported geometry kinds include point, linestring, polygon, multi-geometry and 
 
 Planar calculations use declared coordinate units. Geodesic calculations explicitly use longitude, latitude and a declared ellipsoid. Coordinate transformation declares source and target systems and axis order. Missing grids produce a dependency error unless the caller requests a documented approximation. Never silently substitute a different datum transformation.
 
+Linear referencing uses the total XY length of a line, with fractions from `0` at its start to `1` at its end. `ST_LineInterpolatePoint` returns the point at a fraction, and `ST_LineSubstring` returns the portion between two fractions. Interpolated coordinates preserve and interpolate Z and M ordinates when present. Equal substring fractions return a point. Fractions outside `[0, 1]` and substring ranges whose start exceeds their end are rejected.
+
+`ST_LineLocatePoint` returns the fraction at the closest location on the line to a point, choosing the first location when distances tie. For an empty line, interpolation and substring return empty geometries of the appropriate type, while locate returns `NULL`. For `LINESTRING (0 0, 10 0)`, interpolation at `0.5` yields `POINT (5 0)`, substring from `0.2` to `0.8` yields `LINESTRING (2 0, 8 0)`, and locating `POINT (7 3)` yields `0.7`. See [geometry storage](docs/GeometryStorage.md).
+
 Spatial predicates define boundary behavior. `ST_Contains` excludes a point lying solely on a polygon boundary, while `ST_Intersects` includes it. Spatial join pruning uses bounding boxes followed by exact predicates. An R-tree may accelerate selective predicates, with transactional maintenance and equivalent results under sequential scans. Invalid geometry handling is specified per operation and cannot silently repair input.
 
 ```sql
