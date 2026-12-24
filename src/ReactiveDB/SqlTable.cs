@@ -181,6 +181,13 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         var before = previous?.Data.Current.Rows ?? ImmutableDictionary<object, SqlRecord>.Empty;
         Indexes = Apply(previous?.Indexes ?? Indexes, before, Data.Current.Rows, keys, token);
         Lookups = SqlLookupIndex.Update(previous?.Lookups ?? Lookups, before, Data.Current.Rows, keys, token);
+        if (previous?.FullText is not { } definition)
+        {
+            return;
+        }
+
+        FullTextIndex = definition.Apply(previous.FullTextIndex!, Layout, before, Data.Current.Rows, keys, token);
+        FullText = definition;
     }
 
     /// <summary>Builds a private index set without mutating any committed index.</summary>
@@ -241,7 +248,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         var count = await Writer(context, candidate, projection, conflict).ExecuteAsync(command, context, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var lookups = SqlLookupIndex.Update(Lookups, Data.Current.Rows, candidate.Current.Rows, keys, token);
-        var fullText = FullText?.Build(new SqlTable(Layout, candidate), token);
+        var fullText = FullText?.Apply(FullTextIndex!, Layout, Data.Current.Rows, candidate.Current.Rows, keys, token);
         if (!context.Transaction.Relations.IsEmpty)
         {
             var after = new SqlTable(Layout, candidate) { Indexes = indexes, Lookups = lookups, FullText = FullText, FullTextIndex = fullText };

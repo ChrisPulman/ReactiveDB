@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace ReactiveDB;
 
 /// <summary>Describes a full-text index over the text columns of a table.</summary>
@@ -12,7 +10,9 @@ namespace ReactiveDB;
 /// <param name="Version">Tokenizer version.</param>
 /// <param name="Lower">Whether to lowercase terms.</param>
 /// <param name="Strip">Whether to remove diacritics.</param>
-internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version, bool Lower, bool Strip)
+/// <param name="Porter">Whether to stem normalized lowercase English words.</param>
+/// <param name="Stopwords">Optional words to exclude during document and query analysis.</param>
+internal sealed partial record SqlFtsDefinition(string Key, string[] Fields, int Version, bool Lower, bool Strip, bool Porter = false, string[]? Stopwords = null)
 {
     /// <summary>Checks whether a column stores scalar text values.</summary>
     /// <param name="column">Column to inspect.</param>
@@ -20,9 +20,9 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
     internal static bool IsText(SqlColumn column) => column.Stores("VARCHAR") || column.Stores("TEXT");
 
     /// <summary>Creates the tokenizer shared by indexed documents and queries.</summary>
-    /// <returns>Configured tokenizer without stopwords.</returns>
+    /// <returns>Configured tokenizer.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The tokenizer version is unsupported.</exception>
-    internal FullTextTokenizer Tokenizer() => new(Version, Lower, Strip, []);
+    internal FullTextTokenizer Tokenizer() => new(Version, Lower, Strip, Stopwords ?? [], Porter);
 
     /// <summary>Builds a full-text snapshot from a table version.</summary>
     /// <param name="table">Source table.</param>
@@ -75,34 +75,6 @@ internal sealed record SqlFtsDefinition(string Key, string[] Fields, int Version
                 fields.Add(index);
             }
         }
-    }
-
-    /// <summary>Joins non-null text cells, reusing the original string for a single cell.</summary>
-    /// <param name="row">Source document.</param>
-    /// <param name="fields">Text positions.</param>
-    /// <returns>Combined document text.</returns>
-    private static string Text(SqlRecord row, List<int> fields)
-    {
-        string? first = null;
-        StringBuilder? result = null;
-        foreach (var field in fields)
-        {
-            if (row.Values[field] is not string value)
-            {
-                continue;
-            }
-
-            if (first is null)
-            {
-                first = value;
-                continue;
-            }
-
-            result ??= new StringBuilder(first);
-            _ = result.Append(' ').Append(value);
-        }
-
-        return result?.ToString() ?? first ?? string.Empty;
     }
 
     /// <summary>Resolves requested text columns in declaration or requested order.</summary>

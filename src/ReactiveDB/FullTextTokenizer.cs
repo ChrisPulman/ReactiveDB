@@ -19,6 +19,9 @@ internal sealed class FullTextTokenizer
     /// <summary>Whether to remove combining marks.</summary>
     private readonly bool _removeDiacritics;
 
+    /// <summary>Whether to stem normalized lowercase English words.</summary>
+    private readonly bool _porter;
+
     /// <summary>Normalized excluded terms.</summary>
     private readonly HashSet<string> _stopwords = [];
 
@@ -27,14 +30,16 @@ internal sealed class FullTextTokenizer
     /// <param name="lowercase">Apply invariant lowercase.</param>
     /// <param name="removeDiacritics">Remove decomposed combining marks.</param>
     /// <param name="stopwords">Terms to omit.</param>
+    /// <param name="porter">Apply the Porter algorithm after normalization.</param>
     /// <exception cref="ArgumentNullException">Stopwords or an entry is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Version is unsupported.</exception>
-    internal FullTextTokenizer(int version, bool lowercase, bool removeDiacritics, IEnumerable<string> stopwords)
+    internal FullTextTokenizer(int version, bool lowercase, bool removeDiacritics, IEnumerable<string> stopwords, bool porter = false)
     {
         ArgumentNullException.ThrowIfNull(stopwords);
         ArgumentOutOfRangeException.ThrowIfNotEqual(version, CurrentVersion);
 
         _lowercase = lowercase;
+        _porter = porter;
         _removeDiacritics = removeDiacritics;
         foreach (var word in stopwords)
         {
@@ -111,6 +116,20 @@ internal sealed class FullTextTokenizer
     /// <param name="text">Term.</param>
     /// <returns>Normalized term.</returns>
     private string Normalize(string text)
+    {
+        var normalized = System.Text.Ascii.IsValid(text) ? NormalizeAscii(text) : NormalizeUnicode(text);
+        return _porter ? FullTextPorter.Stem(normalized) : normalized;
+    }
+
+    /// <summary>Skips decomposition and per-rune string creation for ASCII terms.</summary>
+    /// <param name="text">ASCII token.</param>
+    /// <returns>Case-adjusted token.</returns>
+    private string NormalizeAscii(string text) => _lowercase ? text.ToLowerInvariant() : text;
+
+    /// <summary>Applies the configured Unicode normalization rules.</summary>
+    /// <param name="text">Source token.</param>
+    /// <returns>Normalized token.</returns>
+    private string NormalizeUnicode(string text)
     {
         var decomposed = UnicodeCanonical.Decompose(text);
         var result = new StringBuilder(decomposed.Length);
