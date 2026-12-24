@@ -14,6 +14,9 @@ internal sealed class StaticExtensionRegistry<TContext, TService>
     /// <summary>Immutable selected descriptors.</summary>
     private readonly ImmutableArray<StaticExtensionDescriptor<TContext, TService>> _descriptors;
 
+    /// <summary>Exact number of signatures to validate for a conflict-free plan.</summary>
+    private readonly int _exportCount;
+
     /// <summary>Initializes a new instance of the <see cref="StaticExtensionRegistry{TContext, TService}"/> class.</summary>
     /// <param name="descriptors">Selected descriptors.</param>
     internal StaticExtensionRegistry(IEnumerable<StaticExtensionDescriptor<TContext, TService>> descriptors)
@@ -23,6 +26,7 @@ internal sealed class StaticExtensionRegistry<TContext, TService>
         foreach (var descriptor in _descriptors)
         {
             ArgumentNullException.ThrowIfNull(descriptor);
+            _exportCount = checked(_exportCount + descriptor.Exports.Length);
         }
     }
 
@@ -102,7 +106,7 @@ internal sealed class StaticExtensionRegistry<TContext, TService>
     /// <exception cref="InvalidOperationException">The graph is invalid.</exception>
     private void ValidateGraph(ExtensionSemanticVersion version, SortedDictionary<string, StaticExtensionDescriptor<TContext, TService>> remaining)
     {
-        var exports = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var exports = new HashSet<string>(_exportCount, StringComparer.OrdinalIgnoreCase);
         foreach (var descriptor in _descriptors)
         {
             if (!remaining.TryAdd(descriptor.Id, descriptor))

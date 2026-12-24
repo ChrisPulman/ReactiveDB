@@ -7,7 +7,7 @@ These development projects target .NET 10 and .NET 11. Reference the project for
 | ReactiveDB.Excel | [`ExcelWorkbook.ReadAllAsync` and `ExcelWorkbook.WriteSheetsAsync`](ExcelInterchange.md) | Multi-sheet XLSX export, sheet discovery and ordered row scans, including sparse cells and stored values. This reader does not evaluate formulas or load legacy XLS files. |
 | ReactiveDB.Avro | [`AvroFile.ReadAsync` and `AvroFile.WriteAsync`](AvroInterchange.md) | Object container records with uncompressed, deflate, Snappy or Zstandard blocks. The maximum block size is 64 MiB. |
 | ReactiveDB.Orc | [`OrcFile.ReadMetadata` and `OrcFile.ReadAsync`](OrcInterchange.md) | Metadata and row reads for uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard files. |
-| ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests and Parquet data. Delete manifests are unsupported. |
+| ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests, and Avro, ORC and Parquet data. `ReadAsync` applies v2 position deletes and, with a field resolver, equality deletes; `ReadDataFilesAsync` rejects delete manifests. |
 | ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `GetPartitionValues`, `ReadAsync`, `ReadPartitionsAsync` | Replay JSON commits from version zero for protocol 1 Parquet tables. Filter files by typed partition values before opening them. Checkpoint-only histories, deletion vectors and advanced protocol features are unsupported. |
 
 Iceberg also supports [mixed Avro, ORC and Parquet snapshots](IcebergHistory.md).
@@ -107,8 +107,25 @@ its own compression support, validation limits and CLR representations.
 `IcebergDataFile.Format` identifies the declared encoding. Descriptors created
 with the original three arguments default to Parquet.
 
+For equality deletes, use the `ReadAsync` overload with a field resolver that
+maps each file path and stable field ID to its exact field-name components. The
+overload without a field resolver rejects equality deletes. See the Iceberg
+history guide for resolution rules and equality-delete limits.
+
+### Equality across file formats
+
+Equality deletes compare `decimal`, `ExactDecimal`, `AvroDecimal` and
+`OrcDecimal` by their normalized decimal value, up to 38 digits, without
+rounding. Timestamp comparisons preserve the distinction between UTC and
+unspecified `DateTime` values. `DateTimeOffset` values normalize to UTC;
+`NanosecondTimestamp` values retain their instant or naive clock identity.
+`OrcTimestamp` seconds are measured from 2015 and represent an instant, or a
+naive timestamp only when the writer timezone is `UTC`, `Etc/UTC` or `GMT`.
+Local `DateTime` values and unknown ORC writer timezones are rejected.
+`AvroNanoseconds` values without clock identity are unsupported.
+
 See [Iceberg history and data files](IcebergHistory.md) for resolver ownership,
-schema evolution limits and unsupported delete files.
+schema evolution limits and delete-file support.
 
 The application controls access to manifests, logs and data files. Supply a resolver returning a fresh readable stream for each requested location. Restrict access to trusted table roots and approved storage accounts. Validate resolved paths, including encoded components, symbolic links and redirects, before opening a resource. Enforce cancellation and size limits in the resolver.
 

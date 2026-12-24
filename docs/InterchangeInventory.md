@@ -2,6 +2,8 @@
 
 R19 inventory for chapters 17 and 19 of [TechnicalSpecification](../TechnicalSpecification.md). Chapter 18 is in [ColumnarFormatInventory](ColumnarFormatInventory.md).
 
+For supported types, compression, streaming limits, dependencies and unsupported operations, see the capability matrices for [Excel](ExcelCapabilities.md), [Avro](AvroCapabilities.md), [ORC](OrcCapabilities.md) and [geospatial data](GeospatialCapabilities.md).
+
 Arrow IPC stream and file reads include `LargeBinary`, `LargeUtf8` and
 `FixedSizeBinary`. Managed batch re-export, including leased streams, preserves
 these layouts. Ordinary schema-based writes retain their existing mappings.

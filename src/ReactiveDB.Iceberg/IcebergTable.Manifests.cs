@@ -12,6 +12,9 @@ public static partial class IcebergTable
     /// <summary>Manifest entry status for removed files.</summary>
     private const int DeletedEntryStatus = 2;
 
+    /// <summary>Default decoder shared by descriptor and row scans.</summary>
+    private static readonly Func<Stream, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> ManifestDecoder = AvroFile.ReadAsync;
+
     /// <summary>Reads live data descriptors using the built-in Avro container decoder.</summary>
     /// <param name="snapshot">Selected snapshot.</param>
     /// <param name="resolver">Caller-controlled stream resolver.</param>
@@ -22,7 +25,7 @@ public static partial class IcebergTable
         IcebergSnapshot snapshot,
         Func<string, CancellationToken, ValueTask<Stream>> resolver,
         CancellationToken cancellationToken) =>
-        ReadDataFilesAsync(snapshot, resolver, AvroFile.ReadAsync, cancellationToken);
+        ReadDataFilesAsync(snapshot, resolver, ManifestDecoder, cancellationToken);
 
     /// <summary>Reads live descriptors with a caller-supplied Avro decoder.</summary>
     /// <param name="snapshot">Selected snapshot.</param>
@@ -48,25 +51,65 @@ public static partial class IcebergTable
     /// <param name="resolver">Resolver for manifest and data streams, disposed after use.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>Rows from all live data files.</returns>
-    public static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
         IcebergSnapshot snapshot,
         Func<string, CancellationToken, ValueTask<Stream>> resolver,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(resolver);
+        return ReadRowsAsync(snapshot, resolver, null, cancellationToken);
+    }
+
+    /// <summary>Applies position and equality deletes using file-specific schema mappings.</summary>
+    /// <param name="snapshot">Selected snapshot.</param>
+    /// <param name="resolver">Resolves caller-authorized streams.</param>
+    /// <param name="resolveField">Maps a file path and stable field ID to nested physical names. Return null only for fields absent from older data files.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Rows visible at the selected snapshot.</returns>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
+        IcebergSnapshot snapshot,
+        Func<string, CancellationToken, ValueTask<Stream>> resolver,
+        Func<string, int, IReadOnlyList<string>?> resolveField,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(resolveField);
+        return ReadRowsAsync(snapshot, resolver, resolveField, cancellationToken);
+    }
+
+    /// <summary>Filters physical rows using the complete delete indexes.</summary>
+    /// <param name="snapshot">Selected snapshot.</param>
+    /// <param name="resolver">Stream resolver.</param>
+    /// <param name="resolveField">Optional file-specific schema mapping.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Surviving rows.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
+        IcebergSnapshot snapshot,
+        Func<string, CancellationToken, ValueTask<Stream>> resolver,
+        Func<string, int, IReadOnlyList<string>?>? resolveField,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await foreach (var file in ReadDataFilesAsync(snapshot, resolver, cancellationToken).ConfigureAwait(false))
+        var equality = resolveField is null ? null : new IcebergEqualityIndex(resolveField);
+        var index = new IcebergPositionIndex();
+        await foreach (var item in ScanFilesAsync(snapshot, resolver, ManifestDecoder, new(index, equality, cancellationToken)).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await using var stream = await resolver(file.Path, cancellationToken).ConfigureAwait(false);
-            var rows = file.Format switch
+            var matches = equality?.Bind(item.File.Path, item.Sequence, item.Partition);
+            var positions = index.Find(item.File.Path, item.Partition);
+            await using var stream = await resolver(item.File.Path, cancellationToken).ConfigureAwait(false);
+            long position = 0;
+            await foreach (var row in DecodeRows(item.File.Format, stream, cancellationToken).ConfigureAwait(false))
             {
-                IcebergFileFormat.Avro => AvroFile.ReadLogicalAsync(stream, cancellationToken),
-                IcebergFileFormat.Orc => OrcFile.ReadAsync(stream, cancellationToken),
-                _ => Parquet.ReadAsync(stream, cancellationToken),
-            };
+                cancellationToken.ThrowIfCancellationRequested();
+                if ((positions is null || !positions.TryGetValue(position, out var sequence) || sequence < item.Sequence)
+                    && !IcebergEqualityIndex.Matches(matches, row))
+                {
+                    yield return row;
+                }
 
-            await foreach (var row in rows.ConfigureAwait(false))
-            {
-                yield return row;
+                position++;
             }
         }
     }
@@ -85,40 +128,9 @@ public static partial class IcebergTable
         Func<Stream, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> readRecords,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var manifests = new List<string>();
-        await using (var list = await resolver(snapshot.ManifestList, cancellationToken).ConfigureAwait(false))
+        await foreach (var item in ScanFilesAsync(snapshot, resolver, readRecords, new(null, null, cancellationToken)).ConfigureAwait(false))
         {
-            await foreach (var manifest in readRecords(list, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                ValidateManifestContent(manifest);
-                manifests.Add(ManifestText(manifest, "manifest_path"));
-            }
-        }
-
-        // A delete manifest can occur after data manifests and invalidate rows from any of them.
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var path in manifests)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            await using var stream = await resolver(path, cancellationToken).ConfigureAwait(false);
-            await foreach (var entry in readRecords(stream, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var file = LiveFile(entry);
-                if (file is null)
-                {
-                    continue;
-                }
-
-                if (!paths.Add(file.Path))
-                {
-                    throw new FormatException("Duplicate live Iceberg data file path.");
-                }
-
-                yield return file;
-            }
+            yield return item.File;
         }
     }
 
@@ -129,16 +141,17 @@ public static partial class IcebergTable
     {
         if (manifest.ContainsKey("content") && ManifestInteger(manifest, "content") != 0)
         {
-            throw new NotSupportedException("Iceberg delete manifests are unsupported.");
+            throw new NotSupportedException("Unexpected delete file inside an Iceberg data manifest.");
         }
     }
 
     /// <summary>Decodes an added or existing file; removed entries are ignored.</summary>
     /// <param name="entry">Manifest entry.</param>
+    /// <param name="deletes">Whether this is a delete manifest.</param>
     /// <returns>Live data descriptor or null.</returns>
     /// <exception cref="FormatException">The entry is malformed.</exception>
     /// <exception cref="NotSupportedException">Deletes or an unsupported format are present.</exception>
-    private static IcebergDataFile? LiveFile(IReadOnlyDictionary<string, object?> entry)
+    private static IReadOnlyDictionary<string, object?>? LiveFile(IReadOnlyDictionary<string, object?> entry, bool deletes)
     {
         var status = ManifestInteger(entry, "status");
         if (status == DeletedEntryStatus)
@@ -151,7 +164,23 @@ public static partial class IcebergTable
             throw new FormatException("Invalid Iceberg manifest entry.");
         }
 
-        ValidateManifestContent(file);
+        if (deletes)
+        {
+            ValidateDeleteFile(file);
+        }
+        else
+        {
+            ValidateManifestContent(file);
+        }
+
+        return file;
+    }
+
+    /// <summary>Reads a validated live descriptor.</summary>
+    /// <param name="file">File record.</param>
+    /// <returns>Descriptor with its physical encoding.</returns>
+    private static IcebergDataFile Descriptor(IReadOnlyDictionary<string, object?> file)
+    {
         var format = DataFormat(ManifestText(file, "file_format"));
         return new(ManifestText(file, "file_path"), ManifestInteger(file, "record_count"), ManifestInteger(file, "file_size_in_bytes")) { Format = format };
     }

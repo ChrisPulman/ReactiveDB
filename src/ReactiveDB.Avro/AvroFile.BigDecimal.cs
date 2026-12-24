@@ -14,8 +14,9 @@ public static partial class AvroFile
     /// <returns>The logical conversion, or null for an incompatible type.</returns>
     private static Logical? BigDecimalLogical(string kind) =>
         kind == "bytes"
-            ? new(
-                static (source, token) => DecodeBigDecimal(Bytes(source, token)),
+            ? CodecFor(
+                Bytes,
+                static value => DecodeBigDecimal(value),
                 static value => value is AvroDecimal number
                     ? EncodeBigDecimal(number)
                     : throw new InvalidDataException("Avro big-decimal requires an AvroDecimal value."))

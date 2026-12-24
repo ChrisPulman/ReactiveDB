@@ -5,6 +5,7 @@
     <Description>Apache Iceberg snapshot, manifest and mixed Parquet, Avro and ORC row reader.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
     <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
     <ProjectReference Include="../ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
     <ProjectReference Include="../ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
