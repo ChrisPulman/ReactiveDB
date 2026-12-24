@@ -60,6 +60,13 @@ internal static class SqlInferredSeriesChecks
             }
         }
 
+        const string copies = "SELECT r.v, r.p FROM (VALUES ('x',2)) t(k,n), repeat(t.k,t.n) WITH ORDINALITY r(v,p) ORDER BY r.p";
+        var repeated = await snapshot.QuerySql(copies, CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        if (repeated.Length != SecondInput || repeated[1]["v"] is not "x" || !Equals(repeated[1]["p"], SecondOrdinal))
+        {
+            throw new InvalidOperationException("The lateral repeat source returned unexpected values or ordinals.");
+        }
+
         const string literalSql = "SELECT 'hello'\n ' world' AS value";
         var literal = await snapshot.QuerySql(literalSql, CancellationToken.None).SingleAsync().ConfigureAwait(false);
         if (literal["value"] is not "hello world")

@@ -62,7 +62,7 @@ internal static class SqlNesting
 
     /// <summary>Parentheses outside quoted text.</summary>
     private static readonly Regex Delimiters = new(
-        "'(?:[^']|'')*'|[()]",
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|[()]""",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
