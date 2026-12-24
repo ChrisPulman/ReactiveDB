@@ -49,35 +49,7 @@ Set `Children` in schema order. Every struct must contain at least one field.
 A null container contributes no child entries. An empty list or map contributes
 a length of zero. A present union with a null payload retains its tag.
 
-```csharp
-OrcColumn[] columns =
-[
-    new("device", OrcColumnKind.String),
-    new("samples", OrcColumnKind.List)
-    {
-        Children = [new("reading", OrcColumnKind.Double)],
-    },
-    new("status", OrcColumnKind.Union)
-    {
-        Children = [new("code", OrcColumnKind.Int), new("message", OrcColumnKind.String)],
-    },
-];
-
-object?[][] rows =
-[
-    ["A", new object?[] { 21.5, null, 22.0 }, new OrcUnion(0, 200)],
-    ["B", Array.Empty<object?>(), new OrcUnion(1, "offline")],
-    ["C", null, new OrcUnion(1, null)],
-];
-
-await using var output = new MemoryStream();
-await OrcFile.WriteAsync(output, columns, rows.ToAsyncEnumerable());
-output.Position = 0;
-await foreach (var row in OrcFile.ReadAsync(output, CancellationToken.None))
-{
-    Console.WriteLine(row["device"]);
-}
-```
+[Export nested telemetry](OrcInterchange.md#export-nested-telemetry) shows the complete write and read sequence.
 
 The first field below the implicit root is at depth one. The maximum depth
 is 64. Each list or map column can expand to one million entries per stripe.
