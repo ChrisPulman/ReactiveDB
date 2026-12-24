@@ -57,7 +57,12 @@ conditional expressions and set operations. Readers can request an inactive
 declared member and receive SQL NULL. An unknown member on a non-null union
 remains an error. Tests distinguish null unions from null payloads and check
 nested promotion, empty result schemas, journal replay and checkpoint recovery.
-R14 remains open for the outstanding query conformance cases.
+
+R14 [view descriptions](ShowCatalog.md) now retain literal and explicit cast
+types through aliases, attached catalogs and database recovery. Chained views
+still resolve their sources against the current catalog. Only standalone
+declarations are cached. Metadata for join views and expressions without
+static declarations remains incomplete.
 
 [Schema recovery](durability.md#schema-recovery-and-sql-field-scanning) uses a
 forward scan for quoted and nested field separators. Windows x64 passed 40
