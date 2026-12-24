@@ -5,6 +5,7 @@
     <Description>Delta Lake transaction log and Parquet snapshot reader.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
     <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
   </ItemGroup>
 </Project>

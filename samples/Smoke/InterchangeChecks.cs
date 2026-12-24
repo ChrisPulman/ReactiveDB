@@ -12,6 +12,7 @@ internal static class InterchangeChecks
     /// <returns>Whether every format passed.</returns>
     internal static async Task<bool> VerifyAsync() =>
         OrcCompressionChecks.Verify()
+        && await DeltaHistoryChecks.VerifyAsync().ConfigureAwait(false)
         && await DeltaPartitionChecks.VerifyAsync().ConfigureAwait(false)
         && await DeltaPartitionChecks.VerifyScalarAsync().ConfigureAwait(false)
         && await OrcChecks.VerifyAsync().ConfigureAwait(false)
