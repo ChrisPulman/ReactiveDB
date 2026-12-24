@@ -170,7 +170,22 @@ FROM readings;
 
 The plan reuses a projected calculation when it also supplies a key. A calculated output changes the final operator to `computed projection`. A key is read before applying the offset. For `DISTINCT ON`, an integer overflow confined to the payload of a duplicate or skipped winner does not fail the query. Overflow in a consumed key or returned payload still raises an error.
 
-The batch path processes bounded pages. For direct projections without a filter, the explain label is `scan, distinct, projection`. With a filter, the label is `scan, filter, distinct, projection`. Explicit collations use the existing row path so that their comparison semantics are preserved. An `ORDER BY` uses the row winner path. Specify an order when you need the newest or oldest reading. Grouped counts use separate aggregate operations. Memory for distinct state grows with the number of distinct keys, even though pages are bounded.
+The batch path processes bounded pages. For direct projections without a filter, the explain label is `scan, distinct, projection`. With a filter, the label is `scan, filter, distinct, projection`. Explicit collations use the existing row path so that their comparison semantics are preserved. Grouped counts use separate aggregate operations. For unordered scans, membership grows with the number of distinct keys across pages.
+
+### Ordered winner pages
+
+Use an explicit order to retrieve the newest reading for each device. A unique secondary order term makes the choice deterministic when timestamps match.
+
+```sql
+SELECT DISTINCT ON (device_id) device_id, recorded_at, reading
+FROM readings
+ORDER BY recorded_at DESC NULLS LAST, reading_id DESC
+LIMIT 32 OFFSET 8;
+```
+
+The ordered path must inspect every qualifying reading. With optimizations enabled, this query retains at most 40 distinct representatives and sorts those winners before skipping eight. For readings arriving in improving order, a circular buffer tracks the worst retained representative and replaces it in constant time on average. If the sequence breaks, the same storage becomes an indexed binary heap. The transition can move the retained rows once. Subsequent improvements take logarithmic time in the page capacity. A later reading can replace an earlier winner or bring an evicted device back into the page. Equal order terms favor the earlier input row.
+
+`FETCH ... WITH TIES` needs every peer at the boundary, so it retains all winners. Full retention also applies without a limit, when the requested limit plus offset reaches the signed 32-bit maximum, or with optimizations disabled. This bound covers winner state only. It does not bound memory used by upstream operations such as joins.
 
 Decimal conversion precision can vary across runtimes. In local checks, .NET 10.0.14 converted both `1.0` and `1.0000000000000002` to decimal one. .NET 11.0.0 retained the difference. The scan follows the scalar SQL comparison on the current runtime. For consistent sensor grouping across these runtimes, use a fixed-scale integer key such as a measurement in microvolts.
 
@@ -217,3 +232,18 @@ The measurements below include SQL binding, scanning and result materialization.
 | .NET 11 | Calculated `DISTINCT` | 41.255 ms | 26.267 ms | 29.960 ms | 1,590,840 | 154,744 |
 
 Both batch modes ran faster than row execution in these samples. For the calculated keys the batch paths reduced managed allocations by about 90%. Batch scalar was faster than batch vector on .NET 11 for this query. The filtered .NET 11 query allocated 1,200 additional bytes per pass. Allocation savings from the membership microbenchmarks above are only one part of the overall cost.
+
+### Ordered page benchmark
+
+The same benchmark fixture selects the first 32 distinct device and channel winners after skipping eight. It orders by the increasing integer payload. Ascending order rejects most late arrivals. Descending order continually replaces older readings. The bounded path retains 40 winners in both cases, compared with 4,644 for full retention. Both optimized modes use the same ordered winner algorithm.
+
+These medians follow the 21-run protocol above in a separate run on Windows x64. Setup compared all returned values against full retention.
+
+| Framework | Order | Full retention | Bounded scalar | Bounded vector | Full bytes | Bounded bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| .NET 10 | Ascending | 42.944 ms | 25.164 ms | 24.138 ms | 1,344,024 | 47,544 |
+| .NET 10 | Descending | 52.806 ms | 55.560 ms | 51.873 ms | 1,344,024 | 47,544 |
+| .NET 11 | Ascending | 44.918 ms | 25.857 ms | 24.967 ms | 1,344,104 | 47,504 |
+| .NET 11 | Descending | 48.059 ms | 49.826 ms | 52.321 ms | 1,344,104 | 47,504 |
+
+The bounded path allocated about 96% fewer managed bytes. Ascending queries finished faster in both modes. Descending timings varied between runs, with the .NET 11 vector setting about 9% slower in the table above. The result supports a memory saving for this workload. It does not establish a consistent speed advantage when most arrivals displace a winner.

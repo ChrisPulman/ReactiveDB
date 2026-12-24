@@ -15,7 +15,7 @@ namespace ReactiveDB;
 /// <param name="order">Sort specification.</param>
 /// <param name="project">Output projection.</param>
 /// <param name="cache">Whether to retain volatile projections.</param>
-internal sealed class SqlDistinct<T>(
+internal sealed partial class SqlDistinct<T>(
     string[] keys,
     Dictionary<string, Func<T, object?>> columns,
     SqlOrder[] order,
@@ -52,10 +52,10 @@ internal sealed class SqlDistinct<T>(
             yield break;
         }
 
-        var index = new SqlIntegerSetSlots(keys.Length, SqlKeyComparer.WithCollations(Array.ConvertAll(_read, SqlCollatedReader<T>.Policy)), SqlVectorization.Enabled);
         var key = new object?[keys.Length];
         var sort = new object?[order.Length];
         var winners = new List<Winner>();
+        var state = CreateState(page, winners);
         long position = 0;
         await using (var cursor = source.GetAsyncEnumerator(token))
         {
@@ -70,15 +70,15 @@ internal sealed class SqlDistinct<T>(
 
                 var output = Cached(item);
                 ReadKey(item, output, key);
-                var slot = index.Locate(ref key, out var exists);
                 if (order.Length != 0)
                 {
                     var candidate = new Winner(item, output, sort, position);
                     position++;
-                    sort = Retain(winners, slot, candidate);
+                    sort = Retain(winners, state, ref key, candidate);
                     continue;
                 }
 
+                _ = state.Index!.Locate(ref key, out var exists);
                 if (exists || Skip(ref page.Offset))
                 {
                     continue;
@@ -106,6 +106,27 @@ internal sealed class SqlDistinct<T>(
             var winner = winners[i + page.Offset];
             yield return Output(winner.Output, winner.Item);
         }
+    }
+
+    /// <summary>Compares validated integer terms without general numeric conversion.</summary>
+    /// <param name="term">Ordering policy.</param>
+    /// <param name="left">First validated term.</param>
+    /// <param name="right">Second validated term.</param>
+    /// <returns>Signed ordering result.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareTerm(in SqlOrder term, object? left, object? right)
+    {
+        if (left is int a && right is int b)
+        {
+            return term.Descending ? b.CompareTo(a) : a.CompareTo(b);
+        }
+
+        if (left is long x && right is long y)
+        {
+            return term.Descending ? y.CompareTo(x) : x.CompareTo(y);
+        }
+
+        return term.Compare(left, right);
     }
 
     /// <summary>Checks the optional filter.</summary>
@@ -194,10 +215,11 @@ internal sealed class SqlDistinct<T>(
 
     /// <summary>Retains the earliest ordered candidate and recycles the discarded sort tuple.</summary>
     /// <param name="winners">Current representatives.</param>
-    /// <param name="slot">Group position.</param>
+    /// <param name="state">Full or bounded winner index.</param>
+    /// <param name="key">Reusable distinct tuple.</param>
     /// <param name="candidate">New row.</param>
     /// <returns>Scratch space for the next row.</returns>
-    private object?[] Retain(List<Winner> winners, int slot, Winner candidate)
+    private object?[] Retain(List<Winner> winners, (SqlIntegerSetSlots? Index, WinnerPage? Page) state, ref object?[] key, Winner candidate)
     {
         for (var i = 0; i < order.Length; i++)
         {
@@ -205,6 +227,12 @@ internal sealed class SqlDistinct<T>(
             candidate.Sort[i] = order[i].Validate(raw);
         }
 
+        if (state.Page is not null)
+        {
+            return state.Page.Offer(ref key, candidate);
+        }
+
+        var slot = state.Index!.Locate(ref key, out _);
         if (slot == winners.Count)
         {
             winners.Add(candidate);
@@ -229,7 +257,7 @@ internal sealed class SqlDistinct<T>(
     {
         for (var i = 0; i < order.Length; i++)
         {
-            var result = order[i].Compare(left.Sort[i], right.Sort[i]);
+            var result = CompareTerm(order[i], left.Sort[i], right.Sort[i]);
             if (result != 0)
             {
                 return result;

@@ -50,5 +50,13 @@ internal static class DistinctScanChecks
         {
             throw new InvalidOperationException("Calculated distinct scan smoke failed.");
         }
+
+        const int runnerUp = 20;
+        const string page = "SELECT DISTINCT ON (label, reading) payload FROM distinct_scan WHERE active = 1 ORDER BY payload ASC LIMIT 1 OFFSET 1";
+        var second = await database.Current.QuerySql(page, token).SingleAsync(token).ConfigureAwait(false);
+        if (second["payload"] is not runnerUp)
+        {
+            throw new InvalidOperationException("Ordered distinct page smoke failed.");
+        }
     }
 }

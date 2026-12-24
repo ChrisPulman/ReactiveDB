@@ -38,11 +38,17 @@ public class IntegerSetDistinctSqlBenchmarks
     /// <summary>Groups signed device remainders alongside nullable channel keys.</summary>
     private const string CalculatedQuery = "SELECT DISTINCT device % 16 AS bucket, channel FROM readings";
 
+    /// <summary>Most later readings fall outside this early ordered page.</summary>
+    private const string EarlyPageQuery = "SELECT DISTINCT ON (device, channel) payload FROM readings ORDER BY payload ASC LIMIT 32 OFFSET 8";
+
+    /// <summary>Each later reading can improve the latest ordered page.</summary>
+    private const string LatePageQuery = "SELECT DISTINCT ON (device, channel) payload FROM readings ORDER BY payload DESC LIMIT 32 OFFSET 8";
+
     /// <summary>The database containing repeated nullable integer readings.</summary>
     private Database _database = null!;
 
     /// <summary>Gets or sets the public SQL query to materialize.</summary>
-    [Params(DistinctOnQuery, DistinctPairQuery, CalculatedQuery)]
+    [Params(DistinctOnQuery, DistinctPairQuery, CalculatedQuery, EarlyPageQuery, LatePageQuery)]
     public string Query { get; set; } = DistinctOnQuery;
 
     /// <summary>Generates readings and verifies complete ordered results across execution modes.</summary>

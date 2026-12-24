@@ -494,8 +494,11 @@ integer, DOUBLE, Boolean and ordinal text keys after filtering and before paging
 Supported numeric arithmetic can supply keys and payloads. The
 [computed scan tests](../tests/ReactiveDB.Tests/SqlIntegerComputedDistinctTests.cs)
 compare nullable results and overflow timing with the row engine.
-Ordered queries and explicit collations retain row-based winner selection. Membership grows with
-distinct key count and has no disk spill path.
+Ordered queries and explicit collations retain row-based winner selection.
+[Finite ordered pages](IntegerBatchSets.md#ordered-winner-pages) can retain at most
+the offset plus limit in winners, including when an evicted key returns.
+Unordered membership and unbounded ordered queries grow with distinct key count.
+There is no disk spill path.
 Targeted SQL tests verify plan selection, ordered results, scalar fallback,
 cancellation and paging against the engine on .NET 10 and .NET 11.
 The [package smoke checks](../samples/Smoke/DistinctScanChecks.cs) cover
