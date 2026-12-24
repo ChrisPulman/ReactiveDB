@@ -8,12 +8,24 @@ using ReactiveUI.Primitives.Async;
 
 await Smoke.QuerySmokeChecks.VerifyAsync().ConfigureAwait(false);
 
+if (!await Smoke.IntegerWindowChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+
 await Smoke.ApplicationTableChecks.VerifyAsync().ConfigureAwait(false);
 
 if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;
 }
+
+#if FULL_RELEASE
+if (!await Smoke.SqliteDiagnosticChecks.VerifyAsync().ConfigureAwait(false))
+{
+    return 1;
+}
+#endif
 
 await Smoke.ParquetScanChecks.VerifyAsync().ConfigureAwait(false);
 

@@ -17,6 +17,12 @@ public sealed record RelationalScan
     /// <summary>Gets or initializes ordering keys in precedence order.</summary>
     public IReadOnlyList<RelationalOrder> OrderBy { get; init; } = [];
 
+    /// <summary>Gets or initializes an exclusive lower bound in sort order. Supply one value per ordering key, including nulls, and leave the offset at zero.</summary>
+    public IReadOnlyList<object?>? After { get; init; }
+
+    /// <summary>Gets or initializes an exclusive upper bound in sort order. The scan keeps its declared direction and supports up to 32 seek keys.</summary>
+    public IReadOnlyList<object?>? Before { get; init; }
+
     /// <summary>Gets or initializes the nonnegative row offset; a positive offset requires ordering.</summary>
     public long Offset { get; init; }
 

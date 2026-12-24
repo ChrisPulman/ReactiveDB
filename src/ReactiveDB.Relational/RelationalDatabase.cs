@@ -17,6 +17,9 @@ public sealed partial class RelationalDatabase(Func<DbConnection> connectionFact
     /// <summary>Creates operation-scoped owned connections.</summary>
     private readonly Func<DbConnection> _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
 
+    /// <summary>Gets the adapter's fallback for drivers that do not advertise savepoints.</summary>
+    internal RelationalDialect? SavepointDialect { get; init; }
+
     /// <summary>Executes a parameterized command on a fresh connection.</summary>
     /// <param name="configure">Sets the provider command text and options. Bind values separately.</param>
     /// <param name="parameters">Optional parameter names and typed values.</param>
@@ -102,7 +105,7 @@ public sealed partial class RelationalDatabase(Func<DbConnection> connectionFact
         await using var connection = CreateConnection();
         await OpenConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
-        var session = new RelationalSession(connection, transaction);
+        var session = new RelationalSession(connection, transaction) { SavepointDialect = SavepointDialect };
         ExceptionDispatchInfo? failure = null;
         try
         {
@@ -162,7 +165,7 @@ public sealed partial class RelationalDatabase(Func<DbConnection> connectionFact
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await using var source = new CatalogSource(CreateConnection);
+        await using var source = CreateCatalogSource();
         await using var command = source.CreateCommand(sql);
         RelationalSession.AddParameters(command, parameters);
         await foreach (var row in RelationalSession.RowsAsync(command, null, cancellationToken).ConfigureAwait(false))
@@ -185,7 +188,7 @@ public sealed partial class RelationalDatabase(Func<DbConnection> connectionFact
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await using var source = new CatalogSource(CreateConnection);
+        await using var source = CreateCatalogSource();
         await using var command = source.CreateCommand(sql);
         RelationalSession.AddParameters(command, parameters);
         await foreach (var row in RelationalSession.RowsAsync(command, null, project, cancellationToken).ConfigureAwait(false))
@@ -193,6 +196,10 @@ public sealed partial class RelationalDatabase(Func<DbConnection> connectionFact
             yield return row;
         }
     }
+
+    /// <summary>Creates a caller-owned source for adapter catalog commands.</summary>
+    /// <returns>A source using this database's connection factory.</returns>
+    internal CatalogSource CreateCatalogSource() => new(CreateConnection);
 
     /// <summary>Validates the factory contract before opening an owned connection.</summary>
     /// <param name="connection">Owned connection.</param>
