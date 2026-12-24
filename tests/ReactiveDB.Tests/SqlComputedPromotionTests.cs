@@ -45,6 +45,25 @@ public sealed class SqlComputedPromotionTests
         }
     }
 
+    /// <summary>Null lanes never promote stale pooled values, including across a validity word boundary.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DecimalPromotionSkipsUninitializedLanes()
+    {
+        const int width = VectorColumns.BitsPerWord;
+        const decimal reading = -1.25M;
+        const int secondWordLanes = 2;
+        var input = new decimal[width + secondWordLanes];
+        Array.Fill(input, reading);
+        var output = new double[input.Length];
+        Array.Fill(output, double.NaN);
+        SqlComputedKernel.WidenDecimals(input, [1UL << (width - 1), 1UL], output);
+        await Assert.That(output[0]).IsEqualTo(0D);
+        await Assert.That(output[width - 1]).IsEqualTo((double)reading);
+        await Assert.That(output[width]).IsEqualTo((double)reading);
+        await Assert.That(output[width + 1]).IsEqualTo(0D);
+    }
+
     /// <summary>Integral division promotes to double, including values outside exact double integer precision.</summary>
     /// <returns>The test task.</returns>
     [Test]

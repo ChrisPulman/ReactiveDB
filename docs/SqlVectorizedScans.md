@@ -262,9 +262,27 @@ to DOUBLE. With a decimal and an integer, `//` keeps the fractional quotient,
 and both `//` and `%` return NULL for a zero divisor. Ordinary `/` follows
 floating-point division rules.
 
-Wider fixed-point results, stored DECIMAL operands, ordering by a fixed-point
-result and general casts retain row execution. Sorting by a supported direct
-key can still use batched decimal projections. The scalar and vector kernels process batches of at
+The same computed values can be primary or secondary ordering terms, or keys
+for unordered `DISTINCT` and `DISTINCT ON`. The following readings differ by
+one hundredth after calibration. The first query returns the two copies of
+the smallest value and the second query returns two unique values.
+
+```sql
+CREATE TABLE meter (raw BIGINT);
+INSERT INTO meter VALUES (9007199254740993), (9007199254740992), (9007199254740992);
+SELECT raw * 0.01 AS reading FROM meter
+ORDER BY reading FETCH FIRST 1 ROW WITH TIES;
+SELECT DISTINCT raw * 0.01 AS reading FROM meter;
+```
+
+The result scale is constant within each expression. The engine compares its
+signed coefficient directly for up to 18 digits. Larger coefficients use a
+signed leading word followed by the low 32 bits as a nonnegative integer.
+Both parts use the same direction and null placement. The engine compares
+both before consulting later terms, deciding ties or eliminating duplicates.
+
+Wider arithmetic results, stored DECIMAL operands and general casts retain
+row execution. The scalar and vector kernels process batches of at
 most 2048 values. `SqlComputedBenchmarks` and `SqlIntegerBatchBenchmarks`
 compare execution paths.
 

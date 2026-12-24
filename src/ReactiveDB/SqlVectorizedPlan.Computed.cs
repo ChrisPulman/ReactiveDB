@@ -246,5 +246,9 @@ internal sealed partial class SqlVectorizedPlan
         SqlVectorizedKind? Kind,
         double Literal,
         long Integer = 0,
-        SqlFixedCalculation? Fixed = null);
+        SqlFixedCalculation? Fixed = null)
+    {
+        /// <summary>Gets the comparison domain of the leading key word.</summary>
+        internal SqlVectorizedKind KeyKind => Kind ?? SqlVectorizedKind.Int64;
+    }
 }

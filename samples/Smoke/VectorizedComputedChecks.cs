@@ -70,6 +70,27 @@ internal static class VectorizedComputedChecks
             && rows.Length == expectedRows
             && rows[0]["id"] is thirdId && rows[0][Calibration] is high
             && rows[1]["id"] is secondId && rows[1][Calibration] is high
-            && rows[2]["id"] is 1 && rows[2][Calibration] is low;
+            && rows[2]["id"] is 1 && rows[2][Calibration] is low
+            && await VerifyExactKeysAsync(database, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks exact ordering and duplicate removal for adjacent large coefficients.</summary>
+    /// <param name="database">Application database.</param>
+    /// <param name="token">Cancellation token for SQL operations.</param>
+    /// <returns>Whether both values survive duplicate elimination and sort correctly.</returns>
+    private static async Task<bool> VerifyExactKeysAsync(Database database, CancellationToken token)
+    {
+        const decimal expected = 90071992547409.92M;
+        const int unique = 2;
+        const string term = "reading * 0.01 AS calibrated FROM smoke_decimal_keys";
+        const string query = $"SELECT {term} ORDER BY calibrated LIMIT 1";
+        _ = await database.ExecuteSqlAsync("CREATE TABLE smoke_decimal_keys (reading BIGINT)", token).ConfigureAwait(false);
+        _ = await database.ExecuteSqlAsync(
+            "INSERT INTO smoke_decimal_keys VALUES (9007199254740993), (9007199254740992), (9007199254740992)",
+            token).ConfigureAwait(false);
+        var plan = await database.Current.QuerySql($"EXPLAIN {query}", token).FirstAsync(static row => row[Key] is Operator, token).ConfigureAwait(false);
+        var row = await database.Current.QuerySql(query, token).SingleAsync(token).ConfigureAwait(false);
+        var rows = await database.Current.QuerySql($"SELECT DISTINCT {term}", token).ToArrayAsync(token).ConfigureAwait(false);
+        return plan[Value] is "scan, top n, computed projection" && row[Calibration] is expected && rows.Length == unique;
     }
 }

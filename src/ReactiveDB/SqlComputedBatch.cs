@@ -100,13 +100,20 @@ internal sealed partial class SqlComputedBatch : IDisposable
     }
 
     /// <summary>Reads an unboxed computed ordering key from the current batch.</summary>
-    /// <param name="step">Zero-based calculation index.</param>
+    /// <param name="step">Instruction index, complemented for the low word of a wide decimal.</param>
     /// <param name="physical">Physical source row position.</param>
-    /// <returns>Validity and signed integer or raw IEEE double bits, with zero bits for SQL null.</returns>
+    /// <returns>Validity and comparison bits, with zero bits for SQL null.</returns>
     internal (bool Valid, long Bits) OrderKey(int step, int physical)
     {
-        var valid = IsValid(step, physical);
-        return (valid, valid ? BitConverter.DoubleToInt64Bits(_values[(step * Capacity) + physical]) : 0L);
+        var index = step < 0 ? ~step : step;
+        if (!IsValid(index, physical))
+        {
+            return (false, 0L);
+        }
+
+        return _steps[index].Fixed is { } shape
+            ? (true, shape.Key(_decimals![(shape.Slot * Capacity) + physical], step < 0))
+            : (true, BitConverter.DoubleToInt64Bits(_values[(index * Capacity) + physical]));
     }
 
     /// <summary>Evaluates non-throwing arithmetic in physical order and intersects operand validity.</summary>

@@ -46,10 +46,7 @@ internal sealed partial class SqlComputedBatch
         if (_steps[index].Kind is null && _steps[index].Operation is not null)
         {
             var source = _decimals.AsSpan(_steps[index].Fixed!.Slot * Capacity, output.Length);
-            for (var lane = 0; lane < values.Length; lane++)
-            {
-                values[lane] = (double)source[lane];
-            }
+            SqlComputedKernel.WidenDecimals(source, _valid.AsSpan(index * Words, Words), values);
         }
 
         if (_steps[index].Kind is null or SqlVectorizedKind.Double)

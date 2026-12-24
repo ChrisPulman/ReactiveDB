@@ -11,6 +11,16 @@ namespace ReactiveDB;
 /// <param name="Slot">Dense decimal result slot, negative for a literal.</param>
 internal sealed record SqlFixedCalculation(int Digits, int Scale, decimal Value, int Slot)
 {
+    /// <summary>Gets whether the signed coefficient may exceed a single 64-bit key.</summary>
+    internal bool Wide
+    {
+        get
+        {
+            const int signedDigits = 18;
+            return Digits + Scale > signedDigits;
+        }
+    }
+
     /// <summary>Describes a decimal constant without reducing its scale.</summary>
     /// <param name="value">Parsed literal.</param>
     /// <returns>Exact operand dimensions.</returns>
@@ -32,6 +42,27 @@ internal sealed record SqlFixedCalculation(int Digits, int Scale, decimal Value,
         var scale = operation == "*" ? first + second : Math.Max(first, second);
         var digits = operation == "*" ? a + b : Math.Max(a, b) + 1;
         return digits + scale <= SqlExactDecimal.ClrScale ? new(digits, scale, new decimal(0, 0, 0, false, (byte)scale), slot) : null;
+    }
+
+    /// <summary>Extracts the signed coefficient without allocating or converting to floating point.</summary>
+    /// <param name="value">Result at the common instruction scale.</param>
+    /// <param name="low">Whether to read the low word of a split key.</param>
+    /// <returns>Signed leading key or nonnegative trailing word.</returns>
+    internal long Key(decimal value, bool low)
+    {
+        const int wordBits = 32;
+        const int highShift = 64;
+        const int parts = 4;
+        Span<int> bits = stackalloc int[parts];
+        _ = decimal.GetBits(value, bits);
+        var magnitude = ((Int128)(uint)bits[2] << highShift) | ((Int128)(uint)bits[1] << wordBits) | (uint)bits[0];
+        var coefficient = bits[3] < 0 ? -magnitude : magnitude;
+        if (low)
+        {
+            return unchecked((uint)coefficient);
+        }
+
+        return (long)(Wide ? coefficient >> wordBits : coefficient);
     }
 
     /// <summary>Bounds integral operands by their full domain, including computed inputs.</summary>
