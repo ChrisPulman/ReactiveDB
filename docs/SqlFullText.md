@@ -31,6 +31,30 @@ PRAGMA create_fts_index('articles', 'id', 'body', 'title',
                         overwrite=1, lower=0, strip_accents=0);
 ```
 
+## Ranking and field selection
+
+`match_bm25(id, query, fields, k, b, conjunctive)` accepts two required positional expressions followed by up to four constant options. Specify the options in signature order or use names after the positional arguments. Both `:=` and `=` are accepted. An option cannot be supplied twice. The document key and search text can vary per row.
+
+```sql
+SELECT id,
+       fts_main_articles.match_bm25(
+           id, 'sensor failure', fields := 'title',
+           k := 1.8, b := 0.5, conjunctive := false) AS score
+FROM articles
+ORDER BY score DESC NULLS LAST, id;
+```
+
+A title containing either word matches. An occurrence in the body alone does not. Nonmatches remain in this result with a null score. Use a derived table and `WHERE score IS NOT NULL` to keep only matching rows.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `fields` | `NULL` | Search all indexed fields. A comma-separated list restricts matching and scoring to those columns. Names are case-insensitive. Empty, repeated and unindexed fields are rejected. |
+| `k` | `1.2` | Finite nonnegative term saturation parameter. At zero each matched term contributes its inverse document frequency regardless of repetition. |
+| `b` | `0.75` | Length normalization between zero and one inclusive. Zero disables length normalization. |
+| `conjunctive` | `true` | Adjacent expressions imply AND by default. Set to false for implicit OR. Boolean values and integer 0 or 1 are accepted. Explicit operators and quoted phrases retain their meaning. |
+
+Selected fields are combined in index declaration order. Document lengths, term frequencies and document frequencies are computed over the selected text with the original analyzer. The first restricted search builds a projection of the snapshot. Each immutable index retains at most one restricted projection. Alternating subsets can rebuild it. A new index version starts without a cached projection, and earlier snapshots keep their original results.
+
 ## Analyzer options
 
 Stemming and stopword filtering are opt-in. The defaults are
@@ -81,6 +105,19 @@ Removing a stopword does not make the surrounding document words adjacent
 for phrase matching. These options do not change Boolean operator syntax or
 provide fuzzy, substring or language-detection search.
 
+### Stopwords from a table
+
+Use `stopwords_table` to capture an application-maintained vocabulary when the index is created. Supply a simple main-schema table name. The relation must have exactly one text column. Each row must contain one non-null word. A multiword string fails the operation. An empty table excludes nothing. The word `none` in a row represents the literal word.
+
+```sql
+CREATE TABLE excluded_terms (word VARCHAR);
+INSERT INTO excluded_terms VALUES ('the'), ('and'), ('device');
+PRAGMA create_fts_index('articles', 'id', 'title', 'body',
+                        stopwords_table='excluded_terms', overwrite=1);
+```
+
+Creation sees staged changes in the current transaction. The analyzer takes a copy of the distinct terms and applies the same normalization as it does for document text. Updating or dropping the source table leaves the index unchanged. Run the creation command again with `overwrite=1` to refresh the vocabulary. Inline `stopwords` and `stopwords_table` are mutually exclusive. Checkpoints and journal recovery use the captured words without reading the source table.
+
 ## Persistence and compatibility
 
 The database persists the index definition and analyzer version.
@@ -110,7 +147,7 @@ to the index settings, followed by optional Porter stemming and stopword
 filtering as described above.
 
 Double quotes denote a phrase. Uppercase `NOT`, `AND` and `OR` are Boolean
-operators in that precedence order. Adjacent expressions imply `AND`, and
+operators in that precedence order. Adjacent expressions imply `AND` by default, and
 parentheses group expressions. The SQL search argument
 `'"red fox" OR (hare AND NOT brown)'` finds the phrase or a document with
 `hare` but without `brown`. Invalid or empty search expressions, unbalanced

@@ -147,7 +147,7 @@ CSV and JSON. The same transport handles rooted text table functions.
 | 19.4.3 table UDF | Partial | `ApplicationTableBindingTests`, `ApplicationTableRowsTests` | [Fixed-schema asynchronous scans](application-table-extensions.md). Partition-local state and planner use of estimates remain open. |
 | 19.5 connectors and languages | Not supported | EXT-07 | — |
 | 19.6 spatial | Partial | WKT, WKB and GeoJSON: `WktGeometryTests.RoundTrip`, `WkbGeometryTests.RejectsInvalid`, `SqlSpatialGeoJsonTests.RoundTrip`. Transforms: `SqlSpatialTransformTests.Shapes`. Geodesics: `EllipsoidGeodesicTests.DeclaredModels`. | Predicates are point-against-polygon. Small built-in CRS set. In-memory envelope index only. |
-| 19.7 full text | Partial | EXT-09 | Main-schema index commands and BM25 search are available. Custom stopword sets and stemming remain open. |
+| 19.7 full text | Partial | EXT-09 | Main-schema indexes support inline and table-backed stopwords, Porter stemming, field selection and configurable BM25 ranking. Additional language stemmers remain open. |
 | 19.8 vectors | Partial | `VectorTests.Metrics`, `VectorTests.Invalid`, EXT-10 | No SQL index or persistence. |
 | 19.9 locale | Partial | EXT-11 | Built-in collations only. |
 | 19.10 adapters and lakehouse | Not supported | EXT-12 | — |
@@ -173,5 +173,5 @@ R19 also tracks optional integrations and the unresolved columnar and extension 
 
 Still open, for a later change:
 
-- SQL syntax and persistence for full-text, vector and spatial indexes (EXT-08 to EXT-10).
+- Complete vector and spatial index coverage and the remaining full-text analyzer options (EXT-08 to EXT-10).
 - A per-application extension AOT test (EXT-14).

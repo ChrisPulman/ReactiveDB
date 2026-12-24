@@ -22,6 +22,9 @@ internal sealed class FullTextQueryParser
     /// <summary>Cancellation for scanning and parsing.</summary>
     private readonly CancellationToken _cancellationToken;
 
+    /// <summary>Whether adjacent expressions are joined with AND.</summary>
+    private readonly bool _conjunctive;
+
     /// <summary>Current _source offset.</summary>
     private int _position;
 
@@ -33,22 +36,25 @@ internal sealed class FullTextQueryParser
 
     /// <summary>Initializes a new instance of the <see cref="FullTextQueryParser"/> class.</summary>
     /// <param name="source">Source.</param>
+    /// <param name="conjunctive">Whether adjacency implies AND.</param>
     /// <param name="cancellationToken">Cancellation.</param>
-    private FullTextQueryParser(string source, CancellationToken cancellationToken)
+    private FullTextQueryParser(string source, bool conjunctive, CancellationToken cancellationToken)
     {
         _source = source;
         _cancellationToken = cancellationToken;
+        _conjunctive = conjunctive;
     }
 
     /// <summary>Parses a complete search query.</summary>
     /// <param name="query">Search expression.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <param name="conjunctive">Whether adjacency implies AND instead of OR.</param>
     /// <returns>Immutable syntax tree.</returns>
     /// <exception cref="FormatException">Invalid syntax.</exception>
-    internal static FullTextQueryNode Parse(string query, CancellationToken cancellationToken)
+    internal static FullTextQueryNode Parse(string query, CancellationToken cancellationToken, bool conjunctive = true)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var parser = new FullTextQueryParser(query, cancellationToken);
+        var parser = new FullTextQueryParser(query, conjunctive, cancellationToken);
         parser.Next();
         var result = parser.Expression(0, 0);
         if (parser._kind != "End")
@@ -94,7 +100,7 @@ internal sealed class FullTextQueryParser
         while (true)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var operation = _kind == "OR" ? "OR" : "AND";
+            var operation = Connective();
             var precedence = operation == "OR" ? 1 : AndPrecedence;
             if (_kind is "End" or ")" || precedence < minimum)
             {
@@ -108,6 +114,18 @@ internal sealed class FullTextQueryParser
 
             left = CreateNode(operation, left, Expression(precedence + 1, depth + 1));
         }
+    }
+
+    /// <summary>Resolves implicit adjacency without changing explicit operator precedence.</summary>
+    /// <returns>Boolean connective between operands.</returns>
+    private string Connective()
+    {
+        if (_kind is "AND" or "OR")
+        {
+            return _kind;
+        }
+
+        return _conjunctive ? "AND" : "OR";
     }
 
     /// <summary>Reads an operand.</summary>

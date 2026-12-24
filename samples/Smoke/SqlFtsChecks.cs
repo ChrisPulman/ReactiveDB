@@ -15,10 +15,10 @@ internal static class SqlFtsChecks
     {
         var database = new Database();
         var token = CancellationToken.None;
-        _ = await database.ExecuteSqlAsync("CREATE TABLE articles(id INTEGER, body VARCHAR)", token).ConfigureAwait(false);
-        _ = await database.ExecuteSqlAsync("INSERT INTO articles VALUES (1, 'red fox'), (2, 'blue whale')", token).ConfigureAwait(false);
-        _ = await database.ExecuteSqlAsync("PRAGMA create_fts_index('articles', 'id', 'body')", token).ConfigureAwait(false);
-        const string search = "SELECT id FROM articles WHERE fts_main_articles.match_bm25(id, 'fox') IS NOT NULL";
+        _ = await database.ExecuteSqlAsync("CREATE TABLE articles(id INTEGER, body VARCHAR, title VARCHAR)", token).ConfigureAwait(false);
+        _ = await database.ExecuteSqlAsync("INSERT INTO articles VALUES (1, 'red fox', 'animal'), (2, 'blue whale', 'fox')", token).ConfigureAwait(false);
+        _ = await database.ExecuteSqlAsync("PRAGMA create_fts_index('articles', 'id', 'body', 'title')", token).ConfigureAwait(false);
+        const string search = "SELECT id FROM articles WHERE fts_main_articles.match_bm25(id, 'fox owl', fields:='body', k:=1.5, b:=0, conjunctive:=false) IS NOT NULL";
         var rows = await database.Current.QuerySql(search, token).ToArrayAsync(token).ConfigureAwait(false);
         _ = await database.ExecuteSqlAsync("PRAGMA drop_fts_index('articles')", token).ConfigureAwait(false);
         if (rows.Length != 1 || rows[0]["id"] is not 1)

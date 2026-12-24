@@ -35,6 +35,41 @@ internal static class FullTextStopwords
         return words;
     }
 
+    /// <summary>Captures distinct terms visible at index creation.</summary>
+    /// <param name="table">Source relation with one text column.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>Owned stopword list or null for an empty source.</returns>
+    /// <exception cref="FormatException">The schema or a term is invalid.</exception>
+    internal static string[]? Capture(SqlTable table, CancellationToken token)
+    {
+        var columns = table.Layout.Columns;
+        if (columns.Length != 1 || !SqlFtsDefinition.IsText(columns[0]))
+        {
+            throw new FormatException("A stopword table requires exactly one text column.");
+        }
+
+        var words = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var record in table.Data.Current.Rows.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            if (record.Values[0] is not string word || !IsWord(word))
+            {
+                throw new FormatException("Every stopword row must contain one non-null word.");
+            }
+
+            _ = words.Add(word);
+        }
+
+        if (words.Count == 0)
+        {
+            return null;
+        }
+
+        var captured = new string[words.Count];
+        words.CopyTo(captured);
+        return captured;
+    }
+
     /// <summary>Checks that a value forms exactly one tokenizer word.</summary>
     /// <param name="word">Candidate term.</param>
     /// <returns>Whether the term contains only word scalars and permitted combining marks.</returns>

@@ -821,7 +821,12 @@ internal sealed partial class SqlExpression<T>(
         {
             const int decimalScalePosition = 2;
             var constantIndex = upper == "DECIMAL_DIVISION" ? decimalScalePosition : -1;
-            var arguments = upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")", constantIndex);
+            var arguments = upper switch
+            {
+                "CONSTANT_OR_NULL" => ConstantOrNullArguments(),
+                _ when upper.EndsWith(".MATCH_BM25", StringComparison.Ordinal) => FullTextArguments(),
+                _ => Arguments(")", constantIndex),
+            };
             var reader = BindOrdinary(upper, arguments);
             return _typeDepth > 0 ? SqlGetTypeMetadata.Function(upper, reader) : reader;
         }
