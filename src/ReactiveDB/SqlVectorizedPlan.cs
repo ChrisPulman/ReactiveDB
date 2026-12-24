@@ -545,13 +545,13 @@ internal sealed partial class SqlVectorizedPlan
             return rows;
         }
 
-        var groups = run.Groups[^1]!;
+        var groups = run.Numeric!.Keys;
         var results = new List<object?[]>(groups.Count);
         for (var group = 0; group < groups.Count; group++)
         {
             token.ThrowIfCancellationRequested();
-            var (key, reduction) = groups[group];
-            results.Add(Finish(run, reduction.Count, key, group));
+            var (key, count) = groups[group];
+            results.Add(Finish(run, count, key, group));
         }
 
         return results;
@@ -670,7 +670,7 @@ internal sealed partial class SqlVectorizedPlan
                 Scratch[index] = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
             }
 
-            Groups = grouped && slots != 0 ? new Int64GroupedAggregate?[slots + 1] : [];
+            Groups = grouped && slots != 0 ? new Int64GroupedAggregate?[slots] : [];
         }
 
         /// <summary>Gets the source rows retained for exact overflow handling.</summary>
@@ -697,7 +697,7 @@ internal sealed partial class SqlVectorizedPlan
         /// <summary>Gets DOUBLE non-null counts by slot.</summary>
         internal long[] Counts { get; }
 
-        /// <summary>Gets grouped states by slot; the last counts rows.</summary>
+        /// <summary>Gets grouped integer reductions by column slot.</summary>
         internal Int64GroupedAggregate?[] Groups { get; }
 
         /// <summary>Gets or sets the rows of a global aggregate.</summary>

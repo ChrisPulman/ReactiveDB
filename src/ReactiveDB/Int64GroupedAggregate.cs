@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.InteropServices;
-
 namespace ReactiveDB;
 
 /// <summary>Grouped SUM, COUNT, MIN and MAX over integer key and value batches, with groups in first-appearance order.</summary>
@@ -153,13 +151,13 @@ internal sealed class Int64GroupedAggregate
             return _nullSlot;
         }
 
-        if (_keys.Count == _limits.BufferRows && !_slots.ContainsKey(value))
+        if (_slots.TryGetValue(value, out var slot))
         {
-            _limits.CheckBuffer(_keys.Count + 1L);
+            return slot;
         }
 
-        ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(_slots, value, out var exists);
-        slot = exists ? slot : Create(value);
+        slot = Create(value);
+        _slots.Add(value, slot);
         return slot;
     }
 

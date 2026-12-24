@@ -179,6 +179,24 @@ public sealed class SqlBufferLimitTests
         await Assert.That(await db.Current.QuerySql(sql, default).CountAsync()).IsEqualTo(expected + 1);
     }
 
+    /// <summary>Counts every selected row in numeric and null groups across batch boundaries.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CountNullableKeysAsync()
+    {
+        const long nullRows = 2049;
+        const long numericRows = 2048;
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("CREATE TABLE samples (k BIGINT, v BIGINT)", default);
+        _ = await db.ExecuteSqlAsync("INSERT INTO samples SELECT CASE WHEN i % 2 = 0 THEN NULL ELSE 7 END AS k, i AS v FROM range(4098) t(i)", default);
+        _ = await db.ExecuteSqlAsync(Configure, default);
+        const string sql = "SELECT k, count(*) AS n FROM samples WHERE v < 4097 GROUP BY k ORDER BY k NULLS LAST";
+        var rows = await db.Current.QuerySql(sql, default).ToArrayAsync();
+        await Assert.That(rows[0]["n"]).IsEqualTo(numericRows);
+        await Assert.That(rows[1]["k"]).IsNull();
+        await Assert.That(rows[1]["n"]).IsEqualTo(nullRows);
+    }
+
     /// <summary>Replaying a failed query preserves its bound limit and never returns a partial cache.</summary>
     /// <param name="sql">A query requiring a third slot.</param>
     /// <returns>Test completion.</returns>
