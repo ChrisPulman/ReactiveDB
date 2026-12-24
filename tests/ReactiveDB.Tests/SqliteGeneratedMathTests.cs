@@ -163,6 +163,6 @@ public sealed class SqliteGeneratedMathTests
         await Assert.That(static () => SqliteGeneratedMath.Binary("||", real, "x")).Throws<NotSupportedException>();
         await Assert.That(static () => SqliteGeneratedMath.Binary("||", "x", BinaryValue)).Throws<NotSupportedException>();
         await Assert.That(static () => SqliteGeneratedMath.Unary("-", "1")).Throws<NotSupportedException>();
-        await Assert.That(static () => SqliteGeneratedMath.Unary("~", 1L)).Throws<NotSupportedException>();
+        await Assert.That(static () => SqliteGeneratedMath.Unary("!", 1L)).Throws<NotSupportedException>();
     }
 }

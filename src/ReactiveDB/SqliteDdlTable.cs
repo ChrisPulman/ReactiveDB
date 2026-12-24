@@ -17,15 +17,16 @@ internal sealed record SqliteDdlTable(string Name, SqliteDdlColumn[] Columns, st
     /// <summary>Parses a single supported CREATE TABLE declaration.</summary>
     /// <param name="sql">The declaration text.</param>
     /// <param name="keys">Optional import constraint collector.</param>
+    /// <param name="automatic">Optional automatic index collector.</param>
     /// <returns>The parsed table.</returns>
-    internal static SqliteDdlTable Parse(string sql, SqliteImportKeys? keys = null)
+    internal static SqliteDdlTable Parse(string sql, SqliteImportKeys? keys = null, SqliteAutoIndex? automatic = null)
     {
         var tokens = SqliteDdlTokens.Tokenize(sql);
         var position = 0;
         var name = ReadHeader(tokens, ref position);
         var columns = new List<SqliteDdlColumn>();
         string[]? key = null;
-        ReadDefinitions(tokens, ref position, columns, ref key, keys);
+        ReadDefinitions(tokens, ref position, columns, ref key, keys, automatic);
         var options = ReadOptions(tokens, ref position);
         return new(name, [.. columns], key ?? [], options.WithoutRowId, options.Strict);
     }
@@ -94,13 +95,14 @@ internal sealed record SqliteDdlTable(string Name, SqliteDdlColumn[] Columns, st
     /// <param name="columns">The parsed column collection.</param>
     /// <param name="key">The table primary key, updated when declared.</param>
     /// <param name="keys">Optional import constraint collector.</param>
+    /// <param name="automatic">Optional automatic index collector.</param>
     /// <exception cref="InvalidDataException">The declaration is malformed.</exception>
-    private static void ReadDefinitions(string[] tokens, ref int position, List<SqliteDdlColumn> columns, ref string[]? key, SqliteImportKeys? keys)
+    private static void ReadDefinitions(string[] tokens, ref int position, List<SqliteDdlColumn> columns, ref string[]? key, SqliteImportKeys? keys, SqliteAutoIndex? automatic)
     {
         while (position < tokens.Length)
         {
             var definition = ReadDefinition(tokens, ref position);
-            AddDefinition(definition, columns, ref key, keys);
+            AddDefinition(definition, columns, ref key, keys, automatic);
             if (Take(tokens, ref position, ")"))
             {
                 if (columns.Count == 0)
@@ -159,16 +161,18 @@ internal sealed record SqliteDdlTable(string Name, SqliteDdlColumn[] Columns, st
     /// <param name="columns">The parsed column collection.</param>
     /// <param name="key">The table primary key, updated when declared.</param>
     /// <param name="keys">Optional import constraint collector.</param>
+    /// <param name="automatic">Optional automatic index collector.</param>
     /// <exception cref="InvalidDataException">The declaration is malformed.</exception>
-    private static void AddDefinition(string[] definition, List<SqliteDdlColumn> columns, ref string[]? key, SqliteImportKeys? keys)
+    private static void AddDefinition(string[] definition, List<SqliteDdlColumn> columns, ref string[]? key, SqliteImportKeys? keys, SqliteAutoIndex? automatic)
     {
         var constraint = SqliteDdlKey.Constraint(definition);
         if (constraint is null)
         {
-            columns.Add(SqliteDdlColumn.Parse(definition, keys));
+            columns.Add(SqliteDdlColumn.Parse(definition, keys, automatic));
             return;
         }
 
+        automatic?.Table(definition);
         if (constraint.Length == 0)
         {
             keys?.Table(definition);
@@ -180,7 +184,7 @@ internal sealed record SqliteDdlTable(string Name, SqliteDdlColumn[] Columns, st
             throw new InvalidDataException("Duplicate SQLite primary key.");
         }
 
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(SqliteNameComparer.Instance);
         foreach (var name in constraint)
         {
             if (!names.Add(name))

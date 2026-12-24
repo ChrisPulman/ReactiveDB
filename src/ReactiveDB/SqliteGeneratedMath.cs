@@ -12,6 +12,24 @@ internal static class SqliteGeneratedMath
     /// <summary>Maximum concatenated UTF-16 character count.</summary>
     private const int MaximumTextLength = 1024 * 1024;
 
+    /// <summary>Converts real operands to saturated SQLite integers for remainder and bitwise operations.</summary>
+    /// <param name="value">Real operand.</param>
+    /// <returns>The truncated integer.</returns>
+    internal static long Integer(double value)
+    {
+        if (double.IsNaN(value))
+        {
+            return 0;
+        }
+
+        if (value >= long.MaxValue)
+        {
+            return long.MaxValue;
+        }
+
+        return value <= long.MinValue ? long.MinValue : (long)value;
+    }
+
     /// <summary>Evaluates a supported binary SQLite operator.</summary>
     /// <param name="op">Operator token.</param>
     /// <param name="left">Left SQLite storage value.</param>
@@ -21,7 +39,12 @@ internal static class SqliteGeneratedMath
     /// <exception cref="InvalidOperationException">Concatenation exceeds the bounded output limit.</exception>
     internal static object? Binary(string op, object? left, object? right)
     {
-        if (op is not ("+" or "-" or "*" or "/" or "%" or "||"))
+        if (SqliteBitwise.IsOperator(op))
+        {
+            return left is null || right is null ? null : SqliteBitwise.Apply(op, left, right);
+        }
+
+        if (!IsArithmeticOrConcat(op))
         {
             throw new NotSupportedException("Unsupported SQLite generated binary operator.");
         }
@@ -68,6 +91,11 @@ internal static class SqliteGeneratedMath
             return value;
         }
 
+        if (op == "~")
+        {
+            return value is null ? null : ~SqliteBitwise.Integer(value);
+        }
+
         if (op != "-")
         {
             throw new NotSupportedException("Unsupported SQLite generated unary operator.");
@@ -82,6 +110,12 @@ internal static class SqliteGeneratedMath
             _ => throw new NotSupportedException("SQLite numeric coercion is unsupported for this storage type.")
         };
     }
+
+    /// <summary>Recognizes arithmetic and concatenation before null propagation.</summary>
+    /// <param name="op">Operator token.</param>
+    /// <returns>Whether the operator is supported.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool IsArithmeticOrConcat(string op) => op is "+" or "-" or "*" or "/" or "%" or "||";
 
     /// <summary>Concatenates supported values within the output limit.</summary>
     /// <param name="left">Left operand.</param>
@@ -193,24 +227,6 @@ internal static class SqliteGeneratedMath
     /// <param name="value">Floating result.</param>
     /// <returns>The normalized storage value.</returns>
     private static double? Normalize(double value) => double.IsNaN(value) ? null : value;
-
-    /// <summary>Converts real operands to saturated SQLite integers for remainder.</summary>
-    /// <param name="value">Real operand.</param>
-    /// <returns>The truncated integer.</returns>
-    private static long Integer(double value)
-    {
-        if (double.IsNaN(value))
-        {
-            return 0;
-        }
-
-        if (value >= long.MaxValue)
-        {
-            return long.MaxValue;
-        }
-
-        return value <= long.MinValue ? long.MinValue : (long)value;
-    }
 
     /// <summary>Validates supported numeric storage types.</summary>
     /// <param name="value">Operand.</param>

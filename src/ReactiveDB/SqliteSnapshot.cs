@@ -211,7 +211,7 @@ public sealed partial class SqliteSnapshot : IAsyncDisposable
             while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
                 var entry = cursor.Current;
-                if (entry.Type == "table" && string.Equals(entry.Name, tableName, StringComparison.OrdinalIgnoreCase))
+                if (entry.Type == "table" && SqliteNameComparer.Instance.Equals(entry.Name, tableName))
                 {
                     table = entry;
                 }

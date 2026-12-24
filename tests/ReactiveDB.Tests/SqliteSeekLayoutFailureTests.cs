@@ -10,6 +10,12 @@ public sealed class SqliteSeekLayoutFailureTests
     /// <summary>Catalog table object type.</summary>
     private const string TableType = "table";
 
+    /// <summary>Index catalog type.</summary>
+    private const string IndexType = "index";
+
+    /// <summary>Sample table declaration.</summary>
+    private const string SampleSql = "CREATE TABLE sample(value TEXT)";
+
     /// <summary>Fixture table name.</summary>
     private const string SampleName = "sample";
 
@@ -31,8 +37,17 @@ public sealed class SqliteSeekLayoutFailureTests
     [Arguments("CREATE INDEX ix ON other(value)")]
     [Arguments("CREATE INDEX ix ON sample(missing)")]
     [Arguments("CREATE INDEX ix ON sample(value COLLATE custom)")]
-    [Arguments("CREATE INDEX ix ON sample(lower(value))")]
-    [Arguments("CREATE INDEX ix ON sample(value + 1)")]
+    [Arguments("CREATE INDEX ix ON sample(lower(missing))")]
+    [Arguments("CREATE INDEX ix ON sample(value + )")]
+    [Arguments("CREATE INDEX ix ON sample(value . other)")]
+    [Arguments("CREATE INDEX ix ON sample(value 'alias')")]
+    [Arguments("CREATE INDEX ix ON sample(value = 0)")]
+    [Arguments("CREATE INDEX ix ON sample(unknown(value))")]
+    [Arguments("CREATE INDEX ix ON sample(lower(value) COLLATE unknown)")]
+    [Arguments("CREATE INDEX ix ON sample(")]
+    [Arguments("CREATE INDEX ix ON sample((value COLLATE))")]
+    [Arguments("CREATE INDEX ix ON sample(((value))")]
+    [Arguments("CREATE INDEX ix ON sample((value + 2) * )")]
     [Arguments("CREATE INDEX ix ON sample()")]
     [Arguments("CREATE INDEX ix ON sample(value,)")]
     [Arguments("CREATE INDEX ix ON sample(value")]
@@ -46,9 +61,38 @@ public sealed class SqliteSeekLayoutFailureTests
     [Arguments("CREATE INDEX ix ON sample(value) WHERE value = 'unterminated")]
     public async Task UnsupportedDeclarations(string sql)
     {
-        const string tableSql = "CREATE TABLE sample(value TEXT)";
-        var info = SqliteLogicalRow.Describe(new(TableType, SampleName, SampleName, TableRoot, tableSql));
-        var entry = new SqliteSchemaEntry("index", "ix", SampleName, IndexRoot, sql);
+        var info = SqliteLogicalRow.Describe(new(TableType, SampleName, SampleName, TableRoot, SampleSql));
+        var entry = new SqliteSchemaEntry(IndexType, "ix", SampleName, IndexRoot, sql);
+        await Assert.That(() => new SqliteSeekBounds(SqliteSeekLayout.Parse(entry, info), System.Text.Encoding.UTF8, [], [])).Throws<NotSupportedException>();
+    }
+
+    /// <summary>Bitwise seek keys evaluate the stored cell using SQLite integer conversion.</summary>
+    /// <param name="sql">Index declaration.</param>
+    /// <param name="expected">Expected mask result.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("CREATE INDEX ix ON sample(value & 1)", 0L)]
+    [Arguments("CREATE INDEX ix ON sample(value | 1)", 7L)]
+    public async Task BitwiseKeys(string sql, long expected)
+    {
+        var info = SqliteLogicalRow.Describe(new(TableType, SampleName, SampleName, TableRoot, SampleSql));
+        var entry = new SqliteSchemaEntry(IndexType, "ix", SampleName, IndexRoot, sql);
+        var fields = new List<SqliteIndexField>();
+        var layout = SqliteSeekLayout.Parse(entry, info, fields);
+        _ = new SqliteSeekBounds(layout, System.Text.Encoding.UTF8, [], []);
+        await Assert.That(fields.Count).IsEqualTo(1);
+        await Assert.That(fields[0].Read(new(1, ["6"]), [])).IsEqualTo(expected);
+    }
+
+    /// <summary>Redundant parentheses cannot bypass the expression nesting budget.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ExcessiveGrouping()
+    {
+        const int depth = SqliteFunctionScope.MaximumNodes;
+        var sql = $"CREATE INDEX ix ON sample({new string('(', depth)}value{new string(')', depth)})";
+        var info = SqliteTableInfo.Parse(SampleSql);
+        var entry = new SqliteSchemaEntry(IndexType, "ix", SampleName, IndexRoot, sql);
         await Assert.That(() => SqliteSeekLayout.Parse(entry, info)).Throws<NotSupportedException>();
     }
 
@@ -63,10 +107,9 @@ public sealed class SqliteSeekLayoutFailureTests
     [Arguments("index", "sqlite_autoindex_sample_1", "CREATE INDEX sqlite_autoindex_sample_1 ON sample(value)")]
     public async Task UnsupportedCatalogEntries(string type, string name, string? sql)
     {
-        const string tableSql = "CREATE TABLE sample(value TEXT)";
-        var info = SqliteLogicalRow.Describe(new(TableType, SampleName, SampleName, TableRoot, tableSql));
+        var info = SqliteLogicalRow.Describe(new(TableType, SampleName, SampleName, TableRoot, SampleSql));
         var entry = new SqliteSchemaEntry(type, name, SampleName, IndexRoot, sql);
-        await Assert.That(() => SqliteSeekLayout.Parse(entry, info)).Throws<NotSupportedException>();
+        await Assert.That(() => new SqliteSeekBounds(SqliteSeekLayout.Parse(entry, info), System.Text.Encoding.UTF8, [], [])).Throws<NotSupportedException>();
     }
 
     /// <summary>Rejects inherited custom collations and mismatched owning metadata.</summary>
@@ -80,7 +123,7 @@ public sealed class SqliteSeekLayoutFailureTests
     {
         const string indexSql = "CREATE INDEX ix ON sample(value)";
         var info = SqliteLogicalRow.Describe(new(TableType, tableName, tableName, TableRoot, tableSql));
-        var entry = new SqliteSchemaEntry("index", "ix", SampleName, IndexRoot, indexSql);
-        await Assert.That(() => SqliteSeekLayout.Parse(entry, info)).Throws<NotSupportedException>();
+        var entry = new SqliteSchemaEntry(IndexType, "ix", SampleName, IndexRoot, indexSql);
+        await Assert.That(() => new SqliteSeekBounds(SqliteSeekLayout.Parse(entry, info), System.Text.Encoding.UTF8, [], [])).Throws<NotSupportedException>();
     }
 }

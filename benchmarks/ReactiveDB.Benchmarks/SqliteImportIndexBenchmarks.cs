@@ -81,6 +81,29 @@ public class SqliteImportIndexBenchmarks
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Task<SqliteMigrationResult> WithIndex() => ImportAsync(_indexed, new());
 
+    /// <summary>Requires the index in the same pass as table selection.</summary>
+    /// <returns>Committed migration statistics.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task<SqliteMigrationResult> RequireIndex() => ImportAsync(_indexed, new(), SqliteIndexImportMode.RequireAll);
+
+    /// <summary>Inspects the schema separately before requiring the index.</summary>
+    /// <returns>Committed migration statistics.</returns>
+    /// <exception cref="InvalidOperationException">The fixture index cannot be rebuilt.</exception>
+    [Benchmark]
+    public async Task<SqliteMigrationResult> PreviewThenRequire()
+    {
+        await using var stream = new MemoryStream(_indexed, false);
+        await using var source = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None);
+        var indexes = await SqliteMigration.InspectIndexesAsync(source, [], CancellationToken.None);
+        if (indexes is not [{ CanRebuild: true }])
+        {
+            throw new InvalidOperationException("Expected one supported SQLite index.");
+        }
+
+        return await SqliteMigration.ImportTablesAsync(new Database(), source, [], BatchRows, SqliteIndexImportMode.RequireAll, CancellationToken.None);
+    }
+
     /// <summary>Decodes an independent SQLite-generated image.</summary>
     /// <param name="encoded">Brotli-compressed base64.</param>
     /// <returns>Snapshot bytes.</returns>
@@ -96,12 +119,13 @@ public class SqliteImportIndexBenchmarks
     /// <summary>Imports all source tables into an empty database.</summary>
     /// <param name="bytes">Source image.</param>
     /// <param name="database">Destination.</param>
+    /// <param name="mode">Policy for explicit indexes.</param>
     /// <returns>Committed migration statistics.</returns>
-    private static async Task<SqliteMigrationResult> ImportAsync(byte[] bytes, Database database)
+    private static async Task<SqliteMigrationResult> ImportAsync(byte[] bytes, Database database, SqliteIndexImportMode mode = SqliteIndexImportMode.Supported)
     {
         await using var stream = new MemoryStream(bytes, false);
         await using var source = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None);
-        return await SqliteMigration.ImportTablesAsync(database, source, [], BatchRows, CancellationToken.None);
+        return await SqliteMigration.ImportTablesAsync(database, source, [], BatchRows, mode, CancellationToken.None);
     }
 
     /// <summary>Checks the imported data and explicit index metadata.</summary>

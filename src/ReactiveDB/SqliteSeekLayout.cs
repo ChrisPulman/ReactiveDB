@@ -7,7 +7,7 @@ using static ReactiveDB.SqliteImportIndex;
 
 namespace ReactiveDB;
 
-/// <summary>Resolves the physical ordering of ordinary SQLite index terms.</summary>
+/// <summary>Resolves the physical ordering of SQLite index terms.</summary>
 internal static class SqliteSeekLayout
 {
     /// <summary>The unsupported layout diagnostic.</summary>
@@ -16,9 +16,11 @@ internal static class SqliteSeekLayout
     /// <summary>Reads index ordering without evaluating its optional predicate.</summary>
     /// <param name="entry">Index catalog entry.</param>
     /// <param name="info">Owning table metadata.</param>
+    /// <param name="fields">Optional destination for the indexed columns in physical order.</param>
+    /// <param name="functions">Application functions.</param>
     /// <returns>Collation and direction for each declared index term.</returns>
     /// <exception cref="NotSupportedException">The definition cannot be used for seeking.</exception>
-    internal static (string Collation, bool Descending)[] Parse(SqliteSchemaEntry entry, SqliteTableInfo info)
+    internal static (string Collation, bool Descending)[] Parse(SqliteSchemaEntry entry, SqliteTableInfo info, List<SqliteIndexField>? fields = null, SqliteFunctionScope functions = default)
     {
         if (!string.Equals(entry.Type, "index", StringComparison.OrdinalIgnoreCase) || entry.Sql is null
             || entry.Name.StartsWith("sqlite_autoindex_", StringComparison.OrdinalIgnoreCase))
@@ -42,14 +44,14 @@ internal static class SqliteSeekLayout
             var name = Identifier(tokens, ref position);
             Require(tokens, ref position, "ON");
             var owner = Identifier(tokens, ref position);
-            if (!string.Equals(name, entry.Name, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(owner, entry.TableName, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(owner, info.Name, StringComparison.OrdinalIgnoreCase))
+            if (!SqliteNameComparer.Instance.Equals(name, entry.Name)
+                || !SqliteNameComparer.Instance.Equals(owner, entry.TableName)
+                || !SqliteNameComparer.Instance.Equals(owner, info.Name))
             {
                 throw new NotSupportedException(Unsupported);
             }
 
-            var terms = ReadTerms(tokens, ref position, info);
+            var terms = ReadTerms(tokens, ref position, info, fields, functions);
             ReadTail(tokens, ref position);
             return terms;
         }
@@ -59,26 +61,22 @@ internal static class SqliteSeekLayout
         }
     }
 
-    /// <summary>Reads ordinary column terms and their effective ordering.</summary>
+    /// <summary>Reads indexed terms and their effective ordering.</summary>
     /// <param name="tokens">Declaration tokens.</param>
     /// <param name="position">Current token position.</param>
     /// <param name="info">Owning table.</param>
+    /// <param name="fields">Optional indexed column destination.</param>
+    /// <param name="functions">Application functions.</param>
     /// <returns>Resolved term ordering.</returns>
-    /// <exception cref="NotSupportedException">A term or collation is unsupported.</exception>
-    private static (string Collation, bool Descending)[] ReadTerms(string[] tokens, ref int position, SqliteTableInfo info)
+    /// <exception cref="NotSupportedException">A term is unsupported.</exception>
+    private static (string Collation, bool Descending)[] ReadTerms(string[] tokens, ref int position, SqliteTableInfo info, List<SqliteIndexField>? fields, SqliteFunctionScope functions)
     {
         Require(tokens, ref position, "(");
         var terms = new List<(string Collation, bool Descending)>();
         do
         {
-            var name = Identifier(tokens, ref position);
-            var column = FindColumn(info, name);
-            var collation = Take(tokens, ref position, "COLLATE") ? Identifier(tokens, ref position) : column.Collation;
-            collation = collation.ToUpperInvariant();
-            if (collation is not ("BINARY" or "NOCASE" or "RTRIM"))
-            {
-                throw new NotSupportedException(Unsupported);
-            }
+            var (column, collation) = ReadField(tokens, ref position, info, functions);
+            collation = SqliteGeneratedFunctions.AsciiCase(collation, true);
 
             var descending = Take(tokens, ref position, "DESC");
             if (!descending)
@@ -86,6 +84,7 @@ internal static class SqliteSeekLayout
                 _ = Take(tokens, ref position, "ASC");
             }
 
+            fields?.Add(column);
             terms.Add((collation, descending));
         }
         while (Take(tokens, ref position, ","));
@@ -93,6 +92,87 @@ internal static class SqliteSeekLayout
         Require(tokens, ref position, ")");
         return terms.ToArray();
     }
+
+    /// <summary>Distinguishes direct columns from function calls and computed keys.</summary>
+    /// <param name="tokens">Declaration tokens.</param>
+    /// <param name="position">Start of the term, advanced on success.</param>
+    /// <param name="info">Owning table.</param>
+    /// <param name="functions">Application functions.</param>
+    /// <returns>The field and its effective collation.</returns>
+    /// <exception cref="NotSupportedException">The term is missing or nested too deeply.</exception>
+    private static (SqliteIndexField Field, string Collation) ReadField(string[] tokens, ref int position, SqliteTableInfo info, SqliteFunctionScope functions)
+    {
+        var cursor = position;
+        while (Take(tokens, ref cursor, "("))
+        {
+            if (cursor - position >= SqliteFunctionScope.MaximumNodes)
+            {
+                throw new NotSupportedException(Unsupported);
+            }
+        }
+
+        var depth = cursor - position;
+        if (cursor >= tokens.Length)
+        {
+            throw new NotSupportedException(Unsupported);
+        }
+
+        var token = tokens[cursor];
+        cursor++;
+        string? order = null;
+        SqliteIndexField field;
+        if (StartsExpression(token) || !CloseColumn(tokens, ref cursor, depth, ref order))
+        {
+            field = new(null, SqliteGeneratedPlan.BindIndex(info, tokens, ref position, functions));
+            order = field.Collation;
+        }
+        else
+        {
+            field = new(FindColumn(info, SqliteDdlTokens.Identifier(token)), null);
+            position = cursor;
+            order ??= field.Collation;
+        }
+
+        return (field, Take(tokens, ref position, "COLLATE") ? Identifier(tokens, ref position) : order);
+    }
+
+    /// <summary>Recognizes scalar literals and signed expressions before identifier decoding.</summary>
+    /// <param name="token">First non-parenthesis token.</param>
+    /// <returns>Whether the token cannot name a direct field.</returns>
+    private static bool StartsExpression(string token) =>
+        char.IsAsciiDigit(token[0]) || token[0] is '.' or '+' or '-' or '~'
+        || token.Equals("NULL", StringComparison.OrdinalIgnoreCase) || SqliteDdlDefault.IsBlobToken(token);
+
+    /// <summary>Preserves grouped column identity only when every enclosing group is a plain reference.</summary>
+    /// <param name="tokens">Definition tokens.</param>
+    /// <param name="cursor">Lookahead location after the candidate identifier.</param>
+    /// <param name="depth">Number of leading parentheses.</param>
+    /// <param name="order">Outermost explicit collation within the groups.</param>
+    /// <returns>Whether a direct column can supply the physical primary locator.</returns>
+    private static bool CloseColumn(string[] tokens, ref int cursor, int depth, ref string? order)
+    {
+        while (depth > 0)
+        {
+            if (Take(tokens, ref cursor, "COLLATE"))
+            {
+                order = Identifier(tokens, ref cursor);
+            }
+
+            if (!Take(tokens, ref cursor, ")"))
+            {
+                return false;
+            }
+
+            depth--;
+        }
+
+        return cursor == tokens.Length || !ContinuesExpression(tokens[cursor]);
+    }
+
+    /// <summary>Detects function calls and binary operations following a field reference.</summary>
+    /// <param name="token">Following token.</param>
+    /// <returns>Whether the expression parser must consume the full term.</returns>
+    private static bool ContinuesExpression(string token) => token is "(" or "+" or "-" or "*" or "/" or "%" or "||" || SqliteBitwise.IsOperator(token);
 
     /// <summary>Resolves an ordinary column.</summary>
     /// <param name="info">Table metadata.</param>
@@ -103,7 +183,7 @@ internal static class SqliteSeekLayout
     {
         foreach (var column in info.Columns)
         {
-            if (string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))
+            if (SqliteNameComparer.Instance.Equals(column.Name, name))
             {
                 return column;
             }

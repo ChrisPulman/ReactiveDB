@@ -33,7 +33,30 @@ public sealed class SqliteSeekLayoutTests
     [Arguments("CREATE INDEX lookup ON items (id COLLATE rtrim)", "RTRIM", false)]
     [Arguments("CREATE INDEX lookup ON items (id) WHERE (id > 0 AND (name IS NOT NULL));", "BINARY", false)]
     [Arguments("create index LOOKUP on ITEMS (ID) where id > 0", "BINARY", false)]
-    public async Task ResolvesOrdinaryTerm(string sql, string collation, bool descending)
+    [Arguments("CREATE INDEX lookup ON items (lower(name))", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (upper(name) COLLATE RTRIM DESC)", "RTRIM", true)]
+    [Arguments("CREATE INDEX lookup ON items (id + 1)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (id - 1)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (id * 2)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (id / 2)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (id % 2)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (name || code)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (-id)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (+id)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (((name)))", "NOCASE", false)]
+    [Arguments("CREATE INDEX lookup ON items ((name COLLATE rtrim) DESC)", "RTRIM", true)]
+    [Arguments("CREATE INDEX lookup ON items ((((name) COLLATE rtrim)) COLLATE binary)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (((name COLLATE rtrim) COLLATE binary))", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (((name) || code))", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items ((id + 1) * 2 DESC)", "BINARY", true)]
+    [Arguments("CREATE INDEX lookup ON items ((id) * 2)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (((lower(name))) COLLATE nocase)", "NOCASE", false)]
+    [Arguments("CREATE INDEX lookup ON items ((+name))", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (((NULL)))", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (42)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items (.25)", "BINARY", false)]
+    [Arguments("CREATE INDEX lookup ON items ((3 * id) - 1)", "BINARY", false)]
+    public async Task ResolvesIndexTerm(string sql, string collation, bool descending)
     {
         var info = SqliteTableInfo.Parse(TableSql);
         var terms = SqliteSeekLayout.Parse(

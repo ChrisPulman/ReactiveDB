@@ -20,6 +20,9 @@ internal sealed class SqliteSeekBounds
     /// <summary>Index ordering in declaration order.</summary>
     private readonly (string Collation, bool Descending)[] _terms;
 
+    /// <summary>Custom comparisons by field ordinal, allocated only for a matching registration.</summary>
+    private readonly Comparison<string>?[]? _comparisons;
+
     /// <summary>Database text encoding.</summary>
     private readonly Encoding _encoding;
 
@@ -28,11 +31,32 @@ internal sealed class SqliteSeekBounds
     /// <param name="encoding">Database encoding.</param>
     /// <param name="lower">First prefix.</param>
     /// <param name="upper">Last prefix.</param>
+    /// <param name="collations">Registered text orders, captured once for this cursor.</param>
+    /// <exception cref="NotSupportedException">A required comparison was not registered.</exception>
     /// <exception cref="ArgumentException">Bounds exceed the index width or are reversed.</exception>
-    internal SqliteSeekBounds((string Collation, bool Descending)[] terms, Encoding encoding, object?[] lower, object?[] upper)
+    internal SqliteSeekBounds(
+        (string Collation, bool Descending)[] terms,
+        Encoding encoding,
+        object?[] lower,
+        object?[] upper,
+        IReadOnlyDictionary<string, Comparison<string>>? collations = null)
     {
         _terms = terms;
         _encoding = encoding;
+        for (var i = 0; i < terms.Length; i++)
+        {
+            var name = terms[i].Collation;
+            if (collations is { Count: > 0 } && collations.TryGetValue(name, out var comparison))
+            {
+                _comparisons ??= new Comparison<string>?[terms.Length];
+                _comparisons[i] = comparison;
+            }
+            else if (name is not ("BINARY" or "NOCASE" or "RTRIM"))
+            {
+                throw new NotSupportedException($"Unregistered SQLite collation '{name}'.");
+            }
+        }
+
         Lower = lower;
         Upper = upper;
         if (Math.Max(lower.Length, upper.Length) > terms.Length || Compare(lower, upper) > 0)
@@ -79,6 +103,24 @@ internal sealed class SqliteSeekBounds
     internal int Order(IReadOnlyList<object?> row, object?[] bound) =>
         row.Count < _terms.Length ? throw new InvalidDataException("SQLite index record is truncated.") : Compare(row, bound);
 
+    /// <summary>Orders two storage values without applying column affinity.</summary>
+    /// <param name="left">Left component.</param>
+    /// <param name="right">Right component.</param>
+    /// <param name="index">Term ordinal.</param>
+    /// <returns>Ascending storage order.</returns>
+    internal int CompareField(object? left, object? right, int index) => (left, right) switch
+    {
+        (long x, long y) => x.CompareTo(y),
+        (long x, double y) => SqliteSeekNumber.Compare(x, y),
+        (double x, long y) => -SqliteSeekNumber.Compare(y, x),
+        (double x, double y) => x.CompareTo(y),
+        (string x, string y) => _comparisons?[index] is { } compare
+            ? compare(x, y)
+            : SqliteSeekText.Compare(x, y, _terms[index].Collation, _encoding),
+        (byte[] x, byte[] y) => x.AsSpan().SequenceCompareTo(y),
+        _ => Rank(left) - Rank(right),
+    };
+
     /// <summary>Ranks SQLite storage classes.</summary>
     /// <param name="value">A validated component.</param>
     /// <returns>Storage class order.</returns>
@@ -100,7 +142,7 @@ internal sealed class SqliteSeekBounds
         for (var i = 0; i < count; i++)
         {
             var term = _terms[i];
-            var order = CompareField(left[i], right[i], term.Collation);
+            var order = CompareField(left[i], right[i], i);
             if (order != 0)
             {
                 return term.Descending ? -Math.Sign(order) : order;
@@ -109,20 +151,4 @@ internal sealed class SqliteSeekBounds
 
         return 0;
     }
-
-    /// <summary>Orders two storage values without applying column affinity.</summary>
-    /// <param name="left">Left component.</param>
-    /// <param name="right">Right component.</param>
-    /// <param name="collation">Effective text collation.</param>
-    /// <returns>Ascending storage order.</returns>
-    private int CompareField(object? left, object? right, string collation) => (left, right) switch
-    {
-        (long x, long y) => x.CompareTo(y),
-        (long x, double y) => SqliteSeekNumber.Compare(x, y),
-        (double x, long y) => -SqliteSeekNumber.Compare(y, x),
-        (double x, double y) => x.CompareTo(y),
-        (string x, string y) => SqliteSeekText.Compare(x, y, collation, _encoding),
-        (byte[] x, byte[] y) => x.AsSpan().SequenceCompareTo(y),
-        _ => Rank(left) - Rank(right),
-    };
 }

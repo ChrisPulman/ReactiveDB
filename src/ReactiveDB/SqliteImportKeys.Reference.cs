@@ -7,35 +7,12 @@ namespace ReactiveDB;
 /// <summary>Extracts immediate foreign keys that the destination engine can enforce.</summary>
 internal sealed partial class SqliteImportKeys
 {
-    /// <summary>Consumes a reference clause and preserves only supported immediate actions.</summary>
-    /// <param name="local">Referencing columns.</param>
-    /// <param name="tokens">Declaration tokens.</param>
-    /// <param name="index">REFERENCES position, advanced to the next constraint.</param>
-    /// <exception cref="InvalidDataException">The reference clause is malformed.</exception>
-    internal void Reference(string[] local, string[] tokens, ref int index)
-    {
-        KeyRequire(tokens, ref index, "REFERENCES");
-        var parent = KeyIdentifier(tokens, ref index);
-        var target = index < tokens.Length && tokens[index] == "(" ? KeyColumns(tokens, ref index, false, out _) : [];
-        var supported = ReferenceOptions(tokens, ref index);
-
-        if (local.Length == 0 || (target.Length != 0 && target.Length != local.Length))
-        {
-            throw new InvalidDataException("SQLite foreign key column counts do not match.");
-        }
-
-        if (supported)
-        {
-            References.Add(new(local, parent, target));
-        }
-    }
-
     /// <summary>Consumes foreign key options up to the next column constraint.</summary>
     /// <param name="tokens">Declaration tokens.</param>
     /// <param name="index">Next token.</param>
     /// <returns>Whether the options permit immediate enforcement.</returns>
     /// <exception cref="InvalidDataException">An option is incomplete.</exception>
-    private static bool ReferenceOptions(string[] tokens, ref int index)
+    internal static bool ReferenceOptions(string[] tokens, ref int index)
     {
         var supported = true;
         while (index < tokens.Length)
@@ -68,6 +45,29 @@ internal sealed partial class SqliteImportKeys
         }
 
         return supported;
+    }
+
+    /// <summary>Consumes a reference clause and preserves only supported immediate actions.</summary>
+    /// <param name="local">Referencing columns.</param>
+    /// <param name="tokens">Declaration tokens.</param>
+    /// <param name="index">REFERENCES position, advanced to the next constraint.</param>
+    /// <exception cref="InvalidDataException">The reference clause is malformed.</exception>
+    internal void Reference(string[] local, string[] tokens, ref int index)
+    {
+        KeyRequire(tokens, ref index, "REFERENCES");
+        var parent = KeyIdentifier(tokens, ref index);
+        var target = index < tokens.Length && tokens[index] == "(" ? KeyColumns(tokens, ref index, false, out _) : [];
+        var supported = ReferenceOptions(tokens, ref index);
+
+        if (local.Length == 0 || (target.Length != 0 && target.Length != local.Length))
+        {
+            throw new InvalidDataException("SQLite foreign key column counts do not match.");
+        }
+
+        if (supported)
+        {
+            References.Add(new(local, parent, target));
+        }
     }
 
     /// <summary>Consumes an action and reports whether its semantics can be retained.</summary>

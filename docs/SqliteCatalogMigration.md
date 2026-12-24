@@ -68,7 +68,21 @@ a column and a signed constant in either order. The importer supports two domain
 - SQLite REAL columns imported as `DOUBLE` accept exactly representable
   signed 64-bit integer literals and ordinary decimal fractions with up to
   28 digits that are exact in binary64. For example, `0.125` is retained
-  and `0.1` is omitted. Exponent notation is unsupported.
+  and `0.1` is omitted.
+
+A threshold in scientific notation must be exact in binary64. The importer
+accepts up to 28 coefficient digits, an exponent between -28 and 28, and a
+resulting fractional scale of at most 28. Integral thresholds must fit a
+signed 64-bit integer. For example, `period BETWEEN 1e0 AND 1e3` becomes
+`period BETWEEN 1 AND 1000`. A fractional threshold such as `125e-3` becomes
+`0.125` for a DOUBLE column. The importer omits the entire constraint if it
+would round a threshold such as `1e-1` or truncate a fraction on a BIGINT column.
+
+The importer normalizes hexadecimal integer constants and digit separators before
+writing a destination constraint. For example, `CHECK(mask BETWEEN 0x00 AND 0xF_F)`
+retains the range from 0 through 255. The hexadecimal word `0xFFFFFFFFFFFFFFFF`
+means -1. A constraint is omitted as a whole if a constant overflows or fails
+the destination precision check.
 
 A numeric column can also use `[NOT] BETWEEN` and `[NOT] IN` with any mix of
 compatible columns, literals and SQL nulls. With a numeric column on the left,
@@ -76,6 +90,16 @@ compatible columns, literals and SQL nulls. With a numeric column on the left,
 The long spellings are also accepted. All imported column types support
 `IS NULL`, `IS NOT NULL`, `ISNULL`, `NOTNULL` and `NOT NULL` within checks.
 Combine predicates with `NOT`, `AND`, `OR` and parentheses.
+
+A bare numeric predicate such as `CHECK(enabled_flag)` rejects zero and
+accepts nonzero numbers. It also permits null because the comparison
+`enabled_flag <> 0` then evaluates to unknown, which satisfies a CHECK.
+
+For numeric fields, `gate IS TRUE` accepts any nonzero number, including -2.
+`gate IS FALSE` accepts only zero. Both reject nulls, and their negations
+accept nulls. Ordinary comparisons and membership lists treat `TRUE` and
+`FALSE` as 1 and 0. An existing source column named `true` or `false` takes
+precedence over the corresponding keyword in a table constraint.
 
 The importer accepts up to 256 tokens per predicate, excluding
 the outer parentheses. It omits table checks with trailing conflict clauses.
@@ -102,8 +126,41 @@ violation rolls back the import across all selected tables and batches.
 
 Compatible inert literal defaults are preserved when their value, after source affinity, can be represented exactly by the inferred destination type. Supported literals include null, numeric, quoted text and blob values. Integer defaults promoted to DOUBLE must be exactly representable, and real defaults must be finite. Unsupported expressions and incompatible or lossy defaults are omitted. This affects future inserts, so inspect the destination schema and supply any required replacement behavior explicitly.
 
-After loading rows, the importer rebuilds supported explicit secondary indexes on the selected tables before publishing them. Simple column lists, including unique indexes, are recognized. Each indexed column must use `BINARY` collation, either inherited from its declaration or specified by the index. `ASC` and `DESC` are accepted in the source definition, but direction is not retained as an index ordering guarantee. Automatic indexes, expression indexes, partial indexes and indexes with nonbinary collations are omitted. Review source column collations and the resulting indexes before relying on their semantics.
+A single literal may be wrapped in parentheses. For example, `mask INTEGER DEFAULT ((0xA_B))` supplies `171` to older SQLite rows that predate the column and to new destination rows that omit it. An explicit `NULL` remains null when the column allows it. Parentheses inside quoted strings remain part of the value. The importer does not evaluate functions, arithmetic or SQL statements in a default clause.
 
-The importer parses supported defaults and index definitions and constructs destination metadata. It does not execute arbitrary source schema SQL. Unsupported defaults and indexes are skipped, so their absence is not proof that the source did not declare them. Index build errors or name collisions fail the import before publication. Tables, data and rebuilt indexes publish together in the same atomic transaction.
+### Preview or require explicit indexes
+
+Use the same immutable snapshot and table selection for inspection and import. This example runs independently of the first import.
+
+```csharp
+using ReactiveDB;
+
+var token = CancellationToken.None;
+await using var source = await SqliteSnapshot.OpenAsync("export.sqlite", token);
+var destination = new Database();
+
+string[] selected = ["devices", "readings"];
+var preview = await SqliteMigration.InspectIndexesAsync(source, selected, token);
+foreach (var item in preview)
+{
+    Console.WriteLine($"{item.Index.TableName}.{item.Index.Name} rebuildable = {item.CanRebuild}");
+}
+
+var committed = await SqliteMigration.ImportTablesAsync(
+    destination, source, selected, batchRows: 1024,
+    indexMode: SqliteIndexImportMode.RequireAll, cancellationToken: token);
+```
+
+The preview reads schema definitions in catalog order. It excludes automatic constraint indexes and indexes on unselected tables. It cannot predict invalid data, destination conflicts or later build failures. Grouped references such as `((sensor) COLLATE BINARY)` qualify when the effective collation is binary. The importer checks column references against the selected source table. A Boolean literal such as `TRUE` qualifies as a column reference only when that column exists. When a key has several explicit collations, the last one determines its comparison.
+
+A partial index such as `CREATE UNIQUE INDEX by_sample ON samples(device, tick) WHERE device IS NOT NULL AND tick IS NOT NULL` can be rebuilt as an ordinary unique index. Both destination index types omit keys with any null component. Every complete tuple therefore meets the source predicate, and repeating a tuple with a missing tick remains legal. This translation preserves lookups and uniqueness for complete keys. It does not preserve the original filter text or the physical entries for incomplete tuples. Queries for null keys still need to examine the table.
+
+The filter may combine `IS NOT NULL`, `NOT NULL`, `NOTNULL` and `IS DISTINCT FROM NULL` tests with parentheses, `AND` and `OR`. Every tested column must belong to the index. A filter such as `WHERE active = 1` can exclude a complete key and cannot be translated this way. Computed terms such as `lower(sensor)` are also unsupported.
+
+Use `RequireAll` directly when no preview is needed. It checks the selected explicit indexes in the same catalog pass as table selection and throws `NotSupportedException` before profiling rows if any definition is unsupported. This also protects against silently dropping a partial unique index. The default `Supported` mode skips unsupported definitions. Neither mode guarantees identical source ordering, constraint translation or support for every SQLite feature.
+
+After loading rows, the importer rebuilds supported explicit secondary indexes on the selected tables before publishing them. Simple column lists, including unique indexes, are recognized. Each indexed column must use `BINARY` collation, either inherited from its declaration or specified by the index. `ASC` and `DESC` are accepted in the source definition, but direction is not retained as an index ordering guarantee. Automatic indexes, expression indexes, other partial indexes and indexes with nonbinary collations are omitted by default. Review source column collations and the resulting indexes before relying on their semantics.
+
+The importer parses supported defaults and index definitions and constructs destination metadata. It does not execute arbitrary source schema SQL. By default unsupported defaults and indexes are skipped, so their absence is not proof that the source did not declare them. Index build errors or name collisions fail the import before publication. Tables, data and rebuilt indexes publish together in the same atomic transaction.
 
 Triggers and other unsupported source schema behavior are not recreated. Review the imported schema and define any required destination behavior separately. Use the [typed migration APIs](SqliteMigration.md) when application-owned row conversion or an explicitly registered typed destination is required.

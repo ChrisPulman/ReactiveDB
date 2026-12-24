@@ -12,8 +12,9 @@ internal static class SqliteImportIndex
     /// <param name="columns">Indexed column names in declaration order.</param>
     /// <param name="unique">Whether the index enforces uniqueness.</param>
     /// <param name="nonBinary">Columns whose inherited collation cannot be reproduced.</param>
+    /// <param name="tableInfo">Optional source schema for validating column references.</param>
     /// <returns>Whether the entire definition is supported and valid.</returns>
-    internal static bool TryRead(SqliteSchemaEntry entry, out string[] columns, out bool unique, HashSet<string>? nonBinary = null)
+    internal static bool TryRead(SqliteSchemaEntry entry, out string[] columns, out bool unique, HashSet<string>? nonBinary = null, SqliteTableInfo? tableInfo = null)
     {
         columns = [];
         unique = false;
@@ -39,13 +40,13 @@ internal static class SqliteImportIndex
             var name = Identifier(tokens, ref position);
             Require(tokens, ref position, "ON");
             var table = Identifier(tokens, ref position);
-            if (!string.Equals(name, entry.Name, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(table, entry.TableName, StringComparison.OrdinalIgnoreCase))
+            if (!SqliteNameComparer.Instance.Equals(name, entry.Name)
+                || !SqliteNameComparer.Instance.Equals(table, entry.TableName))
             {
                 return false;
             }
 
-            var parsedColumns = ReadColumns(tokens, ref position, nonBinary);
+            var parsedColumns = ReadColumns(tokens, ref position, nonBinary, tableInfo);
             _ = Take(tokens, ref position, ";");
             if (position != tokens.Length)
             {
@@ -99,7 +100,7 @@ internal static class SqliteImportIndex
     /// <returns>Whether the token was consumed.</returns>
     internal static bool Take(string[] tokens, ref int position, string expected)
     {
-        if (position >= tokens.Length || !string.Equals(tokens[position], expected, StringComparison.OrdinalIgnoreCase))
+        if (position >= tokens.Length || !SqliteNameComparer.Instance.Equals(tokens[position], expected))
         {
             return false;
         }
@@ -108,30 +109,72 @@ internal static class SqliteImportIndex
         return true;
     }
 
+    /// <summary>Unwraps grouped column references and retains the outermost explicit collation.</summary>
+    /// <param name="tokens">Definition tokens.</param>
+    /// <param name="position">Current position.</param>
+    /// <param name="collation">Effective explicit collation if present.</param>
+    /// <returns>The underlying column name.</returns>
+    /// <exception cref="InvalidDataException">The term is a literal or exceeds the expression nesting limit.</exception>
+    private static string ReadColumn(string[] tokens, ref int position, out string? collation)
+    {
+        var depth = 0;
+        while (Take(tokens, ref position, "("))
+        {
+            depth++;
+            if (depth > SqliteFunctionScope.MaximumNodes)
+            {
+                throw new InvalidDataException("Excessive SQLite index nesting.");
+            }
+        }
+
+        if (Take(tokens, ref position, "NULL"))
+        {
+            throw new InvalidDataException("A null literal is not an index column.");
+        }
+
+        var column = Identifier(tokens, ref position);
+        collation = null;
+        while (true)
+        {
+            while (Take(tokens, ref position, "COLLATE"))
+            {
+                collation = Identifier(tokens, ref position);
+            }
+
+            if (depth == 0)
+            {
+                return column;
+            }
+
+            Require(tokens, ref position, ")");
+            depth--;
+        }
+    }
+
     /// <summary>Reads a nonempty list of distinct column references with binary ordering.</summary>
     /// <param name="tokens">Definition tokens.</param>
     /// <param name="position">Current position.</param>
     /// <param name="nonBinary">Columns requiring an explicit binary collation.</param>
+    /// <param name="tableInfo">Optional source schema for binding names.</param>
     /// <returns>Decoded column names.</returns>
     /// <exception cref="InvalidDataException">A column term is unsupported or malformed.</exception>
-    private static string[] ReadColumns(string[] tokens, ref int position, HashSet<string>? nonBinary)
+    private static string[] ReadColumns(string[] tokens, ref int position, HashSet<string>? nonBinary, SqliteTableInfo? tableInfo)
     {
         Require(tokens, ref position, "(");
         var columns = new List<string>();
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(SqliteNameComparer.Instance);
         do
         {
-            var column = Identifier(tokens, ref position);
-            if (!names.Add(column))
+            var column = ReadColumn(tokens, ref position, out var collation);
+            if (!names.Add(column) || !HasColumn(tableInfo, column))
             {
-                throw new InvalidDataException("Duplicate SQLite index column.");
+                throw new InvalidDataException("Duplicate or unknown SQLite index column.");
             }
 
             columns.Add(column);
-            if (Take(tokens, ref position, "COLLATE"))
+            if (collation is not null)
             {
-                var collation = Identifier(tokens, ref position);
-                if (!string.Equals(collation, "BINARY", StringComparison.OrdinalIgnoreCase))
+                if (!SqliteNameComparer.Instance.Equals(collation, "BINARY"))
                 {
                     throw new InvalidDataException("Unsupported SQLite index collation.");
                 }
@@ -149,6 +192,34 @@ internal static class SqliteImportIndex
         while (Take(tokens, ref position, ","));
 
         Require(tokens, ref position, ")");
+        if (Take(tokens, ref position, "WHERE"))
+        {
+            SqliteIndexNullFilter.Read(tokens, ref position, names);
+        }
+
         return columns.ToArray();
+    }
+
+    /// <summary>Distinguishes column references from constants and unresolved schema names.</summary>
+    /// <param name="info">Source table definition.</param>
+    /// <param name="name">Decoded term.</param>
+    /// <returns>Whether the column exists under SQLite name comparison.</returns>
+    private static bool HasColumn(SqliteTableInfo? info, string name)
+    {
+        if (info is null)
+        {
+            return true;
+        }
+
+        var columns = info.Columns;
+        for (var i = 0; i < columns.Count; i++)
+        {
+            if (SqliteNameComparer.Instance.Equals(columns[i].Name, name))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

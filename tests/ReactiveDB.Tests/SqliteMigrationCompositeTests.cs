@@ -73,7 +73,7 @@ public sealed class SqliteMigrationCompositeTests
         var info = SqliteLogicalRow.Describe(entry);
         using var operation = new CancellationTokenSource();
         using var reader = new CancellationTokenSource();
-        var sequence = source.ReadImportRowsAsync(entry.RootPage, info, operation.Token);
+        var sequence = source.ReadImportRowsAsync(entry.RootPage, info, SqliteGeneratedPlan.Bind(info), operation.Token);
         var row = await sequence.FirstAsync(reader.Token);
         await Assert.That(row[0]).IsEqualTo("v2");
         var complete = await source.ReadNamedRowsAsync(TableName, CancellationToken.None).ToArrayAsync();

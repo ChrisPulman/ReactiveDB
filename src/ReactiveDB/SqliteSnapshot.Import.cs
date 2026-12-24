@@ -12,13 +12,17 @@ public sealed partial class SqliteSnapshot
     /// <summary>Profiles actual logical storage classes without allocating projected row arrays.</summary>
     /// <param name="root">Validated table root page.</param>
     /// <param name="info">Validated column layout.</param>
+    /// <param name="readers">Logical readers shared between profiling and insertion.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>One mutable storage profile per declared column.</returns>
-    internal async ValueTask<SqliteStorageProfile[]> ProfileAsync(uint root, SqliteTableInfo info, CancellationToken token)
+    internal async ValueTask<SqliteStorageProfile[]> ProfileAsync(
+        uint root,
+        SqliteTableInfo info,
+        Func<SqliteLogicalRow, object?>[]? readers,
+        CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var profiles = new SqliteStorageProfile[info.Columns.Count];
-        var readers = SqliteGeneratedPlan.Bind(info);
         var cursor = ReadLogicalRowsAsync(root, info, token).GetAsyncEnumerator(token);
         try
         {
@@ -44,15 +48,16 @@ public sealed partial class SqliteSnapshot
     /// <summary>Streams logical field values in declaration order for import.</summary>
     /// <param name="root">Validated table root page.</param>
     /// <param name="info">Validated column layout.</param>
+    /// <param name="readers">Logical readers shared between profiling and insertion.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>One declaration-ordered array per logical row.</returns>
     internal async IAsyncEnumerable<object?[]> ReadImportRowsAsync(
         uint root,
         SqliteTableInfo info,
+        Func<SqliteLogicalRow, object?>[]? readers,
         [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var readers = SqliteGeneratedPlan.Bind(info);
         await foreach (var row in ReadLogicalRowsAsync(root, info, token).ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();

@@ -10,7 +10,14 @@
     <Compile Include="../../scripts/ReleasePackages.cs" Link="ReleasePackages.cs" />
     <Compile Include="../../scripts/HostedPlatformRelease.cs" Link="HostedPlatformRelease.cs" />
     <Compile Include="../../scripts/PortablePdbIdentity.cs" Link="PortablePdbIdentity.cs" />
+    <Compile Include="../../samples/Smoke/SqliteLocatorFixture.cs" Link="SqliteLocatorFixture.cs" />
+    <Compile Include="../../samples/Smoke/SqliteCollationFixture.cs" Link="SqliteCollationFixture.cs" />
+    <Compile Include="../../samples/Smoke/SqliteExpressionFixture.cs" Link="SqliteExpressionFixture.cs" />
     <Compile Include="../../samples/Smoke/SqliteRelationalFixture.cs" Link="SqliteRelationalFixture.cs" />
+    <Compile Include="../../samples/Smoke/SqliteFunctionFixture.cs" Link="SqliteFunctionFixture.cs" />
+    <Compile Include="../../samples/Smoke/SqliteBitwiseFixture.cs" Link="SqliteBitwiseFixture.cs" />
+    <Compile Include="../../samples/Smoke/SqliteNullGuardFixture.cs" Link="SqliteNullGuardFixture.cs" />
+    <Compile Include="../../samples/Smoke/SqliteGroupedFixture.cs" Link="SqliteGroupedFixture.cs" />
     <Compile Include="../../samples/Smoke/SqliteWalFixture.cs" Link="SqliteWalFixture.cs" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />

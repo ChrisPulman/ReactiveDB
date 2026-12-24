@@ -120,6 +120,70 @@ public sealed class SqliteGeneratedIndexTests
         await CheckRowsAsync(sql);
     }
 
+    /// <summary>Key reads map each selected record back to declared columns and computed values.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NamedPrimaryProjection()
+    {
+        await using var stream = new MemoryStream(SqliteGeneratedFixtures.Small());
+        await using var snapshot = await SqliteSnapshot.OpenAsync(stream, false, CancellationToken.None);
+        object?[] prefix = ["a"];
+        object?[] upper = ["b"];
+        var pending = snapshot.SeekNamedWithoutRowIdAsync(Table, prefix, CancellationToken.None);
+        var range = snapshot.ReadNamedWithoutRowIdRangeAsync(Table, prefix, upper, CancellationToken.None);
+        prefix[0] = "b";
+        upper[0] = "a";
+        var row = await pending.SingleAsync();
+        await Assert.That(row[TwiceColumn]).IsEqualTo(FirstTwice);
+        await Assert.That(row[TotalColumn]).IsEqualTo(FirstTotal);
+        await Assert.That(string.Join(",", row.Keys)).IsEqualTo("value,twice,sensor,tick,total");
+        await CheckRowsAsync(await range.ToArrayAsync());
+        var first = await snapshot.ReadNamedWithoutRowIdRangeAsync(Table, [], ["a"], CancellationToken.None).SingleAsync();
+        await Assert.That(first[ValueColumn]).IsEqualTo(FirstValue);
+        var missing = await snapshot.SeekNamedWithoutRowIdAsync(Table, ["absent"], CancellationToken.None).ToArrayAsync();
+        await Assert.That(missing.Length).IsEqualTo(0);
+    }
+
+    /// <summary>Named seeks validate bounds and honor enumeration cancellation.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NamedPrimaryBoundaries()
+    {
+        await using var stream = new MemoryStream(SqliteGeneratedFixtures.Small());
+        await using var snapshot = await SqliteSnapshot.OpenAsync(stream, false, CancellationToken.None);
+        await Assert.That(() => snapshot.SeekNamedWithoutRowIdAsync(Table, [], CancellationToken.None)).Throws<ArgumentException>();
+        await Assert.That(async () => await snapshot.ReadNamedWithoutRowIdRangeAsync(Table, ["b"], ["a"], CancellationToken.None).ToArrayAsync())
+            .Throws<ArgumentException>();
+        using var cancellation = new CancellationTokenSource();
+        await using var cursor = snapshot.ReadNamedWithoutRowIdRangeAsync(Table, [], [], CancellationToken.None).GetAsyncEnumerator(cancellation.Token);
+        await Assert.That(await cursor.MoveNextAsync()).IsTrue();
+        await cancellation.CancelAsync();
+        await Assert.That(async () => await cursor.MoveNextAsync()).Throws<OperationCanceledException>();
+    }
+
+    /// <summary>Distinct caller and consumer tokens are linked for each enumeration and released on exit.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NamedPrimaryLinkedCancellation()
+    {
+        await using var stream = new MemoryStream(SqliteGeneratedFixtures.Small());
+        await using var snapshot = await SqliteSnapshot.OpenAsync(stream, false, CancellationToken.None);
+        using var operation = new CancellationTokenSource();
+        using var consumer = new CancellationTokenSource();
+        var rows = snapshot.ReadNamedWithoutRowIdRangeAsync(Table, [], [], operation.Token);
+        await using (var early = rows.GetAsyncEnumerator(consumer.Token))
+        {
+            await Assert.That(await early.MoveNextAsync()).IsTrue();
+            await Assert.That(early.Current[SensorColumn]).IsEqualTo("a");
+        }
+
+        await CheckRowsAsync(await rows.ToArrayAsync(consumer.Token));
+        await using var interrupted = rows.GetAsyncEnumerator(consumer.Token);
+        await Assert.That(await interrupted.MoveNextAsync()).IsTrue();
+        await operation.CancelAsync();
+        await Assert.That(async () => await interrupted.MoveNextAsync()).Throws<OperationCanceledException>();
+    }
+
     /// <summary>Checks the declared values in both logical projection paths.</summary>
     /// <param name="rows">Projected rows.</param>
     /// <returns>Test completion.</returns>
