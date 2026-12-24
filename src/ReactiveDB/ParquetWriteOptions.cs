@@ -23,4 +23,8 @@ public sealed class ParquetWriteOptions
     /// <summary>Gets ordered file entries. Duplicate and empty keys are preserved; null values are absent and empty arrays are present empty values.</summary>
     /// <remarks>Entries and binary values are copied before row enumeration. Keys must be nonnull, valid Unicode text.</remarks>
     public IReadOnlyList<KeyValuePair<string, byte[]?>> KeyValueMetadata { get; init; } = [];
+
+    /// <summary>Gets or initializes the split-block Bloom filter size per non-Boolean column chunk.</summary>
+    /// <remarks>Zero disables filters. Otherwise use a multiple of 32 bytes up to 128 MiB.</remarks>
+    public int BloomFilterBytes { get; init; }
 }

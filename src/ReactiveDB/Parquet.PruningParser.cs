@@ -15,7 +15,8 @@ public static partial class Parquet
     /// <param name="metadata">Footer metadata.</param>
     /// <param name="schema">Flat file schema.</param>
     /// <param name="tokens">All non-whitespace tokens, including unsupported syntax.</param>
-    private sealed class PruningParser(Dictionary<int, object> metadata, List<object> schema, List<string> tokens)
+    /// <param name="blooms">Optional per-column Bloom probes.</param>
+    private sealed class PruningParser(Dictionary<int, object> metadata, List<object> schema, List<string> tokens, Dictionary<int, BloomColumn>? blooms)
     {
         /// <summary>Limits recursion and the number of exclusions per group.</summary>
         private const int MaximumTokens = 128;
@@ -39,8 +40,9 @@ public static partial class Parquet
         /// <param name="footer">Footer metadata.</param>
         /// <param name="fields">Flat schema.</param>
         /// <param name="expression">Complete filter.</param>
+        /// <param name="probes">Optional per-column Bloom probes.</param>
         /// <returns>An exclusion test or null for a full scan.</returns>
-        internal static Exclusion? Bind(Dictionary<int, object> footer, List<object> fields, string expression)
+        internal static Exclusion? Bind(Dictionary<int, object> footer, List<object> fields, string expression, Dictionary<int, BloomColumn>? probes)
         {
             var matches = new List<string>();
             foreach (var token in Token.EnumerateMatches(expression))
@@ -53,7 +55,7 @@ public static partial class Parquet
                 matches.Add(expression.Substring(token.Index, token.Length));
             }
 
-            var parser = new PruningParser(footer, fields, matches);
+            var parser = new PruningParser(footer, fields, matches, probes);
             var result = parser.Any(false);
             return parser._failed || parser._position != matches.Count ? null : result;
         }
@@ -191,7 +193,7 @@ public static partial class Parquet
         private Exclusion? Compare(string name, string operation, string literal, bool inverse)
         {
             var column = PruningColumn(schema, name);
-            if (column < 0 || !PruningOrder(metadata, column, schema.Count - 1))
+            if (column < 0)
             {
                 return null;
             }
@@ -206,7 +208,9 @@ public static partial class Parquet
             var physical = ReadNumber(ReadStruct(schema[column + 1]), 1);
             var comparison = inverse ? NegatePruning(operation) : operation;
             var path = System.Text.Encoding.UTF8.GetBytes(ReadText(ReadStruct(schema[column + 1]), ReadValue4));
-            return group => PruningExcludes(group, column, physical, path, value, comparison);
+            var ordered = PruningOrder(metadata, column, schema.Count - 1);
+            var candidate = comparison == "=" ? PlanBloom(blooms, column, physical, path, value) : null;
+            return group => candidate?.Absent == true || (ordered && PruningExcludes(group, column, physical, path, value, comparison));
         }
     }
 }

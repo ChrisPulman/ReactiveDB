@@ -143,7 +143,10 @@ public static class FileQueryExtensions
         var sources = new Dictionary<string, ISqlSource>(calls.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (name, call) in calls)
         {
-            var scan = new SqlFileScan(files, call.Function, call.Options, options);
+            var predicate = calls.Count == 1 && call.Function is "read_parquet" or "parquet_scan"
+                ? SqlFilePredicate.Normalize(statement, name)
+                : string.Empty;
+            var scan = new SqlFileScan(files, call.Function, call.Options, options, predicate);
             sources.Add(name, await scan.BindAsync(token).ConfigureAwait(false));
         }
 
