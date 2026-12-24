@@ -41,6 +41,8 @@ var columns = new Dictionary<string, Func<int, object?>> { ["id"] = static value
 
 await Smoke.ArithmeticPredicateChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.TemporalBatchChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.IntegerBatchSetChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.CompositeBatchSetChecks.VerifyAsync().ConfigureAwait(false);

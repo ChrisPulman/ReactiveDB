@@ -101,6 +101,7 @@ internal sealed partial class SqlVectorizedPlan
     internal static object? Box(long? value, SqlVectorizedKind kind) => value switch
     {
         null => null,
+        { } number when SqlTemporalLane.IsTemporal(kind) => SqlTemporalLane.Decode(number, kind),
         { } number when kind == SqlVectorizedKind.Boolean => SqlComparison.Box(number != 0),
         { } number when kind == SqlVectorizedKind.Int32 => (int)number,
         { } number when kind == SqlVectorizedKind.Int8 => (sbyte)number,
@@ -225,6 +226,25 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         return column.Stores("BOOLEAN") ? SqlVectorizedKind.Boolean : NarrowKind(column);
+    }
+
+    /// <summary>Allows nonnumeric lanes only where the operator accepts comparable keys.</summary>
+    /// <param name="column">Stored column.</param>
+    /// <param name="integer">Whether floating-point inputs are excluded.</param>
+    /// <returns>Supported key domain, or null for row execution.</returns>
+    private static SqlVectorizedKind? ComparableKind(SqlColumn column, bool integer)
+    {
+        if (column.Stores("VARCHAR") || column.Stores("TEXT"))
+        {
+            return SqlVectorizedKind.Text;
+        }
+
+        if (column.Stores("DATE"))
+        {
+            return SqlVectorizedKind.Date;
+        }
+
+        return column.Stores("TIMESTAMP") ? SqlVectorizedKind.Timestamp : Kind(column, integer);
     }
 
     /// <summary>Classifies smaller signed and unsigned columns widened into integer lanes.</summary>
@@ -376,7 +396,7 @@ internal sealed partial class SqlVectorizedPlan
             }
 
             var column = _layout.Columns[offset];
-            return text && (column.Stores("VARCHAR") || column.Stores("TEXT")) ? SqlVectorizedKind.Text : Kind(column, integer);
+            return text ? ComparableKind(column, integer) : Kind(column, integer);
         }
 
         return null;

@@ -35,4 +35,10 @@ internal enum SqlVectorizedKind
 
     /// <summary>BOOLEAN, stored as <see cref="bool"/> and encoded as a zero or one integer lane.</summary>
     Boolean = 9,
+
+    /// <summary>DATE, encoded as Unix epoch days.</summary>
+    Date = 10,
+
+    /// <summary>TIMESTAMP, encoded as Unix epoch microseconds.</summary>
+    Timestamp = 11,
 }
