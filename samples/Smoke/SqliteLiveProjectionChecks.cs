@@ -15,6 +15,9 @@ namespace Smoke;
 /// <summary>Checks typed live projections with a provider-free connection.</summary>
 internal static class SqliteLiveProjectionChecks
 {
+    /// <summary>Non-null status returned by the provider fixture.</summary>
+    private const string ReadyStatus = "ready";
+
     /// <summary>First source key.</summary>
     private const long FirstId = 7L;
 
@@ -38,7 +41,7 @@ internal static class SqliteLiveProjectionChecks
             .ToArrayAsync().ConfigureAwait(false);
         if (connection.LastCommand != "SELECT * FROM \"main\".\"items\"\"archive\""
             || rows.Length != ExpectedCount
-            || rows[0] != new Reading(FirstId, "ready")
+            || rows[0] != new Reading(FirstId, ReadyStatus)
             || rows[1] != new Reading(SecondId, null))
         {
             throw new InvalidOperationException("Unexpected live SQLite projection.");
@@ -71,6 +74,9 @@ internal static class SqliteLiveProjectionChecks
 
         /// <inheritdoc />
         public override ConnectionState State => _state;
+
+        /// <summary>Gets a value indicating whether the fixture supplies only the non-null status projection.</summary>
+        internal bool StatusOnly { get; init; }
 
         /// <summary>Gets the optional result reader factory for multi-result checks.</summary>
         internal Func<CommandBehavior, DbDataReader>? ReaderFactory { get; init; }
@@ -148,9 +154,16 @@ internal static class SqliteLiveProjectionChecks
             }
 
             var table = new DataTable();
+            if (owner.StatusOnly)
+            {
+                _ = table.Columns.Add("status", typeof(string));
+                _ = table.Rows.Add(ReadyStatus);
+                return table.CreateDataReader();
+            }
+
             _ = table.Columns.Add("id", typeof(long));
             _ = table.Columns.Add("status", typeof(string));
-            _ = table.Rows.Add(FirstId, "ready");
+            _ = table.Rows.Add(FirstId, ReadyStatus);
             _ = table.Rows.Add(SecondId, DBNull.Value);
             return table.CreateDataReader();
         }

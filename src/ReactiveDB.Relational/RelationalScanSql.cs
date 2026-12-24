@@ -8,7 +8,7 @@ using System.Text;
 namespace ReactiveDB;
 
 /// <summary>Builds a single parameterized SELECT from structured scan options.</summary>
-internal static class RelationalScanSql
+internal static partial class RelationalScanSql
 {
     /// <summary>Limit parameter.</summary>
     private const string LimitName = "@limit";
@@ -37,6 +37,8 @@ internal static class RelationalScanSql
         Project(sql, dialect, relation, options.Columns);
         _ = sql.Append(" FROM ").Append(relation);
         var parameters = Filter(sql, dialect, relation, options.Filters);
+        parameters = Seek(sql, dialect, relation, options, parameters);
+
         Sort(sql, dialect, relation, options.OrderBy);
         if (options.Limit.HasValue || options.Offset != 0)
         {

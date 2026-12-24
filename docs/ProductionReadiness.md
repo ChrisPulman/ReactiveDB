@@ -351,7 +351,7 @@ multi-file pushdown.
 
 ### Live table scans (R19)
 
-[Structured scans](LiveDatabases.md#scan-a-live-table) push projection, comparisons, ordering and row windows to SQLite, PostgreSQL, MySQL and SQL Server. The adapter tests check quoting, parameter binding, typed projection, cancellation and reader disposal. Verification against each supported server version remains open.
+[Structured scans](LiveDatabases.md#scan-a-live-table) push projection, comparisons, ordering and row windows to SQLite, PostgreSQL, MySQL and SQL Server. Exclusive keyset bounds support up to 32 mixed-direction columns, nullable keys and simultaneous lower and upper bounds. The adapter tests check quoting, parameter binding, typed projection, cancellation and reader disposal. Verification against each supported server version remains open.
 
 ### SQLite index seeks (R19)
 
