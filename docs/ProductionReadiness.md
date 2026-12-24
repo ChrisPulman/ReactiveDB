@@ -464,6 +464,14 @@ check the first representative and distinguish decimal group equality from
 the exact distinct count. Cancellation, snapshot reuse and warmed span
 lookups have dedicated tests. These cases do not close the operator matrix.
 
+### Bounded integer windows (R18)
+
+[Integer windows](IntegerWindows.md) compute row and valid counts, sums,
+averages and extrema over logical selections. Async windows carry state
+across batches and wait only for the requested following rows. This API
+does not change SQL planning. Automatic selection of this path for SQL
+window queries and broader operator coverage remain open.
+
 ### Boolean batches (R18)
 
 Direct [Boolean columns](SqlVectorizedScans.md#boolean-columns) now support
