@@ -76,7 +76,7 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
 
         var key = ReadIdentifier(args[1], false);
         var fields = new List<string>();
-        var options = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var options = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var index = firstField; index < args.Length; index++)
         {
             ReadArgument(args[index], fields, options);
@@ -87,10 +87,23 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
             throw new FormatException("Invalid full-text index fields.");
         }
 
-        var lowerEnabled = !options.TryGetValue("lower", out var lower) || lower;
-        var stripEnabled = !options.TryGetValue("strip_accents", out var strip) || strip;
-        var definition = new SqlFtsDefinition(key, fields.ToArray(), FullTextTokenizer.CurrentVersion, lowerEnabled, stripEnabled);
-        return new(table, definition, options.TryGetValue("overwrite", out var overwrite) && overwrite);
+        var definition = CreateDefinition(key, fields, options);
+        return new(table, definition, options.TryGetValue("overwrite", out var overwrite) && ReadBoolean(overwrite));
+    }
+
+    /// <summary>Constructs the definition from validated fields and option values.</summary>
+    /// <param name="key">Document key column.</param>
+    /// <param name="fields">Requested text fields.</param>
+    /// <param name="options">Unique named option values.</param>
+    /// <returns>The configured full-text definition.</returns>
+    /// <exception cref="FormatException">An option value is invalid.</exception>
+    private static SqlFtsDefinition CreateDefinition(string key, List<string> fields, Dictionary<string, string> options)
+    {
+        var lowerEnabled = !options.TryGetValue("lower", out var lower) || ReadBoolean(lower);
+        var stripEnabled = !options.TryGetValue("strip_accents", out var strip) || ReadBoolean(strip);
+        var porter = options.TryGetValue("stemmer", out var stemmer) && ReadStemmer(stemmer);
+        var stopwords = options.TryGetValue("stopwords", out var words) ? ReadStopwords(words) : null;
+        return new(key, fields.ToArray(), FullTextTokenizer.CurrentVersion, lowerEnabled, stripEnabled, porter, stopwords);
     }
 
     /// <summary>Reads one field or option argument.</summary>
@@ -98,36 +111,46 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
     /// <param name="fields">Fields in declared order.</param>
     /// <param name="options">Unique options.</param>
     /// <exception cref="FormatException">The argument is invalid.</exception>
-    private static void ReadArgument(string argument, List<string> fields, Dictionary<string, bool> options)
+    private static void ReadArgument(string argument, List<string> fields, Dictionary<string, string> options)
     {
         argument = argument.Trim();
         var equals = argument.IndexOf('=');
         if (equals < 0)
         {
-            if (options.Count != 0)
-            {
-                throw new FormatException("Fields must precede full-text options.");
-            }
-
-            var field = ReadIdentifier(argument, true);
-            foreach (var existing in fields)
-            {
-                if (existing.Equals(field, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new FormatException("Duplicate full-text field.");
-                }
-            }
-
-            fields.Add(field);
+            ReadField(argument, fields, options.Count);
             return;
         }
 
         var name = argument[..equals].Trim().ToLowerInvariant();
         var value = argument[(equals + 1)..].Trim();
-        if (name is not ("overwrite" or "lower" or "strip_accents") || !options.TryAdd(name, ReadBoolean(value)))
+        if (name is not ("overwrite" or "lower" or "strip_accents" or "stemmer" or "stopwords") || !options.TryAdd(name, value))
         {
             throw new FormatException("Invalid full-text index option.");
         }
+    }
+
+    /// <summary>Adds one field before any options and rejects duplicate names.</summary>
+    /// <param name="argument">Quoted field argument.</param>
+    /// <param name="fields">Fields in declared order.</param>
+    /// <param name="optionCount">Number of options already read.</param>
+    /// <exception cref="FormatException">The field is invalid, duplicated or out of order.</exception>
+    private static void ReadField(string argument, List<string> fields, int optionCount)
+    {
+        if (optionCount != 0)
+        {
+            throw new FormatException("Fields must precede full-text options.");
+        }
+
+        var field = ReadIdentifier(argument, true);
+        foreach (var existing in fields)
+        {
+            if (existing.Equals(field, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FormatException("Duplicate full-text field.");
+            }
+        }
+
+        fields.Add(field);
     }
 
     /// <summary>Reads a bounded quoted identifier.</summary>
@@ -156,4 +179,40 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
         "0" or "false" => false,
         _ => throw new FormatException("Invalid full-text boolean option."),
     };
+
+    /// <summary>Reads a quoted stemmer selection.</summary>
+    /// <param name="text">Quoted option value.</param>
+    /// <returns>Whether Porter stemming is enabled.</returns>
+    /// <exception cref="FormatException">The selection or quoting is invalid.</exception>
+    private static bool ReadStemmer(string text) => ReadQuoted(text).ToLowerInvariant() switch
+    {
+        "porter" => true,
+        "none" => false,
+        _ => throw new FormatException("Invalid full-text stemmer option."),
+    };
+
+    /// <summary>Parses a quoted stopword list and omits an empty list.</summary>
+    /// <param name="text">Quoted stopword option.</param>
+    /// <returns>Stopword entries or null when none were selected.</returns>
+    /// <exception cref="FormatException">The quoting or a stopword is invalid.</exception>
+    private static string[]? ReadStopwords(string text)
+    {
+        var words = FullTextStopwords.Parse(ReadQuoted(text));
+        return words.Length == 0 ? null : words;
+    }
+
+    /// <summary>Extracts an option payload with exactly one pair of single quotes.</summary>
+    /// <param name="text">Quoted option text.</param>
+    /// <returns>Unquoted text.</returns>
+    /// <exception cref="FormatException">The value is unquoted or contains an embedded quote.</exception>
+    private static string ReadQuoted(string text)
+    {
+        const int quoteCount = 2;
+        if (text.Length < quoteCount || text[0] != '\'' || text[^1] != '\'' || text.AsSpan(1, text.Length - quoteCount).Contains('\''))
+        {
+            throw new FormatException("Invalid quoted full-text index option.");
+        }
+
+        return text[1..^1];
+    }
 }

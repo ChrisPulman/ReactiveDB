@@ -553,17 +553,28 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="key">Reusable scratch key.</param>
     /// <param name="row">Current input.</param>
     /// <param name="compare">Value comparison.</param>
+    /// <param name="budget">Group count shared by the scan.</param>
     /// <returns>A fresh scratch key only when the existing key was retained.</returns>
-    private object?[] Accumulate(Dictionary<object?[], State[]> groups, object?[] key, T row, Comparison<object?> compare)
+    private object?[] Accumulate(Dictionary<object?[], State[]> groups, object?[] key, T row, Comparison<object?> compare, ref GroupBudget budget)
     {
+        if (budget.Full && !groups.ContainsKey(key))
+        {
+            budget.Reserve();
+        }
+
         ref var states = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(groups, key, out var exists);
+        if (!exists)
+        {
+            budget.Reserve();
+        }
+
         states ??= new State[_items.Count];
         for (var index = 0; index < _items.Count; index++)
         {
             var item = _items[index];
             if (item.Filter is null || item.Filter(row) == true)
             {
-                states[index].Add(item, row, compare);
+                states[index].Add(item, row, compare, budget.Inputs?[index]);
             }
         }
 
@@ -584,10 +595,20 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="columns">Recursive output schema.</param>
         internal Payload(string expression, Dictionary<string, Func<T, object?>> columns) => _item = default(Binder).Bind(expression, columns, null);
 
+        /// <summary>Gets a value indicating whether the reduction retains individual inputs.</summary>
+        internal readonly bool BuffersInputs => _item.BuffersInputs;
+
+        /// <summary>Resolves the output declaration before reading any group.</summary>
+        /// <param name="expression">Bound aggregate expression.</param>
+        /// <returns>Result declaration when known.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal readonly string? ResultType(string expression) => SqlAggregate<T>.Declaration(expression, _item);
+
         /// <summary>Consumes a candidate, including repeated keys within one generation.</summary>
         /// <param name="row">Input candidate.</param>
+        /// <param name="budget">Shared counter for retained measure inputs.</param>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        internal void Add(T row) => _state.Add(_item, row, SqlComparison.Values);
+        internal void Add(T row, SqlReductionBudget? budget = null) => _state.Add(_item, row, SqlComparison.Values, budget);
 
         /// <summary>Captures an immutable value for the next generation.</summary>
         /// <returns>Reduced payload.</returns>
@@ -1276,16 +1297,17 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="item">Bound aggregate.</param>
         /// <param name="row">Current input row.</param>
         /// <param name="compare">SQL comparison.</param>
-        public void Add(in Projection item, T row, Comparison<object?> compare)
+        /// <param name="budget">Shared retained input counter.</param>
+        public void Add(in Projection item, T row, Comparison<object?> compare, SqlReductionBudget? budget = null)
         {
             var value = item.Read(row);
             if (item.Operation == "LTTB")
             {
-                ((SqlLttb)(Selected ??= new SqlLttb())).Add(value, item.Second!(row));
+                ((SqlLttb)(Selected ??= new SqlLttb())).Add(value, item.Second!(row), budget);
                 return;
             }
 
-            AddValue(item, value, row, compare);
+            AddValue(item, value, row, compare, budget);
         }
 
         /// <summary>Removes a previously counted input from a sliding numeric aggregate.</summary>
@@ -1310,7 +1332,8 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="item">Bound histogram.</param>
         /// <param name="value">Current key.</param>
         /// <param name="row">Source row.</param>
-        private void AddHistogram(in Projection item, object? value, T row)
+        /// <param name="budget">Shared histogram counter.</param>
+        private void AddHistogram(in Projection item, object? value, T row, SqlReductionBudget? budget)
         {
             if (value is null)
             {
@@ -1318,8 +1341,8 @@ internal sealed partial class SqlAggregate<T>
             }
 
             Count++;
-            Selected ??= new SqlHistogram(value, item.Second is { } bins ? SqlList.List(bins(row)!) : null, item.Operation == SqlHistogram.Exact);
-            ((SqlHistogram)Selected).Add(value, item.Distinct);
+            Selected ??= new SqlHistogram(value, item.Second is { } bins ? SqlList.List(bins(row)!) : null, item.Operation == SqlHistogram.Exact, budget);
+            ((SqlHistogram)Selected).Add(value, item.Distinct, budget);
         }
 
         /// <summary>Updates a statistic only for complete pairs.</summary>
@@ -1327,12 +1350,13 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="y">Dependent value.</param>
         /// <param name="second">Independent value reader.</param>
         /// <param name="row">Current input row.</param>
-        private void AddPair(in Projection item, object? y, Func<T, object?> second, T row)
+        /// <param name="budget">Shared retained input counter.</param>
+        private void AddPair(in Projection item, object? y, Func<T, object?> second, T row, SqlReductionBudget? budget)
         {
             var x = ReferenceEquals(second, item.Read) ? y : second(row);
             if (item.Operation == SqlTopK.Name)
             {
-                if (Accept(item, y))
+                if (Accept(item, y, budget))
                 {
                     Count++;
                     ((TopK<object>)(Selected ??= SqlTopK.Create(x))).Add(y!);
@@ -1341,7 +1365,7 @@ internal sealed partial class SqlAggregate<T>
                 return;
             }
 
-            AddStatisticPair(item, y, x, row);
+            AddStatisticPair(item, y, x, row, budget);
         }
 
         /// <summary>Accumulates ordinary aggregates.</summary>
@@ -1349,40 +1373,34 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="value">Input.</param>
         /// <param name="row">Row.</param>
         /// <param name="compare">Comparator.</param>
-        private void AddValue(in Projection item, object? value, T row, Comparison<object?> compare)
+        /// <param name="budget">Shared retained input counter.</param>
+        private void AddValue(in Projection item, object? value, T row, Comparison<object?> compare, SqlReductionBudget? budget)
         {
             if (SqlHistogram.Supports(item.Operation))
             {
-                AddHistogram(item, value, row);
+                AddHistogram(item, value, row, budget);
                 return;
             }
 
             if (item.Second is { } second)
             {
-                AddPair(item, value, second, row);
+                AddPair(item, value, second, row, budget);
                 return;
             }
 
-            if (!Accept(item, value))
+            if (!Accept(item, value, budget))
             {
                 return;
             }
 
-            var operation = item.Operation;
             Count++;
-            if (item.Terms is not null)
+            if (item.Operation == SqlEntropy.Name)
             {
-                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, operation == ModeOperation));
-                ordered.Add(row, value, operation is not (FirstOperation or LastOperation or "ANY_VALUE"), operation == LastOperation);
+                ((SqlEntropy)(Selected ??= new SqlEntropy())).Add(value!, budget);
+                return;
             }
-            else if (item.IsDispersion)
-            {
-                ((SqlDispersion)(Selected ??= new SqlDispersion())).Add(value!, Count);
-            }
-            else
-            {
-                AddUnordered(item, value, compare);
-            }
+
+            AddAccepted(item, value, row, compare, budget);
         }
 
         /// <summary>Accumulates paired statistics and value-associated extrema.</summary>
@@ -1390,11 +1408,12 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="y">Dependent value.</param>
         /// <param name="x">Independent value.</param>
         /// <param name="row">Current input row.</param>
-        private void AddStatisticPair(in Projection item, object? y, object? x, T row)
+        /// <param name="budget">Retained inputs shared across groups.</param>
+        private void AddStatisticPair(in Projection item, object? y, object? x, T row, SqlReductionBudget? budget)
         {
             if (SqlArgExtrema.Supports(item.Operation))
             {
-                ((SqlArgExtremaState<T>)(Selected ??= new SqlArgExtremaState<T>(item.Operation, item.ArgLimit, item.Distinct, item.Terms))).Add(y, x, row);
+                ((SqlArgExtremaState<T>)(Selected ??= new SqlArgExtremaState<T>(item.Operation, item.ArgLimit, item.Distinct, item.Terms))).Add(y, x, row, budget);
                 return;
             }
 
@@ -1407,18 +1426,18 @@ internal sealed partial class SqlAggregate<T>
             {
                 if (item.Terms is { } terms)
                 {
-                    ((SqlWeightedOrdered<T>)(Selected ??= new SqlWeightedOrdered<T>(terms, item.Distinct))).Add(row, y, x);
+                    ((SqlWeightedOrdered<T>)(Selected ??= new SqlWeightedOrdered<T>(terms, item.Distinct))).Add(row, y, x, budget);
                 }
                 else
                 {
-                    ((SqlWeightedAverage)(Selected ??= new SqlWeightedAverage())).Add(y, x, item.Distinct);
+                    ((SqlWeightedAverage)(Selected ??= new SqlWeightedAverage())).Add(y, x, item.Distinct, budget);
                 }
 
                 return;
             }
 
             var paired = (SqlPairedStats)(Selected ??= new SqlPairedStats());
-            paired.Add(y, x, item.Distinct);
+            paired.Add(y, x, item.Distinct, budget);
         }
 
         /// <summary>Accumulates one accepted value in input order.</summary>
@@ -1495,10 +1514,6 @@ internal sealed partial class SqlAggregate<T>
             {
                 ((SqlMedian)(Selected ??= new SqlMedian())).Add(value!);
             }
-            else if (operation == ModeOperation)
-            {
-                ((SqlMode)(Selected ??= new SqlMode())).Add(value!);
-            }
             else if (Selects(operation, value, compare))
             {
                 Selected = value;
@@ -1522,10 +1537,11 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Checks null policy before deduplicating values.</summary>
         /// <param name="item">Bound aggregate.</param>
         /// <param name="value">Input value.</param>
+        /// <param name="budget">Shared retained input counter.</param>
         /// <returns>Whether to accumulate the input.</returns>
-        private bool Accept(in Projection item, object? value) =>
+        private bool Accept(in Projection item, object? value, SqlReductionBudget? budget) =>
             (value is not null || item.Operation is FirstOperation or LastOperation or ListOperation)
-            && (!item.Distinct || item.Operation is SqlEntropy.Name or SqlApproxDistinct.Name || Seen(item).Add(value));
+            && (!item.Distinct || item.Operation is SqlEntropy.Name or SqlApproxDistinct.Name || SqlReductionBudget.Add(Seen(item), value, budget));
 
         /// <summary>Creates the duplicate filter on first use, comparing text by the argument's explicit collation.</summary>
         /// <param name="item">Bound aggregate.</param>

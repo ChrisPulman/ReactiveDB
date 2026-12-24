@@ -199,6 +199,8 @@ public static class JoinExtensions
         CancellationToken cancellationToken)
         where TKey : notnull
     {
+        var limits = SqlStatementLimits.Active;
+        var retained = 0L;
         var nulls = new List<TRight>();
         await using var cursor = right.GetAsyncEnumerator(cancellationToken);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -207,10 +209,14 @@ public static class JoinExtensions
             var row = cursor.Current;
             if (selector(row) is { } key)
             {
+                retained++;
+                limits.CheckBuffer(retained);
                 Add(index, key, row);
             }
             else if (keepNulls)
             {
+                retained++;
+                limits.CheckBuffer(retained);
                 nulls.Add(row);
             }
         }
@@ -301,14 +307,27 @@ public static class JoinExtensions
         where TKey : notnull
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var limits = SqlStatementLimits.Active;
         var keys = new HashSet<TKey>(comparer);
         await foreach (var row in right.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (rightKey(row) is { } key)
+            if (rightKey(row) is not { } key)
             {
-                _ = keys.Add(key);
+                continue;
             }
+
+            if (keys.Count == limits.BufferRows)
+            {
+                if (keys.Contains(key))
+                {
+                    continue;
+                }
+
+                limits.CheckBuffer(keys.Count + 1L);
+            }
+
+            _ = keys.Add(key);
         }
 
         cancellationToken.ThrowIfCancellationRequested();

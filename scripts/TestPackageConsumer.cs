@@ -124,6 +124,7 @@ try
                         typeof(ReactiveDB.IcebergSnapshot),
                         typeof(ReactiveDB.MySqlLive),
                         typeof(ReactiveDB.OrcFile),
+                        typeof(ReactiveDB.HttpObject),
                         typeof(ReactiveDB.PostgreSqlLive),
                         typeof(ReactiveDB.RelationalDatabase),
                         typeof(ReactiveDB.SqliteLive),

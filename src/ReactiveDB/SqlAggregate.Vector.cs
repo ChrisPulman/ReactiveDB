@@ -15,8 +15,9 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="filter">WHERE clause, or empty.</param>
     /// <param name="columns">Bindings used for the row engine's filter.</param>
     /// <returns>The lowered plan, or null to keep the row engine.</returns>
-    /// <remarks>Eligible: direct INTEGER, BIGINT, DOUBLE and ordinal text grouping columns, no grouping sets, and only COUNT(*) or plain
-    /// COUNT/SUM/AVG/MIN/MAX or integral, DOUBLE and text COUNT DISTINCT with supported aggregate FILTER predicates. HAVING, output expressions and ordering still run on
+    /// <remarks>Eligible: direct INTEGER, BIGINT, DOUBLE and ordinal text grouping columns, no grouping sets, and supported COUNT(*),
+    /// COUNT/SUM/AVG/MIN/MAX, integer dispersion and regression, or integral, DOUBLE and text COUNT DISTINCT reductions
+    /// with supported aggregate FILTER predicates. HAVING, output expressions and ordering still run on
     /// the completed groups exactly as on the row engine.</remarks>
     internal SqlVectorizedPlan? Vectorize(SqlLayout? layout, string filter, Dictionary<string, Func<T, object?>> columns)
     {
@@ -52,6 +53,11 @@ internal sealed partial class SqlAggregate<T>
 
         foreach (var item in _items)
         {
+            if (item.Terms is not null && SqlPairedStats.IsWeighted(item.Operation))
+            {
+                return false;
+            }
+
             var rows = ReferenceEquals(item.Read, Binder.AllRows);
             var lowered = item.FilterSql is { } predicate
                 ? plan.FilteredItem(item.Operation, (item.Read, item.Second), rows, item.Distinct, predicate, lookup)

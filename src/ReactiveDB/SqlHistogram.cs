@@ -4,7 +4,6 @@
 
 using System.Collections;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 
 namespace ReactiveDB;
 
@@ -45,7 +44,8 @@ internal sealed class SqlHistogram
     /// <param name="sample">First non-null observation.</param>
     /// <param name="bins">Optional ordered or unordered boundaries.</param>
     /// <param name="exact">Whether to require exact membership.</param>
-    internal SqlHistogram(object sample, IList? bins, bool exact)
+    /// <param name="budget">Counter shared by groups in a scan.</param>
+    internal SqlHistogram(object sample, IList? bins, bool exact, SqlReductionBudget? budget = null)
     {
         if (bins is null)
         {
@@ -61,6 +61,7 @@ internal sealed class SqlHistogram
         _exact = exact;
         _keys = Boundaries(ref sample, bins);
         _sample = sample;
+        budget?.ReserveBins(_keys.Length);
         _counts = new ulong[_keys.Length + 1];
     }
 
@@ -151,7 +152,8 @@ internal sealed class SqlHistogram
     /// <summary>Counts one accepted value in the group.</summary>
     /// <param name="value">Non-null observation.</param>
     /// <param name="distinct">Whether to count equal observations only once.</param>
-    internal void Add(object value, bool distinct = false)
+    /// <param name="budget">Counter shared by groups in a scan.</param>
+    internal void Add(object value, bool distinct = false, SqlReductionBudget? budget = null)
     {
         if (distinct)
         {
@@ -160,7 +162,7 @@ internal sealed class SqlHistogram
 #else
             _seen ??= new(Equality);
 #endif
-            if (!_seen.Add(value))
+            if (!SqlReductionBudget.Add(_seen, value, budget))
             {
                 return;
             }
@@ -168,17 +170,11 @@ internal sealed class SqlHistogram
 
         if (_frequencies is not null)
         {
-            CollectionsMarshal.GetValueRefOrAddDefault(_frequencies, value, out _)++;
+            SqlReductionBudget.Frequency(_frequencies, value, distinct ? null : budget, out _)++;
             return;
         }
 
-        var index = Array.BinarySearch(_keys!, value, Order);
-        if (index < 0)
-        {
-            index = _exact ? _keys!.Length : ~index;
-        }
-
-        _counts![index]++;
+        CountBin(value, budget);
     }
 
     /// <summary>Creates a detached ordered map, including an overflow key only when needed.</summary>
@@ -291,5 +287,24 @@ internal sealed class SqlHistogram
             type.Observe(value, 0);
             return type.Declaration();
         }
+    }
+
+    /// <summary>Counts a bounded observation and reserves overflow only on first use.</summary>
+    /// <param name="value">Accepted observation.</param>
+    /// <param name="budget">Shared histogram counter.</param>
+    private void CountBin(object value, SqlReductionBudget? budget)
+    {
+        var index = Array.BinarySearch(_keys!, value, Order);
+        if (index < 0)
+        {
+            index = _exact ? _keys!.Length : ~index;
+        }
+
+        if (index == _keys!.Length && _counts![index] == 0)
+        {
+            budget?.Reserve();
+        }
+
+        _counts![index]++;
     }
 }

@@ -32,6 +32,7 @@ internal sealed partial class SqlInformation
         return key.ToUpperInvariant() switch
         {
             "BIGNUM_MAX_DIGITS" => limits.BigNumber?.Digits ?? SqlBigNumber.MaximumDigits,
+            "BUFFER_MAX_ROWS" => limits.BufferRows,
             "RECURSIVE_MAX_BYTES" => limits.Bytes,
             "RECURSIVE_MAX_ITERATIONS" => limits.Iterations,
             "RECURSIVE_MAX_ROWS" => limits.Rows,
@@ -55,6 +56,7 @@ internal sealed partial class SqlInformation
         return
         [
             ["bignum_max_digits", limits.BigNumber?.Digits ?? SqlBigNumber.MaximumDigits, "Maximum digits allowed for BIGNUM values.", integer, scope, SqlBigNumber.MaximumDigits],
+            ["buffer_max_rows", limits.BufferRows, "Maximum retained rows per supported sort, sample, window or percentage page.", integer, scope, SqlStatementLimits.Default.BufferRows],
             ["recursive_max_bytes", limits.Bytes, "Maximum cumulative logical bytes in a recursive query.", integer, scope, SqlStatementLimits.Default.Bytes],
             ["recursive_max_iterations", limits.Iterations, "Maximum recursive generation after the anchor.", integer, scope, SqlStatementLimits.Default.Iterations],
             ["recursive_max_rows", limits.Rows, "Maximum candidate rows in a recursive query.", integer, scope, SqlStatementLimits.Default.Rows],

@@ -32,6 +32,9 @@ internal sealed partial class SqlDistinct<T>
         /// <summary>Number of children of each binary heap node.</summary>
         private const int Arity = 2;
 
+        /// <summary>Statement budget for retained winners.</summary>
+        private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
+
         /// <summary>Membership of retained winners only.</summary>
 #if NET11_0_OR_GREATER
         private readonly Dictionary<object?[], Entry> _index = [with(comparer)];
@@ -67,6 +70,7 @@ internal sealed partial class SqlDistinct<T>
 
             if (winners.Count < capacity)
             {
+                _limits.CheckBuffer(winners.Count + 1L);
                 entry = new(key, winners.Count);
                 Insert(entry, candidate);
                 key = new object?[key.Length];

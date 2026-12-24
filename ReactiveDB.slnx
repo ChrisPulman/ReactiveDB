@@ -14,6 +14,7 @@
   <Project Path="src/ReactiveDB.Excel/ReactiveDB.Excel.csproj" />
   <Project Path="src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
   <Project Path="src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
+  <Project Path="src/ReactiveDB.Http/ReactiveDB.Http.csproj" />
   <Project Path="src/ReactiveDB.Iceberg/ReactiveDB.Iceberg.csproj" />
   <Project Path="src/ReactiveDB.DeltaLake/ReactiveDB.DeltaLake.csproj" />
   <Project Path="src/ReactiveDB.Relational/ReactiveDB.Relational.csproj" />

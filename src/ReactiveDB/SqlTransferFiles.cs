@@ -98,7 +98,7 @@ internal static partial class SqlTransferFiles
         Dictionary<string, Type>? schema = null;
         if (options.Format == SqlTransferFormat.Parquet)
         {
-            var buffered = await source.Rows.ToListAsync(token).ConfigureAwait(false);
+            var buffered = await SqlStatementLimits.Active.CollectAsync(source.Rows, token).ConfigureAwait(false);
             schema = ParquetSchema(source.Names, buffered);
             source = source with { Rows = ParquetRows(source.Names, buffered).ToAsyncEnumerable() };
         }

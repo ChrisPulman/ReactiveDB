@@ -63,53 +63,52 @@ internal static partial class SqlPointProjection
     /// <param name="key">Typed primary key.</param>
     /// <param name="projector">Bound readers.</param>
     /// <param name="token">Statement cancellation signal.</param>
+    /// <param name="initialState">Unclaimed for a query, claimed for an additional cursor.</param>
     private sealed class Projection(
         System.Collections.Immutable.ImmutableDictionary<object, SqlRecord> rows,
         object key,
         SqlRowProjector<SqlRecord> projector,
-        CancellationToken token) : IAsyncEnumerable<Row>
+        CancellationToken token,
+        int initialState = 0) : IAsyncEnumerable<Row>, IAsyncEnumerator<Row>
     {
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
-            new Cursor(rows, key, projector, token, cancellationToken);
-    }
+        /// <summary>State after completion or disposal.</summary>
+        private const int Finished = 2;
 
-    /// <summary>Advances once synchronously without sharing enumeration state.</summary>
-    /// <param name="rows">Pinned primary index.</param>
-    /// <param name="key">Typed lookup key.</param>
-    /// <param name="projector">Bound projection.</param>
-    /// <param name="statementToken">Statement cancellation signal.</param>
-    /// <param name="enumerationToken">Consumer cancellation signal.</param>
-    private sealed class Cursor(
-        System.Collections.Immutable.ImmutableDictionary<object, SqlRecord> rows,
-        object key,
-        SqlRowProjector<SqlRecord> projector,
-        CancellationToken statementToken,
-        CancellationToken enumerationToken) : IAsyncEnumerator<Row>
-    {
-        /// <summary>Whether the lookup has completed or the cursor was disposed.</summary>
-        private int _finished;
+        /// <summary>Transitions from unclaimed to claimed to finished without reuse.</summary>
+        private int _state = initialState;
+
+        /// <summary>Consumer cancellation is local to each cursor.</summary>
+        private CancellationToken _enumerationToken;
 
         /// <inheritdoc/>
         public Row Current { get; private set; } = null!;
 
         /// <inheritdoc/>
+        public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+        {
+            var cursor = Interlocked.CompareExchange(ref _state, 1, 0) == 0
+                ? this
+                : new Projection(rows, key, projector, token, 1);
+            cursor._enumerationToken = cancellationToken;
+            return cursor;
+        }
+
+        /// <inheritdoc/>
         public ValueTask<bool> MoveNextAsync()
         {
-            if (Interlocked.Exchange(ref _finished, 1) != 0)
+            if (Interlocked.Exchange(ref _state, Finished) != 1)
             {
                 return new(false);
             }
 
-            if (statementToken.IsCancellationRequested)
+            if (token.IsCancellationRequested)
             {
-                return ValueTask.FromCanceled<bool>(statementToken);
+                return ValueTask.FromCanceled<bool>(token);
             }
 
-            if (enumerationToken.IsCancellationRequested)
+            if (_enumerationToken.IsCancellationRequested)
             {
-                return ValueTask.FromCanceled<bool>(enumerationToken);
+                return ValueTask.FromCanceled<bool>(_enumerationToken);
             }
 
             if (!rows.TryGetValue(key, out var row))
@@ -124,7 +123,8 @@ internal static partial class SqlPointProjection
         /// <inheritdoc/>
         public ValueTask DisposeAsync()
         {
-            _ = Interlocked.Exchange(ref _finished, 1);
+            Volatile.Write(ref _state, Finished);
+            _enumerationToken = default;
             Current = null!;
             return default;
         }

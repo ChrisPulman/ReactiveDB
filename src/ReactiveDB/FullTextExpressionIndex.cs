@@ -23,14 +23,33 @@ internal sealed class FullTextExpressionIndex
         ArgumentNullException.ThrowIfNull(tokenizer);
         cancellationToken.ThrowIfCancellationRequested();
         _tokenizer = tokenizer;
-        var analyzed = new List<KeyValuePair<object, IReadOnlyList<(string Text, int Position)>>>();
-        foreach (var document in documents)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            analyzed.Add(new(document.Key, Analyze(document.Value, cancellationToken)));
-        }
+        _index = new(AnalyzeDocuments(documents, cancellationToken), cancellationToken);
+    }
 
-        _index = new(analyzed, cancellationToken);
+    /// <summary>Initializes a new instance of the <see cref="FullTextExpressionIndex"/> class from an updated posting index.</summary>
+    /// <param name="tokenizer">Shared analysis configuration.</param>
+    /// <param name="index">Updated positional index.</param>
+    private FullTextExpressionIndex(FullTextTokenizer tokenizer, Bm25PostingIndex index)
+    {
+        _tokenizer = tokenizer;
+        _index = index;
+    }
+
+    /// <summary>Creates a new index by analyzing only added or replaced document text.</summary>
+    /// <param name="removed">Document keys to remove before additions.</param>
+    /// <param name="added">New document keys and text in source order.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>A new index sharing the existing tokenizer and unchanged corpus data.</returns>
+    /// <exception cref="ArgumentNullException">A collection, key or document text is null.</exception>
+    /// <exception cref="ArgumentException">A document key is duplicated or collides with an existing document.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    internal FullTextExpressionIndex Apply(IEnumerable<object> removed, IEnumerable<KeyValuePair<object, string>> added, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(removed);
+        ArgumentNullException.ThrowIfNull(added);
+        token.ThrowIfCancellationRequested();
+        var index = _index.Apply(removed, AnalyzeDocuments(added, token), token);
+        return new(_tokenizer, index);
     }
 
     /// <summary>Matches the expression and orders scores descending with source-order ties.</summary>
@@ -112,6 +131,7 @@ internal sealed class FullTextExpressionIndex
         var terms = new (string Text, int Position)[tokens.Count];
         for (var index = 0; index < tokens.Count; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var token = tokens[index];
             terms[index] = (token.Text, token.Position);
         }
@@ -215,5 +235,20 @@ internal sealed class FullTextExpressionIndex
         }
 
         return result;
+    }
+
+    /// <summary>Analyzes changed documents lazily after the posting index has processed removals.</summary>
+    /// <param name="documents">Added document keys and text.</param>
+    /// <param name="token">Cancellation signal.</param>
+    /// <returns>Normalized positional terms in document order.</returns>
+    private IEnumerable<KeyValuePair<object, IReadOnlyList<(string Text, int Position)>>> AnalyzeDocuments(
+        IEnumerable<KeyValuePair<object, string>> documents,
+        CancellationToken token)
+    {
+        foreach (var document in documents)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return new(document.Key, Analyze(document.Value, token));
+        }
     }
 }

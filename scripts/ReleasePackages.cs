@@ -19,7 +19,7 @@ internal static class ReleasePackages
     /// <summary>Gets the source project and package IDs.</summary>
     internal static string[] Ids { get; } =
     [
-        Core, Relational, Avro, "ReactiveDB.Excel", "ReactiveDB.Orc",
+        Core, Relational, Avro, "ReactiveDB.Http", "ReactiveDB.Excel", "ReactiveDB.Orc",
         "ReactiveDB.DeltaLake", "ReactiveDB.Iceberg", "ReactiveDB.MySql",
         "ReactiveDB.PostgreSql", "ReactiveDB.Sqlite", "ReactiveDB.SqlServer",
     ];
@@ -30,7 +30,7 @@ internal static class ReleasePackages
     /// <exception cref="InvalidDataException">The ID is unknown.</exception>
     internal static string[] Dependencies(string? id) => id switch
     {
-        Core or Relational or Avro or "ReactiveDB.Excel" or "ReactiveDB.Orc" => [],
+        Core or Relational or Avro or "ReactiveDB.Http" or "ReactiveDB.Excel" or "ReactiveDB.Orc" => [],
         "ReactiveDB.Sqlite" => [Core, Relational],
         "ReactiveDB.PostgreSql" or "ReactiveDB.MySql" or "ReactiveDB.SqlServer" => [Relational],
         "ReactiveDB.Iceberg" => [Core, Avro, "ReactiveDB.Orc"],

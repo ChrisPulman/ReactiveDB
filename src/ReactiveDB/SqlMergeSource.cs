@@ -12,10 +12,10 @@ namespace ReactiveDB;
 /// <param name="join">Current source binding.</param>
 /// <param name="predicate">General ON condition.</param>
 /// <param name="token">Cancellation during a scan.</param>
-internal sealed class SqlMergeSource<T>(Row[] rows, SqlMutationJoin<T> join, Func<T, bool> predicate, CancellationToken token)
+internal sealed class SqlMergeSource<T>(List<Row> rows, SqlMutationJoin<T> join, Func<T, bool> predicate, CancellationToken token)
 {
     /// <summary>Source rows matched by at least one target.</summary>
-    private readonly bool[] _matched = new bool[rows.Length];
+    private readonly bool[] _matched = new bool[rows.Count];
 
     /// <summary>First source position for each equality key.</summary>
     private Dictionary<object, int>? _first;
@@ -31,11 +31,11 @@ internal sealed class SqlMergeSource<T>(Row[] rows, SqlMutationJoin<T> join, Fun
     internal void Index((Func<T, object?> Read, string Field, bool Safe) key)
     {
         var keys = new SqlJoinKeys([], key.Safe);
-        var indexHeads = new Dictionary<object, int>(rows.Length, keys);
+        var indexHeads = new Dictionary<object, int>(rows.Count, keys);
         _first = indexHeads;
         _key = row => keys.Scalar(key.Read(row));
-        _next = new int[rows.Length];
-        for (var index = rows.Length - 1; index >= 0; index--)
+        _next = new int[rows.Count];
+        for (var index = rows.Count - 1; index >= 0; index--)
         {
             token.ThrowIfCancellationRequested();
             if (keys.Scalar(rows[index][key.Field]) is not { } value)
@@ -83,7 +83,7 @@ internal sealed class SqlMergeSource<T>(Row[] rows, SqlMutationJoin<T> join, Fun
     /// <param name="insert">Processes the selected source row.</param>
     internal void Unmatched(Action insert)
     {
-        for (var index = 0; index < rows.Length; index++)
+        for (var index = 0; index < rows.Count; index++)
         {
             token.ThrowIfCancellationRequested();
             if (_matched[index])
@@ -103,7 +103,7 @@ internal sealed class SqlMergeSource<T>(Row[] rows, SqlMutationJoin<T> join, Fun
     private bool Scan(T target, Action<T> accept)
     {
         var found = false;
-        for (var index = 0; index < rows.Length; index++)
+        for (var index = 0; index < rows.Count; index++)
         {
             token.ThrowIfCancellationRequested();
             join.Select(rows[index]);

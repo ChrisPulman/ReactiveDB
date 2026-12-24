@@ -51,7 +51,7 @@ internal sealed partial class SqlVectorizedPlan
         SqlRowProjector<T> projector,
         Func<object, object?>?[]? conversions,
         IAsyncEnumerable<SqlRecord> source,
-        int limit,
+        long limit,
         int offset,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
@@ -68,7 +68,7 @@ internal sealed partial class SqlVectorizedPlan
         {
             while (limit > 0)
             {
-                var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, (long)limit + offset);
+                var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, Math.Min(limit, SqlVectorizedScan.Capacity) + offset);
                 var more = await scan.FillAsync(cursor, token, records, capacity).ConfigureAwait(false);
                 var count = MatchBatch(scan, selection, scratch, computed, records, token);
                 var skip = SkipMatches(seen, count, ref offset);

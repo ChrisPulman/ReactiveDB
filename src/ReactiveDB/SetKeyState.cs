@@ -13,6 +13,9 @@ namespace ReactiveDB;
 internal sealed class SetKeyState<T>(IntegerSetOperation operation, IEqualityComparer<T>? comparer)
     where T : notnull
 {
+    /// <summary>Statement budget for distinct keys.</summary>
+    private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
+
     /// <summary>Gets the keys retained for comparison or promotion.</summary>
     internal Dictionary<T, long> Counts { get; } =
 #if NET11_0_OR_GREATER
@@ -25,6 +28,7 @@ internal sealed class SetKeyState<T>(IntegerSetOperation operation, IEqualityCom
     /// <param name="key">Physical key.</param>
     internal void AddRight(T key)
     {
+        _limits.CheckKey(Counts, key);
         ref var count = ref CollectionsMarshal.GetValueRefOrAddDefault(Counts, key, out _);
         count = operation is IntegerSetOperation.IntersectAll or IntegerSetOperation.ExceptAll ? checked(count + 1) : 1;
     }
@@ -35,10 +39,19 @@ internal sealed class SetKeyState<T>(IntegerSetOperation operation, IEqualityCom
     internal bool Accept(T key) => operation switch
     {
         IntegerSetOperation.UnionAll => true,
-        IntegerSetOperation.Union or IntegerSetOperation.Except => Counts.TryAdd(key, 1),
+        IntegerSetOperation.Union or IntegerSetOperation.Except => AddUnique(key),
         IntegerSetOperation.Intersect => Counts.Remove(key),
         _ => Consume(key) == (operation == IntegerSetOperation.IntersectAll),
     };
+
+    /// <summary>Retains a previously unseen key.</summary>
+    /// <param name="key">Physical key.</param>
+    /// <returns>Whether the key was added.</returns>
+    private bool AddUnique(T key)
+    {
+        _limits.CheckKey(Counts, key);
+        return Counts.TryAdd(key, 1);
+    }
 
     /// <summary>Consumes at most one outstanding match.</summary>
     /// <param name="key">Probe key.</param>

@@ -28,6 +28,12 @@ internal sealed partial class SqlAggregate<T>
         SqlQuantile? Quantile = null,
         int ArgLimit = 0)
     {
+        /// <summary>Gets a value indicating whether accepted inputs occupy retained slots.</summary>
+        internal bool BuffersInputs => Distinct || BuffersValues || StoresFrequencies || BuffersPairs;
+
+        /// <summary>Gets a value indicating whether an ordered operation needs more than one endpoint.</summary>
+        internal bool CollectsOrder => Operation is not (FirstOperation or LastOperation or "ANY_VALUE");
+
         /// <summary>Gets the original aggregate predicate text for optional vector lowering.</summary>
         internal string? FilterSql { get; init; }
 
@@ -36,6 +42,20 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
         internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
+
+        /// <summary>Gets a value indicating whether ranking or ordered weighting retains pairs.</summary>
+        private bool BuffersPairs => ArgLimit > 0 || (Terms is not null && SqlPairedStats.IsWeighted(Operation));
+
+        /// <summary>Gets a value indicating whether the value storage grows independently of deduplication.</summary>
+        private bool BuffersValues => Operation switch
+        {
+            ListOperation or TextOperation or MedianOperation or "MAD" or "LTTB" => true,
+            SqlDigest.Name => false,
+            _ => Quantile is not null || (Terms is not null && OrderedNumber(Operation)),
+        };
+
+        /// <summary>Gets a value indicating whether this reduction records value frequencies.</summary>
+        private bool StoresFrequencies => Operation is ModeOperation or SqlEntropy.Name || SqlHistogram.Supports(Operation);
 
         /// <summary>Derives result types fixed by the operation or preserved from the argument so empty and all-null groups keep their declared type.</summary>
         /// <returns>Result declaration, or null when the argument type or operation result type is unknown.</returns>

@@ -117,7 +117,7 @@ internal static class SqlTableStorage
     {
         var rows = previous.Data.Current.Rows.ToBuilder();
         var rebuild = entry.GetArrayLength() > Deletes + 1;
-        var keys = rebuild || (previous.Indexes.Length == 0 && previous.Lookups.Length == 0) ? null : new HashSet<object>();
+        var keys = rebuild || !HasIndexes(previous) ? null : new HashSet<object>();
         foreach (var item in entry[Deletes].EnumerateArray())
         {
             token.ThrowIfCancellationRequested();
@@ -145,23 +145,13 @@ internal static class SqlTableStorage
             result.RecoverIndexes(previous, keys, token);
         }
 
-        RestoreFullText(rebuild, previous, result, token);
-
         return result;
     }
 
-    /// <summary>Restores an unchanged full-text declaration after replaying row changes.</summary>
-    /// <param name="rebuild">Whether declarations were supplied by the delta.</param>
-    /// <param name="previous">Prior table.</param>
-    /// <param name="result">Recovered table.</param>
-    /// <param name="token">Recovery cancellation.</param>
-    private static void RestoreFullText(bool rebuild, SqlTable previous, SqlTable result, CancellationToken token)
-    {
-        if (!rebuild && previous.FullText is not null)
-        {
-            result.SetFullText(previous.FullText, token);
-        }
-    }
+    /// <summary>Checks whether replay must track the touched row identities.</summary>
+    /// <param name="table">Prior snapshot.</param>
+    /// <returns>Whether any indexes require incremental maintenance.</returns>
+    private static bool HasIndexes(SqlTable table) => table.Indexes.Length != 0 || table.Lookups.Length != 0 || table.FullText is not null;
 
     /// <summary>Appends the current standalone definitions without serializing index nodes.</summary>
     /// <param name="writer">Destination.</param>
@@ -191,7 +181,28 @@ internal static class SqlTableStorage
             writer.WriteStartArray();
             writer.WriteStringValue(projection.Name);
             writer.WriteBooleanValue(unique);
-            writer.WriteStringValue(string.Join(',', Array.ConvertAll(projection.Positions, position => table.Layout.Columns[position].Name)));
+            var fields = string.Join(',', Array.ConvertAll(projection.Positions, position => table.Layout.Columns[position].Name));
+            if (projection.Guard is { } guard)
+            {
+                writer.WriteStartArray();
+                writer.WriteStringValue(fields);
+                writer.WriteStringValue(guard.Column);
+                if (guard.Integer is { } literal)
+                {
+                    writer.WriteNumberValue(literal);
+                }
+                else
+                {
+                    writer.WriteBooleanValue(guard.IsNull);
+                }
+
+                writer.WriteEndArray();
+            }
+            else
+            {
+                writer.WriteStringValue(fields);
+            }
+
             writer.WriteEndArray();
         }
     }
@@ -219,7 +230,23 @@ internal static class SqlTableStorage
                 continue;
             }
 
-            table.AddIndex(RecoveryContent.Text(item[0]), RecoveryContent.Text(item[fields]).Split(','), item[1].GetBoolean(), token);
+            var names = item[fields];
+            SqlIndexGuard? guard = null;
+            if (names.ValueKind == JsonValueKind.Array)
+            {
+                const int guardFields = 3;
+                if (names.GetArrayLength() != guardFields)
+                {
+                    throw new InvalidDataException("Invalid partial index definition.");
+                }
+
+                var column = RecoveryContent.Text(names[1]);
+                var test = names[fields];
+                guard = test.ValueKind == JsonValueKind.Number ? new(column, false, test.GetInt64()) : new(column, test.GetBoolean());
+                names = names[0];
+            }
+
+            table.AddIndex(RecoveryContent.Text(item[0]), RecoveryContent.Text(names).Split(','), item[1].GetBoolean(), token, guard);
         }
     }
 

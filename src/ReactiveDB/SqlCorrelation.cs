@@ -85,10 +85,12 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     /// <param name="source">Bound input.</param>
     /// <param name="filter">Inner predicate.</param>
     /// <param name="columns">Resolved references.</param>
+    /// <param name="statement">Statement whose sampling must be repeated for each scan.</param>
     /// <returns>Candidate rows for the original predicate.</returns>
-    internal IAsyncEnumerable<T> Optimize<T>(IAsyncEnumerable<T> source, string filter, Dictionary<string, Func<T, object?>> columns)
+    internal IAsyncEnumerable<T> Optimize<T>(IAsyncEnumerable<T> source, string filter, Dictionary<string, Func<T, object?>> columns, Match statement)
     {
-        if (source is SqlRecursiveRows || _parameters.Count != 1 || Equality.Match(filter) is not { Success: true } equality)
+        if (source is SqlRecursiveRows || _parameters.Count != 1 || SqlSampling.Requested(statement)
+            || statement.Groups["rightSample"].Success || Equality.Match(filter) is not { Success: true } equality)
         {
             return source;
         }

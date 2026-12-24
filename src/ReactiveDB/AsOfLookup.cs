@@ -166,14 +166,21 @@ internal sealed class AsOfLookup<TKey, TOrder, TRight>(
         CancellationToken token)
     {
         var index = new Dictionary<TKey, List<Entry>>(comparers.Partition);
+        var limits = SqlStatementLimits.Active;
         var position = 0;
         await using var cursor = rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
             var row = cursor.Current;
-            retained?.Add(row);
             var (partition, order) = selector(row);
+            if (retained is null && (partition is null || order is null))
+            {
+                continue;
+            }
+
+            limits.CheckBuffer(position + 1L);
+            retained?.Add(row);
             if (partition is not null && order is not null)
             {
                 var bucket = CollectionsMarshal.GetValueRefOrAddDefault(index, partition, out _) ??= [];

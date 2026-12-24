@@ -137,9 +137,10 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     /// <param name="columns">Column order.</param>
     /// <param name="unique">Whether duplicates must be rejected.</param>
     /// <param name="token">Build cancellation.</param>
-    internal void AddIndex(string name, string[] columns, bool unique, CancellationToken token)
+    /// <param name="guard">Optional partial index predicate.</param>
+    internal void AddIndex(string name, string[] columns, bool unique, CancellationToken token, SqlIndexGuard? guard = null)
     {
-        var projection = new SqlUniqueIndex(columns, Layout, name);
+        var projection = new SqlUniqueIndex(columns, Layout, name, guard);
         var rows = Data.Current.Rows;
         var keys = ((IDictionary<object, SqlRecord>)rows).Keys;
         if (unique)
@@ -181,6 +182,13 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         var before = previous?.Data.Current.Rows ?? ImmutableDictionary<object, SqlRecord>.Empty;
         Indexes = Apply(previous?.Indexes ?? Indexes, before, Data.Current.Rows, keys, token);
         Lookups = SqlLookupIndex.Update(previous?.Lookups ?? Lookups, before, Data.Current.Rows, keys, token);
+        if (previous?.FullText is not { } definition)
+        {
+            return;
+        }
+
+        FullTextIndex = definition.Apply(previous.FullTextIndex!, Layout, before, Data.Current.Rows, keys, token);
+        FullText = definition;
     }
 
     /// <summary>Builds a private index set without mutating any committed index.</summary>
@@ -241,7 +249,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         var count = await Writer(context, candidate, projection, conflict).ExecuteAsync(command, context, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var lookups = SqlLookupIndex.Update(Lookups, Data.Current.Rows, candidate.Current.Rows, keys, token);
-        var fullText = FullText?.Build(new SqlTable(Layout, candidate), token);
+        var fullText = FullText?.Apply(FullTextIndex!, Layout, Data.Current.Rows, candidate.Current.Rows, keys, token);
         if (!context.Transaction.Relations.IsEmpty)
         {
             var after = new SqlTable(Layout, candidate) { Indexes = indexes, Lookups = lookups, FullText = FullText, FullTextIndex = fullText };

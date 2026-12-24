@@ -72,11 +72,12 @@ internal sealed class SqlPairedStats
     /// <param name="dependent">Dependent variable.</param>
     /// <param name="independent">Independent variable.</param>
     /// <param name="distinct">Whether to reject duplicate pairs.</param>
-    internal void Add(object dependent, object independent, bool distinct)
+    /// <param name="budget">Shared distinct pair counter.</param>
+    internal void Add(object dependent, object independent, bool distinct, SqlReductionBudget? budget = null)
     {
         var x = Convert.ToDouble(independent, CultureInfo.InvariantCulture);
         var y = Convert.ToDouble(dependent, CultureInfo.InvariantCulture);
-        if (distinct && !(_seen ??= []).Add((x, y)))
+        if (distinct && !SqlReductionBudget.Add(_seen ??= [], (x, y), budget))
         {
             return;
         }

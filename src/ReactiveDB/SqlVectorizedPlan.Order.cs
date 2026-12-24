@@ -55,7 +55,7 @@ internal sealed partial class SqlVectorizedPlan
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var capacity = (long)limit + offset;
+        var capacity = OrderedCapacity(limit, offset);
         using var keys = _secondarySteps.Length == 0 ? null : new SqlRetainedKeys(_secondarySteps);
         List<OrderedEntry>? rows = _fullSort ? [] : null;
         var heap = _fullSort ? null : new PriorityQueue<byte, OrderedEntry>(Comparer<OrderedEntry>.Create((first, second) => Compare(second, first, keys)));
@@ -128,6 +128,7 @@ internal sealed partial class SqlVectorizedPlan
         var (selection, scratch, computed) = buffers;
         computed?.Evaluate(scan, token);
         var count = _filter?.Select(scan, null, selection, scratch, _mode, (computed, records), token) ?? scan.Count;
+        SqlStatementLimits.Active.CheckBuffer(Math.Min(position + count, capacity));
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -142,6 +143,13 @@ internal sealed partial class SqlVectorizedPlan
 
         return position;
     }
+
+    /// <summary>Determines the retained prefix, including all candidates for full sorts and ties.</summary>
+    /// <param name="limit">Requested page size.</param>
+    /// <param name="offset">Rows skipped after ordering.</param>
+    /// <returns>Maximum candidate count before the statement buffer limit is applied.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private long OrderedCapacity(int limit, int offset) => _fullSort ? long.MaxValue : (long)limit + offset;
 
     /// <summary>Keeps a full-sort row or replaces the worst row of a bounded prefix.</summary>
     /// <param name="output">Execution-local retained rows and keys.</param>

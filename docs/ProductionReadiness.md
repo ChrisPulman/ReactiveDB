@@ -4,12 +4,45 @@ ReactiveDB remains under development. Production readiness requires evidence for
 
 The blocker tables list open work only. Use separate worktrees and agents for independent tasks. Group related changes into larger PRs so they share a CI run. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
 
-## Status on 23 December 2026
+## Status on 24 December 2026
 
 **Five requirements remain open.** R14, R15, R18 and R19 are active engineering
 work. R25 is deferred. The other 20 requirements have closed tracking issues,
 but the integrated release candidate still needs a fresh review of R01–R24.
 Issue counts measure tracking status, not the percentage of product functionality delivered.
+
+**R14 parser verification on Windows x64.** Table creation and projection
+aggregate detection now scan the input directly. On each of .NET 10 and
+.NET 11, three rounds of six simultaneous cold starts passed. Each round
+launched three recovery probes and three isolated logarithm tests. The
+full suite also passed at `DOTNET_PROCESSOR_COUNT=6` with 18,668 tests per
+target and complete measured line and branch coverage. Other SQL matchers
+retain their timeouts. Repeat these checks on the release platforms.
+
+**R14 [operator row limits](BufferLimits.md), 24 December 2026.** The integration
+branch applies per-operator row limits to compact and general set keys, bounded
+DISTINCT ON pages, retained equality join rows and pooled percentage pages.
+PIVOT also limits discovered domains, groups, occupied cells and retained measure
+inputs. Each replay starts with fresh category and budget state.
+Materialized CTEs, array and membership subqueries, MERGE and nested write sources
+and Parquet schema inference now observe the cap. Tests verify that failed source
+scans preserve the original table and existing Parquet file.
+UNPIVOT retains expression declarations for empty results and aligns structured
+fields by name. Tests cover grouped structs and maps containing nullable lists.
+[Pivoted reductions](ReductionSchemas.md#pivoted-reductions) preserve typed
+measure schemas and explicit comparison policies in fixed and discovered layouts.
+Unbounded scans use 64-bit allowances. Boundary tests check percentage arithmetic above 2,147,483,647 rows without materializing that input. Correlated equality probes preserve sampled sources for each binding.
+On Windows x64 with base `15927a8ff` the Release builds passed with zero warnings and the Native AOT
+smoke executables exited successfully on both targets. Each ReactiveDB.Tests run
+passed 20,664 tests with no skips, including SELECT-05 percentage precision and
+block disposal and SELECT-06 [seeded sampling](Sampling.md#seeded-sampling-sequence-v1).
+Cobertura covered all 53,691 lines and 42,131 branches on .NET 10 and all
+53,489 lines and 42,303 branches on .NET 11 across measured assemblies.
+Repeat verification after integration and on the other release platforms.
+Query-wide byte accounting and spill remain open.
+
+The [percentage page benchmarks](PercentLimit.md#buffer-measurements) show a
+large allocation reduction and a time cost when the offset skips most rows.
 
 The R14 [query conformance inventory](QueryConformanceInventory.md) now covers
 typed array subqueries, checked recursive conversions, binary keys, direct
@@ -44,6 +77,10 @@ within the wider R01–R24 review.
 | R19 | [Server integration tests](ServerProviderTests.md) exercise PostgreSQL, MySQL and SQL Server LocalDB transactions and live reads. [Real SQLite provider tests](SqliteProviderTests.md) exercise live reads, batch rollback, savepoints and metadata against isolated in-memory databases. [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalars, structs, repeated elements and nested lists and maps. Guarded streams check that selecting keys or values alone skips the other chunks. [Bounded Parquet imports](parquet-atomic-import.md) charge selected row groups, physical values and expanded pages before publishing one table version. [Avro interchange](AvroInterchange.md) now covers asynchronous object container export, including maps, enums, fixed fields and nested records with uncompressed, raw DEFLATE, Snappy or Zstandard blocks. | Complete the remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
 | R25 | [PR #607](https://github.com/ChrisPulman/ReactiveDB/pull/607) provides telemetry batching and committed snapshot caching. | Before starting release acceptance, verify R01–R24 in full. Include concurrent ingestion and recovery, SQLite access and migration, cache consistency, and secure multi-client links in the deployment review. |
 
+### HTTP object reads and publication (R19)
+
+[ReactiveDB.Http](HttpObjects.md) supports explicit version-checked reads and bounded sequential fallback for async stream readers. Staged writes create a separate completion manifest after uploading the data. ListObjectsV2 supports scoped page URLs, bounded pagination, key globs and version-checked opens. SQL URL access remains open.
+
 ### Iceberg row deletes (R19)
 
 [Snapshot scans](IcebergHistory.md) apply v2 position deletes by partition, path, physical row and data sequence. The schema-aware overload applies equality deletes using a caller-supplied mapping from field IDs to column paths for each physical file. Descriptor-only traversal still rejects delete manifests. Decimal comparisons preserve up to 38 digits across physical encodings. Timestamp comparisons preserve nanosecond precision and distinguish UTC instants from wall clocks. Automatic field mapping across formats, ambiguous writer time zones and v3 deletion vectors remain open.
@@ -71,8 +108,8 @@ remains open for broader CSV options and IO-09 for remote uploads.
 R18 [integer batch statistics](IntegerStatistics.md) calculate variance, standard deviation,
 covariance and linear regression over borrowed buffers and asynchronous streams.
 Tests compare independently masked and selected pairs with scalar results and exercise
-cancellation, buffer reuse and exact partition merges. Direct integer columns now support ungrouped SQL dispersion and paired reductions with
-outer and aggregate filters. Grouped and wider statistical reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
+cancellation, buffer reuse and exact partition merges. Signed and unsigned columns and [arithmetic arguments](IntegerStatistics.md#arithmetic-arguments) with integer results through 32 bits support grouped and global SQL dispersion and paired reductions with
+outer and aggregate filters. Tests cover sparse keys, filtered pairs, large offsets, unsigned products beyond Int64 and pooled state growth across scan batches. [Weighted averages](WeightedAverage.md) use compensated batch reductions for integer and DOUBLE arguments with shared aliases and independent masks. Wider dispersion and regression reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
 
 ### Telemetry interpolation
 
@@ -318,7 +355,7 @@ tables and remote file access remain open.
   R19 remains open.
   Application-provided streams also support bounded UTF-8 text and binary reads.
 - R19 [sensor flag expressions](SqliteIndexSeeks.md#reading-sensor-flags) require verification against provider-generated values and computed index seeks, including negative and oversized shift counts and [grouped literal defaults](SqliteCatalogMigration.md) on records predating ALTER TABLE. Verify that later inserts distinguish omitted fields from explicit nulls and that a migrated CHECK with hexadecimal or scientific-notation bounds rejects out-of-range updates atomically. Verify that CHECK(flag) accepts null while CHECK(flag IS TRUE) rejects it.
-- [SQLite catalog migration](SqliteCatalogMigration.md) previews explicit indexes and can reject unsupported definitions before loading rows. Grouped binary column indexes and partial indexes with non-null tests on key columns can be rebuilt. General predicates and computed index migration remain open under R19.
+- [SQLite catalog migration](SqliteCatalogMigration.md) previews explicit index definitions without profiling rows, so the preview cannot establish the final target type of an equality guard. Grouped binary column indexes and partial indexes with non-null tests on key columns can be rebuilt. A single `IS NULL` or `IS NOT NULL` test on a non-key column is retained as a partial index. A single equality with a signed decimal integer constant is retained when its SQLite column has INTEGER affinity and profiles to `BIGINT`. `Supported` skips an incompatible guard; `RequireAll` fails before publication. Native index definitions also accept a single column null test or equality on an `INTEGER` or `BIGINT` column with a signed decimal constant in range, with query plans restricted to recognized predicates that imply membership. General predicates and computed index migration remain open under R19.
 - [Optional live adapters](LiveDatabases.md) from [PR #618](https://github.com/ChrisPulman/ReactiveDB/pull/618) use application-supplied ADO.NET
   providers for SQLite, PostgreSQL, MySQL and SQL Server. SQLite supports
   prepared transaction batches, typed projections with selected columns,
@@ -337,7 +374,7 @@ tables and remote file access remain open.
 
 ## Release acceptance evidence
 
-R19 [SQL full-text search](SqlFullText.md) covers create, replace and drop, scoped BM25 scoring, transactional updates and versioned analyzer recovery. Indexed writes rebuild postings for the changed table. Incremental posting updates, custom stopword sets and stemming remain open.
+R19 [SQL full-text search](SqlFullText.md) covers create, replace and drop, scoped BM25 scoring, transactional updates and versioned analyzer recovery. Optional English Porter stemming and custom stopword sets apply to both documents and queries. [Incremental updates](FullTextUpdates.md) maintain postings for changed documents during writes and journal replay. Full checkpoints and replacement definitions rebuild the index on recovery.
 
 Keep R25 open until every earlier requirement has evidence for the intended deployment scope. The [R01–R08 audit](readiness-audit/R01-R08.md), [R09–R16 audit](readiness-audit/R09-R16.md) and [R17–R24 audit](readiness-audit/R17-R24.md) distinguish historical results from checks that must run again on the integrated candidate. The [IoT deployment requirements](readiness-audit/IoT.md) cover the additional interoperability, concurrency and transport scenarios.
 

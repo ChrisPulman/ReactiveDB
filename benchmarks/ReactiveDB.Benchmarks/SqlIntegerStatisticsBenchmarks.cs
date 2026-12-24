@@ -22,8 +22,20 @@ public class SqlIntegerStatisticsBenchmarks
     private const string Query = "SELECT VAR_POP(x) AS variance, VAR_SAMP(x) AS sample, COVAR_POP(x,y) AS covariance, "
         + "CORR(x,y) AS correlation, REGR_SLOPE(y,x) AS slope FROM telemetry";
 
+    /// <summary>Translation of both coordinates preserves dispersion, covariance and slope.</summary>
+    private const string Translated = "SELECT VAR_POP(x + 1) AS variance, VAR_SAMP(x + 1) AS sample, COVAR_POP(x + 1,y - 1) AS covariance, "
+        + "CORR(x + 1,y - 1) AS correlation, REGR_SLOPE(y - 1,x + 1) AS slope FROM telemetry";
+
     /// <summary>Database containing explicitly typed integer columns.</summary>
     private Database _database = null!;
+
+    /// <summary>Gets or sets whether to translate coordinates before reduction.</summary>
+    [Params(false, true)]
+    public bool Computed { get; set; }
+
+    /// <summary>Gets or sets whether to accumulate two independent sensor groups.</summary>
+    [Params(false, true)]
+    public bool Grouped { get; set; }
 
     /// <summary>Checks one floating-point result against its independently calculated expectation.</summary>
     /// <param name="actual">Materialized SQL value.</param>
@@ -43,17 +55,19 @@ public class SqlIntegerStatisticsBenchmarks
     [GlobalSetup]
     public async Task SetupAsync()
     {
+        const int sensorCount = 2;
         _database = new();
-        _ = await _database.ExecuteSqlAsync("CREATE TABLE telemetry (x INTEGER, y INTEGER)", CancellationToken.None);
+        _ = await _database.ExecuteSqlAsync("CREATE TABLE telemetry (x INTEGER, y INTEGER, sensor INTEGER)", CancellationToken.None);
         _ = await _database.ExecuteSqlAsync(
-            $"INSERT INTO telemetry SELECT CAST(i AS INTEGER), CAST(i * {Slope} + 1 AS INTEGER) FROM range({RowCount}) t(i)",
+            $"INSERT INTO telemetry SELECT CAST(i AS INTEGER), CAST(i * {Slope} + 1 AS INTEGER), CASE WHEN i < {RowCount / sensorCount} THEN 0 ELSE 1 END FROM range({RowCount}) t(i)",
             CancellationToken.None);
         const int varianceDivisor = 12;
-        const double variance = (((double)RowCount * RowCount) - 1) / varianceDivisor;
+        var count = Grouped ? RowCount / sensorCount : RowCount;
+        var variance = (((double)count * count) - 1) / varianceDivisor;
         foreach (var row in new[] { await RowEngine(), await ScalarBatch(), await VectorBatch() })
         {
             Verify(row["variance"], variance);
-            Verify(row["sample"], variance * RowCount / (RowCount - 1));
+            Verify(row["sample"], variance * count / (count - 1));
             Verify(row["covariance"], variance * Slope);
             Verify(row["correlation"], 1);
             Verify(row["slope"], Slope);
@@ -90,7 +104,8 @@ public class SqlIntegerStatisticsBenchmarks
         {
             SqlVectorization.Enabled = lowered;
             SqlVectorization.Mode = mode;
-            return await _database.Current.QuerySql(Query, CancellationToken.None).SingleAsync();
+            var sql = Computed ? Translated : Query;
+            return await _database.Current.QuerySql(Grouped ? $"{sql} GROUP BY sensor HAVING sensor = 0" : sql, CancellationToken.None).SingleAsync();
         }
         finally
         {

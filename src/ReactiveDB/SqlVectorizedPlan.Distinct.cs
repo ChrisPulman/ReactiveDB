@@ -19,14 +19,14 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="values">Selected values.</param>
     /// <param name="global">Values across all batches.</param>
     /// <param name="token">Cancellation between chunks.</param>
-    private static void AddGlobal(in VectorBatch<long> values, HashSet<long> global, CancellationToken token)
+    private static void AddGlobal(in VectorBatch<long> values, DistinctValues<long> global, CancellationToken token)
     {
         for (var index = 0; index < values.Count; index++)
         {
             VectorOperators.CheckChunk(index, token);
             if (values.TryRead(index, out var item))
             {
-                _ = global.Add(item);
+                _ = SqlReductionBudget.Add(global.Ungrouped, item, global.Budget);
             }
         }
     }
@@ -81,7 +81,7 @@ internal sealed partial class SqlVectorizedPlan
             var values = new VectorBatch<long>(scan.Integers(slot), selection);
             if (_key < 0)
             {
-                AddGlobal(values, column.Ungrouped, token);
+                AddGlobal(values, column, token);
                 continue;
             }
 
@@ -95,7 +95,7 @@ internal sealed partial class SqlVectorizedPlan
                 }
 
                 var seen = keys.TryRead(row, out var number) ? column.Group(number) : column.Ungrouped;
-                _ = seen.Add(value);
+                _ = SqlReductionBudget.Add(seen, value, column.Budget);
             }
         }
     }
@@ -114,6 +114,9 @@ internal sealed partial class SqlVectorizedPlan
 
         /// <summary>Gets the global or null-key set.</summary>
         internal HashSet<T> Ungrouped { get; } = [];
+
+        /// <summary>Gets the input counter shared by all groups and batches in this reduction.</summary>
+        internal SqlReductionBudget? Budget { get; } = SqlReductionBudget.Create(SqlStatementLimits.Active);
 
         /// <summary>Grows the tuple index only when new keys appear in a batch.</summary>
         /// <param name="tuples">Encoded key state, absent for direct integer keys.</param>

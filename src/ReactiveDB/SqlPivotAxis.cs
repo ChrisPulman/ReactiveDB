@@ -32,12 +32,11 @@ internal sealed class SqlPivotAxis
     /// <exception cref="FormatException">Invalid value list.</exception>
     internal SqlPivotAxis(string term, Dictionary<string, Func<Row, object?>> columns, HashSet<string> used)
     {
-        var labels = new Dictionary<object, Category>(Comparer);
-        _labels = labels;
         var start = SqlGrammar.FindClause(term, "IN");
         Dynamic = start < 0;
         var expression = Dynamic ? term : term[..start].TrimEnd();
         _read = new SqlExpression<Row>(expression, columns) { Reference = name => used.Add(name) }.Bind();
+        _labels = CreateLabels(_read);
         if (Dynamic)
         {
             return;
@@ -55,13 +54,27 @@ internal sealed class SqlPivotAxis
         }
     }
 
+    /// <summary>Initializes a new instance of the <see cref="SqlPivotAxis"/> class. Creates an empty domain for one discovery scan.</summary>
+    /// <param name="read">Bound category selector.</param>
+    private SqlPivotAxis(Func<Row, object?> read)
+    {
+        _read = read;
+        _labels = CreateLabels(read);
+        Dynamic = true;
+    }
+
     /// <summary>Gets a value indicating whether input rows supply the categories.</summary>
     internal bool Dynamic { get; }
 
+    /// <summary>Shares immutable lists and isolates discovered labels between readers.</summary>
+    /// <returns>Axis for a single enumeration.</returns>
+    internal SqlPivotAxis ForScan() => Dynamic ? new(_read) : this;
+
     /// <summary>Reads one component and discovers previously unseen labels.</summary>
     /// <param name="row">Input row.</param>
+    /// <param name="limits">Statement budget for the discovered domain.</param>
     /// <returns>Shared category token or null for an excluded row.</returns>
-    internal Category? Read(Row row)
+    internal Category? Read(Row row, SqlStatementLimits limits)
     {
         var value = _read(row);
         if (!Dynamic)
@@ -74,6 +87,7 @@ internal sealed class SqlPivotAxis
             return null;
         }
 
+        limits.CheckKey(_labels, value);
         ref var category = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_labels, value, out _);
         return category ??= new Category(SqlMath.Text(value)!);
     }
@@ -89,6 +103,19 @@ internal sealed class SqlPivotAxis
         }
 
         return items;
+    }
+
+    /// <summary>Builds a domain using the same text equality and hash policy for discovery and explicit lists.</summary>
+    /// <param name="read">Bound axis.</param>
+    /// <returns>Empty label index.</returns>
+    private static Dictionary<object, Category> CreateLabels(Func<Row, object?> read)
+    {
+        var comparer = SqlCollatedReader<Row>.Policy(read) is { } policy ? new SqlJoinKeys([], true, [policy]) : Comparer;
+#if NET11_0_OR_GREATER
+        return [with(comparer)];
+#else
+        return new(comparer);
+#endif
     }
 
     /// <summary>Reads an explicit category and its optional output alias.</summary>

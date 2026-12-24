@@ -171,26 +171,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             return ExecuteWithAsync(sql, output, cancellationToken);
         }
 
-        if (output is not null && SqlSequenceQuery.IsSelection(sql))
-        {
-            return CollectSequenceAsync(sql, output, cancellationToken);
-        }
-
-        var normalized = SqlComments.Normalize(sql);
-        if (SqlTransfer.Owns(normalized))
-        {
-            return TransferAsync(normalized, cancellationToken);
-        }
-
-        var command = SqlCommand.Parse(sql, output is not null);
-        var name = command.Groups[SqlCommand.TableGroup].Value;
-        if (command.Groups["sequence"].Success)
-        {
-            ChangeSequence(name, command.Groups);
-            return new(0L);
-        }
-
-        return Dispatch(command, name, output, cancellationToken);
+        return output is not null && SqlSequenceQuery.IsSelection(sql)
+            ? CollectSequenceAsync(sql, output, cancellationToken)
+            : ExecuteCommandAsync(sql, output, cancellationToken);
     }
 
     /// <summary>Dispatches a table, view or index operation.</summary>
@@ -220,11 +203,6 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         {
             ChangeIndex(command.Groups, name, cancellationToken);
             return new(0L);
-        }
-
-        if (command.Groups["create"].Success)
-        {
-            return CreateAsync(name, command.Groups, cancellationToken);
         }
 
         if (command.Groups["drop"].Success)
@@ -448,17 +426,46 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             : resolve(source);
     }
 
+    /// <summary>Handles transfers and table creation before matching other write commands.</summary>
+    /// <param name="sql">Name-bound statement.</param>
+    /// <param name="output">Optional result projection.</param>
+    /// <param name="cancellationToken">Cancellation before publication.</param>
+    /// <returns>Affected rows.</returns>
+    private ValueTask<long> ExecuteCommandAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    {
+        var normalized = SqlComments.Normalize(sql);
+        if (SqlTransfer.Owns(normalized))
+        {
+            return TransferAsync(normalized, cancellationToken);
+        }
+
+        if (output is null && SqlCreateTable.TryRead(normalized, out var creation))
+        {
+            return CreateAsync(creation, cancellationToken);
+        }
+
+        var command = SqlCommand.Parse(sql, output is not null);
+        var name = command.Groups[SqlCommand.TableGroup].Value;
+        if (command.Groups["sequence"].Success)
+        {
+            ChangeSequence(name, command.Groups);
+            return new(0L);
+        }
+
+        return Dispatch(command, name, output, cancellationToken);
+    }
+
     /// <summary>Builds the replacement before making it visible, including for self-referencing queries.</summary>
-    /// <param name="name">Target table.</param>
-    /// <param name="groups">Parsed creation mode and source.</param>
+    /// <param name="creation">Parsed destination, creation mode and source.</param>
     /// <param name="token">Cancellation before staging.</param>
     /// <returns>Number of rows copied.</returns>
     /// <exception cref="FormatException">Conflicting creation modes.</exception>
     /// <exception cref="InvalidOperationException">An existing table would be overwritten.</exception>
-    private async ValueTask<long> CreateAsync(string name, GroupCollection groups, CancellationToken token)
+    private async ValueTask<long> CreateAsync(SqlCreateTable creation, CancellationToken token)
     {
-        var preserve = groups[Preserve].Success;
-        var replace = groups["replace"].Success;
+        var name = creation.Name;
+        var preserve = creation.Preserve;
+        var replace = creation.Replace;
         if (preserve && replace)
         {
             throw new FormatException("Cannot combine OR REPLACE with IF NOT EXISTS.");
@@ -473,10 +480,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             }
         }
 
-        var query = groups["query"];
-        var table = query.Success
-            ? await SqlTableSource.CopyAsync(BindSql(query.Value, token), token).ConfigureAwait(false)
-            : new SqlTable(groups["definition"].Value);
+        var table = creation.IsQuery
+            ? await SqlTableSource.CopyAsync(BindSql(creation.Source, token), token).ConfigureAwait(false)
+            : new SqlTable(creation.Source);
         token.ThrowIfCancellationRequested();
         ValidateDefaults(table);
         Relations = SqlRelations.Create(this, name, table);
@@ -584,7 +590,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         }
 
         var destination = Writable(name) as SqlTable ?? throw new FormatException("Indexes require a SQL-created table.");
-        destination.AddIndex(index, groups["fields"].Value.Split(',', StringSplitOptions.TrimEntries), groups["unique"].Success, token);
+        destination.AddIndex(index, groups["fields"].Value.Split(',', StringSplitOptions.TrimEntries), groups["unique"].Success, token, SqlIndexGuard.Parse(groups));
         owners.Add(index, name);
     }
 

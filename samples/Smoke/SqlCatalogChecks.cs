@@ -13,6 +13,7 @@ internal static class SqlCatalogChecks
     /// <returns>Whether each check succeeded.</returns>
     internal static async Task<bool> VerifyAsync() =>
         await VerifyCatalogAsync().ConfigureAwait(false)
+        && await Bm25DeltaChecks.VerifyAsync().ConfigureAwait(false)
         && await SqlFtsChecks.VerifyAsync().ConfigureAwait(false)
         && await AttachedDatabaseChecks.VerifyAsync().ConfigureAwait(false);
 

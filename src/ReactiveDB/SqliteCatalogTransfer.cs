@@ -40,7 +40,7 @@ internal static class SqliteCatalogTransfer
             batches = checked(batches + result.Batches);
         }
 
-        SqliteImportIndexes.Apply(indexes, targets, token);
+        SqliteImportIndexes.Apply(indexes, targets, token, indexMode);
         var relations = await RestoreAsync(targets, token).ConfigureAwait(false);
         var version = await write(
             (transaction, cancellation) =>

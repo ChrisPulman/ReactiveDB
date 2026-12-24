@@ -24,8 +24,8 @@ internal static class SqlPredicateJoin
         string kind,
         [EnumeratorCancellation] CancellationToken token)
     {
-        var rows = await right.ToArrayAsync(token).ConfigureAwait(false);
-        var seen = Track(kind, rows.Length);
+        var rows = await SqlStatementLimits.Active.CollectAsync(right, token).ConfigureAwait(false);
+        var seen = Track(kind, rows.Count);
         var preserve = Preserve(kind);
         await using var probe = left.GetAsyncEnumerator(token);
         while (await probe.MoveNextAsync().ConfigureAwait(false))
@@ -33,12 +33,12 @@ internal static class SqlPredicateJoin
             token.ThrowIfCancellationRequested();
             var row = probe.Current;
             var index = await NextAsync(row, rows, condition, 0, token).ConfigureAwait(false);
-            if (index == rows.Length && preserve)
+            if (index == rows.Count && preserve)
             {
                 yield return new(row, null);
             }
 
-            while (index < rows.Length && kind != "ANTI")
+            while (index < rows.Count && kind != "ANTI")
             {
                 Mark(seen, index);
                 yield return new(row, rows[index]);
@@ -68,9 +68,9 @@ internal static class SqlPredicateJoin
     /// <param name="start">First candidate.</param>
     /// <param name="token">Cancellation.</param>
     /// <returns>Match position or input length.</returns>
-    private static async ValueTask<int> NextAsync(object left, Row[] rows, SqlJoinTest condition, int start, CancellationToken token)
+    private static async ValueTask<int> NextAsync(object left, List<Row> rows, SqlJoinTest condition, int start, CancellationToken token)
     {
-        if (start == 0 && rows.Length != 0 && condition.Left is { } prepare)
+        if (start == 0 && rows.Count != 0 && condition.Left is { } prepare)
         {
             await prepare(new(left, null), token).ConfigureAwait(false);
         }
@@ -80,7 +80,7 @@ internal static class SqlPredicateJoin
             return Next(left, rows, condition.Test, start, token);
         }
 
-        for (var index = start; index < rows.Length; index++)
+        for (var index = start; index < rows.Count; index++)
         {
             token.ThrowIfCancellationRequested();
             var pair = new SqlJoinPair(left, rows[index]);
@@ -91,7 +91,7 @@ internal static class SqlPredicateJoin
             }
         }
 
-        return rows.Length;
+        return rows.Count;
     }
 
     /// <summary>Finds the next qualifying right row.</summary>
@@ -101,9 +101,9 @@ internal static class SqlPredicateJoin
     /// <param name="start">First candidate.</param>
     /// <param name="token">Cancellation.</param>
     /// <returns>Match position or input length.</returns>
-    private static int Next(object left, Row[] rows, Func<SqlJoinPair, bool?> test, int start, CancellationToken token)
+    private static int Next(object left, List<Row> rows, Func<SqlJoinPair, bool?> test, int start, CancellationToken token)
     {
-        for (var index = start; index < rows.Length; index++)
+        for (var index = start; index < rows.Count; index++)
         {
             token.ThrowIfCancellationRequested();
             if (test(new(left, rows[index])) == true)
@@ -112,7 +112,7 @@ internal static class SqlPredicateJoin
             }
         }
 
-        return rows.Length;
+        return rows.Count;
     }
 
     /// <summary>Allocates a match bitmap only for joins retaining right rows.</summary>
