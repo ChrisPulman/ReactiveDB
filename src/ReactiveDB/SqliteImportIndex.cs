@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
@@ -223,15 +224,15 @@ internal static class SqliteImportIndex
     /// <exception cref="InvalidDataException">A literal was supplied instead of a column.</exception>
     private static SqlIndexGuard? ReadGuard(string[] tokens, ref int position, HashSet<string> names, SqliteTableInfo? info)
     {
+        if (info is not null && position + 1 < tokens.Length && tokens[position + 1] == "=")
+        {
+            return ReadIntegerGuard(tokens, ref position, info);
+        }
+
         if (info is not null && position + 1 < tokens.Length && SqliteNameComparer.Instance.Equals(tokens[position + 1], "IS"))
         {
-            if (tokens[position][0] == '\'' || SqliteNameComparer.Instance.Equals(tokens[position], "NULL"))
-            {
-                throw new InvalidDataException("A literal cannot be used as a partial index column.");
-            }
-
             var probe = position;
-            var column = Identifier(tokens, ref probe);
+            var column = GuardColumn(tokens, ref probe);
             if (!names.Contains(column) && HasColumn(info, column))
             {
                 probe++;
@@ -244,6 +245,54 @@ internal static class SqliteImportIndex
 
         SqliteIndexNullFilter.Read(tokens, ref position, names);
         return null;
+    }
+
+    /// <summary>Consumes a column reference without interpreting a quoted string as a name.</summary>
+    /// <param name="tokens">Source SQL tokens.</param>
+    /// <param name="position">Index of the predicate operand.</param>
+    /// <returns>Decoded column identifier.</returns>
+    /// <exception cref="InvalidDataException">A literal was supplied instead of a column.</exception>
+    private static string GuardColumn(string[] tokens, ref int position)
+    {
+        if (tokens[position][0] == '\'' || SqliteNameComparer.Instance.Equals(tokens[position], "NULL"))
+        {
+            throw new InvalidDataException("A literal cannot be used as a partial index column.");
+        }
+
+        return Identifier(tokens, ref position);
+    }
+
+    /// <summary>Reads a signed decimal comparison against a declared integer column.</summary>
+    /// <param name="tokens">Tokenized SQLite definition.</param>
+    /// <param name="position">Column token.</param>
+    /// <param name="info">Source table schema.</param>
+    /// <returns>Signed equality predicate.</returns>
+    /// <exception cref="InvalidDataException">The operand or constant is not a supported integer.</exception>
+    private static SqlIndexGuard ReadIntegerGuard(string[] tokens, ref int position, SqliteTableInfo info)
+    {
+        var name = GuardColumn(tokens, ref position);
+        position++;
+        var negative = Take(tokens, ref position, "-");
+        if (!negative)
+        {
+            _ = Take(tokens, ref position, "+");
+        }
+
+        if (position >= tokens.Length || !long.TryParse(negative ? $"-{tokens[position]}" : tokens[position], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
+        {
+            throw new InvalidDataException("Expected a signed decimal integer literal.");
+        }
+
+        position++;
+        foreach (var column in info.Columns)
+        {
+            if (column.Affinity == SqliteAffinity.Integer && SqliteNameComparer.Instance.Equals(column.Name, name))
+            {
+                return new(column.Name, false, number);
+            }
+        }
+
+        throw new InvalidDataException("Expected a declared SQLite integer column.");
     }
 
     /// <summary>Distinguishes column references from constants and unresolved schema names.</summary>

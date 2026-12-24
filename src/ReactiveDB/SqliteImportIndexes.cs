@@ -61,15 +61,30 @@ internal static class SqliteImportIndexes
     /// <param name="indexes">Preflight results.</param>
     /// <param name="targets">Loaded detached tables.</param>
     /// <param name="token">Cancellation during construction.</param>
-    internal static void Apply(List<IndexPlan> indexes, Dictionary<string, SqlTable> targets, CancellationToken token)
+    /// <param name="indexMode">Policy for predicates incompatible with observed storage.</param>
+    /// <exception cref="NotSupportedException">A required integer predicate cannot be represented.</exception>
+    internal static void Apply(List<IndexPlan> indexes, Dictionary<string, SqlTable> targets, CancellationToken token, SqliteIndexImportMode indexMode = SqliteIndexImportMode.Supported)
     {
         foreach (var (entry, columns, unique, guard) in indexes)
         {
             token.ThrowIfCancellationRequested();
-            if (columns.Length != 0)
+            if (columns.Length == 0)
             {
-                targets[entry.TableName].AddIndex(entry.Name, columns, unique, token, guard);
+                continue;
             }
+
+            var table = targets[entry.TableName];
+            if (guard?.Integer is not null && !guard.Supports(table.Layout.Columns[table.Layout.Selectors.IndexOf(guard.Column)]))
+            {
+                if (indexMode == SqliteIndexImportMode.RequireAll)
+                {
+                    throw new NotSupportedException($"Cannot reproduce the integer predicate of SQLite index '{entry.Name}' with observed storage.");
+                }
+
+                continue;
+            }
+
+            table.AddIndex(entry.Name, columns, unique, token, guard);
         }
     }
 

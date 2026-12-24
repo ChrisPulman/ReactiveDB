@@ -7,7 +7,7 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks unsupported SQLite indexes do not impose plain destination uniqueness.</summary>
 public sealed class SqliteSkippedIndexTests
 {
-    /// <summary>Only a supported table declaration enforces uniqueness when index SQL is missing or unsupported.</summary>
+    /// <summary>Automatic constraints reject duplicates while excluded rows and unsupported indexes allow them.</summary>
     /// <param name="table">Selected source table.</param>
     /// <param name="index">Source index name.</param>
     /// <param name="marker">Expected index SQL fragment, or null for an automatic index.</param>
@@ -19,7 +19,7 @@ public sealed class SqliteSkippedIndexTests
     [Arguments("expressions", "idx_expression", "lower(value)", "INSERT INTO expressions VALUES ('one')", 3)]
     [Arguments("collations", "idx_collation", "COLLATE NOCASE", "INSERT INTO collations VALUES ('one')", 3)]
     [Arguments("automatic", "sqlite_autoindex_automatic_1", null, "INSERT INTO automatic VALUES ('one')", 2)]
-    public async Task OnlyDeclaredUniqueConstraintRejectsDuplicate(string table, string index, string? marker, string insert, int count)
+    public async Task CheckDuplicatePolicyAsync(string table, string index, string? marker, string insert, int count)
     {
         await using var data = new MemoryStream(Fixture());
         await using var source = await SqliteSnapshot.OpenAsync(data, true, CancellationToken.None);

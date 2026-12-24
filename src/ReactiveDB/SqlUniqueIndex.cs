@@ -13,7 +13,7 @@ internal sealed class SqlUniqueIndex
     /// <summary>Storage positions in constraint order.</summary>
     private readonly int[] _positions;
 
-    /// <summary>Storage position of the optional null predicate.</summary>
+    /// <summary>Storage position of the optional predicate.</summary>
     private readonly int _guardPosition;
 
     /// <summary>Initializes a new instance of the <see cref="SqlUniqueIndex"/> class.</summary>
@@ -26,9 +26,9 @@ internal sealed class SqlUniqueIndex
     {
         Guard = guard;
         _guardPosition = guard is null ? -1 : layout.Selectors.IndexOf(guard.Column);
-        if (guard is not null && _guardPosition < 0)
+        if (guard is not null && (_guardPosition < 0 || !guard.Supports(layout.Columns[_guardPosition])))
         {
-            throw new FormatException("Unknown partial index predicate column.");
+            throw new FormatException("Unknown or incompatible partial index predicate column.");
         }
 
         Name = name;
@@ -97,7 +97,7 @@ internal sealed class SqlUniqueIndex
     /// <returns>Comparable value or null.</returns>
     internal object? Key(SqlRecord row)
     {
-        if (Guard is not null && (row.Values[_guardPosition] is null) != Guard.IsNull)
+        if (Guard is not null && !Guard.Includes(row.Values[_guardPosition]))
         {
             return null;
         }

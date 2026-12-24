@@ -176,7 +176,12 @@ internal static class SqliteIndexChecks
         await using var snapshot = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None).ConfigureAwait(false);
         var row = await snapshot.SeekNamedIndexAsync("idx_expression", ["two"], CancellationToken.None)
             .SingleAsync(CancellationToken.None).ConfigureAwait(false);
-        return row["value"] is "two";
+        var database = new Database();
+        var token = CancellationToken.None;
+        _ = await SqliteMigration.ImportTablesAsync(database, snapshot, ["partials"], 1, SqliteIndexImportMode.RequireAll, token).ConfigureAwait(false);
+        _ = await database.ExecuteSqlAsync("INSERT INTO partials VALUES ('device', 0), ('device', 1)", token).ConfigureAwait(false);
+        const string active = "SELECT value FROM partials WHERE value = 'device' AND flag = 1";
+        return row["value"] is "two" && await database.Current.QuerySql(active, token).CountAsync(token).ConfigureAwait(false) == 1;
     }
 
     /// <summary>Follows signed and composite locators to logical rows from a trimmed executable.</summary>

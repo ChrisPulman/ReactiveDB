@@ -197,7 +197,15 @@ internal static class SqlTableStorage
                 writer.WriteStartArray();
                 writer.WriteStringValue(fields);
                 writer.WriteStringValue(guard.Column);
-                writer.WriteBooleanValue(guard.IsNull);
+                if (guard.Integer is { } literal)
+                {
+                    writer.WriteNumberValue(literal);
+                }
+                else
+                {
+                    writer.WriteBooleanValue(guard.IsNull);
+                }
+
                 writer.WriteEndArray();
             }
             else
@@ -242,7 +250,9 @@ internal static class SqlTableStorage
                     throw new InvalidDataException("Invalid partial index definition.");
                 }
 
-                guard = new(RecoveryContent.Text(names[1]), names[fields].GetBoolean());
+                var column = RecoveryContent.Text(names[1]);
+                var test = names[fields];
+                guard = test.ValueKind == JsonValueKind.Number ? new(column, false, test.GetInt64()) : new(column, test.GetBoolean());
                 names = names[0];
             }
 
