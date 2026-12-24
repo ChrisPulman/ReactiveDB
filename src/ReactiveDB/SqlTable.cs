@@ -137,9 +137,10 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     /// <param name="columns">Column order.</param>
     /// <param name="unique">Whether duplicates must be rejected.</param>
     /// <param name="token">Build cancellation.</param>
-    internal void AddIndex(string name, string[] columns, bool unique, CancellationToken token)
+    /// <param name="guard">Optional partial index predicate.</param>
+    internal void AddIndex(string name, string[] columns, bool unique, CancellationToken token, SqlIndexGuard? guard = null)
     {
-        var projection = new SqlUniqueIndex(columns, Layout, name);
+        var projection = new SqlUniqueIndex(columns, Layout, name, guard);
         var rows = Data.Current.Rows;
         var keys = ((IDictionary<object, SqlRecord>)rows).Keys;
         if (unique)

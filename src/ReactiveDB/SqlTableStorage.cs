@@ -191,7 +191,20 @@ internal static class SqlTableStorage
             writer.WriteStartArray();
             writer.WriteStringValue(projection.Name);
             writer.WriteBooleanValue(unique);
-            writer.WriteStringValue(string.Join(',', Array.ConvertAll(projection.Positions, position => table.Layout.Columns[position].Name)));
+            var fields = string.Join(',', Array.ConvertAll(projection.Positions, position => table.Layout.Columns[position].Name));
+            if (projection.Guard is { } guard)
+            {
+                writer.WriteStartArray();
+                writer.WriteStringValue(fields);
+                writer.WriteStringValue(guard.Column);
+                writer.WriteBooleanValue(guard.IsNull);
+                writer.WriteEndArray();
+            }
+            else
+            {
+                writer.WriteStringValue(fields);
+            }
+
             writer.WriteEndArray();
         }
     }
@@ -219,7 +232,21 @@ internal static class SqlTableStorage
                 continue;
             }
 
-            table.AddIndex(RecoveryContent.Text(item[0]), RecoveryContent.Text(item[fields]).Split(','), item[1].GetBoolean(), token);
+            var names = item[fields];
+            SqlIndexGuard? guard = null;
+            if (names.ValueKind == JsonValueKind.Array)
+            {
+                const int guardFields = 3;
+                if (names.GetArrayLength() != guardFields)
+                {
+                    throw new InvalidDataException("Invalid partial index definition.");
+                }
+
+                guard = new(RecoveryContent.Text(names[1]), names[fields].GetBoolean());
+                names = names[0];
+            }
+
+            table.AddIndex(RecoveryContent.Text(item[0]), RecoveryContent.Text(names).Split(','), item[1].GetBoolean(), token, guard);
         }
     }
 

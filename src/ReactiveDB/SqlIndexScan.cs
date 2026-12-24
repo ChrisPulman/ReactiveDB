@@ -85,7 +85,7 @@ internal static class SqlIndexScan
             }
         }
 
-        AddEqualities(table, rows, equalities, paths);
+        AddEqualities(table, rows, equalities, paths, terms);
         foreach (var term in terms)
         {
             if (term.Kind != SqlPredicateKind.List)
@@ -94,8 +94,8 @@ internal static class SqlIndexScan
             }
 
             AddPrimaryList(table.Layout.Positions, rows, term, paths, token);
-            AddUniqueLists(table.Indexes, term, paths);
-            AddLookupLists(table.Lookups, term, paths, token);
+            AddUniqueLists(table.Indexes, term, paths, terms);
+            AddLookupLists(table.Lookups, term, paths, terms, token);
         }
 
         return paths;
@@ -106,7 +106,8 @@ internal static class SqlIndexScan
     /// <param name="rows">Captured rows.</param>
     /// <param name="equalities">First equality per column.</param>
     /// <param name="paths">Destination.</param>
-    private static void AddEqualities(SqlTable table, Records rows, Dictionary<int, SqlPredicateTerm> equalities, List<SqlAccessPath> paths)
+    /// <param name="terms">All recognized query conjuncts.</param>
+    private static void AddEqualities(SqlTable table, Records rows, Dictionary<int, SqlPredicateTerm> equalities, List<SqlAccessPath> paths, SqlPredicateTerm[] terms)
     {
         var positions = table.Layout.Positions;
         if (Key(equalities, positions) is { } primary)
@@ -117,7 +118,7 @@ internal static class SqlIndexScan
 
         foreach (var index in table.Indexes)
         {
-            if (Key(equalities, index.Positions) is { } unique)
+            if (index.Covers(terms) && Key(equalities, index.Positions) is { } unique)
             {
                 var candidates = index.Entries.TryGetValue(unique, out var identity) ? 1 : 0;
                 var consumed = Consumed(equalities, index.Positions);
@@ -125,14 +126,26 @@ internal static class SqlIndexScan
             }
         }
 
-        foreach (var lookup in table.Lookups)
+        AddLookupEqualities(table.Lookups, equalities, paths, terms);
+    }
+
+    /// <summary>Adds eligible nonunique equality probes.</summary>
+    /// <param name="lookups">Lookup indexes.</param>
+    /// <param name="equalities">First equality per column.</param>
+    /// <param name="paths">Destination.</param>
+    /// <param name="terms">Recognized query conjuncts.</param>
+    private static void AddLookupEqualities(SqlLookupIndex[] lookups, Dictionary<int, SqlPredicateTerm> equalities, List<SqlAccessPath> paths, SqlPredicateTerm[] terms)
+    {
+        foreach (var lookup in lookups)
         {
             var key = lookup.Projection.Positions;
-            if (Key(equalities, key) is { } group)
+            if (!lookup.Projection.Covers(terms) || Key(equalities, key) is not { } group)
             {
-                var identities = lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty);
-                paths.Add(new("lookup index", lookup.Projection.Name!, key, identities.Count, 1, Consumed(equalities, key), (source, cancel) => GroupAsync(source, identities, cancel)));
+                continue;
             }
+
+            var identities = lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty);
+            paths.Add(new("lookup index", lookup.Projection.Name!, key, identities.Count, 1, Consumed(equalities, key), (source, cancel) => GroupAsync(source, identities, cancel)));
         }
     }
 
@@ -165,11 +178,12 @@ internal static class SqlIndexScan
     /// <param name="indexes">Unique indexes.</param>
     /// <param name="term">Membership conjunct.</param>
     /// <param name="paths">Destination.</param>
-    private static void AddUniqueLists(SqlUniqueIndex[] indexes, SqlPredicateTerm term, List<SqlAccessPath> paths)
+    /// <param name="terms">All recognized query conjuncts.</param>
+    private static void AddUniqueLists(SqlUniqueIndex[] indexes, SqlPredicateTerm term, List<SqlAccessPath> paths, SqlPredicateTerm[] terms)
     {
         foreach (var index in indexes)
         {
-            if (index.Positions is not [var position] || position != term.Offset)
+            if (index.Positions is not [var position] || position != term.Offset || !index.Covers(terms))
             {
                 continue;
             }
@@ -192,13 +206,14 @@ internal static class SqlIndexScan
     /// <param name="lookups">Lookup indexes.</param>
     /// <param name="term">Membership conjunct.</param>
     /// <param name="paths">Destination.</param>
+    /// <param name="terms">All recognized query conjuncts.</param>
     /// <param name="token">Planning cancellation.</param>
-    private static void AddLookupLists(SqlLookupIndex[] lookups, SqlPredicateTerm term, List<SqlAccessPath> paths, CancellationToken token)
+    private static void AddLookupLists(SqlLookupIndex[] lookups, SqlPredicateTerm term, List<SqlAccessPath> paths, SqlPredicateTerm[] terms, CancellationToken token)
     {
         foreach (var lookup in lookups)
         {
             var positions = lookup.Projection.Positions;
-            if (positions is not [var position] || position != term.Offset)
+            if (positions is not [var position] || position != term.Offset || !lookup.Projection.Covers(terms))
             {
                 continue;
             }

@@ -584,7 +584,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         }
 
         var destination = Writable(name) as SqlTable ?? throw new FormatException("Indexes require a SQL-created table.");
-        destination.AddIndex(index, groups["fields"].Value.Split(',', StringSplitOptions.TrimEntries), groups["unique"].Success, token);
+        destination.AddIndex(index, groups["fields"].Value.Split(',', StringSplitOptions.TrimEntries), groups["unique"].Success, token, SqlIndexGuard.Parse(groups));
         owners.Add(index, name);
     }
 

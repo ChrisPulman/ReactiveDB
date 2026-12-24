@@ -51,7 +51,8 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <summary>Standalone indexes over one or more named columns.</summary>
     private const string IndexStatement =
         @"CREATE\s+(?:(?<unique>UNIQUE)\s+)?INDEX\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<index>\w+)\s+ON\s+(?<table>\w+)"
-        + @"\s*\(\s*(?<fields>\w+(?:\s*,\s*\w+)*)\s*\)|DROP\s+INDEX\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<index>\w+)";
+        + @"\s*\(\s*(?<fields>\w+(?:\s*,\s*\w+)*)\s*\)"
+        + @"(?:\s+WHERE\s+(?<guardColumn>\w+)\s+IS\s+(?<guardNot>NOT\s+)?NULL)?|DROP\s+INDEX\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<index>\w+)";
 
     /// <summary>Schema alteration with an isolated action parser.</summary>
     private const string Alteration = @"ALTER\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)\s+(?<alter>" + Expression + "+?)";

@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 namespace ReactiveDB;
 
 /// <summary>Recognizes standalone SQLite indexes that can be imported without expression translation.</summary>
@@ -14,8 +16,21 @@ internal static class SqliteImportIndex
     /// <param name="nonBinary">Columns whose inherited collation cannot be reproduced.</param>
     /// <param name="tableInfo">Optional source schema for validating column references.</param>
     /// <returns>Whether the entire definition is supported and valid.</returns>
-    internal static bool TryRead(SqliteSchemaEntry entry, out string[] columns, out bool unique, HashSet<string>? nonBinary = null, SqliteTableInfo? tableInfo = null)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryRead(SqliteSchemaEntry entry, out string[] columns, out bool unique, HashSet<string>? nonBinary = null, SqliteTableInfo? tableInfo = null) =>
+        TryPlan(entry, out columns, out unique, out _, nonBinary, tableInfo);
+
+    /// <summary>Reads an explicit index and preserves a nonredundant null predicate.</summary>
+    /// <param name="entry">Source catalog entry.</param>
+    /// <param name="columns">Destination key fields.</param>
+    /// <param name="unique">Whether to enforce uniqueness.</param>
+    /// <param name="guard">Optional destination predicate.</param>
+    /// <param name="nonBinary">Unsupported collations.</param>
+    /// <param name="tableInfo">Source table schema.</param>
+    /// <returns>Whether the index can be rebuilt.</returns>
+    internal static bool TryPlan(SqliteSchemaEntry entry, out string[] columns, out bool unique, out SqlIndexGuard? guard, HashSet<string>? nonBinary, SqliteTableInfo? tableInfo)
     {
+        guard = null;
         columns = [];
         unique = false;
         if (!string.Equals(entry.Type, "index", StringComparison.OrdinalIgnoreCase) || entry.Sql is null
@@ -46,13 +61,14 @@ internal static class SqliteImportIndex
                 return false;
             }
 
-            var parsedColumns = ReadColumns(tokens, ref position, nonBinary, tableInfo);
+            var parsedColumns = ReadColumns(tokens, ref position, nonBinary, tableInfo, out var predicate);
             _ = Take(tokens, ref position, ";");
             if (position != tokens.Length)
             {
                 return false;
             }
 
+            guard = predicate;
             columns = parsedColumns;
             unique = parsedUnique;
             return true;
@@ -156,9 +172,10 @@ internal static class SqliteImportIndex
     /// <param name="position">Current position.</param>
     /// <param name="nonBinary">Columns requiring an explicit binary collation.</param>
     /// <param name="tableInfo">Optional source schema for binding names.</param>
+    /// <param name="guard">Retained predicate on a non-key column.</param>
     /// <returns>Decoded column names.</returns>
     /// <exception cref="InvalidDataException">A column term is unsupported or malformed.</exception>
-    private static string[] ReadColumns(string[] tokens, ref int position, HashSet<string>? nonBinary, SqliteTableInfo? tableInfo)
+    private static string[] ReadColumns(string[] tokens, ref int position, HashSet<string>? nonBinary, SqliteTableInfo? tableInfo, out SqlIndexGuard? guard)
     {
         Require(tokens, ref position, "(");
         var columns = new List<string>();
@@ -192,12 +209,41 @@ internal static class SqliteImportIndex
         while (Take(tokens, ref position, ","));
 
         Require(tokens, ref position, ")");
-        if (Take(tokens, ref position, "WHERE"))
-        {
-            SqliteIndexNullFilter.Read(tokens, ref position, names);
-        }
+        guard = Take(tokens, ref position, "WHERE") ? ReadGuard(tokens, ref position, names, tableInfo) : null;
 
         return columns.ToArray();
+    }
+
+    /// <summary>Retains a simple non-key null test or validates redundant key guards.</summary>
+    /// <param name="tokens">Tokenized source definition.</param>
+    /// <param name="position">First predicate token.</param>
+    /// <param name="names">Indexed columns.</param>
+    /// <param name="info">Source column declarations.</param>
+    /// <returns>Predicate when the index requires explicit membership tracking.</returns>
+    /// <exception cref="InvalidDataException">A literal was supplied instead of a column.</exception>
+    private static SqlIndexGuard? ReadGuard(string[] tokens, ref int position, HashSet<string> names, SqliteTableInfo? info)
+    {
+        if (info is not null && position + 1 < tokens.Length && SqliteNameComparer.Instance.Equals(tokens[position + 1], "IS"))
+        {
+            if (tokens[position][0] == '\'' || SqliteNameComparer.Instance.Equals(tokens[position], "NULL"))
+            {
+                throw new InvalidDataException("A literal cannot be used as a partial index column.");
+            }
+
+            var probe = position;
+            var column = Identifier(tokens, ref probe);
+            if (!names.Contains(column) && HasColumn(info, column))
+            {
+                probe++;
+                var isNull = !Take(tokens, ref probe, "NOT");
+                Require(tokens, ref probe, "NULL");
+                position = probe;
+                return new(column, isNull);
+            }
+        }
+
+        SqliteIndexNullFilter.Read(tokens, ref position, names);
+        return null;
     }
 
     /// <summary>Distinguishes column references from constants and unresolved schema names.</summary>

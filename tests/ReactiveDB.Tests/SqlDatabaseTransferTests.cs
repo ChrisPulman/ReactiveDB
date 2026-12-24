@@ -34,6 +34,8 @@ public sealed class SqlDatabaseTransferTests
         "CREATE TABLE child (id BIGINT PRIMARY KEY DEFAULT nextval('ids'), parent_id INTEGER REFERENCES parent(id), note VARCHAR)",
         "CREATE UNIQUE INDEX child_note ON child (note, parent_id)",
         "CREATE INDEX child_parent ON child (parent_id)",
+        "CREATE UNIQUE INDEX child_missing ON child (parent_id) WHERE note IS NULL",
+        "CREATE INDEX child_present ON child (parent_id) WHERE note IS NOT NULL",
         "INSERT INTO parent VALUES (1, 'a'), (2, 'b')",
         "INSERT INTO child (parent_id, note) VALUES (1, 'x'), (2, NULL)",
         "CREATE VIEW kids AS SELECT c.id, p.name FROM child c JOIN parent p ON c.parent_id = p.id",
@@ -63,6 +65,9 @@ public sealed class SqlDatabaseTransferTests
         var copy = root.Create();
         await Assert.That(await copy.ExecuteSqlAsync("IMPORT DATABASE 'out/first'", CancellationToken.None)).IsEqualTo(Exported);
         await Assert.That(copy.Current.Version).IsEqualTo(1L);
+        var schema = await File.ReadAllTextAsync(root.Combine("out/first/schema.sql"));
+        await Assert.That(schema).Contains("CREATE UNIQUE INDEX child_missing ON child (parent_id) WHERE note IS NULL");
+        await Assert.That(schema).Contains("CREATE INDEX child_present ON child (parent_id) WHERE note IS NOT NULL");
         _ = await copy.ExecuteSqlAsync($"EXPORT DATABASE 'second' (FORMAT {format})", CancellationToken.None);
         await Assert.That(await File.ReadAllTextAsync(root.Combine("second/schema.sql"))).IsEqualTo(await File.ReadAllTextAsync(root.Combine("out/first/schema.sql")));
         await Assert.That(await File.ReadAllTextAsync(root.Combine("second/load.sql"))).Contains($"COPY parent FROM 'parent.{format}' (FORMAT {format.ToUpperInvariant()});");

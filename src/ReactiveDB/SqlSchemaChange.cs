@@ -53,7 +53,7 @@ internal static class SqlSchemaChange
         void Restore(SqlUniqueIndex projection, bool unique)
         {
             var columns = Array.ConvertAll(projection.Positions, position => source.Layout.Columns[position].Name);
-            result.AddIndex(projection.Name!, columns, unique, token);
+            result.AddIndex(projection.Name!, columns, unique, token, projection.Guard);
         }
     }
 

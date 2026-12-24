@@ -102,7 +102,24 @@ internal static class SqliteIndexChecks
         var indexes = await SqliteMigration.InspectIndexesAsync(source, [], token).ConfigureAwait(false);
         var database = new Database();
         var result = await SqliteMigration.ImportTablesAsync(database, source, [], 1, SqliteIndexImportMode.RequireAll, token).ConfigureAwait(false);
-        return indexes is [{ CanRebuild: true }, { CanRebuild: true }] && result.Rows == expected;
+        return indexes is [{ CanRebuild: true }, { CanRebuild: true }] && result.Rows == expected
+            && await VerifyPartialIndexesAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Checks that archived rows retain duplicate device keys during strict import.</summary>
+    /// <returns>Whether the partial indexes isolate the expected records.</returns>
+    private static async Task<bool> VerifyPartialIndexesAsync()
+    {
+        var token = CancellationToken.None;
+        await using var stream = new MemoryStream(ReactiveDB.Tests.SqlitePartialGuardFixture.Data(), false);
+        await using var source = await SqliteSnapshot.OpenAsync(stream, true, token).ConfigureAwait(false);
+        var database = new Database();
+        _ = await SqliteMigration.ImportTablesAsync(database, source, [], 1, SqliteIndexImportMode.RequireAll, token).ConfigureAwait(false);
+        const string active = "SELECT id FROM readings WHERE device = 'a' AND archived IS NULL";
+        const string history = "SELECT id FROM readings WHERE tick = 42 AND archived IS NOT NULL";
+        const int archived = 2;
+        return await database.Current.QuerySql(active, token).CountAsync(token).ConfigureAwait(false) == 1
+            && await database.Current.QuerySql(history, token).CountAsync(token).ConfigureAwait(false) == archived;
     }
 
     /// <summary>Checks grouped keys with explicit collations and constant components.</summary>

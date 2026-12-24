@@ -15,7 +15,7 @@ internal static class SqliteImportIndexes
     /// <returns>Selected entries, their plans and explicit index definitions.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The requested mode is unknown.</exception>
     /// <exception cref="NotSupportedException">A required index cannot be reproduced.</exception>
-    internal static async ValueTask<(SqliteSchemaEntry[] Entries, Dictionary<string, SqliteImportPlan> Plans, List<(SqliteSchemaEntry Entry, string[] Columns, bool Unique)> Indexes)> PlanAsync(
+    internal static async ValueTask<(SqliteSchemaEntry[] Entries, Dictionary<string, SqliteImportPlan> Plans, List<IndexPlan> Indexes)> PlanAsync(
         SqliteSnapshot source,
         IReadOnlyList<string> tables,
         SqliteIndexImportMode indexMode,
@@ -37,7 +37,7 @@ internal static class SqliteImportIndexes
             plans.Add(table.Name, new(table));
         }
 
-        var indexes = new List<(SqliteSchemaEntry Entry, string[] Columns, bool Unique)>();
+        var indexes = new List<IndexPlan>();
         foreach (var entry in candidates)
         {
             token.ThrowIfCancellationRequested();
@@ -46,12 +46,12 @@ internal static class SqliteImportIndexes
                 continue;
             }
 
-            if (!SqliteImportIndex.TryRead(entry, out var columns, out var unique, plan.NonBinary, plan.Info) && indexMode == SqliteIndexImportMode.RequireAll)
+            if (!SqliteImportIndex.TryPlan(entry, out var columns, out var unique, out var guard, plan.NonBinary, plan.Info) && indexMode == SqliteIndexImportMode.RequireAll)
             {
                 throw new NotSupportedException($"Cannot rebuild SQLite index '{entry.Name}' on '{entry.TableName}'.");
             }
 
-            indexes.Add((entry, columns, unique));
+            indexes.Add(new(entry, columns, unique, guard));
         }
 
         return (entries, plans, indexes);
@@ -61,14 +61,14 @@ internal static class SqliteImportIndexes
     /// <param name="indexes">Preflight results.</param>
     /// <param name="targets">Loaded detached tables.</param>
     /// <param name="token">Cancellation during construction.</param>
-    internal static void Apply(List<(SqliteSchemaEntry Entry, string[] Columns, bool Unique)> indexes, Dictionary<string, SqlTable> targets, CancellationToken token)
+    internal static void Apply(List<IndexPlan> indexes, Dictionary<string, SqlTable> targets, CancellationToken token)
     {
-        foreach (var (entry, columns, unique) in indexes)
+        foreach (var (entry, columns, unique, guard) in indexes)
         {
             token.ThrowIfCancellationRequested();
             if (columns.Length != 0)
             {
-                targets[entry.TableName].AddIndex(entry.Name, columns, unique, token);
+                targets[entry.TableName].AddIndex(entry.Name, columns, unique, token, guard);
             }
         }
     }
@@ -96,4 +96,11 @@ internal static class SqliteImportIndexes
 
         return names;
     }
+
+    /// <summary>Validated fields and optional predicate for a selected source index.</summary>
+    /// <param name="Entry">Source catalog entry.</param>
+    /// <param name="Columns">Target key fields.</param>
+    /// <param name="Unique">Whether complete included keys must be unique.</param>
+    /// <param name="Guard">Optional membership condition.</param>
+    internal readonly record struct IndexPlan(SqliteSchemaEntry Entry, string[] Columns, bool Unique, SqlIndexGuard? Guard);
 }
