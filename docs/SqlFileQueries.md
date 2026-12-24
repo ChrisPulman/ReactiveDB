@@ -167,6 +167,39 @@ on reopening differs from the discovered schema, the scan raises
 Enumeration observes cancellation and releases opened files when it finishes
 or is disposed.
 
+## Parquet row-group pruning
+
+Local `read_parquet` and `parquet_scan` queries can skip row groups using footer statistics and, for supported integer equality predicates, Bloom filters. The eligible shape is a simple `SELECT` from one file source with an optional source alias, `WHERE` predicate and supported `ORDER BY`. Paths, lists and globs can resolve to multiple files. The same conservative signed flat `INT32` and `INT64` predicate rules used by [stream Parquet pruning](ParquetPruning.md) apply. For example, a compatible `id = 42` predicate can use statistics and a Bloom filter when available.
+
+Pruning is enabled by default. Set `FileQueryOptions.ParquetScan` to a `ParquetScanOptions` to change it or observe decisions. `EnableBloomFilterPruning = false` keeps statistics pruning but disables Bloom probes. `EnableRowGroupPruning = false` disables both. `RowGroupVisited` receives the zero-based row-group index and whether it was skipped. The index restarts for each file. The callback applies to the data scan, not schema discovery, and does not include a file path.
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+var root = Directory.GetCurrentDirectory();
+var database = new Database { FileTransferRoot = root };
+var options = new FileQueryOptions(16 * 1024 * 1024)
+{
+    ParquetScan = new ParquetScanOptions
+    {
+        RowGroupVisited = static (index, skipped) =>
+            Console.WriteLine($"Row group {index}, skipped {skipped}")
+    }
+};
+const string sql = "SELECT id FROM read_parquet('sales/*.parquet') AS p WHERE id = 42 ORDER BY id";
+await foreach (var row in database.QueryFilesSqlAsync(sql, options, CancellationToken.None))
+{
+    Console.WriteLine(row["id"]);
+}
+```
+
+The example assumes the files contain a compatible physical signed integer `id` column. The full SQL predicate still runs on rows from retained groups. Missing, unusable or inconclusive optional metadata retains the affected group unless another safe condition excludes it. Bloom filters may produce false positives, so a retained group does not imply a match.
+
+Pruning is conservative. Complex query shapes retain all row groups, and unsupported predicates do not supply a pruning proof. If the physical column names, order or types differ across files, pruning is disabled for the scan to avoid changing union or conversion semantics. Matching physical schemas may still use pruning when filename or Hive partition columns are requested, but only physical data-column predicates are pruning keys. File discovery, root restrictions and the lack of snapshot isolation described above still apply.
+
 ## Complete files and JSON values
 
 `read_text` and `read_blob` return one row per matched file with `filename`,

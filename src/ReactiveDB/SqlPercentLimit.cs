@@ -19,7 +19,7 @@ internal static class SqlPercentLimit
     /// <param name="statement">Bound SELECT.</param>
     /// <returns>Fixed page and optional percentage page.</returns>
     /// <exception cref="FormatException">A count or percentage is outside the supported range.</exception>
-    internal static (int Limit, int Offset, decimal Percent, int PercentOffset) Resolve(Match statement)
+    internal static (int Limit, int Offset, Percentage? Percent, int PercentOffset) Resolve(Match statement)
     {
         var offset = statement.Groups["offset"];
         var skip = offset.Success ? Count(offset) : 0;
@@ -32,56 +32,79 @@ internal static class SqlPercentLimit
                 throw new FormatException("FETCH cannot be combined with LIMIT.");
             }
 
-            return (Count(fetch), skip, 0, 0);
+            return (Count(fetch), skip, null, 0);
         }
 
         if (!limit.Success || limit.ValueSpan.Equals("ALL", StringComparison.OrdinalIgnoreCase))
         {
-            return (int.MaxValue, skip, 0, 0);
+            return (int.MaxValue, skip, null, 0);
         }
 
         if (!limit.ValueSpan.EndsWith("%", StringComparison.Ordinal))
         {
-            return (Count(limit), skip, 0, 0);
+            return (Count(limit), skip, null, 0);
         }
 
-        var text = limit.ValueSpan[..^1].Trim();
-        if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var percent))
+        var percent = Parse(limit.ValueSpan[..^1].Trim());
+        if (percent.Units == Whole)
         {
-            throw new FormatException("Invalid LIMIT percentage.");
+            return (int.MaxValue, skip, null, 0);
         }
 
-        return percent switch
-        {
-            > Whole => throw new FormatException("LIMIT percentage must be between zero and 100."),
-            Whole when text.TrimStart('0').TrimEnd('0').TrimEnd('.').SequenceEqual("100") => (int.MaxValue, skip, 0, 0),
-            Whole when text.TrimStart('0').SequenceEqual("100") => (int.MaxValue, skip, 0, 0),
-            Whole => throw new FormatException("LIMIT percentage is outside the supported precision."),
-            0 => (0, skip, 0, 0),
-            _ => (int.MaxValue, 0, percent, skip),
-        };
+        return percent.Units == 0 && percent.Fraction.Length == 0
+            ? (0, skip, null, 0)
+            : (int.MaxValue, 0, percent, skip);
     }
 
-    /// <summary>Buffers the complete result before calculating the percentage count.</summary>
+    /// <summary>Counts every completed result and buffers only rows following the offset.</summary>
     /// <param name="source">Ordered projected results.</param>
     /// <param name="percent">Percentage between zero and 100.</param>
     /// <param name="offset">Number of rows to skip.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>The requested result page.</returns>
-    internal static async IAsyncEnumerable<Row> Read(IAsyncEnumerable<Row> source, decimal percent, int offset, [EnumeratorCancellation] CancellationToken token)
+    internal static async IAsyncEnumerable<Row> Read(IAsyncEnumerable<Row> source, Percentage percent, int offset, [EnumeratorCancellation] CancellationToken token)
     {
+        var total = 0;
         var rows = new List<Row>();
         await foreach (var row in source.WithCancellation(token).ConfigureAwait(false))
         {
-            rows.Add(row);
+            total = checked(total + 1);
+            if (total > offset)
+            {
+                rows.Add(row);
+            }
         }
 
-        var count = (int)(rows.Count * percent / Whole);
-        for (var index = offset; index < rows.Count && index - offset < count; index++)
+        var count = Math.Min(rows.Count, percent.Take(total));
+        for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
             yield return rows[index];
         }
+    }
+
+    /// <summary>Validates and splits a decimal token without rounding it to a machine number.</summary>
+    /// <param name="text">Grammar-matched digits and optional decimal point.</param>
+    /// <returns>Integral percentage and significant fractional digits.</returns>
+    /// <exception cref="FormatException">Invalid digits or a value greater than one hundred.</exception>
+    private static Percentage Parse(ReadOnlySpan<char> text)
+    {
+        var point = text.IndexOf('.');
+        var integral = point < 0 ? text : text[..point];
+        var fraction = point < 0 ? default : text[(point + 1)..].TrimEnd('0');
+        var units = 0;
+        if ((!integral.IsEmpty && !int.TryParse(integral, NumberStyles.None, CultureInfo.InvariantCulture, out units))
+            || fraction.ContainsAnyExceptInRange('0', '9'))
+        {
+            throw new FormatException("Invalid LIMIT percentage.");
+        }
+
+        if (units > Whole || (units == Whole && !fraction.IsEmpty))
+        {
+            throw new FormatException("LIMIT percentage must be between zero and 100.");
+        }
+
+        return new(units, fraction.ToString());
     }
 
     /// <summary>Reads a nonnegative row count within the supported range.</summary>
@@ -92,4 +115,26 @@ internal static class SqlPercentLimit
         int.TryParse(group.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var count)
             ? count
             : throw new FormatException("Row count exceeds the supported range.");
+
+    /// <summary>Represents a validated decimal percentage without a precision limit.</summary>
+    /// <param name="Units">Whole percentage points.</param>
+    /// <param name="Fraction">Digits after the decimal point, without trailing zeros.</param>
+    internal readonly record struct Percentage(int Units, string Fraction)
+    {
+        /// <summary>Multiplies from the least significant digit, keeping only the integer carry.</summary>
+        /// <param name="total">Cardinality before applying the offset.</param>
+        /// <returns>Number of rows rounded down to a whole row.</returns>
+        internal int Take(int total)
+        {
+            const int radix = 10;
+            long carry = 0;
+            for (var index = Fraction.Length - 1; index >= 0; index--)
+            {
+                var digit = Fraction[index] - '0';
+                carry = (carry + ((long)digit * total)) / radix;
+            }
+
+            return (int)((((long)Units * total) + carry) / Whole);
+        }
+    }
 }

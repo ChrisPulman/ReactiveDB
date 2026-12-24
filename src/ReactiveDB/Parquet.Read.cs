@@ -175,7 +175,7 @@ public static partial class Parquet
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         Stream source,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        Func<Dictionary<int, object>, bool>? exclude = null,
+        Func<Dictionary<int, object>, ValueTask<bool>>? exclude = null,
         NestedProjection? projection = null,
         PreparedRead? prepared = null,
         Dictionary<string, int>? identifiers = null,
@@ -196,7 +196,7 @@ public static partial class Parquet
             var (rows, chunks) = ReadGroupDimensions(group, plan, schema.Count - 1);
 
             total = checked(total + rows);
-            if (exclude?.Invoke(group) == true)
+            if (exclude is not null && await exclude(group).ConfigureAwait(false))
             {
                 continue;
             }

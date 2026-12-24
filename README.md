@@ -371,7 +371,7 @@ Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFi
 
 Use [OrcReadOptions](docs/OptionalFileReaders.md#project-an-orc-page) to select columns, skip rows and bound the decoded stripe size.
 
-Install `ReactiveDB.DeltaLake` to inspect [typed Delta Lake partitions](docs/DeltaLakePartitions.md). Use `ReadPartitionsAsync` to select sites or dates before opening Parquet files.
+Install `ReactiveDB.DeltaLake` to inspect [typed Delta Lake partitions](docs/DeltaLakePartitions.md). Use `ReadPartitionsAsync` to select sites or dates before opening Parquet files. Use [Delta Lake history](docs/DeltaLakeHistory.md) to stream commit summaries or inspect individual actions over a range of versions.
 
 ## CSV and snapshots
 

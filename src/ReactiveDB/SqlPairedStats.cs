@@ -54,6 +54,11 @@ internal sealed class SqlPairedStats
             return ((ISqlWeightedResult?)state)?.Result;
         }
 
+        if (state is IntegerRegression integer)
+        {
+            return ReadInteger(integer, operation);
+        }
+
         var paired = (SqlPairedStats?)state;
         return operation == "REGR_COUNT" ? (object)checked((uint)(paired?._count ?? 0)) : paired?.Result(operation);
     }
@@ -85,6 +90,42 @@ internal sealed class SqlPairedStats
         _yy += dy * (y - _y);
         _xy += dx * (y - _y);
     }
+
+    /// <summary>Projects an exact integer pair accumulator with SQL aggregate semantics.</summary>
+    /// <param name="state">Integer pair statistics.</param>
+    /// <param name="operation">Bound statistic.</param>
+    /// <returns>Count, statistic or null.</returns>
+    private static object? ReadInteger(in IntegerRegression state, string operation)
+    {
+        if (operation == "REGR_COUNT")
+        {
+            return checked((uint)state.Count);
+        }
+
+        return state.Count == 0 ? null : operation switch
+        {
+            "COVAR_POP" => state.PopulationCovariance,
+            "COVAR_SAMP" => state.SampleCovariance,
+            "REGR_AVGX" => state.X.Mean,
+            "REGR_AVGY" => state.Y.Mean,
+            "REGR_SXX" => state.X.CenteredSquares,
+            "REGR_SYY" => state.Y.CenteredSquares,
+            _ => IntegerCoefficient(state, operation),
+        };
+    }
+
+    /// <summary>Projects regression coefficients with SQL constant-input behavior.</summary>
+    /// <param name="state">Nonempty integer pair statistics.</param>
+    /// <param name="operation">Bound statistic.</param>
+    /// <returns>Coefficient or null when undefined.</returns>
+    private static double? IntegerCoefficient(in IntegerRegression state, string operation) => operation switch
+    {
+        "REGR_SXY" => state.CenteredProduct,
+        "CORR" => state.Correlation ?? double.NaN,
+        "REGR_SLOPE" => state.Slope ?? double.NaN,
+        "REGR_R2" => state.RSquared,
+        _ => state.Intercept,
+    };
 
     /// <summary>Evaluates a nonempty sample.</summary>
     /// <param name="operation">Bound statistic.</param>
