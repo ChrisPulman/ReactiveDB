@@ -48,3 +48,28 @@ The declared types of `running_total`, `sequence_number`, `previous_amount` and 
 The CTAS declaration describes the destination column. It is separate from the CLR carrier used while evaluating a SQL expression. For example, an ordinary numeric `SUM` or `AVG` expression can produce a `decimal` value during evaluation, while its CTAS column is declared as shown above. Creating the table applies its declared type to the stored result. Storing a `DOUBLE` can round large integers or decimal fractions. Use an explicit decimal cast around the aggregate when the destination needs a particular decimal scale.
 
 These rules require a known supported input declaration. An expression whose declaration cannot be resolved continues to use the normal observed-value inference rules. An empty or all-null expression with no known declaration falls back to `INTEGER`; an observed empty list without a known element type falls back to `INTEGER[]`. An explicit cast can supply a declaration when appropriate. See [SQL queries](Queries.md) and [window expressions](WindowExpressions.md) for query and frame behavior.
+
+## Pivoted reductions
+
+A fixed or discovered PIVOT repeats each bound measure declaration for every
+category in output order. For example, this creates a table with a BIGINT
+group key, a HUGEINT sum and a BIGINT count for each category, even when the
+input is empty.
+
+```sql
+CREATE TABLE sensor_readings (site BIGINT, kind VARCHAR, n INTEGER);
+CREATE TABLE sensor_totals AS
+PIVOT sensor_readings ON kind IN ('pulse', 'alarm')
+USING SUM(n) AS total, COUNT(*) AS samples GROUP BY site;
+DESCRIBE sensor_totals;
+```
+
+Changing from inferred storage to a known integer SUM declaration can change
+the CLR type returned by a subsequent query over the created table to Int128.
+Unknown measure types still use value inference when materialized.
+
+PIVOT compares group keys and categories using the text collation bound to
+each expression. An explicit category list cannot contain two values equal
+under that policy. UNPIVOT keeps comparison policies on carried fields and
+resolves one common policy per output value position. Incompatible explicit
+policies fail during binding, including for empty inputs.

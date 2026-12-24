@@ -214,26 +214,7 @@ try
     }
 
     await using var recovered = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None).ConfigureAwait(false);
-    await Smoke.TupleUnionChecks.VerifyAsync(recovered).ConfigureAwait(false);
-    const string metadata = "SELECT data_type FROM information_schema.columns WHERE table_name = 'details' AND column_name = 'quantity'";
-    var field = await recovered.Current.QuerySql(metadata, CancellationToken.None).SingleAsync().ConfigureAwait(false);
-    if (field["data_type"] is not "INTEGER")
-    {
-        return 1;
-    }
-
-    _ = await recovered.ExecuteSqlAsync("INSERT INTO details (code) VALUES (1)", CancellationToken.None).ConfigureAwait(false);
-    _ = await recovered.ExecuteSqlAsync("UPDATE details SET quantity = DEFAULT WHERE code = 1", CancellationToken.None).ConfigureAwait(false);
-    var matches = await recovered.Current.QuerySql("SELECT code FROM units WHERE code = 1", CancellationToken.None).CountAsync().ConfigureAwait(false);
-    _ = await recovered.ExecuteSqlAsync("DROP INDEX copied_id", CancellationToken.None).ConfigureAwait(false);
-    var restoredCount = await recovered.Current.QuerySql("SELECT id FROM numbers", CancellationToken.None).CountAsync().ConfigureAwait(false);
-    await recovered.CheckpointAsync(CancellationToken.None).ConfigureAwait(false);
-    var imported = await recovered.Current.QuerySql("SELECT id FROM amounts WHERE amount = 2", CancellationToken.None).CountAsync().ConfigureAwait(false);
-
-    var ignored = await recovered.ExecuteSqlAsync("INSERT INTO amounts (id, code) VALUES (5, 1) ON CONFLICT(code) DO NOTHING", CancellationToken.None).ConfigureAwait(false);
-    const int expectedDetails = 2;
-    if (!await Smoke.PortableChecks.VerifyAsync(directory.FullName).ConfigureAwait(false)
-        || !await Smoke.DurableChecks.VerifyWritesAsync(recovered, expectedDetails).ConfigureAwait(false) || matches != expectedDetails || restoredCount != lag + 1 || imported != lag || ignored != 0)
+    if (!await Smoke.RecoveredCatalogChecks.VerifyAsync(recovered, directory.FullName, lag).ConfigureAwait(false))
     {
         return 1;
     }

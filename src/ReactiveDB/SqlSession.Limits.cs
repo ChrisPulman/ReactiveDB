@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal sealed partial class SqlSession
 {
     /// <summary>Supported setting names.</summary>
-    private const string LimitName = "(?<name>bignum_max_digits|recursive_max_iterations|recursive_max_rows|recursive_max_bytes)";
+    private const string LimitName = "(?<name>bignum_max_digits|buffer_max_rows|recursive_max_iterations|recursive_max_rows|recursive_max_bytes)";
 
     /// <summary>Recognizes complete limit commands.</summary>
     private static readonly Regex LimitStatement = new(
@@ -65,6 +65,7 @@ internal sealed partial class SqlSession
             var current = _limits ?? defaults;
             var updated = name switch
             {
+                "BUFFER_MAX_ROWS" => current with { BufferRows = value != 0 ? value : defaults.BufferRows },
                 "RECURSIVE_MAX_ITERATIONS" => current with { Iterations = value != 0 ? value : defaults.Iterations },
                 "RECURSIVE_MAX_ROWS" => current with { Rows = value != 0 ? value : defaults.Rows },
                 "RECURSIVE_MAX_BYTES" => current with { Bytes = value != 0 ? value : defaults.Bytes },

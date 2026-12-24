@@ -126,6 +126,7 @@ internal sealed class SqlWindowProjection<T>
     /// <returns>Qualified outputs.</returns>
     internal async ValueTask<List<Dictionary<string, object?>>> EvaluateAsync(IAsyncEnumerable<T> source, Func<T, bool?>? filter, CancellationToken token)
     {
+        var limits = SqlStatementLimits.Active;
         var rows = new List<T>();
         var results = new List<Dictionary<string, object?>>();
         await using var cursor = source.GetAsyncEnumerator(token);
@@ -138,6 +139,7 @@ internal sealed class SqlWindowProjection<T>
                 continue;
             }
 
+            limits.CheckBuffer(rows.Count + 1L);
             rows.Add(row);
             var result = new Dictionary<string, object?>(_names.Length + _hidden.Count, StringComparer.OrdinalIgnoreCase);
             for (var index = 0; index < _names.Length; index++)

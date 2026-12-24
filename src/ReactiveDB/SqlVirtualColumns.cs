@@ -76,9 +76,11 @@ internal static class SqlVirtualColumns
     /// <summary>Creates typed readers for visible source columns.</summary>
     /// <param name="relation">Source relation.</param>
     /// <param name="names">Public labels in projection order.</param>
+    /// <param name="declarations">Resolved input declarations, including catalog types when available.</param>
     /// <returns>Visible readers.</returns>
-    internal static Dictionary<string, Func<Row, object?>> Columns(SqlResult relation, string[] names)
+    internal static Dictionary<string, Func<Row, object?>> Columns(SqlResult relation, string[] names, string?[]? declarations = null)
     {
+        declarations ??= relation.Origin?.CastTypes;
         var columns = new Dictionary<string, Func<Row, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < relation.Names.Length; i++)
         {
@@ -86,7 +88,7 @@ internal static class SqlVirtualColumns
             object? Read(Row row) => row[column];
             var read = relation.Origin?.Structs?[i] is { } fields
                 ? fields.Rebind(Read)
-                : SqlDeclaredReader<Row>.Bind(Read, relation.Origin?.CastTypes?[i]);
+                : SqlDeclaredReader<Row>.Bind(Read, declarations?[i]);
             columns.Add(names[i], SqlCollatedReader<Row>.Attach(read, relation.Origin?.Collations?[i]));
         }
 

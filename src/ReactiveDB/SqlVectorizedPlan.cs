@@ -167,7 +167,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         token.ThrowIfCancellationRequested();
         using var scan = new SqlVectorizedScan([.. _columns]);
-        var stateSlots = _key >= 0 || _items.Exists(static item => item.Slot >= 0) ? _columns.Count : 0;
+        var stateSlots = (_key >= 0 && _tupleSlots is null) || _items.Exists(static item => item.Slot >= 0) ? _columns.Count : 0;
         using var run = new Run(stateSlots, _buffers + (_localFilters is null ? 0 : 1), _key >= 0, _filter is not null, _arithmeticFilter);
         using var batch = CreateBatch();
         await using var cursor = source.GetAsyncEnumerator(token);
@@ -410,9 +410,32 @@ internal sealed partial class SqlVectorizedPlan
             ApplyFilters(scan, run, selection, batch, token);
         }
 
-        if (_tupleSlots is not null)
+        if (_key >= 0)
         {
             EncodeGroups(scan, run, selection, token);
+        }
+
+        ReduceSpecialized(scan, run, selection, token);
+
+        if (_key >= 0)
+        {
+            AccumulateGroups(scan, run, selection, token);
+            return;
+        }
+
+        ReduceGlobal(scan, run, selection, token);
+    }
+
+    /// <summary>Applies reductions sharing the outer selection and encoded group identifiers.</summary>
+    /// <param name="scan">Typed source vectors.</param>
+    /// <param name="run">Execution state.</param>
+    /// <param name="selection">Selected positions, or all rows.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    private void ReduceSpecialized(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
+    {
+        if (_weighted is not null)
+        {
+            ReduceWeighted(scan, run, selection, token);
         }
 
         if (_textSlots is not null)
@@ -424,14 +447,6 @@ internal sealed partial class SqlVectorizedPlan
         {
             AccumulateDistinct(scan, run, selection, token);
         }
-
-        if (_key >= 0)
-        {
-            AccumulateGroups(scan, run, selection, token);
-            return;
-        }
-
-        ReduceGlobal(scan, run, selection, token);
     }
 
     /// <summary>Reduces the global numeric columns in one selected batch.</summary>
@@ -490,12 +505,12 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="token">Cancels between chunks.</param>
     private void AccumulateGroups(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
     {
-        var keys = new VectorBatch<long>(GroupKeys(scan, run), selection);
-        if (run.Tuples is null)
+        if (_statistics is not null)
         {
-            run.Groups[^1]!.Add(keys, new(VectorColumns.Constant(0L, false, scan.Count), selection), _mode, token);
+            ReduceGroupedStatistics(scan, run, selection, token);
         }
 
+        var keys = new VectorBatch<long>(GroupKeys(scan, run), selection);
         for (var slot = 0; slot < _columns.Count; slot++)
         {
             if (_reduced[slot])
@@ -566,7 +581,7 @@ internal sealed partial class SqlVectorizedPlan
             var (operation, slot) = _items[index];
             values[start + index] = slot switch
             {
-                < RowSlot => FinishStatistic(run, operation, slot),
+                < RowSlot => FinishStatistic(run, operation, slot, group),
                 RowSlot => rows,
                 _ when operation == DistinctOperation => DistinctCount(run, slot, key),
                 _ when _columns[slot].Kind == SqlVectorizedKind.Text => run.TextGroups![slot]!.Result(key, operation),
@@ -655,11 +670,7 @@ internal sealed partial class SqlVectorizedPlan
                 Scratch[index] = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
             }
 
-            Groups = grouped ? new Int64GroupedAggregate?[slots + 1] : [];
-            if (grouped)
-            {
-                Groups[^1] = new();
-            }
+            Groups = grouped && slots != 0 ? new Int64GroupedAggregate?[slots + 1] : [];
         }
 
         /// <summary>Gets the source rows retained for exact overflow handling.</summary>
@@ -695,6 +706,11 @@ internal sealed partial class SqlVectorizedPlan
         /// <inheritdoc/>
         public void Dispose()
         {
+            if (Statistics.Length != 0)
+            {
+                ArrayPool<IntegerRegression>.Shared.Return(Statistics, clearArray: true);
+            }
+
             if (Tuples is { } tuples)
             {
                 ArrayPool<long>.Shared.Return(tuples.Ids, clearArray: true);

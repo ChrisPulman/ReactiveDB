@@ -774,6 +774,10 @@ Line comments begin with `--` and extend through the next line break or input en
 
 The parser shall consume the entire statement. Trailing garbage is an error even when a valid prefix exists. End-of-input is a distinct token and carries a zero-width span at the original input length.
 
+**Table creation and group detection.** After comment normalization and name binding, recognize a complete `CREATE [OR REPLACE] TABLE [IF NOT EXISTS]` declaration or `AS` query before opening the destination. Keep the source body intact for the schema or query binder. Reject an extra unquoted statement separator and incomplete string delimiters even when an existing table would make creation a no-op. A request for a returning projection cannot enter this path. Keep the existing object visible to a replacement query until its new table is ready.
+
+During projection analysis, inspect unquoted opening parentheses and look up the immediately preceding complete identifier in the aggregate registry. Include grouping and ordered-set functions. Skip quoted names and strings with doubled delimiters. An aggregate nested in a scalar argument must still trigger grouping. A name suffix such as `discount` must not trigger `count`. Both boundary checks should run in linear time without constructing a new matcher on first use.
+
 ### 05.3 Names, keywords, and normalization
 
 **Target** recognizes unquoted names beginning with a letter, underscore, or allowed non-ASCII identifier character, followed by identifier characters, digits, or dollar characters. A leading digit belongs to numeric token processing. Reserved words require quoting in identifier positions. Contextual keywords remain legal names outside the productions that give them meaning. A versioned keyword inventory shall identify reserved, unreserved, type, and function-name categories and power catalog introspection.
@@ -1440,6 +1444,8 @@ Expected x sequences are 2,1,NULL and 1,2,2 and 2 respectively. A negative limit
 A requested fixed sample larger than the input returns all available rows. Zero rows or zero percent returns no rows. A hundred percent row sample includes every row. Invalid percentages and sizes fail before scanning. Seeded repeatability is guaranteed under the documented execution conditions. Parallel block assignment and changes in physical input layout must not be presented as universally reproducible. Sampling without a seed has no cross-run equality guarantee.
 
 **Proposed** exposes a single-thread reproducibility mode and versioned random-generator algorithm for exact seeded fixtures. Statistical tests should assess aggregate distributions with tolerances rather than require one random output. Small fixed-input tests verify cardinality, uniqueness of sampled row identity and attachment-point behavior.
+
+Capture the session setting `buffer_max_rows` at statement binding. Enforce the positive 32-bit row cap independently for each supported operator as described in [operator row limits](docs/BufferLimits.md). Reject additional retained positions before growing a buffer. A replacement within a full reservoir or top-N prefix costs no additional position. RESET restores the default of 2,147,483,647.
 
 **SELECT-06** runs a reservoir sample of 2 rows from five distinct integers and verifies exactly two distinct members of the input. Sampling 100 percent verifies the complete five-row multiset. Sampling zero rows verifies an empty result with the original schema.
 
@@ -2701,7 +2707,7 @@ Overflow follows the result type contract and raises an error when a widened exa
 | `avg(N)`, `mean(N)` | Sum divided by accepted count, with declared decimal or floating result rules. |
 | `fsum(N)`, `kahan_sum(N)`, `sumkahan(N)` | Compensated floating sum. |
 | `favg(N)` | Compensated floating sum divided by count. |
-| `weighted_avg(N,N)`, `wavg(N,N)` | Sum of value times weight divided by sum of weights over valid pairs. A zero denominator returns null. |
+| `weighted_avg(N,N)`, `wavg(N,N)` | Divide the compensated sum of weighted values by the compensated sum of weights over complete pairs. No complete pairs returns null. With complete pairs, zero total weight follows IEEE division and yields NaN or signed infinity. |
 | `product(N) -> DOUBLE` | Product of accepted values. Include zero and signed inputs using ordinary floating arithmetic. |
 | `min(T) -> T`, `max(T) -> T` | Lowest or highest non-null value under SQL ordering. |
 | `min(T,n) -> LIST<T>`, `max(T,n) -> LIST<T>` | Up to n extremal non-null values in ascending or descending order respectively, retaining duplicates. |
@@ -3014,7 +3020,7 @@ The extended path must retain the existing eligible grouped reductions, includin
 
 **Vectorized ordering.** Eligible direct table scans may order by a tuple of direct INTEGER, BIGINT, DOUBLE, VARCHAR and TEXT columns, including mixed types and nullable keys. Compare each component with the same SQL value, direction and null-placement rules as the row path. Preserve input order among rows whose complete ordering tuples compare equal; this physical stability does not add a SQL guarantee for peers across different plans or executions. Unsupported ordering terms fall back to the row path with equivalent results and errors.
 
-For a bounded non-percent limit without WITH TIES, use the bounded heap operator reported as `top n` when the checked limit plus offset is less than `int.MaxValue`. An unbounded order, WITH TIES, or a limit plus offset greater than or equal to `int.MaxValue` uses the in-memory operator reported as `sort`. Ordered percentages strictly between 0% and 100% use `sort`, followed by the percent wrapper so that the percentage is computed from the ordered input cardinality. Apply offset and limit at their proper logical phase. WITH TIES compares the complete SQL ordering tuple, without treating the physical input-order tie breaker as an additional SQL key.
+For a bounded non-percent limit without WITH TIES, use the bounded heap operator reported as `top n` when the checked limit plus offset is less than `int.MaxValue`. An unbounded order, WITH TIES, or a limit plus offset greater than or equal to `int.MaxValue` uses the in-memory operator reported as `sort`. Ordered percentages strictly between 0% and 100% use `sort`, followed by the percent wrapper so that the percentage is computed from the ordered input cardinality. For percentage LIMIT and reservoir sampling, accept only percentages exactly representable by System.Decimal in the closed interval from 0 to 100. Ignore redundant trailing fractional zeros. Calculate the exact product of cardinality and percentage before dividing by 100. Truncate for LIMIT and round to the nearest integer with half rows rounded up for reservoir sampling. Apply offset and limit at their proper logical phase. WITH TIES compares the complete SQL ordering tuple, without treating the physical input-order tie breaker as an additional SQL key.
 
 ### 16.7 Operator algorithms and scheduling
 

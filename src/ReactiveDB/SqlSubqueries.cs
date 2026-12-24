@@ -474,7 +474,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             if (mode == ArrayMode)
             {
                 var column = input.Names[0];
-                var values = await input.Rows.Select(row => row[column]).ToListAsync(token).ConfigureAwait(false);
+                var values = await SqlStatementLimits.Active.CollectAsync(input.Rows.Select(row => row[column]), token).ConfigureAwait(false);
                 return values.AsReadOnly();
             }
 

@@ -42,12 +42,11 @@ internal sealed class SqlUnpivot
     {
         _syntax = syntax;
         _source = source;
+        _columns = SqlVirtualColumns.Columns(source, source.Names, SqlTableSource.OutputTypes(source.Names.Length, source.Origin));
 #if NET11_0_OR_GREATER
-        _columns = [with(source.Names.Length, StringComparer.OrdinalIgnoreCase)];
         _used = [with(source.Names.Length, StringComparer.OrdinalIgnoreCase)];
         _positions = [with(source.Names.Length, StringComparer.OrdinalIgnoreCase)];
 #else
-        _columns = new(source.Names.Length, StringComparer.OrdinalIgnoreCase);
         _used = new(source.Names.Length, StringComparer.OrdinalIgnoreCase);
         _positions = new(source.Names.Length, StringComparer.OrdinalIgnoreCase);
 #endif
@@ -59,10 +58,10 @@ internal sealed class SqlUnpivot
     /// <exception cref="FormatException">Empty mapping or conflicting names.</exception>
     internal SqlResult Bind(CancellationToken token)
     {
-        foreach (var column in _source.Names)
+        for (var index = 0; index < _source.Names.Length; index++)
         {
-            _positions.Add(column, _positions.Count);
-            _columns.Add(column, row => row[column]);
+            var column = _source.Names[index];
+            _positions.Add(column, index);
         }
 
         foreach (var item in SqlGrammar.Split(_syntax.Items))
@@ -91,68 +90,111 @@ internal sealed class SqlUnpivot
     /// <returns>Bound result.</returns>
     private SqlResult Project(string[] retained, string[] names, CancellationToken token)
     {
-        var sourceTypes = SourceTypes();
         var types = new string?[names.Length];
-        var output = 0;
-        for (var i = 0; i < _source.Names.Length; i++)
+        var (structs, policies) = Carry(retained, types);
+        types[retained.Length] = "VARCHAR";
+        for (var i = 0; i < _syntax.Values.Length; i++)
         {
-            if (_used.Contains(_source.Names[i]))
+            var position = retained.Length + 1 + i;
+            var (common, policy) = Domain(i);
+            if (policy is not null)
+            {
+                policies ??= new SqlCollation?[names.Length];
+                policies[position] = policy;
+            }
+
+            types[position] = common;
+            if (Promote(i, common) is not { } schema)
             {
                 continue;
             }
 
-            types[output] = sourceTypes[i];
-            output++;
+            structs ??= new ISqlStruct?[names.Length];
+            structs[position] = schema;
         }
 
-        types[retained.Length] = "VARCHAR";
-        for (var i = 0; i < _syntax.Values.Length; i++)
+        return new(names, Expand(retained, token), new(null, Match.Empty, types, structs) { Collations = policies });
+    }
+
+    /// <summary>Copies declarations and comparison policies of unchanged input columns.</summary>
+    /// <param name="retained">Visible columns outside the unpivot groups.</param>
+    /// <param name="types">Result declarations.</param>
+    /// <returns>Optional struct accessors and text policies in output order.</returns>
+    private (ISqlStruct?[]? Structs, SqlCollation?[]? Policies) Carry(string[] retained, string?[] types)
+    {
+        ISqlStruct?[]? structs = null;
+        SqlCollation?[]? policies = null;
+        for (var index = 0; index < retained.Length; index++)
         {
-            var common = (string?)"NULL";
-            foreach (var entry in _entries)
+            var reader = _columns[retained[index]];
+            types[index] = SqlTypeInspection.Declaration(reader);
+            if (SqlCollatedReader<Row>.Policy(reader) is { } policy)
             {
-                common = SqlSetType.Common(common, entry.Ordinals[i] < 0 ? null : sourceTypes[entry.Ordinals[i]]);
+                policies ??= new SqlCollation?[types.Length];
+                policies[index] = policy;
             }
 
-            types[retained.Length + 1 + i] = common;
-            Promote(i, common);
+            if (reader.Target is not ISqlStruct fields)
+            {
+                continue;
+            }
+
+            structs ??= new ISqlStruct?[types.Length];
+            structs[index] = fields;
         }
 
-        return new(names, Expand(retained, token), new(null, Match.Empty, types));
+        return (structs, policies);
+    }
+
+    /// <summary>Reconciles every selector contributing to a single output value.</summary>
+    /// <param name="index">Value position.</param>
+    /// <returns>Common declaration and explicit text comparison policy.</returns>
+    private (string? Type, SqlCollation? Policy) Domain(int index)
+    {
+        var common = (string?)"NULL";
+        SqlCollation? policy = null;
+        foreach (var entry in _entries)
+        {
+            var selector = entry.Selectors[index];
+            common = SqlSetType.Common(common, SqlTypeInspection.Declaration(selector));
+            if (SqlCollatedReader<Row>.Policy(selector) is not { } current)
+            {
+                continue;
+            }
+
+            policy = SqlCollation.Resolve(policy, current);
+        }
+
+        return (common, policy);
     }
 
     /// <summary>Converts all groups to one value position's common domain.</summary>
     /// <param name="index">Value position.</param>
     /// <param name="common">Common declaration.</param>
-    private void Promote(int index, string? common)
+    /// <returns>Field accessors for a promoted struct, if present.</returns>
+    private SqlStructType? Promote(int index, string? common)
     {
-        if (common is null || common == "NULL")
+        if (common is null or "NULL")
         {
-            return;
+            return null;
         }
 
-        var convert = SqlSetType.Converter(common);
+        SqlColumn? record = SqlSetStruct.IsStruct(common) ? new($"item {SqlOrigin.Resolve(common)}", [], [], 0, true) : null;
+        Func<object, object?>? convert = null;
         foreach (var entry in _entries)
         {
             var selector = entry.Selectors[index];
+            var source = SqlTypeInspection.Declaration(selector);
+            if (source == common)
+            {
+                continue;
+            }
+
+            convert ??= record is null ? SqlSetType.Converter(common) : record.ConvertValue;
             entry.Selectors[index] = row => SqlSetPlan.ConvertCell(selector(row), convert);
         }
-    }
 
-    /// <summary>Reads declared source types without enumerating rows.</summary>
-    /// <returns>Source declarations.</returns>
-    private string?[] SourceTypes()
-    {
-        var sourceTypes = SqlTableSource.DeclaredTypes(_source.Names.Length, _source.Origin);
-        if (_source.Origin?.CastTypes is { } casts)
-        {
-            for (var i = 0; i < sourceTypes.Length; i++)
-            {
-                sourceTypes[i] = casts[i] ?? sourceTypes[i];
-            }
-        }
-
-        return sourceTypes;
+        return record?.Structure;
     }
 
     /// <summary>Expands a dynamic column list or binds one explicit entry.</summary>
@@ -189,7 +231,6 @@ internal sealed class SqlUnpivot
         }
 
         var selectors = new Func<Row, object?>[group.Length];
-        var ordinals = new int[group.Length];
         for (var i = 0; i < group.Length; i++)
         {
             var field = group[i];
@@ -213,12 +254,11 @@ internal sealed class SqlUnpivot
             }
 
             var ordinal = _positions[field];
-            ordinals[i] = direct is null ? -1 : ordinal;
             group[i] = _source.Names[ordinal];
             _ = _used.Add(field);
         }
 
-        _entries.Add(new(label.Length == 0 ? string.Join('_', group) : label, selectors, ordinals));
+        _entries.Add(new(label.Length == 0 ? string.Join('_', group) : label, selectors));
     }
 
     /// <summary>Streams each input once and preserves group order.</summary>
@@ -278,6 +318,5 @@ internal sealed class SqlUnpivot
     /// <summary>One label and the value expressions for a row.</summary>
     /// <param name="Label">Output name.</param>
     /// <param name="Selectors">Bound inputs.</param>
-    /// <param name="Ordinals">Source positions.</param>
-    private readonly record struct Entry(string Label, Func<Row, object?>[] Selectors, int[] Ordinals);
+    private readonly record struct Entry(string Label, Func<Row, object?>[] Selectors);
 }

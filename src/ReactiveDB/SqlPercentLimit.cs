@@ -65,7 +65,7 @@ internal static class SqlPercentLimit
     internal static async IAsyncEnumerable<Row> Read(IAsyncEnumerable<Row> source, Percentage percent, int offset, [EnumeratorCancellation] CancellationToken token)
     {
         var total = 0;
-        var rows = new List<Row>();
+        using var rows = new SqlPercentageBuffer<Row>();
         await foreach (var row in source.WithCancellation(token).ConfigureAwait(false))
         {
             total = checked(total + 1);
@@ -76,10 +76,11 @@ internal static class SqlPercentLimit
         }
 
         var count = Math.Min(rows.Count, percent.Take(total));
+        rows.KeepPrefix(count);
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
-            yield return rows[index];
+            yield return rows.Take(index, index);
         }
     }
 

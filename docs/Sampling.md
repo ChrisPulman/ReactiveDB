@@ -32,6 +32,36 @@ SELECT i FROM range(100000) AS t(i) USING SAMPLE 10% (reservoir, 42);
 
 - `bernoulli` streams independent decisions per row.
 - `system` selects or rejects blocks of 2,048 rows. This is the default for percentages. A small input may produce all rows or none.
-- `reservoir` with a percentage buffers the input to calculate a fixed sample size, rounded to the nearest row. It then draws without replacement.
+- `reservoir` with a percentage buffers the input to calculate a fixed sample size, rounded to the nearest row. It then draws without replacement. This method retains all input positions in pooled blocks of 256 rows until the draw begins. A consumed block is cleared and returned to the pool. Use a fixed-size reservoir to bound retained rows on a large stream.
 
 Use a nonnegative 64-bit seed for repeatable results with the same input order. Omit the seed to start each enumeration with fresh entropy. The generator is intended for statistical sampling.
+
+## Seeded sampling sequence v1
+
+Repeat a sample with the same seed, input order, sampling method, size and
+block boundaries. The seed ranges from 0 through 9223372036854775807.
+A different scan order, parallel partitioning or physical layout can change
+which rows occupy the selected positions. A final ORDER BY sorts the selected
+rows after sampling.
+
+The v1 sequence starts a SplitMix64 stream at the supplied seed. Bernoulli
+uses one decision per row. System uses one per 2,048 rows, including a final
+partial block. A percentage strictly between zero and 100 is converted to
+an unsigned threshold by taking the floor of `percentage × 2^128 / 100`.
+Compare the first word with the upper 64 bits. Only an exact match with a
+nonzero lower threshold consumes another word. A draw equal to the threshold
+is excluded. This fixes boundary decisions that earlier floating-point
+conversions could round to zero or one.
+
+A fixed-size reservoir fills its slots in input order, then draws a uniform
+index below the count seen so far for each additional row. Replace the slot
+only when that index fits the reservoir. A percentage reservoir draws from
+the remaining suffix of the buffered input using a partial Fisher-Yates
+shuffle. Both methods use multiply-high mapping with rejection of the
+incomplete interval.
+
+For `range(16)` and seed 42, a 50% Bernoulli sample selects positions
+1, 2, 3, 4, 6, 8, 10, 11 and 15. A four-row reservoir selects 8, 6, 10 and
+14 in slot order. A 25% reservoir selects 11, 3, 5 and 7 in draw order.
+These positions describe the sampling operator. Use ORDER BY when the
+application requires a particular final result order.

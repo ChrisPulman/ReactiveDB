@@ -37,15 +37,16 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     private long _ordinal;
 
     /// <summary>Accepted argument and comparison pairs.</summary>
-    private HashSet<object?[]>? _seen;
+    private HashSet<SqlReductionPair>? _seen;
 
     /// <summary>Adds one candidate while retaining at most the requested count.</summary>
     /// <param name="argument">Associated value.</param>
     /// <param name="value">Comparison value.</param>
     /// <param name="row">Input row used for local ordering.</param>
-    internal void Add(object? argument, object? value, T row)
+    /// <param name="budget">Retained input counter shared across groups.</param>
+    internal void Add(object? argument, object? value, T row, SqlReductionBudget? budget = null)
     {
-        if (!Accept(argument, value))
+        if (!Accept(argument, value, budget))
         {
             return;
         }
@@ -234,10 +235,27 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
     /// <summary>Applies null and distinct rules.</summary>
     /// <param name="argument">Associated value.</param>
     /// <param name="value">Ordering value.</param>
+    /// <param name="budget">Retained input counter shared across groups.</param>
     /// <returns>Whether the pair is accepted.</returns>
-    private bool Accept(object? argument, object? value) =>
-        (_nullsLast || value is not null) && (argument is not null || _includeNull)
-            && (!distinct || (_seen ??= new HashSet<object?[]>(SqlKeyComparer.Instance)).Add([argument, value]));
+    private bool Accept(object? argument, object? value, SqlReductionBudget? budget)
+    {
+        if ((!_nullsLast && value is null) || (argument is null && !_includeNull))
+        {
+            return false;
+        }
+
+        if (distinct)
+        {
+            return SqlReductionBudget.Add(_seen ??= [], new(argument, value), budget);
+        }
+
+        if (_ordinal < limit)
+        {
+            budget?.Reserve();
+        }
+
+        return true;
+    }
 
     /// <summary>Compares extrema first and then local ordering keys.</summary>
     /// <param name="left">Existing candidate.</param>

@@ -10,6 +10,9 @@ namespace ReactiveDB;
 /// <param name="operation">Set operation for this enumeration.</param>
 internal sealed class IntegerSetIndex(IntegerSetOperation operation)
 {
+    /// <summary>Statement budget for complete logical rows.</summary>
+    private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
+
     /// <summary>Gets retained keys for promotion to SQL row comparison.</summary>
     internal Dictionary<long[], long> Counts { get; } =
 #if NET11_0_OR_GREATER
@@ -24,6 +27,7 @@ internal sealed class IntegerSetIndex(IntegerSetOperation operation)
     internal void AddRight(ReadOnlySpan<long> key)
     {
         var lookup = Counts.GetAlternateLookup<ReadOnlySpan<long>>();
+        CheckCapacity(key);
         ref var count = ref CollectionsMarshal.GetValueRefOrAddDefault(lookup, key, out _);
         count = operation is IntegerSetOperation.IntersectAll or IntegerSetOperation.ExceptAll ? checked(count + 1) : 1;
     }
@@ -36,6 +40,7 @@ internal sealed class IntegerSetIndex(IntegerSetOperation operation)
         var lookup = Counts.GetAlternateLookup<ReadOnlySpan<long>>();
         if (operation is IntegerSetOperation.Union or IntegerSetOperation.Except)
         {
+            CheckCapacity(key);
             return lookup.TryAdd(key, 1);
         }
 
@@ -52,5 +57,15 @@ internal sealed class IntegerSetIndex(IntegerSetOperation operation)
         }
 
         return matched == (operation == IntegerSetOperation.IntersectAll);
+    }
+
+    /// <summary>Probes a full index without allocating a copy of the candidate.</summary>
+    /// <param name="key">Borrowed key.</param>
+    private void CheckCapacity(ReadOnlySpan<long> key)
+    {
+        if (Counts.Count >= _limits.BufferRows && !Counts.GetAlternateLookup<ReadOnlySpan<long>>().ContainsKey(key))
+        {
+            _limits.CheckBuffer(Counts.Count + 1L);
+        }
     }
 }

@@ -7,7 +7,7 @@ namespace ReactiveDB;
 /// <summary>Accumulates exact integer moments from SQL vector batches.</summary>
 internal static class SqlIntegerStatistics
 {
-    /// <summary>Measures non-null logical lanes in a signed 32-bit integer batch.</summary>
+    /// <summary>Measures non-null logical lanes in a signed or unsigned 32-bit integer batch.</summary>
     /// <param name="input">Borrowed SQL integer values and selection.</param>
     /// <param name="token">Processing cancellation.</param>
     /// <returns>Exact moments over valid lanes.</returns>
@@ -27,14 +27,14 @@ internal static class SqlIntegerStatistics
 
             count++;
             sum += value;
-            squares += value * value;
+            squares += Math.BigMul(value, value);
         }
 
         token.ThrowIfCancellationRequested();
         return new(count, sum, squares);
     }
 
-    /// <summary>Measures valid pairs of logical lanes in two signed 32-bit integer batches.</summary>
+    /// <summary>Measures valid pairs of logical lanes in two signed or unsigned 32-bit integer batches.</summary>
     /// <param name="x">Predictor values and selection.</param>
     /// <param name="y">Response values and selection, with the same logical count.</param>
     /// <param name="token">Processing cancellation.</param>
@@ -61,9 +61,9 @@ internal static class SqlIntegerStatistics
             count++;
             sumX += valueX;
             sumY += valueY;
-            squaresX += valueX * valueX;
-            squaresY += valueY * valueY;
-            products += valueX * valueY;
+            squaresX += Math.BigMul(valueX, valueX);
+            squaresY += Math.BigMul(valueY, valueY);
+            products += Math.BigMul(valueX, valueY);
         }
 
         token.ThrowIfCancellationRequested();

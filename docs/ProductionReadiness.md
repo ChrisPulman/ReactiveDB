@@ -11,6 +11,38 @@ work. R25 is deferred. The other 20 requirements have closed tracking issues,
 but the integrated release candidate still needs a fresh review of R01–R24.
 Issue counts measure tracking status, not the percentage of product functionality delivered.
 
+**R14 parser verification on Windows x64.** Table creation and projection
+aggregate detection now scan the input directly. On each of .NET 10 and
+.NET 11, three rounds of six simultaneous cold starts passed. Each round
+launched three recovery probes and three isolated logarithm tests. The
+full suite also passed at `DOTNET_PROCESSOR_COUNT=6` with 18,668 tests per
+target and complete measured line and branch coverage. Other SQL matchers
+retain their timeouts. Repeat these checks on the release platforms.
+
+**R14 [operator row limits](BufferLimits.md), 24 December 2026.** The integration
+branch applies per-operator row limits to compact and general set keys, bounded
+DISTINCT ON pages, retained equality join rows and pooled percentage pages.
+PIVOT also limits discovered domains, groups, occupied cells and retained measure
+inputs. Each replay starts with fresh category and budget state.
+Materialized CTEs, array and membership subqueries, MERGE and nested write sources
+and Parquet schema inference now observe the cap. Tests verify that failed source
+scans preserve the original table and existing Parquet file.
+UNPIVOT retains expression declarations for empty results and aligns structured
+fields by name. Tests cover grouped structs and maps containing nullable lists.
+[Pivoted reductions](ReductionSchemas.md#pivoted-reductions) preserve typed
+measure schemas and explicit comparison policies in fixed and discovered layouts.
+On Windows x64 the Release builds passed with zero warnings and the Native AOT
+smoke executables exited successfully on both targets. Each ReactiveDB.Tests run
+passed 20,526 tests with no skips, including SELECT-05 percentage precision and
+block disposal and SELECT-06 [seeded sampling](Sampling.md#seeded-sampling-sequence-v1).
+Cobertura covered all 53,418 lines and 42,105 branches on .NET 10 and all
+53,222 lines and 42,273 branches on .NET 11 across measured assemblies.
+Repeat verification after integration and on the other release platforms.
+Query-wide byte accounting and spill remain open.
+
+The [percentage page benchmarks](PercentLimit.md#buffer-measurements) show a
+large allocation reduction and a time cost when the offset skips most rows.
+
 The R14 [query conformance inventory](QueryConformanceInventory.md) now covers
 typed array subqueries, checked recursive conversions, binary keys, direct
 outer-join metadata and prepared reshaping. R14 also covers recursive map
@@ -67,8 +99,8 @@ remains open for broader CSV options and IO-09 for remote uploads.
 R18 [integer batch statistics](IntegerStatistics.md) calculate variance, standard deviation,
 covariance and linear regression over borrowed buffers and asynchronous streams.
 Tests compare independently masked and selected pairs with scalar results and exercise
-cancellation, buffer reuse and exact partition merges. Direct integer columns now support ungrouped SQL dispersion and paired reductions with
-outer and aggregate filters. Grouped and wider statistical reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
+cancellation, buffer reuse and exact partition merges. Signed and unsigned columns and [arithmetic arguments](IntegerStatistics.md#arithmetic-arguments) with integer results through 32 bits support grouped and global SQL dispersion and paired reductions with
+outer and aggregate filters. Tests cover sparse keys, filtered pairs, large offsets, unsigned products beyond Int64 and pooled state growth across scan batches. [Weighted averages](WeightedAverage.md) use compensated batch reductions for integer and DOUBLE arguments with shared aliases and independent masks. Wider dispersion and regression reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
 
 ### Telemetry interpolation
 

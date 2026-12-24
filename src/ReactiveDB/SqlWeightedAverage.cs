@@ -8,7 +8,7 @@ namespace ReactiveDB;
 internal sealed class SqlWeightedAverage : ISqlWeightedResult
 {
     /// <summary>Pairs already seen by a distinct aggregate.</summary>
-    private HashSet<object?[]>? _seen;
+    private HashSet<SqlReductionPair>? _seen;
 
     /// <summary>Weighted numerator.</summary>
     private double _numerator;
@@ -32,16 +32,25 @@ internal sealed class SqlWeightedAverage : ISqlWeightedResult
     /// <param name="value">Value to average.</param>
     /// <param name="weight">Corresponding weight.</param>
     /// <param name="distinct">Whether to reject duplicate pairs.</param>
+    /// <param name="budget">Shared distinct pair counter.</param>
     /// <exception cref="FormatException">A value is not numeric.</exception>
-    internal void Add(object value, object weight, bool distinct)
+    internal void Add(object value, object weight, bool distinct, SqlReductionBudget? budget = null)
     {
         var number = Number(value);
         var factor = Number(weight);
-        if (distinct && !(_seen ??= new HashSet<object?[]>(SqlKeyComparer.Instance)).Add([value, weight]))
+        if (distinct && !SqlReductionBudget.Add(_seen ??= [], new(value, weight), budget))
         {
             return;
         }
 
+        AddPair(number, factor);
+    }
+
+    /// <summary>Adds an already validated pair in scan order without boxing either input.</summary>
+    /// <param name="number">Numeric value.</param>
+    /// <param name="factor">Corresponding weight.</param>
+    internal void AddPair(double number, double factor)
+    {
         Accumulate(ref _numerator, ref _numeratorError, number * factor);
         Accumulate(ref _weight, ref _weightError, factor);
     }

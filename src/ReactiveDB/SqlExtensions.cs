@@ -853,6 +853,7 @@ public static class SqlExtensions
         /// <returns>Matching rows in stable order.</returns>
         private async ValueTask<List<(T Row, int Slot, long Position)>> SortAsync(Dictionary<int, SqlOutputRow>? outputs, CancellationToken cancellationToken)
         {
+            var limits = SqlStatementLimits.Active;
             var sorted = new List<(T Row, int Slot, long Position)>();
             var selectors = Array.ConvertAll(_order, key => _mapping[key.Name]);
             var keys = new List<object?>();
@@ -877,6 +878,7 @@ public static class SqlExtensions
                 position++;
                 if (sorted.Count < capacity)
                 {
+                    limits.CheckBuffer(sorted.Count + 1L);
                     slot += selectors.Length;
                     sorted.Add(candidate);
                     heap?.Enqueue(sorted.Count - 1, sorted.Count - 1);

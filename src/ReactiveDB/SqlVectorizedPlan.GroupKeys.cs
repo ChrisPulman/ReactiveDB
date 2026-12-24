@@ -27,7 +27,25 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="token">Cancellation between chunks.</param>
     private void EncodeGroups(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, CancellationToken token)
     {
-        var slots = _tupleSlots!;
+        if (_tupleSlots is not { } slots)
+        {
+            var keys = new VectorBatch<long>(scan.Integers(_key), selection);
+            (run.Groups[^1] ??= new()).Add(keys, new(VectorColumns.Constant(0L, false, scan.Count), selection), _mode, token);
+            return;
+        }
+
+        EncodeTuples(scan, run, selection, slots, token);
+    }
+
+    /// <summary>Registers composite keys before any dependent state is allocated.</summary>
+    /// <param name="scan">Current batch.</param>
+    /// <param name="run">Per-execution state.</param>
+    /// <param name="selection">Physical rows passing the predicate.</param>
+    /// <param name="slots">Columns forming a key in grouping order.</param>
+    /// <param name="token">Cancellation between chunks.</param>
+    private void EncodeTuples(SqlVectorizedScan scan, Run run, ReadOnlyMemory<int>? selection, List<int> slots, CancellationToken token)
+    {
+        var limits = SqlStatementLimits.Active;
         var tuples = run.Tuples ??= new(slots.Count, GroupComparer(slots));
         var lookup = tuples.Index.GetAlternateLookup<ReadOnlySpan<SqlGroupCell>>();
         var selected = selection.GetValueOrDefault().Span;
@@ -53,6 +71,7 @@ internal sealed partial class SqlVectorizedPlan
             if (!lookup.TryGetValue(tuples.Buffer, out var id))
             {
                 id = tuples.Keys.Count;
+                limits.CheckBuffer(id + 1L);
                 var key = tuples.Buffer.AsSpan().ToArray();
                 tuples.Index.Add(key, id);
                 tuples.Keys.Add((key, 0));

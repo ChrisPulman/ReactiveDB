@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.InteropServices;
-
 namespace ReactiveDB;
 
 /// <summary>Computes Shannon entropy using one counter per distinct non-null SQL value.</summary>
@@ -30,7 +28,8 @@ internal sealed class SqlEntropy
 
     /// <summary>Counts one accepted observation.</summary>
     /// <param name="value">Non-null input.</param>
-    internal void Add(object value) => CollectionsMarshal.GetValueRefOrAddDefault(_counts, value, out _)++;
+    /// <param name="budget">Counter shared by groups in a scan.</param>
+    internal void Add(object value, SqlReductionBudget? budget = null) => SqlReductionBudget.Frequency(_counts, value, budget, out _)++;
 
     /// <summary>Weights each value's information content by its observed frequency.</summary>
     /// <param name="count">Number of observations.</param>

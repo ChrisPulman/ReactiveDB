@@ -30,8 +30,9 @@ internal sealed class SqlLttb
     /// <summary>Collects a finite pair, skipping SQL null pairs.</summary>
     /// <param name="x">Horizontal coordinate.</param>
     /// <param name="y">Vertical coordinate.</param>
+    /// <param name="budget">Shared retained point counter.</param>
     /// <exception cref="FormatException">Coordinates must be finite numbers.</exception>
-    internal void Add(object? x, object? y)
+    internal void Add(object? x, object? y, SqlReductionBudget? budget = null)
     {
         if (x is null || y is null)
         {
@@ -50,6 +51,7 @@ internal sealed class SqlLttb
             throw new FormatException("LTTB coordinates must be finite.");
         }
 
+        budget?.Reserve();
         _points.Add((x, y, horizontal, vertical));
     }
 
