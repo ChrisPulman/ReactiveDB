@@ -28,6 +28,9 @@ public sealed partial class RelationalSession
     private RelationalSession(RelationalSession parent)
         : this(parent._connection, parent._transaction) => _root = parent._root;
 
+    /// <summary>Gets the adapter fallback for drivers with incomplete savepoint metadata.</summary>
+    internal RelationalDialect? SavepointDialect { get; init; }
+
     /// <summary>Runs a nested unit of work in the current provider transaction.</summary>
     /// <param name="action">Use only the supplied child session until this callback completes.</param>
     /// <param name="cancellationToken">Cancels creation and user work. Recovery is uncancellable.</param>
@@ -44,7 +47,7 @@ public sealed partial class RelationalSession
         try
         {
             var transaction = _transaction ?? throw new InvalidOperationException("Savepoints require a transaction.");
-            if (!transaction.SupportsSavepoints)
+            if (!transaction.SupportsSavepoints && _root.SavepointDialect is null)
             {
                 throw new NotSupportedException("The provider does not support savepoints.");
             }
@@ -80,6 +83,18 @@ public sealed partial class RelationalSession
         ExceptionDispatchInfo? failure = null;
         try
         {
+            if (_root.SavepointDialect == RelationalDialect.SqlServer && !transaction.SupportsSavepoints)
+            {
+                await SqlServerSavepointAsync(transaction, name, false, token).ConfigureAwait(false);
+                failure = await InvokeChildAsync(action, token).ConfigureAwait(false);
+                if (failure is not null)
+                {
+                    await SqlServerSavepointAsync(transaction, name, true, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                return failure;
+            }
+
             await transaction.SaveAsync(name, token).ConfigureAwait(false);
             failure = await InvokeChildAsync(action, token).ConfigureAwait(false);
             if (failure is not null)
@@ -100,6 +115,32 @@ public sealed partial class RelationalSession
 
             throw;
         }
+    }
+
+    /// <summary>Uses SQL Server's named transaction commands. No release command is required.</summary>
+    /// <param name="transaction">Enclosing transaction.</param>
+    /// <param name="name">Generated savepoint identifier.</param>
+    /// <param name="rollback">Whether to undo the child work.</param>
+    /// <param name="token">Command cancellation.</param>
+    /// <returns>Command completion.</returns>
+    private async Task SqlServerSavepointAsync(DbTransaction transaction, string name, bool rollback, CancellationToken token)
+    {
+        await using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        if (rollback)
+        {
+            command.CommandText = "ROLLBACK TRANSACTION @point";
+        }
+        else
+        {
+            command.CommandText = "SAVE TRANSACTION @point";
+        }
+
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = "@point";
+        parameter.Value = name;
+        _ = command.Parameters.Add(parameter);
+        _ = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
     }
 
     /// <summary>Transfers the active operation slot to a child during the callback.</summary>

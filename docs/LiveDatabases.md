@@ -310,7 +310,7 @@ public static class SavepointExample
 }
 ```
 
-ReactiveDB generates savepoint names and passes them to the provider's savepoint APIs. Releasing a successful child leaves the final commit to the outer transaction. If the callback fails or is canceled, the operation attempts to restore and release the savepoint using uncanceled cleanup tokens. If restoration and release succeed, the caller may handle the callback failure and continue the parent transaction. If savepoint creation or cleanup fails, the outer transaction must roll back even if the failure is caught. Cleanup failures can be reported alongside the original error. A provider without savepoint support raises `NotSupportedException`.
+ReactiveDB generates savepoint names. MySQL uses the named savepoint APIs even when its capability flag is false. For SQL Server drivers that omit this flag, ReactiveDB binds the generated name to `SAVE TRANSACTION` and `ROLLBACK TRANSACTION`. SQL Server keeps successful savepoints until the outer transaction ends. See [live server tests](ServerProviderTests.md) for the tested configurations. Releasing a successful child leaves the final commit to the outer transaction. If the callback fails or is canceled, the operation attempts to restore the savepoint and release it where supported using uncanceled cleanup tokens. If restoration and release succeed, the caller may handle the callback failure and continue the parent transaction. If savepoint creation or cleanup fails, the outer transaction must roll back even if the failure is caught. Cleanup failures can be reported alongside the original error. A provider without savepoint support raises `NotSupportedException`.
 
 ## Prepared transaction writes
 

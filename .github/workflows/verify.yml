@@ -13,6 +13,33 @@ on:
 permissions:
   contents: read
 jobs:
+  server-integration:
+    name: Live database (${{ matrix.provider }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: sqlserver
+            os: windows-2025
+          - provider: postgresql
+            os: ubuntu-24.04
+          - provider: mysql
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sourceSha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - run: dotnet build tests/ReactiveDB.Server.IntegrationTests -c Release -warnaserror
+      - run: dotnet run --file scripts/TestLiveServers.cs -- ${{ matrix.provider }}
+
   performance:
     if: inputs.releaseVersion == '' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     name: Performance (${{ matrix.os }})

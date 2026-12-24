@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="TUnit" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="MySqlConnector" />
+    <PackageReference Include="Npgsql" />
+    <ProjectReference Include="../../src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.PostgreSql/ReactiveDB.PostgreSql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.SqlServer/ReactiveDB.SqlServer.csproj" />
+  </ItemGroup>
+</Project>

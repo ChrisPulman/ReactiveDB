@@ -4,6 +4,9 @@
     <RoslynAnalysersVersion>5.6.2</RoslynAnalysersVersion>
   </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
+    <PackageVersion Include="MySqlConnector" Version="2.6.2" />
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
     <PackageVersion Include="ReactiveUI.Primitives" Version="11.2.0" />
     <PackageVersion Include="ReactiveUI.Primitives.Async" Version="11.2.0" />
     <PackageVersion Include="ZstdSharp.Port" Version="0.9.1" />
