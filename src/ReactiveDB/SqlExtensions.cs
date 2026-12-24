@@ -391,7 +391,7 @@ public static class SqlExtensions
                 return null;
             }
 
-            return filter.Length == 0 || plan.Filter(filter, name => scanColumns.TryGetValue(name, out var read) ? read : null) ? plan : null;
+            return filter.Length == 0 || plan.Filter(filter, name => scanColumns.GetValueOrDefault(name)) ? plan : null;
         }
 
         /// <summary>Binds keys against the source or the completed aggregate and window output.</summary>

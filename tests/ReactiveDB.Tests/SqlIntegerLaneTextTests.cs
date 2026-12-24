@@ -21,7 +21,7 @@ public sealed class SqlIntegerLaneTextTests
             + "WHEN i % 9 = 2 THEN 'A' WHEN i % 9 = 3 THEN 'a' "
             + "WHEN i % 9 = 4 THEN 'é' WHEN i % 9 = 5 THEN 'e\u0301' "
             + "WHEN i % 9 = 6 THEN '漢' WHEN i % 9 = 7 THEN '😀' ELSE 'a ' END";
-        _ = await database.ExecuteSqlAsync($"INSERT INTO t SELECT {Values}, {Values} FROM range(5000) r(i)", CancellationToken.None);
+        _ = await database.ExecuteSqlAsync($"INSERT INTO t SELECT {Values} AS text_value, {Values} AS varchar_value FROM range(5000) r(i)", CancellationToken.None);
 
         foreach (var column in new[] { "text_value", "varchar_value" })
         {

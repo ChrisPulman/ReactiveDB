@@ -493,7 +493,12 @@ cover ordered winners and paging. Unordered direct scans now discard repeated
 integer, DOUBLE, Boolean and ordinal text keys after filtering and before paging and projection.
 Ordered queries and explicit collations retain row-based winner selection. Membership grows with
 distinct key count and has no disk spill path.
-The isolated operator tests do not verify the full SQL pipeline.
+Targeted SQL tests verify plan selection, ordered results, scalar fallback,
+cancellation and paging against the engine on .NET 10 and .NET 11.
+The [package smoke checks](../samples/Smoke/DistinctScanChecks.cs) cover
+mixed-key projection in a Native AOT consumer. See the
+[SQL benchmark](IntegerBatchSets.md#end-to-end-sql-benchmark) for measured
+time and allocation costs. Cross-platform CI and broader coverage remain open.
 
 ### Filtered aggregate batches
 

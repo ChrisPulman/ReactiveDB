@@ -191,3 +191,18 @@ These measurements exclude SQL parsing, storage access and result projection. Hi
 | 4 | 1,001.5 µs | 975.4 µs | 404,936 | 36,848 |
 
 The four-column time difference is small. The allocation reduction was larger across all three widths. The workload has frequent repeats and does not predict throughput for a stream of unique readings.
+
+### End-to-end SQL benchmark
+
+[`IntegerSetDistinctSqlBenchmarks`](../benchmarks/ReactiveDB.Benchmarks/IntegerSetDistinctSqlBenchmarks.cs) inserts 65,536 readings into an in-memory database before timing. The filtered query keeps the first payload per nonnegative device and returns 129 rows. The pair query returns 4,644 distinct device and channel combinations. Setup compares every output column in order across all three paths.
+
+The measurements below include SQL binding, scanning and result materialization. Each entry is a median of 21 local Windows x64 Release runs after five warmups per path. The driver rotated the execution order with tiered compilation disabled and measured process-wide managed allocations. Batch scalar and vector modes allocated the same number of bytes for these queries.
+
+| Framework | Query | Row | Batch scalar | Batch vector | Row bytes | Batch bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| .NET 10 | Filtered `DISTINCT ON` | 31.697 ms | 24.496 ms | 23.109 ms | 55,600 | 54,240 |
+| .NET 10 | Pair `DISTINCT` | 82.921 ms | 51.330 ms | 49.315 ms | 1,150,488 | 1,078,888 |
+| .NET 11 | Filtered `DISTINCT ON` | 28.419 ms | 22.817 ms | 21.060 ms | 55,568 | 56,752 |
+| .NET 11 | Pair `DISTINCT` | 43.763 ms | 29.087 ms | 25.062 ms | 1,150,472 | 1,081,456 |
+
+Both batch modes ran faster in these samples. The filtered .NET 11 query allocated 1,184 additional bytes per pass. Allocation savings from the membership microbenchmarks above are only one part of the overall cost.
